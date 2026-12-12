@@ -65,6 +65,7 @@
 #include "strata/core/verify.hpp"
 #include "strata/core/qwen4_ep_placement.hpp"
 #include "../core/dflash2_qwen.hpp"
+#include "../core/swift_early.hpp"
 #include "strata/kernels/dflash_qwen.hpp"
 #include "strata/kernels/native_mmvq.hpp"
 #include "strata/spec/dflash2_policy.hpp"
@@ -4116,6 +4117,8 @@ int main(int argc, char** argv) {
 
     // ---- layer split across GPUs: each later stage's own copy of the dense weights, its session and (the last) the
     // head, made on its device before the host arena is mapped (as the drafter below, for the same WDDM reason)
+    // Captured PP2/3 kernels retain mapped pointers until their owners are gone.
+    std::unique_ptr<strata::core::SwiftEarly> swift_early;
     std::vector<std::unique_ptr<GpuStage>> stages;
     // One stage's dense weights on its device (the caller has made it current): `trim` = only layers [lb, le).
     auto load_stage_weights = [&](GpuStage& st, int64_t lb, int64_t le, bool trim) -> bool {
@@ -5357,7 +5360,18 @@ int main(int argc, char** argv) {
             : nullptr;
         if (why) { std::fprintf(stderr, "strata generate: STRATA_DFLASH2_COST_BY_WIDTH: %s\n", why); return 2; }
     }
-    std::unique_ptr<strata::core::dflash2_qwen::Drafter> df2;
+    // Existing target/HEAD4 and GPU checkpoint admission above validates the
+    // immutable four owners, resident experts, context, cache and live policy.
+    const char* fuse_hc = std::getenv("STRATA_FUSE_HEAD_GR");
+    const auto early = strata::core::swift::admit(std::getenv("STRATA_SWIFT_EARLY"),
+        !std::getenv("STRATA_DFLASH2") && !df2_head4 && !target_tp && o.spec <= 2,
+        bool(exact_replay), gpu_ckpt && df2_head4 && target_tp && micro4_price,
+        std::getenv("STRATA_DFLASH2_RECORD") != nullptr, fuse_hc && *fuse_hc == '1');
+    if (early == strata::core::swift::Admission::invalid) {
+        std::fprintf(stderr, "STRATA_SWIFT_EARLY must be 0 or 1; requires live PP4 Swift with GPU checkpoints and materialized final HC\n");
+        return 2;
+    }
+    std::shared_ptr<strata::core::dflash2_qwen::Drafter> df2;
     int df2_dev = -1;
     if (const char* dfp = std::getenv("STRATA_DFLASH2"); dfp != nullptr && dfp[0] != 0) {
         const char* why = !o.serve ? "it needs --serve" : o.pipeline_windows > 0 ? "it needs --pipeline-windows 0" : o.batch > 0 ? "it does not support --batch"
@@ -5387,7 +5401,11 @@ int main(int argc, char** argv) {
             }
             std::fprintf(stderr, "strata generate: STRATA_DFLASH2: head %s, embeddings %s\n",
                          bw.head ? "borrowed from the last stage" : "own copy", bw.host_embed ? "from the host file" : "uploaded");
-            df2 = std::make_unique<strata::core::dflash2_qwen::Drafter>(dfp, target, df2_dev, bw);
+            df2 = std::make_shared<strata::core::dflash2_qwen::Drafter>(dfp, target, df2_dev, bw);
+            if (early == strata::core::swift::Admission::on) {
+                swift_early = std::make_unique<strata::core::SwiftEarly>();
+                swift_early->init(dfp, target, df2);
+            }
         } catch (const std::exception& e) {
             std::fprintf(stderr, "strata generate: STRATA_DFLASH2: %s%s\n", e.what(), vram_free_note().c_str());
             return 1;
@@ -10160,7 +10178,7 @@ int main(int argc, char** argv) {
             try {
                 const size_t primary_floor = floor_bytes(o.vram_reserve_mib), later_floor = floor_bytes(later);
                 if (df2_head4) df2->split_head(true, primary_floor, later_floor);
-                if (target_tp && !ver.prepare_target_tp4(primary_floor, later_floor, target_check, err)) {
+                if (target_tp && !ver.prepare_target_tp4(primary_floor, later_floor, target_check, err, swift_early.get())) {
                     std::fprintf(stderr, "strata serve: target TP4 admission failed: %s\n", err.c_str());
                     return 1;
                 }
@@ -13166,6 +13184,7 @@ int main(int argc, char** argv) {
             strata::spec::Dflash2Policy& df2_pol = df2_pols[req_sp.greedy ? 0 : 1];
             float df2_margin[8] = {};
             double df2_ask_last = 3.5;
+            double df2_fresh_price = 3.5;
             int64_t df2_k_sum = 0, df2_k_n = 0;
             double df2_ctx_ms = 0, df2_ask_ms = 0;
             int64_t df2_initial_ctx_rows = -1;
@@ -13176,6 +13195,7 @@ int main(int argc, char** argv) {
             float* df2_buf = nullptr;   // [128][5][n_embd] on the drafter's GPU
             if (df2) {
                 df2->reset();
+                if (swift_early) swift_early->reset(ver.swift_eligible());
                 const strata::core::OnDevice on(df2_dev);
                 if (cudaMalloc(&df2_buf, (size_t) 128 * 5 * (size_t) g.n_embd * sizeof(float)) != cudaSuccess) {
                     std::printf("ERR STRATA_DFLASH2: the context staging buffer failed\n");
@@ -13190,14 +13210,29 @@ int main(int argc, char** argv) {
                 const Clock::time_point c0 = Clock::now();
                 const int64_t a = std::max<int64_t>(df2_hi < 0 ? 0 : df2_hi, end - 2048);
                 const int64_t s0 = dq::sink_complete_from(a, end);
-                if (df2_hi >= 0 && s0 != df2_hi) { df2->reset(); df2_hi = -1; }   // a gap: start the context again
+                if (df2_hi >= 0 && s0 != df2_hi) { df2->reset(); if (swift_early) swift_early->gap(); df2_hi = -1; }   // a gap: start the context again
                 for (int64_t q = s0; q < end;) {
                     const int cnt = (int) std::min<int64_t>({128, end - q, dq::sink_wrap_rows(q)});
                     const strata::core::OnDevice on(df2_dev);
                     if (cudaMemcpyAsync(df2_buf, dq::sink_row(q), (size_t) cnt * 5 * (size_t) g.n_embd * sizeof(float),
-                                        cudaMemcpyHostToDevice, df2->stream()) != cudaSuccess) return false;
-                    df2->context(df2_buf, q, cnt);
-                    if (cudaStreamSynchronize(df2->stream()) != cudaSuccess) return false;
+                                        cudaMemcpyHostToDevice, df2->stream()) != cudaSuccess) {
+                        if (cudaStreamSynchronize(df2->stream()) != cudaSuccess) df2_buf_free.p = nullptr;
+                        return false;
+                    }
+                    try {
+                        df2->context(df2_buf, q, cnt);
+                        if (swift_early) swift_early->publish_context(q, cnt);
+                    } catch (const std::exception& e) {
+                        if (swift_early) swift_early->abort_window();
+                        std::fprintf(stderr, "DFlash2 context: %s\n", e.what());
+                        if (cudaStreamSynchronize(df2->stream()) != cudaSuccess) df2_buf_free.p = nullptr;
+                        return false;
+                    }
+                    if (cudaStreamSynchronize(df2->stream()) != cudaSuccess) {
+                        if (swift_early) swift_early->abort_window();
+                        df2_buf_free.p = nullptr; // never free an in-flight staging allocation
+                        return false;
+                    }
                     q += cnt;
                     df2_ctx_rows += cnt;
                 }
@@ -13356,6 +13391,7 @@ int main(int argc, char** argv) {
                 tr("window", p, T);
                 const Clock::time_point tw0 = Clock::now();
 
+                if (swift_early) swift_early->begin(p, window.data(), T);
                 if (target_tp) ver.picks_only(true);
                 const bool window_ok = ver.run(T, window.data(), p, win_pool_fn, win_pool_user, outv.data(), err);
                 if (target_tp) ver.picks_only(false);
@@ -13446,8 +13482,12 @@ int main(int argc, char** argv) {
                     // the kept rows' taps are in the ring (every stage's commit); the next window's anchor is pending
                     const int64_t np = p + kept_rows;
                     const int B = (int) std::min<int64_t>({(int64_t) (df2_T > 0 ? df2_T : 8), (int64_t) S, o.max_context - np});
-                    if (!df2_feed(np)) { std::printf("ERR STRATA_DFLASH2: the drafter's context failed\n"); return 1; }
-                    if (B >= 2 && df2_hi == np) {
+                    if (!df2_feed(np)) {
+                        if (adapt_thr.joinable()) adapt_thr.join();
+                        std::printf("ERR STRATA_DFLASH2: the drafter's context failed\n"); return 1;
+                    }
+                    if (B >= 2 && df2_hi == np && (!swift_early || !stop_req.load())) {
+                        bool reused_body = false, retried = false;
                         const Clock::time_point k0 = Clock::now();
                         try {
                             // STRATA_DFLASH2_RECORD=<file>: every ask's block {p, anchor, B, tokens} is appended;
@@ -13471,7 +13511,17 @@ int main(int argc, char** argv) {
                                 for (int i = 0; i < B - 1; ++i) drafts[(size_t) i] = tok[i];
                                 df2_k = B - 1;
                             } else {
-                                const auto r = df2->ask(anchor, np, B);
+                                const float* residual = swift_early ? swift_early->take(
+                                    p, kept_rows, a, anchor, B, merged || !timed_round || stop_req.load()) : nullptr;
+                                reused_body = residual != nullptr;
+                                auto r = df2->ask(anchor, np, B, nullptr, nullptr, residual);
+                                if (reused_body && !swift_early->valid_proposal(r)) {
+                                    // Numerical rejection after a fully drained ask is recoverable;
+                                    // submission or synchronization errors are not.
+                                    reused_body = false;
+                                    retried = true;
+                                    r = df2->ask(anchor, np, B);
+                                }
                                 for (int i = 0; i < r.steps; ++i) drafts[(size_t) i] = r.tokens[(size_t) i];
                                 df2_k = r.steps;
                                 // the proposal's unary margin: its target-head logit minus the best other candidate's
@@ -13493,14 +13543,20 @@ int main(int argc, char** argv) {
                                 }
                             }
                         } catch (const std::exception& e) {
+                            if (swift_early) swift_early->abort_window();
+                            if (adapt_thr.joinable()) adapt_thr.join();
                             std::printf("ERR STRATA_DFLASH2: %s\n", e.what());
                             return 1;
                         }
                         df2_ask_last = std::chrono::duration<double, std::milli>(Clock::now() - k0).count();
+                        // Width pays the predicted NEXT full ask. This window's
+                        // one-off discount belongs in wall time, not that forecast.
+                        if (!reused_body && !retried) df2_fresh_price = df2_ask_last;
                         df2_ask_ms += df2_ask_last;
                         ++df2_asks;
                         if (df2_T == 0 && df2_k > 0) {
-                            df2_k = df2_pol.choose(df2_margin, df2_k, df2_ask_last);
+                            const int steps = df2_k;
+                            df2_k = df2_pol.choose(df2_margin, steps, df2_fresh_price);
                             df2_k_sum += df2_k;
                             ++df2_k_n;
                         }
@@ -13557,6 +13613,7 @@ int main(int argc, char** argv) {
                 if (!banks[d].post_graph(dec_windows)) banks[d].fatal("post_graph");
             }
 
+            if (swift_early) swift_early->report();
             if (df2 && dec_windows > 0) {
                 std::string depth;
                 for (int d = 0; d < 7; ++d)

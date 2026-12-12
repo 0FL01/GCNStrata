@@ -4,6 +4,7 @@
 #include "strata/kernels/dflash_qwen.hpp"
 #include "strata/kernels/gfx_arch.hpp"
 #include "strata/core/verify.hpp"
+#include "swift_early.hpp"
 #include "strata/kernels/qwen4_phase_trace.hpp"
 #include "strata/core/loop_plan.hpp"
 #include "strata/core/loop_device_gfx906.hpp"
@@ -581,7 +582,10 @@ Verifier::~Verifier() {
     dense_peers_.signal();
     ep_window_cancel_.store(nullptr, std::memory_order_release);
     if (ep_window_) ep_window_->signal();
-    if (cs_) cudaStreamSynchronize(cs_);
+    if (cs_ && (!SwiftEarly::selected(device_) || cudaStreamSynchronize(cs_) != cudaSuccess)) {
+        owner_lost_ = true;
+        if (swift_early_) swift_early_->abort_window();
+    }
     (void)ep_helper_.drain(5000);
     (void)dense_peers_.drain(5000);
     if (ep_window_) (void)ep_window_->drain(5000);
@@ -1125,6 +1129,7 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
 const float* Verifier::final_R(int t) const { return R_ + (size_t) t * (size_t) (g_->hc * g_->n_embd); }
 
 #include "verify_target_head.inc"
+#include "verify_swift_early.inc"
 
 // ================================ THE WINDOW, AS CAPTURED ================================
 //
@@ -1556,6 +1561,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             constexpr int KT = strata::kernels::dflash_qwen::kTaps;
             float* dst = taps_ + ((size_t) tb * KT + tk) * N;
             if constexpr (strata::kernels::dflash_qwen::kBlockInput) {
+                if (tap_graph(T) && tb == 0 && n == 2)
+                    swift_early_->capture(device_, tk, mixed_, cs);
                 // Qwen4's checkpoint consumes the mixed, normalized block input.
                 // gr_read_group has materialized mixed_ on this stream already.
                 if (cudaMemcpy2DAsync(dst, (size_t) KT * N * sizeof(float), mixed_ + (size_t) tb * N,
@@ -2699,6 +2706,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         std::fprintf(stderr, "strata hc: device%d HC5 tile32 record T%d groups=%d attn=%d ffn=%d n2_groups=%d layers=%d\n",
                      device_, T, G, tile_reads[0], tile_reads[1], pairs, int(le_ - lb_));
     };
+    const bool early_pair = verdict_.enabled && top_active(T) && T >= 4;
+    if (early_pair && (!micro || G*2 != T || te_[0] != 2 || fuse_head_gr)) {
+        err = "Swift early requires materialized paired final residuals"; return false;
+    }
     if (micro) {
         // Publish each known group through the stage in canonical row order.
         for (int grp = 0; grp < G; ++grp) {
@@ -2720,6 +2731,55 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 if (l + 1 < le_ && !pre(l + 1, grp)) return false;
             }
             micro_stamp(MicroTracePhase::ComputeDone, grp);
+            if (early_pair && grp == 0) {
+                // No pending residual, no changes to canonical scratch, flags or final head.
+                const auto* hn = wt.find("output_hc_norm.weight");
+                const auto* hd = wt.find("output_hc_down.weight");
+                const auto* hu = wt.find("output_hc_up.weight");
+                if (!hn || !hd || !hu || !head_ || !head_->loaded()) {
+                    err = "Swift early: missing final mixer or target"; return false;
+                }
+                // A native Q8 vocabulary head does NOT imply a Q8 HC mixer. Follow
+                // the same materialized-R dispatch as the unmodified final head.
+                const bool q8 = hd->hc_q8 && hu->hc_q8;
+                const bool multi = q8 || head_mix_multi_enabled();
+                if (!q8 && (hn->kind != WeightKind::F32 || hd->kind != WeightKind::Bf16InF32 ||
+                            hu->kind != WeightKind::Bf16InF32 || !hn->data || !hd->data || !hu->data)) {
+                    err = "Swift early: invalid BF16 final mixer"; return false;
+                }
+                auto* sync = verdict_.scratch3 + 64;
+                auto* packed = reinterpret_cast<uint8_t*>(sync + kEarlySync);
+                auto* xn = reinterpret_cast<float*>(packed + kEarlyInput);
+                auto* mixed = xn + 8*HC*N;
+                auto* lo = mixed + 8*N;
+                auto* rs = lo + 8*g.hc_lr;
+                if (multi) {
+                    FusedGrArgs fa[kFusedGrMaxT]{};
+                    for (int t = 0; t < T; ++t) {
+                        auto& a = fa[t];
+                        // The later residuals do not exist yet. With apply=false
+                        // the final mixer reads each R independently, never writes it.
+                        a.R = Rt(t%2); a.R_out = Rt(t%2); a.apply = false;
+                        a.w_norm = (const float*) hn->data; a.w_down = (const uint16_t*) hd->data;
+                        a.w_up = (const uint16_t*) hu->data;
+                        if (q8) {
+                            a.q8_down = (const uint8_t*) hd->hc_q8; a.q8_up = (const uint8_t*) hu->hc_q8;
+                        }
+                        a.eps = EPS; a.lo = lo + t*g.hc_lr; a.rs = rs + t*HC; a.mixed = mixed + t*N;
+                    }
+                    fused_gr_read_multi(fa, T, xn, cs, nullptr, 0, sync);
+                } else {
+                    BlockBuffers bb{};
+                    auto* workspace = reinterpret_cast<uint8_t*>(verdict_.scratch3) + kEarlyScalarOffset;
+                    gr_workspace_init(gs, workspace, bb.gr);
+                    for (int t = 0; t < 2; ++t) {
+                        bb.R = Rt(t); bb.mixed = mixed + t*N;
+                        if (!lm_head_mix(wt, g, bb, cs, err)) return false;
+                    }
+                }
+                native_quantize_q8_1(mixed, packed, (int)N, 2, cs);
+                head_split_publish(packed, kEarlyInput, verdict_.producer+48, verdict_.producer, verdict_.scratch3, cs);
+            }
             if (le_ < g.n_layers) {
                 float* hout = hand_out_ + (size_t)hrow0 * HB;
                 handoff_publish_parts(hout + (size_t)tb * HC * N, Rt(tb), (int64_t)n * HC * N,
@@ -2947,16 +3007,23 @@ void Verifier::refresh_ar() {
 void Verifier::hs_free() {
     const OnDevice owner(device_);
     const NativeHead::Split* sp = head_ != nullptr ? &head_->split() : nullptr;
-    bool drained = true;
+    bool drained = !owner_lost_ && SwiftEarly::selected(device_);
     for (int k = 0; k < 3; ++k) {
         HeadSplitPeer& p = hs_[k];
         if (p.s || top_bank_[k] || (sp && k < sp->n)) {
             const OnDevice on(sp && sp->n ? sp->dev[k] : k);
-            if (p.s && cudaStreamSynchronize(p.s) != cudaSuccess && top_bank_[k]) {
+            if (helper_lost_[k] || !SwiftEarly::selected(sp && sp->n ? sp->dev[k] : k) ||
+                (p.s && cudaStreamSynchronize(p.s) != cudaSuccess && top_bank_[k])) {
                 // Lost device: the helper might still address the mailbox.
                 // Leave its allocations to process teardown, not a later retry.
+                helper_lost_[k] = true;
                 drained = false;
                 continue;
+            }
+            if (k == 0) {
+                if (verdict_.graph) cudaGraphExecDestroy(verdict_.graph);
+                if (verdict_.scratch0) cudaFree(verdict_.scratch0);
+                if (verdict_.bank) cudaFree(verdict_.bank);
             }
             for (auto& e : top_peer_[k]) {
                 if (e) cudaGraphExecDestroy(e);
@@ -2973,9 +3040,13 @@ void Verifier::hs_free() {
         }
         p = HeadSplitPeer{};
     }
+    drained = drained && SwiftEarly::selected(device_);
     for (void* d : {(void*) hs_done_, (void*) hs_stage_, (void*) hs_ctr_, (void*) hs_stat_})
-        if (d) cudaFree(d);
+        if (d && drained) cudaFree(d);
     hs_stat_ = nullptr;
+    if (verdict_.scratch3 && drained) cudaFree(verdict_.scratch3);
+    if (verdict_.host && drained) cudaFreeHost(verdict_.host);
+    verdict_ = {};
     if (top_results_ && drained) cudaFreeHost(top_results_);
     if (!drained) std::fprintf(stderr, "target TP4: helper teardown failed; retaining mapped buffers until exit\n");
     top_results_ = top_local_ = nullptr;
@@ -3746,6 +3817,7 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
         bool complete = false;
         ~TargetRound() {
             if (complete) return;
+            if (root->swift_early_) root->swift_early_->abort_window();
             for (auto* stage = root; stage; stage = stage->next_) {
                 stage->top_poisoned_ = true;
                 if (stage->top_ready_ && !stage->top_drain())
@@ -4106,8 +4178,12 @@ bool Verifier::run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiF
     trace_ev("SYNC", -1, -1, 0);
     const cudaError_t se = cudaStreamSynchronize(cs_);
     trace_ev("SYNCED", -1, -1, (int64_t) se);
-    if (se != cudaSuccess) { err = std::string("verify: ") + cudaGetErrorString(se); return false; }
+    if (se != cudaSuccess) {
+        owner_lost_ = true;
+        err = std::string("verify: ") + cudaGetErrorString(se); return false;
+    }
     if (!target_submitted || (top_active(T) && !top_finish(T, err))) return false;
+    if (verdict_.enabled && T >= 4 && top_active(T) && !verdict_check(T, tokens, err)) return false;
     if (ep_window_ && ep_window_->active(T) && !ep_window_->finish_stage(device_, err)) return false;
     if (!ep_helper_.finish(err) || !dense_peers_.finish(err)) return false;
     dense_round.complete=true;

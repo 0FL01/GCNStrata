@@ -84,6 +84,7 @@ struct VerifyHits {
     int64_t blob = 0;
 };
 
+class SwiftEarly;
 class Verifier {
 public:
     Verifier() = default;
@@ -176,9 +177,18 @@ public:
     /// Counters of the rejection path (windows judged, drafts kept / offered over its rows with a q list).
     int64_t spec_windows = 0;
 
-    bool prepare_target_tp4(size_t primary_floor, size_t later_floor, bool check, std::string& err);
-    // Only the serve decode loop may waive materialization of full target logits.
-    void picks_only(bool on) { if (next_) next_->picks_only(on); else picks_only_ = on; }
+    bool prepare_target_tp4(size_t primary_floor, size_t later_floor, bool check, std::string& err,
+                            SwiftEarly* early = nullptr);
+    bool swift_eligible() const { return next_ ? next_->swift_eligible() : top_eligible(); }
+    // Freeze PP2's tap graph key before capture/prelaunch, not when the first
+    // request happens to set its sampler. PP3 already keys on top_active(T).
+    void picks_only(bool on) {
+        if (!next_) picks_only_ = on;
+        else {
+            next_->picks_only(on);
+            if (swift_early_ && device_ == 2) early_taps_ = on && next_->top_eligible();
+        }
+    }
     /// Off: `run` skips the request's head sampling and `out` is the recorded greedy pick.  For windows whose
     /// picks are discarded - a prompt read through windows commits every token - so they cost no sampler launch
     /// or sync and never read a history staged for another position.
@@ -627,14 +637,33 @@ private:
     void* top_results_ = nullptr;
     void* top_local_ = nullptr;
     uint32_t top_seq_ = 0;
+    // Single outstanding window, private PP3 producer and PP0 reader.
+    SwiftEarly* swift_early_ = nullptr;
+    struct EarlyPair {
+        bool enabled = false;
+        uint32_t *host = nullptr, *producer = nullptr, *reader = nullptr;
+        uint32_t *scratch3 = nullptr, *scratch0 = nullptr;
+        void* bank = nullptr;
+        cudaGraphExec_t graph = nullptr;
+        uint32_t seq = 0;
+    } verdict_;
+    bool verdict_setup(std::string& err);
+    bool verdict_launch(std::string& err);
+    bool verdict_check(int T, const int32_t* tokens, std::string& err);
+    bool top_eligible() const;
     bool top_active(int T) const;
+    bool early_taps_ = false, owner_lost_ = false, helper_lost_[3] = {};
+    bool tap_graph(int T) const {
+        return swift_early_ && T >= 4 && T <= 8 && !(T & 1) &&
+               (device_ == 2 ? early_taps_ : device_ == 3 && top_active(T));
+    }
     bool top_setup(std::string& err);
     bool top_capacity(bool pending, std::string& err) const;
     bool top_drain() noexcept;
     bool run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool, void* user, int32_t* out, std::string& err);
     bool top_launch(int T, std::string& err);
     bool top_finish(int T, std::string& err);
-    cudaGraphExec_t& window_exec(int T) { return top_active(T) ? top_exec_[T] : (ar_off_ ? exec_nr_[T] : exec_[T]); }
+    cudaGraphExec_t& window_exec(int T) { return (top_active(T) || tap_graph(T)) ? top_exec_[T] : (ar_off_ ? exec_nr_[T] : exec_[T]); }
     int hs_n_ = 0;                       ///< candidates; 0: the head is not split here
     int hs_m_ = 0;                       ///< slots
     HeadSplitPeer hs_[3];
