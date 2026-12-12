@@ -537,6 +537,7 @@ struct Drafter::Impl {
     Matrix fc, embedding, head, selector, pred, succ;
     const float *cn, *fin, *freq, *bulk_fc;
     Layer layers[kLayers]{};
+    int span[kLayers]{}; // 0 keeps the trained attention mask and whole ring
     float *x, *h, *prepared, *dyn, *q, *qr, *k, *kr, *v, *att, *projected;
     float *gate, *up, *gated, *hidden, *logits, *sel, *edges, *partial;
     Candidate* parts;
@@ -716,6 +717,15 @@ struct Drafter::Impl {
         else if (ly != "default") throw std::invalid_argument("unknown DFlash2 packed layout");
         const auto* ft = f.find("fc.weight");
         packed = int8 && ft && (ft->type == Q4_0 || ft->type == Q8_0);
+        // A 32-key chunk has four CTAs. B8 needs 15 chunks per 60-CU wave.
+        // Limit only the draft view. No truncation of stored KV, taps or target.
+        const auto budget = env("STRATA_DFLASH_SPAN", "00000");
+        if (budget != "00000") {
+            if (!packed || !kQ4Lite || budget.size() != kLayers || budget.find_first_not_of("01234") != std::string::npos)
+                throw std::invalid_argument("STRATA_DFLASH_SPAN expects five 0..4 budgets on packed Q4Lite");
+            for (int i = 0; i < kLayers; ++i) span[i] = (budget[i] - '0') * 15 * kChunk;
+            std::fprintf(stderr, "DRAFT_SPAN %s packed\n", budget.c_str());
+        }
         std::unique_ptr<GgufFile> q8_file, bf_file;
         if (profile == "mixed") {
             constexpr const char key[] = "Q4_0.gguf";
@@ -916,10 +926,12 @@ struct Drafter::Impl {
     }
     void block_packed(int32_t anchor, int64_t p, int n) {
         embed_rows(anchor, n);
-        const int64_t first = empty ? p : std::max(lo, p - (kWindow - (kQ4Lite ? 1 : n)));
-        const int visible = int(p - first), np = ceil_div(visible + n, kChunk);
         const dim3 conv_grid(kWidth / 256, n);
-        for (const auto& l : layers) {
+        for (int i = 0; i < kLayers; ++i) {
+            const auto& l = layers[i];
+            const int recent = span[i] ? span[i] - n : kWindow - (kQ4Lite ? 1 : n);
+            const int64_t first = empty ? p : std::max(lo, p - recent);
+            const int visible = int(p - first), np = ceil_div(visible + n, kChunk);
             norm_quant(x, l.an, h, n, aq);
             dense(l.pap, aq, dyn, n, 2);
             conv_quantize_kernel<true><<<conv_grid, 256, 0, st>>>(h, dyn, l.abase, 0, aq.q, aq.d, aq.sum);
