@@ -3746,6 +3746,59 @@ bool qwen4_wave64_device() {
     return eligible;
 }
 
+#if defined(STRATA_GEOMETRY_Q4_LITE)
+// 1024 Q CTAs and 64 K + 64 V. Each wave owns adjacent rows in
+// one matrix. The same 16 blocks/step, lane dot and XOR64 as wave_launch.
+__global__ __launch_bounds__(256) void qsa_front2_wave(
+        const Q80Block* wq, const Q80Block* wk, const Q80Block* wv,
+        const Q81Block* __restrict__ x, float* q, float* k, float* v) {
+    using F = SmallTraits<Q80Block, 8>;
+    const int block = blockIdx.x, lane = threadIdx.x & 63;
+    const int base = block < 1024 ? 0 : block < 1088 ? 1024 : 1088;
+    const int row = (block - base) * 8 + (threadIdx.x >> 6) * 2;
+    const int stride = block < 1024 ? 8192 : 512;
+    const auto* w = block < 1024 ? wq : block < 1088 ? wk : wv;
+    auto* out = block < 1024 ? q : block < 1088 ? k : v;
+    const int qs = F::kqs(lane);
+    float acc[2][2] = {};
+#pragma unroll
+    for (int step = 0; step < 4; ++step) {
+        const int b = step * 16 + lane / 4;
+#pragma unroll
+        for (int r = 0; r < 2; ++r) {
+            const auto a = F::load(w + (row + r) * 64 + b, qs);
+#pragma unroll
+            for (int t = 0; t < 2; ++t) acc[t][r] += F::apply(a, x + t * 64 + b, qs);
+        }
+    }
+#pragma unroll
+    for (int t = 0; t < 2; ++t)
+#pragma unroll
+        for (int r = 0; r < 2; ++r) {
+            float z = acc[t][r];
+#pragma unroll
+            for (int d = 32; d; d >>= 1) z += __shfl_xor(z, d, 64);
+            if (!lane) out[t * stride + row + r] = z;
+        }
+}
+
+__global__ void qsa_gate_q8_2(const float* attn, const float* qfull, Q81Block* y) {
+    const int i = blockIdx.x * QUANT_THREADS + threadIdx.x;
+    const float raw = qfull[(i / 256) * 512 + 256 + i % 256];
+    const float sigmoid = 1.0f / (1.0f + expf(-raw));
+    // Reference gate stores FP32 before quantization. Otherwise gfx906
+    // emits both a rounded multiply for max/qs and a contracted v_fmac
+    // for the first sum butterfly. Keep the rounding boundary in a VGPR.
+    float xi = attn[i] * sigmoid;
+    asm volatile("" : "+v"(xi));
+    const float amax = warp_max(fabsf(xi));
+    const float sum = warp_sum(xi);
+    const float d = q8_1_finite(amax / 127.0f);
+    y[i / Q8K].qs[i % Q8K] = q8_1_quant(xi, d, amax);
+    if (i % Q8K == 0) y[i / Q8K].ds = q8_1_ds(d, sum);
+}
+#endif
+
 // Four waves per block. Each wave reuses the same activation lanes for two
 // QKV rows and one Z row. Keep native Q8's 16-block stride and XOR64 sum.
 template<int C>
@@ -3785,6 +3838,23 @@ __global__ __launch_bounds__(256) void gdn_front_wave(
     }
 }
 } // namespace
+#endif
+
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+bool native_qsa_front2(const void* wq, const void* wk, const void* wv, const void* xq,
+                       float* q, float* k, float* v, void* stream) {
+    if (g_wave_off || g_wave_lds || !g_multi_exact || native_q8_0_packed_enabled() || !qwen4_wave64_device()) return false;
+    qsa_front2_wave<<<1152, 256, 0, (cudaStream_t) stream>>>((const Q80Block*) wq, (const Q80Block*) wk,
+        (const Q80Block*) wv, (const Q81Block*) xq, q, k, v);
+    launch_check();
+    return true;
+}
+
+void native_qsa_gate_q8_2(const float* attn, const float* qfull, void* xq, void* stream) {
+    static_assert(8192 % QUANT_THREADS == 0);
+    qsa_gate_q8_2<<<8192 / QUANT_THREADS, QUANT_THREADS, 0, (cudaStream_t) stream>>>(attn, qfull, (Q81Block*) xq);
+    launch_check();
+}
 #endif
 
 bool native_gdn_front(const void* qkv_weights, const void* z_weights, const void* xq,
