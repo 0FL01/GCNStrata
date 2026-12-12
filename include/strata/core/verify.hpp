@@ -44,7 +44,9 @@
 #include <string>
 #include <vector>
 
+namespace strata::kernels { struct HeadPick; }
 namespace strata::core {
+namespace swift { enum class Splice; }
 
 /// 0.1.43 (STRATA_ADAPT_OVERLAP): the adaptive tier's copies still landing while a decode window runs.  The window's
 /// residency tables are the baseline's (the swapped-in experts are resident from the window's first layer), but their
@@ -178,7 +180,7 @@ public:
     int64_t spec_windows = 0;
 
     bool prepare_target_tp4(size_t primary_floor, size_t later_floor, bool check, std::string& err,
-                            SwiftEarly* early = nullptr);
+                            SwiftEarly* early = nullptr, swift::Splice splice = {});
     bool swift_eligible() const { return next_ ? next_->swift_eligible() : top_eligible(); }
     // Freeze PP2's tap graph key before capture/prelaunch, not when the first
     // request happens to set its sampler. PP3 already keys on top_active(T).
@@ -628,6 +630,7 @@ private:
     };
     // Qwen4 target TP4: fixed shard per GPU, separate capture from full-logit callers.
     bool picks_only_ = false, top_ready_ = false, top_chain_ = false, top_check_ = false;
+    swift::Splice splice_{}; // immutable for owner and helper graph lifetimes
     bool top_poisoned_ = false;
     size_t top_floor_[4] = {};
     cudaGraphExec_t top_exec_[9] = {};
@@ -649,7 +652,7 @@ private:
     } verdict_;
     bool verdict_setup(std::string& err);
     bool verdict_launch(std::string& err);
-    bool verdict_check(int T, const int32_t* tokens, std::string& err);
+    bool verdict_read(int T, kernels::HeadPick* pair, std::string& err);
     bool top_eligible() const;
     bool top_active(int T) const;
     bool early_taps_ = false, owner_lost_ = false, helper_lost_[3] = {};
@@ -662,7 +665,7 @@ private:
     bool top_drain() noexcept;
     bool run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool, void* user, int32_t* out, std::string& err);
     bool top_launch(int T, std::string& err);
-    bool top_finish(int T, std::string& err);
+    bool top_finish(int T, const int32_t* tokens, std::string& err);
     cudaGraphExec_t& window_exec(int T) { return (top_active(T) || tap_graph(T)) ? top_exec_[T] : (ar_off_ ? exec_nr_[T] : exec_[T]); }
     int hs_n_ = 0;                       ///< candidates; 0: the head is not split here
     int hs_m_ = 0;                       ///< slots

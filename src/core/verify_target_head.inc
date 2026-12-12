@@ -4,6 +4,7 @@
 namespace {
 constexpr int kTopRows = 248320 / 4;
 constexpr size_t kTopBytes = size_t(kTopRows) * 64 * 34;
+constexpr int kTopPicks = 4*strata::kernels::kVerifyMaxT;
 constexpr int kTopInput = 64 * 36;
 
 bool target_rows(const void* weights, const void* input, float* logits, int T, cudaStream_t stream) {
@@ -46,7 +47,11 @@ bool Verifier::top_capacity(bool pending, std::string& err) const {
     return true;
 }
 
-bool Verifier::prepare_target_tp4(size_t primary_floor, size_t later_floor, bool check, std::string& err, SwiftEarly* early) {
+bool Verifier::prepare_target_tp4(size_t primary_floor, size_t later_floor, bool check, std::string& err, SwiftEarly* early,
+                                  swift::Splice splice) {
+    if (splice == swift::Splice::invalid || (!early && splice != swift::Splice::off)) {
+        err = "Swift splice: missing exact pair producer or invalid mode"; return false;
+    }
     Verifier* owners[4];
     Verifier* stage = this;
     for (int k = 0; k < 4; ++k) {
@@ -69,6 +74,7 @@ bool Verifier::prepare_target_tp4(size_t primary_floor, size_t later_floor, bool
     const OnDevice on(3);
     for (int k = 0; k < 3; ++k) last.top_owner_[k] = owners[k]->cs_;
     last.top_check_ = check;
+    last.splice_ = splice;
     // Only the helper graphs are independent of request sampling and PLE.
     // Owner graphs remain lazy, checked as a group before their first launch.
     if (!last.top_setup(err) || (early && !last.verdict_setup(err)) || !top_capacity(false, err)) {
@@ -77,6 +83,8 @@ bool Verifier::prepare_target_tp4(size_t primary_floor, size_t later_floor, bool
     }
     for (auto* owner : owners) owner->top_chain_ = true;
     last.top_ready_ = true;
+    if (splice != swift::Splice::off)
+        std::fprintf(stderr, "SWIFT_SPLICE mode=%s\n", splice == swift::Splice::audit ? "audit" : "1");
     std::fprintf(stderr, "target TP4: native Q8_0 4x62080 T2/4/6/8 check=%d\n", int(check));
     return true;
 }
@@ -102,7 +110,7 @@ bool Verifier::top_setup(std::string& err) {
     };
     if (!mapped((void**)&hs_in_h_, &hs_in_d_, 8*kTopInput) ||
         !mapped((void**)&hs_seq_h_, (void**)&hs_seq_d_, 64) ||
-        !mapped(&top_results_, &top_local_, 4*8*sizeof(HeadPick)) ||
+        !mapped(&top_results_, &top_local_, (splice_ == swift::Splice::audit ? 2 : 1)*kTopPicks*sizeof(HeadPick)) ||
         cudaMalloc((void**)&hs_ctr_, 64) != cudaSuccess ||
         cudaMemsetAsync(hs_ctr_, 0, 64, cs_) != cudaSuccess ||
         cudaMemsetAsync(arg_scratch_, 0, argmax_rows_scratch_bytes(8), cs_) != cudaSuccess ||
@@ -140,9 +148,17 @@ bool Verifier::top_setup(std::string& err) {
             if (cudaStreamBeginCapture(p.s, cudaStreamCaptureModeThreadLocal) != cudaSuccess) return fail("helper capture", k);
             bool ok = false;
             try {
-                head_split_peer_in(p.hin_d, p.hseq_d, p.xq, T*kTopInput, p.words, p.s);
-                ok = target_rows(top_bank_[k], p.xq, p.y, T, p.s);
-                if (ok) head_pick(p.y, T, kTopRows, p.words+16, picks+(k+1)*8, p.s);
+                const int skip = swift::splice_offset(splice_, T);
+                auto project = [&](int start, HeadPick* dest) {
+                    const auto* src = static_cast<const uint8_t*>(p.hin_d) + start*kTopInput;
+                    head_split_peer_in(src, p.hseq_d, p.xq, (T-start)*kTopInput, p.words, p.s);
+                    if (!target_rows(top_bank_[k], p.xq, p.y, T-start, p.s)) return false;
+                    head_pick(p.y, T-start, kTopRows, p.words+16, dest+(k+1)*kVerifyMaxT+start, p.s);
+                    return true;
+                };
+                ok = project(skip, picks);
+                // Independent normal T-wide reduction. Only scratch is shared, in stream order.
+                if (ok && skip && splice_ == swift::Splice::audit) ok = project(0, picks+kTopPicks);
             } catch (const std::exception&) { ok = false; }
             cudaGraph_t graph = nullptr;
             const auto ce = cudaStreamEndCapture(p.s, &graph);
@@ -205,15 +221,29 @@ bool Verifier::top_drain() noexcept {
     return ok;
 }
 
-bool Verifier::top_finish(int T, std::string& err) {
+bool Verifier::top_finish(int T, const int32_t* tokens, std::string& err) {
     using namespace strata::kernels;
     if (!top_drain()) {
         err = "target TP4: helper sync failed";
         return false;
     }
     const auto* picks = static_cast<const HeadPick*>(top_results_);
+    const bool early = verdict_.enabled && T >= 4;
+    const int skip = swift::splice_offset(splice_, T);
+    HeadPick pair[2]{};
+    if (early && !verdict_read(T, pair, err)) return false;
+    if (skip && !early) { err = "Swift splice: missing pair"; return false; }
     for (int t = 0; t < T; ++t) {
-        const auto pick = merge_head_picks(picks+t, kTopRows);
+        // Never read stale shard slots 0/1 when PP0 supplied the global winners.
+        const auto pick = t < skip ? pair[t] : merge_head_picks(picks+t, kTopRows);
+        if (early && !skip && t < 2 && !swift::identical_pick(pair[t], pick)) {
+            err = "Swift early: pick id/value/nonfinite mismatch"; return false;
+        }
+        if (skip && splice_ == swift::Splice::audit &&
+            !swift::identical_pick(pick, merge_head_picks(picks+kTopPicks+t, kTopRows))) {
+            err = "Swift splice: pick id/value/nonfinite mismatch T=" + std::to_string(T) + " row=" + std::to_string(t);
+            return false;
+        }
         const int id = pick.id;
         const bool bad = pick.bad != 0;
         uint32_t* flags = h_nf_ + t*kNonfiniteBlocks;
@@ -228,6 +258,13 @@ bool Verifier::top_finish(int T, std::string& err) {
         h_out_[t] = id;
         std::fill_n(flags, kNonfiniteBlocks, 0u);
         flags[0] = bad;
+    }
+    if (early) {
+        const int rejected = h_out_[0] != tokens[1] ? 1 : h_out_[1] != tokens[2] ? 2 : 0;
+        if (!swift_early_->finish(rejected)) {
+            err = "Swift early body drain or depth mismatch"; return false;
+        }
+        if (skip && splice_ == swift::Splice::audit) std::fprintf(stderr, "SWIFT_SPLICE exact T=%d\n", T);
     }
     if (top_check_) std::fprintf(stderr, "target TP4: exact T=%d rows=%d\n", T, T);
     return true;

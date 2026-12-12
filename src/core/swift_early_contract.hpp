@@ -13,6 +13,24 @@ inline Admission admit(const char* flag, bool t1, bool tape, bool pp4, bool reco
     return pp4 && !record && !pending_hc ? Admission::on : Admission::invalid;
 }
 
+enum class Splice { off, on, audit, invalid };
+inline Splice splice_mode(const char* flag, Admission early) {
+    if (!flag || !std::strcmp(flag, "0")) return Splice::off;
+    if (early != Admission::on) return Splice::invalid;
+    if (!std::strcmp(flag, "1")) return Splice::on;
+    if (!std::strcmp(flag, "audit")) return Splice::audit;
+    return Splice::invalid;
+}
+
+inline int splice_offset(Splice mode, int T) {
+    return (mode == Splice::on || mode == Splice::audit) && (T == 4 || T == 6 || T == 8) ? 2 : 0;
+}
+
+template<class Pick>
+bool identical_pick(const Pick& a, const Pick& b) {
+    return a.id == b.id && a.bad == b.bad && !std::memcmp(&a.value, &b.value, sizeof(float));
+}
+
 template<class Sampling>
 bool neutral(const Sampling& s, bool history, bool speculative) {
     return s.greedy && s.temperature <= 0.0f && !history && !speculative && !s.logit_bias &&

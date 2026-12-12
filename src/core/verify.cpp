@@ -2898,9 +2898,15 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 phase_stamp(Q4Phase::HeadInputDone, int(g.n_layers));
                 if (top_active(T)) {
                     head_split_publish(xq_, T*kTopInput, hs_in_d_, hs_seq_d_, hs_ctr_, cs);
-                    if (!target_rows(head_->weights(), xq_, head_logits_, T, cs))
-                        throw std::runtime_error("target TP4: local Q8 rows unavailable");
-                    head_pick(head_logits_, T, kTopRows, arg_scratch_, static_cast<HeadPick*>(top_local_), cs);
+                    const int skip = swift::splice_offset(splice_, T);
+                    auto project = [&](int start, HeadPick* dest) {
+                        if (!target_rows(head_->weights(), xq_ + start*kTopInput, head_logits_, T-start, cs))
+                            throw std::runtime_error("target TP4: local Q8 rows unavailable");
+                        head_pick(head_logits_, T-start, kTopRows, arg_scratch_, dest+start, cs);
+                    };
+                    auto* picks = static_cast<HeadPick*>(top_local_);
+                    project(skip, picks);
+                    if (skip && splice_ == swift::Splice::audit) project(0, picks+kTopPicks);
                     // Comparator only: run the unchanged head and sampler below on the same input.
                     if (top_check_) native_mmvq(head_->type(), head_->weights(), xq_, head_logits_, (int)N, (int)n_vocab_, T, cs);
                 } else if (dense_peers_.active(T)) {
@@ -4182,8 +4188,7 @@ bool Verifier::run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiF
         owner_lost_ = true;
         err = std::string("verify: ") + cudaGetErrorString(se); return false;
     }
-    if (!target_submitted || (top_active(T) && !top_finish(T, err))) return false;
-    if (verdict_.enabled && T >= 4 && top_active(T) && !verdict_check(T, tokens, err)) return false;
+    if (!target_submitted || (top_active(T) && !top_finish(T, tokens, err))) return false;
     if (ep_window_ && ep_window_->active(T) && !ep_window_->finish_stage(device_, err)) return false;
     if (!ep_helper_.finish(err) || !dense_peers_.finish(err)) return false;
     dense_round.complete=true;

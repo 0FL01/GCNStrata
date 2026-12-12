@@ -5371,6 +5371,11 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "STRATA_SWIFT_EARLY must be 0 or 1; requires live PP4 Swift with GPU checkpoints and materialized final HC\n");
         return 2;
     }
+    const auto splice = strata::core::swift::splice_mode(std::getenv("STRATA_SWIFT_SPLICE"), early);
+    if (splice == strata::core::swift::Splice::invalid) {
+        std::fprintf(stderr, "STRATA_SWIFT_SPLICE must be 0, 1 or audit; requires active STRATA_SWIFT_EARLY=1\n");
+        return 2;
+    }
     std::shared_ptr<strata::core::dflash2_qwen::Drafter> df2;
     int df2_dev = -1;
     if (const char* dfp = std::getenv("STRATA_DFLASH2"); dfp != nullptr && dfp[0] != 0) {
@@ -10178,7 +10183,7 @@ int main(int argc, char** argv) {
             try {
                 const size_t primary_floor = floor_bytes(o.vram_reserve_mib), later_floor = floor_bytes(later);
                 if (df2_head4) df2->split_head(true, primary_floor, later_floor);
-                if (target_tp && !ver.prepare_target_tp4(primary_floor, later_floor, target_check, err, swift_early.get())) {
+                if (target_tp && !ver.prepare_target_tp4(primary_floor, later_floor, target_check, err, swift_early.get(), splice)) {
                     std::fprintf(stderr, "strata serve: target TP4 admission failed: %s\n", err.c_str());
                     return 1;
                 }

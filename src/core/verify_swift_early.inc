@@ -108,7 +108,7 @@ bool Verifier::verdict_launch(std::string& err) {
     return true;
 }
 
-bool Verifier::verdict_check(int T, const int32_t* tokens, std::string& err) {
+bool Verifier::verdict_read(int T, kernels::HeadPick* pair, std::string& err) {
     using namespace strata::kernels;
     auto& v=verdict_;
     if (__atomic_load_n(v.host+16,__ATOMIC_ACQUIRE)!=v.seq) {
@@ -117,20 +117,13 @@ bool Verifier::verdict_check(int T, const int32_t* tokens, std::string& err) {
     if (std::memcmp(v.host+48,hs_in_h_,kEarlyInput)) {
         err="Swift early: packed input mismatch T="+std::to_string(T); return false;
     }
-    HeadPick result[2];
-    std::memcpy(result,v.host+32,sizeof result);
+    std::memcpy(pair,v.host+32,2*sizeof(HeadPick));
     for (int t=0;t<2;++t) {
-        const auto ref=merge_head_picks(static_cast<const HeadPick*>(top_results_)+t,kTopRows);
-        swift::normalize(result[t],int(kEarlyRows));
-        if (result[t].id!=ref.id || result[t].bad!=ref.bad ||
-            std::memcmp(&result[t].value,&ref.value,sizeof(float))) {
-            err="Swift early: pick id/value/nonfinite mismatch"; return false;
+        // A genuine nonfinite remains a window failure (#879), not a missing pick.
+        if (pair[t].id < 0 || pair[t].id > int(kEarlyRows) || pair[t].bad > 1 ||
+            (!swift::normalize(pair[t],int(kEarlyRows)) && !pair[t].bad)) {
+            err="Swift early: malformed pick"; return false;
         }
-    }
-    // Compare both predictions to their NEXT input, including row 2 in the next pair.
-    const int rejected=h_out_[0]!=tokens[1] ? 1 : h_out_[1]!=tokens[2] ? 2 : 0;
-    if (!swift_early_->finish(rejected)) {
-        err="Swift early body drain or depth mismatch"; return false;
     }
     return true;
 }

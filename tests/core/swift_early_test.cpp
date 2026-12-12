@@ -1,5 +1,6 @@
 // CPU only: c++ -std=c++17 tests/core/swift_early_test.cpp -o swift-early-test
 #include "../../src/core/swift_early_contract.hpp"
+#include "../../include/strata/kernels/verify_kernels.hpp"
 #include <cassert>
 #include <initializer_list>
 #include <limits>
@@ -23,6 +24,29 @@ int main() {
     assert(admit("1",false,false,true,false,true)==A::invalid);
     assert(admit("1",true,false,false,false,false)==A::off); // bare T1
     assert(admit("1",false,true,false,false,false)==A::off); // forced tape, no HEAD4
+    using S = swift::Splice;
+    assert(swift::splice_mode(nullptr,A::on)==S::off);
+    assert(swift::splice_mode("0",A::off)==S::off);
+    assert(swift::splice_mode("1",A::on)==S::on);
+    assert(swift::splice_mode("audit",A::on)==S::audit);
+    assert(swift::splice_mode("audit",A::off)==S::invalid);
+    assert(swift::splice_mode("1",A::invalid)==S::invalid);
+    assert(swift::splice_mode("2",A::on)==S::invalid);
+    using namespace strata::kernels;
+    for (int T=1; T<=9; ++T) {
+        assert(!swift::splice_offset(S::off,T));
+        for (auto mode : {S::on,S::audit})
+            assert(swift::splice_offset(mode,T)==((T==4 || T==6 || T==8) ? 2 : 0));
+    }
+    // A nonwinning shard of the last rejected row must still poison the window.
+    HeadPick shards[4*kVerifyMaxT]{};
+    shards[7] = {-0.f,3,0};
+    shards[3*kVerifyMaxT+7] = {-1.f,1,1};
+    const auto tail = merge_head_picks(shards+7,62080);
+    assert(swift::identical_pick(tail,HeadPick{-0.f,3,1}));
+    assert(!swift::identical_pick(tail,HeadPick{0.f,3,1}));
+    assert(!swift::identical_pick(tail,HeadPick{-0.f,3,0}));
+    assert(!swift::identical_pick(tail,HeadPick{-0.f,4,1}));
     Sampling s;
     assert(swift::neutral(s,false,false));
     assert(!swift::neutral(s,true,false) && !swift::neutral(s,false,true));
