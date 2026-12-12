@@ -292,6 +292,7 @@ __global__ void __launch_bounds__(256) attention_parts(const float* q, const flo
     if (s == 0) { o[kH] = m; o[kH + 1] = l; }
 }
 
+template <bool Stream = false>
 __global__ void attention_merge(const float* partial, int parts, int nq, float* out) {
     __shared__ float ws[kMaxParts], denom;
     const int g = blockIdx.x, qi = blockIdx.y, d = threadIdx.x;
@@ -315,7 +316,18 @@ __global__ void attention_merge(const float* partial, int parts, int nq, float* 
     }
     __syncthreads();
     float a = 0.f;
-    for (int c = 0; c < parts; ++c) a = fmaf(ws[c], p[c * stride + d], a);
+    if constexpr (Stream) {
+        // Issue independent loads before the dependent, ordered FP32 fold.
+        int c = 0;
+        for (; c + 16 <= parts; c += 16) {
+            float tile[16];
+#pragma unroll
+            for (int j = 0; j < 16; ++j) tile[j] = p[(c + j) * stride + d];
+#pragma unroll
+            for (int j = 0; j < 16; ++j) a = fmaf(ws[c+j], tile[j], a);
+        }
+        for (; c < parts; ++c) a = fmaf(ws[c], p[c * stride + d], a);
+    } else for (int c = 0; c < parts; ++c) a = fmaf(ws[c], p[c * stride + d], a);
     out[(qi / 4 * kQHeads + g * 4 + qi % 4) * kH + d] = a / denom;
 }
 
@@ -915,6 +927,13 @@ struct Drafter::Impl {
         check(cudaGetLastError(), "append DFlash2 context");
     }
     void block_packed(int32_t anchor, int64_t p, int n) {
+        static const int mode = [] {
+            const char* val = std::getenv("STRATA_DRAFT_PV");
+            const std::string arg = val ? val : "0";
+            if (arg.size() != 1 || arg[0] < '0' || arg[0] > '3') throw std::invalid_argument("STRATA_DRAFT_PV: expected 0..3");
+            if (arg[0] != '0') std::fprintf(stderr, "DRAFT_PV mode=%c packed\n", arg[0]);
+            return arg[0] - '0';
+        }();
         embed_rows(anchor, n);
         const int64_t first = empty ? p : std::max(lo, p - (kWindow - (kQ4Lite ? 1 : n)));
         const int visible = int(p - first), np = ceil_div(visible + n, kChunk);
@@ -926,8 +945,10 @@ struct Drafter::Impl {
             packed_product(l.qkv, aq, {{q, k, v}, {kQ, kKV, kKV}}, n, layout, st);
             norm_rope_kernel<<<dim3(kQHeads, n), 64, 0, st>>>(q, l.qn, freq, qr, p);
             norm_rope_kernel<<<dim3(kKVHeads, n), 64, 0, st>>>(k, l.kn, freq, kr, p);
-            attend3_part_kernel<<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc, l.vc, first, visible, n, partial);
-            attention_merge<<<dim3(kAttnGroups, n * 4), kH, 0, st>>>(partial, np, n * 4, att);
+            if (mode & 1) attend3_part_kernel<true><<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc, l.vc, first, visible, n, partial);
+            else attend3_part_kernel<false><<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc, l.vc, first, visible, n, partial);
+            if (mode & 2) attention_merge<true><<<dim3(kAttnGroups, n * 4), kH, 0, st>>>(partial, np, n * 4, att);
+            else attention_merge<false><<<dim3(kAttnGroups, n * 4), kH, 0, st>>>(partial, np, n * 4, att);
             quantize(att, kQ, n, aq);
             dense(l.po, aq, projected, n, 2);
             conv_kernel<<<conv_grid, 256, 0, st>>>(projected, dyn, l.abase, 1, x);
@@ -959,7 +980,7 @@ struct Drafter::Impl {
             if (l.kc_reference)
                 attention_parts<<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc_reference, l.vc_reference, first, visible, n, partial);
             else attention_parts<<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc, l.vc, first, visible, n, partial);
-            attention_merge<<<dim3(kAttnGroups, n * 4), kH, 0, st>>>(partial, np, n * 4, att);
+            attention_merge<false><<<dim3(kAttnGroups, n * 4), kH, 0, st>>>(partial, np, n * 4, att);
             linear(l.o, activation(att, kQ, n), projected, n);
             conv_kernel<<<conv_grid, 256, 0, st>>>(projected, dyn, l.abase, 1, x);
             rms_kernel<<<n, 256, 0, st>>>(x, l.fn, h);

@@ -256,6 +256,7 @@ __global__ void __launch_bounds__(256) planar_kernel(
     }
 }
 
+template<bool DotPV>
 __global__ void __launch_bounds__(256) attend3_part_kernel(const float* __restrict__ q, const float* __restrict__ kb,
                                                             const float* __restrict__ vb, const __half* __restrict__ kc,
                                                             const __half* __restrict__ vc, int64_t lo0,
@@ -319,6 +320,21 @@ __global__ void __launch_bounds__(256) attend3_part_kernel(const float* __restri
     __syncthreads();
     if (qi >= nq) return;
     float acc[16] = {};
+    if constexpr (DotPV) {
+        // Each lane owns 16 output channels. Pair neighboring keys in
+        // registers; a missing odd tail has both p and v equal to zero.
+        // Only draft PV changes precision, softmax denominators stay FP32.
+#pragma unroll 4
+        for (int j = 0; j < kChunk; j += 2) {
+            const __half2 prob = __floats2half2_rn(p[qi][j], p[qi][j+1]);
+#pragma unroll
+            for (int d = 0; d < 8; ++d) {
+                const __half2 a = vs[j][sub * 8 + d], b = vs[j+1][sub * 8 + d];
+                acc[2*d] = __builtin_amdgcn_fdot2(prob, __halves2half2(__low2half(a), __low2half(b)), acc[2*d], false);
+                acc[2*d+1] = __builtin_amdgcn_fdot2(prob, __halves2half2(__high2half(a), __high2half(b)), acc[2*d+1], false);
+            }
+        }
+    } else
     for (int j = 0; j < min(kChunk, n_keys - k0); ++j) {
         const float pj = p[qi][j];
 #pragma unroll
