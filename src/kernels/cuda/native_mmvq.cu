@@ -38,6 +38,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <type_traits>
+#include <cstdio>
 #include <cstring>
 #include <limits>
 #include <stdexcept>
@@ -3746,9 +3748,54 @@ bool qwen4_wave64_device() {
     return eligible;
 }
 
+int front_mode(int bit, int cols) {
+    static const int flags = [] {
+        const char* v = std::getenv("STRATA_WAVE14");
+        if (!v) return 0;
+        if (*v < '0' || *v > '4' || v[1]) throw std::invalid_argument("invalid STRATA_WAVE14");
+        return *v - '0';
+    }();
+    int device = -1;
+    if (cudaGetDevice(&device) != cudaSuccess || unsigned(device) >= 4) return 0;
+    static thread_local unsigned reports;
+    const unsigned key = 1u << (device*4 + (bit==2 ? 2 : cols-1));
+    if (!(reports & key)) {
+        reports |= key;
+        std::fprintf(stderr, "WAVE14 gpu=%d flags=%d %s C=%d\n",device,flags,bit==2?"QSA":"GDN",cols);
+    }
+    return flags == 4 ? 2 : int(bool(flags & bit));
+}
+
+// Only lane 0 may consume this result. After XOR 32, 16 and 8 only
+// lanes 0..7 are live for that output. For lanes 0..3, i+4 == i^4.
+// Keep the original addition tree and the quantized dot products.
+template<int Mode>
+__device__ __forceinline__ float q4_wave_sum_lane0(float a) {
+    float old = a;
+    if constexpr (Mode != 1) {
+#pragma unroll
+        for (int d = 32; d; d >>= 1) old += __shfl_xor(old, d, 64);
+        if constexpr (!Mode) return old;
+    }
+    a += __shfl_xor(a, 32, 64);
+    a += __int_as_float(__builtin_amdgcn_ds_swizzle(__float_as_int(a), (16 << 10) | 31));
+    a += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(a), 0x128, 15, 15, false));
+    a += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(a), 0x104, 15, 15, false));
+    a += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(a), 0x04e, 15, 15, false));
+    a += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(a), 0x0b1, 15, 15, false));
+    if constexpr (Mode == 2) {
+        if (!(threadIdx.x & 63) && __float_as_int(old) != __float_as_int(a)) {
+            printf("WAVE14_MISMATCH %d %d\n", int(blockIdx.x), int(threadIdx.x));
+            return __int_as_float(0x7fc00000);
+        }
+    }
+    return a;
+}
+
 #if defined(STRATA_GEOMETRY_Q4_LITE)
 // 1024 Q CTAs and 64 K + 64 V. Each wave owns adjacent rows in
 // one matrix. The same 16 blocks/step, lane dot and XOR64 as wave_launch.
+template<int Mode>
 __global__ __launch_bounds__(256) void qsa_front2_wave(
         const Q80Block* wq, const Q80Block* wk, const Q80Block* wv,
         const Q81Block* __restrict__ x, float* q, float* k, float* v) {
@@ -3775,9 +3822,7 @@ __global__ __launch_bounds__(256) void qsa_front2_wave(
     for (int t = 0; t < 2; ++t)
 #pragma unroll
         for (int r = 0; r < 2; ++r) {
-            float z = acc[t][r];
-#pragma unroll
-            for (int d = 32; d; d >>= 1) z += __shfl_xor(z, d, 64);
+            const float z = q4_wave_sum_lane0<Mode>(acc[t][r]);
             if (!lane) out[t * stride + row + r] = z;
         }
 }
@@ -3801,7 +3846,7 @@ __global__ void qsa_gate_q8_2(const float* attn, const float* qfull, Q81Block* y
 
 // Four waves per block. Each wave reuses the same activation lanes for two
 // QKV rows and one Z row. Keep native Q8's 16-block stride and XOR64 sum.
-template<int C>
+template<int C,int Mode>
 __global__ __launch_bounds__(256) void gdn_front_wave(
         const Q80Block* __restrict__ w, const Q80Block* __restrict__ wz,
         const Q81Block* __restrict__ x, float* __restrict__ y, float* __restrict__ z) {
@@ -3827,9 +3872,7 @@ __global__ __launch_bounds__(256) void gdn_front_wave(
     for (int r = 0; r < 3; ++r) {
 #pragma unroll
         for (int t = 0; t < C; ++t) {
-            float v = acc[r][t];
-#pragma unroll
-            for (int d = 32; d; d >>= 1) v += __shfl_xor(v, d, 64);
+            const float v = q4_wave_sum_lane0<Mode>(acc[r][t]);
             if (lane == 0) {
                 if (r == 2) z[t * 4096 + row] = v;
                 else y[t * 8192 + 2 * row + r] = v;
@@ -3844,8 +3887,15 @@ __global__ __launch_bounds__(256) void gdn_front_wave(
 bool native_qsa_front2(const void* wq, const void* wk, const void* wv, const void* xq,
                        float* q, float* k, float* v, void* stream) {
     if (g_wave_off || g_wave_lds || !g_multi_exact || native_q8_0_packed_enabled() || !qwen4_wave64_device()) return false;
-    qsa_front2_wave<<<1152, 256, 0, (cudaStream_t) stream>>>((const Q80Block*) wq, (const Q80Block*) wk,
-        (const Q80Block*) wv, (const Q81Block*) xq, q, k, v);
+    auto launch = [&](auto mode) {
+        qsa_front2_wave<decltype(mode)::value><<<1152,256,0,(cudaStream_t) stream>>>(
+            (const Q80Block*)wq,(const Q80Block*)wk,(const Q80Block*)wv,(const Q81Block*)xq,q,k,v);
+    };
+    switch (front_mode(2,2)) {
+        case 1: launch(std::integral_constant<int,1>{}); break;
+        case 2: launch(std::integral_constant<int,2>{}); break;
+        default: launch(std::integral_constant<int,0>{}); break;
+    }
     launch_check();
     return true;
 }
@@ -3868,8 +3918,16 @@ bool native_gdn_front(const void* qkv_weights, const void* z_weights, const void
     const auto* wz = static_cast<const Q80Block*>(z_weights);
     const auto* x = static_cast<const Q81Block*>(xq);
     auto s = static_cast<cudaStream_t>(stream);
-    if (cols == 1) gdn_front_wave<1><<<1024, 256, 0, s>>>(w, wz, x, qkv, z);
-    else gdn_front_wave<2><<<1024, 256, 0, s>>>(w, wz, x, qkv, z);
+    auto launch = [&](auto mode) {
+        constexpr int M = decltype(mode)::value;
+        if (cols == 1) gdn_front_wave<1,M><<<1024,256,0,s>>>(w,wz,x,qkv,z);
+        else gdn_front_wave<2,M><<<1024,256,0,s>>>(w,wz,x,qkv,z);
+    };
+    switch (front_mode(1,cols)) {
+        case 1: launch(std::integral_constant<int,1>{}); break;
+        case 2: launch(std::integral_constant<int,2>{}); break;
+        default: launch(std::integral_constant<int,0>{}); break;
+    }
     launch_check();
     return true;
 #else
