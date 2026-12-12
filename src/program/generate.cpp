@@ -5363,13 +5363,27 @@ int main(int argc, char** argv) {
     // Existing target/HEAD4 and GPU checkpoint admission above validates the
     // immutable four owners, resident experts, context, cache and live policy.
     const char* fuse_hc = std::getenv("STRATA_FUSE_HEAD_GR");
-    const auto early = strata::core::swift::admit(std::getenv("STRATA_SWIFT_EARLY"),
-        !std::getenv("STRATA_DFLASH2") && !df2_head4 && !target_tp && o.spec <= 2,
+    const bool reference_t1 = !std::getenv("STRATA_DFLASH2") && !df2_head4 && !target_tp && o.spec <= 2;
+    const auto early = strata::core::swift::admit(std::getenv("STRATA_SWIFT_EARLY"), reference_t1,
         bool(exact_replay), gpu_ckpt && df2_head4 && target_tp && micro4_price,
         std::getenv("STRATA_DFLASH2_RECORD") != nullptr, fuse_hc && *fuse_hc == '1');
     if (early == strata::core::swift::Admission::invalid) {
         std::fprintf(stderr, "STRATA_SWIFT_EARLY must be 0 or 1; requires live PP4 Swift with GPU checkpoints and materialized final HC\n");
         return 2;
+    }
+    const char* shortlist = std::getenv("STRATA_SWIFT_HEAD4_IDS");
+    if (shortlist) {
+        const char* causal = std::getenv("STRATA_DYMOO");
+        std::error_code ec;
+        if (!*shortlist || std::getenv("STRATA_DFLASH2_RECORD") || !o.serve ||
+            (!exact_replay && std::getenv("STRATA_DFLASH2_REPLAY"))) {
+            std::fprintf(stderr, "STRATA_SWIFT_HEAD4_IDS: invalid path or serving mode\n"); return 2;
+        }
+        if (reference_t1 || exact_replay) shortlist = nullptr;  // no live draft head in these gates
+        else if (early != strata::core::swift::Admission::on || !causal || std::strcmp(causal, "1") ||
+                 !std::filesystem::is_regular_file(shortlist, ec)) {
+            std::fprintf(stderr, "STRATA_SWIFT_HEAD4_IDS requires live causal Swift EARLY and a regular ID file\n"); return 2;
+        }
     }
     std::shared_ptr<strata::core::dflash2_qwen::Drafter> df2;
     int df2_dev = -1;
@@ -10177,7 +10191,7 @@ int main(int argc, char** argv) {
             }
             try {
                 const size_t primary_floor = floor_bytes(o.vram_reserve_mib), later_floor = floor_bytes(later);
-                if (df2_head4) df2->split_head(true, primary_floor, later_floor);
+                if (df2_head4) df2->split_head(true, primary_floor, later_floor, shortlist);
                 if (target_tp && !ver.prepare_target_tp4(primary_floor, later_floor, target_check, err, swift_early.get())) {
                     std::fprintf(stderr, "strata serve: target TP4 admission failed: %s\n", err.c_str());
                     return 1;
@@ -10186,8 +10200,9 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr, "strata serve: TP4 admission failed: %s\n", e.what());
                 return 1;
             }
-            if (df2_head4) std::fprintf(stderr, "strata serve: DFlash2 HEAD4 active: Q8 owners=0,1,2,3 rows=62080 prefill=%lld\n",
-                         (long long)o.prefill_chunk);
+            if (df2_head4) std::fprintf(stderr, "strata serve: DFlash2 HEAD4 active: Q8 owners=0,1,2,3 rows=%d prefill=%lld\n",
+                         shortlist ? 24576 : 62080, (long long)o.prefill_chunk);
+            if (shortlist) std::fprintf(stderr, "DFlash2 HEAD4 shortlist=98304 backoff_positions=32\n");
         }
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
         if (exact_on) {
@@ -13210,7 +13225,7 @@ int main(int argc, char** argv) {
                 const Clock::time_point c0 = Clock::now();
                 const int64_t a = std::max<int64_t>(df2_hi < 0 ? 0 : df2_hi, end - 2048);
                 const int64_t s0 = dq::sink_complete_from(a, end);
-                if (df2_hi >= 0 && s0 != df2_hi) { df2->reset(); if (swift_early) swift_early->gap(); df2_hi = -1; }   // a gap: start the context again
+                if (df2_hi >= 0 && s0 != df2_hi) { df2->reset(false); if (swift_early) swift_early->gap(); df2_hi = -1; }   // a gap: start the context again
                 for (int64_t q = s0; q < end;) {
                     const int cnt = (int) std::min<int64_t>({128, end - q, dq::sink_wrap_rows(q)});
                     const strata::core::OnDevice on(df2_dev);
@@ -13614,6 +13629,7 @@ int main(int argc, char** argv) {
             }
 
             if (swift_early) swift_early->report();
+            if (shortlist) df2->report_head4();
             if (df2 && dec_windows > 0) {
                 std::string depth;
                 for (int d = 0; d < 7; ++d)

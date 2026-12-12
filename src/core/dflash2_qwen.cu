@@ -1,6 +1,7 @@
 // Qwen stand-alone DFlash2. The two-tap conv, split attention, two-stage top-k,
 // and selector lattice are adapted from src/poly/inkling_dflash2.cu.
 #include "dflash2_qwen.hpp"
+#include "swift_head4.hpp"
 #include "strata/artifact/gguf_reader.hpp"
 
 #include <cuda_fp16.h>
@@ -1078,15 +1079,17 @@ Drafter::Drafter(const std::string& draft, const std::string& target, int device
     impl_->init(draft, target);
 }
 Drafter::~Drafter() = default;
-void Drafter::split_head(bool enabled, size_t primary_floor, size_t later_floor) {
+void Drafter::split_head(bool enabled, size_t primary_floor, size_t later_floor, const char* shortlist) {
 #ifdef STRATA_GEOMETRY_Q4_LITE
     auto& d = *impl_;
     if (enabled && !d.split) {
         if (d.device != 3 || !kQ4Lite || !d.packed || d.head_mode != 8 || !d.phead.codes || d.phead.q4)
             throw std::invalid_argument("head4 requires q4_lite GPU3 FAST1 packed Q8 head");
         OnDevice on(d.device);
+        if (shortlist && !d.causal) throw std::invalid_argument("HEAD4 shortlist requires causal draft");
+        check(cudaStreamSynchronize(d.st), "finish HEAD4 packing");
         auto split = std::make_unique<HeadSplit>();
-        split->init(d.phead, d.alloc<DeviceResult>(4), primary_floor, later_floor);
+        split->init(d.phead, d.alloc<DeviceResult>(4), primary_floor, later_floor, shortlist);
         d.split = std::move(split);
     }
     if (d.split) d.split->active = enabled;
@@ -1096,7 +1099,19 @@ void Drafter::split_head(bool enabled, size_t primary_floor, size_t later_floor)
 }
 
 cudaStream_t Drafter::stream() const { return impl_->st; }
-void Drafter::reset() {
+void Drafter::report_head4() const {
+#ifdef STRATA_GEOMETRY_Q4_LITE
+    if (impl_->split && impl_->split->ids) {
+        const auto& p = impl_->split->policy;
+        std::fprintf(stderr, "DFlash2 HEAD4 compact=%llu backoff=%llu misses=%llu\n",
+                     (unsigned long long)p.compact, (unsigned long long)p.full, (unsigned long long)p.misses);
+    }
+#endif
+}
+void Drafter::reset(bool new_request) {
+#ifdef STRATA_GEOMETRY_Q4_LITE
+    if (new_request && impl_->split) impl_->split->policy = {};
+#endif
     impl_->lo = impl_->hi = 0; impl_->empty = true;
 #ifdef STRATA_DFLASH2_INSPECT
     impl_->last_steps = 0;
@@ -1235,6 +1250,7 @@ Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* hos
         check(hipStreamIsCapturing(d.st, &status), "check DFlash2 stream capture");
         if (status != hipStreamCaptureStatusNone) throw std::runtime_error("head4 ask cannot be captured");
         pending.split = d.split.get();
+        if (d.split->ids) d.split->policy.choose(d.split->member.at(anchor), p);
     }
 #endif
     const auto mark = [&](int i) { if (timing) check(cudaEventRecord(d.events[i], d.st), "record ask timing"); };
@@ -1267,6 +1283,19 @@ Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* hos
     check(cudaStreamSynchronize(d.st), "complete DFlash2 ask");
 #ifdef STRATA_GEOMETRY_Q4_LITE
     pending.split = nullptr;
+    if (d.split && d.split->active && d.split->ids) {
+        for (int row = 0; row < steps; ++row) {
+            bool found = false;
+            for (int i = row * kTop; i < (row + 1) * kTop; ++i) {
+                const int id = d.readback->ids[i];
+                if (unsigned(id) >= kVocab || std::isnan(d.readback->unary[i]) ||
+                    (d.split->policy.sparse && !d.split->member[id]))
+                    throw std::runtime_error("invalid HEAD4 proposal slot");
+                found |= id == d.readback->tokens[row];
+            }
+            if (!found) throw std::runtime_error("HEAD4 token outside selector row");
+        }
+    }
 #endif
     if (timing) {
         check(cudaEventElapsedTime(&timing->layers_ms, d.events[0], d.events[1]), "time ask layers");
