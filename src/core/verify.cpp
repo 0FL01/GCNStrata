@@ -1,4 +1,5 @@
 // src/core/verify.cpp - see include/strata/core/verify.hpp.
+#include "strata/artifact/gguf_reader.hpp"
 #include "strata/core/batch_rows.hpp"
 #include "strata/core/qwen4_affine_gu_profile.hpp"
 #include "strata/kernels/dflash_qwen.hpp"
@@ -603,6 +604,10 @@ Verifier::~Verifier() {
         if (kv.second) cudaGraphExecDestroy(kv.second);
     for (auto& kv : commit_bm_)
         if (kv.second) cudaGraphExecDestroy(kv.second);
+    if (hc_pair_bank_) {
+        const OnDevice on(device_);
+        cudaFree(hc_pair_bank_);
+    }
     if (down5_bank_) {
         const OnDevice on(device_);
         cudaFree(down5_bank_);
@@ -1164,6 +1169,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     const bool tile_requested = fused_gr_tile32_requested();
     const bool tile_window = tile_requested && !batch_rec_ && !loop_steps_ && !remote_opt_ && !prof_on_ &&
                              !qcnt_ && hcs_ && strata::kernels::cpu::expert_layout().native;
+    if (hc_pair_bank_ && (!tile_window || !xq_ || !nat_xq_ || !m_plan_err_)) {
+        err = "HC_PAIR_REJECT incompatible capture";
+        return false;
+    }
     int tile_reads[2]{};
     const bool micro_trace = qwen4_micro_trace_requested() && T == 8;
     auto micro_stamp = [&](MicroTracePhase phase, int group = -1) {
@@ -1537,7 +1546,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             // Tile32 owns only a two-row group. Attention scratch starts at
             // zero; routed MoE and legacy QDEDUP both read absolute rows tb..te.
             // Do not change the forked shared expert's private quantization.
-            const bool tile = tile_window && n == 2;
+            const bool tile = hc_pair_bank_ || (tile_window && n == 2);
             if (tile) {
                 constexpr size_t block_bytes = 36;
                 const size_t stride = (N / 32) * block_bytes;
@@ -1546,6 +1555,18 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             }
             phase_stamp(half == 0 ? Q4Phase::Hc0Begin : Q4Phase::Hc1Begin, int(l));
             bool q8_written=false;
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+            if (hc_pair_bank_) {
+                const auto* bank = hc_pair_bank_ + (2 * (l - lb_) + half) * kPairWeightBytes;
+                if (!hc_pair_read(fa, n, xn_ + size_t(tb)*HC*N, hcs_, bank,
+                                  hc_pair_bank_ + 20*kPairWeightBytes, m_plan_err_ + 1, cs)) {
+                    err = "HC_PAIR_REJECT invalid row or graph launch";
+                    hc_capture_ok = false;
+                    return false;
+                }
+                q8_written = true;
+            } else
+#endif
             if (!strata::kernels::fused_gr_read_persist(fa,n,cs))
                 q8_written=fused_gr_read_multi(fa,n,xn_+(size_t)tb*HC*N,cs,(prof_on_&&grp==0)?prof_:nullptr,
                                              (int)(l*kProfPer+(half==0?27:30)),hcs_);
@@ -2703,6 +2724,11 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         if (!tile_requested) return;
         int pairs = 0;
         for (int grp = 0; grp < G; ++grp) pairs += te_[grp] - tb_[grp] == 2;
+        if (hc_pair_bank_) {
+            std::fprintf(stderr, "HC_PAIR_RECORD dev=%d T=%d groups=%d attn=%d ffn=%d pairs=%d\n",
+                         device_, T, G, tile_reads[0], tile_reads[1], pairs);
+            return;
+        }
         std::fprintf(stderr, "strata hc: device%d HC5 tile32 record T%d groups=%d attn=%d ffn=%d n2_groups=%d layers=%d\n",
                      device_, T, G, tile_reads[0], tile_reads[1], pairs, int(le_ - lb_));
     };
@@ -3222,6 +3248,75 @@ bool Verifier::ep_window_eligible() const {
 }
 
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+// After exact banks, head shards and checkpoints; no residency or context trade.
+bool Verifier::prepare_hc_pair(const std::string& trunk, std::string& err) try {
+    using namespace strata::kernels;
+    const OnDevice on(device_);
+    int current = -1;
+    if (cudaGetDevice(&current) != cudaSuccess || current != device_ || hc_pair_bank_ ||
+        exact_slots_.size() != 2560 || le_ - lb_ != 10 || !fused_gr_tile32_requested() ||
+        !h_plan_err_ || !m_plan_err_ || !hcs_ || qcnt_ || !xq_ || !nat_xq_) {
+        err = "requires fresh exact MICRO4 owner with counter-free HC5";
+        return false;
+    }
+    const int resident = hc_pair_resident(device_);
+    constexpr size_t bytes = 20 * kPairWeightBytes + kPairScratchBytes;
+    const size_t floor = exact_reserve_ + (512ull << 20);
+    size_t before = 0, after = 0, total = 0;
+    if (!resident || cudaMemGetInfo(&before, &total) != cudaSuccess || before < floor + bytes ||
+        cudaMalloc((void**)&hc_pair_bank_, bytes) != cudaSuccess) {
+        err = "resident_ctas=" + std::to_string(resident) + " free=" + std::to_string(before) +
+              " need=" + std::to_string(floor + bytes);
+        return false;
+    }
+    // NativeDense already checked directory spans. Preserve signed scales and
+    // bytes exactly, making every group a 32-byte aligned pair of vector loads.
+    strata::GgufFile gguf(trunk);
+    std::vector<uint8_t> host(kPairWeightBytes), check(kPairWeightBytes);
+    for (int i = 0; i < 20; ++i) {
+        const auto stem = "blk." + std::to_string(lb_ + i/2) + (i%2 ? ".hc_ffn_" : ".hc_attn_");
+        auto pack = [&](const char* part, int k, int rows, uint8_t* dst, int groups, int offset) {
+            const auto name = stem + part + ".weight";
+            const auto* t = gguf.find(name);
+            const size_t count = k/32 * rows;
+            if (!t || t->type != 8 || t->shape.size() != 2 || t->shape[0] != uint64_t(k) ||
+                t->shape[1] != uint64_t(rows) || t->offset > gguf.file_size()-gguf.data_start() ||
+                count*34 > gguf.file_size()-gguf.data_start()-t->offset || offset + count > size_t(groups)) {
+                err = "expected original Q8_0 " + name;
+                return false;
+            }
+            const auto* src = gguf.tensor_data(*t);
+            for (size_t j = 0; j < count; ++j, src += 34) {
+                if ((src[1] & 0x7c) == 0x7c) { err = "nonfinite scale " + name; return false; }
+                std::memcpy(dst + (offset+j)*32, src+2, 32);
+                std::memcpy(dst + groups*32 + (offset+j)*2, src, 2);
+            }
+            return true;
+        };
+        if (!pack("down", 8192, 256, host.data(), kPairDownGroups, 0) ||
+            !pack("inject", 8192, 4, host.data(), kPairDownGroups, 256*256) ||
+            !pack("up", 256, 8192, host.data()+kPairDownGroups*34, kPairUpGroups, 0)) return false;
+        auto* dst = hc_pair_bank_ + i*kPairWeightBytes;
+        if (cudaMemcpy(dst, host.data(), host.size(), cudaMemcpyHostToDevice) != cudaSuccess ||
+            cudaMemcpy(check.data(), dst, check.size(), cudaMemcpyDeviceToHost) != cudaSuccess || check != host) {
+            err = "upload/readback " + stem;
+            return false;
+        }
+    }
+    // Word 0 belongs to resident_plan. Word 1 stays sticky across graph replays.
+    h_plan_err_[1] = 0;
+    if (cudaMemGetInfo(&after, &total) != cudaSuccess || after < floor) {
+        err = "post-upload reserve";
+        return false;
+    }
+    std::fprintf(stderr, "HC_PAIR_READY dev=%d bytes=%zu free_before=%zu free_after=%zu startup_floor=%zu resident_ctas=%d readback=20\n",
+                 device_, bytes, before, after, floor, resident);
+    return true;
+} catch (const std::exception& e) {
+    err = e.what();
+    return false;
+}
+
 bool Verifier::prepare_exact(bool down, bool tail, size_t arena_bytes, size_t reserve, std::string& err) {
     using namespace strata::kernels;
     const OnDevice on(device_);
@@ -4151,6 +4246,10 @@ bool Verifier::run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiF
         if (se != cudaSuccess) { err = std::string("verify: ") + cudaGetErrorString(se); return false; }
         if (!ep_helper_.finish(err) || !dense_peers_.finish(err)) return false;
         if (handoff_failed(err)) return false;   // a middle stage of three or more: its own hand-in
+        if (hc_pair_bank_ && static_cast<volatile uint32_t*>(h_plan_err_)[1]) {
+            err = "HC_PAIR_NONFINITE owner " + std::to_string(device_);
+            return false;
+        }
         if (ar_on() && h_plan_err_ != nullptr && *(volatile uint32_t*) h_plan_err_ != 0) {   // #871, as below
             *(volatile uint32_t*) h_plan_err_ = 0;
             err = "verify: the all-resident plan met an expert that is not in VRAM (the residency table changed during the window)";
@@ -4188,6 +4287,10 @@ bool Verifier::run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiF
     if (!ep_helper_.finish(err) || !dense_peers_.finish(err)) return false;
     dense_round.complete=true;
     if (handoff_failed(err)) return false;   // a stale hand-off: nothing of this window is used
+    if (hc_pair_bank_ && static_cast<volatile uint32_t*>(h_plan_err_)[1]) {
+        err = "HC_PAIR_NONFINITE owner " + std::to_string(device_);
+        return false;
+    }
     if (ar_on() && h_plan_err_ != nullptr && *(volatile uint32_t*) h_plan_err_ != 0) {   // #871: refresh_ar saw the table whole
         *(volatile uint32_t*) h_plan_err_ = 0;
         err = "verify: the all-resident plan met an expert that is not in VRAM (the residency table changed during the window)";

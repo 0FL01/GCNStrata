@@ -111,6 +111,7 @@ public:
               const NativeHead* head, int max_t, std::string& err);
 
     // Validate every PP4 owner, including peers without a local sidecar.
+    bool prepare_hc_pair(const std::string& trunk, std::string& err);
     bool prepare_exact(bool down, bool tail, size_t arena_bytes, size_t reserve, std::string& err);
 
     /// Opt-in EP4 startup: all four linked/initialized PP4 owners are required.
@@ -518,6 +519,7 @@ private:
     unsigned long long* rr_stats_ = nullptr;   ///< STRATA_ROUTE_RESIDENT's counters on device_ (#1578); null: none
     std::atomic<bool> released_{false};  ///< #267: release_gpu_waits ran (maybe on the watchdog thread): no more windows
     std::vector<int32_t> exact_slots_;
+    uint8_t* hc_pair_bank_ = nullptr; // 20 body matrices and private plane scratch
     size_t exact_reserve_ = 0;
     bool exact_rejected_ = false;
     uint8_t* down5_bank_ = nullptr;       ///< Device-local Down sidecar, source pointers and pack status
