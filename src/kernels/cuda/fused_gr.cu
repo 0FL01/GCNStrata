@@ -2,6 +2,8 @@
 #include "strata/kernels/q8_1_finite.hpp"   // #606: q8_1_ds
 #include "strata/core/geometry.hpp"
 #include "strata/kernels/fused_gr.hpp"
+#include "strata/kernels/native_mmvq.hpp"
+#include "strata/kernels/iq_kernels.hpp"
 #include "strata/kernels/bf16_bits.hpp"
 #include "strata/kernels/verify_kernels.hpp"
 #include "strata/kernels/gfx_arch.hpp"
@@ -1331,6 +1333,7 @@ int env_variant() {
 
 // per device: the variant `fused_gr_check` chose (0 = not checked yet)
 std::atomic<int> g_variant[64];
+std::atomic<bool> g_tile_checked[64];
 
 
 #if STRATA_GR_FAST_BUILD
@@ -1410,7 +1413,7 @@ __device__ __forceinline__ float xor8(float v) {
 __device__ __forceinline__ void one_wait(unsigned* w, unsigned target);
 // k0, TT (the one-kernel read): the tokens k0 .. k0 + TT - 1 of the read (TT 0: all m.T of them, k0 0); each token's
 // outputs are computed exactly as when the block runs every token (the weights are only re-read)
-template <bool ONE, int TT = 0>
+template <bool ONE, int TT = 0, int TilePass = 0>
 __device__ __forceinline__ void up_fast_body(const GrMulti& m, const int bx, float* lo_s, float* g_s, unsigned* sync_w,
                                              const unsigned sync_n, const int k0 = 0) {
     float (*lo)[LR] = reinterpret_cast<float (*)[LR]>(lo_s);
@@ -1433,17 +1436,18 @@ __device__ __forceinline__ void up_fast_body(const GrMulti& m, const int bx, flo
             const FusedGrArgs& a = m.a[k0 + j];
             rv[p] = a.R[i];
             wn[p] = a.w_norm[i];
-            if (!ONE) rsc[p] = a.rs[c];
+            if (!ONE || TilePass == 2) rsc[p] = a.rs[c];
             if (apply) { bo[p] = a.bo_prev[d0 + dd]; ip[p] = a.inj_prev[c]; }
         }
     }
-    if (ONE) {
+    if (ONE && TilePass != 2) {
         one_wait(sync_w, sync_n);
 #pragma unroll
         for (int p = 0; p < 2; ++p)
             if (j < T) rsc[p] = m.a[k0 + j].rs[(grp + 32 * p) / UPM_COLS];
     }
-    for (int i = t; i < T * LR; i += THREADS) lo[i / LR][i % LR] = m.a[k0 + i / LR].lo[i % LR];
+    if constexpr (TilePass != 2)
+        for (int i = t; i < T * LR; i += THREADS) lo[i / LR][i % LR] = m.a[k0 + i / LR].lo[i % LR];
     __syncthreads();
 #pragma unroll
     for (int p = 0; p < 2; ++p) {
@@ -1471,6 +1475,7 @@ __device__ __forceinline__ void up_fast_body(const GrMulti& m, const int bx, flo
             g[j][c][dd] = x * sigmoidf_(mine);
         }
     }
+    if constexpr (TilePass != 0) return; // caller combines two disjoint g tiles
     __syncthreads();
     for (int i = t; i < T * UPM_COLS; i += THREADS) {
         const int k = i / UPM_COLS, col = i - k * UPM_COLS;
@@ -1533,7 +1538,22 @@ __device__ __forceinline__ void one_reset(unsigned* sy) {
 // 2 waves - 119 VGPRs, 120 blocks - T1 45.7 us; 3 waves 38.8 us; 4 waves spills: 70 us)
 #define STRATA_HC_ONE_WPE 3
 #endif
-template <int T, bool UP, int UPT, bool UCOL = true>
+// Only lanes 0..31 of wave zero participate, exactly one token and one Q8_1 group.
+__device__ __forceinline__ void one_quant32(const FusedGrArgs& a, int group, float x) {
+    const int lane = threadIdx.x;
+    float peak = fabsf(x), sum = x;
+#pragma unroll
+    for (int d = 16; d; d >>= 1) {
+        peak = fmaxf(peak, __shfl_xor(peak, d, 32));
+        sum += __shfl_xor(sum, d, 32);
+    }
+    const float scale = q8_1_finite(peak / 127.f);
+    GrQ81& out = reinterpret_cast<GrQ81*>(a.q8_mixed)[group];
+    out.qs[lane] = q8_1_quant(x, scale, peak);
+    if (!lane) out.ds = q8_1_ds(scale, sum);
+}
+
+template <int T, bool UP, int UPT, bool UCOL = true, bool Tile32 = false>
 __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMulti m) {
     extern __shared__ __align__(16) float4 hbuf[];   // down: 2 x [2][160] float4 (one token); up: lo [UPT][LR], g [UPT][HC][16]
     static_assert(T % UPT == 0, "whole up token groups");
@@ -1567,12 +1587,41 @@ __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMu
         float* sm = reinterpret_cast<float*>(hbuf);
         // the up body waits for the down blocks of its first token; the others (UPT > 1) here first
         for (int k = 1; k < UPT; ++k) one_wait(sy + 16 + k0 + k, ONE_ND);
-        up_fast_body<true, UPT>(m, bx, sm, sm + UPT * LR, sy + 16 + k0, ONE_ND, k0);
+        static_assert(!Tile32 || (T == 2 && UP && UPT == 1 && UCOL && UPM_COLS == 16));
+        constexpr int tiles = Tile32 ? 2 : 1;
+        if constexpr (Tile32) {
+            // Two serial 16-column passes retain the original 8-lane tree and
+            // prefetch just the first 64 rows. Second pass reuses immutable lo.
+            static_assert(LR + 2 * HC * UPM_COLS <= 2 * H_TILE);
+            float* g = sm + LR;
+            up_fast_body<true, 1, 1>(m, 2 * bx, sm, g, sy + 16 + k0, ONE_ND, k0);
+            up_fast_body<true, 1, 2>(m, 2 * bx + 1, sm, g + HC * UPM_COLS, nullptr, 0, k0);
+            __syncthreads();
+            if (threadIdx.x < 32) {
+                const int lane = threadIdx.x;
+                const float* col = g + (lane / 16) * HC * UPM_COLS + lane % 16;
+                float sum = 0.f;
+#pragma unroll
+                for (int c = 0; c < HC; ++c) sum += col[c * UPM_COLS];
+                const float x = sum / (float) HC;
+                m.a[k0].mixed[32 * bx + lane] = x;
+                one_quant32(m.a[k0], bx, x);
+            }
+        } else {
+            up_fast_body<true, UPT>(m, bx, sm, sm + UPT * LR, sy + 16 + k0, ONE_ND, k0);
+        }
         if (threadIdx.x == 0 && __hip_atomic_fetch_add(sy + 32, 1u, __ATOMIC_ACQ_REL, __HIP_MEMORY_SCOPE_AGENT) ==
-                                    (unsigned) (UPM_BLOCKS * (T / UPT) - 1))
+                                    (unsigned) (UPM_BLOCKS / tiles * (T / UPT) - 1))
             one_reset(sy);   // every block has passed its waits: the words are free for the next read
     }
 }
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+void launch_tile32(const GrMulti& m, cudaStream_t st) {
+    static_assert(N == 2048 && LR == 256 && HC == 4 && sizeof(GrQ81) == 36);
+    constexpr int blocks = (ONE_ND + UPM_BLOCKS / 2) * 2;
+    gr_one_kernel<2, true, 1, true, true><<<blocks, THREADS, 2 * H_TILE * sizeof(float), st>>>(m);
+}
+#endif
 // STRATA_HC_ONE_UPT: tokens per up block - 1 (default: the T = 1 block per token, the second token's w_up from L2) or
 // 0 = the window's T (w_up read once, but the T-token block spills at 3 waves: fused_gr_bench cold T2 55.1 vs 59.4 us)
 int one_upt() {
@@ -2304,7 +2353,8 @@ bool fused_gr_read_multi(const FusedGrArgs* a, int n_tok, float* xn_scratch, voi
             std::exit(1);
         }
     }
-    // S26 STRATA_QFUSE: every token needs its q8_1 destination and token 0 the counters; otherwise none is written
+    // Only legacy QFUSE has counters. Keep the staged fallbacks clear of
+    // counter-free destinations; only restore them at checked HC5 dispatch.
     bool q8 = a[0].q8_cnt != nullptr;
     for (int t = 0; t < n_tok; ++t) q8 = q8 && a[t].q8_mixed != nullptr;
     if (!q8)
@@ -2433,6 +2483,23 @@ bool fused_gr_read_multi(const FusedGrArgs* a, int n_tok, float* xn_scratch, voi
     }
     // the default read (STRATA_GR_V3 unset): v1, or the bitwise-equal v2 / v3 this card's check accepted
     const int variant = fused_gr_variant();
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+    if (variant == kHcOne && n_tok == 2 && hc_sync && !stamp_buf && !a[0].q8_cnt &&
+        a[0].q8_mixed && a[1].q8_mixed && fused_gr_tile32_requested() &&
+        !a[0].s_down && !a[0].s_up && !a[0].q8_down && !a[0].q8_up && gr_fast() && norm_fast_on() && one_upt() == 1) {
+        int dev = -1;
+        if (cudaGetDevice(&dev) == cudaSuccess && dev >= 0 && dev < 64 && g_tile_checked[dev].load()) {
+            for (int k = 0; k < 2; ++k) m.a[k].q8_mixed = a[k].q8_mixed;
+            launch_tile32(m, st);
+            const cudaError_t e = cudaGetLastError();
+            if (e != cudaSuccess) {
+                std::fprintf(stderr, "strata hc: tile32 launch: %s\n", cudaGetErrorString(e));
+                std::exit(1);
+            }
+            return true;
+        }
+    }
+#endif
     bool chunk = q4_chunk4 && n_tok > 4 && hc_sync && variant >= kHcOneDown && gr_fast() && norm_fast_on();
     for (int t = 0; chunk && t < n_tok; ++t)
         chunk = !m.a[t].s_down && !m.a[t].s_up && !m.a[t].q8_down && !m.a[t].q8_up && !m.a[t].q8_mixed;
@@ -2524,7 +2591,7 @@ namespace {
 /// 1..8 tokens, with and without the pending write; every output of split and staged compared with the plain read's
 /// bit for bit (and the plain read's with the single-token read's).  `why[v]` gets the first difference of variant
 /// v; false if the check itself could not run.
-bool fused_gr_selftest(bool ok_variant[6], std::string why[6]) {
+bool fused_gr_selftest(bool ok_variant[6], std::string why[6], bool& tile_ok) {
     constexpr int TM = kFusedGrMaxT;
     constexpr int NV = 6;   // sets: 0 = plain, 1 = split, 2 = staged, 3 = single-token, 4 = one-down, 5 = one (gfx906)
     std::mt19937 rng(20260930u);
@@ -2612,6 +2679,7 @@ bool fused_gr_selftest(bool ok_variant[6], std::string why[6]) {
     ok_variant[2] = ok_variant[3] = ok;
     ok_variant[4] = ok_variant[5] = ok;
     bool single_ok = ok;
+    tile_ok = ok && fused_gr_tile32_requested();
     for (int apply = 0; apply < 2 && ok; ++apply) {
         for (int T = 1; T <= TM && ok; ++T) {
             FusedGrArgs a[NV][TM];
@@ -2654,6 +2722,31 @@ bool fused_gr_selftest(bool ok_variant[6], std::string why[6]) {
             if (ok && T == 1 && single_ok && !all_same(set[3], set[0], T, apply, why[1])) single_ok = false;
             for (int v = 4; v < NV && ok; ++v)
                 if (ok_variant[v] && !all_same(set[0], set[v], T, apply, why[v])) ok_variant[v] = false;
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+            if (ok && T == 2 && tile_ok && ok_variant[kHcOne]) {
+                // Set 3 is only used at T1. Its unused R_out rows here fit
+                // three disjoint T2 images (tile, projection, routed MoE).
+                constexpr size_t row = N / 32 * sizeof(GrQ81), image = 2 * row;
+                static_assert((TM - 2) * D * sizeof(float) >= 3 * image);
+                auto* out = reinterpret_cast<uint8_t*>(set[3].R_out + 2 * D);
+                GrMulti m{};
+                m.xn = set[3].xn;
+                m.T = T;
+                m.sync = d_sync;
+                for (int k = 0; k < T; ++k) {
+                    m.a[k] = a[3][k];
+                    m.a[k].q8_mixed = out + k * row;
+                }
+                for (int rep = 0; rep < 3; ++rep) launch_tile32(m, st);
+                native_quantize_q8_1(set[5].mixed, out + image, N, T, st);
+                quantize_q8_1_rows(set[5].mixed, T, N, out + 2 * image, st);
+                auto words = [&](int i) { return reinterpret_cast<const float*>(out + i * image); };
+                tile_ok = all_same(set[5], set[3], T, apply, why[0]) &&
+                          same(set[5].xn, set[3].xn, T * D, "tile32 xn", T, apply, why[0]) &&
+                          same(words(1), words(0), image / 4, "tile32 native Q8", T, apply, why[0]) &&
+                          same(words(2), words(0), image / 4, "tile32 MoE Q8", T, apply, why[0]);
+            }
+#endif
         }
     }
     if (!single_ok && ok) {                            // the plain read itself disagrees with the single-token read
@@ -2671,6 +2764,18 @@ bool fused_gr_selftest(bool ok_variant[6], std::string why[6]) {
 }
 
 }  // namespace
+
+bool fused_gr_tile32_requested() {
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+    static const bool on = [] {
+        const char* e = std::getenv("STRATA_HC5_Q8");
+        return e && !std::strcmp(e, "1");
+    }();
+    return on;
+#else
+    return false;
+#endif
+}
 
 int fused_gr_variant() {
     int dev = 0;
@@ -2695,12 +2800,19 @@ void fused_gr_check() {
     }
     bool okv[6];
     std::string why[6];
-    const bool ran = fused_gr_selftest(okv, why);
+    bool tile_ok = false;
+    const bool ran = fused_gr_selftest(okv, why, tile_ok);
     int use = kHcPlain;
     if (want >= kHcOne && okv[kHcOne]) use = kHcOne;
     else if (want >= kHcOneDown && okv[kHcOneDown]) use = kHcOneDown;
     else if (want >= kHcStaged && okv[kHcStaged]) use = kHcStaged;
     else if (okv[kHcSplit]) use = kHcSplit;
+    if (fused_gr_tile32_requested()) {
+        const bool checked = ran && tile_ok && use == kHcOne && gr_fast() && norm_fast_on() && one_upt() == 1;
+        g_tile_checked[dev].store(checked);
+        std::fprintf(stderr, "strata hc: device%d HC5 tile32 T2 parity=%s (HC+XN+native/MoE Q8, apply=0/1) %s\n",
+                     dev, checked ? "PASS" : "DISABLED", why[0].c_str());
+    }
     g_variant[dev].store(use);
     if (!ran)
         std::fprintf(stderr, "strata hc: CUDA%d: the check of split/staged could not run (%s)\n", dev, why[0].c_str());
