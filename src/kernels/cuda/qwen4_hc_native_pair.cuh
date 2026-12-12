@@ -58,10 +58,62 @@ __device__ __forceinline__ int pair_dot(const int* w, PairPlanes x, int group) {
     }
     return 256 * h + l;
 }
+// Keep exactly the two float4s per thread in registers across the same
+// ordered RMS reduction. Pack the rounded XN, not the pre-RMS numerator.
+__device__ __forceinline__ void pair_norm_local(const GrMulti& m, PairPlanes x, int b) {
+    const int c = b % HC, i = threadIdx.x;
+    const auto& a = m.a[b / HC];
+    const float gain = a.apply ? 2.f * sigmoidf_(a.inj_prev[c] * .25f) : 0.f;
+    __shared__ float part[8], rs;
+    float4 v[2];
+    float ss = 0;
+#pragma unroll
+    for (int j = 0; j < 2; ++j) {
+        int col = 4 * (i + j * THREADS), pos = c * N + col;
+        auto r = *reinterpret_cast<const float4*>(a.R + pos);
+        if (a.apply) {
+            auto u = *reinterpret_cast<const float4*>(a.bo_prev + col);
+            r = make_float4(fmaf(u.x,gain,r.x), fmaf(u.y,gain,r.y),
+                            fmaf(u.z,gain,r.z), fmaf(u.w,gain,r.w));
+            *reinterpret_cast<float4*>(a.R_out + pos) = r;
+        }
+        float square = r.x*r.x + r.y*r.y + r.z*r.z + r.w*r.w;
+        ss += square;
+        auto g = *reinterpret_cast<const float4*>(a.w_norm + pos);
+        v[j] = make_float4(r.x*g.x,r.y*g.y,r.z*g.z,r.w*g.w);
+    }
+    float sum = warp_sum(ss);
+    if (!(i & 31)) part[i >> 5] = sum;
+    __syncthreads();
+    if (!i) {
+        float z = 0;
+        for (int j = 0; j < 8; ++j) z += part[j];
+        a.rs[c] = rs = rsqrtf(z / N + a.eps);
+    }
+    __syncthreads();
+    float peak = 0;
+#pragma unroll
+    for (int j = 0; j < 2; ++j) {
+        auto& r = v[j];
+        r = make_float4(r.x*rs,r.y*rs,r.z*rs,r.w*rs);
+        reinterpret_cast<float4*>(m.xn + b*N)[i + THREADS*j] = r;
+        peak = fmaxf(peak, fmaxf(fmaxf(fabsf(r.x),fabsf(r.y)), fmaxf(fabsf(r.z),fabsf(r.w))));
+    }
+    const float d = pair_peak(peak) / 32639.f;
+    if (!i) x.scale[b] = d;
+#pragma unroll
+    for (int j = 0; j < 2; ++j) {
+        int k = b*N + 4*(i + THREADS*j);
+        pair_encode(x,k,v[j].x,d); pair_encode(x,k+1,v[j].y,d);
+        pair_encode(x,k+2,v[j].z,d); pair_encode(x,k+3,v[j].w,d);
+    }
+}
+
+template<int Unroll>
 __device__ __forceinline__ void pair_project(const GrMulti& m, PairData p, int row) {
     const int lane = threadIdx.x & 63;
     float sum[2] = {};
-#pragma unroll 1
+#pragma unroll Unroll
     for (int c = 0; c < HC; ++c) {
         const int group = c * 64 + lane, g = row * 256 + group;
         const float d = float(p.down.scales[g]);
@@ -85,51 +137,94 @@ __device__ __forceinline__ void pair_project(const GrMulti& m, PairData p, int r
         }
     }
 }
-__device__ __forceinline__ void pair_up_native(const GrMulti& m, PairBank w, int t, int bx) {
+// Optional per-CTA wall clock only in a separate untimed instantiation.
+// A mark samples thread zero, not a new barrier or a fence.
+using PairTick = unsigned long long;
+template<bool Trace>
+__device__ __forceinline__ void pair_mark(PairTick* ticks, int stage) {
+    if constexpr (Trace) if (!threadIdx.x) ticks[4*blockIdx.x+stage] = wall_clock64();
+}
+
+template<bool Early, bool Trace>
+__device__ __forceinline__ void pair_up_native(const GrMulti& m, PairBank w, int t, int bx, PairTick* ticks) {
     __shared__ __align__(16) int8_t low[LR], high[LR];
     __shared__ float gate[HC][32];
     int i = threadIdx.x, j = i & 7, col = i >> 3, pos = 32 * bx + col;
     PairPlanes a{low, high, nullptr};
+    // All four immutable G32 records can be issued before the existing
+    // acquire. In contrast, lo and XN must stay after the acquire.
+    int words[HC][8];
+    float scales[HC];
+    __shared__ float xn[HC][32];
+    if constexpr (Early) {
+#pragma unroll
+        for (int c = 0; c < HC; ++c) {
+            int g = (c * N + pos) * 8 + j;
+#pragma unroll
+            for (int k = 0; k < 8; ++k) words[c][k] = w.codes[8*g+k];
+            scales[c] = float(w.scales[g]);
+        }
+    }
+    one_wait(m.sync + 16, pair_down);
+    pair_mark<Trace>(ticks,1);
     float x = m.a[t].lo[i];
-    float d = pair_peak(fabsf(x)) / 32639.f;
+    if constexpr (Early) {
+        // Each live lane fetches one element. Reuse the peak barrier and
+        // avoid keeping four strided loads live across the whole projection.
+        if (i < HC * 32) xn[i/32][i%32] = m.xn[t*D+(i/32)*N+32*bx+i%32];
+    }
+    // A lone NaN would otherwise be ignored by fmax and encoded as zero.
+    // For R1 make the scale infinite: all codes are zero and 0*inf makes
+    // the downstream mixed result nonfinite, rejected by the comparator.
+    float d = pair_peak(Early && !isfinite(x) ? INFINITY : fabsf(x)) / 32639.f;
     pair_encode(a, i, x, d);
     __syncthreads();
+    pair_mark<Trace>(ticks,2);
 #pragma unroll
     for (int c = 0; c < HC; ++c) {
         int row = c * N + pos, g = row * 8 + j;
-        float v = float(pair_dot(w.codes + 8 * g, a, j)) * float(w.scales[g]);
+        int dot = pair_dot(Early ? words[c] : w.codes + 8*g, a, j);
+        float v = float(dot) * (Early ? scales[c] : float(w.scales[g]));
         v = xor8(v) * d;
-        if (!j) gate[c][col] = m.xn[t * D + row] * sigmoidf_(v);
+        if (!j) gate[c][col] = Early ? sigmoidf_(v) : m.xn[t * D + row] * sigmoidf_(v);
     }
     __syncthreads();
     if (i < 32) {
         float s = 0;
 #pragma unroll
-        for (int c = 0; c < HC; ++c) s += gate[c][i];
+        for (int c = 0; c < HC; ++c) {
+            if constexpr (Early) s = __fadd_rn(s,__fmul_rn(xn[c][i],gate[c][i]));
+            else s += gate[c][i];
+        }
         m.a[t].mixed[32 * bx + i] = s * .25f;
         one_quant32(m.a[t], bx, s * .25f);
     }
+    pair_mark<Trace>(ticks,3);
 }
 // All producers precede every consumer, no grid barrier, no extra polling
 // point: one existing norm wait, then one existing Down wait per Up CTA.
 // A single producer writes BOTH tokens, hence one shared Down count.
-template<bool NativeUp>
-__global__ void __launch_bounds__(THREADS, 3) pair_grid(GrMulti m, PairData p) {
+template<int Mode, bool Trace = false>
+__global__ void __launch_bounds__(THREADS, (Mode >= 3 ? 4 : 3)) pair_grid(GrMulti m, PairData p, PairTick* ticks) {
+    pair_mark<Trace>(ticks,0);
     int b = blockIdx.x;
     if (b < pair_down) {
         if (b < 2 * HC) {
-            pair_norm(m, p.x, b);
+            if constexpr (Mode >= 4) pair_norm_local(m,p.x,b);
+            else pair_norm(m, p.x, b);
+            pair_mark<Trace>(ticks,1);
             one_signal(m.sync);
         }
         one_wait(m.sync, 2 * HC);
-        pair_project(m, p, 4 * b + threadIdx.x / 64);
+        pair_mark<Trace>(ticks,2);
+        pair_project<Mode >= 5 ? 2 : 1>(m, p, 4 * b + threadIdx.x / 64);
+        pair_mark<Trace>(ticks,3);
         one_signal(m.sync + 16);
         return;
     }
     int u = b - pair_down, t = u & 1, bx = u >> 1;
-    if constexpr (NativeUp) {
-        one_wait(m.sync + 16, pair_down);
-        pair_up_native(m, p.up, t, bx);
+    if constexpr (Mode >= 2) {
+        pair_up_native<(Mode >= 3),Trace>(m, p.up, t, bx, ticks);
     } else {
         __shared__ float sm[LR + 128];
         float* g = sm + LR;
@@ -151,8 +246,11 @@ __global__ void __launch_bounds__(THREADS, 3) pair_grid(GrMulti m, PairData p) {
 // Caller checks occupancy once per device before capture. The stream owns
 // zeroed kFusedGrSyncWords, xn, planes and outputs until completion. Never
 // share this storage between concurrent graphs or partially alias residuals.
-template<bool NativeUp>
-bool launch_pair(const GrMulti& m, PairData p, hipStream_t stream) {
+template<int Mode, bool Trace = false>
+bool launch_pair(const GrMulti& m, PairData p, hipStream_t stream, PairTick* ticks = nullptr) {
+    static_assert(Mode >= 1 && Mode <= 5);
+    constexpr bool NativeUp = Mode >= 2;
+    if (Trace && !ticks) return false;
     if (m.T != 2 || !m.sync || !m.xn || !p.down.codes || !p.down.scales ||
         !p.x.low || !p.x.high || !p.x.scale || p.x.low == p.x.high ||
         (NativeUp && (!p.up.codes || !p.up.scales))) return false;
@@ -163,7 +261,7 @@ bool launch_pair(const GrMulti& m, PairData p, hipStream_t stream) {
             (!NativeUp && (!a.w_up || a.w_up != m.a[0].w_up)) ||
             (a.apply && (!a.R_out || !a.bo_prev || !a.inj_prev || a.inj_prev == a.inject_out))) return false;
     }
-    pair_grid<NativeUp><<<pair_down + pair_up, THREADS, 0, stream>>>(m, p);
+    pair_grid<Mode,Trace><<<pair_down + pair_up, THREADS, 0, stream>>>(m, p, ticks);
     return true;
 }
 } // namespace

@@ -23,10 +23,13 @@ void cpu_check(const Frame& f, Pack& pack, const Source& w) {
     std::vector<int> q(width * channels);
     float d[HC] = {};
     for (int c = 0; c < channels; ++c) {
-      for (int i = 0; i < width; ++i) d[c] = std::max(d[c], fabsf(x[c*width+i]));
+      for (int i = 0; i < width; ++i) {
+        need(std::isfinite(x[c*width+i]), "nonfinite plane input");
+        d[c] = std::max(d[c], fabsf(x[c*width+i]));
+      }
       d[c] /= 32639.f;
       for (int i = c*width; i < (c+1)*width; ++i)
-        q[i] = d[c] ? int(nearbyintf(x[i]/d[c])) : 0;
+        q[i] = d[c] ? std::clamp(int(nearbyintf(x[i]/d[c])), -32639, 32639) : 0;
     }
     std::vector<float> out(rows);
     for (int r = 0; r < rows; ++r) {
@@ -64,7 +67,36 @@ void cpu_check(const Frame& f, Pack& pack, const Source& w) {
     }
     auto up = project(w.up, lo.data(), D, 1, LR);
     for (int i = 0; i < D; ++i) mixed[i%N] += x[i]*(1.f/(1.f+expf(-up[i])));
-    for (auto& v : mixed) v *= .25f;
+    for (auto& v : mixed) {
+      v *= .25f;
+      need(std::isfinite(v), "nonfinite CPU mix");
+    }
+    // Host diagnostic, not native Q8 byte parity. Report sensitivity to the
+    // actual consumer's G32 rounding boundaries relative to captured FLOW3.
+    int changed = 0;
+    float sm = 0, peak = 0;
+    double delta = 0, norm = 0;
+    for (int i = 0; i < N; i += 32) {
+      const float* base = f.f[7].data() + t*N + i;
+      float a = 0, b = 0, z = 0;
+      for (int j = 0; j < 32; ++j) {
+        a = std::max(a,fabsf(base[j]));
+        b = std::max(b,fabsf(mixed[i+j]));
+        z += mixed[i+j];
+        double e = double(mixed[i+j])-base[j];
+        delta += e*e;
+        norm += double(base[j])*base[j];
+      }
+      peak = std::max(peak,b);
+      sm = std::max(sm,fabsf(z));
+      auto code = [](float x,float p) {
+        return p == 0 ? 0.f : std::clamp(roundf(x/std::min(p/127.f,65504.f)), -127.f,127.f);
+      };
+      for (int j = 0; j < 32; ++j) changed += code(base[j],a) != code(mixed[i+j],b);
+    }
+    printf("{\"kind\":\"cpu_sensitivity\",\"changed_qs\":%d,\"peak\":%.9g,"
+           "\"max_abs_sum\":%.9g,\"rel_vs_flow3\":%.9g}\n",changed,peak,sm,
+           sqrt(delta/std::max(norm,1e-30)));
     printf("{\"kind\":\"cpu_planes_checked\",\"row\":%d,\"mixed_fnv\":\"%016llx\"}\n",
            t,(unsigned long long)hash(mixed,sizeof mixed));
   }

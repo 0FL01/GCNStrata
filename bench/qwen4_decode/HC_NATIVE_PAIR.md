@@ -78,3 +78,62 @@ readbacks outside event intervals. This is a cache-warm component screen,
 not a model throughput estimate. Seek <=28 us on both halves before a clean
 model comparison. Do not select this for serving without a coherent own
 T1/Tn, rollback, state, task and capacity qualification.
+
+## R1: move Up reads off the post-Down chain
+
+`~/strata-rd/swift19-hc/timing.log` (R0, `e75cf5e2`): eight actual paired
+body fixtures, nine forward/reverse cycles each, 32 graph nodes per replay.
+Median of fixture p50s: FLOW3 40.210, paired_down 36.122, paired_both 32.397
+us (31.205–32.485). All eight passed the own gates. Reaching 28 us requires
+another 4.397 us (13.57%). The 3.725 us hybrid-to-native difference includes
+occupancy, packing and the Up implementation; it is **not** an Up stage time.
+R0 contains no measured per-stage breakdown.
+
+The R0 disassembly has four sequential weight/scale loads, each followed by
+a divergent XN read and wait. No Up weights are requested before the Down
+acquire. The hidden image is read 64 times per token (128 KiB total), but
+it's two cache-hot 1 KiB rows. A single shared pack would need cross-CTA
+publication after all 256 hidden values exist. Keep the existing synchronization
+hierarchy and test overlap instead. The extra 4,456,448 logical Up weight bytes
+for two tokens are now issued before acquire; not a claim of DRAM traffic or
+of latency saved. Step through these additional arms against `paired_both`:
+
+1. `early_up`: prefetch all four G32 groups/lane into registers; load XN
+   coalesced after acquire into 512 B LDS using the existing peak barrier.
+   Explicit separate multiply/add preserves R0's rounded gate product.
+2. `local_norm`: keep the same two ordered float4s per thread across RMS,
+   store XN and pack directly from registers. Removes one CTA barrier and
+   64 KiB of global XN rereads across the eight norm items.
+3. `down2`: also unroll Down by two channels without changing FMA order.
+
+HIP 7.14 gfx906 Release: all three 64 VGPR, 0 scratch/spills, four waves per
+SIMD, 1,588 B LDS/CTA. First prototype held XN in four registers and spilled
+8 VGPR (20 B scratch/lane); not selected. Device ISA confirms eight
+`global_load_dwordx4` and four `global_load_ushort` before the first wait in
+all three arms, vs zero on R0. Require exact R0 A and B including both Q8
+components, the independent oracle, alias and occupancy checks. Hardware
+execution remains a separate gate.
+
+`HC_PAIR_TRACE=1` also runs five **untimed** `paired_both` diagnostic launches
+on frame A and validates outputs. `r0_landmarks_us` gives the last thread-zero
+marks from the earliest CTA entry at 40 ns/tick; norm/Down precede publication,
+Up marks acquire, packed hidden, and Q8 before reset. These are not globally
+synchronized phases. The per-CTA pack interval includes hidden load and both
+barriers. A max below 4.397 us argues against pack elimination alone under a
+fixed schedule, even before adding a publisher. Marked loads/stores can skew
+results. Use unmarked event timings for the decision.
+
+R0 measured mixed relative L2 vs GGUF FP32 (32 rows): median/max 0.00523%/
+0.01866%, vs FLOW3 0.05470%/0.12921%. XN and visible arrays must be finite,
+including hidden and residual; Q8 scales and sums must also be finite. A lone
+NaN hidden value could be ignored by maxabs and encoded to zero in R0. R1
+propagates an invalid hidden group through a nonfinite scale rather than
+silently dropping the bad code. Do not treat this as comprehensive input
+validation. The finite CPU fixture diagnostic found max |mixed| 12.95 and
+max |G32 sum| 18.37, far below FP16 saturation. Its FLOW3 comparison changed
+1,205/65,536 rounded Q8 codes; `native_vs_FLOW3` reports actual GPU deltas
+on a future run. No assertion of trajectory parity or task qualification.
+
+On an authorized idle GPU lab only, from `~/strata-rd/swift19-hc-r1`:
+`bash bench19r1.sh` checks the ELF, runs a traced gate and then all eight
+unmarked comparisons into a new `run.*` directory. No lifecycle commands.

@@ -56,7 +56,8 @@ template <class T> struct Buffer {
 };
 using strata::kernels::PairBank;
 const char *arm_name(int mode) {
-  constexpr const char *names[] = {"FLOW3", "paired_down", "paired_both"};
+  constexpr const char *names[] = {"FLOW3", "paired_down", "paired_both",
+      "early_up", "local_norm", "down2"};
   return names[mode];
 }
 struct Frame {
@@ -377,7 +378,7 @@ struct Op {
     inj.put(f.f[2].data(), T * HC);
     norm.put(f.f[8].data(), D);
   }
-  void execute(bool alias = false, bool oracle = false) {
+  void execute(bool alias = false, bool oracle = false, unsigned long long* ticks = nullptr) {
     namespace k = strata::kernels;
     k::GrMulti m{};
     m.T = T;
@@ -409,14 +410,22 @@ struct Op {
     }
     k::PairData p{w.qdown.view(), w.qup.view(), {low.p, high.p, scales.p}};
     if (oracle) {
-      k::staged_pair(m, p, mode == 2, oracle_codes.p, scales.p, stream);
+      k::staged_pair(m, p, mode >= 2, oracle_codes.p, scales.p, stream);
       k::native_quantize_q8_1(mixed.p, image.p, N, T, stream);
     } else if (!mode) {
       k::launch_tile32(m, stream);
-    } else if (mode == 1) {
-      need(k::launch_pair<false>(m,p,stream), "paired admission");
+    } else if (ticks) {
+      need(mode == 2 && k::launch_pair<2,true>(m,p,stream,ticks), "trace admission");
     } else {
-      need(k::launch_pair<true>(m,p,stream), "paired admission");
+      bool ok = false;
+      switch (mode) {
+        case 1: ok = k::launch_pair<1>(m,p,stream); break;
+        case 2: ok = k::launch_pair<2>(m,p,stream); break;
+        case 3: ok = k::launch_pair<3>(m,p,stream); break;
+        case 4: ok = k::launch_pair<4>(m,p,stream); break;
+        case 5: ok = k::launch_pair<5>(m,p,stream); break;
+      }
+      need(ok, "paired admission");
     }
     ck(hipGetLastError(), "HC launch");
   }
@@ -493,16 +502,52 @@ double percentile(std::vector<double> x, double q) {
   std::sort(x.begin(), x.end());
   return x[std::min(x.size() - 1, size_t(q * double(x.size() - 1)))];
 }
-template<bool Native> void admit(int cu) {
+template<int Mode, bool Trace = false> void admit(int cu) {
   namespace k = strata::kernels;
   int count = 0;
-  ck(hipOccupancyMaxActiveBlocksPerMultiprocessor(&count,k::pair_grid<Native>,256,0),
+  ck(hipOccupancyMaxActiveBlocksPerMultiprocessor(&count,k::pair_grid<Mode,Trace>,256,0),
      "pair occupancy");
-  // Native must fit its whole grid; the hybrid must at least match
-  // FLOW3's proven three-CTA/CU budget (65 producers, then consumers).
-  need(count * cu >= (Native ? k::pair_down+k::pair_up : 3*cu),
+  need(count * cu >= (Mode >= 2 ? k::pair_down+k::pair_up : 3*cu),
        "insufficient pair occupancy");
-  printf("{\"kind\":\"admission\",\"native_up\":%d,\"resident_ctas\":%d}\n", Native,count*cu);
+  printf("{\"kind\":\"admission\",\"arm\":\"%s\",\"trace\":%d,\"resident_ctas\":%d}\n",
+         arm_name(Mode), Trace, count*cu);
+}
+// Thread-zero landmarks from a distinct diagnostic dispatch. Not event
+// timings: last producer computation excludes its fence/counter publication.
+void trace_r0(Op& op, const Snapshot& expected) {
+  namespace k = strata::kernels;
+  using Tick = k::PairTick;
+  Buffer<Tick> ticks(4*(k::pair_down+k::pair_up));
+  for (int rep = 0; rep < 5; ++rep) {
+    ck(hipMemsetAsync(ticks.p,0,ticks.n*sizeof(Tick),op.stream), "clear trace");
+    op.execute(false,false,ticks.p);
+    ck(hipStreamSynchronize(op.stream), "trace drain");
+    auto t = ticks.get(ticks.n);
+    exact(op.snapshot(),expected,"trace changes result");
+    Tick start = t[0], norm = 0, down = 0, up = 0, acquired = 0, packed = 0;
+    std::vector<double> pack_us, dot_tail_us;
+    for (int i = 0; i < k::pair_down+k::pair_up; ++i) {
+      auto* a = t.data()+4*i;
+      need(a[0] && a[0]<=a[2] && a[2]<=a[3], "trace order");
+      start = std::min(start,a[0]);
+      if (i < 8 || i >= k::pair_down)
+        need(a[0]<=a[1] && a[1]<=a[2], "trace middle order");
+      if (i < 8) norm = std::max(norm,a[1]);
+      if (i < k::pair_down) down = std::max(down,a[3]);
+      else {
+        acquired = std::max(acquired,a[1]);
+        packed = std::max(packed,a[2]);
+        up = std::max(up,a[3]);
+        pack_us.push_back((a[2]-a[1])*.04);
+        dot_tail_us.push_back((a[3]-a[2])*.04);
+      }
+    }
+    printf("{\"kind\":\"r0_landmarks_us\",\"rep\":%d,\"last_norm\":%.3f,"
+           "\"last_down\":%.3f,\"last_acquire\":%.3f,\"last_pack\":%.3f,\"last_q8\":%.3f,"
+           "\"cta_pack_p50\":%.3f,\"cta_pack_max\":%.3f,\"cta_up_tail_p50\":%.3f}\n",
+           rep,(norm-start)*.04,(down-start)*.04,(acquired-start)*.04,(packed-start)*.04,
+           (up-start)*.04,percentile(pack_us,.5),percentile(pack_us,1),percentile(dot_tail_us,.5));
+  }
 }
 } // namespace
 
@@ -542,8 +587,10 @@ int main(int argc, char **argv) {
     ck(hipGetDeviceProperties(&prop,dev), "device properties");
     need(prop.warpSize == 64 && prop.multiProcessorCount == 60 &&
          !strncmp(prop.gcnArchName, "gfx906", 6), "require Vega20 60 CU");
-    admit<false>(prop.multiProcessorCount);
-    admit<true>(prop.multiProcessorCount);
+    const int cu = prop.multiProcessorCount;
+    admit<1>(cu); admit<2>(cu); admit<3>(cu); admit<4>(cu); admit<5>(cu);
+    const bool trace = std::getenv("HC_PAIR_TRACE") && !strcmp(std::getenv("HC_PAIR_TRACE"),"1");
+    if (trace) admit<2,true>(cu);
     Weights weights(pack, a, source);
     strata::kernels::fused_gr_check();
     need(strata::kernels::fused_gr_variant() == 5 &&
@@ -559,7 +606,8 @@ int main(int argc, char **argv) {
                 "repeats\":%d}\n",
                 repeats);
     const int t = int(a.h[6]);
-    constexpr int arms = 3;
+    constexpr int arms = 6;
+    Snapshot r0_b, flow_b;
     std::array<std::unique_ptr<Op>, arms> op;
     std::array<Snapshot, arms> own;
     for (int mode = 0; mode < arms; ++mode) {
@@ -572,6 +620,26 @@ int main(int argc, char **argv) {
       arm.run();
       auto own_b = arm.snapshot();
       errors(own_b, ref_b, b, arm_name(mode));
+      if (!mode) flow_b = own_b;
+      if (mode == 2) {
+        r0_b = own_b;
+        int qs = 0, ds = 0;
+        for (int n = 0; n < 2; ++n) {
+          auto& base = n ? flow_b.q8 : own[0].q8;
+          auto& native = n ? own_b.q8 : own[mode].q8;
+          need(base.size() == native.size(), "Q8 image extent");
+          for (size_t i = 0; i < base.size(); i += 36) {
+            ds += memcmp(base.data()+i,native.data()+i,4) != 0;
+            for (int j = 4; j < 36; ++j) qs += base[i+j] != native[i+j];
+          }
+        }
+        printf("{\"kind\":\"native_vs_FLOW3\",\"changed_qs_of_8192\":%d,"
+               "\"changed_ds_of_256\":%d}\n",qs,ds);
+      }
+      if (mode > 2) {
+        exact(own[mode],own[2],"r1 differs from r0 on A");
+        exact(own_b,r0_b,"r1 differs from r0 on B");
+      }
       if (mode) {
         for (auto *frame : {&a, &b}) {
           arm.bind(*frame);
@@ -596,6 +664,7 @@ int main(int argc, char **argv) {
       exact(arm.snapshot(), own[mode], "own eager/graph differs");
     }
     puts("{\"kind\":\"gate\",\"staged_exact_AB\":true,\"alias_ABA\":true,\"xn_and_q8\":true}");
+    if (trace) trace_r0(*op[2], own[2]);
     for (int warm = 0; warm < 3; ++warm)
       for (auto &arm : op)
         arm->run();
