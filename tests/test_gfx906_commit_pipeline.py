@@ -67,6 +67,7 @@ void sink_tag_rows(int,int,int){std::abort();}
 }}
 static bool g_commit_async=false;
 struct Verifier {
+ bool top_poisoned_=false;
 CONTEXT
  bool can_defer_primary_commit(const PrimaryCommitContext&) const;
  bool commit(int,std::string&,const PrimaryCommitContext* =nullptr);
@@ -98,6 +99,11 @@ static void parallel_tests(){
  auto start=[](){reset();setenv("STRATA_COMMIT_PARALLEL","1",1);};
  auto quiet=[](){for(int i=0;i<4;++i)CHECK(inflight[i]==0);CHECK(device==0);};
  std::string err;
+ {
+  start();Verifier v[4];chain(v);for(auto& stage:v)stage.top_poisoned_=true;
+  CHECK(!v[0].commit(2,err));quiet();CHECK(order.empty());
+  CHECK(err.find("cannot commit a failed window")!=std::string::npos);err.clear();
+ }
  {
   start();Verifier v[4];chain(v);CHECK(v[0].commit(2,err));quiet();
   CHECK((order==std::vector<std::string>{"launch0","launch1","launch2","launch3","stream3","stream2","stream1","stream0"}));

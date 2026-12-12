@@ -59,7 +59,7 @@ int cudaStreamEndCapture(void*, cudaGraph_t* graph) { step("end"); *graph = &gra
 int cudaGraphDestroy(cudaGraph_t) { step("destroy"); return 0; }
 int cudaGraphUpload(cudaGraphExec_t, void*) { step("upload"); return failure == upload || failure == upload_and_sync; }
 int cudaStreamSynchronize(void*) { step("sync"); return failure == sync || failure == upload_and_sync; }
-int cudaGraphExecDestroy(cudaGraphExec_t) { std::abort(); }
+int cudaGraphExecDestroy(cudaGraphExec_t g) { CHECK(g == &exec_handle); step("free-exec"); return 0; }
 
 // Architecture helpers are inactive in the serial PP capture fixture. Their
 // admission stays in the extracted method; only device work is stubbed here.
@@ -90,7 +90,10 @@ int hipGraphKernelNodeGetParams(hipGraphNode_t, hipKernelNodeParams*) { std::abo
 const char* hipKernelNameRefByPtr(void*, void*) { std::abort(); }
 
 struct Verifier {
-    bool ar_off_ = false;
+    bool ar_off_ = false, top_chain_ = false, picks = false;
+    cudaGraphExec_t top_exec_[4] = {};
+    bool top_active(int T) const { return top_chain_ && picks && T == 2; }
+    cudaGraphExec_t& window_exec(int T) { return top_active(T) ? top_exec_[T] : (ar_off_ ? exec_nr_[T] : exec_[T]); }
     cudaGraphExec_t exec_[4] = {}, exec_nr_[4] = {};
     void* cs_ = nullptr;
     Qwen4EpWindow* ep_window_ = nullptr;
@@ -171,6 +174,14 @@ int main() {
             }
         }
     }
+    for (bool compact : {false,true}) for (Failure f : {upload, sync, upload_and_sync}) {
+        Verifier v; v.top_chain_ = true; v.picks = compact; failure = f; expected_t = 2;
+        beats_before = progress().beats.load(); calls.clear(); std::string err;
+        CHECK(!v.capture(expected_t,err)); CHECK(progress().beats.load() == beats_before);
+        CHECK(err.find("owner graph upload/sync failed") != std::string::npos);
+        CHECK(calls.back() == "free-exec" && !v.top_exec_[2] && !v.exec_[2]);
+    }
+    std::puts("PASS: failed TP4 graphs are never reused");
     std::puts("PASS: begin/record/end/instantiate/upload/sync failures never beat; error behavior preserved");
 }
 '''
