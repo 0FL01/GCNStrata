@@ -5198,6 +5198,10 @@ int main(int argc, char** argv) {
     // STRATA_DFLASH2=<draft gguf> (opt-in, serve, no --mtp, --pipeline-windows 0): the native Qwen3.8 DFlash2 drafter
     // (src/core/dflash2_qwen.hpp) proposes up to 7 tokens a window.  It lives on STRATA_DFLASH2_DEV (default: the last
     // stage's GPU) and is allocated here, before the expert caches are sized, so they are sized around it.
+    if (!strata::core::qwen4_micro_shape().valid(strata::core::qwen4_micro_pipeline_setting(), o.spec)) {
+        std::fprintf(stderr, "strata generate: STRATA_Q4_MICRO_SHAPE requires MICROPIPE=4 spec8 and 1111 or two singles plus 1..3 pairs\n");
+        return 2;
+    }
     if (strata::core::qwen4_micro_pipeline_requested()) {
         const auto enabled=[](const char* name) { const char* v=std::getenv(name); return v && std::strcmp(v,"0"); };
         const int groups=strata::core::qwen4_micro_pipeline_setting();

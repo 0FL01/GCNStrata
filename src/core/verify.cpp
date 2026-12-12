@@ -1096,6 +1096,11 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         err = "verify: phase observer requires selected adaptive DFlash2, MICRO4 and capacity8";
         return false;
     }
+    const auto shape = qwen4_micro_shape();
+    if (!shape.valid(qwen4_micro_pipeline_setting(), max_t_)) {
+        err = "verify: invalid MICRO shape or missing MICRO4 capacity8";
+        return false;
+    }
     if (qwen4_micro_pipeline_requested()) {
         const int groups = qwen4_micro_pipeline_setting();
         if ((groups != 2 && groups != 4) || !kQ4Lite || g.n_layers != 40 || g.n_embd != 2048 ||
@@ -1110,7 +1115,7 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
             return false;
         }
         std::fprintf(stderr, "strata micro-pipeline: GPU%d layers%lld..%lld, up to%d groups/window; retained histories and full-window commit\n",
-                     device_, (long long)lb_, (long long)le_, groups);
+                     device_, (long long)lb_, (long long)le_, shape.count > groups ? shape.count : groups);
         if (strata::kernels::qwen4_micro_trace_requested() && !strata::kernels::qwen4_micro_trace_prepare(device_, err)) return false;
         if (strata::kernels::qwen4_phase_trace_requested() &&
             !strata::kernels::qwen4_phase_trace_prepare(device_, sh_stream_on(), err)) return false;
@@ -1153,7 +1158,9 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     const bool ple_on = ss.ple.ready() && ple_stage();
     auto Rt = [&](int t) { return R_ + (size_t) t * HC * N; };
     const bool micro_requested = qwen4_micro_pipeline_requested();
-    const int G = micro_requested ? qwen4_micro_pipeline_groups(T, qwen4_micro_pipeline_setting()) :
+    const auto shape = qwen4_micro_shape();
+    const bool forced = micro_requested && shape.matches(T);
+    const int G = forced ? shape.count : micro_requested ? qwen4_micro_pipeline_groups(T, qwen4_micro_pipeline_setting()) :
                                    (split_ && T >= 2 && !batch_rec_) ? 2 : 1;
     const bool micro = micro_requested && G > 1;
     const bool micro_trace = qwen4_micro_trace_requested() && T == 8;
@@ -1166,12 +1173,14 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         if (phase_width || (phase_trace && phase == Q4Phase::StageEntry))
             qwen4_phase_trace_mark(phase, T, layer, step_ + kStepPos, cs, route_ids);
     };
-    if (micro_requested && (G < 1 || G > 4 || !ar_on() || batch_rec_ || loop_steps_ || df_branch_ || g_side_mixer() ||
+    if (micro_requested && (G < 1 || G > (forced && T == 8 ? 5 : 4) || !ar_on() || batch_rec_ || loop_steps_ || df_branch_ || g_side_mixer() ||
                   prof_on_ || trace_m_ || h_bal_ || g_test_stall)) {
         err = "verify: micro-pipeline lost its ordinary all-resident window contract";
         return false;
     }
-    if (micro_requested)
+    if (forced)
+        std::fprintf(stderr, "strata micro-pipeline capture: GPU%d T%d groups%d shape=%s\n", device_, T, G, shape.rows);
+    else if (micro_requested)
         std::fprintf(stderr, "strata micro-pipeline capture: GPU%d T%d groups%d min2rows=1\n", device_, T, G);
     const bool ep4 = ep_window_ && ep_window_->active(T);
     if (qwen4_affine_gu::requested() && (!ar_on() || !affine_xq_ || G < 1 || G > 4 ||
@@ -1229,10 +1238,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         if (prof_on_ && grp == 0) gpu_stamp(prof_, (int) (l * kProfPer + i), cs);
         if (trace_m_ != nullptr) gpu_stamp(trace_m_, (int) ((l * kProfPer + i) * 2 + grp), cs);   // #649
     };
-    int tb_[4] = {0, (T + 1) / 2}, te_[4] = {G == 2 ? (T + 1) / 2 : T, T};
+    int tb_[5] = {0, (T + 1) / 2}, te_[5] = {G == 2 ? (T + 1) / 2 : T, T};
     if (micro) for (int group = 0; group < G; ++group) {
-        tb_[group] = qwen4_micro_pipeline_begin(T, G, group);
-        te_[group] = qwen4_micro_pipeline_begin(T, G, group + 1);
+        tb_[group] = forced ? shape.begin(group) : qwen4_micro_pipeline_begin(T, G, group);
+        te_[group] = forced ? shape.begin(group + 1) : qwen4_micro_pipeline_begin(T, G, group + 1);
     }
     // Each microbatch consumes its resident plan before the next layer/group.
     auto plan_slot = [&](int group) { return micro ? 0 : group; };
@@ -1256,7 +1265,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         return g_lfuse() && ar_on() && native_moe_combine_enabled() && dec_batch && n > 1 && n <= 8 &&
                shared_expert_native_bf16_enabled();
     };
-    bool sg_gated_[4] = {};   // per group: the combine applies the shared gate
+    bool sg_gated_[5] = {};   // per group: the combine applies the shared gate
     if (!batch_rec_) groups_[T] = G;
     // Programmatic dependent launch (pdl.hpp; sm_90+, opt-in: STRATA_DF_PDL=1): the window's quantizations and dense
     // projections may start while the kernel before them finishes, loading their weights before they wait for its

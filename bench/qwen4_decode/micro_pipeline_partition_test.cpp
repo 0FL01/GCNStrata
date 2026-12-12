@@ -24,5 +24,27 @@ int main() {
     static_assert(qwen4_micro_pipeline_groups(4,4)==2 && qwen4_micro_pipeline_groups(5,4)==2);
     static_assert(qwen4_micro_pipeline_groups(6,4)==3 && qwen4_micro_pipeline_groups(7,4)==3);
     static_assert(qwen4_micro_pipeline_groups(8,4)==4 && qwen4_micro_pipeline_groups(8,2)==2);
-    std::puts("PASS: all T1..8 partitions cover each row once, with balanced nonempty groups");
+    assert(qwen4_micro_shape(nullptr).valid(0,0));
+    assert(!qwen4_micro_shape("0").matches(4));
+    const char* invalid[] = {"", "1", "11", "111", "22", "11112", "122221", "121 ", "121,1221", "13", "1120"};
+    for (auto rows : invalid) assert(!qwen4_micro_shape(rows).valid(4,8));
+    int accepted = 0;
+    for (int n=1; n<=6; ++n) for (int mask=0; mask<(1<<n); ++mask) {
+        char rows[7] = {};
+        int width = 0;
+        for (int i=0; i<n; ++i) {
+            rows[i] = '1' + ((mask>>i)&1);
+            width += rows[i]-'0';
+        }
+        const auto shape = qwen4_micro_shape(rows);
+        if (!shape.valid(4,8)) continue;
+        ++accepted;
+        assert(!shape.valid(2,8) && !shape.valid(0,8) && !shape.valid(4,7));
+        assert(n==shape.count && n<=5 && (width==4 || width==6 || width==8));
+        for (int t=1; t<=8; ++t) assert(shape.matches(t)==(t==width));
+        assert(shape.begin(0)==0 && shape.begin(n)==width);
+        for (int i=0; i<n; ++i) assert(shape.begin(i+1)-shape.begin(i)==rows[i]-'0');
+    }
+    assert(accepted==20); // T4: 3 + all-single, T6: 6, T8: 10
+    std::puts("PASS: all T1..8 partitions cover each row once, balanced defaults and 20 single-width overrides");
 }

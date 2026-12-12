@@ -129,3 +129,23 @@ e12 matched stream-usage, 1556 warm generated, 11 processes. B4/6/7/8 perfect ta
 ### H-pp4-r7 — accepted on real tasks, V7 adaptive feedback is a confounder
 
 [Qualification](2026-12-12-architectural-frontier-r7.json), four gfx906 `fb515b60`. Same ELF 1556-token 136.56/136.41→145.51/145.26 with prior + wave + local GDN; prior alone 143.39, prior+wave 145.10. Direct 8/8, 137.647→142.545 t/s, 244.546→238.326 s TTCR with unchanged tasks and workspaces, replay stable 28/28 (17 exact draft counters). Both actual 349000+16 and append runs pass. Long diagnostic append decode 294/291 ms vs R6 264/264, not clean timing; investigate long-context width pricing. `8d7a167a` observer changes adaptive T4→T5; use `85b21630` ordered matching rather than treating marker overhead as a fixed tax.
+
+### H-pp9-groups — single-width MICRO bookends (unqualified)
+
+On `f2f0efd7`, vary only `env.STRATA_Q4_MICRO_SHAPE` in the native R8
+config. Missing or `0` keeps R8. Digits are group sizes; their sum selects
+one captured width, never the draft ask. MICROPIPE=4, spec8, resident PW0
+and existing guards still apply. Compare T4 `1111`, `121`, `112`, `211`
+against default 2+2 first, then T6 `1221` and T8 `12221` separately.
+Any permutation of two singles and 1–3 pairs is supported. A fifth group
+is T8-only; resident plan slot zero is reused, handoff flags rise to five,
+and the independent affine GU four-group limit remains in force.
+
+Prior `e0be8921` reports T4 G2/G4 81.20/73.37 t/s and no T2 gain before
+R8. In a balanced four-stage model, service 3/4 ms per single/pair gives
+T4 20 ms baseline, 18 ms all singles, 22 ms bookends (sum plus three
+slowest-group times). Bookends need real stage asymmetry to win; compare
+placements at equal work. PP3 alone cannot predict the result. Use matched
+ordered windows and separate warm prefixes; inspect capture shapes, emitted
+IDs, rollback, STOP, and continuation before interpreting adaptive timing.
+Host partition tests are not GPU state or speed evidence.
