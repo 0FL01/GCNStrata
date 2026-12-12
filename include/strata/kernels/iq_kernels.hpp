@@ -76,6 +76,11 @@ template<class Layout> bool qwen4_direct512_layout(const Layout& f) {
            f.down_off == 1024 * gu && f.bytes == f.down_off + 2048 * down;
 }
 
+// Exact 2048 -> 512 -> 2048 shared expert; 1..4 columns, no routed scratch.
+void q4_share(int n, const void* gate, const void* up, const void* down, const void* x, void* hidden,
+              const float* scalar, float* out, void* stream);
+void q4_share_compare(const void* a, const void* b, int words, uint32_t* error, int code, void* stream);
+
 /// Qwen4 resident-only, validated GU type above, K=8, T=1..4. Uses
 /// native expert scratch; both hidden blocks and output are in route order.
 void native_qwen4_direct512(int gu_type, const int32_t* ids, int tokens, const int32_t* resident, int slots,

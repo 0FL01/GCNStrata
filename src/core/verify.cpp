@@ -194,6 +194,19 @@ bool gfx906_opt_in(const char* name) {
     const char* value = std::getenv(name);
     return value != nullptr && value[0] == '1' && value[1] == '\0';
 }
+struct SharedTrial {
+    bool reuse = false, shorter = false, check = false;
+};
+const SharedTrial& shared_trial() {
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+    static const SharedTrial trial{gfx906_opt_in("STRATA_SH_REUSE"), gfx906_opt_in("STRATA_SH_SHORT"),
+                                   gfx906_opt_in("STRATA_SH_CHECK")};
+#else
+    static constexpr SharedTrial trial{};
+#endif
+    return trial;
+}
+
 // Empty PCIe-stage idea: closed PR #2223. Runtime gfx906/wave64 guards are local additions.
 // Snapshot per verifier before graph capture, not from the first device queried by the process.
 bool gfx906_wave64_device(int device) {
@@ -838,6 +851,9 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         xq_ = b.take<uint8_t>(strata::kernels::native_q8_1_bytes(max_in, (int) T));
         dense_qkv_xq_ = qwen4_dense_w4::config().gdn_qkv_only
             ? b.take<uint8_t>(strata::kernels::qwen4_dense_activation_bytes(2048,int(T),8)) : nullptr;
+        // Independent legacy output, scalar and Q8 scratch; never borrow routed
+        // scratch across streams. Preserve arena layout in all clean arms.
+        sh_reference_ = shared_trial().check ? b.take<float>(T * (N + 1 + N / 32 * 9)) : nullptr;
         sh_xq_ = b.take<uint8_t>(strata::kernels::native_q8_1_bytes(max_in, (int) T));
         xil_ = b.take<uint8_t>(strata::kernels::native_q8_1_il_bytes(max_in, 4));
         qkv_L_ = b.take<float>(nG * T * C); h_L_ = b.take<float>(nG * T * C);
@@ -1160,6 +1176,13 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     const bool tile_window = tile_requested && !batch_rec_ && !loop_steps_ && !remote_opt_ && !prof_on_ &&
                              !qcnt_ && hcs_ && strata::kernels::cpu::expert_layout().native;
     int tile_reads[2]{};
+    const auto& trial = shared_trial();
+    const bool trial_on = trial.reuse || trial.shorter;
+    int fork_count = 0, reuse_count = 0, short_count = 0, check_count = 0;
+    if ((trial.check && !trial_on) || (trial_on && (!tile_window || qwen4_micro_pipeline_setting() != 4 || g_lfuse()))) {
+        err = "verify: shared trial requires HC5 MICRO, no LFUSE, and reuse or short for checks";
+        return false;
+    }
     const bool micro_trace = qwen4_micro_trace_requested() && T == 8;
     auto micro_stamp = [&](MicroTracePhase phase, int group = -1) {
         if (micro_trace) qwen4_micro_trace_phase(phase, group, step_ + kStepPos, cs);
@@ -1531,7 +1554,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             }
             // Tile32 owns only a two-row group. Attention scratch starts at
             // zero; routed MoE and legacy QDEDUP both read absolute rows tb..te.
-            // Do not change the forked shared expert's private quantization.
+            // A paired FFN image is ready before ev_fork_, not after it.
             const bool tile = tile_window && n == 2;
             if (tile) {
                 constexpr size_t block_bytes = 36;
@@ -2387,16 +2410,65 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             nsw.q8_1 = sh_fork ? sh_xq_ : xq_;
             if (phase_width)
                 qwen4_phase_trace_mark(Q4Phase::SharedWorkBegin, T, int(l), step_ + kStepPos, sh_stream);
-            // STRATA_VERIFY_QDEDUP=1 (not with the forked shared-expert stream, which quantizes into its own buffer): the
+            // Paired HC5 wrote the absolute routed rows before ev_fork_. Until
+            // ev_join_ both consumers are read-only. Odd tails keep private Q8.
+            const bool reuse = trial.reuse && n == 2;
+            if (trial_on && (!sh_fork || !direct512(l, n) || !dec_batch || !shared_expert_native_bf16_enabled() ||
+                             N != 2048 || g.n_ff != 512 || K != 8 || NE != 256 || !m_plan_err_ ||
+                             !wgi->data || wgi->kind != WeightKind::Bf16InF32 ||
+                             nsw.gate_type != 8 || nsw.up_type != 8 || nsw.down_type != 8 ||
+                             !nsw.gate_data || !nsw.up_data || !nsw.down_data || (reuse && !q8_ffn))) {
+                err = "verify: shared trial lost native direct512 fork, Q8 weights or paired HC5 producer";
+                return false;
+            }
+            fork_count += sh_fork;
+            // Legacy STRATA_VERIFY_QDEDUP=1 (not with the forked shared-expert stream): the
             // experts' q8_1 image of xm is made first and the shared expert's gate/up read it (quantize_q8_1_rows and
             // native_quantize_q8_1 write the same bytes)
-            qdedup = g_qdedup() && !sh_fork && strata::kernels::cpu::expert_layout().native;
+            qdedup = reuse || (g_qdedup() && !sh_fork && strata::kernels::cpu::expert_layout().native);
             if (qdedup && !q8_ffn) quantize_q8_1_rows(xm, n, N, nat_xq_ + (size_t) tb * (N / 32) * 36, cs);
             if (!shared_expert_native_bf16_enabled()) {
                 if (dec_batch) f32_to_bf16_bulk(mixed_ + tb * N, sh_bf16_ + tb * N, (int64_t) n * N, sh_stream);   // contiguous rows
                 else for (int t = tb; t < te; ++t) f32_to_bf16_bulk(mixed_ + t * N, sh_bf16_ + t * N, N, sh_stream);
             }
             try {
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+                if (reuse || trial.shorter) {
+                    const auto* scalar = static_cast<const uint16_t*>(wgi->data);
+                    float* dst = shared_ + tb * N;
+                    float* sg = sh_gate_ + tb * g.n_ff;
+                    float* su = sh_up_ + tb * g.n_ff;
+                    const void* input = reuse ? nat_xq_ + size_t(tb) * 64 * 36 : sh_xq_;
+                    // Native FP32 scalar reads xm, so the fork's unused BF16
+                    // buffer can hold hidden Q8 (576 < 4096 bytes per row).
+                    void* hidden = sh_xq_;
+                    if (trial.shorter) {
+                        if (!reuse) native_quantize_q8_1(xm, sh_xq_, N, n, sh_stream);
+                        if (n == 1) bf16_gemv_fp32_mmvf(xm, scalar, sh_g_ + tb, N, 1, sh_stream);
+                        else bf16_gemv_fp32_mmvf_multi(xm, N, scalar, sh_g_ + tb, 1, N, 1, n, sh_stream);
+                        hidden = sh_bf16_;
+                        q4_share(n, nsw.gate_data, nsw.up_data, nsw.down_data, input, hidden, sh_g_ + tb, dst, sh_stream);
+                        ++short_count;
+                    } else {
+                        shared_expert_multi(n, xm, nullptr, nsw, scalar, sg, su, sh_g_ + tb, dst, N, g.n_ff, sh_stream, input);
+                    }
+                    reuse_count += reuse;
+                    if (trial.check) {
+                        // Same stream, independent R12 quantizer and legacy chain.
+                        // sg/su are dead; neither candidate output nor Q8 aliases ref.
+                        float* ref = sh_reference_;
+                        nsw.q8_1 = ref + n * N;
+                        float* raw = ref + n * (N + 64 * 9);
+                        native_quantize_q8_1(xm, nsw.q8_1, N, n, sh_stream);
+                        q4_share_compare(input, nsw.q8_1, n * 64 * 9, m_plan_err_, 1, sh_stream);
+                        shared_expert_multi(n, xm, nullptr, nsw, scalar, sg, su, raw, ref, N, g.n_ff, sh_stream);
+                        q4_share_compare(hidden, nsw.q8_1, n * 16 * 9, m_plan_err_, 2, sh_stream);
+                        q4_share_compare(sh_g_ + tb, raw, n, m_plan_err_, 3, sh_stream);
+                        q4_share_compare(dst, ref, n * N, m_plan_err_, 4, sh_stream);
+                        ++check_count;
+                    }
+                } else
+#endif
                 if (adapted) {
                     float* sg=sh_gate_+tb*g.n_ff;
                     float* su=sh_up_+tb*g.n_ff;
@@ -2693,6 +2765,9 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     };
 
     auto report_tile = [&] {
+        if (trial_on)
+            std::fprintf(stderr, "strata shared: device%d T%d groups=%d fork=%d reuse=%d short=%d check=%d\n",
+                         device_, T, G, fork_count, reuse_count, short_count, check_count);
         if (!tile_requested) return;
         int pairs = 0;
         for (int grp = 0; grp < G; ++grp) pairs += te_[grp] - tb_[grp] == 2;
@@ -4056,6 +4131,25 @@ bool Verifier::run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiF
         ms_wait += std::chrono::duration<double, std::milli>(b - a).count();
         ms_pool += ms_since(b);
     }
+    auto shared_parity = [&] {
+        if (!sh_reference_) return true;
+        volatile uint32_t* status = h_plan_err_;
+        uint32_t count = 0;
+        for (int group = 0; group < G; ++group) {
+            const int n = qwen4_micro_pipeline_begin(T, G, group + 1) - qwen4_micro_pipeline_begin(T, G, group);
+            if (shared_trial().shorter || n == 2) count += le_ - lb_;
+        }
+        for (int code = 1; code <= 4; ++code) {
+            if (status[code] != count) {
+                err = "verify: shared bit mismatch or incomplete check device " + std::to_string(device_) +
+                      " T" + std::to_string(T) + " code " + std::to_string(code);
+                return false;
+            }
+            status[code] = 0;
+        }
+        std::fprintf(stderr, "strata shared parity: device%d T%d layers_checked=%u\n", device_, T, count);
+        return true;
+    };
     // (#646 staged the next stage's inputs here; 0.1.39b keeps the layer split's order: each stage stages its own)
     if (chain) {
         // The overlapped split: no host sync between the stages.  The next stage's GPU starts on this stage's flag;
@@ -4078,7 +4172,7 @@ bool Verifier::run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiF
         }
         if (se != cudaSuccess) { err = std::string("verify: ") + cudaGetErrorString(se); return false; }
         if (!ep_helper_.finish(err) || !dense_peers_.finish(err)) return false;
-        if (handoff_failed(err)) return false;   // a middle stage of three or more: its own hand-in
+        if (!shared_parity() || handoff_failed(err)) return false;   // a middle stage of three or more: its own hand-in
         if (ar_on() && h_plan_err_ != nullptr && *(volatile uint32_t*) h_plan_err_ != 0) {   // #871, as below
             *(volatile uint32_t*) h_plan_err_ = 0;
             err = "verify: the all-resident plan met an expert that is not in VRAM (the residency table changed during the window)";
@@ -4111,7 +4205,7 @@ bool Verifier::run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiF
     if (ep_window_ && ep_window_->active(T) && !ep_window_->finish_stage(device_, err)) return false;
     if (!ep_helper_.finish(err) || !dense_peers_.finish(err)) return false;
     dense_round.complete=true;
-    if (handoff_failed(err)) return false;   // a stale hand-off: nothing of this window is used
+    if (!shared_parity() || handoff_failed(err)) return false;   // a stale hand-off: nothing of this window is used
     if (ar_on() && h_plan_err_ != nullptr && *(volatile uint32_t*) h_plan_err_ != 0) {   // #871: refresh_ar saw the table whole
         *(volatile uint32_t*) h_plan_err_ = 0;
         err = "verify: the all-resident plan met an expert that is not in VRAM (the residency table changed during the window)";
