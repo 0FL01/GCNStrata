@@ -29,6 +29,7 @@
 #include "strata/kernels/kv_q4.hpp"
 #include "strata/kernels/kv_q8.hpp"
 #include "strata/kernels/native_mmvq.hpp"
+#include "strata/kernels/qwen4_q8_policy.hpp"
 #include "strata/core/qwen4_dense_w4_profile.hpp"
 #include "strata/kernels/qwen4_micro_trace.hpp"
 #include "strata/kernels/native_gr_postops.hpp"
@@ -588,6 +589,8 @@ Verifier::~Verifier() {
     strata::kernels::qwen4_phase_trace_finish(device_);
     for (auto& e : exec_)
         if (e) cudaGraphExecDestroy(e);
+    for (auto& e : top_exec_)
+        if (e) cudaGraphExecDestroy(e);
     for (auto& e : exec_nr_)
         if (e) cudaGraphExecDestroy(e);
     if (commit_exec_) cudaGraphExecDestroy(commit_exec_);
@@ -1115,6 +1118,8 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
 }
 
 const float* Verifier::final_R(int t) const { return R_ + (size_t) t * (size_t) (g_->hc * g_->n_embd); }
+
+#include "verify_target_head.inc"
 
 // ================================ THE WINDOW, AS CAPTURED ================================
 //
@@ -2761,7 +2766,14 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             try {
                 native_quantize_q8_1(head_mixed_, xq_, (int) N, T, cs);
                 phase_stamp(Q4Phase::HeadInputDone, int(g.n_layers));
-                if (dense_peers_.active(T)) {
+                if (top_active(T)) {
+                    head_split_publish(xq_, T*kTopInput, hs_in_d_, hs_seq_d_, hs_ctr_, cs);
+                    if (!target_rows(head_->weights(), xq_, head_logits_, T, cs))
+                        throw std::runtime_error("target TP4: local Q8 rows unavailable");
+                    head_pick(head_logits_, T, kTopRows, arg_scratch_, static_cast<HeadPick*>(top_local_), cs);
+                    // Comparator only: run the unchanged head and sampler below on the same input.
+                    if (top_check_) native_mmvq(head_->type(), head_->weights(), xq_, head_logits_, (int)N, (int)n_vocab_, T, cs);
+                } else if (dense_peers_.active(T)) {
                     if (!dense_peers_.head(T, xq_, head_logits_, cs, err)) return false;
                 } else if (hs_n_ > 0 && !batch_rec_ && T <= kHsMaxT) {   // STRATA_GFX906_HEAD_SPLIT: bitwise the rows below
                     const NativeHead::Split& sp = head_->split();
@@ -2794,7 +2806,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         // gfx906 STRATA_GFX906_ARGMAX_NF (default on): the guard below on the pick's reads (one pass, one launch)
         static const bool argmax_nf = [] { const char* v = std::getenv("STRATA_GFX906_ARGMAX_NF"); return v == nullptr || std::atoi(v) != 0; }();
         const bool nf_fused = argmax_nf && argmax_rows_wanted() && nan_guard_on() && T <= strata::kernels::kVerifyMaxT;
-        if (nf_fused) {
+        const bool compact = top_active(T) && !top_check_;
+        if (compact) {
+            // Host merges the mapped picks after all four streams finish.
+        } else if (nf_fused) {
             strata::kernels::argmax_rows_nf(head_logits_, T, (int) n_vocab_, arg_scratch_, m_out_, m_nf_, cs);
         } else if (argmax_rows_wanted()) {   // sm_80 to sm_89: the pick over many blocks a row (bitwise the one-block kernel's)
             argmax_rows(head_logits_, T, (int) n_vocab_, arg_scratch_, m_out_, cs);
@@ -2805,7 +2820,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             sample_tokens(head_logits_, T, (int) n_vocab_, nullptr, 0, sp, m_out_, cs);
         }
         // #879: whether each row's logits are all finite, beside the pick (read after the window's own sync)
-        if (nan_guard_on() && !nf_fused) strata::kernels::logits_nonfinite_rows(head_logits_, T, (int) n_vocab_, m_nf_, cs);
+        if (!compact && nan_guard_on() && !nf_fused) strata::kernels::logits_nonfinite_rows(head_logits_, T, (int) n_vocab_, m_nf_, cs);
     }
     stamp(g.n_layers, 1, 0);
     micro_stamp(MicroTracePhase::StageDone);
@@ -2863,9 +2878,15 @@ void Verifier::hs_free() {
     const NativeHead::Split* sp = head_ != nullptr ? &head_->split() : nullptr;
     for (int k = 0; k < 3; ++k) {
         HeadSplitPeer& p = hs_[k];
-        if (sp != nullptr && k < sp->n) {
-            const OnDevice on(sp->dev[k]);
+        if (p.s || top_bank_[k] || (sp && k < sp->n)) {
+            const OnDevice on(sp && sp->n ? sp->dev[k] : k);
             if (p.s) cudaStreamSynchronize(p.s);
+            for (auto& e : top_peer_[k]) {
+                if (e) cudaGraphExecDestroy(e);
+                e = nullptr;
+            }
+            if (top_bank_[k]) cudaFree(top_bank_[k]);
+            top_bank_[k] = nullptr;
             for (auto& row : p.exec)
                 for (auto& e : row)
                     if (e) cudaGraphExecDestroy(e);
@@ -2878,6 +2899,9 @@ void Verifier::hs_free() {
     for (void* d : {(void*) hs_done_, (void*) hs_stage_, (void*) hs_ctr_, (void*) hs_stat_})
         if (d) cudaFree(d);
     hs_stat_ = nullptr;
+    if (top_results_) cudaFreeHost(top_results_);
+    top_results_ = top_local_ = nullptr;
+    top_ready_ = false;
     for (void* h : {(void*) hs_in_h_, (void*) hs_seq_h_, (void*) hs_err_h_})
         if (h) cudaFreeHost(h);
     hs_done_ = nullptr; hs_stage_ = nullptr; hs_ctr_ = nullptr;
@@ -3011,6 +3035,7 @@ bool Verifier::hs_poll(std::string& err) {
 }
 
 std::string Verifier::head_split_report() const {
+    if (top_ready_) return "target TP4 compact windows=" + std::to_string(top_seq_);
     if (hs_n_ == 0) return std::string();
     unsigned long long st[3] = {0, 0, 0};
     if (hs_stat_ != nullptr) {
@@ -3158,7 +3183,7 @@ bool Verifier::capture(int T, std::string& err) {
         err = "verify: EP window must be prepared during serve startup";
         return false;
     }
-    cudaGraphExec_t& exec_t = ar_off_ ? exec_nr_[T] : exec_[T];
+    cudaGraphExec_t& exec_t = window_exec(T);
     if (exec_t != nullptr) return true;
     if (ep_window_ && !ep_window_->capture(T, err)) return false;
     if (!ep_helper_.setup(device_, (int)lb_, (int)le_, max_t_, hits_, ep_helper_eligible(), err) ||
@@ -3555,7 +3580,7 @@ bool Verifier::prelaunch(int T, const int32_t* tokens, int64_t pos0, std::string
     const OnDevice on_device(device_);
     if (Qwen4DensePeers::selective_requested()) { err="verify: selective TP excludes early PP prelaunch"; return false; }
     prelaunched_ = 0;
-    cudaGraphExec_t exec_t = ar_off_ ? exec_nr_[T] : exec_[T];   // #871: the variant the previous stage refreshed
+    cudaGraphExec_t exec_t = window_exec(T);   // #871: the variant the previous stage refreshed
     if (T < 1 || T > max_t_ || exec_t == nullptr) { err = "verify: prelaunch before the window was captured"; return false; }
     if (released_.load()) { err = "verify: an earlier window never finished on the GPU (#267); restart the engine"; return false; }
     if (pos0 + T > ss_->qsa_states[ss_->qsa_primary()].max_cells) { err = "verify: the window runs past the context"; return false; }
@@ -3620,6 +3645,19 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
         // A peer setup allocates on every participant. Prepare the complete
         // PP chain before any graph can spin on a cross-device phase: the
         // usual one-stage lookahead may otherwise allocate on an active peer.
+        static const bool target_tp = gfx906_opt_in("STRATA_Q4_TARGET_TP4");
+        if (target_tp && qwen4_micro_pipeline_setting() == 4 && next_ && next_->next_ && next_->next_->next_) {
+            auto* last = next_->next_->next_;
+            if (!last->top_tried_ && last->picks_only_ && !last->next_ && last->device_ == 3 &&
+                last->sampling_.greedy && !last->sampling_.logit_bias && !last->hist_d_ && !last->spec_q_ &&
+                T >= 2 && T <= 8 && !(T & 1)) {
+                const OnDevice on(3);
+                last->top_owner_[0] = cs_;
+                last->top_owner_[1] = next_->cs_;
+                last->top_owner_[2] = next_->next_->cs_;
+                last->top_setup();
+            }
+        }
         bool captured = false;
         for (Verifier* stage = this; stage != nullptr; stage = stage->next_) {
             const OnDevice on_stage(stage->device_);
@@ -3639,7 +3677,7 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
                 err = "verify: EP window owner eligibility changed";
                 return false;
             }
-            captured = captured || (stage->ar_off_ ? stage->exec_nr_[T] : stage->exec_[T]) == nullptr ||
+            captured = captured || stage->window_exec(T) == nullptr ||
                        stage->commit_exec_ == nullptr;
             if (!stage->capture(T, err) || !stage->capture_commit(err)) return false;
         }
@@ -3735,7 +3773,7 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
         if (dense_peers_.selective() && dense_peers_.active(T)) dense_round.peers=&dense_peers_;
         if (!ep_helper_.launch(T, hits_, ep_helper_eligible(), err) ||
             !dense_peers_.launch(T, dense_peers_eligible(), err)) return false;
-        const cudaError_t le = cudaGraphLaunch(ar_off_ ? exec_nr_[T] : exec_[T], cs_);
+        const cudaError_t le = cudaGraphLaunch(window_exec(T), cs_);
         trace_ev("LAUNCHED", -1, -1, (int64_t) le);
         if (le != cudaSuccess) { ep_helper_.signal(); dense_peers_.signal(); err = std::string("verify: launch: ") + cudaGetErrorString(le); return false; }
         hs_note_launch(T);
@@ -3919,10 +3957,12 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
         if (hs_triggered_ < hs_launched_ && cudaStreamQuery(cs_) != cudaErrorNotReady) break;
         _mm_pause();
     }
+    if (top_active(T) && !top_launch(T, err)) return false;
     trace_ev("SYNC", -1, -1, 0);
     const cudaError_t se = cudaStreamSynchronize(cs_);
     trace_ev("SYNCED", -1, -1, (int64_t) se);
     if (se != cudaSuccess) { err = std::string("verify: ") + cudaGetErrorString(se); return false; }
+    if (top_active(T) && !top_finish(T, err)) return false;
     if (ep_window_ && ep_window_->active(T) && !ep_window_->finish_stage(device_, err)) return false;
     if (!ep_helper_.finish(err) || !dense_peers_.finish(err)) return false;
     dense_round.complete=true;

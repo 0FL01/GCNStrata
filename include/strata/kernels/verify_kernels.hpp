@@ -196,6 +196,25 @@ void dense_steps(const int32_t* cells, int n, int32_t* steps, void* stream);
 /// last `window` cells: ids[q * ids_stride + j] = max(0, n_kv - window) + j and the record's width = the count.
 void window_ids(int32_t* steps, int n, int window, int32_t* ids, int64_t ids_stride, void* stream);
 
+// A compact shard result. id == rows denotes no value greater than -infinity.
+struct HeadPick { float value; int32_t id; uint32_t bad; };
+// Ascending shards and strict > preserve the lowest id on ties, including
+// signed zero. An all NaN/-inf row retains the native id 0.
+inline HeadPick merge_head_picks(const HeadPick* first, int rows) {
+    HeadPick best = *first;
+    if (best.id == rows) best.id = 0;
+    for (int j = 1; j < 4; ++j) {
+        const auto& p = first[j * kVerifyMaxT];
+        best.bad |= p.bad;
+        if (p.value > best.value) {
+            best.value = p.value;
+            best.id = j * rows + p.id;
+        }
+    }
+    return best;
+}
+void head_pick(const float* logits, int T, int rows, void* scratch, HeadPick* mapped, void* stream);
+
 /// gfx906 STRATA_GFX906_HEAD_SPLIT: the verify head's rows over the head's card ("A") and peer cards. A writes the
 /// window's q8_1 input and then its window number into mapped host memory (head_split_publish); the host, polling that
 /// number, launches the peers' graphs on cards it sees idle (Verifier::hs_poll), so no peer queue ever holds a waiting
