@@ -10200,7 +10200,7 @@ int main(int argc, char** argv) {
             std::fprintf(stderr,"EXACT_PP4_ACTIVE down=%d tail=%d mode=%s prefill=original\n",
                          down5_on,tail56_on,exact_replay ? "forced-replay" : "head4");
             if (gdn_p2)
-                std::fprintf(stderr,"GDN_P2_VERIFIED owners=4 banks=30 n2=paired-lane n1=original prefill=original\n");
+                std::fprintf(stderr,"GDN_P2_VERIFIED owners=4 banks=26 split=8,7,8,3 native_layers=34,36,37,38 n2=paired-lane n1=original prefill=original\n");
             if (down5_on)
                 std::fprintf(stderr,"DOWN5_EXACT_ACTIVE version=1 owners=4 layers=[0,32) math=q5k-direct512-exact "
                                 "bytes_per_expert=1130496 prefill=original T1=exact\n");

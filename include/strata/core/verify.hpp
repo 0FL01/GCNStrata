@@ -511,6 +511,8 @@ private:
     size_t exact_reserve_ = 0;
     bool exact_rejected_ = false;
     uint8_t* gdn_p2_bank_ = nullptr;  // Local GDN ordinal, independent of history placement.
+    int gdn_p2_count_ = 0;            // Packed prefix of the owner's GDN ordinals.
+    int gdn_p2_native_ = 0;           // Paired native suffix launches during capture.
     int gdn_p2_launches_ = 0;         // Capture-time only, never touched on warm replay.
     uint8_t* down5_bank_ = nullptr;       ///< Device-local Down sidecar, source pointers and pack status
     const uint8_t** down5_sources_ = nullptr;

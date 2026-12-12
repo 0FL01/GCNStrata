@@ -1696,8 +1696,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 }
                 bool paired = false;
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
-                if (gdn_p2_bank_ && n == 2) {
-                    const size_t local = size_t(gi - (lb_ - lb_ / 4));
+                const size_t local = size_t(gi - (lb_ - lb_ / 4));
+                if (gdn_p2_bank_ && n == 2 && local < size_t(gdn_p2_count_)) {
                     if (!gdn_front || !gdn_p2_t2(gdn_p2_bank_ + local * kGdnP2Bytes, xq_,
                                                  qkv + size_t(tb)*C, z, cs)) {
                         err = "verify: GDN P2 lost its paired T2 front"; return false;
@@ -1708,8 +1708,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
 #endif
                 if (gdn_front && (n == 1 || n == 2) && N == 2048 && C == 8192 && ZV == 4096 &&
                     wqkv->native_type == 8 && wqkv->ne0 == N && wqkv->ne1 == C &&
-                    wg->native_type == 8 && wg->ne0 == N && wg->ne1 == ZV)
+                    wg->native_type == 8 && wg->ne0 == N && wg->ne1 == ZV) {
                     paired = native_gdn_front(wqkv->native_data, wg->native_data, xq_, qkv + size_t(tb)*C, z, n, cs);
+                    if (gdn_p2_bank_ && n == 2 && paired) ++gdn_p2_native_;
+                }
                 // Admit only after the actual paired launch. Both modes fuse the
                 // two-row gate/conv and produce group-local Q8; 2 also tiles the recurrence.
                 const bool m2 = micro_gdn && paired && n == 2 && HK == 16 && HV == 32;
@@ -3282,7 +3284,10 @@ bool Verifier::prepare_exact(bool down, bool tail, bool p2, size_t arena_bytes, 
         if (!wt_ || !g_ || !xq_ || g_->n_layers != 40 || g_->qsa_interval != 4 || g_->n_embd != 2048 ||
             g_->ssm_conv_channels != 8192 || g_->ssm_value_dim != 4096 || native_q8_0_packed_enabled())
             return reject("GDN P2 requires original Qwen4 Lite Q8_0");
-        const int count = 10 - int(le_ / 4 - lb_ / 4);
+        // Swift owner 3 has ~94 MiB above the checkpoint startup floor.
+        // Pack L30/32/33 only; never trade a checkpoint or reserve for a bank.
+        const int layers = 10 - int(le_ / 4 - lb_ / 4);
+        const int count = device_ == 3 ? 3 : layers;
         const size_t bytes = count * kGdnP2Bytes;
         exact_reserve_ = std::max(reserve, size_t(2048) << 20);
         // Existing exact banks already passed their own admission. Leave 256 MiB
@@ -3297,17 +3302,19 @@ bool Verifier::prepare_exact(bool down, bool tail, bool p2, size_t arena_bytes, 
         void* scratch = nullptr;
         if (cudaMalloc(&scratch, kGdnP2CheckBytes) != cudaSuccess) return reject("GDN P2 check scratch");
         std::unique_ptr<void, decltype(&cudaFree)> release(scratch, &cudaFree);
-        int checked = 0;
+        int checked = 0, seen = 0;
         for (int l = int(lb_); l < le_; ++l) {
             if (is_qsa_layer(*g_, l)) continue;
+            const int ordinal = seen++;
             const LayerView v(*wt_, l);
             const auto* a = v.get("attn_qkv.weight");
             const auto* b = v.get("attn_gate.weight");
             const auto valid = [](const WeightRef* w, int rows) {
                 return w && w->native_data && w->native_type == 8 && w->ne0 == 2048 && w->ne1 == rows;
             };
-            if (!valid(a, 8192) || !valid(b, 4096) || checked >= count ||
-                !gdn_p2_prepare(a->native_data, b->native_data, gdn_p2_bank_ + checked * kGdnP2Bytes,
+            if (!valid(a, 8192) || !valid(b, 4096)) return reject("GDN P2 invalid source");
+            if (ordinal >= count) continue;
+            if (!gdn_p2_prepare(a->native_data, b->native_data, gdn_p2_bank_ + checked * kGdnP2Bytes,
                                 scratch, xq_, cs_)) {
                 std::fprintf(stderr,"GDN_P2_REJECT dev=%d layer=%d\n",device_,l);
                 return reject("GDN P2 source, pack or T2 parity check failed");
@@ -3315,8 +3322,9 @@ bool Verifier::prepare_exact(bool down, bool tail, bool p2, size_t arena_bytes, 
             ++checked;
         }
         release.reset();
-        if (checked != count || cudaMemGetInfo(&after, &total) != cudaSuccess || after < floor)
+        if (seen != layers || checked != count || cudaMemGetInfo(&after, &total) != cudaSuccess || after < floor)
             return reject("GDN P2 incomplete owner or insufficient post-pack reserve");
+        gdn_p2_count_ = checked;
         std::fprintf(stderr,"GDN_P2_READY dev=%d banks=%d bytes=%zu byte_exact=1 t2_exact=1 "
                             "free_before=%zu free_after=%zu startup_floor=%zu graph_floor=%zu\n",
                      device_,checked,bytes,before,after,floor,exact_reserve_);
@@ -3378,7 +3386,7 @@ bool Verifier::capture(int T, std::string& err) {
         return false;
     }
     std::string rerr;
-    gdn_p2_launches_ = 0;
+    gdn_p2_native_ = gdn_p2_launches_ = 0;
     const bool ok = record_window(T, cs_, rerr);
     cudaGraph_t graph = nullptr;
     const cudaError_t ce = cudaStreamEndCapture(cs_, &graph);
@@ -3396,7 +3404,9 @@ bool Verifier::capture(int T, std::string& err) {
         const int groups = qwen4_micro_pipeline_groups(T, 4);
         for (int i = 0; i < groups; ++i)
             pairs += qwen4_micro_pipeline_begin(T, groups, i + 1) - qwen4_micro_pipeline_begin(T, groups, i) == 2;
-        if (gdn_p2_launches_ != pairs * (10 - int(le_ / 4 - lb_ / 4))) {
+        const int layers = 10 - int(le_ / 4 - lb_ / 4);
+        if (gdn_p2_launches_ != pairs * gdn_p2_count_ ||
+            gdn_p2_native_ != pairs * (layers - gdn_p2_count_)) {
             cudaGraphDestroy(graph);
             err = "verify: incomplete GDN P2 graph";
             return false;
@@ -3510,8 +3520,8 @@ bool Verifier::capture(int T, std::string& err) {
         return false;
     }
     if (gdn_p2_bank_ && gdn_p2_launches_)
-        std::fprintf(stderr,"GDN_P2_ACTIVE dev=%d T=%d launches=%d rows_per_wave=3 lane_steps=2\n",
-                     device_,T,gdn_p2_launches_);
+        std::fprintf(stderr,"GDN_P2_ACTIVE dev=%d T=%d launches=%d native=%d rows_per_wave=3 lane_steps=2\n",
+                     device_,T,gdn_p2_launches_,gdn_p2_native_);
     // Bind direct-return peer graphs only after owner capture has closed.
     if (dense_peers_.selective() && (ue != cudaSuccess || us != cudaSuccess || !dense_peers_.capture(T,err))) {
         if (err.empty()) err="verify: selective owner graph upload failed";
