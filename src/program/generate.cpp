@@ -2256,6 +2256,11 @@ int main(int argc, char** argv) {
         std::fprintf(stderr,"strata generate: STRATA_Q5_DOWN_EXACT must be 0 or 1\n"); return 2;
     }
     bool explicit_pw0=false;
+    const char* tail56_env=std::getenv("STRATA_TAIL56_EXACT");
+    const bool tail56_on=tail56_env && !std::strcmp(tail56_env,"1");
+    if (tail56_env && !tail56_on && std::strcmp(tail56_env,"0")) {
+        std::fprintf(stderr,"strata generate: STRATA_TAIL56_EXACT must be 0 or 1\n"); return 2;
+    }
     const auto& affine_config=affine_gu::config();
     const bool affine_on=affine_config.requested;
     if (affine_config.error) {
@@ -5216,26 +5221,43 @@ int main(int argc, char** argv) {
     if (head4_env && !df2_head4 && std::strcmp(head4_env, "0")) {
         std::fprintf(stderr, "strata generate: STRATA_DFLASH2_QWEN_HEAD_TP4 must be 0 or 1\n"); return 2;
     }
-    if (down5_on) {
+    const bool exact_on=down5_on || tail56_on;
+    std::unique_ptr<std::FILE,decltype(&std::fclose)> exact_replay(nullptr,&std::fclose);
+    if (exact_on) {
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
-        // HEAD_TP4 below already enforces physical PP4 and MICRO4's
-        // immutable, all-resident, unbranched single-stream contract.
-        if (!df2_head4 || !explicit_pw0 || o.pipeline_windows || affine_on || dense_on ||
+        if (!df2_head4) {
+            // Pin the actual input used by the proposal loop. A failed open must never fall back to ask().
+            const char* path=std::getenv("STRATA_DFLASH2_REPLAY");
+            const char* width=std::getenv("STRATA_DFLASH2_T");
+            if (width && (std::strlen(width)!=1 || *width<'0' || *width>'8' || *width=='1')) {
+                std::fprintf(stderr,"strata generate: exact replay requires proposal width 0 or 2..8; use native R7 for T1\n"); return 2;
+            }
+            std::error_code ec;
+            constexpr size_t record_bytes=3*sizeof(int64_t)+7*sizeof(int32_t);
+            if (path && *path && !std::getenv("STRATA_DFLASH2_RECORD") && std::filesystem::is_regular_file(path,ec)) {
+                const auto bytes=std::filesystem::file_size(path,ec);
+                if (!ec && bytes && bytes%record_bytes==0) exact_replay.reset(std::fopen(path,"rb"));
+            }
+            if (!exact_replay) {
+                std::fprintf(stderr,"strata generate: exact sidecars require HEAD_TP4 or a readable replay file\n"); return 2;
+            }
+        }
+        if (!explicit_pw0 || o.pipeline_windows || affine_on || dense_on ||
             !o.serve || o.batch || !native_pack || o.spec!=8 || o.spec_split) {
-            std::fprintf(stderr,"strata generate: STRATA_Q5_DOWN_EXACT requires original R6 native PP4 "
-                                "HEAD_TP4 MICRO4 spec8 serve and explicit --pipeline-windows 0\n"); return 2;
+            std::fprintf(stderr,"strata generate: exact sidecars require original R7 native PP4 "
+                                "MICRO4 spec8 serve and explicit --pipeline-windows 0\n"); return 2;
         }
         for (const char* flag:{"STRATA_IQ4_DIRECT512","STRATA_Q4_DIRECT512","STRATA_Q5_DIRECT512"}) {
             const char* value=std::getenv(flag);
             if (!value || std::strcmp(value,"1")) {
-                std::fprintf(stderr,"strata generate: STRATA_Q5_DOWN_EXACT requires %s=1\n",flag); return 2;
+                std::fprintf(stderr,"strata generate: exact sidecars require %s=1\n",flag); return 2;
             }
         }
 #else
-        std::fprintf(stderr,"strata generate: STRATA_Q5_DOWN_EXACT requires Qwen4 gfx906\n"); return 2;
+        std::fprintf(stderr,"strata generate: exact sidecars require Qwen4 gfx906\n"); return 2;
 #endif
     }
-    if (df2_head4) {
+    if (df2_head4 || exact_on) {
         // MICRO4 above also enforces single-stream PW0, immutable banks, no
         // prefill loans and no alternate verifier/peer/branch experiments.
         const char* dev = std::getenv("STRATA_DFLASH2_DEV");
@@ -5246,7 +5268,7 @@ int main(int argc, char** argv) {
             : !multi_gpu || split_same || split_auto || primary_device != 0 || stages.size() != 3 ||
               stages[0]->dev != 1 || stages[1]->dev != 2 || stages[2]->dev != 3 || (dev && std::strcmp(dev, "3"))
             ? "requires owners 0,1,2,3 in order and drafter on GPU3"
-            : std::getenv("STRATA_DFLASH2_REPLAY") ? "incompatible with replay" : nullptr;
+            : df2_head4 && std::getenv("STRATA_DFLASH2_REPLAY") ? "incompatible with replay" : nullptr;
         if (why) { std::fprintf(stderr, "strata generate: STRATA_DFLASH2_QWEN_HEAD_TP4: %s\n", why); return 2; }
     }
     const char* df2_tap_env = std::getenv("STRATA_DFLASH2_TAP_CACHE");
@@ -8363,6 +8385,7 @@ int main(int argc, char** argv) {
                     {"no_fast_attn", o.no_fast_attn}, {"no_fused_gdn", o.no_fused_gdn},
                     {"no_fast_select", o.no_fast_select}};
                 if (down5_on) c.switches.emplace_back("q5k-down-exact-direct512-v1",1);
+                if (tail56_on) c.switches.emplace_back("tail56-exact-direct512-v1",1);
                 if (affine_on) {
                     c.switches.emplace_back(affine_gu::math_identity(),1);
                 }
@@ -10060,6 +10083,13 @@ int main(int argc, char** argv) {
             return 1;
         }
 
+        if (df2_head4 || exact_on) {
+            if (!df2 || df2_dev != 3 || xcache.resident() != 2560 ||
+                std::any_of(stages.begin(), stages.end(), [](const auto& st) { return st->cache.resident() != 2560; })) {
+                std::fprintf(stderr, "strata serve: DFlash2 PP4 requires GPU3 draft and 2560 resident experts per owner\n");
+                return 1;
+            }
+        }
         if (df2_head4) {
             // Late admission: caches, owned prefill scratch and verifier buffers
             // have their normal size. Never trade away an expert or a chunk to
@@ -10068,11 +10098,6 @@ int main(int argc, char** argv) {
                 return (size_t(std::max(768, reserve_mib)) + 512) << 20;
             };
             const int later = o.vram_reserve_later_mib >= 0 ? o.vram_reserve_later_mib : o.vram_reserve_mib;
-            if (!df2 || df2_dev != 3 || xcache.resident() != 2560 ||
-                std::any_of(stages.begin(), stages.end(), [](const auto& st) { return st->cache.resident() != 2560; })) {
-                std::fprintf(stderr, "strata serve: DFlash2 HEAD4 requires GPU3 draft and 2560 resident experts per owner\n");
-                return 1;
-            }
             try {
                 df2->split_head(true, floor_bytes(o.vram_reserve_mib), floor_bytes(later));
             } catch (const std::exception& e) {
@@ -10083,18 +10108,24 @@ int main(int argc, char** argv) {
                          (long long)o.prefill_chunk);
         }
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
-        if (down5_on) {
-            // Sidecars never compete with prefill, resident slots or draft
-            // shards during sizing. Failure aborts startup, never falls back.
+        if (exact_on) {
+            // Validate all peer masks and immutable slot maps even for tail-only replay.
             for (int d=0;d<4;++d) {
                 const int mib=d && o.vram_reserve_later_mib>=0 ? o.vram_reserve_later_mib : o.vram_reserve_mib;
+                const int floor=tail56_on && d==3 ? 2048 : down5_on ? 768 : 0;
                 const auto& owner=d ? stages[d-1]->cache : xcache;
-                if (!stage_ver(d).prepare_down5(owner.bytes(),size_t(std::max(768,mib))<<20,err)) {
+                if (!stage_ver(d).prepare_exact(down5_on,tail56_on,owner.bytes(),size_t(std::max(floor,mib))<<20,err)) {
                     std::fprintf(stderr,"strata serve: %s\n",err.c_str()); return 1;
                 }
             }
-            std::fprintf(stderr,"DOWN5_EXACT_ACTIVE version=1 owners=4 layers=[0,32) math=q5k-direct512-exact "
+            std::fprintf(stderr,"EXACT_PP4_ACTIVE down=%d tail=%d mode=%s prefill=original\n",
+                         down5_on,tail56_on,exact_replay ? "forced-replay" : "head4");
+            if (down5_on)
+                std::fprintf(stderr,"DOWN5_EXACT_ACTIVE version=1 owners=4 layers=[0,32) math=q5k-direct512-exact "
                                 "bytes_per_expert=1130496 prefill=original T1=exact\n");
+            if (tail56_on)
+                std::fprintf(stderr,"TAIL56_EXACT_ACTIVE version=1 owner=3 layers=[32,40) math=direct512-exact "
+                                "prefill=original T1=exact\n");
         }
 #endif
         {
@@ -13338,7 +13369,11 @@ int main(int argc, char** argv) {
                             // STRATA_DFLASH2_REPLAY=<file>: the recorded blocks are proposed instead (the key must
                             // match: the same trajectory), so verifier variants run the same speculative work
                             static std::FILE* rec = [] { const char* f = std::getenv("STRATA_DFLASH2_RECORD"); return f ? std::fopen(f, "ab") : nullptr; }();
-                            static std::FILE* rep = [] { const char* f = std::getenv("STRATA_DFLASH2_REPLAY"); return f ? std::fopen(f, "rb") : nullptr; }();
+                            std::FILE* rep = exact_replay.get();
+                            if (!rep) {
+                                static std::FILE* replay = [] { const char* f = std::getenv("STRATA_DFLASH2_REPLAY"); return f ? std::fopen(f, "rb") : nullptr; }();
+                                rep = replay;
+                            }
                             const int32_t anchor = outv[(size_t) kept_rows - 1];
                             if (rep != nullptr) {
                                 int64_t key[3];

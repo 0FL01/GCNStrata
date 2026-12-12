@@ -5551,6 +5551,7 @@ __global__ void __launch_bounds__(256) direct512_down(const uint8_t* const* reso
 } // namespace
 
 #include "qwen4_down5.cuh"
+#include "qwen4_tail56.cuh"
 
 void native_qwen4_direct512(int gu_type, const int32_t* ids, int tokens, const int32_t* resident, int slots,
                             const uint8_t* cache, const unsigned long long* offsets, size_t stride,

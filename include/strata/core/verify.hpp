@@ -109,8 +109,8 @@ public:
     bool init(const WeightTable& wt, const ModelGeometry& g, SessionState& ss, const VerifyHits& hits,
               const NativeHead* head, int max_t, std::string& err);
 
-    // Late admission after R6 cache, prompt scratch and draft TP4 placement.
-    bool prepare_down5(size_t arena_bytes, size_t reserve, std::string& err);
+    // Validate every PP4 owner, including peers without a local sidecar.
+    bool prepare_exact(bool down, bool tail, size_t arena_bytes, size_t reserve, std::string& err);
 
     /// Opt-in EP4 startup: all four linked/initialized PP4 owners are required.
     /// Retains prefill banks, copies/proves foreign quarters, before serving requests.
@@ -504,12 +504,17 @@ private:
     int device_ = -1;                    ///< the device `init` ran on: run/commit switch to it (layer split)
     unsigned long long* rr_stats_ = nullptr;   ///< STRATA_ROUTE_RESIDENT's counters on device_ (#1578); null: none
     std::atomic<bool> released_{false};  ///< #267: release_gpu_waits ran (maybe on the watchdog thread): no more windows
+    std::vector<int32_t> exact_slots_;
+    size_t exact_reserve_ = 0;
+    bool exact_rejected_ = false;
     uint8_t* down5_bank_ = nullptr;       ///< Device-local Down sidecar, source pointers and pack status
     const uint8_t** down5_sources_ = nullptr;
-    std::vector<int32_t> down5_slots_;
     int down5_first_ = 0;
-    size_t down5_reserve_ = 0;
     bool down5_layer(int64_t l) const { return down5_bank_ && l >= down5_first_ && l < le_ && l < 32; }
+    uint8_t* tail56_bank_ = nullptr;       ///< Device-local tail sidecar, source pointers and pack status
+    const uint8_t** tail56_sources_ = nullptr;
+    int tail56_first_ = 0;
+    bool tail56_layer(int64_t l) const { return tail56_bank_ && l >= tail56_first_ && l < le_; }
     uint64_t direct512_layers_ = 0;      ///< Original GGUF layer mask, snapshotted before capture
     bool all_resident_ = false;           ///< 100% of experts in [lb_, le_) resident in VRAM: zero-doorbell graph
     /// #871: the zero-doorbell graph plans from the device residency table alone, so it is only right while every

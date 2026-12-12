@@ -91,6 +91,15 @@ void native_qwen4_down5(int gu_type, const int32_t* ids, int tokens, const int32
                         const uint8_t* const* sources, const void* xq, void* scratch, float* parts,
                         uint32_t* error, void* stream);
 
+// MICRO4 immutable owners: resident Q5_K GU metadata and signed Q6_K Down.
+inline constexpr size_t kTail56Bytes = 8192 * 16 + 2048 * 548;
+bool qwen4_tail56_pack(const int32_t* resident, const uint8_t* cache, const unsigned long long* offsets,
+                      uint8_t* bank, const uint8_t** sources, uint32_t* error, void* stream);
+void native_qwen4_tail56(int gu_type, const int32_t* ids, int tokens, const int32_t* resident,
+                        const uint8_t* cache, const unsigned long long* offsets, const uint8_t* bank,
+                        const uint8_t* const* sources, const void* xq, void* scratch, float* parts,
+                        uint32_t* error, void* stream);
+
 /// A770 port (STRATA_PF_XMX=2): up to kXmxGroupMax experts' products in one XMX launch, the weights decoded from the
 /// quantized rows into local memory.  Expert i: Y_i[cnt[i]][N] = X_i . W_i^T (X FP16, Y FP32, rows back to back).
 /// gate/up: b != nullptr (a = gate, b = up rows of n_embd = K; the output's virtual rows interleave gate/up);
