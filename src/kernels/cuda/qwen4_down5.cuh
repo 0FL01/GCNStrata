@@ -32,12 +32,17 @@ __device__ __forceinline__ float partial5(uint4 w,unsigned sm,unsigned dm,const 
 
 __global__ void __launch_bounds__(256) down5_kernel(const Bank5* banks,const int32_t* ids,
         const uint8_t* const* resolved,const uint8_t* const* sources,const unsigned* hidden,
-        float* parts,volatile uint32_t* error) {
+        float* parts,volatile uint32_t* error,int keep) {
     const int entry=blockIdx.y, lane=threadIdx.x&15, i=blockIdx.x*256+threadIdx.x;
     const int id=ids[entry];
     // Compare the actual GU source, not just a non-negative resident slot.
     if(unsigned(id)>=256 || !resolved[entry] || resolved[entry]!=sources[id]) {
         if(!i) { *error=1; __threadfence_system(); }
+        return;
+    }
+    if ((entry & 7) >= keep) {
+        // Clear all 2048 output columns: these slots still feed the K8 combine.
+        if (i < 2048) parts[entry * 2048 + i] = 0.f;
         return;
     }
     const auto& bank=banks[id];
@@ -105,7 +110,7 @@ void native_qwen4_down5(int gu_type, const int32_t* ids, int tokens, const int32
     auto gu=[&](auto type) {
         constexpr int TG=decltype(type)::value;
         direct512_gu<TG,true><<<dim3(16,entries),256,0,s>>>(ids,resident,2560,cache,offsets,0,
-            static_cast<const block_q8_1*>(xq),resolved,hq,error,sources);
+            static_cast<const block_q8_1*>(xq),resolved,hq,error,sources,rank13());
         check("down5/gu_hq");
     };
     if(gu_type==23) gu(std::integral_constant<int,23>{});
@@ -114,6 +119,6 @@ void native_qwen4_down5(int gu_type, const int32_t* ids, int tokens, const int32
     qwen4_phase_trace_expert_mark(Q4Phase::RoutedGuDone,stream);
     qwen4_phase_trace_expert_mark(Q4Phase::RoutedHqDone,stream);
     down5_kernel<<<dim3(groups5/256,entries),256,0,s>>>(reinterpret_cast<const Bank5*>(bank),ids,resolved,
-        sources,reinterpret_cast<const unsigned*>(hq),parts,error);
+        sources,reinterpret_cast<const unsigned*>(hq),parts,error,rank13());
     check("down5/down");
 }

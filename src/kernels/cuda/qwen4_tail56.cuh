@@ -76,7 +76,7 @@ __device__ __forceinline__ float tail56_partial(const block_q5_K& b,unsigned sca
 __global__ void __launch_bounds__(256) tail56_kernel(const int32_t* ids,const int32_t* resident,
         const uint8_t* cache,const unsigned long long* offsets,const Tail56Bank* bank,
         const uint8_t* const* sources,const block_q8_1* x,const uint8_t** resolved,
-        block_q8_1* hq,volatile uint32_t* error) {
+        block_q8_1* hq,volatile uint32_t* error,int keep) {
     __shared__ float gate[32],up[32];
     const int tid=threadIdx.x, lane=tid%32, entry=blockIdx.y, first=32*blockIdx.x;
     const int id=ids[entry], slot=unsigned(id)<256 ? resident[id] : -1;
@@ -86,7 +86,7 @@ __global__ void __launch_bounds__(256) tail56_kernel(const int32_t* ids,const in
         resolved[entry]=blob;
         if(!blob) { *error=1; __threadfence_system(); }
     }
-    if(!blob) return;
+    if(!blob || (entry & 7) >= keep) return;
     // Invert the row/block loops: carry eight accumulators instead of
     // keeping all 32 activation words live. Same k sequence in every lane.
     float acc[8]={};
@@ -124,9 +124,14 @@ __global__ void __launch_bounds__(256) tail56_kernel(const int32_t* ids,const in
 }
 
 __global__ void __launch_bounds__(256) tail56_down(const Tail56Bank* banks,const int32_t* ids,
-        const uint8_t* const* resolved,const block_q8_1* hq,float* parts) {
+        const uint8_t* const* resolved,const block_q8_1* hq,float* parts,int keep) {
     const int entry=blockIdx.y, i=blockIdx.x*256+threadIdx.x, lane=i%16;
     if(!resolved[entry]) return; // GU already validated the immutable route
+    if ((entry & 7) >= keep) {
+        // Clear all 2048 output columns: these slots still feed the K8 combine.
+        if (i < 2048) parts[entry * 2048 + i] = 0.f;
+        return;
+    }
     const auto& bank=banks[ids[entry]];
     const unsigned d=bank.d[i/16];
     float acc[2]={};
@@ -173,10 +178,10 @@ void native_qwen4_tail56(int gu_type,const int32_t* ids,int tokens,const int32_t
     auto** resolved=static_cast<const uint8_t**>(scratch);
     auto* hq=reinterpret_cast<block_q8_1*>(static_cast<float*>(scratch)+3*entries*512);
     tail56_kernel<<<dim3(16,entries),256,0,s>>>(ids,resident,cache,offsets,reinterpret_cast<const Tail56Bank*>(bank),
-        sources,static_cast<const block_q8_1*>(xq),resolved,hq,error);
+        sources,static_cast<const block_q8_1*>(xq),resolved,hq,error,rank13());
     check("tail56/gu_hq");
     qwen4_phase_trace_expert_mark(Q4Phase::RoutedGuDone,stream);
     qwen4_phase_trace_expert_mark(Q4Phase::RoutedHqDone,stream);
-    tail56_down<<<dim3(128,entries),256,0,s>>>(reinterpret_cast<const Tail56Bank*>(bank),ids,resolved,hq,parts);
+    tail56_down<<<dim3(128,entries),256,0,s>>>(reinterpret_cast<const Tail56Bank*>(bank),ids,resolved,hq,parts,rank13());
     check("tail56/down");
 }

@@ -5495,12 +5495,25 @@ static_assert(sizeof(block_iq4_xs) == 136 && sizeof(block_q4_K) == 144 && sizeof
 template<int TG> constexpr int direct_gu_bytes = TG == 23 ? 8 * sizeof(block_iq4_xs) :
     TG == 12 ? 8 * sizeof(block_q4_K) : 8 * sizeof(block_q5_K);
 
+// Diagnostic for the price of routed fanout on a fully resident Swift verifier.
+// Keep the prefill and top-eight softmax intact. Do not silently renormalize.
+static int rank13() {
+    static const int keep = [] {
+        const char* v = std::getenv("STRATA_RANK13");
+        if (!v) return 8;
+        if (v[0] < '1' || v[0] > '8' || v[1]) std::abort();
+        std::fprintf(stderr, "RANK13 sidecars keep=%c/8 no renormalization\n", v[0]);
+        return int(v[0] - '0');
+    }();
+    return keep;
+}
+
 // One CTA owns exactly one hidden Q8 block. Resolve the actual resident slot
 // once per tile and publish one pointer per entry for the much wider Down.
 template<int TG, bool CheckSource=false>
 __global__ void __launch_bounds__(256) direct512_gu(const int32_t* ids, const int32_t* resident, int slots,
         const uint8_t* cache, const unsigned long long* offsets, size_t stride, const block_q8_1* x,
-        const uint8_t** resolved, block_q8_1* hq, volatile uint32_t* error, const uint8_t* const* sources) {
+        const uint8_t** resolved, block_q8_1* hq, volatile uint32_t* error, const uint8_t* const* sources, int keep) {
     __shared__ uint32_t staged[64 * 9];
     __shared__ float gate[32], up[32];
     const int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
@@ -5515,6 +5528,7 @@ __global__ void __launch_bounds__(256) direct512_gu(const int32_t* ids, const in
         if (!blob) { *error = 1; __threadfence_system(); }
     }
     if (!blob) return;
+    if constexpr (CheckSource) if ((entry & 7) >= keep) return;
     const auto* words = reinterpret_cast<const uint32_t*>(x + (entry / 8) * 64);
     for (int i = tid; i < 64 * 9; i += 256) staged[i] = words[i];
     __syncthreads();
@@ -5563,7 +5577,7 @@ void native_qwen4_direct512(int gu_type, const int32_t* ids, int tokens, const i
     auto launch = [&](auto type) {
         constexpr int TG = decltype(type)::value;
         direct512_gu<TG><<<dim3(16, entries), 256, 0, s>>>(ids, resident, slots, cache, offsets, stride,
-            static_cast<const block_q8_1*>(xq), resolved, hq, error, nullptr);
+            static_cast<const block_q8_1*>(xq), resolved, hq, error, nullptr, 8);
         check("direct512/gu_hq");
         qwen4_phase_trace_expert_mark(Q4Phase::RoutedGuDone, stream);
         qwen4_phase_trace_expert_mark(Q4Phase::RoutedHqDone, stream);
