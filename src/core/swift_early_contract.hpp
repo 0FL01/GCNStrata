@@ -28,6 +28,24 @@ bool normalize(Pick& pick, int vocab) {
     return valid;
 }
 
+enum class Recovery { off, reuse, audit, invalid };
+inline Recovery recovery(const char* v) {
+    if (!v || !std::strcmp(v,"0")) return Recovery::off;
+    if (!std::strcmp(v,"1")) return Recovery::reuse;
+    if (!std::strcmp(v,"audit")) return Recovery::audit;
+    return Recovery::invalid;
+}
+
+template<class Result>
+bool valid_payload(const Result& r, int vocab) {
+    if (r.steps!=7) return false;
+    for (auto v:r.tokens) if (v<0 || v>=vocab) return false;
+    for (auto v:r.top_ids) if (v<0 || v>=vocab) return false;
+    for (auto v:r.unary) if (!std::isfinite(v)) return false;
+    for (auto v:r.prob) if (v!=1.f) return false;
+    return true;
+}
+
 struct Lease {
     int64_t position = -1;
     int rows = 0, correction = -1;
@@ -47,8 +65,12 @@ struct Lease {
         submitted = true;
         return true;
     }
-    void finish(int rejected, bool ready, bool bad) {
-        approved = submitted && ready && !bad && rows == rejected;
+    bool finish(int rejected, bool on_time, bool drained, uint32_t done, bool bad, Recovery mode) {
+        const bool ready = submitted && drained && done == epoch && !bad &&
+                           (on_time || mode == Recovery::reuse || mode == Recovery::audit);
+        approved = ready && rows == rejected;
+        submitted = false;
+        return ready;
     }
     bool take(int64_t p, int kept, int accepted, int anchor, int width, int64_t hi,
               uint32_t done, bool bad, bool stopped) {

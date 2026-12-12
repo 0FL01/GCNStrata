@@ -1213,8 +1213,17 @@ void Drafter::provisional(const float* taps, const void* kv, int64_t lo, int64_t
     check(cudaGetLastError(),"Swift early provisional publication");
 }
 
+#ifdef STRATA_GEOMETRY_Q4_LITE
+// Diagnostic late hits only. Read the actual PP3 mapping, not a host-side mailbox alias.
+__global__ void audit_residual(const float* fresh, const float* early, float* flags) {
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    const unsigned a = __float_as_uint(fresh[i]), b = __float_as_uint(early[i]);
+    flags[i] = (a != b || (a & 0x7f800000u) == 0x7f800000u) ? 1.f : 0.f;
+}
+#endif
+
 Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* host_hidden,
-                    const float* verdict_residual) {
+                    const float* verdict_residual, bool audit_late) {
     auto& d = *impl_;
     if (d.borrow.body_only) throw std::logic_error("private body cannot ask");
     if (anchor < 0 || anchor >= kVocab || n < 2 || n > kBlock || p < 0 || p > INT64_MAX - n || (!d.empty && p != d.hi))
@@ -1247,6 +1256,24 @@ Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* hos
 #ifdef STRATA_GEOMETRY_Q4_LITE
         if (!d.packed || d.device!=3 || !d.split || !d.split->active || d.empty || n!=kBlock || p!=d.hi)
             throw std::logic_error("Swift early requires committed B8 TP4");
+        if (audit_late) {
+            // Canonical KV already includes the committed taps. Recompute without
+            // the provisional tail; block_packed leaves the raw pre-norm body in x.
+            static_assert(kBlock == 8 && kWidth == 2048);
+            constexpr int count = kBlock * kWidth;
+            std::vector<float> flags(count);
+            d.block_packed(anchor, p, n);
+            audit_residual<<<count / 256, 256, 0, d.st>>>(d.x, verdict_residual, d.h);
+            check(cudaGetLastError(), "Swift residual audit launch");
+            check(cudaMemcpyAsync(flags.data(), d.h, count * sizeof(float), cudaMemcpyDeviceToHost, d.st),
+                  "Swift residual audit readback");
+            check(cudaStreamSynchronize(d.st), "Swift residual audit drain");
+            const int bad = int(std::count_if(flags.begin(), flags.end(), [](float v) { return v != 0.f; }));
+            const int64_t first = std::max(d.lo, p - (kWindow - 1));
+            std::fprintf(stderr, "SWIFT_RESIDUAL first=%lld p=%lld cells=%d bad=%d\n",
+                         (long long)first, (long long)p, count, bad);
+            if (bad) throw std::runtime_error("Swift early nonfinite or bitwise residual mismatch");
+        }
         // Exactly the fresh final normalization and Q8 quantization. Keep all
         // eight columns: TP4 and the selector independently slice off column 0.
         d.norm_quant(verdict_residual,d.fin,d.hidden,n,d.aq2);

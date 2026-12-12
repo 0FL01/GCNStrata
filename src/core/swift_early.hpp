@@ -5,6 +5,7 @@
 #include "strata/kernels/verify_kernels.hpp"
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <stdexcept>
 
@@ -22,11 +23,12 @@ class SwiftEarly {
     uint32_t *host = nullptr, *dev[4]{}, *counter[4]{};
     int64_t lo = -1, hi = -1;
     int next[2]{};
-    bool active = false;
+    bool active = false, late = false;
+    swift::Recovery mode = swift::Recovery::off;
     swift::Lease lease;
     swift::Drain streams;
     struct Stats {
-        unsigned pairs=0, rejects=0, launches=0, ready=0, bad=0, used=0;
+        unsigned pairs=0, rejects=0, launches=0, ready=0, bad=0, used=0, predrain=0, late_used=0;
     } stats;
     static void check(cudaError_t status) {
         if (status != cudaSuccess) throw std::runtime_error(cudaGetErrorString(status));
@@ -41,6 +43,8 @@ public:
         return cudaGetDevice(&current) == cudaSuccess && current == device;
     }
     void init(const char* path, const std::string& target, const std::shared_ptr<Draft>& owner) {
+        mode = swift::recovery(std::getenv("STRATA_SWIFT_DRAIN"));
+        if (mode == swift::Recovery::invalid) throw std::invalid_argument("STRATA_SWIFT_DRAIN expects 0, 1 or audit");
         canonical = owner;
         const OnDevice on(0);
         if (!selected(0)) throw std::runtime_error("Swift early: cannot select PP0");
@@ -124,12 +128,17 @@ public:
         stats.rejects+=rejected!=0;
         if (!lease.submitted) return true;
         const bool on_time=__atomic_load_n(host+80,__ATOMIC_ACQUIRE)==lease.epoch;
-        if (!streams.record(drain(0,draft->stream())) || __atomic_load_n(host+80,__ATOMIC_ACQUIRE)!=lease.epoch)
+        const bool drained=streams.record(drain(0,draft->stream()));
+        const uint32_t done=drained ? __atomic_load_n(host+80,__ATOMIC_ACQUIRE) : 0;
+        if (!drained || done!=lease.epoch) {
+            lease.invalidate();
             return false;
+        }
         const bool bad=__atomic_load_n(host+81,__ATOMIC_ACQUIRE)!=0;
-        stats.ready+=on_time;
+        late=!on_time;
+        stats.predrain+=on_time;
+        stats.ready+=lease.finish(rejected,on_time,drained,done,bad,mode);
         stats.bad+=bad;
-        lease.finish(rejected,on_time,bad);
         return true;
     }
     // Only after the canonical commit, finite guard, EOS/STOP check and KV append.
@@ -138,18 +147,19 @@ public:
                                         __atomic_load_n(host+81,__ATOMIC_ACQUIRE)!=0,stopped)) return nullptr;
         return reinterpret_cast<const float*>(dev[3]+residual);
     }
+    bool audit_late() const { return late && mode==swift::Recovery::audit; }
     bool valid_proposal(const dflash2_qwen::Result& r) {
-        bool ok=r.steps==7;
-        for (auto v:r.tokens) ok &= v>=0 && v<dflash2_qwen::kVocab;
-        for (auto v:r.top_ids) ok &= v>=0 && v<dflash2_qwen::kVocab;
-        for (auto v:r.unary) ok &= std::isfinite(v);
-        for (auto v:r.prob) ok &= v==1.f;
-        if (ok) ++stats.used; else ++stats.bad;
+        const bool ok=swift::valid_payload(r,dflash2_qwen::kVocab);
+        if (ok) {
+            ++stats.used;
+            stats.late_used+=late;
+        } else ++stats.bad;
         return ok;
     }
     void report() const {
-        std::fprintf(stderr,"SWIFT_EARLY active=%d pairs=%u rejects=%u launches=%u ready=%u bad=%u used=%u\n",
-                     int(active),stats.pairs,stats.rejects,stats.launches,stats.ready,stats.bad,stats.used);
+        std::fprintf(stderr,"SWIFT_EARLY active=%d pairs=%u rejects=%u launches=%u ready=%u bad=%u used=%u predrain=%u late_used=%u drain=%d\n",
+                     int(active),stats.pairs,stats.rejects,stats.launches,stats.ready,stats.bad,stats.used,
+                     stats.predrain,stats.late_used,int(mode));
     }
 };
 } // namespace strata::core

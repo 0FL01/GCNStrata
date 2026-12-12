@@ -13514,7 +13514,8 @@ int main(int argc, char** argv) {
                                 const float* residual = swift_early ? swift_early->take(
                                     p, kept_rows, a, anchor, B, merged || !timed_round || stop_req.load()) : nullptr;
                                 reused_body = residual != nullptr;
-                                auto r = df2->ask(anchor, np, B, nullptr, nullptr, residual);
+                                auto r = df2->ask(anchor, np, B, nullptr, nullptr, residual,
+                                                  reused_body && swift_early->audit_late());
                                 if (reused_body && !swift_early->valid_proposal(r)) {
                                     // Numerical rejection after a fully drained ask is recoverable;
                                     // submission or synchronization errors are not.

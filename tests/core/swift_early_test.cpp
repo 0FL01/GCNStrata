@@ -42,6 +42,22 @@ int main() {
     pick={std::numeric_limits<float>::quiet_NaN(),0,0}; assert(!swift::normalize(pick,8));
     pick={-std::numeric_limits<float>::infinity(),8,1}; assert(!swift::normalize(pick,8) && pick.id==0);
 
+    using R = swift::Recovery;
+    assert(swift::recovery(nullptr)==R::off && swift::recovery("0")==R::off);
+    assert(swift::recovery("1")==R::reuse && swift::recovery("audit")==R::audit);
+    assert(swift::recovery("yes")==R::invalid);
+    struct Payload {
+        int steps=7, tokens[2]={0,1}, top_ids[2]={1,0};
+        float unary[2]={0,1}, prob[2]={1,1};
+    } r;
+    assert(swift::valid_payload(r,8));
+    r.steps=6; assert(!swift::valid_payload(r,8));
+    r={}; r.tokens[1]=-1; assert(!swift::valid_payload(r,8));
+    r={}; r.top_ids[1]=8; assert(!swift::valid_payload(r,8));
+    r={}; r.unary[1]=NAN; assert(!swift::valid_payload(r,8));
+    r={}; r.unary[0]=INFINITY; assert(!swift::valid_payload(r,8));
+    r={}; r.prob[1]=NAN; assert(!swift::valid_payload(r,8));
+
     const int next[]={10,20};
     for (int depth : {1,2}) {
         const int picks[]={depth==1 ? 30 : 10,30};
@@ -49,19 +65,25 @@ int main() {
         base.begin(2047);
         assert(!base.offer(next,next));
         assert(base.offer(next,picks) && base.rows==depth && base.correction==30);
-        for (int j=0;j<=13;++j) {
+        for (auto mode : {R::off,R::reuse,R::audit})
+        for (bool early : {false,true})
+        for (int j=0;j<=17;++j) {
             auto l=base;
-            l.finish(j==1 ? 3-depth : depth, j!=2, j==3);
+            if (j==15) l.invalidate(); // aborted before drain
+            const bool ready=l.finish(j==1 ? 3-depth : depth,early,j!=2,base.epoch+(j==14),j==3,mode);
+            assert(ready==((early || mode!=R::off) && j!=2 && j!=3 && j!=14 && j!=15));
+            if (j==16) assert(!l.finish(depth,true,true,base.epoch,false,mode));
             if (j==4) l.invalidate(); // reset/gap
             if (j==5) l.begin(2047); // same position, later epoch
             // Bad rejection depth, truncated keep, forced replacement token, stale KV,
             // non-B8, stale completion, nonfinite return and STOP all fail closed.
             const bool hit=l.take(2047+(j==6),depth+(j==7),depth-1+(j==8),30+(j==9),j==10 ? 7 : 8,
-                                  2047+depth+(j==11),base.epoch+(j==12),j==13,false);
-            assert(hit==(j==0));
+                                  2047+depth+(j==11),base.epoch+(j==12),j==13,j==17);
+            assert(hit==(j==0 && (early || mode!=R::off)));
+            assert(!l.finish(depth,true,true,base.epoch,false,mode));
             assert(!l.take(2047,depth,depth-1,30,8,2047+depth,base.epoch,false,false));
         }
-        base.finish(depth,true,false);
+        base.finish(depth,true,true,base.epoch,false,R::off);
         assert(!base.take(2047,depth,depth-1,30,8,2047+depth,base.epoch,false,true));
     }
     for (unsigned fail=0;fail<4;++fail) {
