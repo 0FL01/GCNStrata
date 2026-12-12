@@ -65,6 +65,7 @@
 #include "strata/core/verify.hpp"
 #include "strata/core/qwen4_ep_placement.hpp"
 #include "../core/dflash2_qwen.hpp"
+#include "swift13_select.hpp"
 #include "strata/kernels/dflash_qwen.hpp"
 #include "strata/kernels/native_mmvq.hpp"
 #include "strata/spec/dflash2_policy.hpp"
@@ -13166,6 +13167,8 @@ int main(int argc, char** argv) {
             strata::spec::Dflash2Policy& df2_pol = df2_pols[req_sp.greedy ? 0 : 1];
             float df2_margin[8] = {};
             double df2_ask_last = 3.5;
+            double select_copy_ms = 0, select_cpu_ms = 0;
+            int64_t select_count = 0;
             int64_t df2_k_sum = 0, df2_k_n = 0;
             double df2_ctx_ms = 0, df2_ask_ms = 0;
             int64_t df2_initial_ctx_rows = -1;
@@ -13471,21 +13474,36 @@ int main(int argc, char** argv) {
                                 for (int i = 0; i < B - 1; ++i) drafts[(size_t) i] = tok[i];
                                 df2_k = B - 1;
                             } else {
-                                const auto r = df2->ask(anchor, np, B);
+                                static const swift13::Selector selector;
+                                auto r = df2->ask(anchor, np, B);
                                 // Synthetic research only. No extra asks; do not use observer times for pricing.
                                 static const char* trace = std::getenv("STRATA_DFLASH2_RERANK_TRACE");
-                                if (trace) {
+                                if (trace || selector.active) {
                                     if (B != 8 || r.steps != 7) throw std::runtime_error("rerank requires B8");
                                     strata::core::dflash2_qwen::Drafter::EdgeBlock edges;
+                                    const auto start = Clock::now();
                                     df2->read_b8_edges(edges);
-                                    auto* f = std::fopen(trace, "ab");
-                                    if (!f) throw std::runtime_error("cannot open rerank trace");
-                                    const bool ok = std::fwrite(&np, sizeof np, 1, f) == 1 &&
-                                        std::fwrite(&anchor, sizeof anchor, 1, f) == 1 &&
-                                        std::fwrite(r.top_ids.data(), sizeof(int32_t), 112, f) == 112 &&
-                                        std::fwrite(r.unary.data(), sizeof(float), 112, f) == 112 &&
-                                        std::fwrite(edges.data(), sizeof(float), edges.size(), f) == edges.size();
-                                    if (std::fclose(f) || !ok) throw std::runtime_error("incomplete rerank trace");
+                                    const auto copied = Clock::now();
+                                    float scores[112];
+                                    if (selector.active) {
+                                        if (int64_t(consumed.size()) != np) throw std::runtime_error("invalid DFlash prefix");
+                                        selector.choose(r.top_ids.data(), r.unary.data(), edges.data(), consumed.data(),
+                                                        consumed.size(), anchor, r.tokens.data(), scores);
+                                        select_cpu_ms += std::chrono::duration<double, std::milli>(Clock::now()-copied).count();
+                                        select_copy_ms += std::chrono::duration<double, std::milli>(copied-start).count();
+                                        ++select_count;
+                                    }
+                                    if (trace) {
+                                        auto* f = std::fopen(trace, "ab");
+                                        if (!f) throw std::runtime_error("cannot open rerank trace");
+                                        const bool ok = std::fwrite(&np, sizeof np, 1, f) == 1 &&
+                                            std::fwrite(&anchor, sizeof anchor, 1, f) == 1 &&
+                                            std::fwrite(r.top_ids.data(), sizeof(int32_t), 112, f) == 112 &&
+                                            std::fwrite(r.unary.data(), sizeof(float), 112, f) == 112 &&
+                                            std::fwrite(edges.data(), sizeof(float), edges.size(), f) == edges.size() &&
+                                            (!selector.active || std::fwrite(scores, sizeof(float), 112, f) == 112);
+                                        if (std::fclose(f) || !ok) throw std::runtime_error("incomplete rerank trace");
+                                    }
                                 }
                                 for (int i = 0; i < r.steps; ++i) drafts[(size_t) i] = r.tokens[(size_t) i];
                                 df2_k = r.steps;
@@ -13572,6 +13590,8 @@ int main(int argc, char** argv) {
                 if (!banks[d].post_graph(dec_windows)) banks[d].fatal("post_graph");
             }
 
+            if (select_count) std::fprintf(stderr, "swift13 select: %lld asks copy_ms=%.6f cpu_ms=%.6f\n",
+                                           (long long) select_count, select_copy_ms, select_cpu_ms);
             if (df2 && dec_windows > 0) {
                 std::string depth;
                 for (int d = 0; d < 7; ++d)
