@@ -11,6 +11,7 @@ from fractions import Fraction
 import hashlib
 import json
 from pathlib import Path
+import re
 import statistics
 
 from phase_clock import Clock, require
@@ -50,6 +51,28 @@ QSA_SPANS = {
     'qsa_output_quantize_subset': (68,69),
     'qsa_output_projection_subset': (69,18),
 }
+
+
+def require_qsa_rows(text):
+    """R9 admission for EACH arm, independent of phase marker sampling.
+
+    The native launcher reports once per device after a successful launch
+    check. This is not a count of replays or evidence for every QSA layer.
+    """
+    prefix = 'strata qsa: STRATA_GFX906_QSA_ROW='
+    devices = {}
+    for line in text.splitlines():
+        if not line.startswith(prefix):
+            continue
+        match = re.fullmatch(r'1 active on device([0-3]) G8 INT8 nq=2 cap=(\d+) chunks=(\d+)',
+                             line[len(prefix):])
+        require(match is not None, 'invalid R9 QSA row activation')
+        gpu,cap,chunks = map(int,match.groups())
+        require(gpu not in devices and 0 < cap <= 2112 and chunks == (cap+63)//64,
+                'duplicate device or invalid R9 QSA row geometry')
+        devices[gpu] = dict(gpu=gpu,cap=cap,chunks=chunks)
+    require(set(devices) == set(range(4)), 'R9 QSA row activation required on all four devices')
+    return [devices[gpu] for gpu in range(4)]
 
 
 def parse(text):
