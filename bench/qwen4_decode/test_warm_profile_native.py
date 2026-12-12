@@ -101,6 +101,14 @@ class WarmProfileTest(unittest.TestCase):
                            ('STRATA_DFLASH2_REPLAY', '/forced.bin'), ('STRATA_DFLASH2_RECORD', '/record.bin')):
             with self.assertRaises(RuntimeError): p.clean_profile_environment(dict(env, **{key: value}))
 
+    def test_causal_profile(self):
+        env = {'STRATA_DYMOO': '1', 'STRATA_DFLASH2_QWEN_PROFILE': 'native', 'STRATA_DFLASH2': '/models/draft.gguf'}
+        p.clean_profile_environment(env)
+        for key, value in (('STRATA_DYMOO', '2'), ('STRATA_DFLASH2_QWEN_PROFILE', 'mixed'),
+                           ('STRATA_DFLASH2', 'relative.gguf'), ('STRATA_DFLASH2_RECORD', '/record.bin')):
+            with self.assertRaises(RuntimeError):
+                p.clean_profile_environment(dict(env, **{key: value}))
+
     def test_warm_receive_exact_prefix_output_and_width_census(self):
         row = receive()
         self.assertEqual((row['reused'], row['read_n'], row['resume']), (4, 2, 4))

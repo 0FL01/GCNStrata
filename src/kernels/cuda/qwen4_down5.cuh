@@ -1,6 +1,7 @@
 // Included inside strata::kernels next to direct512_gu.
 #include "qwen4_gu_slice.cuh"
 #include "qwen4_edge_gu.cuh"
+#include "qwen4_furnace.cuh"
 namespace {
 // Each physical lane owns logical lanes t and t+16. The two uint4 planes
 // store their four dot4 operands in order, not sign-centered: raw 0..31
@@ -116,9 +117,22 @@ void native_qwen4_down5(int layer, int gu_type, const int32_t* ids, int tokens, 
             std::fprintf(stderr, "GU_SLICE: invalid Down5 owner or slot guards\n");
             std::exit(1);
         }
-        gu_slice<<<dim3(16, entries), 256, 0, s>>>(ids, resident, cache, offsets, sources,
-            static_cast<const block_q8_1*>(xq), resolved, hq, error);
-        check("down5/gu_slice");
+        if (expert_opt_in("STRATA_Q4_FURNACE")) {
+            furnace_gu<<<dim3(16, entries), 256, 0, s>>>(ids, resident, cache, offsets, sources,
+                static_cast<const block_q8_1*>(xq), resolved, hq, error);
+            check("down5/furnace");
+            static thread_local unsigned fired;
+            if (!(fired & (1u << layer))) {
+                fired |= 1u << layer;
+                int gpu = -1;
+                if (cudaGetDevice(&gpu) != cudaSuccess) std::exit(1);
+                std::fprintf(stderr, "STRATA_Q4_FURNACE=1 gpu=%d layer=%d T2 Q4_K DPP\n", gpu, layer);
+            }
+        } else {
+            gu_slice<<<dim3(16, entries), 256, 0, s>>>(ids, resident, cache, offsets, sources,
+                static_cast<const block_q8_1*>(xq), resolved, hq, error);
+            check("down5/gu_slice");
+        }
         static thread_local bool seen[32] = {};
         if (!seen[layer]) {
             seen[layer] = true;

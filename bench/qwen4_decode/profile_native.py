@@ -267,12 +267,15 @@ def corpus_rows(corpus, screen_cap, indices, warm=False):
 
 def clean_profile_environment(env):
     selector = 'STRATA_DFLASH2_QWEN_PROFILE'
-    if selector in env:
+    causal = env.get('STRATA_DYMOO', '0')
+    q.need(causal in ('0', '1'), 'Invalid STRATA_DYMOO')
+    if selector in env or causal == '1':
         # This is an arithmetic selector, not an observer. The exact weights
         # location belongs to the pinned config, not to an old campaign path.
         drafter = env.get('STRATA_DFLASH2')
-        q.need(env[selector] == 'mixed' and isinstance(drafter, str) and Path(drafter).is_absolute(),
-               'Selected mixed DFlash2 requires an absolute configured weights path')
+        profile = 'native' if causal == '1' else 'mixed'
+        q.need(env.get(selector) == profile and isinstance(drafter, str) and Path(drafter).is_absolute(),
+               f'Selected {profile} DFlash2 requires an absolute configured weights path')
     q.clean_environment({key: value for key, value in env.items() if key != selector})
     q.need('STRATA_SPEC_DEPTH' not in env, 'Base config contains a depth observer')
     q.need(not any(re.search(r'RECORD|REPLAY', key) for key in env if key.startswith('STRATA_')),
