@@ -1562,13 +1562,18 @@ __device__ __forceinline__ void one_quant32(const FusedGrArgs& a, int group, flo
     if (!lane) out.ds = q8_1_ds(scale, sum);
 }
 
-template <int T, bool UP, int UPT, bool UCOL = true, bool Tile32 = false, bool Forward = false>
-__global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMulti m) {
+template <int T, bool UP, int UPT, bool UCOL = true, bool Tile32 = false, bool Forward = false, int Pair = 0, int Wpe = STRATA_HC_ONE_WPE>
+__global__ void __launch_bounds__(THREADS, Wpe) gr_one_kernel(GrMulti m) {
     extern __shared__ __align__(16) float4 hbuf[];   // down: 2 x [2][160] float4 (one token); up: lo [UPT][LR], g [UPT][HC][16]
     static_assert(T % UPT == 0, "whole up token groups");
     unsigned* sy = m.sync;
     const int b = blockIdx.x;
-    if (b < ONE_ND * T) {
+    // 2*33 Down CTAs + 128 Up misses the 180 CTA wave-3 limit by 14.
+    // Pair leading rows across tokens. One common completion word for
+    // both tokens avoids racing two independent final arrivals.
+    static_assert(!Pair || (Forward && Tile32 && T == 2 && Pair <= ONE_ND));
+    constexpr int nd = ONE_ND * T - Pair;
+    if (b < nd) {
         if (b < HC * T) {
             norm_split_fast_body<Forward>(m, b / HC, b % HC);
             one_signal(sy);
@@ -1577,30 +1582,46 @@ __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMu
         static_assert(!Forward || Tile32);
         if constexpr (Forward) {
             // Single-token Down: trade replicated cache reads for all LDS tile barriers.
-            const int bx = b % ONE_ND, tok = b / ONE_ND;
+            const int tok = b >= ONE_ND;
+            const int bx = tok ? b - ONE_ND + Pair : b;
             const int lane = threadIdx.x & 31, warp = threadIdx.x >> 5;
             const bool inj = bx == DOWN_BLOCKS;
             const int row = inj ? warp : bx * WARPS + warp;
             if (!inj || (m.a[0].w_inject && warp < HC)) {
                 const auto* w = reinterpret_cast<const uint4*>((inj ? m.a[0].w_inject : m.a[0].w_down) + row * D);
                 const auto* x = reinterpret_cast<const float4*>(m.xn + tok * D);
-                float acc = 0.f;
-#pragma unroll 4
-                for (int j = lane; j < D / 8; j += 32)
-                    acc += dot8u(unpack8(__ldg(w + j)), x[2*j], x[2*j + 1]);
-                const float v = warp_sum(acc);
-                if (!lane) {
-                    if (inj) m.a[tok].inject_out[row] = v;
-                    else {
-                        const float z = v / (float) HC;
-                        m.a[tok].lo[row] = z / (1.f + __expf(-z));
+                const auto store = [&](int k, float acc) {
+                    const float v = warp_sum(acc);
+                    if (!lane) {
+                        if (inj) m.a[k].inject_out[row] = v;
+                        else {
+                            const float z = v / (float) HC;
+                            m.a[k].lo[row] = z / (1.f + __expf(-z));
+                        }
                     }
+                };
+                if (b < Pair) {
+                    float a = 0, c = 0;
+#pragma unroll 2
+                    for (int j = lane; j < D / 8; j += 32) {
+                        auto wt = unpack8(__ldg(w + j));
+                        a += dot8u(wt, x[2*j], x[2*j+1]);
+                        c += dot8u(wt, x[D/4+2*j], x[D/4+2*j+1]);
+                    }
+                    store(0,a);
+                    store(1,c);
+                } else {
+                    float acc = 0.f;
+#pragma unroll 4
+                    for (int j = lane; j < D / 8; j += 32)
+                        acc += dot8u(unpack8(__ldg(w + j)), x[2*j], x[2*j + 1]);
+                    store(tok,acc);
                 }
             }
         } else if constexpr (T == 1) down_staged_body<1, true>(m, hbuf, b, 0);   // (constant token: no register spilled)
         else down_staged_body<1, true>(m, hbuf, b % ONE_ND, b / ONE_ND);
         if (UP) {
-            one_signal(sy + 16 + b / ONE_ND);
+            one_signal(sy + 16 + (Pair ? 0 : b / ONE_ND));
         } else {
             __threadfence();
             __syncthreads();
@@ -1614,7 +1635,7 @@ __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMu
         // column-major: the token groups of one up column block are neighbours, so the later ones read its w_up rows
         // from L2 (STRATA_HC_ONE_UCOL=0: token-major)
         constexpr int U = T / UPT;
-        const int u = b - ONE_ND * T;
+        const int u = b - nd;
         const int k0 = (UCOL ? u % U : u / UPM_BLOCKS) * UPT, bx = UCOL ? u / U : u % UPM_BLOCKS;
         float* sm = reinterpret_cast<float*>(hbuf);
         // the up body waits for the down blocks of its first token; the others (UPT > 1) here first
@@ -1626,7 +1647,7 @@ __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMu
             // prefetch just the first 64 rows. Second pass reuses immutable lo.
             static_assert(LR + 2 * HC * UPM_COLS <= 2 * H_TILE);
             float* g = sm + LR;
-            up_fast_body<true, 1, 1, Forward>(m, 2 * bx, sm, g, sy + 16 + k0, ONE_ND, k0);
+            up_fast_body<true, 1, 1, Forward>(m, 2 * bx, sm, g, sy + 16 + (Pair ? 0 : k0), Pair ? nd : ONE_ND, k0);
             up_fast_body<true, 1, 2, Forward>(m, 2 * bx + 1, sm, g + HC * UPM_COLS, nullptr, 0, k0);
             __syncthreads();
             if (threadIdx.x < 32) {
@@ -1658,7 +1679,16 @@ void launch_tile32(const GrMulti& m, cudaStream_t st) {
         return true;
     }();
     constexpr size_t smem = 2 * H_TILE * sizeof(float);
-    if (direct) gr_one_kernel<2,true,1,true,true,true><<<blocks, THREADS, smem, st>>>(m);
+    static int p = [] {
+        const char* e = std::getenv("STRATA_HC14");
+        if (!e || !*e || e[1] || *e < '1' || *e > '3') return 0;
+        std::fprintf(stderr, "HC14 mode=%s\n", e);
+        return *e-'0';
+    }();
+    if (direct && p == 1) gr_one_kernel<2,true,1,true,true,true,16><<<blocks-16,THREADS,smem,st>>>(m);
+    else if (direct && p == 2) gr_one_kernel<2,true,1,true,true,true,ONE_ND><<<blocks-ONE_ND,THREADS,smem,st>>>(m);
+    else if (direct && p == 3) gr_one_kernel<2,true,1,true,true,true,0,4><<<blocks,THREADS,smem,st>>>(m);
+    else if (direct) gr_one_kernel<2,true,1,true,true,true><<<blocks, THREADS, smem, st>>>(m);
     else gr_one_kernel<2,true,1,true,true><<<blocks, THREADS, smem, st>>>(m);
 }
 #endif
