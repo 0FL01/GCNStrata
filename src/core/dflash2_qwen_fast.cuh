@@ -305,7 +305,7 @@ __global__ void __launch_bounds__(256) attend3_part_kernel(const float* __restri
         for (int j = 0; j < 4; ++j) {
             const int kj = sub + 8 * j;
             const int key = k0 + kj;
-            const bool ok = key < n_keys && (!kQ4Lite || key >= n_ring || key > n_ring + qi / 4 - kWindow);
+            const bool ok = key < n_keys && key <= n_ring + qi / 4 && key > n_ring + qi / 4 - kWindow;
             s[j] = ok ? s[j] : -INFINITY;
             m = fmaxf(m, s[j]);
         }

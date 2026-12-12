@@ -406,6 +406,35 @@ void acceptance(df::Drafter& d, const std::string& stem, Histogram& all) {
 }  // namespace
 
 int main(int argc, char** argv) try {
+    if (argc==4 && std::string(argv[3])=="causal") {
+        check(cudaSetDevice(0),"device");
+        df::Borrow borrow; borrow.host_embed=true;
+        df::Drafter d(argv[1],argv[2],0,borrow);
+        Buffer taps(128*df::kTapWidth),full(8*df::kWidth),sub(8*df::kWidth);
+        int pos=0;
+        for (int p : {1,25,31,32,33,2041,2047,2048,2049,2079,4097}) {
+            while (pos<p) {
+                int n=std::min(p-pos,128);
+                for(int i=0;i<n*df::kTapWidth;++i) taps.host[i]=std::sin((i+pos*df::kTapWidth)*0.043);
+                check(cudaMemcpy(taps.device,taps.host,n*tap_bytes,cudaMemcpyHostToDevice),"tap copy");
+                d.context(taps.device,pos,n);
+                check(cudaDeviceSynchronize(),"complete");pos+=n;
+            }
+            auto a=d.ask(311+p,p,8,nullptr,full.host);
+            for (int b : {4,6,8}) {
+                auto z=d.ask(311+p,p,b,nullptr,sub.host);
+                for (int i=0;i<b*df::kWidth;++i)
+                    if (!std::isfinite(sub.host[i]) || full.host[i]!=sub.host[i])
+                        throw std::runtime_error("hidden causal prefix at "+std::to_string(p)+"/"+std::to_string(b));
+                for (int j=0;j<b-1;++j) if (a.tokens[j]!=z.tokens[j]) throw std::runtime_error("proposal");
+                for (int j=0;j<(b-1)*df::kTop;++j)
+                    if (a.top_ids[j]!=z.top_ids[j] || a.unary[j]!=z.unary[j] || !std::isfinite(z.unary[j]))
+                        throw std::runtime_error("top/logit");
+            }
+            std::cout << "PREFIX_OK p=" << p << " top=" << df::kTop << std::endl;
+        }
+        return 0;
+    }
     const bool val = argc >= 4 && std::string(argv[3]) == "validate";
     const bool head4 = argc == 6 && std::string(argv[3]) == "head4";
     const bool bench = head4 || (argc == 6 && std::string(argv[3]) == "latency");

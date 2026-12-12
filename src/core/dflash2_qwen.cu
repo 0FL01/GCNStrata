@@ -267,7 +267,7 @@ __global__ void __launch_bounds__(256) attention_parts(const float* q, const flo
                 for (int d = 0; d < kH; ++d) dot = fmaf(qs[qi][d], ks[j][d], dot);
             }
             const int key = chunk * kChunk + j;
-            const bool visible = !kQ4Lite || key >= prefix || key > prefix + qi / 4 - kWindow;
+            const bool visible = key <= prefix + qi / 4 && key > prefix + qi / 4 - kWindow;
             score[i] = j < count && visible ? dot * 0.08838834764831845f : -INFINITY;
             m = fmaxf(m, score[i]);
         }
@@ -456,21 +456,25 @@ void validate_draft(const GgufFile& f) {
     scalar("dflash.attention.head_count_kv", kKVHeads);
     scalar("dflash.attention.key_length", kH);
     scalar("dflash.attention.value_length", kH);
-    scalar("dflash.attention.causal", 0);
+    scalar("dflash.attention.causal", 1);
     scalar("dflash.attention.layer_norm_rms_epsilon", kEps);
     scalar("dflash.rope.freq_base", kTheta);
-    scalar("dflash.block_size", kBlock);
+    scalar("dflash.block_size", 16); // causal prefix, evaluate only B<=8
     scalar("dflash.attention.sliding_window", kWindow);
     scalar("dflash.conv_kernel_size", 2);
     scalar("dflash.conv_group_size", kGroup);
     scalar("dflash.selector_rank", kRank);
-    scalar("dflash.selector_top_k", kTop);
+    scalar("dflash.selector_top_k", 32); // explicit shortlist ablation
     scalar("tokenizer.ggml.mask_token_id", kMask);
     if constexpr (kQ4Lite) array("dflash.target_layers", {20, 24, 28, 32, 36});
     else array("dflash.target_layers", {6, 16, 26, 36, 46});
     if constexpr (kQ4Lite) {
         const auto* style = f.get("dflash.tap_style");
-        require(style && style->type == MetaType::STRING && style->s == "block-input", "dflash.tap_style");
+        // Both files lack tap metadata: require the attn_mix filename. Launcher
+        // verifies the complete SHA256 before mounting the file read-only.
+        require(!style && f.path().find("/Qwen4-35B-A3B-DFlash2-attn_mix-Q8_0.gguf") != std::string::npos,
+                "pinned dymoo attn_mix");
+        std::fprintf(stderr,"DYMOO causal=1 trained=16 prefix=%d shortlist=%d\n",kBlock,kTop);
     }
     array("dflash.attention.sliding_window_pattern", {1, 1, 1, 1, 1});
     array("dflash.rope.dimension_sections", {64, 0, 0, 0});
