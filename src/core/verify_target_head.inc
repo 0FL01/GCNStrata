@@ -132,9 +132,24 @@ bool Verifier::top_setup(std::string& err) {
             if (cudaStreamBeginCapture(p.s, cudaStreamCaptureModeThreadLocal) != cudaSuccess) return fail("helper capture", k);
             bool ok = false;
             try {
+#if STRATA_Q4_PHASE_TRACE_BUILD
+                const auto mark = [&](Q4Phase phase) {
+                    if (qwen4_phase_trace_requested()) qwen4_phase_trace_mark(phase,T,40,nullptr,p.s);
+                };
+                mark(Q4Phase::TopHelperBegin);
+#endif
                 head_split_peer_in(p.hin_d, p.hseq_d, p.xq, T*kTopInput, p.words, p.s);
+#if STRATA_Q4_PHASE_TRACE_BUILD
+                mark(Q4Phase::TopHelperInput);
+#endif
                 ok = target_rows(top_bank_[k], p.xq, p.y, T, p.s);
+#if STRATA_Q4_PHASE_TRACE_BUILD
+                mark(Q4Phase::TopHelperDot);
+#endif
                 if (ok) head_pick(p.y, T, kTopRows, p.words+16, picks+(k+1)*8, p.s);
+#if STRATA_Q4_PHASE_TRACE_BUILD
+                mark(Q4Phase::TopHelperPick);
+#endif
             } catch (const std::exception&) { ok = false; }
             cudaGraph_t graph = nullptr;
             const auto ce = cudaStreamEndCapture(p.s, &graph);
@@ -163,6 +178,9 @@ bool Verifier::top_launch(int T, std::string& err) {
         }
         _mm_pause();
     }
+#if STRATA_Q4_PHASE_TRACE_BUILD
+    strata::kernels::qwen4_phase_trace_top(strata::kernels::TopHost::Published,T,last_pos0_);
+#endif
     for (int k = 0; k < 3; ++k) {
         const OnDevice on(k);
         if (cudaStreamSynchronize(top_owner_[k]) != cudaSuccess ||
@@ -185,10 +203,16 @@ bool Verifier::top_drain() noexcept {
 
 bool Verifier::top_finish(int T, std::string& err) {
     using namespace strata::kernels;
+#if STRATA_Q4_PHASE_TRACE_BUILD
+    strata::kernels::qwen4_phase_trace_top(strata::kernels::TopHost::OwnerSynced,T,last_pos0_);
+#endif
     if (!top_drain()) {
         err = "target TP4: helper sync failed";
         return false;
     }
+#if STRATA_Q4_PHASE_TRACE_BUILD
+    strata::kernels::qwen4_phase_trace_top(strata::kernels::TopHost::Drained,T,last_pos0_);
+#endif
     const auto* picks = static_cast<const HeadPick*>(top_results_);
     for (int t = 0; t < T; ++t) {
         const auto pick = merge_head_picks(picks+t, kTopRows);
@@ -207,6 +231,9 @@ bool Verifier::top_finish(int T, std::string& err) {
         std::fill_n(flags, kNonfiniteBlocks, 0u);
         flags[0] = bad;
     }
+#if STRATA_Q4_PHASE_TRACE_BUILD
+    strata::kernels::qwen4_phase_trace_top(strata::kernels::TopHost::Merged,T,last_pos0_);
+#endif
     if (top_check_) std::fprintf(stderr, "target TP4: exact T=%d rows=%d\n", T, T);
     return true;
 }
