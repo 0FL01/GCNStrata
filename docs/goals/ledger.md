@@ -6,7 +6,7 @@ Architectural reset, 2026-12-11. [Active goal](2026-12-09-qwen4-decode-frontier-
 
 PP4 is the working production baseline, not a requirement. The active architectural task seeks a substantially better multi-GPU architecture for ≥200 generated t/s single-stream with correct AgentOps results, useful TTCR, 350K and warm reuse. Ownership, scheduling, memory layout, verification and arithmetic may change. Keep the existing profiler, harness and stratactl.
 
-R8 cache6 selected. See [operations](../OPERATIONS.md) for active identity and rollback.
+Cache6 is required. See [operations](../OPERATIONS.md) for active identity and rollback.
 
 ## Preserve under a changed architecture
 
@@ -202,7 +202,7 @@ R8 census at clean group prices: only 147/435 windows can end at an earlier pair
 
 [Full R10](2026-12-12-architectural-frontier-r10.json) `af8dde77`, SHA `581580aa…`, four Vega20. All gates including own 28-turn committed replay (only 9/28 including variable draft counts), full GDN/STOP and two filled capacity runs passed, but direct 8/8 **150.068 t/s and 228.241 s** vs fresh R8 ABBA **152.346 and 228.150**. Native T4 18.49 vs 18.31 ms R8, although both individual fusions had reached ~17.37 ms against R9. The V8 diagnostic `c6faf0bb` retains all fusions; marked stage totals improve, not predictive of clean timing. No promotion.
 
-`pp-screen-r1/isolate10` (same ELF, 1556 tokens) R9 159.36/159.64, +resident only 159.75, +resident and HC 160.66/161.91, +resident and QSA front 160.02/160.54. HC+front **without** resident 153.85, combined 153.44, minimal flags 154.47, fork disabled 155.14. Resident state is not necessary for the loss. `53f46509` in `pp11-cliff/cliff-r1` matched 18.489 ms T4; restoring Q8 producer 18.533, disposable Q8 before/after 18.575/18.506, index first 18.470. No single missing quantization or overwritten input explains it. `cliff-r2` disabling QKV, index or gate individually still 18.28–18.59; attention-only/FFN-only HC with front 17.61/17.38. Exact mechanism unresolved. Remove the entire QSA front from the release (retain G8 row tiles). No permanent graph padding or unqualified combination.
+`pp-screen-r1/isolate10` (same ELF, 1556 tokens) R9 159.36/159.64, +resident only 159.75, +resident and HC 160.66/161.91, +resident and QSA front 160.02/160.54. HC+front **without** resident 153.85, combined 153.44, minimal flags 154.47, fork disabled 155.14. Resident state is not necessary for the loss. `53f46509` in `pp11-cliff/cliff-r1` matched 18.489 ms T4; restoring Q8 producer 18.533, disposable Q8 before/after 18.575/18.506, index first 18.470. No single missing quantization or overwritten input explains it. `cliff-r2` disabling QKV, index or gate individually still 18.28–18.59; attention-only/FFN-only HC with front 17.61/17.38. At that point unresolved; see H-R12-segments below for the scheduler intervention. Remove the entire QSA front from R11 (retain G8 row tiles). No permanent graph padding or unqualified combination.
 
 ### H-R11-composed — retain the shared quantizer and omit QSA front
 
@@ -213,3 +213,15 @@ V8 `95a6a8f3` 440 windows, clean/phase/clean 161.62/146.27/161.63 with identical
 ### H-R12-student — quantify what a stronger one-pass proposer must change
 
 CPU model only, `amude:~/strata-rd/pp12-student/{student,stress}.py`, R8 all-position census, R11 `compose-r11/01-rowhc` target prices T2/4/6/8 14.559/17.399/21.018/24.859 ms, 2.606 ms ask. Propagate exact first-mismatch advancement from each reachable anchor. Independent correction of existing wrong tokens with zero losses on correct tokens: pooled 1556 requires ~60.7% rescue with a causal unary-confidence cost policy (not deployed), ~67.3% at fixed B8. Losing 2% of previously correct symbols raises those thresholds to 68.8/72.1%. At 10% lower target latency, preserving every correct token, modeled adaptive threshold ~39.5%. Correcting depths 1–3 alone cannot meet fixed-B8 budget. Revisit with a trained single-pass candidate across all depths, real confidence, ask cost and held-out trajectories; this is neither a training result nor a guarantee on AgentOps.
+
+### H-R12-segments — HIP fallback explains the joint regression
+
+[Controlled intervention](2026-12-12-hip-segments.json), `af8dde77`, same ELF, PP4 on four Vega20. Loaded HIP `7.14.60850-0000000` SHA `fd42fcb5…` matches the inspected library. The [corresponding CLR logic](https://github.com/ROCm/rocm-systems/blob/5de80e1c1c/projects/clr/hipamd/src/hip_graph_internal.cpp#L253-L373) switches to classic scheduling when there are ≥16 segments averaging <8 nodes. This is a version-specific heuristic, not a dependency check. With 20 shared forks T4 has 61 segments, so **removing nodes can cross below 488**. Two-request diagnostics with decimal `AMD_LOG_MASK=16384`, `AMD_LOG_LEVEL=5` and `STRATA_VERIFY_NODES=1` confirmed one T4 fallback (465/492/493/501 nodes sorted) at R11 settings and four (449/468/477/477) with QSA front. Total fallback messages 4→16.
+
+Without instrumentation, R10 settings T4 18.471/18.478 ms, classic forced 18.471, batch32 18.415. `DEBUG_HIP_GRAPH_SEGMENT_SCHEDULING=2` alone **16.895 ms, 165.44 t/s** on 1556 warm generated; R11 settings forced 17.123, 163.45 t/s. No padding. The flag is process-wide; qualify the whole executable/config/image together including startup, owner handoff, replay, STOP and capacity. Recheck after any HIP or graph-shape change; do not assume the same threshold elsewhere.
+
+### H-R12-tree — priced siblings and prompt retrieval do not close the gap
+
+[CPU projections](2026-12-12-tree-retrieval.json), actual all-position selector edges and R12 matched prices. Allocate up to 7 nodes best-first by conditional prefix probability, giving branches linear verification cost and no surcharge for state. Train temperature only on 43 earlier outputs. On 1407 held out: tree 156.76 vs linear 166.20 t/s modeled; unit temperature 170.06 vs 172.41. Fixed T8 alone improves 143.33→156.85, not enough. Hindsight switching tree/linear and width reaches 202.03 at unit temperature, **not causal**. No tree runtime on that premise.
+
+For all 1556, suffix lookup over the already known prompt and emitted IDs, no index cost, no ask on copy: oracle choice of any ≥2-token match or neural proposal and width brings hindsight 187.77→194.31. Longest recent ≥2 yields only 136.99 vs 164.93 causal linear; agreement of two prior matches (≥4, same next three) 165.90 with only eight copy windows. Revisit with materially higher repeat coverage or a stronger proposal, not retrieval alone.
