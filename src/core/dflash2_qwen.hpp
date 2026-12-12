@@ -78,7 +78,7 @@ public:
     // Immediately after a synchronous B8 ask, before the next context/ask.
     // Skip unused predecessor rows at step zero (never initialized).
     using EdgeBlock = std::array<float, kTop + (kBlock - 2) * kTop * kTop>;
-    void read_b8_edges(EdgeBlock& dst) const;
+    void read_b8_edges(EdgeBlock& dst, float* corrected) const;
 
     // Quiescent setup only. Caller verifies PP4 ownership before enabling.
     // Floors are free bytes required AFTER allocating all resident shards.

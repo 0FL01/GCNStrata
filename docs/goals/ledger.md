@@ -370,3 +370,11 @@ nice -n 10 python3 -Bu swift16_hidden.py freeze
 python3 -B swift16_hidden.py heldout
 nice -n 10 python3 -Bu swift16_hidden.py eval
 ```
+
+### H-Swift16-live — frozen final-hidden residual before full vocabulary (GPU test pending)
+
+Pilot `042db16e` hardware receipt `amude:~/strata-rd/swift16-hidden/{frozen/pin.json,eval.log}`. On 3552 recorded independent synthetic B8 anchors, leading totals 10213 native / 10330 calibrated / 10474 residual (+261 vs native, +144 vs calibration); fixed-top16 top1 49.01 / 49.85 / 50.28%. Not a live result. Freeze `b84adecaef527cb06c2c7ddda0d461dd0cbe33bcf0f7c9fe690b985f162f1d7d`, epoch 1, 61489 fit rows. No refit or new selection on the 32 requests.
+
+`amude:~/strata-rd/swift16-adapter`, run `bash live16.sh` only inside a verified idle lab window. Same ELF `2c77290afcace363446caf243bf430c6d513887f9647a429826ca2645d946b8a` for native / selector scale .75 / same scale plus gain .5 rank32. Two GPU kernels reuse dead body scratch before the real four-way Q8 head, leaving the original selector input intact. No additional readback or sync in timed asks. Actual selected-vs-best-other unary margins feed the unchanged width policy. Live shortlist and trajectories can change. Marked audits first, then independent unrecorded timing; assert exact pilot committed IDs, finishes and prefix accounting in every arm. `check-*` replays proposals and margins, checks Q8 logits on returned candidates and corrected hidden against the frozen model. No full-vocabulary CPU oracle. Do not compare leading streaks on different anchor sets as matched pairs.
+
+CPU only: both gfx906 binaries linked, heldout preflight passed. Replaying all pilot native asks matched proposal IDs (Q8 max absolute 2.29e-5); simulated export indexing and wave sums on 512 asks max absolute hidden error 4.77e-7. GPU parity and throughput untested.
