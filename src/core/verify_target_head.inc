@@ -16,26 +16,76 @@ bool target_rows(const void* weights, const void* input, float* logits, int T, c
 
 bool Verifier::top_active(int T) const {
     return top_ready_ && picks_only_ && !batch_rec_ && !ar_off_ && T >= 2 && T <= 8 && !(T & 1) &&
-           head_sampling_ && sampling_.greedy && !hist_d_ && !sampling_.logit_bias && !spec_q_;
+           head_sampling_ && sampling_.greedy && sampling_.temperature <= 0.0f &&
+           !hist_d_ && !hist_len_ && !sampling_.penalty_last_n && sampling_.penalty_repeat == 1.0f &&
+           sampling_.penalty_freq == 0.0f && sampling_.penalty_present == 0.0f &&
+           !sampling_.logit_bias && !spec_q_;
 }
 
-// Called on the last owner before ANY graph of the chain is launched.
-void Verifier::top_setup() {
-    using namespace strata::kernels;
-    top_tried_ = true;
-    if (!head_ || !head_->loaded() || head_->device() != 3 || head_->split().n || head_->type() != 8 ||
-        head_->weight_bytes() != 4 * kTopBytes || n_vocab_ != 248320 || max_t_ != 8 ||
-        !gfx906_opt_in("STRATA_Q4_Q8_POLICY") || gfx906_opt_in("STRATA_MMVQ_WAVE_LDS") ||
-        !native_mmvq_multi_exact() || !argmax_rows_wanted() || !nan_guard_on() ||
-        std::getenv("STRATA_DBG_NAN") || !top_owner_[0] || !top_owner_[1] || !top_owner_[2]) {
-        std::fprintf(stderr, "target TP4: unsupported head/policy, keeping full logits\n");
-        return;
+bool Verifier::top_capacity(bool pending, std::string& err) const {
+    for (int k = 0; k < 4; ++k) {
+        const OnDevice on(k);
+        int current = -1;
+        size_t free = 0, total = 0;
+        if (cudaGetDevice(&current) != cudaSuccess || current != k || cudaMemGetInfo(&free, &total) != cudaSuccess) {
+            err = "target TP4: capacity query failed on GPU" + std::to_string(k);
+            return false;
+        }
+        const size_t extra = !pending ? 0 : k == 3 ? 64 : kTopBytes + 8*kTopInput + 8*kTopRows*sizeof(float) +
+            64 + strata::kernels::argmax_rows_scratch_bytes(8);
+        std::fprintf(stderr, "target TP4: GPU%d free=%zu floor=%zu pending=%zu\n", k, free, top_floor_[k], extra);
+        if (free < top_floor_[k] || free - top_floor_[k] < extra) {
+            err = "target TP4: insufficient VRAM reserve on GPU" + std::to_string(k);
+            return false;
+        }
     }
-    auto fallback = [&] {
-        (void)cudaGetLastError();
-        const OnDevice on(device_);
-        hs_free();
-        std::fprintf(stderr, "target TP4: resource or kernel unavailable, keeping full logits\n");
+    return true;
+}
+
+bool Verifier::prepare_target_tp4(size_t primary_floor, size_t later_floor, bool check, std::string& err) {
+    Verifier* owners[4];
+    Verifier* stage = this;
+    for (int k = 0; k < 4; ++k) {
+        if (!stage || stage->top_chain_ || stage->device_ != k || !stage->cs_ || stage->max_t_ != 8 ||
+            !stage->ar_on() || !gfx906_wave64_device(k) || stage->lb_ != 10*k || stage->le_ != 10*(k+1) ||
+            (k < 3 && !stage->chain_overlap()) || (k == 3 && stage->next_)) {
+            err = "target TP4 requires four resident MICRO4 gfx906 owners in order";
+            return false;
+        }
+        owners[k] = stage;
+        top_floor_[k] = k ? later_floor : primary_floor;
+        stage = stage->next_;
+    }
+    if (!top_capacity(true, err)) return false;
+    auto& last = *owners[3];
+    const OnDevice on(3);
+    for (int k = 0; k < 3; ++k) last.top_owner_[k] = owners[k]->cs_;
+    last.top_check_ = check;
+    // Only the helper graphs are independent of request sampling and PLE.
+    // Owner graphs remain lazy, checked as a group before their first launch.
+    if (!last.top_setup(err) || !top_capacity(false, err)) {
+        last.hs_free();
+        return false;
+    }
+    for (auto* owner : owners) owner->top_chain_ = true;
+    last.top_ready_ = true;
+    std::fprintf(stderr, "target TP4: native Q8_0 4x62080 T2/4/6/8 check=%d\n", int(check));
+    return true;
+}
+
+bool Verifier::top_setup(std::string& err) {
+    using namespace strata::kernels;
+    int current = -1;
+    if (cudaGetDevice(&current) != cudaSuccess || current != 3 || !head_ || !head_->loaded() ||
+        head_->device() != 3 || head_->split().n || head_->type() != 8 || head_->weight_bytes() != 4*kTopBytes ||
+        n_vocab_ != 248320 || !gfx906_opt_in("STRATA_Q4_Q8_POLICY") || gfx906_opt_in("STRATA_MMVQ_WAVE_LDS") ||
+        !native_mmvq_multi_exact() || !argmax_rows_wanted() || !nan_guard_on() || std::getenv("STRATA_DBG_NAN")) {
+        err = "target TP4: expected native Q8_0 target, exact Q8 policy, argmax and nonfinite guard";
+        return false;
+    }
+    auto fail = [&](const char* what, int k) {
+        err = std::string("target TP4: ") + what + " failed on GPU" + std::to_string(k);
+        return false;
     };
     auto mapped = [](void** host, void** dev, size_t bytes) {
         if (cudaHostAlloc(host, bytes, cudaHostAllocMapped | cudaHostAllocPortable) != cudaSuccess) return false;
@@ -45,38 +95,41 @@ void Verifier::top_setup() {
     if (!mapped((void**)&hs_in_h_, &hs_in_d_, 8*kTopInput) ||
         !mapped((void**)&hs_seq_h_, (void**)&hs_seq_d_, 64) ||
         !mapped(&top_results_, &top_local_, 4*8*sizeof(HeadPick)) ||
-        cudaMalloc((void**)&hs_ctr_, 64) != cudaSuccess || cudaMemset(hs_ctr_, 0, 64) != cudaSuccess)
-        return fallback();
+        cudaMalloc((void**)&hs_ctr_, 64) != cudaSuccess ||
+        cudaMemsetAsync(hs_ctr_, 0, 64, cs_) != cudaSuccess ||
+        cudaMemsetAsync(arg_scratch_, 0, argmax_rows_scratch_bytes(8), cs_) != cudaSuccess ||
+        cudaStreamSynchronize(cs_) != cudaSuccess) return fail("owner initialization", 3);
     std::vector<uint8_t> stage(4 << 20);
     for (int k = 0; k < 3; ++k) {
         HeadSplitPeer& p = hs_[k];
         HeadPick* picks = nullptr;
         {
             const OnDevice on(k);
-            size_t free = 0, total = 0;
-            if (cudaMemGetInfo(&free, &total) != cudaSuccess || free < kTopBytes + (256u << 20) ||
+            if (cudaGetDevice(&current) != cudaSuccess || current != k ||
                 cudaStreamCreateWithFlags(&p.s, cudaStreamNonBlocking) != cudaSuccess ||
                 cudaMalloc(&top_bank_[k], kTopBytes) != cudaSuccess ||
                 cudaMalloc((void**)&p.xq, 8*kTopInput) != cudaSuccess ||
                 cudaMalloc((void**)&p.y, 8*kTopRows*sizeof(float)) != cudaSuccess ||
                 cudaMalloc((void**)&p.words, 64 + argmax_rows_scratch_bytes(8)) != cudaSuccess ||
-                cudaMemset(p.words, 0, 64 + argmax_rows_scratch_bytes(8)) != cudaSuccess ||
+                cudaMemsetAsync(p.words, 0, 64 + argmax_rows_scratch_bytes(8), p.s) != cudaSuccess ||
+                cudaStreamSynchronize(p.s) != cudaSuccess ||
                 cudaHostGetDevicePointer(&p.hin_d, hs_in_h_, 0) != cudaSuccess ||
                 cudaHostGetDevicePointer((void**)&p.hseq_d, hs_seq_h_, 0) != cudaSuccess ||
-                cudaHostGetDevicePointer((void**)&picks, top_results_, 0) != cudaSuccess) return fallback();
+                cudaHostGetDevicePointer((void**)&picks, top_results_, 0) != cudaSuccess) return fail("helper initialization", k);
         }
         // Copy the original native target bytes, not DFlash's private planar weights.
         for (size_t off = 0; off < kTopBytes; off += stage.size()) {
             const size_t n = std::min(stage.size(), kTopBytes - off);
             const auto* src = static_cast<const uint8_t*>(head_->weights()) + (k+1)*kTopBytes + off;
-            if (cudaMemcpy(stage.data(), src, n, cudaMemcpyDeviceToHost) != cudaSuccess) return fallback();
+            if (cudaMemcpyAsync(stage.data(), src, n, cudaMemcpyDeviceToHost, cs_) != cudaSuccess ||
+                cudaStreamSynchronize(cs_) != cudaSuccess) return fail("shard read", 3);
             const OnDevice on(k);
-            if (cudaMemcpy(static_cast<uint8_t*>(top_bank_[k])+off, stage.data(), n, cudaMemcpyHostToDevice) != cudaSuccess)
-                return fallback();
+            if (cudaMemcpyAsync(static_cast<uint8_t*>(top_bank_[k])+off, stage.data(), n, cudaMemcpyHostToDevice, p.s) != cudaSuccess ||
+                cudaStreamSynchronize(p.s) != cudaSuccess) return fail("shard write", k);
         }
         const OnDevice on(k);
         for (int T : {2,4,6,8}) {
-            if (cudaStreamBeginCapture(p.s, cudaStreamCaptureModeThreadLocal) != cudaSuccess) return fallback();
+            if (cudaStreamBeginCapture(p.s, cudaStreamCaptureModeThreadLocal) != cudaSuccess) return fail("helper capture", k);
             bool ok = false;
             try {
                 head_split_peer_in(p.hin_d, p.hseq_d, p.xq, T*kTopInput, p.words, p.s);
@@ -87,12 +140,13 @@ void Verifier::top_setup() {
             const auto ce = cudaStreamEndCapture(p.s, &graph);
             ok = ok && ce == cudaSuccess && cudaGraphInstantiate(&top_peer_[k][T], graph, nullptr, nullptr, 0) == cudaSuccess;
             if (graph) cudaGraphDestroy(graph);
-            if (!ok) return fallback();
+            if (!ok) return fail("helper capture", k);
+            const auto uploaded = cudaGraphUpload(top_peer_[k][T], p.s);
+            const auto synced = cudaStreamSynchronize(p.s);
+            if (uploaded != cudaSuccess || synced != cudaSuccess) return fail("helper upload/sync", k);
         }
     }
-    top_ready_ = true;
-    top_check_ = gfx906_opt_in("STRATA_Q4_TARGET_CHECK");
-    std::fprintf(stderr, "target TP4: native Q8_0 4x62080 T2/4/6/8 check=%d\n", int(top_check_));
+    return true;
 }
 
 bool Verifier::top_launch(int T, std::string& err) {
@@ -120,14 +174,20 @@ bool Verifier::top_launch(int T, std::string& err) {
     return true;
 }
 
-bool Verifier::top_finish(int T, std::string& err) {
-    using namespace strata::kernels;
+bool Verifier::top_drain() noexcept {
+    bool ok = true;
     for (int k = 0; k < 3; ++k) {
         const OnDevice on(k);
-        if (cudaStreamSynchronize(hs_[k].s) != cudaSuccess) {
-            err = "target TP4: helper failed";
-            return false;
-        }
+        if (cudaStreamSynchronize(hs_[k].s) != cudaSuccess) ok = false;
+    }
+    return ok;
+}
+
+bool Verifier::top_finish(int T, std::string& err) {
+    using namespace strata::kernels;
+    if (!top_drain()) {
+        err = "target TP4: helper sync failed";
+        return false;
     }
     const auto* picks = static_cast<const HeadPick*>(top_results_);
     for (int t = 0; t < T; ++t) {
