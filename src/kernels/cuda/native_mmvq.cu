@@ -3769,28 +3769,53 @@ int front_mode(int bit, int cols) {
 // Only lane 0 may consume this result. After XOR 32, 16 and 8 only
 // lanes 0..7 are live for that output. For lanes 0..3, i+4 == i^4.
 // Keep the original addition tree and the quantized dot products.
-template<int Mode>
-__device__ __forceinline__ float q4_wave_sum_lane0(float a) {
-    float old = a;
-    if constexpr (Mode != 1) {
+// Four in-place DPP additions per value, interleaved over independent
+// accumulators. gfx906 requires two wait states between writing src0 and
+// reading it via DPP. Lock the complete bundle in a single asm so no
+// compiler-inserted copy can shorten this distance. Three sums suffice.
+#define ADD14(I, OP) "v_add_f32_dpp %" #I ", %" #I ", %" #I " " OP " row_mask:0xf bank_mask:0xf\n\t"
+#define ROW3(OP) ADD14(0,OP) ADD14(1,OP) ADD14(2,OP)
+#define ROW4(OP) ROW3(OP) ADD14(3,OP)
+#define ROW6(OP) ROW4(OP) ADD14(4,OP) ADD14(5,OP)
+#define BUNDLE14(R) "s_nop 1\n\t" R("row_ror:8") R("row_shl:4") R("quad_perm:[2,3,0,1]") R("quad_perm:[1,0,3,2]")
+template<int Mode, int R, int C>
+__device__ __forceinline__ void q4_wave_sums(float (&acc)[R][C]) {
+    constexpr int N = R*C;
+    static_assert(N == 3 || N == 4 || N == 6);
+    float a[N], old[N];
 #pragma unroll
-        for (int d = 32; d; d >>= 1) old += __shfl_xor(old, d, 64);
-        if constexpr (!Mode) return old;
-    }
-    a += __shfl_xor(a, 32, 64);
-    a += __int_as_float(__builtin_amdgcn_ds_swizzle(__float_as_int(a), (16 << 10) | 31));
-    a += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(a), 0x128, 15, 15, false));
-    a += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(a), 0x104, 15, 15, false));
-    a += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(a), 0x04e, 15, 15, false));
-    a += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(a), 0x0b1, 15, 15, false));
-    if constexpr (Mode == 2) {
-        if (!(threadIdx.x & 63) && __float_as_int(old) != __float_as_int(a)) {
-            printf("WAVE14_MISMATCH %d %d\n", int(blockIdx.x), int(threadIdx.x));
-            return __int_as_float(0x7fc00000);
+    for (int i=0; i<N; ++i) {
+        a[i]=old[i]=acc[i/C][i%C];
+        if constexpr (Mode != 1) {
+#pragma unroll
+            for (int d=32; d; d>>=1) old[i] += __shfl_xor(old[i],d,64);
+        }
+        if constexpr (Mode != 0) {
+            a[i] += __shfl_xor(a[i],32,64);
+            a[i] += __int_as_float(__builtin_amdgcn_ds_swizzle(__float_as_int(a[i]),(16<<10)|31));
         }
     }
-    return a;
+    if constexpr (Mode != 0) {
+        if constexpr (N == 3) asm volatile(BUNDLE14(ROW3) : "+&v"(a[0]), "+&v"(a[1]), "+&v"(a[2]));
+        if constexpr (N == 4) asm volatile(BUNDLE14(ROW4) : "+&v"(a[0]), "+&v"(a[1]), "+&v"(a[2]), "+&v"(a[3]));
+        if constexpr (N == 6) asm volatile(BUNDLE14(ROW6) : "+&v"(a[0]), "+&v"(a[1]), "+&v"(a[2]), "+&v"(a[3]), "+&v"(a[4]), "+&v"(a[5]));
+    }
+#pragma unroll
+    for (int i=0;i<N;++i) {
+        if constexpr (Mode == 2) {
+            if (!(threadIdx.x & 63) && __float_as_int(old[i])!=__float_as_int(a[i])) {
+                printf("WAVE14_MISMATCH %d %d\n",int(blockIdx.x),int(threadIdx.x));
+                a[i]=__int_as_float(0x7fc00000);
+            }
+        }
+        acc[i/C][i%C]=Mode ? a[i] : old[i];
+    }
 }
+#undef ADD14
+#undef ROW3
+#undef ROW4
+#undef ROW6
+#undef BUNDLE14
 
 #if defined(STRATA_GEOMETRY_Q4_LITE)
 // 1024 Q CTAs and 64 K + 64 V. Each wave owns adjacent rows in
@@ -3818,11 +3843,12 @@ __global__ __launch_bounds__(256) void qsa_front2_wave(
             for (int t = 0; t < 2; ++t) acc[t][r] += F::apply(a, x + t * 64 + b, qs);
         }
     }
+    q4_wave_sums<Mode>(acc);
 #pragma unroll
     for (int t = 0; t < 2; ++t)
 #pragma unroll
         for (int r = 0; r < 2; ++r) {
-            const float z = q4_wave_sum_lane0<Mode>(acc[t][r]);
+            const float z = acc[t][r];
             if (!lane) out[t * stride + row + r] = z;
         }
 }
@@ -3868,11 +3894,12 @@ __global__ __launch_bounds__(256) void gdn_front_wave(
             for (int r = 0; r < 3; ++r) acc[r][t] += F::apply(a[r], xb, q);
         }
     }
+    q4_wave_sums<Mode>(acc);
 #pragma unroll
     for (int r = 0; r < 3; ++r) {
 #pragma unroll
         for (int t = 0; t < C; ++t) {
-            const float v = q4_wave_sum_lane0<Mode>(acc[r][t]);
+            const float v = acc[r][t];
             if (lane == 0) {
                 if (r == 2) z[t * 4096 + row] = v;
                 else y[t * 8192 + 2 * row + r] = v;
