@@ -868,8 +868,10 @@ __device__ __forceinline__ float4 combine_pair4(const CombinePair& m, int tok, i
 #pragma unroll
     for (int k = 1; k < 8; ++k) {
         v = p[k * (N / 4)];
-        sum.x += v.x * w[k]; sum.y += v.y * w[k];
-        sum.z += v.z * w[k]; sum.w += v.w * w[k];
+        // With += the gfx906 optimizer rounded expert 1 first and folded
+        // expert 0 into the first MAC. Pin the native scalar loop's order.
+        sum.x = fmaf(v.x,w[k],sum.x); sum.y = fmaf(v.y,w[k],sum.y);
+        sum.z = fmaf(v.z,w[k],sum.z); sum.w = fmaf(v.w,w[k],sum.w);
     }
     v = *reinterpret_cast<const float4*>(m.shared + tok * N + col);
     return make_float4(sum.x + v.x, sum.y + v.y, sum.z + v.z, sum.w + v.w);
@@ -2420,8 +2422,41 @@ bool fused_gr_combine_requested() {
     return on;
 }
 
+// Compare the actual uninstrumented P2 launch to native combine + FLOW=3
+// on identical live inputs. One CTA records the first bad consumer and row
+// in the existing mapped plan error; never stop a peer mid-handoff.
+__global__ void compare_combine_pair(GrMulti ref, GrMulti got, GrCombineCheck check) {
+    __shared__ unsigned mask;
+    if (!threadIdx.x) mask = 0;
+    __syncthreads();
+    unsigned bad = 0;
+    for (int t = 0; t < 2; ++t) {
+        const auto& r = ref.a[t];
+        const auto& g = got.a[t];
+        auto compare = [&](const void* x, const void* y, int words, unsigned bit) {
+            for (int i = threadIdx.x; i < words; i += blockDim.x)
+                if (static_cast<const unsigned*>(x)[i] != static_cast<const unsigned*>(y)[i])
+                    bad |= bit << (8*t);
+        };
+        compare(r.R_out,g.R_out,D,1);
+        compare(ref.xn+t*D,got.xn+t*D,D,2);
+        compare(r.rs,g.rs,HC,4);
+        compare(r.lo,g.lo,LR,8);
+        compare(r.inject_out,g.inject_out,HC,16);
+        compare(r.mixed,g.mixed,N,32);
+        compare(r.q8_mixed,g.q8_mixed,N/32*9,64);
+    }
+    if (bad) atomicOr(&mask,bad);
+    __syncthreads();
+    if (!threadIdx.x && mask) {
+        volatile uint32_t* error = check.error;
+        if (!*error) *error = 0x80000000u | (check.layer << 20) | (check.row << 16) | mask;
+        __threadfence_system();
+    }
+}
+
 bool fused_gr_combine_pair(const FusedGrArgs* a, float* xn, unsigned* sync, const float* parts,
-                           const float* weights, const float* shared, void* stream) {
+                           const float* weights, const float* shared, void* stream, const GrCombineCheck* check) {
     int dev = -1;
     if (!fused_gr_combine_requested() || !xn || !sync || !parts || !weights || !shared || !stream ||
         ((uintptr_t(parts) | uintptr_t(shared) | uintptr_t(xn)) & 15) || fused_gr_variant() != kHcOne ||
@@ -2441,12 +2476,42 @@ bool fused_gr_combine_pair(const FusedGrArgs* a, float* xn, unsigned* sync, cons
     m.T = 2; m.xn = xn; m.sync = sync;
     m.parts = parts; m.weights = weights; m.shared = shared;
     constexpr int blocks = (ONE_ND + UPM_BLOCKS / 2) * 2;
+    GrMulti ref{};
+    if (check) {
+        // hit_out_ is unused on this all-resident path. No alias with parts,
+        // R, or shared. All copies and launches are ordered on the owner stream.
+        constexpr int qwords = N/32*9;
+        static_assert(2*(N+D+D+LR+HC+HC+N+qwords) <= 4*8*N);
+        ref = m;
+        float* p = check->scratch + 2*N;
+        ref.xn = p; p += 2*D;
+        float* residual = p; p += 2*D;
+        auto st = (cudaStream_t)stream;
+        if (cudaMemcpyAsync(residual,a->R,2*D*sizeof(float),cudaMemcpyDeviceToDevice,st) != cudaSuccess)
+            std::abort();
+        for (int t=0; t<2; ++t) {
+            auto& x = ref.a[t];
+            x.R = x.R_out = residual+t*D;
+            x.bo_prev = check->scratch+t*N;
+            x.lo = p; p += LR;
+            x.rs = p; p += HC;
+            x.inject_out = p; p += HC;
+            x.mixed = p; p += N;
+            x.q8_mixed = reinterpret_cast<uint8_t*>(p); p += qwords;
+        }
+        launch_tile32(ref,st);
+        if (cudaGetLastError()!=cudaSuccess) std::abort();
+    }
     gr_one_kernel<2,true,1,true,true,true,true,true>
         <<<blocks, THREADS, 2 * H_TILE * sizeof(float), (cudaStream_t)stream>>>(m);
     const auto e = cudaGetLastError();
     if (e != cudaSuccess) {
         std::fprintf(stderr, "HC_COMBINE launch: %s\n", cudaGetErrorString(e));
         std::abort();
+    }
+    if (check) {
+        compare_combine_pair<<<1,256,0,(cudaStream_t)stream>>>(ref,static_cast<const GrMulti&>(m),*check);
+        if (cudaGetLastError()!=cudaSuccess) std::abort();
     }
     return true;
 }

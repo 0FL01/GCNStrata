@@ -1377,6 +1377,15 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         NH == 16 && HD == 256 && NKV == 2 && IQ == 4 && ID == 128;
     int front_pairs = 0;
     const bool combine_on = fused_gr_combine_requested();
+    static const bool combine_check = [] {
+        const char* e = std::getenv("STRATA_HC_COMBINE_CHECK");
+        if (!e || (*e=='0' && !e[1])) return false;
+        if (*e!='1' || e[1]) std::abort();
+        return true;
+    }();
+    if (combine_check && (!combine_on || !hit_out_ || !m_plan_err_ || max_t_<4 || K!=8 || N!=2048)) {
+        err="verify: HC_COMBINE_CHECK requires P2 and resident scratch"; return false;
+    }
     const bool combine_window = combine_on && tile_window && dec_batch && native_moe_combine_enabled() &&
         ar_on() && !ep4 && !ep_helper_.enabled() && !side_mixer && !df_branch_ && !dense_config.requested &&
         !dense_peers_.enabled() && !phase_trace && !micro_trace && !trace_m_ && !h_bal_ &&
@@ -1560,8 +1569,17 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
             if (half == 0 && combine_layer >= 0) {
                 const float* parts = parts_ + (size_t)tb * K * N;
+                GrCombineCheck diag{hit_out_,m_plan_err_,int(l),tb};
+                if (combine_check) {
+                    try { native_moe_combine_multi(parts,w_+tb*K,shared_+tb*N,hit_out_,N,K,n,cs); }
+                    catch (const std::exception& e) { err=e.what(); hc_capture_ok=false; return false; }
+                }
                 q8_written = tile && apply && fused_gr_combine_pair(fa, xn_ + (size_t)tb * HC * N, hcs_,
-                                                                    parts, w_ + tb*K, shared_ + tb*N, cs);
+                                                                    parts, w_ + tb*K, shared_ + tb*N, cs,
+                                                                    combine_check ? &diag : nullptr);
+                if (combine_check && !q8_written) {
+                    err="verify: HC_COMBINE_CHECK lost P2 dispatch"; hc_capture_ok=false; return false;
+                }
                 if (q8_written) ++combined;
                 else {
                     ++fallback;
@@ -2734,8 +2752,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
 
     auto report_tile = [&] {
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
-        if (combine_on) std::fprintf(stderr, "HC_COMBINE=1 device%d owner=[%d,%d) T%d groups=%d fused=%d fallback=%d\n",
-                                     device_, int(lb_), int(le_), T, G, combined, fallback);
+        if (combine_on) std::fprintf(stderr, "HC_COMBINE=1 device%d owner=[%d,%d) T%d groups=%d fused=%d fallback=%d check=%d\n",
+                                     device_, int(lb_), int(le_), T, G, combined, fallback, int(combine_check));
 #endif
         if (!tile_requested) return;
         int pairs = 0;
@@ -4124,7 +4142,13 @@ bool Verifier::run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiF
         if (!ep_helper_.finish(err) || !dense_peers_.finish(err)) return false;
         if (handoff_failed(err)) return false;   // a middle stage of three or more: its own hand-in
         if (ar_on() && h_plan_err_ != nullptr && *(volatile uint32_t*) h_plan_err_ != 0) {   // #871, as below
+            const uint32_t code = *(volatile uint32_t*) h_plan_err_;
             *(volatile uint32_t*) h_plan_err_ = 0;
+            if (code & 0x80000000u) {
+                err = "verify: HC_COMBINE_CHECK mismatch at HC0 layer=" + std::to_string((code>>20)&63) +
+                    " row=" + std::to_string((code>>16)&15) + " pair_mask=" + std::to_string(code&65535);
+                return false;
+            }
             err = "verify: the all-resident plan met an expert that is not in VRAM (the residency table changed during the window)";
             return false;
         }
@@ -4157,7 +4181,13 @@ bool Verifier::run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiF
     dense_round.complete=true;
     if (handoff_failed(err)) return false;   // a stale hand-off: nothing of this window is used
     if (ar_on() && h_plan_err_ != nullptr && *(volatile uint32_t*) h_plan_err_ != 0) {   // #871: refresh_ar saw the table whole
+        const uint32_t code = *(volatile uint32_t*) h_plan_err_;
         *(volatile uint32_t*) h_plan_err_ = 0;
+        if (code & 0x80000000u) {
+            err = "verify: HC_COMBINE_CHECK mismatch at HC0 layer=" + std::to_string((code>>20)&63) +
+                " row=" + std::to_string((code>>16)&15) + " pair_mask=" + std::to_string(code&65535);
+            return false;
+        }
         err = "verify: the all-resident plan met an expert that is not in VRAM (the residency table changed during the window)";
         return false;
     }
