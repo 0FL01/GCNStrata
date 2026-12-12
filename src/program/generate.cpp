@@ -2250,6 +2250,12 @@ int main(int argc, char** argv) {
 #if !defined(STRATA_HIP_GFX906)
     if(dense_on){std::fprintf(stderr,"strata generate: dense W4 requires gfx906\n");return 2;}
 #endif
+    const char* tail56_env=std::getenv("STRATA_TAIL56_EXACT");
+    const bool tail56_on=tail56_env && !std::strcmp(tail56_env,"1");
+    if (tail56_env && !tail56_on && std::strcmp(tail56_env,"0")) {
+        std::fprintf(stderr,"strata generate: STRATA_TAIL56_EXACT must be 0 or 1\n"); return 2;
+    }
+    bool tail56_pw0=false;
     const auto& affine_config=affine_gu::config();
     const bool affine_on=affine_config.requested;
     if (affine_config.error) {
@@ -2579,6 +2585,7 @@ int main(int argc, char** argv) {
             return 2;
         }
         else if (a == "--pipeline-windows") {
+            tail56_pw0=true;
             if (std::string(next("--pipeline-windows")) != "0") {
                 std::fprintf(stderr, "strata generate: legacy MTP pipeline windows are retired; use --pipeline-windows 0\n");
                 return 2;
@@ -5208,6 +5215,25 @@ int main(int argc, char** argv) {
     const bool df2_head4 = head4_env && !std::strcmp(head4_env, "1");
     if (head4_env && !df2_head4 && std::strcmp(head4_env, "0")) {
         std::fprintf(stderr, "strata generate: STRATA_DFLASH2_QWEN_HEAD_TP4 must be 0 or 1\n"); return 2;
+    }
+    if (tail56_on) {
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+        // HEAD_TP4 below already enforces physical PP4 and MICRO4's
+        // immutable, all-resident, unbranched single-stream contract.
+        if (!df2_head4 || !tail56_pw0 || o.pipeline_windows || affine_on || dense_on ||
+            !o.serve || o.batch || !native_pack || o.spec!=8 || o.spec_split) {
+            std::fprintf(stderr,"strata generate: STRATA_TAIL56_EXACT requires original R7 native PP4 "
+                                "HEAD_TP4 MICRO4 spec8 serve and explicit --pipeline-windows 0\n"); return 2;
+        }
+        for (const char* flag:{"STRATA_IQ4_DIRECT512","STRATA_Q4_DIRECT512","STRATA_Q5_DIRECT512"}) {
+            const char* value=std::getenv(flag);
+            if (!value || std::strcmp(value,"1")) {
+                std::fprintf(stderr,"strata generate: STRATA_TAIL56_EXACT requires %s=1\n",flag); return 2;
+            }
+        }
+#else
+        std::fprintf(stderr,"strata generate: STRATA_TAIL56_EXACT requires Qwen4 gfx906\n"); return 2;
+#endif
     }
     if (df2_head4) {
         // MICRO4 above also enforces single-stream PW0, immutable banks, no
@@ -8336,6 +8362,7 @@ int main(int argc, char** argv) {
                     {"keep_canonical", o.keep_canonical}, {"no_fused_gr", o.no_fused_gr},
                     {"no_fast_attn", o.no_fast_attn}, {"no_fused_gdn", o.no_fused_gdn},
                     {"no_fast_select", o.no_fast_select}};
+                if (tail56_on) c.switches.emplace_back("tail56-exact-direct512-v1",1);
                 if (affine_on) {
                     c.switches.emplace_back(affine_gu::math_identity(),1);
                 }
@@ -10055,6 +10082,18 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "strata serve: DFlash2 HEAD4 active: Q8 owners=0,1,2,3 rows=62080 prefill=%lld\n",
                          (long long)o.prefill_chunk);
         }
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+        if (tail56_on) {
+            // Sidecars never compete with prefill, resident slots or draft
+            // shards during sizing. Failure aborts startup, never falls back.
+            const int mib=o.vram_reserve_later_mib>=0 ? o.vram_reserve_later_mib : o.vram_reserve_mib;
+            if (!stage_ver(3).prepare_tail56(stages[2]->cache.bytes(),size_t(std::max(2048,mib))<<20,err)) {
+                std::fprintf(stderr,"strata serve: %s\n",err.c_str()); return 1;
+            }
+            std::fprintf(stderr,"TAIL56_EXACT_ACTIVE version=1 owner=3 layers=[32,40) math=direct512-exact "
+                                "prefill=original T1=exact\n");
+        }
+#endif
         {
             // what is left once everything is allocated: under WDDM a GPU filled to the brim does not fail, it pages -
             // and a page-in while the verify graph spins on a host flag stalls the request for good

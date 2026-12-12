@@ -118,3 +118,27 @@ and restarting with the known-good config/ELF pair.
 
 - `STRATA_Q4_INDEX512=1` specializes contiguous BF16 2048→512 columns at T1–4. The final reduction joins the eight live logical-warp sums per output without materializing the other 24 zeros. The original FMAs and XOR order are retained.
 - `STRATA_IQ4_DIRECT512=1`, `STRATA_Q4_DIRECT512=1`, `STRATA_Q5_DIRECT512=1` independently select the 0–7, 8–31 and 32–39 original expert layouts. Fully resident, local PW0 only, no batch or EP. Do not mix with `STRATA_Q4_KQUANT_REUSE=1`. Each 32-neuron tile publishes hidden Q8 directly, followed by output-parallel Down in original route slots. Check four `direct512` startup masks before interpreting a timing. Test `qwen4_head_ep4_cost_probe --direct512 GGUF CAPTURE_CSV 32` on actual mixed inputs; require hidden, per-entry Down and combined parity. Use a matched native arm to price the whole runtime.
+
+### R7 tail56 candidate (gfx906, off by default)
+
+`STRATA_TAIL56_EXACT=1` requires all three original DIRECT512 controls, explicit
+`--pipeline-windows 0`, HEAD_TP4 and the immutable MICRO4 spec8 serve path.
+Only owner 3 layers 32–39 at local T1–4 change. Keep prefill and the original
+bank. If composing with the Q4 GU and Q5 Down experiments, dispatch tail56 as
+its own branch before their L<32 dispatch, and admit it **after** their banks.
+Use the larger of 2048 MiB and the configured reserve, plus 256 MiB at startup.
+
+From `~/strata-rd/pp8-tail/source` on amude, with the component target built:
+
+```bash
+PROBE=../probe/qwen4_head_ep4_cost_probe bash bench/qwen4_decode/tailexact_fixtures.sh 0 {32..39}
+```
+
+Zero cycles reads the real GGUF and captures on CPU only. After separate GPU
+admission, expose a single lab card as logical device 0 and replace `0` with
+`32` to test device packing, graph replay against DIRECT512 (hidden Q8, parts,
+combine and capture), guards, invalid IDs, out-of-range and permuted slots,
+and recovery. `r7_full_us` and `exact_full_us` time quantize through combine
+in ABBA order after three warm cycles, not routing or the entire PP stage.
+Compare paired local T2 first, then T1/3/4. These checks do not replace native
+model replay, warm AgentOps or post-capture memory measurements.

@@ -129,3 +129,28 @@ e12 matched stream-usage, 1556 warm generated, 11 processes. B4/6/7/8 perfect ta
 ### H-pp4-r7 — accepted on real tasks, V7 adaptive feedback is a confounder
 
 [Qualification](2026-12-12-architectural-frontier-r7.json), four gfx906 `fb515b60`. Same ELF 1556-token 136.56/136.41→145.51/145.26 with prior + wave + local GDN; prior alone 143.39, prior+wave 145.10. Direct 8/8, 137.647→142.545 t/s, 244.546→238.326 s TTCR with unchanged tasks and workspaces, replay stable 28/28 (17 exact draft counters). Both actual 349000+16 and append runs pass. Long diagnostic append decode 294/291 ms vs R6 264/264, not clean timing; investigate long-context width pricing. `8d7a167a` observer changes adaptive T4→T5; use `85b21630` ordered matching rather than treating marker overhead as a fixed tax.
+
+### H-tail56 — R7 research, CPU evidence only
+
+On `d09ad95a`, keep Q5_K codes in place, predecode GU scale/min and reuse Q8
+slice sums over eight rows. For Q6_K Down pack signed dot4 operands as two
+contiguous uint4 planes. Each physical lane accumulates both blocks separately
+for logical lanes i and i+16 before folding XOR16 and doing XOR8..1. No new
+quantization. The separate `STRATA_TAIL56_EXACT` path covers L32–39 only.
+
+On amude `~/strata-rd/pp8-tail`, CPU-built gfx906 strata (`03cc225d`),
+strata-poly (`bca5620b`) and component probe (`3c6303d7`). `cpu.jsonl`
+(`9836cecd`) records 64 actual frames (16 per T1–4): 335,544,320 Q5 integer
+slice checks and byte reconstruction of 2,147,483,648 Q6 codes plus metadata.
+Static R7 vs candidate GU loop: 64→36 dot4, 45→43 VGPR; Down 31→32 VGPR,
+two vector plane loads and half the waves, no spills. Static counts are not
+speed. With 16 distinct routes, nominal weight reads rise 36,831,232→43,122,688
+bytes/layer before caching. Closing a 0.2–0.4 ms group gap alone would require
+25–50 µs/layer net savings over eight layers. No device claim.
+
+Additional owner allocation 2,566,930,436 B including source map/status. From
+the supplied 5,484,052,480 B free after Q5 Down, projected 2,917,122,044 B
+remain (2,850,013,180 B after a further 64 MiB Q4 GU, before its metadata,
+allocator rounding or other changes). Recheck admission and capture floor on
+hardware. [Fixture instructions](../../bench/qwen4_decode/README.md#r7-tail56-candidate-gfx906-off-by-default).
+Device exactness, negative tests, timings and model gates pending. Not deployed.
