@@ -13471,7 +13471,30 @@ int main(int argc, char** argv) {
                                 for (int i = 0; i < B - 1; ++i) drafts[(size_t) i] = tok[i];
                                 df2_k = B - 1;
                             } else {
-                                const auto r = df2->ask(anchor, np, B);
+                                // Synthetic B8 only: observe the same ask that supplies the proposals.
+                                // Final RMS output, before Q8 activation packing; row zero is the anchor.
+                                static const char* trace = std::getenv("STRATA_SWIFT16_HIDDEN");
+                                static thread_local std::array<float, 8 * strata::core::dflash2_qwen::kWidth> hidden;
+                                const auto r = df2->ask(anchor, np, B, nullptr, trace ? hidden.data() : nullptr);
+                                if (trace) {
+                                    // Single-stream pilot. Bound both private tapes together to <1.5 GiB.
+                                    static int remaining = std::strcmp(trace, "train") == 0 ? 16000 :
+                                                           std::strcmp(trace, "heldout") == 0 ? 5500 : 0;
+                                    if (remaining-- <= 0) throw std::runtime_error("invalid or exhausted hidden split");
+                                    if (!rec || !req_sp.greedy || B != 8 || r.steps != 7)
+                                        throw std::runtime_error("hidden observer requires recorded greedy B8");
+                                    strata::core::dflash2_qwen::Drafter::EdgeBlock edges;
+                                    df2->read_b8_edges(edges);
+                                    auto* f = std::fopen("/pilot/hidden.bin", "ab");
+                                    if (!f) throw std::runtime_error("cannot open hidden trace");
+                                    const bool ok = std::fwrite(&np, sizeof np, 1, f) == 1 &&
+                                        std::fwrite(&anchor, sizeof anchor, 1, f) == 1 &&
+                                        std::fwrite(r.top_ids.data(), sizeof(int32_t), 112, f) == 112 &&
+                                        std::fwrite(r.unary.data(), sizeof(float), 112, f) == 112 &&
+                                        std::fwrite(edges.data(), sizeof(float), edges.size(), f) == edges.size() &&
+                                        std::fwrite(hidden.data(), sizeof(float), hidden.size(), f) == hidden.size();
+                                    if (std::fclose(f) || !ok) throw std::runtime_error("incomplete hidden trace");
+                                }
                                 for (int i = 0; i < r.steps; ++i) drafts[(size_t) i] = r.tokens[(size_t) i];
                                 df2_k = r.steps;
                                 // the proposal's unary margin: its target-head logit minus the best other candidate's

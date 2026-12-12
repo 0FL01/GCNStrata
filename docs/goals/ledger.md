@@ -354,3 +354,19 @@ Four Vega20, R13 Swift cache6, linked both executables side by side, no host cha
 - Nightly handoff passed 32 graph replays per edge 0→1→2→3→0 with mapped host, P2P, event fork/join and checksums, four modes. Separate logger audits, level 5 mask **decimal 16384**, confirm both cores use round-robin in auto for all deep graphs (levels 20/40/60/80, 31/61/91/121 segments). Only 16 one-segment graphs were collapse-eligible. `1` forces RR, `2` forces **DFS**, classic separate. Neither an env string nor a smoke checksum alone demonstrates the actual model scheduler.
 - Timed adaptive native 1235 generated after seed, exact outputs and prefix, widths not pinned (constant T4 incompatible with checkpoint pricing). Nightly new ELF auto **171.10/173.08**, RR 171.31/171.77, DFS 166.18/165.67, classic 157.46/156.23 vs 7.14 control 172.80/173.77 t/s. Same historical R13 ELF T4 16.83/16.75 ms on 7.14 vs 17.54/17.48 on nightly DFS; recompiling to LLVM 24 gives 17.56/17.56 under the same DFS. Not primarily compiler loss.
 - Stable-core override auto 172.01/171.75, RR 171.08/171.67, DFS 165.89/165.72, classic 153.73/154.39. Same historical ELF auto 172.26/174.55 vs 173.22/174.32 on baseline, no consistent win. Keep HIP 7.14 segmented 2. Not promoted to state/350K/live gates.
+
+### H-Swift16-hidden — correct the final draft representation (open, CPU feasibility only)
+
+Unlike Swift13 masked-state regression or Swift14 missing taps, use complete live B8 asks and their own Swift greedy successors. `bench/qwen4_decode/swift16_hidden.py` reads post-RMS FP32 rows before Q8 packing (anchor and seven slots), with the original candidates and selector edges. Train rank-32 tanh residuals from current/preceding/anchor rows and depth, backpropagating restricted cross entropy through frozen Q8 `output.weight` with straight-through activation quantization. Append unseen positives **only in fitting**. No AgentOps inputs or labels. Use 80 synthetic requests, select on bookstore/melody (16), pin code/ELF/model including scalar calibration and gain, then collect 32 other requests. Compare matched top-1, MRR@16 (outside = 0), leading streak and request deltas against native and validation-calibrated selector weight. Selector projections stay unmodified, with each arm consuming its own preceding choices. Fixed shortlists cannot measure recovery from outside top16 or changed trajectories. Observer costs perturb adaptive scheduling; no timing claim.
+
+Private `amude:~/strata-rd/swift16-hidden`, built from `8a59613e` plus observer. Both gfx906 binaries linked; CPU fixture, mock freeze/reload, 96-input preflight passed. On random rows with real pinned Q8 head, 5376 rows/epoch took 2.38 s including the initial cache, 0.67 s next epoch (two BLAS threads). Not a quality result. Under the existing maintenance lease (inherit fd 9 on `../gpu.lock` and check KFD first), run in order; only train and heldout need GPU:
+
+```sh
+cd ~/strata-rd/swift16-hidden
+umask 077
+export PYTHONPATH=../swift13-pilot/blas OPENBLAS_NUM_THREADS=2
+python3 -B swift16_hidden.py train
+nice -n 10 python3 -Bu swift16_hidden.py freeze
+python3 -B swift16_hidden.py heldout
+nice -n 10 python3 -Bu swift16_hidden.py eval
+```
