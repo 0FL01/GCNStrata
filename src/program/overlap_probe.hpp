@@ -1,6 +1,7 @@
 #pragma once
 #include <array>
 #include "offload_body.hpp"
+#include "branch_placement.hpp"
 #include <atomic>
 #include <chrono>
 #include <thread>
@@ -12,10 +13,11 @@ namespace strata::program {
 class OverlapProbe {
     using Clock = std::chrono::steady_clock;
     struct Stamp { cudaEvent_t begin{}, end{}; float ms{}; bool submitted{}; } pp[4];
+    BranchPlacement placement;
     core::Verifier& ver;
     core::Verifier::Submit submitted;
     core::Verifier::LateProbe hooks;
-    double helpers{}, submitted_at{};
+    double helpers{}, submitted_at{}, decision{};
     std::thread worker;
     Clock::time_point start;
     double launch{}, done{}, queued{}, woke{};
@@ -33,8 +35,15 @@ public:
             if (pp[i].end) (void)cudaEventDestroy(pp[i].end);
         }
     }
-    bool begin(OffloadBody& draft, const int32_t* tokens, int T, int64_t p) {
+    bool begin(OffloadBody& draft, const int32_t* tokens, int T, int64_t p, int k=0, int predicted=-1) {
         const int gate=draft.gate;
+        if (draft.causal && (k<1 || k>T || predicted<0 || predicted>=core::dflash2_qwen::kVocab)) return false;
+        if (draft.causal && !placement.prepare()) {
+            std::fprintf(stderr,"causal: expected pinned host and independent physical worker CPU\n");
+            return false;
+        }
+        const int rows=draft.causal ? k : T;
+        const int anchor=draft.causal ? predicted : tokens[T-1];
         // Sample queue time rather than confusing host wakeup with GPU service.
         // Only same-device events. In the sham the waited stream is drained by
         // the next mirror or teardown; the PP graph is independently fenced.
@@ -43,6 +52,7 @@ public:
         std::array<int,4> anchors{};
         for (int i=0; i<4; ++i) anchors[i]=tokens[i%T];
         timing = {};
+        decision=0;
         helpers=-1; // odd widths have no target TP4 publication
         uint32_t* box=nullptr;
         if (draft.late) {
@@ -52,7 +62,10 @@ public:
             // the consumer (including PP0 DMA) before this reset. No captured
             // node resets the box, so first-window and replay flags cannot race.
             __atomic_store_n(box,0u,__ATOMIC_RELEASE);
-            hooks.before_helpers=[this]{ helpers=now(); };
+            hooks.before_helpers=[this,measure=draft.causal]{
+                helpers=now();
+                if (measure) placement.poll=sched_getcpu();
+            };
         }
         for (int i=0; i<4; ++i) {
             const core::OnDevice on(i);
@@ -60,23 +73,33 @@ public:
             stage.submitted = false;
             if (!stage.begin && (cudaEventCreate(&stage.begin)!=cudaSuccess || cudaEventCreate(&stage.end)!=cudaSuccess)) return false;
         }
-        submitted = [this,&draft,anchors,p,gate,enqueue,box,T,anchor=tokens[T-1]](int dev, cudaStream_t stream) {
+        submitted = [this,&draft,anchors,p,gate,enqueue,box,T,rows,anchor](int dev, cudaStream_t stream) {
             if (dev<0 || dev>=4 || cudaEventRecord(pp[dev].end,stream)!=cudaSuccess) { failed=true; return; }
             pp[dev].submitted = true;
             if (dev!=gate) return;
             queued=now();
             try {
-                worker = std::thread([this,&draft,anchors,p,gate,enqueue,box,T,anchor] {
+                worker = std::thread([this,&draft,anchors,p,gate,enqueue,box,T,rows,anchor] {
                     try {
+                        if (draft.causal) placement.pin();
                         woke=now();
                         if (box) {
                             const auto deadline=Clock::now()+std::chrono::seconds(5);
                             OffloadBody::await(box,T,deadline);
                             launch=now();
-                            draft.partial(reinterpret_cast<const uint16_t*>(box+16),p,T,anchor,timing);
+                            if (draft.causal) {
+                                placement.at_ready=sched_getcpu();
+                                placement.cpu_start=BranchPlacement::cpu_ms();
+                            }
+                            draft.partial(reinterpret_cast<const uint16_t*>(box+16),p,rows,anchor,timing);
                             submitted_at=now();
+                            if (draft.causal) placement.cpu_submit=BranchPlacement::cpu_ms();
                             draft.complete_partial(deadline);
                             done=now();
+                            if (draft.causal) {
+                                placement.cpu_done=BranchPlacement::cpu_ms();
+                                placement.at_done=BranchPlacement::singleton();
+                            }
                             return;
                         }
                         {
@@ -102,13 +125,28 @@ public:
         }
         return true;
     }
+    void accepted() {
+        decision=now();
+        ver.observe_submit(nullptr);
+    }
+    double exposed_ms=0;
     bool finish(bool ok, int T, int64_t p, const OffloadBody& draft) {
-        const double verify = now();
+        const double join_start=now();
+        const double verify=decision ? decision : join_start;
         ver.observe_submit(nullptr);
         if (!worker.joinable()) return false;
         worker.join();
         if (!ok || failed) return false;
         const double joined_worker=now();
+        exposed_ms=joined_worker-join_start;
+        if (draft.causal) {
+            const auto& c=placement;
+            if (!c.valid(helpers>=0)) { std::fprintf(stderr,"causal: branch CPU placement changed\n"); return false; }
+            std::fprintf(stderr,"PIN13 %lld %d %d %d %d %d %ld %ld %ld %ld %.6f %.6f %.6f %.6f\n",
+                         (long long)p,T,c.host,c.poll,c.at_ready,c.at_done,c.main_core.pkg,c.main_core.core,
+                         c.branch_core.pkg,c.branch_core.core,submitted_at-launch,c.cpu_submit-c.cpu_start,
+                         done-launch,c.cpu_done-c.cpu_start);
+        }
         if (draft.late) {
             if ((T%2==0) != (helpers>=0)) return false;
             float dma=0,encode=0;

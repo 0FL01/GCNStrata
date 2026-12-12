@@ -70,6 +70,7 @@
 #include "strata/spec/dflash2_policy.hpp"
 #include "phase_widths.hpp"
 #include "overlap_probe.hpp"
+#include "causal_branch.hpp"
 #include "strata/prefill/prefill.hpp"
 #if defined(STRATA_PREFILL_MMQ)
 #include "strata/prefill/moe_mmq.hpp"
@@ -13179,6 +13180,14 @@ int main(int argc, char** argv) {
                 offload->reset();
                 overlap = std::make_unique<strata::program::OverlapProbe>(ver);
             }
+            const bool causal=offload && offload->causal;
+            if (causal && (exact_replay || !req_sp.greedy || df2_T || merge_T || o.suffix_draft || o.lookup_chain)) {
+                std::printf("ERR causal probe requires native adaptive greedy asks\n"); return 1;
+            }
+            strata::core::dflash2_qwen::Result prior_ask{};
+            int64_t prior_pos=-1;
+            int prior_anchor=-1;
+            bool prior_used=false;
             strata::spec::PhaseWidths schedule;
             if (!schedule.begin(std::getenv("STRATA_Q4_WIDTH_DIAGNOSTIC"), req_sp.greedy,
                     df2 && df2_T == 0 && !merge_T && !o.suffix_draft && !o.lookup_chain &&
@@ -13382,8 +13391,19 @@ int main(int argc, char** argv) {
                 tr("window", p, T);
                 const Clock::time_point tw0 = Clock::now();
 
-                const bool probing = overlap && !first_window;
-                if (probing && (df2_hi != p || o.max_context-p < 8 || !overlap->begin(*offload,window.data(),T,p))) {
+                // Freeze the branch before ver.run; no target picks or future
+                // rows are observable to this prediction. Unkeyed asks abstain.
+                const bool incoming=prior_used;
+                strata::program::CausalBranch prediction;
+                if (causal && !first_window && prior_pos==p && prior_anchor==window[0] && df2_hi==p &&
+                    int64_t(consumed.size())==p && o.max_context-p>=9 && !stop_req.load()) {
+                    prediction=strata::program::causal_branch(prior_ask,consumed,window.data(),T);
+                    if (o.max_context-p-prediction.k<8) prediction={};
+                }
+                const bool probing = overlap && !first_window && (!causal || prediction.k);
+                const double prediction_ms=causal ? std::chrono::duration<double,std::milli>(Clock::now()-tw0).count() : 0;
+                if (probing && (df2_hi != p || o.max_context-p < 8 ||
+                        !overlap->begin(*offload,window.data(),T,p,prediction.k,prediction.anchor))) {
                     std::printf("ERR overlap begin\n"); return 1;
                 }
                 if (target_tp) ver.picks_only(true);
@@ -13419,7 +13439,8 @@ int main(int argc, char** argv) {
                 const int kept_rows = merged ? T : strata::core::serve_stop_bound(a + 1, max_new - produced_n, outv.data(), [&](int32_t y) {
                     return std::find(o.eos_ids.begin(), o.eos_ids.end(), (int64_t) y) != o.eos_ids.end();
                 });
-                if (probing && offload->late && !overlap->finish(true,T,p,*offload)) {
+                if (probing && causal) overlap->accepted();
+                if (probing && !causal && offload->late && !overlap->finish(true,T,p,*offload)) {
                     std::printf("ERR late replay failed\n"); return 1;
                 }
                 if (from_sfx) { ++sfx_windows; sfx_drafts += T - 1; sfx_ok += a; }
@@ -13437,6 +13458,12 @@ int main(int argc, char** argv) {
                     if (adapt_thr.joinable()) adapt_thr.join();
                     std::printf("ERR %s\n", err.c_str());
                     return 1;
+                }
+                // Commit has no dependency on the private residual. Drain it
+                // before either mirror reuse or a STOP/recovery return.
+                if (probing && causal && !overlap->finish(true,T,p,*offload)) {
+                    if (adapt_thr.joinable()) adapt_thr.join();
+                    std::printf("ERR causal worker failed\n"); return 1;
                 }
                 if (nonfinite_hit(ver, first_window ? "first decode" : "decode")) {   // #879: none of its tokens goes out
 
@@ -13478,10 +13505,14 @@ int main(int argc, char** argv) {
                     if (df2_cost_by_width) df2_pol.observe_cost(T, ms);
                 }
                 df2_k = 0;
+                bool eligible=false, hit=false;
+                prior_pos=-1;
+                prior_used=false;
                 if (df2 && !eos && produced_n < max_new && !stop_req.load()) {
                     // the kept rows' taps are in the ring (every stage's commit); the next window's anchor is pending
                     const int64_t np = p + kept_rows;
                     const int B = (int) std::min<int64_t>({(int64_t) (df2_T > 0 ? df2_T : 8), (int64_t) S, o.max_context - np});
+                    const bool contiguous=causal && df2_hi==p && strata::kernels::dflash_qwen::sink_complete_from(p,np)==p;
                     if (!df2_feed(np)) { std::printf("ERR STRATA_DFLASH2: the drafter's context failed\n"); return 1; }
                     if (B >= 2 && df2_hi == np) {
                         const Clock::time_point k0 = Clock::now();
@@ -13507,7 +13538,14 @@ int main(int argc, char** argv) {
                                 for (int i = 0; i < B - 1; ++i) drafts[(size_t) i] = tok[i];
                                 df2_k = B - 1;
                             } else {
-                                const auto r = df2->ask(anchor, np, B);
+                                eligible=causal && timed_round && B==8 && contiguous && !stop_req.load();
+                                hit=eligible && probing && prediction.matches(a+1,kept_rows,anchor,B,contiguous);
+                                const uint16_t* landed=hit ? offload->residual(df2->stream()) : nullptr;
+                                const auto r=df2->ask(anchor,np,B,nullptr,nullptr,landed,landed ? offload->cut : 0);
+                                if (causal) {
+                                    prior_ask=r; prior_pos=np; prior_anchor=anchor;
+                                    prior_used=landed!=nullptr;
+                                }
                                 for (int i = 0; i < r.steps; ++i) drafts[(size_t) i] = r.tokens[(size_t) i];
                                 df2_k = r.steps;
                                 // the proposal's unary margin: its target-head logit minus the best other candidate's
@@ -13548,6 +13586,13 @@ int main(int argc, char** argv) {
                 }
                 {
                     const Clock::time_point tw3 = Clock::now();
+                    if (causal && timed_round) {
+                        // No token identities in the marker. Incoming corresponds
+                        // to THIS verifier yield, used to the NEXT window.
+                        std::fprintf(stderr,"CAUSAL13 %lld %d %d %d %d %d %d %d %d %.7g %.6f %.6f %.6f\n",
+                            (long long)p,T,prediction.k,a+1,kept_rows,int(eligible),int(hit),int(prior_used),int(incoming),
+                            prediction.joint,prediction_ms,probing ? overlap->exposed_ms : 0.,prior_pos>=0 ? df2_ask_last : 0.);
+                    }
                     auto msd = [](Clock::time_point a0, Clock::time_point b0) { return std::chrono::duration<double, std::milli>(b0 - a0).count(); };
                     dt_run += msd(tw0, tw1); dt_commit += msd(tw1, tw2); dt_draft += msd(tw2, tw3);
                     if (df2 && !df2_cost_by_width && !first_window) df2_pol.observe_cost(T, msd(tw0, tw2));

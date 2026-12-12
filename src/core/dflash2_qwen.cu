@@ -535,6 +535,8 @@ struct Drafter::Impl {
     cudaEvent_t events[13]{};
     __half* mirror_half = nullptr;
     float* mirror_taps = nullptr;
+    float* suffix_fit = nullptr;
+    int suffix_layers = kLayers;
     std::vector<void*> allocations;
     Matrix fc, embedding, head, selector, pred, succ;
     const float *cn, *fin, *freq, *bulk_fc;
@@ -916,7 +918,9 @@ struct Drafter::Impl {
             rms_kernel<<<n, 256, 0, st>>>(x, cn, h);
         }
         const float* inp = packed ? nullptr : activation(h, kWidth, n);
-        for (auto& l : layers) {
+        // The PP3 remainder uses its true committed KV, not these spare slots.
+        for (int i=0; i<(spare ? suffix_layers : kLayers); ++i) {
+            auto& l=layers[i];
             if (packed) {
                 packed_product(l.qkv.slice(kQ, 2 * kKV), aq, {{k, v, nullptr}, {kKV, kKV, 0}}, n, 2, st);
             } else {
@@ -931,15 +935,15 @@ struct Drafter::Impl {
         }
         check(cudaGetLastError(), "append DFlash2 context");
     }
-    void block_packed(int32_t anchor, int64_t p, int n, Timing* timing, int tail = 0) {
-        embed_rows(anchor, n);
+    void block_packed(int32_t anchor, int64_t p, int n, Timing* timing, int tail = 0, int resume = 0) {
+        if (!resume) embed_rows(anchor, n);
         const int64_t first = empty ? p : std::max(lo, p - (kWindow - (kQ4Lite ? 1 : n)));
         const int visible = int(p - first), np = ceil_div(visible + n, kChunk);
         const dim3 conv_grid(kWidth / 256, n);
         const int mode = timing ? timing->replay : 0;
-        const int count = mode == 6 ? 6 : kLayers;
+        const int count = tail ? suffix_layers : mode == 6 ? 6 : kLayers;
         if (timing) check(cudaEventRecord(events[4], st), "mark embed");
-        for (int i = 0; i < count; ++i) {
+        for (int i = resume; i < count; ++i) {
             const auto& l = layers[i - int(mode == 6 && i >= 3)];
             norm_quant(x, l.an, h, n, aq);
             dense(l.pap, aq, dyn, n, 2);
@@ -1135,27 +1139,43 @@ void Drafter::mirror(const uint16_t* host_half, int64_t p, int rows) {
     context(d.mirror_taps,p,rows);
     check(cudaEventRecord(d.events[2],d.st), "mirror end");
 }
-// Only the three real PP2 taps traverse PCIe. Expand L28 into the two
-// unavailable positions while converting the private suffix to float.
-__global__ void eager_unpack(const __half* src, float* dst) {
-    const int i = blockIdx.x * 256 + threadIdx.x;
-    const int tap = (i / kWidth) % 5;
-    const int row = i / kTapWidth;
-    dst[i] = __half2float(src[(row * 3 + (tap < 3 ? tap : 2)) * kWidth + i % kWidth]);
+// Synthetic-only channel regression [2][4][width]: L20,L24,L28,bias.
+void Drafter::fit_suffix(const float* coefficients, int layers) {
+    auto& d=*impl_;
+    if (!d.borrow.body_only || d.device!=0 || !coefficients || d.suffix_fit || layers<1 || layers>kLayers)
+        throw std::invalid_argument("invalid causal suffix setup");
+    const OnDevice on(d.device);
+    d.suffix_layers=layers;
+    d.suffix_fit=d.alloc<float>(8*kWidth);
+    check(cudaMemcpy(d.suffix_fit,coefficients,8*kWidth*sizeof(float),cudaMemcpyHostToDevice),"load suffix fit");
+}
+__global__ void eager_unpack(const __half* src, float* dst, const float* fit) {
+    const int i=blockIdx.x*256+threadIdx.x, row=i/kWidth, c=i%kWidth;
+    const auto* x=src+row*3*kWidth+c;
+    const float a=__half2float(x[0]), b=__half2float(x[kWidth]), d=__half2float(x[2*kWidth]);
+    auto* out=dst+row*kTapWidth+c;
+    out[0]=a; out[kWidth]=b; out[2*kWidth]=d;
+    for (int j=0; j<2; ++j) {
+        float pred=d;
+        if (fit) {
+            const float* w=fit+j*4*kWidth+c;
+            pred=a*w[0]+b*w[kWidth]+d*w[2*kWidth]+w[3*kWidth];
+        }
+        out[(3+j)*kWidth]=pred;
+    }
 }
 // Spare suffix slots never alias the rolling committed mirror, even on wrap.
 // Do not advance lo/hi: the next real mirror starts at p, not p+rows.
 void Drafter::provisional(const uint16_t* input, int64_t p, int rows, int anchor, Timing& t, uint16_t* output) {
     auto& d = *impl_;
     if (!d.borrow.body_only || d.device != 0 || !input || d.empty || p != d.hi || rows < 1 || rows > kBlock ||
-        anchor < 0 || anchor >= kVocab || t.replay != 5)
+        anchor < 0 || anchor >= kVocab || t.replay != d.suffix_layers)
         throw std::invalid_argument("invalid provisional context");
     const OnDevice on(d.device);
-    const int size = rows * kTapWidth;
     check(cudaEventRecord(d.events[11],d.st), "partial start");
     check(cudaMemcpyAsync(d.mirror_half,input,rows*3*kWidth*sizeof(__half),cudaMemcpyHostToDevice,d.st), "partial taps");
     check(cudaEventRecord(d.events[12],d.st), "partial copied");
-    eager_unpack<<<size/256,256,0,d.st>>>(d.mirror_half,d.mirror_taps);
+    eager_unpack<<<rows*kWidth/256,256,0,d.st>>>(d.mirror_half,d.mirror_taps,d.suffix_fit);
     d.append(d.mirror_taps,p,rows,true);
     check(cudaEventRecord(d.events[0],d.st), "partial encoded");
     d.block_packed(anchor,p+rows,kBlock,&t,rows);
@@ -1207,7 +1227,8 @@ void Drafter::drain_body(Timing& t, bool host_out, bool signaled) {
         check(cudaEventElapsedTime(&t.layer_ms[i],d.events[4+i],d.events[5+i]), "time private layer");
 }
 
-Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* host_hidden) {
+Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* host_hidden,
+                    const uint16_t* landed, int completed_layers) {
     auto& d = *impl_;
     if (d.borrow.body_only) throw std::logic_error("private body cannot propose");
     if (anchor < 0 || anchor >= kVocab || n < 2 || n > kBlock || p < 0 || p > INT64_MAX - n || (!d.empty && p != d.hi))
@@ -1235,7 +1256,14 @@ Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* hos
     d.last_steps = 0;
 #endif
     mark(0);
-    if (d.packed) d.block_packed(anchor, p, n, nullptr);
+    if (landed || completed_layers) {
+        if (!landed || !d.packed || d.device!=3 || d.empty || n!=kBlock || completed_layers<1 || completed_layers>kLayers)
+            throw std::invalid_argument("invalid landed Swift residual");
+        // The wire stream is fenced by the caller. Even a full body must run
+        // the canonical final RMSNorm/quantization before the ordinary head.
+        offload_unpack<<<n*kWidth/256,256,0,d.st>>>(reinterpret_cast<const __half*>(landed),d.x);
+        d.block_packed(anchor,p,n,nullptr,0,completed_layers);
+    } else if (d.packed) d.block_packed(anchor, p, n, nullptr);
     else d.block_layers(anchor, p, n);
     mark(1);
     d.run_head(steps);

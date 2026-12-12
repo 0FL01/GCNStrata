@@ -78,6 +78,7 @@ public:
     // must keep them live until the body stream has drained.
     void mirror(const uint16_t* host_half, int64_t p, int rows);
     // Host input: [rows,3,kWidth] FP16 from the private PP2 mailbox.
+    void fit_suffix(const float* coefficients, int layers);
     void provisional(const uint16_t* host_half, int64_t p, int rows, int anchor, Timing& t, uint16_t* output);
     void provisional_times(float& copy, float& encode);
     void mirror_done(float& copy_ms, float& encode_ms);
@@ -87,7 +88,8 @@ public:
     // Positions p .. p+B-1 belong to [anchor, mask, ...]. Requires p at the end
     // of the committed prefix (or an empty prefix). Does not mutate the cache.
     // Synchronous result; optional host_hidden has room for B*kWidth floats.
-    Result ask(int32_t anchor_id, int64_t p, int B, Timing* timing = nullptr, float* host_hidden = nullptr);
+    Result ask(int32_t anchor_id, int64_t p, int B, Timing* timing = nullptr, float* host_hidden = nullptr,
+               const uint16_t* landed = nullptr, int completed_layers = 0);
 
     // Quiescent setup only. Caller verifies PP4 ownership before enabling.
     // Floors are free bytes required AFTER allocating all resident shards.

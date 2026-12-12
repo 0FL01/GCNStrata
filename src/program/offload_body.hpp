@@ -1,5 +1,8 @@
 #pragma once
 #include <chrono>
+#include <array>
+#include <cmath>
+#include <fstream>
 #include <cstring>
 #include <thread>
 #include <cstdio>
@@ -11,14 +14,14 @@
 
 namespace strata::program {
 // This object is distinct from the committed GPU3 drafter. No head or selector
-// is constructed here, and even the optional PP3 return lands in a dead buffer.
+// is constructed here. The PP3 return stays private until a causal hit.
 class OffloadBody {
     using Clock = std::chrono::steady_clock;
     using Draft = core::dflash2_qwen::Drafter;
     static constexpr int width = core::dflash2_qwen::kWidth;
     static constexpr int taps = core::dflash2_qwen::kTapWidth;
     std::unique_ptr<Draft> body;
-    uint16_t *input = nullptr, *output = nullptr, *discard = nullptr;
+    uint16_t *input = nullptr, *output = nullptr, *payload = nullptr;
     cudaStream_t landing{};
     cudaEvent_t arrival[2]{};
     struct Completion {
@@ -48,7 +51,18 @@ class OffloadBody {
     static void pack(const float*, uint16_t*, int) { throw std::runtime_error("F16C required"); }
 #endif
 public:
-    bool late=false;
+    bool late=false, causal=false, use=false;
+    int cut=5;
+    // Only the just-joined worker owns the current payload. Caller checks the
+    // exact consumed prefix and pending token before requesting this pointer.
+    const uint16_t* residual(cudaStream_t consumer) const {
+        if (!use || !wire) return nullptr;
+        for (int i=0; i<n*width; ++i)
+            if ((output[i]&0x7c00)==0x7c00) return nullptr;
+        const core::OnDevice receiver(3);
+        check(cudaStreamWaitEvent(consumer,arrival[1],0));
+        return payload;
+    }
     int dev=-1, gate=-1, mode=-1, n=0, passes=0, wire=0;
     void init(const char* config, const char* path, const std::string& target) {
         char extra;
@@ -70,6 +84,24 @@ public:
         options.host_embed=true;
         options.body_only=true;
         body=std::make_unique<Draft>(path,target,dev,options);
+        if (const char* arm=std::getenv("STRATA_OFF13_CAUSAL")) {
+            causal=true;
+            use=std::strcmp(arm,"use")==0;
+            const char* fit=std::getenv("STRATA_OFF13_FIT");
+            const char* layers=std::getenv("STRATA_OFF13_CUT");
+            if (!late || !wire || (!use && std::strcmp(arm,"sham")) || !fit || !layers ||
+                *layers<'1' || *layers>'5' || layers[1] || !std::getenv("STRATA_Q4_WIDTH_DIAGNOSTIC") ||
+                std::strcmp(std::getenv("STRATA_Q4_WIDTH_DIAGNOSTIC"),"record"))
+                throw std::invalid_argument("causal requires adaptive record, eager wire, fit, cut=1..5 and sham/use");
+            cut=*layers-'0';
+            std::array<float,8*width> coefficients{};
+            std::ifstream in(fit,std::ios::binary);
+            if (!in.read(reinterpret_cast<char*>(coefficients.data()),sizeof(coefficients)) || in.peek()!=EOF)
+                throw std::invalid_argument("causal fit size");
+            for (float v:coefficients) if (!std::isfinite(v)) throw std::invalid_argument("causal fit nonfinite");
+            body->fit_suffix(coefficients.data(),cut);
+            std::fprintf(stderr,"CAUSAL13_READY %s cut=%d fit_bytes=%zu adaptive=1\n",arm,cut,sizeof(coefficients));
+        }
         check(cudaMallocHost(reinterpret_cast<void**>(&input),128*taps*sizeof(uint16_t)));
         if (late) returned.init();
         if (wire) {
@@ -78,7 +110,7 @@ public:
             if (late) landed.init();
             check(cudaStreamCreateWithFlags(&landing,cudaStreamNonBlocking));
             for (auto& ev:arrival) check(cudaEventCreate(&ev));
-            check(cudaMalloc(&discard,n*width*sizeof(uint16_t)));
+            check(cudaMalloc(&payload,n*width*sizeof(uint16_t)));
         }
         check(cudaMemGetInfo(&after,&total));
         std::fprintf(stderr,"OFF13_READY %s body_bytes=%zu taps_per_row=%d wire_bytes=%d head=none\n",
@@ -96,7 +128,7 @@ public:
         for (auto ev:arrival) if (ev) (void)cudaEventDestroy(ev);
         if (landing) (void)cudaStreamDestroy(landing);
         if (landed.host) (void)cudaFreeHost(landed.host);
-        if (discard) (void)cudaFree(discard);
+        if (payload) (void)cudaFree(payload);
         if (input) (void)cudaFreeHost(input);
         if (output) (void)cudaFreeHost(output);
     }
@@ -144,7 +176,7 @@ public:
         if (!mode) return;
         const core::OnDevice on(dev);
         returned.reset();
-        t.replay=5;
+        t.replay=cut;
         body->provisional(mailbox,p,rows,anchor,t,output);
         kernels::eager_done(returned.device,body->stream());
     }
@@ -155,7 +187,7 @@ public:
             const core::OnDevice receiver(3);
             landed.reset();
             check(cudaEventRecord(arrival[0],landing));
-            check(cudaMemcpyAsync(discard,output,n*width*sizeof(uint16_t),cudaMemcpyHostToDevice,landing));
+            check(cudaMemcpyAsync(payload,output,n*width*sizeof(uint16_t),cudaMemcpyHostToDevice,landing));
             check(cudaEventRecord(arrival[1],landing));
             kernels::eager_done(landed.device,landing);
             await(landed.host,1,deadline);
@@ -199,7 +231,7 @@ public:
                 // Host bounce, no peer access/PP3 kernels, never write real head input.
                 const core::OnDevice receiver(3);
                 check(cudaEventRecord(arrival[0],landing));
-                check(cudaMemcpyAsync(discard,output,n*width*sizeof(uint16_t),cudaMemcpyHostToDevice,landing));
+                check(cudaMemcpyAsync(payload,output,n*width*sizeof(uint16_t),cudaMemcpyHostToDevice,landing));
                 check(cudaEventRecord(arrival[1],landing));
                 check(cudaEventSynchronize(arrival[1]));
                 float dma=0;
