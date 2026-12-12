@@ -85,6 +85,11 @@ public:
     // Allocates lazily and reruns only the fast head. Exclude this from timing.
     Inspection inspect_last(const std::array<int32_t, kBlock>& trajectory, int B);
 
+#ifdef STRATA_Q4_RESCUE
+    // Freeze a causal alternative from the original ask. Scratch only, no context append.
+    Result shadow(int32_t anchor, int64_t p, const Result& base, int depth, int32_t alternative);
+#endif
+
     // Benchmark-only two-pass mechanism control. First run the ordinary ask,
     // then replace the first 1/2 mask embeddings with that ask's own proposals.
     // Those proposals are frozen; the remaining selector walk starts from the

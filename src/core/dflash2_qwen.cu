@@ -1150,6 +1150,24 @@ Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* hos
 }
 
 #ifdef STRATA_DFLASH2_INSPECT
+#ifdef STRATA_Q4_RESCUE
+Result Drafter::shadow(int32_t anchor, int64_t p, const Result& base, int depth, int32_t alternative) {
+    auto& d = *impl_;
+    if (!kQ4Lite || depth < 1 || depth > 2 || base.steps != kBlock - 1 || d.refinement.count ||
+        d.last_steps != base.steps || d.last_anchor != anchor || alternative < 0 || alternative >= kVocab ||
+        alternative == base.tokens[depth - 1]) throw std::invalid_argument("invalid DFlash2 shadow");
+    const auto row = base.top_ids.begin() + (depth - 1) * kTop;
+    if (std::find(row, row + kTop, alternative) == row + kTop)
+        throw std::invalid_argument("shadow alternative outside candidate set");
+    auto& prefix = d.refinement;
+    struct Reset { FrozenPrefix& value; ~Reset() { value.count = 0; } } reset{prefix};
+    prefix.count = depth;
+    std::copy_n(base.tokens.begin(), depth - 1, prefix.tokens);
+    prefix.tokens[depth - 1] = alternative;
+    return ask(anchor, p, kBlock);
+}
+#endif
+
 Result Drafter::ask_refined(int32_t anchor, int64_t p, int n, int frozen,
                             Result* first, Timing* timing, float* host_hidden) {
     if (!kQ4Lite || n != kBlock || frozen < 1 || frozen > 2)

@@ -743,6 +743,13 @@ if(STRATA_HIP_GFX906)
   target_include_directories(strata_prefill PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include ${_strata_gpu_include_directories})
   target_link_libraries(strata_prefill PUBLIC strata_engine ${_strata_gpu_blas_target} ${_strata_gpu_runtime_target})
 
+  option(STRATA_Q4_RESCUE "Private Q4 B8 shadow continuation diagnostic" OFF)
+  if(STRATA_Q4_RESCUE)
+    if(NOT STRATA_HIP_GFX906 OR NOT STRATA_GEOMETRY STREQUAL "q4_lite")
+      message(FATAL_ERROR "Rescue diagnostic requires gfx906 q4_lite")
+    endif()
+    target_compile_definitions(strata_engine PUBLIC STRATA_DFLASH2_INSPECT=1 STRATA_Q4_RESCUE=1)
+  endif()
   add_executable(strata src/program/generate.cpp)
   # Opt-in when a glibc >= 2.43 build host targets the existing glibc 2.39
   # production image. Only the host libm symbol is version-pinned.

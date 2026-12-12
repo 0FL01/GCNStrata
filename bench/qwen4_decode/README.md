@@ -118,3 +118,33 @@ and restarting with the known-good config/ELF pair.
 
 - `STRATA_Q4_INDEX512=1` specializes contiguous BF16 2048→512 columns at T1–4. The final reduction joins the eight live logical-warp sums per output without materializing the other 24 zeros. The original FMAs and XOR order are retained.
 - `STRATA_IQ4_DIRECT512=1`, `STRATA_Q4_DIRECT512=1`, `STRATA_Q5_DIRECT512=1` independently select the 0–7, 8–31 and 32–39 original expert layouts. Fully resident, local PW0 only, no batch or EP. Do not mix with `STRATA_Q4_KQUANT_REUSE=1`. Each 32-neuron tile publishes hidden Q8 directly, followed by output-parallel Down in original route slots. Check four `direct512` startup masks before interpreting a timing. Test `qwen4_head_ep4_cost_probe --direct512 GGUF CAPTURE_CSV 32` on actual mixed inputs; require hidden, per-entry Down and combined parity. Use a matched native arm to price the whole runtime.
+
+### R7 causal rescue discriminator (research only)
+
+`-DSTRATA_Q4_RESCUE=ON` for gfx906 q4_lite enables a private shadow diagnostic.
+Only set `STRATA_Q4_RESCUE_OUT` to a **fresh private file** inside a mode-0700
+run directory; records include private token IDs. Run the same ELF first without
+that variable. Use greedy adaptive B8, MICRO, no suffix/chain or replay. At each
+ask, price and choose the normal width first. Freeze the strongest other unary
+candidate at the weaker-margin of offered depths 1 and 2 (ties: earlier; T1
+observes depth 1 but isn't charged as a branch). Keep earlier original proposals.
+Recompute the masked continuation with the existing refinement embeddings and
+selector. No second feed, verifier call or speculative commit. Only the original
+proposals enter verification. The extra synchronous ask affects wall time; do
+not interpret shadow throughput as a production measurement.
+
+`python3 -B bench/qwen4_decode/rescue_score.py RUN` reads `clean/requests.private.jsonl`,
+`shadow/requests.private.jsonl` and `shadow/rescue.private.bin`. Run
+`python3 -B bench/qwen4_decode/test_rescue_score.py` for CPU fixture checks.
+The scorer requires matching committed outputs/prefix counts, checks the causal
+choice and reconstructs every anchor from accepted prefixes. Adaptive widths may
+vary between processes. It excludes seed and clipped terminal windows, reports
+warm requests 1+3 separately from held-out request 2 (same conversation, not
+independent generalization), and never fits gates. Ranks are unary, not selector
+probabilities. Gains are extra advances at the **original anchors**; no credit
+for full-width bonus anchors. T limits the branch to the original width, B8
+allows all remaining rows. Perfect tails and oracle depth are post-hoc bounds,
+not proposals. Price the measured extra ask plus all branch rows on every fire;
+the 0/1/2.3 ms row scenarios are sensitivities, not measured tree costs. Original
+verify/commit/emit is the recorded width mean, not a per-window clock. A real
+tree would still need causal state isolation, exact verification and new timing.

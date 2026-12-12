@@ -13290,6 +13290,9 @@ int main(int argc, char** argv) {
                     const int B = (int) std::min<int64_t>({(int64_t) (df2_T > 0 ? df2_T : 8), (int64_t) S, o.max_context - np});
                     if (!df2_feed(np)) { std::printf("ERR STRATA_DFLASH2: the drafter's context failed\n"); return 1; }
                     if (B >= 2 && df2_hi == np) {
+#ifdef STRATA_Q4_RESCUE
+                        strata::core::dflash2_qwen::Result original;
+#endif
                         const Clock::time_point k0 = Clock::now();
                         try {
                             // STRATA_DFLASH2_RECORD=<file>: every ask's block {p, anchor, B, tokens} is appended;
@@ -13311,6 +13314,9 @@ int main(int argc, char** argv) {
                             } else {
                                 const auto r = df2->ask(anchor, np, B);
                                 for (int i = 0; i < r.steps; ++i) drafts[(size_t) i] = r.tokens[(size_t) i];
+#ifdef STRATA_Q4_RESCUE
+                                original = r;
+#endif
                                 df2_k = r.steps;
                                 // the proposal's unary margin: its target-head logit minus the best other candidate's
                                 for (int i = 0; i < r.steps; ++i) {
@@ -13342,6 +13348,39 @@ int main(int argc, char** argv) {
                             df2_k_sum += df2_k;
                             ++df2_k_n;
                         }
+#ifdef STRATA_Q4_RESCUE
+                        // After pricing and choosing the live width: neither the alternate tokens nor
+                        // shadow latency ever enter drafts, policy observations or verifier state.
+                        if (const char* path = std::getenv("STRATA_Q4_RESCUE_OUT")) {
+                            static std::FILE* file = std::fopen(path, "wbx");
+                            if (!file || original.steps != 7 || df2_T != 0) {
+                                std::printf("ERR rescue requires fresh output and adaptive live B8\n");
+                                return 1;
+                            }
+                            const int32_t anchor = outv[(size_t) kept_rows - 1];
+                            const int depth = df2_k >= 2 && df2_margin[1] < df2_margin[0] ? 2 : 1;
+                            int best = -1;
+                            for (int j = (depth - 1) * 16; j < depth * 16; ++j) {
+                                if (original.top_ids[j] == original.tokens[depth - 1]) continue;
+                                if (best < 0 || original.unary[j] > original.unary[best]) best = j;
+                            }
+                            if (best < 0) { std::printf("ERR no rescue candidate\n"); return 1; }
+                            const auto start = Clock::now();
+                            strata::core::dflash2_qwen::Result alt;
+                            try {
+                                alt = df2->shadow(anchor, np, original, depth, original.top_ids[best]);
+                            } catch (const std::exception& e) {
+                                std::printf("ERR rescue: %s\n", e.what()); return 1;
+                            }
+                            const double times[] = {df2_ask_last, std::chrono::duration<double, std::milli>(Clock::now()-start).count()};
+                            const int64_t key[] = {np, anchor, df2_k + 1, depth};
+                            auto put = [&](const auto& data) { return std::fwrite(&data, sizeof data, 1, file) == 1; };
+                            if (!put(key) || !put(times) || !put(original.tokens) || !put(alt.tokens) ||
+                                !put(original.top_ids) || !put(original.unary) || std::fflush(file)) {
+                                std::printf("ERR rescue write\n"); return 1;
+                            }
+                        }
+#endif
                     }
                 }
                 {
