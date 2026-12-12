@@ -5,6 +5,7 @@
 #include "strata/kernels/native_router.hpp"
 
 #include <cuda_runtime.h>
+#include "swift_capture.cuh"
 #include "route_v2.cuh"
 #include <cstdlib>
 #include <limits>
@@ -486,6 +487,9 @@ void bf16_gemv_fp32_mmvf_multi(const float* x, int64_t ldx, const uint16_t* w, f
         if (enabled) {
             mmvf_index512<2, false, 256><<<256,256,0,st>>>(x,w,y);
             if (cudaGetLastError() != cudaSuccess) throw std::runtime_error("paired router projection");
+#if STRATA_Q4_PHASE_TRACE_BUILD
+            swift_capture(st, "route_pair");
+#endif
             return;
         }
     }
