@@ -103,7 +103,39 @@ void pack5(const Weights& w,Buffer& bank,Buffer& packed,Buffer& sources,int laye
 }
 }
 namespace {
-void down5_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buffer& sources,int cycles,bool slice) {
+// Fix token zero. Token one shares the first n IDs and uses distinct IDs
+// outside token zero for the rest. Rotation moves every common rank.
+Frame furnace_fixture(const Frame& input,int common,int rotate) {
+    Frame f=input;
+    if(common>=0) {
+        int next=0;
+        for(int i=0;i<8;++i) {
+            while(std::find(f.ids.begin(),f.ids.begin()+8,next)!=f.ids.begin()+8) ++next;
+            f.ids[8+(i+rotate)%8] = i<common ? f.ids[i] : next++;
+        }
+    }
+    int pairs=0, same=0;
+    std::array<int,16> owners{};
+    for(int i=0;i<16;++i) {
+        unsigned mask=0;
+        for(int j=0;j<16;++j) if(f.ids[i]==f.ids[j]) mask|=1u<<j;
+        const unsigned a=mask&255,b=mask>>8;
+        need(!(a&(a-1)) && !(b&(b-1)),"non-unique token routes");
+        if(i>=8 && a) continue;
+        ++owners[i];
+        if(i<8 && b) {
+            const int j=8+__builtin_ctz(b);
+            ++owners[j]; ++pairs; same+=j==8+i;
+        }
+    }
+    need(std::all_of(owners.begin(),owners.end(),[](int n){return n==1;}),"route ownership");
+    if(common>=0) need(pairs==common && same==(rotate?0:common),"forced intersection");
+    std::printf(R"({"kind":"furnace_fixture","layer":%d,"forced":%d,"rotate":%d,"pairs":%d,"same":%d})" "\n",
+                f.layer,common,rotate,pairs,same);
+    return f;
+}
+
+void down5_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buffer& sources,int cycles,bool slice,int mode=0,int forced=-1,int rotate=0) {
     Shared in(f,0);
     const int entries=f.t*8;
     const size_t hq=3*entries*512*4;
@@ -119,19 +151,22 @@ void down5_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buff
     parts.init(0,entries*N*4); out.init(0,f.output.size()*4);
     ck(cudaDeviceSynchronize(),"fixture upload");
     Graph a,b;
-    a.make(0,s,[&] {
-        in.quantize();
-        K::native_qwen4_direct512(w.layout.gu_type,in.ids.as<int32_t>(),f.t,resident.as<int32_t>(),256,bank.data,
-            offsets.as<unsigned long long>(),w.layout.bytes,in.q.data,scratch.data,parts.as<float>(),error.as<uint32_t>(),s);
-        in.combine(parts,out);
-    });
-    b.make(0,s,[&] {
-        in.quantize();
-        K::native_qwen4_down5(f.layer,w.layout.gu_type,in.ids.as<int32_t>(),f.t,resident.as<int32_t>(),bank.data,
-            offsets.as<unsigned long long>(),packed.data,sources.as<const uint8_t*>(),in.q.data,scratch.data,
-            parts.as<float>(),error.as<uint32_t>(),s);
-        in.combine(parts,out);
-    });
+    auto capture=[&](Graph& graph,int arm) {
+        if(mode) need(setenv("STRATA_Q4_FURNACE",std::to_string(arm).c_str(),1)==0,"select Furnace");
+        graph.make(0,s,[&] {
+            in.quantize();
+            if(!mode && !arm)
+                K::native_qwen4_direct512(w.layout.gu_type,in.ids.as<int32_t>(),f.t,resident.as<int32_t>(),256,bank.data,
+                    offsets.as<unsigned long long>(),w.layout.bytes,in.q.data,scratch.data,parts.as<float>(),error.as<uint32_t>(),s);
+            else
+                K::native_qwen4_down5(f.layer,w.layout.gu_type,in.ids.as<int32_t>(),f.t,resident.as<int32_t>(),bank.data,
+                    offsets.as<unsigned long long>(),packed.data,sources.as<const uint8_t*>(),in.q.data,scratch.data,
+                    parts.as<float>(),error.as<uint32_t>(),s);
+            in.combine(parts,out);
+        });
+    };
+    capture(a,0); capture(b,mode?mode:1);
+    if(mode) need(unsetenv("STRATA_Q4_FURNACE")==0,"reset Furnace");
     auto run=[&](Graph& graph) {
         ck(cudaEventRecord(in.begin,s),"begin"); ck(cudaGraphLaunch(graph.exec,s),"launch");
         ck(cudaEventRecord(in.end,s),"end"); ck(cudaStreamSynchronize(s),"join");
@@ -145,13 +180,18 @@ void down5_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buff
         need(bytes.size() == expected.size() * sizeof(float), "combine extent");
         std::memcpy(expected.data(), bytes.data(), bytes.size());
         need(std::all_of(expected.begin(), expected.end(), [](float v) { return std::isfinite(v); }),
-             "DIRECT512 nonfinite combine");
+             "reference nonfinite combine");
     } else require_exact(out, expected, "R6 capture");
     auto hidden=scratch.get(), ref=parts.get();
     for(auto* buf:{&parts,&scratch,&out}) ck(cudaMemsetAsync(buf->data,255,buf->bytes,s),"poison");
     run(b); auto candidate=scratch.get(), trial=parts.get(), result=out.get();
     need(!std::memcmp(hidden.data()+hq,candidate.data()+hq,entries*576),"GU hidden mismatch");
-    exact(ref,trial,"R6 vs exact Down");
+    if(mode) for(int j=0;j<entries;++j) {
+        const auto expected_ptr=bank.data+size_t(f.ids[j])*w.layout.bytes;
+        need(read5<const uint8_t*>(hidden.data()+j*sizeof(void*))==expected_ptr &&
+             read5<const uint8_t*>(candidate.data()+j*sizeof(void*))==expected_ptr,"resolved source");
+    }
+    exact(ref,trial,"reference vs exact Down");
     require_exact(out,expected,"exact Down combine");
     auto abba=[&](Graph& x,Graph& y) {
         std::array<std::vector<double>,2> us;
@@ -166,37 +206,44 @@ void down5_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buff
     // Reject invalid IDs, both out-of-range slots and a valid permutation
     // before GU reads. No stale resolved pointer or partially updated output.
     const std::vector<uint8_t> clean(4);
-    auto reject=[&] {
+    auto reject=[&](int pos,bool bad_slot) {
         ck(cudaMemsetAsync(parts.data,255,parts.bytes,s),"poison routes");
-        if (slice) ck(cudaMemsetAsync(scratch.data+hq,255,576,s),"poison HQ");
+        if(slice) ck(cudaMemsetAsync(scratch.data,255,scratch.bytes,s),"poison HQ and pointers");
         run(b);
         need(error.get()!=clean,"corrupt route accepted");
         auto tmp=scratch.get(), y=parts.get();
-        if (slice) need(std::all_of(tmp.begin()+hq,tmp.begin()+hq+576,[](uint8_t v){return v==255;}),
-                        "invalid route wrote HQ");
-        need(read5<const uint8_t*>(tmp.data())==nullptr,"stale GU pointer");
-        need(std::all_of(y.begin(),y.begin()+N*4,[](uint8_t v){return v==255;}),"invalid route written");
+        for(int j=0;j<entries;++j) {
+            if(j!=pos && !(bad_slot && f.ids[j]==f.ids[pos])) continue;
+            if(slice) need(std::all_of(tmp.begin()+hq+j*576,tmp.begin()+hq+(j+1)*576,[](uint8_t v){return v==255;}),
+                           "invalid route wrote HQ");
+            need(read5<const uint8_t*>(tmp.data()+j*sizeof(void*))==nullptr,"stale GU pointer");
+            need(std::all_of(y.begin()+j*N*4,y.begin()+(j+1)*N*4,[](uint8_t v){return v==255;}),"invalid route written");
+        }
         ck(cudaMemset(error.data,0,4),"clear route error");
     };
-    for(int id:{-1,256}) {
-        auto bad=f.ids; bad[0]=id; in.ids.put(bad); reject();
+    for(int pos=0;pos<(mode?16:1);pos+=8) {
+        for(int id:{-1,256}) {
+            auto bad=f.ids; bad[pos]=id; in.ids.put(bad); reject(pos,false);
+        }
     }
     in.ids.put(f.ids);
     for(int slot:{-1,2560,slots[(f.ids[0]+1)%256]}) {
-        auto bad=slots; bad[f.ids[0]]=slot; resident.put(bad); reject();
+        auto bad=slots; bad[f.ids[0]]=slot; resident.put(bad); reject(0,true);
     }
     resident.put(slots);
     run(b); exact(ref,parts.get(),"slot recovery"); exact(result,out.get(),"combine recovery");
     need(error.get()==clean,"stale route error"); in.integrity();
     for(auto* buf:{&resident,&offsets,&bank,&packed,&sources,&parts,&scratch,&out,&error}) buf->check();
     std::printf(R"({"kind":"downexact","slot_guards":true,"layer":%d,"T":%d,"exact":true)",f.layer,f.t);
-    if (slice) std::printf(R"(,"gu_slice":true,"hq_exact_bytes":9216,"reference":"DIRECT512")");
+    if(mode) std::printf(R"(,"mode":%d,"forced":%d,"rotate":%d,"common":%d,"hq_exact_bytes":9216,"resolved":16,"reference":"R16-slice-DPP","permutation":true)",
+        mode,forced,rotate,16-int(std::set<int32_t>(f.ids.begin(),f.ids.end()).size()));
+    else if (slice) std::printf(R"(,"gu_slice":true,"hq_exact_bytes":9216,"reference":"DIRECT512")");
     auto emit=[](const char* key,const std::vector<double>& v) {
         std::printf(",\"%s\":[",key);
         for(size_t i=0;i<v.size();++i) std::printf("%s%.6f",i?",":"",v[i]);
         std::printf("]");
     };
-    emit("r6_full_us",full[0]); emit("exact_full_us",full[1]);
+    emit(mode?"r16_full_us":"r6_full_us",full[0]); emit("exact_full_us",full[1]);
     std::puts("}");
 }
 }

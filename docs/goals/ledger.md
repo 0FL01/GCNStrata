@@ -388,3 +388,28 @@ Four Vega20, R13 Swift cache6, linked both executables side by side, no host cha
 ### H-Swift17-critical — price the exposed tail, not eliminated instructions
 
 [Screen receipts](2026-12-12-swift17-study.json), `archive/swift17-{splice,credit,tail}`, 1235 generated after seed, four Vega20. Not AgentOps. `5e46614b`: reuse early target pair instead of recomputing it on TP4, keep canonical suffix/nonfinite checks. 282 audit windows matched; T−2 head ABBA 6821.0/6802.1 vs 6824.1/6800.4 ms total decode per arm, neutral. Reject splice. `0a70bd9a` prices the expected **next** ask credit on eligible widths, not the last hit latency. Research body `7b67b319` 179.86→180.49 and reverse 180.14→179.38 t/s. Test on release before attributing a gain. `c38a8999` Q5_K GU metadata gather with quad DPP and unchanged Q6_K Down: mode 2 wins all 16 Swift T2 frames (104.58→87.59 µs frame-median means); actual warm ABBA 180.94/180.03→181.60/181.79. No extra bank. Test both edge owners together.
+
+### H-Swift17-furnace — share matched Q4_K GU loads, not Down
+
+`80d9cdc1` on `520d98de`, inspired by [Furnace wave ownership and GLU](https://github.com/sixvolts/llamacpp-gfx906-furnace/blob/fed6ffa25fbfa62c4026e6deeb39a5c77aeb6f4c/ggml/src/ggml-cuda/repack-gcn.cu#L1214-L1243)
+(lines 2830–2912 and 6145–6164 also inspected). No K2560 dispatch, repack,
+new HBM, sort or change to Q5 Down. Ballot the full 16 slots; only an
+unambiguous match across tokens shares the K2048 raw load. Independent
+accumulators, lane reductions, per-slot HQ and both checked pointers.
+
+- `swift16-external-donors.zip` SHA256 `644ef8ef9e60b60187bb24aa4628be6f37fa777b369692eee33910426dafe104`.
+  CPU reproduced historical 141/768 common, 28 same rank, not fresh Swift
+  routing. Host ownership checked 48 actual and 384 forced frames. Logical
+  bytes saved cannot be translated into exposed service without measurements.
+- `amude:~/strata-rd/swift17-furnace` built both products and probe, ELF
+  `d0b18a2fc5d6c015f4d53a9777c6302e3f4a1a7162d4d1c8b8fa8af07220b975`.
+  gfx906 VGPR/LDS bytes: R16 74/4352; m1 mixed 117/8704; m2 split single
+  82/4352 and pair 117/8704; m3 mixed two-pass pair 83/8704. Private segment
+  and scratch instructions zero. DPP writers also change the singleton path:
+  inspect zero-overlap controls before attributing a gain to reuse.
+- GPU coordinator only, idle GPUs with inherited locks 9 RD, 8 host:
+  `./gate.bash furnace01 0` screens all modes on identical routes and tests
+  best positive actual-frame gain in same-ELF R16 adaptive ABBA. Require
+  exact outputs, warm counters, healthy early coverage, all 24 activations,
+  ≥1% pooled decode latency gain and no wall regression. GPU tests, service
+  timing and fresh overlap distribution pending. Not deployed.

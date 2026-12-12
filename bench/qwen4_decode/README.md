@@ -186,3 +186,31 @@ and recovery. `r7_full_us` and `exact_full_us` time quantize through combine
 in ABBA order after three warm cycles, not routing or the entire PP stage.
 Compare paired local T2 first, then T1/3/4. These checks do not replace native
 model replay, warm AgentOps or post-capture memory measurements.
+
+### Furnace matched T2 routes (research only)
+
+Build `qwen4_head_ep4_cost_probe` with `STRATA_QWEN4_HEAD_EP4_COMPONENTS=ON`.
+For each layer 8..31 use the Swift trunk40 bank and its pair of historical T2
+inputs, not the historical outputs. With an externally reserved idle GPU:
+
+```bash
+unset STRATA_Q4_FURNACE
+export STRATA_Q4_GU_SLICE=1 STRATA_EXPERT_GU_DPP=1 STRATA_EXPERT_DOWN_DPP=1
+build/qwen4_head_ep4_cost_probe --furnace "$GGUF" "$T2_CAPTURE_CSV" 20 0
+```
+
+The last argument selects 1 mixed, 2 split, 3 mixed with two passes for
+pairs, or 0 for all three in one process. Zero cycles checks packing and
+ownership on CPU only. Each real pair also runs 0/1/4/8 common experts with
+aligned and rotated ranks. Actual and synthetic observations stay separate.
+Compare `r16_full_us` and `exact_full_us` within frame: warm ABBA of quantize,
+GU/HQ, packed Q5 Down and combine. Check 16 resolved pointers, 9216 HQ bytes,
+parts and combine; reject invalid IDs in either token, bad slots and in-range
+remaps, including both destinations for matched invalid slots. The per-layer
+launch marker reports the first active mode only in an all-mode probe.
+
+For native ABBA, preserve the complete R16 configuration including early,
+Q4 slice and Down DPP. Change only `STRATA_Q4_FURNACE` from 0 to the chosen
+mode. Require exactly one `STRATA_Q4_FURNACE=<mode> gpu=<owner> layer=<L> T2
+Q4_K DPP` per layer 8..31 in enabled arms, none in control. This records
+actual dispatch at graph construction, not a census of matches at replay.
