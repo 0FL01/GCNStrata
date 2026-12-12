@@ -291,3 +291,16 @@ Swift wins every paired successful task in both main rounds. Selected `f6832c5e�
 `swift13-phase/swift02` clean/phase/clean 171.98/149.86/170.74 t/s, 1235 generated, 331 warm windows, 4126 reused + 2761 fresh. Frozen older input set, **Swift's own** release responses; the old shard output reference is invalid. All IDs, accounting and recorded width sequences matched. Marked T4 ~3.73–3.90 ms/group/owner; totals overlap. Do not add phase times or use instrumented speed as the release baseline.
 
 `d91de4e2` n2 HC5: 172.60/172.03 t/s controls; forwarding normalized activations and residual alone 166.97 (scratch 0→44 B/thread); direct cache loads instead of LDS ping-pong 173.64 (0); both 174.38 (8). All 3 waves/SIMD, warm parity. A small screen, not proof of TTCR. `b40bb346` packed GDN passed all 30 startup parity checks but failed owner 3 checkpoint admission. Keep both startup and graph reserves; test 26-bank partial placement.
+
+### Swift13 GU interleave — pending device screen
+
+`research/swift13-gu` from `db5878be`: test whether CTA-local Q8 lane sums and
+interleaved G/U dot4 can beat R12 Q4_K T2 without `45ee4995` metadata or
+`06d3fe8c` plane storage. Original 144-byte blocks; no additional persistent
+allocation. CPU-built on amude `~/strata-rd/swift13-gu`; modes 1–4 use
+43/32/53/42 VGPR, 4352/4352/4352/256 LDS bytes, no private segment vs
+40/2560/0 control. Static counts are not timings. Host Down5 oracle + six T2
+frames L10/20/29 parsed. Device parity, full-chain ABBA, traffic and native
+regressions unmeasured. Use `bash bench.bash '1 2 3 4' 32 10 29` only in an
+exclusive lab. Require exact HQ, parts, captured output, repeat, invalid route
+and recovery guards; reject isolated-only gains. Not deployed.

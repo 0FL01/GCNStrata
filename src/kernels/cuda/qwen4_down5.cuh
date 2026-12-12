@@ -1,4 +1,5 @@
 // Included inside strata::kernels next to direct512_gu.
+#include "qwen4_gu_interleave.cuh"
 namespace {
 // Each physical lane owns logical lanes t and t+16. The two uint4 planes
 // store their four dot4 operands in order, not sign-centered: raw 0..31
@@ -97,7 +98,7 @@ bool qwen4_down5_pack(const int32_t* resident, const uint8_t* cache, const unsig
 void native_qwen4_down5(int gu_type, const int32_t* ids, int tokens, const int32_t* resident,
                         const uint8_t* cache, const unsigned long long* offsets, const uint8_t* bank,
                         const uint8_t* const* sources, const void* xq, void* scratch, float* parts,
-                        uint32_t* error, void* stream) {
+                        uint32_t* error, void* stream, int mode, bool gu_only) {
     auto s=static_cast<cudaStream_t>(stream);
     int entries=tokens*8;
     auto** resolved=static_cast<const uint8_t**>(scratch);
@@ -108,9 +109,25 @@ void native_qwen4_down5(int gu_type, const int32_t* ids, int tokens, const int32
             static_cast<const block_q8_1*>(xq),resolved,hq,error,sources);
         check("down5/gu_hq");
     };
-    if(gu_type==23) gu(std::integral_constant<int,23>{});
+    if(mode) {
+        if(gu_type!=12 || tokens!=2) { std::fprintf(stderr,"GU_INTERLEAVE: expected Q4_K T2\n"); std::exit(1); }
+        auto interleave=[&](auto variant) {
+            constexpr int v=decltype(variant)::value, nt=v==2?1024:512;
+            gu_interleave<nt,v==3?16:32,v!=4><<<dim3(16,entries),nt,0,s>>>(ids,resident,cache,offsets,
+                sources,static_cast<const block_q8_1*>(xq),resolved,hq,error);
+            check("down5/gu_interleave");
+        };
+        switch(mode) {
+            case 1: interleave(std::integral_constant<int,1>{}); break;
+            case 2: interleave(std::integral_constant<int,2>{}); break;
+            case 3: interleave(std::integral_constant<int,3>{}); break;
+            case 4: interleave(std::integral_constant<int,4>{}); break;
+            default: std::fprintf(stderr,"GU_INTERLEAVE: invalid mode\n"); std::exit(1);
+        }
+    } else if(gu_type==23) gu(std::integral_constant<int,23>{});
     else if(gu_type==12) gu(std::integral_constant<int,12>{});
     else { std::fprintf(stderr,"down5: unsupported GU %d\n",gu_type); std::exit(1); }
+    if(gu_only) return;
     qwen4_phase_trace_expert_mark(Q4Phase::RoutedGuDone,stream);
     qwen4_phase_trace_expert_mark(Q4Phase::RoutedHqDone,stream);
     down5_kernel<<<dim3(groups5/256,entries),256,0,s>>>(reinterpret_cast<const Bank5*>(bank),ids,resolved,

@@ -166,3 +166,21 @@ and recovery. `r7_full_us` and `exact_full_us` time quantize through combine
 in ABBA order after three warm cycles, not routing or the entire PP stage.
 Compare paired local T2 first, then T1/3/4. These checks do not replace native
 model replay, warm AgentOps or post-capture memory measurements.
+
+### Original Q4_K interleaved Gate/Up, T2 (research only)
+
+`qwen4_head_ep4_cost_probe --gu-interleave TRUNK.gguf frame1.bin,frame2.bin CYCLES MODE`
+uses the captured T2 frames for one L8–31 layer. Zero cycles parses frames and
+checks the host Down5 pack only. Positive cycles require exclusive gfx906 lab
+access. Compare each `gu_interleave` record's `r12_full_us` with `trial_full_us`
+(primary), `native_full_us` with `trial_vs_native_full_us` (separate ABBA), and
+`r12_gu_us` with `trial_gu_us` (isolated). Full graphs include quantize, GU/HQ,
+Down and combine. Native uses original Q5_K Down; both R12 and trial use the
+same exact Down5 bank. Require `exact` and `slot_guards` on every frame and
+successful exit. The isolated measurement alone cannot select a variant.
+
+`STRATA_Q4_GU_INTERLEAVE` is unset/0 for control. Modes 1/2 use 512/1024
+threads with 32-lane dots; 3 uses 512 threads with 16-lane dots and local
+XOR16; 4 repeats 1 without LDS activation staging. Only T2 Q4_K with Down5
+selects a variant. Check `GU_INTERLEAVE=N dev=D layer=L T2 Q4_K down5=1
+extra_bytes=0`. The other widths, IQ4_XS, Q5_K tail and sidecars are unchanged.

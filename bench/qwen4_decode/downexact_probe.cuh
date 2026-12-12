@@ -103,7 +103,7 @@ void pack5(const Weights& w,Buffer& bank,Buffer& packed,Buffer& sources,int laye
 }
 }
 namespace {
-void down5_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buffer& sources,int cycles) {
+void down5_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buffer& sources,int cycles,int mode=0) {
     Shared in(f,0);
     const int entries=f.t*8;
     const size_t hq=3*entries*512*4;
@@ -118,20 +118,24 @@ void down5_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buff
     scratch.init(0,K::native_expert_scratch_bytes(entries,512));
     parts.init(0,entries*N*4); out.init(0,f.output.size()*4);
     ck(cudaDeviceSynchronize(),"fixture upload");
-    Graph a,b;
+    Graph a,b,r12,gu0,gu1;
     a.make(0,s,[&] {
         in.quantize();
         K::native_qwen4_direct512(w.layout.gu_type,in.ids.as<int32_t>(),f.t,resident.as<int32_t>(),256,bank.data,
             offsets.as<unsigned long long>(),w.layout.bytes,in.q.data,scratch.data,parts.as<float>(),error.as<uint32_t>(),s);
         in.combine(parts,out);
     });
-    b.make(0,s,[&] {
-        in.quantize();
+    auto launch=[&](int variant,bool only) {
         K::native_qwen4_down5(w.layout.gu_type,in.ids.as<int32_t>(),f.t,resident.as<int32_t>(),bank.data,
             offsets.as<unsigned long long>(),packed.data,sources.as<const uint8_t*>(),in.q.data,scratch.data,
-            parts.as<float>(),error.as<uint32_t>(),s);
-        in.combine(parts,out);
-    });
+            parts.as<float>(),error.as<uint32_t>(),s,variant,only);
+    };
+    b.make(0,s,[&] { in.quantize(); launch(mode,false); in.combine(parts,out); });
+    if(mode) {
+        r12.make(0,s,[&] { in.quantize(); launch(0,false); in.combine(parts,out); });
+        gu0.make(0,s,[&] { launch(0,true); });
+        gu1.make(0,s,[&] { launch(mode,true); });
+    }
     auto run=[&](Graph& graph) {
         ck(cudaEventRecord(in.begin,s),"begin"); ck(cudaGraphLaunch(graph.exec,s),"launch");
         ck(cudaEventRecord(in.end,s),"end"); ck(cudaStreamSynchronize(s),"join");
@@ -151,6 +155,17 @@ void down5_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buff
         }
         return us;
     };
+    std::array<std::vector<double>,2> paired,isolated;
+    if(mode) {
+        run(r12);
+        need(!std::memcmp(hidden.data()+hq,scratch.get().data()+hq,entries*576),"R12 hidden mismatch");
+        exact(ref,parts.get(),"R12 vs native"); require_exact(out,f.output,"R12 combine");
+        paired=abba(r12,b);
+        isolated=abba(gu0,gu1);
+        ck(cudaMemsetAsync(scratch.data,255,scratch.bytes,s),"poison isolated GU");
+        run(gu1);
+        need(!std::memcmp(hidden.data()+hq,scratch.get().data()+hq,entries*576),"GU only mismatch");
+    }
     auto full=abba(a,b);
     run(b); exact(trial,parts.get(),"exact repeat"); exact(result,out.get(),"combine repeat");
     need(error.get()==std::vector<uint8_t>(4),"route error"); in.integrity();
@@ -177,13 +192,18 @@ void down5_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buff
     run(b); exact(ref,parts.get(),"slot recovery"); exact(result,out.get(),"combine recovery");
     need(error.get()==clean,"stale route error"); in.integrity();
     for(auto* buf:{&resident,&offsets,&bank,&packed,&sources,&parts,&scratch,&out,&error}) buf->check();
-    std::printf(R"({"kind":"downexact","slot_guards":true,"layer":%d,"T":%d,"exact":true)",f.layer,f.t);
+    if(mode) std::printf(R"({"kind":"gu_interleave","slot_guards":true,"layer":%d,"T":%d,"exact":true,"mode":%d,"extra_bytes":0)",f.layer,f.t,mode);
+    else std::printf(R"({"kind":"downexact","slot_guards":true,"layer":%d,"T":%d,"exact":true)",f.layer,f.t);
     auto emit=[](const char* key,const std::vector<double>& v) {
         std::printf(",\"%s\":[",key);
         for(size_t i=0;i<v.size();++i) std::printf("%s%.6f",i?",":"",v[i]);
         std::printf("]");
     };
-    emit("r6_full_us",full[0]); emit("exact_full_us",full[1]);
+    if(mode) {
+        emit("r12_gu_us",isolated[0]); emit("trial_gu_us",isolated[1]);
+        emit("r12_full_us",paired[0]); emit("trial_full_us",paired[1]);
+        emit("native_full_us",full[0]); emit("trial_vs_native_full_us",full[1]);
+    } else { emit("r6_full_us",full[0]); emit("exact_full_us",full[1]); }
     std::puts("}");
 }
 }
