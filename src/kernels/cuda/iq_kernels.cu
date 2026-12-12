@@ -651,14 +651,19 @@ __device__ __forceinline__ float warp_sum(float v) {
 
 // One row against one q8_1 activation, the whole warp: call k = (block, part) is lane-strided.
 template<int TY>
-__device__ __forceinline__ float row_dot(const uint8_t* row, const block_q8_1* x, int nb, int lane) {
+__device__ __forceinline__ float row_partial32(const uint8_t* row, const block_q8_1* x, int nb, int lane) {
     using F = Fmt<TY>;
     float s = 0.0f;
     for (int k = lane; k < nb * F::ipb; k += 32) {
         const int kbx = k / F::ipb, iqs = F::step * (k % F::ipb);
         s += F::dot(row, x + kbx * (F::qk / 32), kbx, iqs);
     }
-    return warp_sum(s);
+    return s;
+}
+
+template<int TY>
+__device__ __forceinline__ float row_dot(const uint8_t* row, const block_q8_1* x, int nb, int lane) {
+    return warp_sum(row_partial32<TY>(row, x, nb, lane));
 }
 
 template<int TY>
@@ -5495,9 +5500,78 @@ static_assert(sizeof(block_iq4_xs) == 136 && sizeof(block_q4_K) == 144 && sizeof
 template<int TG> constexpr int direct_gu_bytes = TG == 23 ? 8 * sizeof(block_iq4_xs) :
     TG == 12 ? 8 * sizeof(block_q4_K) : 8 * sizeof(block_q5_K);
 
+// These exact sidecars launch full 256-thread CTAs with CTA-uniform route
+// rejection. GU writers are lanes 0,32; packed Down writers 0,16,32,48.
+// Never substitute this for warp_sum in general (notably Q8 needs all maxima).
+template<int Mode, int Width>
+__device__ __forceinline__ float expert_writer_sum(float x) {
+    static_assert(Width == 32 || Width == 16);
+    float ref = x;
+    if constexpr (Mode != 1) {
+        if constexpr (Width == 32) ref = warp_sum(x);
+        else {
+#pragma unroll
+            for (int d = 8; d; d >>= 1) ref += __shfl_xor_sync(0xffffffffu, ref, d, 16);
+        }
+        if constexpr (!Mode) return ref;
+    }
+    if constexpr (Width == 32)
+        x += __int_as_float(__builtin_amdgcn_ds_swizzle(__float_as_int(x), (16 << 10) | 31));
+    // Rotate by eight is XOR8 within each row. Only columns 0..3 need
+    // XOR4's result, so their +4 source is valid and exactly i^4.
+    x += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(x), 0x128, 15, 15, false));
+    x += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(x), 0x104, 15, 15, false));
+    x += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(x), 0x04e, 15, 15, false));
+    x += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(x), 0x0b1, 15, 15, false));
+    if constexpr (Mode == 2) {
+        if (threadIdx.x % Width == 0 && __float_as_int(ref) != __float_as_int(x)) {
+            printf("EXPERT14_MISMATCH width=%d entry=%d tile=%d tid=%d\n", Width,
+                   int(blockIdx.y), int(blockIdx.x), int(threadIdx.x));
+            __builtin_trap();
+        }
+    }
+    return x;
+}
+
+// One environment read per process, one dispatch per exact layer, no
+// per-kernel mode branches. Bit 0 GU, bit 1 Down; 4 shadows both.
+template<class Launch>
+void expert_dispatch(int tg, int tokens, Launch launch) {
+    static const int flags = [] {
+        const char* v = std::getenv("STRATA_EXPERT14");
+        if (!v) return 0;
+        if (*v < '0' || *v > '4' || v[1]) {
+            std::fprintf(stderr, "invalid STRATA_EXPERT14\n");
+            std::exit(1);
+        }
+        return *v - '0';
+    }();
+    if (tokens == 2) {
+        int gpu = -1;
+        if (cudaGetDevice(&gpu) != cudaSuccess || unsigned(gpu) >= 4) std::exit(1);
+        static thread_local unsigned seen;
+        const unsigned bit = 1u << (gpu * 3 + (tg == 23 ? 0 : tg == 12 ? 1 : 2));
+        if (!(seen & bit)) {
+            seen |= bit;
+            std::fprintf(stderr, "EXPERT14 gpu=%d flags=%d T=2 GU=%d Down=%d\n",
+                         gpu, flags, tg, tg == 13 ? 14 : 13);
+        }
+    }
+    using Base = std::integral_constant<int,0>;
+    using Dpp = std::integral_constant<int,1>;
+    using Shadow = std::integral_constant<int,2>;
+    switch (flags) {
+        case 1: return launch(Dpp{}, Base{});
+        case 2: return launch(Base{}, Dpp{});
+        case 3: return launch(Dpp{}, Dpp{});
+        case 4: return launch(Shadow{}, Shadow{});
+        default: return launch(Base{}, Base{});
+    }
+}
+
 // One CTA owns exactly one hidden Q8 block. Resolve the actual resident slot
 // once per tile and publish one pointer per entry for the much wider Down.
-template<int TG, bool CheckSource=false>
+template<int TG, bool CheckSource=false, int Mode=0>
 __global__ void __launch_bounds__(256) direct512_gu(const int32_t* ids, const int32_t* resident, int slots,
         const uint8_t* cache, const unsigned long long* offsets, size_t stride, const block_q8_1* x,
         const uint8_t** resolved, block_q8_1* hq, volatile uint32_t* error, const uint8_t* const* sources) {
@@ -5522,8 +5596,8 @@ __global__ void __launch_bounds__(256) direct512_gu(const int32_t* ids, const in
 #pragma unroll
     for (int j = warp; j < warp + 32; j += 8) {
         const auto* row = blob + (first + j) * direct_gu_bytes<TG>;
-        const float g = row_dot<TG>(row, activation, 8, lane);
-        const float u = row_dot<TG>(row + 512 * direct_gu_bytes<TG>, activation, 8, lane);
+        const float g = expert_writer_sum<Mode,32>(row_partial32<TG>(row, activation, 8, lane));
+        const float u = expert_writer_sum<Mode,32>(row_partial32<TG>(row + 512 * direct_gu_bytes<TG>, activation, 8, lane));
         if (!lane) { gate[j] = g; up[j] = u; }
     }
     __syncthreads();

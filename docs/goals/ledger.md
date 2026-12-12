@@ -325,3 +325,25 @@ P2 `113892e6`: 1024-thread Q4_K GU on 40 older T2 frames reduces full chain 96.8
 - Basic live ABBA 8/8 each, identical application trajectories and final artifacts. 10,714 generated; 179.954→181.053 t/s, TTCR sums 141.523→140.796 s. Both pairs improve. Prefill 33.563→33.663 s, **not** a win. Advanced 8192/low BA 2/4 each; failures spec-journal and batch-plan. Solved subset 153.485→154.184 t/s, 222.118→221.216 s, 28,083→28,088 generated. Three of four trajectories equal, all final artifacts equal. trace-rollup TTCR +0.001 s. No suite TTCR, no inference of significance from one advanced pair.
 - 25/25 application, usage, finish, fresh/reuse and generated counts exact vs own live; raw harness MISMATCH, 18/25 all counters exact, offered differs on 7 and accepted on 3. As in R12 these are adaptive-width counts, not committed-state differences. State, forced rollback, STOP and both 349000+16 fills followed by 349015 reuse + read1 pass. Host regressions: 75 profiler tests and all top-level tests/test_*.py scripts. Both executables linked.
 - Diagnostic `4a5303ee`, same ordered schedule and counters on 1235 warm tokens. Clean T4 verify+commit 16.860→16.763 ms in opening pair. Marked T4 aggregate HC 7.093→7.010 ms, router/plan 1.965→1.914; mixer 10.469, routed GU+Down 7.184. Sums across two groups and four owners are **not serial**. Last owner remains slowest at 3.95/3.92 ms marked local layer service. Small repeatable improvement; still need 9.47%/22.91% less time per token on these basic/advanced successes.
+
+### Swift14 expert writer reductions — pending device test
+
+R13 `663bea76`, original clean svc13 exact sidecars, **not** combined with
+wave14 GDN. `STRATA_EXPERT14=0` control, `1` GU, `2` Down, `3` both, `4`
+bit-shadow both and trap on any writer mismatch (not for timing). Covers
+all narrow exact calls; T2 `EXPERT14 gpu=D flags=F T=2 GU=G Down=B`
+required for 23/13 on D0, 12/13 on D0–3, 13/14 on D3. Check
+`EXACT_PP4_ACTIVE down=1 tail=1 mode=head4 prefill=original` and no
+`EXPERT14_MISMATCH`. Shadow checks every gate/up before activation and
+every Down part, not committed states. Q8 uses full reductions as before.
+
+CPU-built on amude via `bash ../pp6/build.sh` in `swift14-expert`;
+strata SHA256 `85310970f5e4b15e9ff0891f4fa82f633f0acc9d7ebdae46d772912f7c316bbe`.
+Host ordered-tree emulation matched all 16/32-wide writers. Release gfx906
+assembly (VGPR control→DPP, estimated waves/SIMD): IQ4 61→56 (4→4),
+Q4 40→35 (6→7), tail GU 43 unchanged (5), Down5 24 (10), tail Down 27
+(9). Zero scratch. Static ds_bpermute GU 50→10 (Q8), Down 4→0. DPP moves
+plus adds, not fused adds. Under existing wave.py leases, use
+`python3 expert.py shadow4 4` then `python3 expert.py adaptive0330 0330`
+in that lab; clean adaptive schedule, not fixed widths. No GPU results or
+deployment. Require output parity and matched warm timing before selection.

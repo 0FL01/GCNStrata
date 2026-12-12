@@ -73,6 +73,7 @@ __device__ __forceinline__ float tail56_partial(const block_q5_K& b,unsigned sca
     return dm.x*sd-dm.y*mn;
 }
 
+template<int Mode>
 __global__ void __launch_bounds__(256) tail56_kernel(const int32_t* ids,const int32_t* resident,
         const uint8_t* cache,const unsigned long long* offsets,const Tail56Bank* bank,
         const uint8_t* const* sources,const block_q8_1* x,const uint8_t** resolved,
@@ -112,7 +113,7 @@ __global__ void __launch_bounds__(256) tail56_kernel(const int32_t* ids,const in
     }
 #pragma unroll
     for(int i=0;i<4;++i) {
-        float g=warp_sum(acc[i]), u=warp_sum(acc[i+4]);
+        float g=expert_writer_sum<Mode,32>(acc[i]), u=expert_writer_sum<Mode,32>(acc[i+4]);
         if(!lane) { gate[tid/32+i*8]=g; up[tid/32+i*8]=u; }
     }
     __syncthreads();
@@ -123,6 +124,7 @@ __global__ void __launch_bounds__(256) tail56_kernel(const int32_t* ids,const in
     }
 }
 
+template<int Mode>
 __global__ void __launch_bounds__(256) tail56_down(const Tail56Bank* banks,const int32_t* ids,
         const uint8_t* const* resolved,const block_q8_1* hq,float* parts) {
     const int entry=blockIdx.y, i=blockIdx.x*256+threadIdx.x, lane=i%16;
@@ -150,8 +152,7 @@ __global__ void __launch_bounds__(256) tail56_down(const Tail56Bank* banks,const
     }
     // XOR16 only after each logical lane accumulated both blocks.
     float y=acc[0]+acc[1];
-#pragma unroll
-    for(int delta=8;delta;delta>>=1) y+=__shfl_xor_sync(0xffffffffu,y,delta,16);
+    y=expert_writer_sum<Mode,16>(y);
     if(!lane) parts[entry*2048+i/16]=y;
 }
 } // namespace
@@ -172,11 +173,13 @@ void native_qwen4_tail56(int gu_type,const int32_t* ids,int tokens,const int32_t
     int entries=tokens*8;
     auto** resolved=static_cast<const uint8_t**>(scratch);
     auto* hq=reinterpret_cast<block_q8_1*>(static_cast<float*>(scratch)+3*entries*512);
-    tail56_kernel<<<dim3(16,entries),256,0,s>>>(ids,resident,cache,offsets,reinterpret_cast<const Tail56Bank*>(bank),
-        sources,static_cast<const block_q8_1*>(xq),resolved,hq,error);
-    check("tail56/gu_hq");
-    qwen4_phase_trace_expert_mark(Q4Phase::RoutedGuDone,stream);
-    qwen4_phase_trace_expert_mark(Q4Phase::RoutedHqDone,stream);
-    tail56_down<<<dim3(128,entries),256,0,s>>>(reinterpret_cast<const Tail56Bank*>(bank),ids,resolved,hq,parts);
-    check("tail56/down");
+    expert_dispatch(gu_type,tokens,[&](auto gm,auto dm) {
+        tail56_kernel<decltype(gm)::value><<<dim3(16,entries),256,0,s>>>(ids,resident,cache,offsets,reinterpret_cast<const Tail56Bank*>(bank),
+            sources,static_cast<const block_q8_1*>(xq),resolved,hq,error);
+        check("tail56/gu_hq");
+        qwen4_phase_trace_expert_mark(Q4Phase::RoutedGuDone,stream);
+        qwen4_phase_trace_expert_mark(Q4Phase::RoutedHqDone,stream);
+        tail56_down<decltype(dm)::value><<<dim3(128,entries),256,0,s>>>(reinterpret_cast<const Tail56Bank*>(bank),ids,resolved,hq,parts);
+        check("tail56/down");
+    });
 }
