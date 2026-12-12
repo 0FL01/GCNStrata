@@ -449,7 +449,8 @@ if(STRATA_HIP_GFX906)
                  COMPILE_DEFINITIONS STRATA_Q4_MICRO_TRACE_BUILD=1)
   endif()
   if(STRATA_QWEN4_PHASE_TRACE)
-    set_property(SOURCE src/kernels/cuda/qwen4_phase_trace.cu APPEND PROPERTY
+    set_property(SOURCE src/kernels/cuda/qwen4_phase_trace.cu src/kernels/cuda/fused_gr.cu
+                 src/kernels/cuda/native_bf16.cu src/kernels/cuda/router_top10.cu APPEND PROPERTY
                  COMPILE_DEFINITIONS STRATA_Q4_PHASE_TRACE_BUILD=1)
   endif()
   # #512: the top-k's active-block bound (Turing's dispatch, forced on any card by STRATA_TOPK_ACTIVE_ANY) against

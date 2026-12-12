@@ -55,6 +55,7 @@
 #include "strata/kernels/native_router.hpp"
 
 #include <cuda_runtime.h>
+#include "swift_capture.cuh"
 
 #include <cmath>
 #include <cstdio>
@@ -498,6 +499,9 @@ void router_top10(const float* logits, int n_tokens, int n_expert, int k, int* i
                 return true;
             }();
             launch_generic(logits, n_tokens, n_expert, k, ids, weights, stream, select ? (dpp ? 4 : 3) : 1);
+#if STRATA_Q4_PHASE_TRACE_BUILD
+            if (select && dpp && n_tokens == 2) swift_capture((cudaStream_t) stream, "route_dpp");
+#endif
             const cudaError_t e = cudaGetLastError();
             if (e != cudaSuccess) {
                 std::fprintf(stderr, "router_top10 launch: %s\n", cudaGetErrorString(e));
