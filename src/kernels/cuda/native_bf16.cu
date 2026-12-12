@@ -475,11 +475,12 @@ void bf16_gemv_fp32_mmvf_multi(const float* x, int64_t ldx, const uint16_t* w, f
         throw std::invalid_argument("bf16_gemv_fp32_mmvf_multi: 1..8 rows, even n_in/ldx, aligned pointers");
     const cudaStream_t st = (cudaStream_t) stream;
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
-    if (n_in == 2048 && n_out == 256 && ldx == n_in && ldy == n_out && n_tok == 2) {
+    if (n_in == 2048 && n_out == 256 && ldx == n_in && ldy == n_out && n_tok == 2 &&
+        (reinterpret_cast<uintptr_t>(w) & 3u) == 0) {
         static const bool enabled = [] {
-            const char* e = std::getenv("STRATA_R13_PROJ");
+            const char* e = std::getenv("STRATA_Q4_ROUTE_PAIR");
             if (!e || *e != '1' || e[1]) return false;
-            std::fprintf(stderr, "R13_PROJ 2048x256 paired\n");
+            std::fprintf(stderr, "Q4_ROUTE_PAIR 2048x256 paired\n");
             return true;
         }();
         if (enabled) {

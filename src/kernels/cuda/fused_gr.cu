@@ -1562,7 +1562,7 @@ __device__ __forceinline__ void one_quant32(const FusedGrArgs& a, int group, flo
     if (!lane) out.ds = q8_1_ds(scale, sum);
 }
 
-template <int T, bool UP, int UPT, bool UCOL = true, bool Tile32 = false, bool Forward = false, bool Direct = false>
+template <int T, bool UP, int UPT, bool UCOL = true, bool Tile32 = false, bool Forward = false>
 __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMulti m) {
     extern __shared__ __align__(16) float4 hbuf[];   // down: 2 x [2][160] float4 (one token); up: lo [UPT][LR], g [UPT][HC][16]
     static_assert(T % UPT == 0, "whole up token groups");
@@ -1574,8 +1574,8 @@ __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMu
             one_signal(sy);
         }
         one_wait(sy, HC * T);
-        static_assert(!(Forward || Direct) || Tile32);
-        if constexpr (Direct) {
+        static_assert(!Forward || Tile32);
+        if constexpr (Forward) {
             // Single-token Down: trade replicated cache reads for all LDS tile barriers.
             const int bx = b % ONE_ND, tok = b / ONE_ND;
             const int lane = threadIdx.x & 31, warp = threadIdx.x >> 5;
@@ -1651,20 +1651,15 @@ __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMu
 void launch_tile32(const GrMulti& m, cudaStream_t st) {
     static_assert(N == 2048 && LR == 256 && HC == 4 && sizeof(GrQ81) == 36);
     constexpr int blocks = (ONE_ND + UPM_BLOCKS / 2) * 2;
-    static const int mode = [] {
-        const char* e = std::getenv("STRATA_HC_FLOW");
-        if (!e) return 0;
-        if (!*e || *e < '0' || *e > '3' || e[1]) std::abort();
-        std::fprintf(stderr, "HC_FLOW=%s Tile32 forward/direct\n", e);
-        return *e - '0';
+    static const bool direct = [] {
+        const char* e = std::getenv("STRATA_HC_FORWARD_DIRECT");
+        if (!e || *e != '1' || e[1]) return false;
+        std::fprintf(stderr, "Tile32 forward/direct active\n");
+        return true;
     }();
     constexpr size_t smem = 2 * H_TILE * sizeof(float);
-    switch (mode) {
-    case 1: gr_one_kernel<2,true,1,true,true,true,false><<<blocks, THREADS, smem, st>>>(m); break;
-    case 2: gr_one_kernel<2,true,1,true,true,false,true><<<blocks, THREADS, smem, st>>>(m); break;
-    case 3: gr_one_kernel<2,true,1,true,true,true,true><<<blocks, THREADS, smem, st>>>(m); break;
-    default: gr_one_kernel<2,true,1,true,true><<<blocks, THREADS, smem, st>>>(m);
-    }
+    if (direct) gr_one_kernel<2,true,1,true,true,true><<<blocks, THREADS, smem, st>>>(m);
+    else gr_one_kernel<2,true,1,true,true><<<blocks, THREADS, smem, st>>>(m);
 }
 #endif
 // STRATA_HC_ONE_UPT: tokens per up block - 1 (default: the T = 1 block per token, the second token's w_up from L2) or

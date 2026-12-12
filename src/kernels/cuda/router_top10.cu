@@ -305,9 +305,9 @@ __device__ __forceinline__ void route256_wave(const double* ex, float inv, int* 
         if constexpr (Dpp) {
             // Four DPP row operations and four scalar lane reads instead of
             // six dependent DS permutes. The ballot still resolves exact ties.
-#define R13_DPP(C) best = fmaxf(best, __int_as_float(__builtin_amdgcn_update_dpp(0, __float_as_int(best), C, 15, 15, false)))
-            R13_DPP(0xb1); R13_DPP(0x4e); R13_DPP(0x141); R13_DPP(0x140);
-#undef R13_DPP
+#define Q4_ROUTE_DPP(C) best = fmaxf(best, __int_as_float(__builtin_amdgcn_update_dpp(0, __float_as_int(best), C, 15, 15, false)))
+            Q4_ROUTE_DPP(0xb1); Q4_ROUTE_DPP(0x4e); Q4_ROUTE_DPP(0x141); Q4_ROUTE_DPP(0x140);
+#undef Q4_ROUTE_DPP
             const int v = __float_as_int(best);
             best = fmaxf(fmaxf(__int_as_float(__builtin_amdgcn_readlane(v, 0)), __int_as_float(__builtin_amdgcn_readlane(v, 16))),
                          fmaxf(__int_as_float(__builtin_amdgcn_readlane(v, 32)), __int_as_float(__builtin_amdgcn_readlane(v, 48))));
@@ -492,8 +492,10 @@ void router_top10(const float* logits, int n_tokens, int n_expert, int k, int* i
             }();
             const bool select = wave && n_expert == 256 && k == 8 && n_tokens <= 4;
             static const bool dpp = [] {
-                const char* v = std::getenv("STRATA_R13_DPP");
-                return v && v[0] == '1' && !v[1];
+                const char* v = std::getenv("STRATA_Q4_ROUTE_DPP");
+                if (!v || v[0] != '1' || v[1]) return false;
+                std::fprintf(stderr, "Q4_ROUTE_DPP selected\n");
+                return true;
             }();
             launch_generic(logits, n_tokens, n_expert, k, ids, weights, stream, select ? (dpp ? 4 : 3) : 1);
             const cudaError_t e = cudaGetLastError();
