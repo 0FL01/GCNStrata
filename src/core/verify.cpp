@@ -2096,7 +2096,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     qsa_block_scores(st.idx_pooled, st.idx_dead, qidx_ + tb * IQ * ID, step_ + tb * kStepCount, n, max_blocks_,
                                      s, scores_ + (size_t) tb * max_blocks_, ns);
                     qsa_block_topk(scores_ + (size_t) tb * max_blocks_, step_ + tb * kStepCount, n, max_blocks_, cap_, s,
-                                   sel_ + (size_t) tb * cap_, ns);
+                                   sel_ + (size_t) tb * cap_, ns, -1,
+                                   attn_scratch_ + (size_t) tb * attn_scratch_floats_, n * attn_scratch_floats_);
                     phase_stamp(Q4Phase::QsaSelectDone, int(l));
                 };
                 // the attention's queries: the projection (mm on cs, which may read F4's interleaved copy; on a branch
