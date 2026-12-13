@@ -4,6 +4,16 @@ Installed control plane on amude: `/home/radneon/strata/stratactl`. Source main 
 
 ## Current production
 
+**2026-12-13 05:46 UTC+3: Swift R20** `580762ca8cd46e09fb1b1d00a5f28e40e88cd90c` (`archive/swift20-compose`, same tree as `6b887992`). R19 with `STRATA_SWIFT_DRAFT_TILES=1`, `STRATA_SWIFT_ROPE2=1`, `STRATA_SWIFT_TOPK_MID=1` and extended HC injection. Same weights, shortlist, HIP scheduling and cache6.
+
+- `~/strata/releases/gfx906-qwen4-pp4-live-580762ca-20261213-v1/strata`, SHA256 `5a099b224a556e388c4a7bab6b947547392b6518b70244991290c312cbfe6465`.
+- `~/strata/configs/swift-qwen4-35b-a3b-q4km-pp4-dflash-live-580762ca-cache6-20261213-v1.json`, SHA256 `208f735668eba1828559c69980c83b4714a24d70d2134eaf7bcbc20c392fe3e6`. Compose `aeca7ef1a09ea68e8066ca2f06f8df237f5d394c4d60150d1655356bead0655c`.
+- [Live](goals/2026-12-13-swift20-live.json), [gates](goals/2026-12-13-swift20-gates.json). Compose -q, health, SHA, auth/rejection and warm continuation passed.
+
+## Rollback to Swift R19
+
+Check traffic, leases and holders first. In `~/strata`, run `./stratactl rollback compose.yaml.before-swift20-580762ca-20261213`, then verify live SHA, health, auth and warm reuse.
+
 **2026-12-13 04:00 UTC+3: Swift R19** `c8505a959f2e27afd1b3887aeaeed2207eb318b3`, merged as `88bfb972`. R18 plus `STRATA_SWIFT_HEAD4_IDS` only. Full target TP4 and early verdict, original IQ4_NL Engram, Dymoo FFN Q4, cache 6/16384/parking0, segmented HIP. Shortlist only for eligible greedy asks, with full fallback after an omitted anchor.
 
 - `~/strata/releases/gfx906-qwen4-pp4-live-c8505a95-20261213-v1/strata`, SHA256 `95f8cd8d715237cb7814984dbea6c56dda4c1becad95cea805c9c6d83ded2550`.
