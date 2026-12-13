@@ -4,6 +4,16 @@ Installed control plane on amude: `/home/radneon/strata/stratactl`. Source main 
 
 ## Current production
 
+**2026-12-13 10:26 UTC+3: Swift R23** `17ef87b913254b3512f107ce7c7e1a654d4aceaf` (`archive/swift23-release`). Same four-pass decode, config bytes, weights and cache policy as R22. Rolling prefill uses four pinned slabs and owner-zero PLE read-ahead. Do not change the storage split or the pinned HIP scheduler.
+
+- `~/strata/releases/gfx906-qwen4-pp4-live-17ef87b9-20261213-v1/strata`, SHA256 `1e7bc8ce9bde788d7d107fcf1da9ea9f2855fdb06e585d7730f1ea7d0e8fd43f`.
+- `~/strata/configs/swift-qwen4-35b-a3b-q4km-pp4-dflash-live-17ef87b9-cache6-20261213-v1.json`, SHA256 `bb13576144a682bfdb4a765531cc0b3126ff62560f6b646524171c8c7444e1fd`. Compose `e6f4b5332316833e0a316f3738753b3fae6d3318b3c20dcd78a9b57f7b17164f`.
+- [Live](goals/2026-12-13-swift23-live.json), [gates](goals/2026-12-13-swift23-gates.json). Compose -q, health, live ELF and authenticated three-turn wire replay passed. Two continuations reused 43506 and 44116 tokens. Budget ~172 s for a fresh 349K fill.
+
+## Rollback to Swift R22
+
+Check traffic, leases and holders first. In `~/strata`, run `./stratactl rollback compose.yaml.before-swift23-17ef87b9-20261213`, then verify live SHA, health, auth and warm reuse.
+
 **2026-12-13 08:56 UTC+3: Swift R22** `898054e5d38dab94d10485f0abfb1e4fbaa0ce9b` (`archive/swift22-rc`). R20 plus `STRATA_SWIFT_CYCLE=1`, `STRATA_CYCLE_RX=1`. Keep `--layer-split 10,20,30`: it sizes the four owners, not contiguous layer assignments. The physical visit map lives in `include/strata/core/swift_cycle.hpp`. Do not transfer in-memory state between layouts. No changes to weights, ROCm, memory locks, HIP scheduling, service port or cache6.
 
 - `~/strata/releases/gfx906-qwen4-pp4-live-898054e5-20261213-v1/strata`, SHA256 `02f9d24be6fd148a25147e8ffec0e9263b6c81e77e257071c432bdf4d84e1975`.
