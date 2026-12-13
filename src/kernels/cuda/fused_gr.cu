@@ -1562,7 +1562,73 @@ __device__ __forceinline__ void one_quant32(const FusedGrArgs& a, int group, flo
     if (!lane) out.ds = q8_1_ds(scale, sum);
 }
 
-template <int T, bool UP, int UPT, bool UCOL = true, bool Tile32 = false, bool Forward = false>
+// R20: preserve the Tile32 row mapping and gate layout. Stage three 32-row
+// stripes in registers, the fourth either behind the first three dots or in private
+// LDS before Down publishes. No XN or lo read crosses the original acquire.
+template<int EarlyRows>
+__device__ __forceinline__ void up_stripes(const GrMulti& m, int k, int bx, float* sm) {
+    static_assert(EarlyRows == 96 || EarlyRows == 128);
+    const int t = threadIdx.x, j = t & 7, grp = t >> 3;
+    const int base = (grp / 16) * N + 32 * bx + grp % 16;
+    const uint4* w = reinterpret_cast<const uint4*>(m.a[0].w_up + base * LR);
+    auto* tail = reinterpret_cast<uint4*>(sm + LR + 128);
+    uint4 reg[3][4];
+    // Each lane reads its own tail slots, so no additional CTA barrier.
+    if constexpr (EarlyRows == 128) {
+#pragma unroll
+        for (int q = 0; q < 4; ++q)
+            tail[q * THREADS + t] = __ldg(w + (2*N + 16)*(LR/8) + j + 8*q);
+    }
+#pragma unroll
+    for (int r = 0; r < 3; ++r) {
+        const int row = (r & 1) * 2*N + (r >> 1)*16;
+#pragma unroll
+        for (int q = 0; q < 4; ++q) reg[r][q] = __ldg(w + row*(LR/8) + j + 8*q);
+    }
+    one_wait(m.sync + 16 + k, ONE_ND);
+    sm[t] = m.a[k].lo[t];
+    __syncthreads();
+    // Consume one 8-float lo fragment across three live stripes at once.
+    // Keep only the two partial sums per stripe, not 32 lo registers.
+    float a[3], b[3];
+    int off = j;
+#pragma unroll
+    for (int step = 0; step < 4; ++step) {
+        const int q = (step & 1)*2 + (step >> 1);
+#pragma unroll
+        for (int r = 0; r < 3; ++r) {
+            float v = dot8(reg[r][q], sm + (off + 8*q)*8);
+            if (step == 0) a[r] = v;
+            if (step == 1) a[r] += v;
+            if (step == 2) b[r] = v;
+            if (step == 3) b[r] += v;
+        }
+#if defined(STRATA_HIP_GFX906) && defined(__HIP_DEVICE_COMPILE__)
+        // Bound the live lo footprint; off is unchanged at runtime.
+        const float* live = step < 2 ? a : b;
+        asm volatile("" : "+v"(off) : "v"(live[0]), "v"(live[1]), "v"(live[2]));
+#endif
+    }
+    uint4 last[4];
+#pragma unroll
+    for (int q = 0; q < 4; ++q) {
+        if constexpr (EarlyRows == 128) last[q] = tail[q * THREADS + (t & ~7) + off];
+        else last[q] = __ldg(w + (2*N + 16)*(LR/8) + off + 8*q);
+    }
+#pragma unroll
+    for (int r = 0; r < 3; ++r) {
+        const int row = (r & 1) * 2*N + (r >> 1)*16;
+        float sum = xor8(a[r] + b[r]);
+        if (!j) sm[LR + 32*r + grp] = m.xn[k*D + base + row] * sigmoidf_(sum);
+    }
+    float dot[4];
+#pragma unroll
+    for (int q = 0; q < 4; ++q) dot[q] = dot8(last[q], sm + (off + 8*q)*8);
+    float sum = xor8((dot[0]+dot[2]) + (dot[1]+dot[3]));
+    if (!j) sm[LR + 96 + grp] = m.xn[k*D + base + 2*N + 16] * sigmoidf_(sum);
+}
+
+template <int T, bool UP, int UPT, bool UCOL = true, bool Tile32 = false, bool Forward = false, int EarlyRows = 0>
 __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMulti m) {
     extern __shared__ __align__(16) float4 hbuf[];   // down: 2 x [2][160] float4 (one token); up: lo [UPT][LR], g [UPT][HC][16]
     static_assert(T % UPT == 0, "whole up token groups");
@@ -1626,8 +1692,13 @@ __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMu
             // prefetch just the first 64 rows. Second pass reuses immutable lo.
             static_assert(LR + 2 * HC * UPM_COLS <= 2 * H_TILE);
             float* g = sm + LR;
-            up_fast_body<true, 1, 1, Forward>(m, 2 * bx, sm, g, sy + 16 + k0, ONE_ND, k0);
-            up_fast_body<true, 1, 2, Forward>(m, 2 * bx + 1, sm, g + HC * UPM_COLS, nullptr, 0, k0);
+            if constexpr (EarlyRows) {
+                static_assert(Forward && LR == 256 && N == 2048);
+                up_stripes<EarlyRows>(m, k0, bx, sm);
+            } else {
+                up_fast_body<true, 1, 1, Forward>(m, 2 * bx, sm, g, sy + 16 + k0, ONE_ND, k0);
+                up_fast_body<true, 1, 2, Forward>(m, 2 * bx + 1, sm, g + HC * UPM_COLS, nullptr, 0, k0);
+            }
             __syncthreads();
             if (threadIdx.x < 32) {
                 const int lane = threadIdx.x;

@@ -453,3 +453,21 @@ Accepted `dce0edad`, installed. [AgentOps](2026-12-13-swift18-live.json) R17 vs 
 Basic 8/8 both **208.96→210.64**, TTCR 130.561→129.729 s, 10714 tokens, prefill 31.789→31.775 s. Advanced 2/4 both **169.03→170.10** on successes, TTCR sums 204.841→203.665 s, prefill 21.359→21.289 s. All artifacts matched; one advanced trajectory changed, +31 generated across successes. No suite TTCR. Successful advanced 3.339→3.311 generated/window, prefix-arena 159.06 and trace-rollup 183.17 t/s. Russian synthetic 150.21→149.52 (two prompts twice, not a population estimate). V8 `cba3e03a` matched R18 widths; all 315 warm asks compact, 62 early carries; clean 192.47/192.17 vs 190.83/190.90. Marked T4 PP0..3 approximately 3.68/3.66/3.48/3.76 ms each group; no major shift.
 
 [Other screens](2026-12-13-swift19-research.json): same diagnostic ELF advanced once each, all 2/4. Dymoo/Inco/OceanZ/Dari 168.84/170.15/167.87/166.39 t/s. Inco not a qualified gain over R19. Single-grid native HC `f4b3c634` failed cache-audit by exhausting 12 turns (3/4); retain BF16 semantics. Component `201ba02a` moves immutable Up reads before acquire, 32.49→30.64 µs median paired HC using local norm; does not resolve quality. All R19 lab branches retained under `archive/swift19-*`.
+
+### H-R20-HC-Up — exact BF16 stripe lookahead (research, GPU open)
+
+[Screen](../../bench/qwen4_decode/HC_UP_STRIPES.md) on `970a568b`. Transfer
+only the immutable Up early-read idea from `201ba02a`. FLOW3 already
+prefetches 64/128 rows. Do not retry paired BF16, DPP, column-local mixed
+or R16 `3ba48ca6` unchanged. Keep both original Tile32 row sets and recycle
+lo fragments across three stripes, with either register turnover for the
+last stripe or 16 KiB private LDS for it. HIP 7.14 gfx906 Release: first
+straight four-row loop spilled 8/17 VGPRs; bounded lo lifetime removes
+both spills. Check generated ISA and matched exact full-body+Q8 latency
+before considering integration; no change to service dispatch.
+
+`amude:~/strata-rd/swift20-hcup` CPU build ELF `2606fb0e1d902daf6c12e2250ecb1a48efec00d19d1e754dcad7b2ec40755a84`.
+FLOW3 / rolling96 / lds128: disassembly 8/12/16 global_load_dwordx4
+before Up wait, 84/73/82 VGPR, 8/0/0 scratch bytes per lane, all three
+waves/SIMD. All 16 archived T2 frames passed the host Up tree comparison
+(262,144 rows); device exactness and speed remain unmeasured.
