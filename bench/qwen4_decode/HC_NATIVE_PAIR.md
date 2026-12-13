@@ -266,3 +266,64 @@ for a in "$frames"/*w5-t2.bin; do
   build/hc_native_pair "$pack" "$a" "${a/w5/w6}" 12 0 32 >>"$out/timing.log" 2>&1
 done
 ```
+
+### Swift21 R2 — isolate Down + Inject vs Up
+
+R1 coordinator results, eight real T2 fixture pairs on gfx906, all gates
+passed: FLOW3 40.36, local_norm 30.87, comp_high8 37.35 us. Seek <34 us
+including Q8, i.e. spend <3.13 of the observed 6.48 us correction penalty.
+R2 is CPU-built, **not device-timed**. Compare these extra modes in the
+same rotating forward/reverse graph measurement:
+
+- 7 `comp_down`: share one G32 code and W4 decode across T2, use the same
+  high activation word for base and correction; include all Inject rows.
+  Restore native four-channel early Up. Require bit-exact lo and Inject vs 6.
+- 8 `comp_up`: native Down/Inject, R1 corrected Up. Require exact lo and
+  Inject vs paired_both. This is the stronger partial for mixed and Q8.
+- 9 `comp_up2`: same arithmetic as 8, but load **two complete** Q8+W4 groups
+  before acquire, not three Q8 groups without their residuals. Reuse high
+  bytes for both dot chains. Keep one activation pack across all channels.
+  Require exact mode 8 snapshots on both windows, plus the same independent
+  staged oracle, alias, Q8 and replay checks as all other native arms.
+
+Up still issues separate weight reads per token. Logical weight bytes per
+T2 body (not HBM measurements) 6.72 MB for 4, 7.92 MB for 7, 9.08 MB for
+8/9, 10.28 MB for 6. New modes 64 VGPR, 1588 B LDS, 4 waves/SIMD, no
+scratch/spills. Static dot4 sites 112/128/128, ten barriers each, no new
+synchronization. Modes 8/9 issue six dwordx4 and 3/4 ushort loads before
+the wait. Existing staged Up oracle and mode 4 ISA match R1; mode 6 is
+recompiled, so use same-ELF timings and all gates, not historical ratios.
+
+Host relative L2 vs captured BF16 FLOW3 in %, median / max over 32 rows.
+Q8 is host rounded code changes out of 65536, not a GPU image comparison.
+
+| mode | hidden | Inject | mixed | changed codes |
+|---|---:|---:|---:|---:|
+| 4 | 0.062340 / 0.105691 | 0.033678 / 0.183659 | 0.055786 / 0.129825 | 1205 |
+| 6 | 0.008018 / 0.020530 | 0.003075 / 0.031047 | 0.012291 / 0.030381 | 274 |
+| 7 | 0.008018 / 0.020530 | 0.003075 / 0.031047 | 0.046253 / 0.118008 | 1059 |
+| 8 (also target for 9) | 0.062340 / 0.105691 | 0.033678 / 0.183659 | 0.031169 / 0.052367 | 599 |
+
+Up-only beats Down-only on changed codes for all eight pairs but leaves
+Inject uncorrected; this does not establish task quality. Two host passes
+`final-cpu-{1,2}.log` SHA256 `3d04b9c0438167f0dec1d5b8f6aa7326a8baea12701b330fb71d588b3ee7929d`.
+
+```bash
+# Bash, ONLY in a separately authorized idle GPU lab
+set -eu
+cd ~/strata-rd/swift21-comp-r2
+echo '44ee98793630b0984b374bd09c7c270ccafd9de2c29998c83ff42ae65a4a950f  build/hc_native_pair' | sha256sum -c -
+frames=../architectural-frontier-20261211/evidence/e12-hc-capture-t2-r0/01-hc-capture/hc-capture
+pack=~/models-nvme/swift-qwen4-derived-r12-20261212/pack-trunk40
+unset HC_CPU_ONLY HC_PAIR_TRACE
+export STRATA_HC5_Q8=1 STRATA_HC_ONE_UPT=1 STRATA_HC_FORWARD_DIRECT=1 HC_PAIR_GPU=1
+out=$(mktemp -d ./run.XXXXXX)
+echo "$out"
+a=$frames/hc-p7-d0-v3-l3-h1-w5-t2.bin
+build/hc_native_pair "$pack" "$a" "${a/w5/w6}" 3 0 8 >"$out/gate.log" 2>&1
+grep PASS_OWN_REPLAY "$out/gate.log"
+for a in "$frames"/*w5-t2.bin; do
+  build/hc_native_pair "$pack" "$a" "${a/w5/w6}" 12 0 32 >>"$out/timing.log" 2>&1
+done
+grep -E '"kind":"(cost|native_vs_FLOW3|closure)"' "$out/timing.log"
+```

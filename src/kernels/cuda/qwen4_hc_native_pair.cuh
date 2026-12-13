@@ -126,7 +126,41 @@ __device__ __forceinline__ void pair_norm_local(const GrMulti& m, PairPlanes x, 
     }
 }
 
-template<int Unroll, bool Comp>
+// Down-only correction: one physical load and nibble decode per weight
+// word for both tokens. Feed the same H word to both dot chains. Keep the
+// three accumulators independent and combine only at the G32 boundary.
+__device__ __forceinline__ void pair_down_shared(PairData p, int g, int group,
+                                                  int c, float d, float (&sum)[2]) {
+    int hi[2] = {}, lo[2] = {}, corr[2] = {};
+#pragma unroll
+    for (int k = 0; k < 4; ++k) {
+        unsigned packed = p.down.residual[4*g+k];
+#pragma unroll
+        for (int half = 0; half < 2; ++half) {
+            int j = k + 4*half;
+            int r = int((half ? packed : packed << 4) & 0xf0f0f0f0u);
+            int w = p.down.codes[8*g+j];
+#pragma unroll
+            for (int t = 0; t < 2; ++t) {
+                int i = 8*(group + 256*t) + j;
+                int h = reinterpret_cast<const int*>(p.x.high)[i];
+                int l = reinterpret_cast<const int*>(p.x.low)[i];
+                hi[t] = __builtin_amdgcn_sdot4(w, h, hi[t], false);
+                lo[t] = __builtin_amdgcn_sdot4(w, l, lo[t], false);
+                corr[t] = __builtin_amdgcn_sdot4(r, h, corr[t], false);
+            }
+        }
+    }
+    float dr = float(p.down.correction[g]) * 0x1p-8f;
+#pragma unroll
+    for (int t = 0; t < 2; ++t) {
+        float base = __fmul_rn(float(256*hi[t]+lo[t]), d);
+        float z = fmaf(float(corr[t]), dr, base);
+        sum[t] = fmaf(z, p.x.scale[t*HC+c], sum[t]);
+    }
+}
+
+template<int Unroll, bool Comp, bool Shared>
 __device__ __forceinline__ void pair_project(const GrMulti& m, PairData p, int row) {
     const int lane = threadIdx.x & 63;
     float sum[2] = {};
@@ -134,6 +168,10 @@ __device__ __forceinline__ void pair_project(const GrMulti& m, PairData p, int r
     for (int c = 0; c < HC; ++c) {
         const int group = c * 64 + lane, g = row * 256 + group;
         const float d = float(p.down.scales[g]);
+        if constexpr (Shared) {
+            pair_down_shared(p, g, group, c, d, sum);
+            continue;
+        }
 #pragma unroll
         for (int t = 0; t < 2; ++t) {
             int dot = pair_dot(p.down.codes + g * 8, p.x, t * 256 + group);
@@ -164,7 +202,26 @@ __device__ __forceinline__ void pair_mark(PairTick* ticks, int stage) {
     if constexpr (Trace) if (!threadIdx.x) ticks[4*blockIdx.x+stage] = wall_clock64();
 }
 
-template<bool Early, bool Trace, bool Comp>
+// Two complete early records instead of three partial ones. Keep both
+// signed planes live across all four channels; use high for both dots.
+__device__ __forceinline__ float pair_up_record(const int* w, const unsigned* r,
+                                                float d, float dr, PairPlanes a, int j) {
+    int hi = 0, lo = 0, corr = 0;
+#pragma unroll
+    for (int k = 0; k < 8; ++k) {
+        int h = reinterpret_cast<const int*>(a.high)[8*j+k];
+        int l = reinterpret_cast<const int*>(a.low)[8*j+k];
+        unsigned packed = r[k & 3];
+        int delta = int((k < 4 ? packed << 4 : packed) & 0xf0f0f0f0u);
+        hi = __builtin_amdgcn_sdot4(w[k], h, hi, false);
+        lo = __builtin_amdgcn_sdot4(w[k], l, lo, false);
+        corr = __builtin_amdgcn_sdot4(delta, h, corr, false);
+    }
+    float base = __fmul_rn(float(256*hi+lo), d);
+    return fmaf(float(corr), dr * 0x1p-8f, base);
+}
+
+template<bool Early, bool Trace, bool Comp, bool Complete>
 __device__ __forceinline__ void pair_up_native(const GrMulti& m, PairBank w, int t, int bx, PairTick* ticks) {
     __shared__ __align__(16) int8_t low[LR], high[LR];
     __shared__ float gate[HC][32];
@@ -172,7 +229,9 @@ __device__ __forceinline__ void pair_up_native(const GrMulti& m, PairBank w, int
     PairPlanes a{low, high, nullptr};
     // Prefetch three Q8 records for W4: four spill a VGPR. The final
     // record and residuals are consumed after the existing acquire.
-    constexpr int ahead = Early ? (Comp ? HC-1 : HC) : 0;
+    constexpr int ahead = Complete ? 2 : Early ? (Comp ? HC-1 : HC) : 0;
+    unsigned residual[2][4];
+    float correction[2];
     int words[HC][8];
     float scales[HC];
     __shared__ float xn[HC][32];
@@ -183,6 +242,11 @@ __device__ __forceinline__ void pair_up_native(const GrMulti& m, PairBank w, int
 #pragma unroll
             for (int k = 0; k < 8; ++k) words[c][k] = w.codes[8*g+k];
             scales[c] = float(w.scales[g]);
+            if constexpr (Complete) {
+#pragma unroll
+                for (int k = 0; k < 4; ++k) residual[c][k] = w.residual[4*g+k];
+                correction[c] = float(w.correction[g]);
+            }
         }
     }
     one_wait(m.sync + 16, pair_down);
@@ -203,6 +267,15 @@ __device__ __forceinline__ void pair_up_native(const GrMulti& m, PairBank w, int
 #pragma unroll
     for (int c = 0; c < HC; ++c) {
         int row = c * N + pos, g = row * 8 + j;
+        if constexpr (Complete) {
+            float z = pair_up_record(c < ahead ? words[c] : w.codes + 8*g,
+                                     c < ahead ? residual[c] : w.residual + 4*g,
+                                     c < ahead ? scales[c] : float(w.scales[g]),
+                                     c < ahead ? correction[c] : float(w.correction[g]), a, j);
+            float v = xor8(z) * d;
+            if (!j) gate[c][col] = sigmoidf_(v);
+            continue;
+        }
         int dot = pair_dot(c < ahead ? words[c] : w.codes + 8*g, a, j);
         float scale = c < ahead ? scales[c] : float(w.scales[g]);
         float base = __fmul_rn(float(dot), scale);
@@ -248,14 +321,14 @@ __global__ void __launch_bounds__(THREADS, (Mode >= 3 ? 4 : 3)) pair_grid(GrMult
         }
         one_wait(m.sync, 2 * HC);
         pair_mark<Trace>(ticks,2);
-        pair_project<Mode == 5 ? 2 : 1, Mode == 6>(m, p, 4 * b + threadIdx.x / 64);
+        pair_project<Mode == 5 ? 2 : 1, Mode == 6, Mode == 7>(m, p, 4 * b + threadIdx.x / 64);
         pair_mark<Trace>(ticks,3);
         one_signal(m.sync + 16);
         return;
     }
     int u = b - pair_down, t = u & 1, bx = u >> 1;
     if constexpr (Mode >= 2) {
-        pair_up_native<(Mode >= 3),Trace,Mode == 6>(m, p.up, t, bx, ticks);
+        pair_up_native<(Mode >= 3),Trace,Mode == 6 || Mode >= 8,Mode == 9>(m, p.up, t, bx, ticks);
     } else {
         __shared__ float sm[LR + 128];
         float* g = sm + LR;
@@ -279,10 +352,12 @@ __global__ void __launch_bounds__(THREADS, (Mode >= 3 ? 4 : 3)) pair_grid(GrMult
 // share this storage between concurrent graphs or partially alias residuals.
 template<int Mode, bool Trace = false>
 bool launch_pair(const GrMulti& m, PairData p, hipStream_t stream, PairTick* ticks = nullptr) {
-    static_assert(Mode >= 1 && Mode <= 6);
+    static_assert(Mode >= 1 && Mode <= 9);
     constexpr bool NativeUp = Mode >= 2;
-    if constexpr (Mode == 6)
-        if (!p.down.residual || !p.down.correction || !p.up.residual || !p.up.correction) return false;
+    if constexpr (Mode == 6 || Mode == 7)
+        if (!p.down.residual || !p.down.correction) return false;
+    if constexpr (Mode == 6 || Mode >= 8)
+        if (!p.up.residual || !p.up.correction) return false;
     if (Trace && !ticks) return false;
     if (m.T != 2 || !m.sync || !m.xn || !p.down.codes || !p.down.scales ||
         !p.x.low || !p.x.high || !p.x.scale || p.x.low == p.x.high ||

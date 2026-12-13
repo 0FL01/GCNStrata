@@ -1,6 +1,6 @@
 // CPU-only fixture and integer arithmetic preflight. Use captured RMS/residual
 // (not a claim that host exp matches gfx906). Never call HIP in this path.
-void cpu_check(const Frame& f, Pack& pack, const Source& w, bool comp) {
+void cpu_check(const Frame& f, Pack& pack, const Source& w, int mode) {
   const std::string stem = "blk." + std::to_string(f.h[4]) +
                            (f.h[5] ? ".hc_ffn_" : ".hc_attn_");
   auto compare = [&](const char* name, const Original& bank, int k, int m, int offset) {
@@ -18,7 +18,7 @@ void cpu_check(const Frame& f, Pack& pack, const Source& w, bool comp) {
     int h = (q + 32896) / 256 - 128, l = q - h * 256;
     need(h >= -128 && h <= 127 && l >= -128 && l <= 127 && 256*h+l == q, "planes");
   }
-  auto project = [comp](const Original& bank, const float* x, int rows, int channels, int width) {
+  auto project = [](bool comp, const Original& bank, const float* x, int rows, int channels, int width) {
     int lanes = width / 32;
     std::vector<int> q(width * channels);
     float d[HC] = {};
@@ -84,19 +84,19 @@ void cpu_check(const Frame& f, Pack& pack, const Source& w, bool comp) {
   };
   Snapshot got, flow;
   for (int i = 0; i < 5; ++i) got.f[i] = flow.f[i] = f.f[i+3];
-  const char* arm = comp ? "comp_high8" : "local_norm";
+  const char* arm = arm_name(mode);
   for (int t = 0; t < 2; ++t) {
     float x[D], mixed[N] = {};
     for (int i = 0; i < D; ++i)
       x[i] = f.f[3][t*D+i] * f.f[8][i] * f.f[5][t*HC+i/N];
-    auto lo = project(w.down, x, LR+HC, HC, N);
+    auto lo = project(correct_down(mode), w.down, x, LR+HC, HC, N);
     for (int i = 0; i < LR; ++i) {
       float z = lo[i]*.25f;
       lo[i] = z/(1.f+expf(-z));
     }
     std::copy_n(lo.data(),LR,got.f[1].data()+t*LR);
     std::copy_n(lo.data()+LR,HC,got.f[3].data()+t*HC);
-    auto up = project(w.up, lo.data(), D, 1, LR);
+    auto up = project(correct_up(mode), w.up, lo.data(), D, 1, LR);
     for (int i = 0; i < D; ++i) mixed[i%N] += x[i]*(1.f/(1.f+expf(-up[i])));
     for (auto& v : mixed) {
       v *= .25f;
@@ -132,5 +132,6 @@ void cpu_check(const Frame& f, Pack& pack, const Source& w, bool comp) {
     printf("{\"kind\":\"cpu_planes_checked\",\"arm\":\"%s\",\"row\":%d,\"mixed_fnv\":\"%016llx\"}\n",
            arm,t,(unsigned long long)hash(mixed,sizeof mixed));
   }
-  errors(got, flow, f, comp ? "cpu_comp_high8_vs_FLOW3" : "cpu_local_norm_vs_FLOW3", true);
+  auto label = std::string("cpu_") + arm + "_vs_FLOW3";
+  errors(got, flow, f, label.c_str(), true);
 }

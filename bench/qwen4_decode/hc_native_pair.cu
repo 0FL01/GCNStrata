@@ -57,9 +57,11 @@ template <class T> struct Buffer {
 using strata::kernels::PairBank;
 const char *arm_name(int mode) {
   constexpr const char *names[] = {"FLOW3", "paired_down", "paired_both",
-      "early_up", "local_norm", "down2", "comp_high8"};
+      "early_up", "local_norm", "down2", "comp_high8", "comp_down", "comp_up", "comp_up2"};
   return names[mode];
 }
+constexpr bool correct_down(int mode) { return mode == 6 || mode == 7; }
+constexpr bool correct_up(int mode) { return mode == 6 || mode >= 8; }
 struct Frame {
   std::array<int64_t, 18> h{};
   std::array<std::vector<float>, 9> f;
@@ -469,7 +471,7 @@ struct Op {
         m.a[t].q8_mixed = image.p + t * (N / 32) * sizeof(k::GrQ81);
       }
     }
-    k::PairData p{w.qdown.view(mode == 6), w.qup.view(mode == 6), {low.p, high.p, scales.p}};
+    k::PairData p{w.qdown.view(correct_down(mode)), w.qup.view(correct_up(mode)), {low.p, high.p, scales.p}};
     if (oracle) {
       k::staged_pair(m, p, mode >= 2, oracle_codes.p, scales.p, stream);
       k::native_quantize_q8_1(mixed.p, image.p, N, T, stream);
@@ -486,6 +488,9 @@ struct Op {
         case 4: ok = k::launch_pair<4>(m,p,stream); break;
         case 5: ok = k::launch_pair<5>(m,p,stream); break;
         case 6: ok = k::launch_pair<6>(m,p,stream); break;
+        case 7: ok = k::launch_pair<7>(m,p,stream); break;
+        case 8: ok = k::launch_pair<8>(m,p,stream); break;
+        case 9: ok = k::launch_pair<9>(m,p,stream); break;
       }
       need(ok, "paired admission");
     }
@@ -636,9 +641,9 @@ int main(int argc, char **argv) {
     need(a.h[15] == 1, "Inject required");
     Source source(a);
     auto ref_a = reference(a, source), ref_b = reference(b, source);
-    for (bool comp : {false,true}) {
-      cpu_check(a, pack, source, comp);
-      cpu_check(b, pack, source, comp);
+    for (int mode : {4,6,7,8}) {
+      cpu_check(a, pack, source, mode);
+      cpu_check(b, pack, source, mode);
     }
     if (std::getenv("HC_CPU_ONLY")) {
       puts("{\"kind\":\"closure\",\"status\":\"CPU_ONLY\"}");
@@ -653,6 +658,7 @@ int main(int argc, char **argv) {
          !strncmp(prop.gcnArchName, "gfx906", 6), "require Vega20 60 CU");
     const int cu = prop.multiProcessorCount;
     admit<1>(cu); admit<2>(cu); admit<3>(cu); admit<4>(cu); admit<5>(cu); admit<6>(cu);
+    admit<7>(cu); admit<8>(cu); admit<9>(cu);
     const bool trace = std::getenv("HC_PAIR_TRACE") && !strcmp(std::getenv("HC_PAIR_TRACE"),"1");
     if (trace) admit<2,true>(cu);
     Weights weights(pack, a, source);
@@ -670,8 +676,8 @@ int main(int argc, char **argv) {
                 "repeats\":%d}\n",
                 repeats);
     const int t = int(a.h[6]);
-    constexpr int arms = 7;
-    Snapshot r0_b, flow_b;
+    constexpr int arms = 10;
+    Snapshot r0_b, flow_b, full_b, up_b;
     std::array<std::unique_ptr<Op>, arms> op;
     std::array<Snapshot, arms> own;
     for (int mode = 0; mode < arms; ++mode) {
@@ -686,9 +692,25 @@ int main(int argc, char **argv) {
       errors(own_b, ref_b, b, arm_name(mode));
       if (!mode) flow_b = own_b;
       if (mode == 2) r0_b = own_b;
-      if (mode == 4 || mode == 6) {
-        errors(own[mode], own[0], a, mode == 4 ? "local_norm_vs_FLOW3" : "comp_high8_vs_FLOW3");
-        errors(own_b, flow_b, b, mode == 4 ? "local_norm_vs_FLOW3" : "comp_high8_vs_FLOW3");
+      if (mode == 6) full_b = own_b;
+      if (mode == 8) up_b = own_b;
+      if (mode == 9) {
+        exact(own[mode], own[8], "early complete Up differs on A", arm_name(mode), a.h[10]);
+        exact(own_b, up_b, "early complete Up differs on B", arm_name(mode), b.h[10]);
+      }
+      if (mode == 7 || mode == 8) {
+        const Snapshot& ref = mode == 7 ? own[6] : own[2];
+        const Snapshot& ref_b = mode == 7 ? full_b : r0_b;
+        for (int i : {1, 3}) {
+          need(!memcmp(own[mode].f[i].data(), ref.f[i].data(), ref.f[i].size()*4) &&
+               !memcmp(own_b.f[i].data(), ref_b.f[i].data(), ref_b.f[i].size()*4),
+               "partial Down/Inject does not match component control");
+        }
+      }
+      if (mode == 4 || mode >= 6) {
+        auto label = std::string(arm_name(mode)) + "_vs_FLOW3";
+        errors(own[mode], own[0], a, label.c_str());
+        errors(own_b, flow_b, b, label.c_str());
         int qs = 0, ds = 0;
         for (int n = 0; n < 2; ++n) {
           const auto& control = n ? flow_b : own[0];
