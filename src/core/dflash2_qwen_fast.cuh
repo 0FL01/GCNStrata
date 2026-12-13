@@ -305,24 +305,38 @@ void packed_b8_tile(Packed w, Quant a, Outs out, cudaStream_t st) {
         w.codes, w.scales, a.q, a.d, a.sum, out, nullptr, w.in, w.out);
 }
 
+// Preserve XOR4,2,1 (including the denominator rounding tree) within
+// each octet. Half-row reverse XOR7 followed by quad reverse XOR3 is XOR4.
+template<int Mask>
+__device__ __forceinline__ float attend_xor(float x) {
+    int bits = __float_as_int(x);
+    if constexpr (Mask == 4) bits = __builtin_amdgcn_mov_dpp(bits, 0x141, 15, 15, false);
+    return __int_as_float(__builtin_amdgcn_mov_dpp(bits, Mask == 4 ? 0x1b : Mask == 2 ? 0x4e : 0xb1, 15, 15, false));
+}
+
 template<bool Provisional>
 __global__ void __launch_bounds__(256) attend3_part_kernel(const float* __restrict__ q, const float* __restrict__ kb,
                                                             const float* __restrict__ vb, const __half* __restrict__ kc,
                                                             const __half* __restrict__ vc, int64_t lo0,
                                                             int n_ring, int rows, float* part, int tail, bool causal) {
-    __shared__ __half2 qs[kBlock * 4][kH / 2 + 1];
-    __shared__ __half2 ks[kChunk][kH / 2 + 1];
-    __shared__ __half2 vs[kChunk][kH / 2 + 1];
+    // QK and PV have disjoint lifetimes. Pad by one vector so that
+    // consecutive keys hit distinct LDS banks for each vector read.
+    static_assert(kH == 128 && kChunk == 32 && kBlock == 8);
+    struct alignas(16) Pack { __half2 h[4]; };
+    struct QK { Pack q[kBlock * 4][17], k[kChunk][17]; };
+    __shared__ union { QK dot; float4 v[kChunk][32]; } tile;
+    __half2 values[8];
     __shared__ float p[kBlock * 4][kChunk + 1];
     const int g = blockIdx.x, kvh = g / kGroupsPerKV, c = blockIdx.y, tid = threadIdx.x;
     const int nq = rows * 4, n_keys = n_ring + rows, k0 = c * kChunk;
     for (int i = tid; i < nq * (kH / 2); i += 256) {
         const int qi = i / (kH / 2), d2 = i % (kH / 2), row = qi / 4, hh = qi % 4;
         const float2 f = reinterpret_cast<const float2*>(q + ((size_t) row * kQHeads + g * 4 + hh) * kH)[d2];
-        qs[qi][d2] = __floats2half2_rn(f.x * 0.08838834764831845f, f.y * 0.08838834764831845f);   // the score scale folded into the query
+        tile.dot.q[qi][d2 / 4].h[d2 % 4] = __floats2half2_rn(f.x * 0.08838834764831845f, f.y * 0.08838834764831845f);   // the score scale folded into the query
     }
-    for (int i = tid; i < kChunk * (kH / 2); i += 256) {
-        const int j = i / (kH / 2), d2 = i % (kH / 2), kk = k0 + j;
+#pragma unroll
+    for (int i = 0; i < 8; ++i) {
+        const int j = i * 4 + tid / 64, d2 = tid % 64, kk = k0 + j;
         __half2 kv = __floats2half2_rn(0.f, 0.f), vv = kv;
         if (kk < n_ring) {
             size_t slot = (size_t) ((lo0 + kk) & (kWindow - 1));
@@ -335,20 +349,24 @@ __global__ void __launch_bounds__(256) attend3_part_kernel(const float* __restri
             kv = __floats2half2_rn(a.x, a.y);
             vv = __floats2half2_rn(b.x, b.y);
         }
-        ks[j][d2] = kv;
-        vs[j][d2] = vv;
-
+        tile.dot.k[j][d2 / 4].h[d2 % 4] = kv;
+        values[i] = vv;
     }
     __syncthreads();
     const int qi = tid / 8, sub = tid % 8;
     float m = -INFINITY, l = 0.f;
     if (qi < nq) {
         float s[4] = {0.f, 0.f, 0.f, 0.f};
-#pragma unroll 8
-        for (int d2 = 0; d2 < kH / 2; ++d2) {
-            const __half2 a = qs[qi][d2];
+#pragma unroll 2
+        for (int t = 0; t < 16; ++t) {
+            const Pack a = tile.dot.q[qi][t];
 #pragma unroll
-            for (int j = 0; j < 4; ++j) s[j] = __builtin_amdgcn_fdot2(a, ks[sub + 8 * j][d2], s[j], false);
+            for (int j = 0; j < 4; ++j) {
+                const Pack b = tile.dot.k[sub + 8 * j][t];
+#pragma unroll
+                for (int h = 0; h < 4; ++h)
+                    s[j] = __builtin_amdgcn_fdot2(a.h[h], b.h[h], s[j], false);
+            }
         }
 #pragma unroll
         for (int j = 0; j < 4; ++j) {
@@ -358,33 +376,55 @@ __global__ void __launch_bounds__(256) attend3_part_kernel(const float* __restri
             s[j] = ok ? s[j] : -INFINITY;
             m = fmaxf(m, s[j]);
         }
-        for (int o = 4; o > 0; o >>= 1) m = fmaxf(m, __shfl_xor(m, o, 8));
+        m = fmaxf(m, attend_xor<4>(m));
+        m = fmaxf(m, attend_xor<2>(m));
+        m = fmaxf(m, attend_xor<1>(m));
 #pragma unroll
         for (int j = 0; j < 4; ++j) {
             const float e = s[j] == -INFINITY ? 0.f : __expf(s[j] - m);
             p[qi][sub + 8 * j] = e;
             l += e;
         }
-        for (int o = 4; o > 0; o >>= 1) l += __shfl_xor(l, o, 8);
+        l += attend_xor<4>(l);
+        l += attend_xor<2>(l);
+        l += attend_xor<1>(l);
+    }
+    float* base = part + size_t(g * gridDim.y + c) * nq * (kH + 2);
+    if (sub == 0 && qi < nq) {
+        base[qi * (kH + 2) + kH] = m;
+        base[qi * (kH + 2) + kH + 1] = l;
     }
     __syncthreads();
-    if (qi >= nq) return;
-    float acc[16] = {};
-    for (int j = 0; j < min(kChunk, n_keys - k0); ++j) {
-        const float pj = p[qi][j];
+    // Convert each value once per CTA, not once per query.
 #pragma unroll
-        for (int d = 0; d < 8; ++d) {
-            const float2 v = __half22float2(vs[j][sub * 8 + d]);
-            acc[2 * d] += pj * v.x;
-            acc[2 * d + 1] += pj * v.y;
+    for (int i = 0; i < 8; ++i) {
+        const float2 v = __half22float2(values[i]);
+        reinterpret_cast<float2*>(&tile.v[i * 4 + tid / 64][0])[tid % 64] = v;
+    }
+    __syncthreads();
+    // Each half-wave streams four queries over all 128 channels. A
+    // float4 read feeds 16 ordered FMAs, with four LDS broadcasts.
+    const int row = tid / 32, col = tid % 32;
+    if (row >= rows) return;
+    float4 acc[4] = {};
+#pragma unroll 4
+    for (int j = 0; j < min(kChunk, n_keys - k0); ++j) {
+        const float4 v = tile.v[j][col];
+#pragma unroll
+        for (int h = 0; h < 4; ++h) {
+            const float w = p[row * 4 + h][j];
+            acc[h].x += w * v.x;
+            acc[h].y += w * v.y;
+            acc[h].z += w * v.z;
+            acc[h].w += w * v.w;
         }
     }
-    float* o = part + ((size_t) (g * gridDim.y + c) * nq + qi) * (kH + 2);
 #pragma unroll
-    for (int d = 0; d < 16; ++d) o[sub * 16 + d] = acc[d];
-    if (sub == 0) {
-        o[kH] = m;
-        o[kH + 1] = l;
+    for (int h = 0; h < 4; ++h) {
+        // Partial rows are 130 floats apart, only float2 aligned.
+        float2* o = reinterpret_cast<float2*>(base + (row * 4 + h) * (kH + 2));
+        o[col * 2] = make_float2(acc[h].x, acc[h].y);
+        o[col * 2 + 1] = make_float2(acc[h].z, acc[h].w);
     }
 }
 
