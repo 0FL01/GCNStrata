@@ -5301,6 +5301,11 @@ int main(int argc, char** argv) {
     if (q8_env && !q8_on && std::strcmp(q8_env, "0")) {
         std::fprintf(stderr, "strata generate: STRATA_Q8_DIRECT512 must be 0 or 1\n"); return 2;
     }
+#if !defined(STRATA_HIP_GFX906) || !defined(STRATA_GEOMETRY_Q4_LITE)
+    if (q8_on) {
+        std::fprintf(stderr, "strata generate: Q8 DIRECT512 requires Qwen4 gfx906\n"); return 2;
+    }
+#endif
     // The text-only T1 witness uses the same routed kernels with ordinary
     // contiguous owners, without DFlash, MICRO or an early target helper.
     const bool q8_reference = q8_on && !cyclic && !std::getenv("STRATA_DFLASH2") &&
@@ -5308,7 +5313,8 @@ int main(int argc, char** argv) {
     if (q8_on && (down5_on || tail56_on || (!cyclic && !q8_reference) || !native_pack ||
                   !o.serve || o.batch || o.pipeline_windows || !explicit_pw0 || !o.no_prefill_borrow ||
                   o.adapt_every || o.adapt_async || o.pcie_frac != 0 || o.layer_split != "10,20,30" ||
-                  affine_on || dense_on || stages.size() != 3 || primary_device != 0)) {
+                  affine_on || dense_on || stages.size() != 3 || primary_device != 0 || !multi_gpu ||
+                  split_same || split_auto || stages[0]->dev != 1 || stages[1]->dev != 2 || stages[2]->dev != 3)) {
         std::fprintf(stderr, "strata generate: Q8 DIRECT512 requires immutable native PP4 without K sidecars\n"); return 2;
     }
     const bool exact_on=down5_on || tail56_on || (q8_on && !q8_reference);

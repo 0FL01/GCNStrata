@@ -4051,7 +4051,7 @@ bool Verifier::run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiF
     prelaunched_ = 0;
     if (!pre && pre_launch_ && !pre_launch_(cs_, err)) return false;   // (a prelaunched window's was served with the first stage's)
     if (!pre) refresh_ar();
-    if (!pre && lb_ == 0 && (qwen4_micro_pipeline_requested() || Qwen4DensePeers::requested() || Qwen4EpHelper::requested() ||
+    if (!pre && lb_ == 0 && (!exact_slots_.empty() || qwen4_micro_pipeline_requested() || Qwen4DensePeers::requested() || Qwen4EpHelper::requested() ||
                              (Qwen4EpWindow::requested() && T >= 2))) {
         // A peer setup allocates on every participant. Prepare the complete
         // PP chain before any graph can spin on a cross-device phase: the
