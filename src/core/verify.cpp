@@ -678,6 +678,8 @@ Verifier::~Verifier() {
     strata::kernels::qwen4_phase_trace_finish(device_);
     for (auto& e : exec_)
         if (e) cudaGraphExecDestroy(e);
+    for (auto& e : sample_exec_)
+        if (e) cudaGraphExecDestroy(e);
     for (auto& e : top_exec_)
         if (e) cudaGraphExecDestroy(e);
     for (auto& e : exec_nr_)
@@ -3037,13 +3039,20 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             try {
                 native_quantize_q8_1(head_mixed_, xq_, (int) N, T, cs);
                 phase_stamp(Q4Phase::HeadInputDone, int(g.n_layers));
-                if (top_active(T)) {
+                const bool sampled_tp = sample_active(T);
+                if (top_active(T) || sampled_tp) {
                     head_split_publish(xq_, T*kTopInput, hs_in_d_, hs_seq_d_, hs_ctr_, cs);
                     if (!target_rows(head_->weights(), xq_, head_logits_, T, cs))
                         throw std::runtime_error("target TP4: local Q8 rows unavailable");
-                    head_pick(head_logits_, T, kTopRows, arg_scratch_, static_cast<HeadPick*>(top_local_), cs);
-                    // Comparator only: run the unchanged head and sampler below on the same input.
-                    if (top_check_) native_mmvq(head_->type(), head_->weights(), xq_, head_logits_, (int)N, (int)n_vocab_, T, cs);
+                    if (sampled_tp) {
+                        logits_nonfinite_rows(head_logits_, T, kTopRows, sample_local_->flags[0][0], cs);
+                        if (!sample20_shard(head_logits_, T, 0, sample_scratch_[0], sample_local_, cs))
+                            throw std::runtime_error("target TP4: local sampled selection failed");
+                    } else head_pick(head_logits_, T, kTopRows, arg_scratch_, static_cast<HeadPick*>(top_local_), cs);
+                }
+                // Comparator: execute the original full head on the very same input.
+                if ((top_active(T) && !top_check_) || (sampled_tp && !sample_audit_)) {
+                    // Shard selection complete. Do not materialize full logits.
                 } else if (dense_peers_.active(T)) {
                     if (!dense_peers_.head(T, xq_, head_logits_, cs, err)) return false;
                 } else if (hs_n_ > 0 && !batch_rec_ && T <= kHsMaxT) {   // STRATA_GFX906_HEAD_SPLIT: bitwise the rows below
@@ -3077,7 +3086,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         // gfx906 STRATA_GFX906_ARGMAX_NF (default on): the guard below on the pick's reads (one pass, one launch)
         static const bool argmax_nf = [] { const char* v = std::getenv("STRATA_GFX906_ARGMAX_NF"); return v == nullptr || std::atoi(v) != 0; }();
         const bool nf_fused = argmax_nf && argmax_rows_wanted() && nan_guard_on() && T <= strata::kernels::kVerifyMaxT;
-        const bool compact = top_active(T) && !top_check_;
+        const bool compact = (top_active(T) && !top_check_) || (sample_active(T) && !sample_audit_);
         if (compact) {
             // Host merges the mapped picks after all four streams finish.
         } else if (nf_fused) {
@@ -3172,6 +3181,12 @@ void Verifier::hs_free() {
                 if (verdict_.scratch0) cudaFree(verdict_.scratch0);
                 if (verdict_.bank) cudaFree(verdict_.bank);
             }
+            for (auto& e : sample_peer_[k]) {
+                if (e) cudaGraphExecDestroy(e);
+                e = nullptr;
+            }
+            if (sample_scratch_[k+1]) cudaFree(sample_scratch_[k+1]);
+            sample_scratch_[k+1] = nullptr;
             for (auto& e : top_peer_[k]) {
                 if (e) cudaGraphExecDestroy(e);
                 e = nullptr;
@@ -3194,6 +3209,10 @@ void Verifier::hs_free() {
     if (verdict_.scratch3 && drained) cudaFree(verdict_.scratch3);
     if (verdict_.host && drained) cudaFreeHost(verdict_.host);
     verdict_ = {};
+    if (sample_scratch_[0] && drained) cudaFree(sample_scratch_[0]);
+    sample_scratch_[0] = nullptr;
+    if (sample_host_ && drained) cudaFreeHost(sample_host_);
+    sample_local_ = sample_host_ = nullptr;
     if (top_results_ && drained) cudaFreeHost(top_results_);
     if (!drained) std::fprintf(stderr, "target TP4: helper teardown failed; retaining mapped buffers until exit\n");
     top_results_ = top_local_ = nullptr;
@@ -3331,7 +3350,8 @@ bool Verifier::hs_poll(std::string& err) {
 }
 
 std::string Verifier::head_split_report() const {
-    if (top_ready_) return "target TP4 compact windows=" + std::to_string(top_seq_);
+    if (top_ready_) return "target TP4 compact windows=" + std::to_string(top_seq_ - sample_windows_) +
+        (sample_enabled_ ? " sampled20=" + std::to_string(sample_windows_) : "");
     if (hs_n_ == 0) return std::string();
     unsigned long long st[3] = {0, 0, 0};
     if (hs_stat_ != nullptr) {
@@ -4375,7 +4395,8 @@ bool Verifier::run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiF
     }
     // Even if helper submission fails midway, drain the already running
     // head owner here. TargetRound drains all helpers on either failure.
-    const bool target_submitted = !top_active(T) || top_launch(T, err);
+    const bool distributed = top_active(T) || sample_active(T);
+    const bool target_submitted = !distributed || top_launch(T, err);
     trace_ev("SYNC", -1, -1, 0);
     const cudaError_t se = cudaStreamSynchronize(cs_);
     trace_ev("SYNCED", -1, -1, (int64_t) se);
@@ -4383,7 +4404,7 @@ bool Verifier::run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiF
         owner_lost_ = true;
         err = std::string("verify: ") + cudaGetErrorString(se); return false;
     }
-    if (!target_submitted || (top_active(T) && !top_finish(T, err))) return false;
+    if (!target_submitted || (distributed && !top_finish(T, err))) return false;
     if (verdict_.enabled && T >= 4 && top_active(T) && !verdict_check(T, tokens, err)) return false;
     if (ep_window_ && ep_window_->active(T) && !ep_window_->finish_stage(device_, err)) return false;
     if (!ep_helper_.finish(err) || !dense_peers_.finish(err)) return false;
@@ -4414,7 +4435,9 @@ bool Verifier::run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiF
         return ok && ep_round.finish(err);
     }
     const bool sampled = !sampling_.greedy && sampling_.temperature > 0.0f;
-    if (head_sampling_ && (sampled || hist_d_ != nullptr || sampling_.logit_bias != nullptr)) {
+    if (sample_active(T)) {
+        if (!sample_finish(T, (uint64_t) pos0, err)) return false;
+    } else if (head_sampling_ && (sampled || hist_d_ != nullptr || sampling_.logit_bias != nullptr)) {
         SamplerParams sp = sampling_;
         sp.counter = (uint64_t) pos0;
         // STRATA_SPEC_PROB: the drafter's q lists for this window, judged by rejection sampling (spec_prob.hpp)

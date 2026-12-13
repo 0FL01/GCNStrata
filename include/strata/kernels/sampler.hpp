@@ -44,6 +44,19 @@ struct SamplerParams {
 void sample_tokens(const float* logits, int n_tokens, int n_vocab, const int* history, int history_len,
                    const SamplerParams& p, int* out, void* stream);
 
+// PP4 sampled target: four disjoint Q8 shards publish sorted global IDs into
+// mapped rows. Only the shard operation is captured. The owner merges after
+// draining all four streams, with the current request and absolute counter.
+struct Sample20Entry { int id; float score; };
+struct Sample20Mailbox {
+    Sample20Entry shards[8][4][20];
+    uint32_t flags[4][8][16];
+    Sample20Entry audit[8][20];
+};
+size_t sample20_scratch_bytes();
+bool sample20_shard(const float* logits, int rows, int shard, void* scratch, Sample20Mailbox* box, void* stream);
+bool sample20_finish(Sample20Mailbox* box, int rows, const SamplerParams& p, int* out, bool audit, void* stream);
+
 // The greedy pick (no penalties) on a thread-block cluster of 8 CTAs per row (sm_90+, CUDA; S19): the same token as
 // sample_tokens' one-block argmax, which takes it unless STRATA_ARGMAX_MULTI=0.  False (nothing launched) where it
 // cannot run: HIP, a card or a build below sm_90.  Device pointers; capturable.

@@ -5357,6 +5357,12 @@ int main(int argc, char** argv) {
     const char* check_env = std::getenv("STRATA_Q4_TARGET_CHECK");
     const bool target_tp = target_env && !std::strcmp(target_env, "1");
     const bool target_check = check_env && !std::strcmp(check_env, "1");
+    const char* sample_tp = std::getenv("STRATA_Q4_SAMPLE_TP4");
+    if (sample_tp && std::strcmp(sample_tp, "0") &&
+        (!target_tp || (std::strcmp(sample_tp, "1") && std::strcmp(sample_tp, "audit")))) {
+        std::fprintf(stderr, "strata generate: STRATA_Q4_SAMPLE_TP4=0|1|audit; enabled requires STRATA_Q4_TARGET_TP4=1\n");
+        return 2;
+    }
     const char* const dump_first_logits = std::getenv("STRATA_DUMP_FIRST_LOGITS");
     if ((target_env && !target_tp && std::strcmp(target_env, "0")) ||
         (check_env && !target_check && std::strcmp(check_env, "0")) || (target_check && !target_tp)) {
