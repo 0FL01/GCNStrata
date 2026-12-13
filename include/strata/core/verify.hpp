@@ -531,6 +531,7 @@ private:
     const uint8_t** tail56_sources_ = nullptr;
     int tail56_first_ = 0;
     bool tail56_layer(int64_t l) const { return tail56_bank_ && l >= tail56_first_ && l < le_; }
+    bool q8_g32_ = false;
     uint64_t direct512_layers_ = 0;      ///< Original GGUF layer mask, snapshotted before capture
     bool all_resident_ = false;           ///< 100% of experts in [lb_, le_) resident in VRAM: zero-doorbell graph
     /// #871: the zero-doorbell graph plans from the device residency table alone, so it is only right while every

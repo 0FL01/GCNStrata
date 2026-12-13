@@ -1,6 +1,7 @@
 // Single-device DIRECT512 component, not a verifier or a PP throughput test.
-// Usage: q8check Swift-Q8_0-first.gguf Swift-Q4_K_M-first.gguf [cycles]
+// Usage: q8check Swift-Q8_0-first.gguf (Swift-Q4_K_M-first.gguf | --g32) [cycles]
 #include "ep_common.cuh"
+#include <cuda_fp16.h>
 #include "strata/core/qwen4_micro_pipeline.hpp"
 #include "strata/kernels/native_mmvq.hpp"
 
@@ -22,19 +23,49 @@ struct Bank {
     }
 };
 
+// Independent staged G32 witness. No packed word loads, dp4a, DPP,
+// resident map or fused activation. GU and Down each use one CTA per row.
+template<bool Down>
+__global__ void manual_rows(const uint8_t* bank, const int32_t* ids, const uint8_t* x, float* out) {
+#pragma clang fp contract(off)
+    constexpr int blocks=Down?16:64, rows=Down?N:2*H;
+    const int j=blockIdx.y, row=blockIdx.x, b=threadIdx.x;
+    const auto* w=bank+size_t(ids[j])*3*H*64*34+((Down?2*H*64:0)+row*blocks+b)*34;
+    const auto* a=x+((Down?j:j/Ktop)*blocks+b)*36;
+    int dot=0;
+    for(int k=0;k<32;++k) dot+=int(int8_t(w[2+k]))*int(int8_t(a[4+k]));
+    half dw,dx;
+    __builtin_memcpy(&dw,w,2); __builtin_memcpy(&dx,a,2);
+    __shared__ float terms[blocks];
+    terms[b]=(__half2float(dw)*__half2float(dx))*float(dot);
+    for(int d=blocks/2;d;d/=2) {
+        __syncthreads();
+        if(b<d) terms[b]+=terms[b+d];
+    }
+    if(!b) out[j*rows+row]=terms[0];
+}
+__global__ void manual_hidden(const float* gu,float* h) {
+#pragma clang fp contract(off)
+    const int i=blockIdx.x*blockDim.x+threadIdx.x;
+    const int at=(i/H)*2*H+i%H;
+    const float g=gu[at];
+    h[i]=(g/(1.f+__expf(-g)))*gu[at+H];
+}
+
 // Like direct512_pair, check every hidden block in grouped order and every
 // Down float in original order. Build grouped inputs directly from expert IDs,
 // never from the tested resident mapping, offsets or resolved pointers.
 struct Arm {
     Bank& bank;
+    bool g32;
     int T, groups, n, entries;
     Buffer x,xq,ids,res,off,scratch,parts,error,plan;
     std::vector<int32_t> routes,slots;
     std::vector<unsigned long long> offsets;
-    std::vector<uint8_t> expected;
+    std::vector<uint8_t> expected, final_hq;
     cudaStream_t stream;
     Graph graph;
-    Arm(Bank& b,int t,cudaStream_t s):bank(b),T(t),groups(t<=4?1:strata::core::qwen4_micro_pipeline_groups(t,4)),
+    Arm(Bank& b,int t,cudaStream_t s,bool candidate=false):bank(b),g32(candidate),T(t),groups(t<=4?1:strata::core::qwen4_micro_pipeline_groups(t,4)),
         n(T/groups),entries(n*Ktop),routes(T*Ktop),slots(256),offsets(256),stream(s) {
         if(n*groups!=T) fail("uneven MICRO");
         std::vector<float> input(T*N);
@@ -53,6 +84,9 @@ struct Arm {
         clear(); poison();
         for(int g=0;g<groups;++g) parity(g);
         expected=parts.get();
+        auto tmp=scratch.get();
+        auto last=tmp.begin()+3*entries*H*4;
+        final_hq.assign(last,last+entries*576);
         graph.make(0,s,[&]{ for(int g=0;g<groups;++g) direct(g); });
         repeat();
         if(b.layout.gu_type==8) negatives();
@@ -66,7 +100,7 @@ struct Arm {
     void direct(int g) {
         K::native_qwen4_direct512(bank.layout.gu_type,ids.as<int32_t>()+g*entries,n,res.as<int32_t>(),256,
             bank.raw.data,off.as<unsigned long long>(),bank.layout.bytes,xq.data+g*n*64*36,scratch.data,
-            parts.as<float>()+g*entries*N,error.as<uint32_t>(),stream,bank.sources.as<const uint8_t*>());
+            parts.as<float>()+g*entries*N,error.as<uint32_t>(),stream,bank.sources.as<const uint8_t*>(),g32);
     }
     void parity(int g) {
         EpPlan p{};
@@ -80,7 +114,17 @@ struct Arm {
         p.start[m]=r; p.counts[0]=m; p.counts[1]=r;
         join(); plan.put(&p,sizeof p); auto* d=plan.as<EpPlan>();
         auto out=parts.as<float>()+g*entries*N;
-        K::native_expert_grouped(bank.layout,d->ptr,d->start,d->counts,d->dst,d->tok,entries,entries,
+        if(g32) {
+            auto* gu=scratch.as<float>();
+            auto* h=gu+2*entries*H;
+            auto* hq=reinterpret_cast<uint8_t*>(h+entries*H);
+            auto* route=ids.as<int32_t>()+g*entries;
+            manual_rows<false><<<dim3(2*H,entries),64,0,stream>>>(bank.raw.data,route,xq.data+g*n*64*36,gu);
+            manual_hidden<<<entries*H/256,256,0,stream>>>(gu,h);
+            K::native_quantize_q8_1(h,hq,H,entries,stream);
+            manual_rows<true><<<dim3(N,entries),16,0,stream>>>(bank.raw.data,route,hq,out);
+            for(int j=0;j<entries;++j) p.dst[j]=j;
+        } else K::native_expert_grouped(bank.layout,d->ptr,d->start,d->counts,d->dst,d->tok,entries,entries,
             xq.data+g*n*64*36,scratch.data,out,stream);
         join(); auto hidden=scratch.get(), ref=parts.get();
         ck(cudaMemsetAsync(out,0xff,entries*N*4,stream),"Down poison");
@@ -88,8 +132,8 @@ struct Arm {
         direct(g); join(); auto got=scratch.get();
         size_t hq=3*entries*H*4;
         for(int j=0;j<entries;++j) if(std::memcmp(hidden.data()+hq+j*576,got.data()+hq+p.dst[j]*576,576))
-            fail("grouped HQ mismatch at route "+std::to_string(p.dst[j]));
-        if(parts.get()!=ref || error.get()!=std::vector<uint8_t>(4)) fail("grouped Down or route mismatch");
+            fail("oracle HQ mismatch at route "+std::to_string(p.dst[j]));
+        if(parts.get()!=ref || error.get()!=std::vector<uint8_t>(4)) fail("oracle Down or route mismatch");
         for(int i=0;i<entries*N;++i) {
             float v; std::memcpy(&v,ref.data()+4*(g*entries*N+i),4);
             if(!std::isfinite(v)) fail("nonfinite Down");
@@ -98,6 +142,8 @@ struct Arm {
     void launch() { ck(cudaGraphLaunch(graph.exec,stream),"replay"); }
     void repeat() {
         poison(); launch(); join();
+        auto tmp=scratch.get();
+        if(std::memcmp(tmp.data()+3*entries*H*4,final_hq.data(),final_hq.size())) fail("graph HQ replay/recovery");
         if(parts.get()!=expected || error.get()!=std::vector<uint8_t>(4)) fail("graph replay/recovery");
     }
     void negatives() {
@@ -130,15 +176,18 @@ struct Arm {
 }
 
 int main(int argc,char** argv) try {
-    if(argc<3 || argc>4) fail("usage: q8check Q8.gguf Q4.gguf [cycles]");
+    if(argc<3 || argc>4) fail("usage: q8check Q8.gguf (Q4.gguf | --g32) [cycles]");
     int cycles=argc==4?number(argv[3],1,1000):30;
     On device(0); cudaStream_t s; cudaEvent_t start,end;
     ck(cudaStreamCreateWithFlags(&s,cudaStreamNonBlocking),"stream");
     ck(cudaEventCreate(&start),"begin event"); ck(cudaEventCreate(&end),"end event");
     K::native_expert_set_mode(7,0);
-    Bank q8(argv[1],true), q4(argv[2],false);
+    const bool compare=!std::strcmp(argv[2],"--g32");
+    Bank q8(argv[1],true);
+    std::unique_ptr<Bank> q4;
+    if(!compare) q4=std::make_unique<Bank>(argv[2],false);
     for(int t:{1,2,3,4,6,8}) {
-        Arm a(q8,t,s),b(q4,t,s);
+        Arm a(q8,t,s),b(compare?q8:*q4,t,s,compare);
         auto measure=[&](Arm& arm) {
             ck(cudaEventRecord(start,s),"begin"); arm.launch(); ck(cudaEventRecord(end,s),"end"); arm.join();
             float ms; ck(cudaEventElapsedTime(&ms,start,end),"elapsed");
@@ -146,16 +195,27 @@ int main(int argc,char** argv) try {
             return 1000.*ms;
         };
         std::vector<double> x,y;
-        for(int i=-5;i<cycles;++i) {
-            double a1=measure(a),b1=measure(b),b2=measure(b),a2=measure(a);
-            if(i>=0) { x.insert(x.end(),{a1,a2}); y.insert(y.end(),{b1,b2}); }
+        auto median=[](auto v){std::sort(v.begin(),v.end());return (v[v.size()/2-1]+v[v.size()/2])/2;};
+        // Every balanced four-launch order, on the same weights and routes.
+        for(const char* order:{"ABBA","BAAB","ABAB","BABA","AABB","BBAA"}) {
+            if(!compare && std::strcmp(order,"ABBA")) continue;
+            std::vector<double> u,v;
+            for(int i=-5;i<cycles;++i) for(int k=0;k<4;++k) {
+                bool old=order[k]=='A';
+                double us=measure(old?a:b);
+                if(i>=0) (old?u:v).push_back(us);
+            }
+            x.insert(x.end(),u.begin(),u.end()); y.insert(y.end(),v.begin(),v.end());
+            if(compare) std::printf(R"({"T":%d,"order":"%s","baseline_us":%.3f,"g32_us":%.3f})" "\n",
+                                    t,order,median(u),median(v));
         }
         a.check(); b.check();
-        auto median=[](auto& v){std::sort(v.begin(),v.end());return (v[v.size()/2-1]+v[v.size()/2])/2;};
         double u=median(x),v=median(y);
-        std::printf("{\"layer\":%d,\"T\":%d,\"groups\":%d,\"rows\":%d,\"hq_down_exact\":true,\"q8_negative_reset\":true,"
+        if(compare) std::printf(R"({"layer":%d,"T":%d,"groups":%d,"rows":%d,"order":"all","manual_g32_hq_down_exact":true,"negative_reset":true,"samples_each":%zu,"baseline_us":%.3f,"g32_us":%.3f,"ratio":%.4f,"g32_logical_GBs":%.2f})" "\n",
+                                layer,t,a.groups,a.n,x.size(),u,v,v/u,t*Ktop*q8.layout.bytes/(v*1000));
+        else std::printf("{\"layer\":%d,\"T\":%d,\"groups\":%d,\"rows\":%d,\"hq_down_exact\":true,\"q8_negative_reset\":true,"
                     "\"samples_each\":%zu,\"q8_us\":%.3f,\"q4k_q5k_us\":%.3f,\"ratio\":%.4f,\"q8_logical_GBs\":%.2f,\"q4_logical_GBs\":%.2f}\n",
-                    layer,t,a.groups,a.n,x.size(),u,v,u/v,t*Ktop*q8.layout.bytes/(u*1000),t*Ktop*q4.layout.bytes/(v*1000));
+                    layer,t,a.groups,a.n,x.size(),u,v,u/v,t*Ktop*q8.layout.bytes/(u*1000),t*Ktop*q4->layout.bytes/(v*1000));
         std::fflush(stdout);
     }
     cudaEventDestroy(start); cudaEventDestroy(end); cudaStreamDestroy(s);
