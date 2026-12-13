@@ -38,7 +38,7 @@ int main(int argc, char** argv) {
     assert(!p.sparse && p.misses == 3);
     p.choose(true, 204);
     assert(p.sparse);
-    p.reset(true, false);  // sampling/penalties: full head even for members
+    p.reset(true, false);  // ineligible sampling/penalties: full even for members
     p.choose(true, 210);
     p.reset(false, true);
     p.choose(false, 220);
@@ -46,6 +46,16 @@ int main(int argc, char** argv) {
     p.reset(true, true);
     p.choose(true, 0);
     assert(p.sparse && p.compact == 1 && !p.full && !p.misses);
+    // A STOP may leave a sampled request in backoff. A new request at
+    // the very same position must neither inherit the miss nor skip choose.
+    p.choose(false, 8);
+    assert(!p.sparse && p.full == 1 && p.misses == 1);
+    p.reset(true, true);
+    p.choose(true, 8);
+    assert(p.sparse && p.compact == 1 && !p.full && !p.misses);
+    p.reset(true, false);  // STOP while compact, then a biased request
+    p.choose(true, 8);
+    assert(!p.sparse && !p.eligible && !p.compact && !p.full && !p.misses);
     struct Row { int ids[2], tokens[1]; float unary[2], prob[1]; };
     Row r{{0, 2}, {2}, {0.f, 1.f}, {1.f}};
     auto accepts = [&](bool sparse, bool early = false) {

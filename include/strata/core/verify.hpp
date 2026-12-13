@@ -182,6 +182,7 @@ public:
     bool prepare_target_tp4(size_t primary_floor, size_t later_floor, bool check, std::string& err,
                             SwiftEarly* early = nullptr);
     bool swift_eligible() const { return next_ ? next_->swift_eligible() : top_eligible(); }
+    bool sample_eligible() const;  // request predicate, before picks_only and window width are known
     // Freeze PP2's tap graph key before capture/prelaunch, not when the first
     // request happens to set its sampler. PP3 already keys on top_active(T).
     void picks_only(bool on) {

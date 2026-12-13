@@ -5459,6 +5459,11 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "STRATA_SWIFT_CYCLE requires live Swift EARLY with GPU checkpoints or full-state B8 rejection tape\n"); return 2;
     }
     const char* shortlist = std::getenv("STRATA_SWIFT_HEAD4_IDS");
+    const char* sample_head4_env = std::getenv("STRATA_Q4_SAMPLE_HEAD4");
+    const bool sample_head4 = sample_head4_env && !std::strcmp(sample_head4_env, "1");
+    if (sample_head4_env && !sample_head4 && std::strcmp(sample_head4_env, "0")) {
+        std::fprintf(stderr, "STRATA_Q4_SAMPLE_HEAD4 must be 0 or 1\n"); return 2;
+    }
     if (shortlist) {
         const char* causal = std::getenv("STRATA_DYMOO");
         std::error_code ec;
@@ -13373,7 +13378,10 @@ int main(int argc, char** argv) {
             float* df2_buf = nullptr;   // [128][5][n_embd] on the drafter's GPU
             if (df2) {
                 const bool eligible = swift_early && ver.swift_eligible();
-                df2->reset(true, eligible);
+                // Only proposals may use the shortlist. Sampled verification still
+                // scans the full vocabulary and never admits an early verdict.
+                const bool sampled = sample_head4 && shortlist && ver.sample_eligible();
+                df2->reset(true, eligible || sampled);
                 if (swift_early) swift_early->reset(eligible);
                 const strata::core::OnDevice on(df2_dev);
                 if (cudaMalloc(&df2_buf, (size_t) 128 * 5 * (size_t) g.n_embd * sizeof(float)) != cudaSuccess) {

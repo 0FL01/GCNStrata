@@ -24,8 +24,13 @@ bool Verifier::top_active(int T) const {
 }
 
 bool Verifier::sample_active(int T) const {
+    return picks_only_ && T >= 2 && T <= 8 && !(T & 1) && sample_eligible();
+}
+
+bool Verifier::sample_eligible() const {
+    if (next_) return next_->sample_eligible();
     const auto& p = sampling_;
-    return sample_enabled_ && nan_guard_on() && top_ready_ && picks_only_ && T >= 2 && T <= 8 && !(T & 1) &&
+    return sample_enabled_ && nan_guard_on() && top_ready_ &&
            !batch_rec_ && !ar_off_ && head_sampling_ && !p.greedy && p.temperature > 0 && p.top_k == 20 &&
            !hist_d_ && !hist_len_ && !spec_q_ && !p.logit_bias && !p.penalty_last_n &&
            p.penalty_repeat == 1 && p.penalty_freq == 0 && p.penalty_present == 0;
