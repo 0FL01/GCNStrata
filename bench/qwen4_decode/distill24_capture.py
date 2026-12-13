@@ -8,9 +8,9 @@ import sys
 
 import numpy as np
 
-ROOT = Path.home()/'models-nvme/ttcr24-distill-lab'
+ROOT = Path.home()/'models-nvme/ttcr24-bridge'
 RD = Path.home()/'strata-rd'
-ELF = '0df1a5d617ee11ba401941bd1c24fd17e8a913ac2d6fbf354214d43486eb086c'
+ELF = 'de9581dafb065171ef3e9c487de0c3d9347933b4251bcc71b9ca951580ba8022'
 CFG = 'bb13576144a682bfdb4a765531cc0b3126ff62560f6b646524171c8c7444e1fd'
 PILOT = RD/'swift16-hidden'
 assert __debug__ and Path.cwd() == ROOT
@@ -107,7 +107,7 @@ def main():
         log = (out/'arm/native.private.log').read_text()
         assert 'DYMOO causal=1 trained=16 prefix=8 shortlist=16' in log and 'DFlash2 HEAD4 shortlist=98304' in log
         asks = sum(v['diagnostics']['dflash']['asks'] for v in res)
-        for name, size in [('asks', r.LIVE.itemsize), ('hidden', r.TRACE.itemsize), ('verdict', 24)]:
+        for name, size in [('asks', r.LIVE.itemsize), ('hidden', r.TRACE.itemsize), ('verdict', 24), ('bridge', 2336)]:
             assert (out/'pilot'/(name+'.bin')).stat().st_size == asks*size, name
         stats = dict(elf=ELF, config=CFG, split=split, asks=asks, requests=len(res),
                      generated=sum(v['generated'] for v in res), early=log.count('SWIFT_EARLY active=1'))

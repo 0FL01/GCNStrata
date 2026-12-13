@@ -150,7 +150,14 @@ public:
         staged=0;
         return true;
     }
+    // Distill observer only. One verified PP0 input, never a successor on
+    // the rejected branch. Reset even on ineligible or odd-width windows.
+    struct Bridge {
+        int64_t position, rows, correction, wrong;
+        unsigned char packed[64*36];
+    } bridge{};
     void begin(int64_t p, const int32_t* tokens, int T) {
+        bridge.rows = 0;
         if (pending_reject >= 0) throw std::logic_error("Swift early: previous commit not joined");
         armed = true;
         lease.begin(p);

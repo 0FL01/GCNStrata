@@ -129,6 +129,15 @@ bool Verifier::verdict_check(int T, const int32_t* tokens, std::string& err) {
     }
     // Compare both predictions to their NEXT input, including row 2 in the next pair.
     const int rejected=h_out_[0]!=tokens[1] ? 1 : h_out_[1]!=tokens[2] ? 2 : 0;
+    if (rejected && std::getenv("STRATA_DISTILL24")) {
+        auto& b = swift_early_->bridge;
+        static_assert(sizeof b.packed == kTopInput);
+        b.position = last_pos0_;
+        b.rows = rejected;
+        b.correction = result[rejected-1].id;
+        b.wrong = tokens[rejected];
+        std::memcpy(b.packed, v.host+48+(rejected-1)*kTopInput/4, kTopInput);
+    }
     if (!swift_early_->finish(rejected)) {
         err="Swift early body drain or depth mismatch"; return false;
     }

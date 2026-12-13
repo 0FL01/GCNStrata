@@ -547,3 +547,7 @@ AgentOps basic 8/8 255.34 t/s TTCR sum 122.699 s; advanced solved only 2/4 200.1
 ### TTCR24 P1 — R23 Dymoo price and low-progress distillation (open, lab only)
 
 [Observer and CPU discriminator](../../bench/qwen4_decode/distill24.md) on `4d3b5fdf`: ask whether actual Swift corrections plus a smooth width-price / inverse-progress loss improve mean and low-tail prefix progress over matched CE. Preserve native adaptive HEAD4 shortlist and verifier, separate synthetic families and calibration from evaluation. Diagnostic `0df1a5d6` linked on amude, CPU preflight 96+32 inputs; 315 loss derivatives and a random 97-ask/real-Q8 projection and adapter smoke passed. No hardware capture, training result, speedup or deployment established by these checks.
+
+### TTCR24 bridge — test information beyond loss reweighting
+
+[Correction-conditioned pilot](../../bench/qwen4_decode/distill24.md) from `f33b4a59`. Compare validated PP0 correction-row discrepancy to matched draft-only and shuffled inputs on the same synthetic families. No future target row. CPU-only build on amude, 96+32 preflight, 105 numerical loss derivatives and 144-ask artificial Q8 smoke (62 gated, both depths, corruption checks, all arms and price ordering) passed. No hardware run, measured gain or deployment.

@@ -13712,6 +13712,18 @@ int main(int argc, char** argv) {
                                     r = df2->ask(anchor, np, B, nullptr, trace ? hidden.data() : nullptr);
                                 }
                                 if (trace) {
+                                    if (!swift_early) throw std::runtime_error("bridge requires Swift early");
+                                    strata::core::SwiftEarly::Bridge b{};
+                                    static_assert(sizeof b == 32 + 64*36);
+                                    if (!merged && timed_round && swift_early->bridge.rows) {
+                                        b = swift_early->bridge;
+                                        if (b.position != p || b.position+b.rows != np || b.rows != a+1 ||
+                                            b.correction != anchor || b.wrong != window[a+1] || b.wrong == anchor)
+                                            throw std::runtime_error("bridge verdict/anchor mismatch");
+                                    }
+                                    auto* bf = std::fopen("/pilot/bridge.bin", "ab");
+                                    const bool wrote = bf && std::fwrite(&b, sizeof b, 1, bf) == 1;
+                                    if (!bf || std::fclose(bf) || !wrote) throw std::runtime_error("bridge tape failed");
                                     static int remaining = 43000;
                                     if (!rec || B != 8 || r.steps != 7 || remaining-- <= 0)
                                         throw std::runtime_error("distill requires recorded B8 within tape budget");

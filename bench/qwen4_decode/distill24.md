@@ -1,27 +1,40 @@
-# R23 on-policy Dymoo diagnostic (lab only)
+# TTCR24 correction bridge — lab only
 
-On amude in `~/models-nvme/ttcr24-distill-lab`, under **parent-owned** maintenance and both inherited locks (`9` RD, `8` home), empty KFD and no serving process:
+Base `f33b4a59`, amude `~/models-nvme/ttcr24-bridge`. Diagnostic executable SHA256 `de9581dafb065171ef3e9c487de0c3d9347933b4251bcc71b9ca951580ba8022`. Built via `nice -n 10 bash build.sh` (Ninja -j2). Not for timing or deployment. Use the scripts in the lab root. Keep all tapes, IDs, logs and adapters private on amude.
+
+CPU preflight (no server changes or GPU locks):
 
 ```sh
+cd ~/models-nvme/ttcr24-bridge
+export PYTHONPATH=$HOME/strata-rd/swift13-pilot/blas OPENBLAS_NUM_THREADS=2 OMP_NUM_THREADS=1
+nice -n 10 python3 -B distill24_capture.py preflight
+nice -n 10 python3 -B distill24.py check
+nice -n 10 python3 -B distill24.py smoke
+```
+
+Parent only, after maintenance, empty KFD and both inherited locks (`9` RD, `8` home). One capture for both splits. Do not double-lock. Output directories must not exist.
+
+```sh
+cd ~/models-nvme/ttcr24-bridge
 OPENBLAS_NUM_THREADS=1 nice -n 10 python3 -Bu distill24_capture.py capture
 ```
 
-If not already locked, after establishing the same maintenance conditions use `OPENBLAS_NUM_THREADS=1 bash ~/strata-rd/swift14-svc/locked nice -n 10 python3 -Bu distill24_capture.py capture` instead. Do not nest the locks. One invocation captures both splits; no need to wait for training before restoring service. CPU-only validation: replace `capture` with `preflight` in the first command. Keep logs, prompts, token IDs, hidden states and adapters on amude. Do not use this diagnostic ELF for service or timings.
-
-The capture pins the R23 `four22.json` native lab route (not a deployment), Dymoo attn_mix-FFNQ4, Swift trunk40 Q8 vocabulary, live adaptive HEAD4 including the original 98,304-token list, cache6. It uses only pre-existing R13 synthetic programming **inputs** (no old outputs), with new 320-token trajectories. Each family has four greedy and four sampled requests (temperature .6, top-k 20, top-p .95, seed 1234). Train 10 families, calibrate on bookstore/melody, reserve the other four families. No qualification inputs or labels. No native RECORD/REPLAY: the R23 shortlist excludes that mode. This patch observes the actual ask, including early/retry, and the next verifier's raw width and acceptance. At most 40,960 asks across both splits, <3 GB of tapes. The observer changes timing and may perturb adaptive width.
-
-CPU only after capture (no locks; no GPU or lifecycle commands):
+CPU only after capture, no maintenance required:
 
 ```sh
 set -eu
+cd ~/models-nvme/ttcr24-bridge
 umask 077
 export PYTHONPATH=$HOME/strata-rd/swift13-pilot/blas OPENBLAS_NUM_THREADS=2 OMP_NUM_THREADS=1
-nice -n 10 python3 -Bu distill24.py check
 nice -n 10 python3 -Bu distill24.py train
 pin=$(sha256sum frozen/pin.json | cut -d' ' -f1)
 nice -n 10 python3 -Bu distill24.py eval "$pin"
 ```
 
-`frozen/pin.json` binds all arms before evaluation. R16 hidden/preceding/anchor features, rank 32, one epoch, seed 1601, 48 complete asks/batch, Q8 straight-through. CE uses all observed successors through depth 7 including the actual Swift correction even if absent from the draft top 16. The auxiliary uses R17 detached representable selector edges (native scale), and explicitly compares the observed correction to the rejected proposal at that position, not an arbitrary negative. Other rivals are strongest competitors. Off-list teacher inclusion is a training surrogate, **not** insertion into evaluation. Price and risk follow the GYlpxX objectives with λ=.75 and R23 advanced mean prices. Only gain is calibrated, maximizing summed progress; 0 means no change. Never pick an arm using held-out results.
+Same pinned synthetic inputs and native R23 `four22.json` route as the distill pilot: cap 320, half greedy and half sampled; train 80, calibrate 16 (bookstore/melody), evaluate 32 on the previously scored families. No qualification data for fitting or calibration. No changed verifier, selector, target or proposal in capture. Observer I/O may change adaptive widths.
 
-Read `frozen/heldout.json` as matched-anchor one-window estimates: same recorded width, native selector walk with changed unaries, clipped to real remaining output. First-reject comparisons exclude T1 and unidentifiable one-token endings. p10 uses complete non-overlapping ≥128 native-token blocks per request and modeled prices; not measured latency. Changed anchor drift, width dynamics, shortlist turnover, sampler path changes, overhead, and task quality require independent live runs. The first generated token is not an ask. Neither accepted+windows nor this replay is a live generated count.
+After PP0 completion, packed input equality and both canonical picks are checked. Take only the Q8_1 head input that predicted the actual correction: row 0 if rejected immediately, row 1 **only after row 0 matched**. One 2336-byte record per next ask, all zeros unless a prior greedy T4/6/8 rejected at depth 1/2. Reconcile adjacent positions, request boundaries, previous proposal, accepted depth, current anchor, packed row and correction-vs-rejection projection. This gate needs the validated mailbox, not a successful provisional body reuse. No sampled adaptation.
+
+Matched rank-32 residual adapters with per-depth sigmoid mixture, one epoch, same seed/order and CE plus smooth prefix survival. All receive native ask latents, previous rejected draft latent and difference of correction/rejection Q8 output vectors. Final input is a discrepancy relative to the rejected latent: use previous draft's next parallel latent (`draft`), depth-preserving deranged target (`shuffle`, training donors only for calibration/evaluation), or actual aligned target (`bridge`). Draft control uses no target hidden state. Gain selected by calibration progress only, ties favor lower gain including zero. Freeze before evaluation.
+
+Read `frozen/heldout.json`, especially `greedy`. Compare net tokens per gated ask, gained/lost tokens, prefix net by depth, first fixes/damage, and modeled p10 versus both controls. Native boundaries ≥128 tokens within request, unchanged widths, frozen top16; original measured width prices for reporting only, odd exploration widths rounded up. Charge 0/100/300 µs per enabled ask; zero gain stays native. No throughput claim. A substantial tail candidate should improve multiple depths and approach +0.4–0.5 tokens/gated ask; validate separately on live workloads before deployment.
