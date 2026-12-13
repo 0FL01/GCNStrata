@@ -212,6 +212,38 @@ __device__ __forceinline__ void fold_row(const RowTile& tile, float* pa, int n) 
             make_float4(acc[h][0], acc[h][1], acc[h][2], acc[h][3]);
 }
 
+// Preserve R9's four-head expression and lane butterfly in both schedules.
+__device__ __forceinline__ void score_four(RowTile& tile, int c, int first, const float4* qa,
+                                            const float4* qb, uint2 raw, float sc) {
+    const int lane = threadIdx.x & 31;
+    float k[8], part[4];
+#pragma unroll
+    for (int j = 0; j < 8; ++j) k[j] = float(reinterpret_cast<const int8_t*>(&raw)[j]) * sc;
+#pragma unroll
+    for (int h = 0; h < 4; ++h) {
+        const float4 a = qa[h], b = qb[h];
+        part[h] = k[0]*a.x + k[1]*a.y + k[2]*a.z + k[3]*a.w +
+                  k[4]*b.x + k[5]*b.y + k[6]*b.z + k[7]*b.w;
+        part[h] += qk2_xor<16>(part[h]);
+        part[h] += qk2_xor<8>(part[h]);
+    }
+#pragma unroll
+    for (int h = 0; h < 2; ++h)
+        part[h] = (lane & 4 ? part[h+2] : part[h]) + qk2_xor<4>(lane & 4 ? part[h] : part[h+2]);
+    float dot = (lane & 2 ? part[1] : part[0]) + qk2_xor<2>(lane & 2 ? part[0] : part[1]);
+    dot += qk2_xor<1>(dot);
+    if (lane < 8 && !(lane & 1)) tile.prob[first + lane / 2][c] = dot * 0.0625f;
+}
+
+struct RowKey { uint2 raw; unsigned short scale; };
+
+__device__ __forceinline__ RowKey stream_key(const QsaAttnPools& p, long long row, int lane) {
+    if (row < 0) return {};
+    return {reinterpret_cast<const uint2*>(p.k_q + row * HD)[lane],
+            p.k_scale[row * 4 + lane / 8]};
+}
+
+template<bool Stream>
 __global__ void __launch_bounds__(256, 3) attn_g8_row(const float* __restrict__ q, QsaAttnPools p,
         const int32_t* __restrict__ ids, const int32_t* __restrict__ steps, int cap, int page_size,
         float* __restrict__ pa, float* __restrict__ pm, float* __restrict__ pl, long long stride) {
@@ -237,8 +269,17 @@ __global__ void __launch_bounds__(256, 3) attn_g8_row(const float* __restrict__ 
     }
     if (t < CHUNK) tile.row[t] = row;
     const bool masked = __syncthreads_or(t < CHUNK && row < 0);
-    stage_row<false>(tile, p);
-    __syncthreads();
+    // Keep eight packed K slices across the two sweeps. Rotate by one
+    // cell even on masked iterations so the second sweep starts at warp.
+    RowKey keys[8];
+    if constexpr (Stream) {
+#pragma unroll
+        for (int i = 0; i < 8; ++i) keys[i] = stream_key(p, tile.row[warp + i * 8], lane);
+        stage_row<true>(tile, p);
+    } else {
+        stage_row<false>(tile, p);
+        __syncthreads();
+    }
 #pragma unroll 1
     for (int first = 0; first < 8; first += 4) {
         float4 qa[4], qb[4];
@@ -250,33 +291,26 @@ __global__ void __launch_bounds__(256, 3) attn_g8_row(const float* __restrict__ 
         }
 #pragma unroll 1
         for (int c = warp; c < CHUNK; c += 8) {
+            RowKey key;
+            if constexpr (Stream) {
+                key = keys[0];
+#pragma unroll
+                for (int i = 0; i < 7; ++i) keys[i] = keys[i + 1];
+                keys[7] = key;
+            }
             if (tile.row[c] < 0) {
                 if (lane < 4) tile.prob[first + lane][c] = -FLT_MAX;
                 continue;
             }
-            const uint2 raw = reinterpret_cast<const uint2*>(tile.codes[c])[lane];
-            const float sc = tile.scales[c][lane / 8];
-            float k[8], part[4];
-#pragma unroll
-            for (int j = 0; j < 8; ++j) k[j] = float(reinterpret_cast<const int8_t*>(&raw)[j]) * sc;
-#pragma unroll
-            for (int h = 0; h < 4; ++h) {
-                const float4 a = qa[h], b = qb[h];
-                part[h] = k[0]*a.x + k[1]*a.y + k[2]*a.z + k[3]*a.w +
-                          k[4]*b.x + k[5]*b.y + k[6]*b.z + k[7]*b.w;
-                part[h] += qk2_xor<16>(part[h]);
-                part[h] += qk2_xor<8>(part[h]);
-            }
-#pragma unroll
-            for (int h = 0; h < 2; ++h)
-                part[h] = (lane & 4 ? part[h+2] : part[h]) + qk2_xor<4>(lane & 4 ? part[h] : part[h+2]);
-            float dot = (lane & 2 ? part[1] : part[0]) + qk2_xor<2>(lane & 2 ? part[0] : part[1]);
-            dot += qk2_xor<1>(dot);
-            if (lane < 8 && !(lane & 1)) tile.prob[first + lane / 2][c] = dot * 0.0625f;
+            if constexpr (Stream)
+                score_four(tile, c, first, qa, qb, key.raw, __half2float(__ushort_as_half(key.scale)));
+            else
+                score_four(tile, c, first, qa, qb, reinterpret_cast<const uint2*>(tile.codes[c])[lane],
+                           tile.scales[c][lane / 8]);
         }
     }
     __syncthreads();
-    stage_row<true>(tile, p);
+    if constexpr (!Stream) stage_row<true>(tile, p);
     float* prob = tile.prob[warp];
     const float a = prob[lane], b = prob[lane + 32];
     const float m = row_fold<true>(fmaxf(a, b));
@@ -1067,14 +1101,22 @@ void launch_chunks_batch(const float* q, const QsaAttnPools& pools, const int32_
     if (row && kernel == -1 && !lane_cell && n_q == 2 && s.n_head == 16 && s.n_head_kv == 2 &&
         kv_mode == 1 && pools.v_q && pools.k_scale && pools.v_scale && cap > 0 && cap <= 2112 &&
         query_swizzle_gfx906_device(&device) && device >= 0 && device < 64) {
-        attn_g8_row<<<dim3(2 * n_chunks, 2), 256, 0, st>>>(q, pools, ids, steps, (int) cap,
-            (int) s.page_size, part_acc, part_m, part_l, stride);
+        static const bool stream = [] {
+            const char* e = std::getenv("STRATA_GFX906_QSA_STREAM_K");
+            return e && std::strcmp(e, "1") == 0;
+        }();
+        if (stream)
+            attn_g8_row<true><<<dim3(2 * n_chunks, 2), 256, 0, st>>>(q, pools, ids, steps, (int) cap,
+                (int) s.page_size, part_acc, part_m, part_l, stride);
+        else
+            attn_g8_row<false><<<dim3(2 * n_chunks, 2), 256, 0, st>>>(q, pools, ids, steps, (int) cap,
+                (int) s.page_size, part_acc, part_m, part_l, stride);
         static std::atomic<unsigned long long> reported{0};
         const auto bit = 1ull << device;
         if (!(reported.load(std::memory_order_relaxed) & bit) && hipPeekAtLastError() == hipSuccess &&
             !(reported.fetch_or(bit, std::memory_order_relaxed) & bit))
-            std::fprintf(stderr, "strata qsa: STRATA_GFX906_QSA_ROW=1 active on device%d G8 INT8 nq=2 cap=%lld chunks=%d\n",
-                         device, (long long) cap, n_chunks);
+            std::fprintf(stderr, "strata qsa: STRATA_GFX906_QSA_ROW=1 active on device%d G8 INT8 nq=2 cap=%lld chunks=%d stream_k=%d\n",
+                         device, (long long) cap, n_chunks, int(stream));
         return;
     }
 #endif
