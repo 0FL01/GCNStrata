@@ -1,6 +1,7 @@
 #include "strata/core/conversation_cache.hpp"
 #include "strata/core/dflash_tap_cache.hpp"
 #include "strata/core/serve_stop_bound.hpp"
+#include "../../src/program/wrap_wave.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -132,6 +133,33 @@ int main() {
           "default-off request begin still invalidates every row");
     check(dflash_tap_begin(nullptr, 2560, 0, 12) == 0, "an unallocated ring falls back without allocation");
     check(dflash_tap_begin(bounded.tags.data(), 0, 0, 12) == 0, "invalid ring extent cannot be accessed");
+    namespace wave = strata::program::wrap_wave;
+    ConversationCheckpoint::PromptPlan inherited;
+    inherited.chunk = 512;
+    inherited.from = 0;
+    inherited.to = 8192;
+    check(!wave::cold_segment(inherited, 8192), "planned segment from zero has priority over wave");
+    inherited.from = 512;
+    check(!wave::cold_segment(inherited, 8192), "ordinary inherited plan has priority over wave");
+    check(wave::cold_segment(inherited, 8193), "different segment end triggers fresh planning");
+    check(wave::cold_segment({}, 8192), "ordinary turn boundary has no plan");
+    for (const int fresh : {1, 2047, 2048, 2063, 2064}) {
+        constexpr int64_t end = 8192;
+        bounded.fill(end - 2048, end + 7); // include speculative future tags
+        owner.publish(end, true);
+        check(bounded.begin(owner, false, end - fresh) == 0 && bounded.empty(), "wave invalidates live taps");
+        bounded.fill(end - fresh, end);
+        check(dflash_tap_complete_from(bounded.tags.data(), bounded.rows, end - 2048, end) ==
+              end - std::min(fresh, 2048), "only fresh rows supply a restored suffix");
+        check(wave::fresh_taps(end, end - fresh) == (fresh >= 2064), "wave reserves the sink margin");
+    }
+    check(wave::completed("stop", false, false, false, true), "natural EOS keeps the wave");
+    check(wave::completed("length", false, false, false, true), "clean length DONE keeps the wave");
+    check(!wave::completed("cancel", false, false, false, true), "decode STOP is not prefill cancellation");
+    check(!wave::completed("length", true, false, false, true), "prefill cancellation drops wave");
+    check(!wave::completed("stop", false, false, true, true), "late STOP drops wave");
+    check(!wave::completed("nonfinite", false, true, false, true), "nonfinite drops wave");
+    check(!wave::completed("length", false, false, false, false), "failed DONE drops wave");
     if (failures) return 1;
     std::printf("PASS dflash_tap_cache %d checks: live append, edit/checkpoint/LOAD fallback, STOP, wrap, bounds and no-copy ownership\n", checks);
     return 0;

@@ -107,6 +107,7 @@
 
 #include <cuda_runtime.h>
 #include "resident_checkpoint.hpp"
+#include "wrap_wave.hpp"
 
 #include <array>
 #include <chrono>
@@ -9074,6 +9075,20 @@ int main(int argc, char** argv) {
         // A wrap wave is a disposable tail, never a new periodic cadence or a pin.
         const bool wrap_wave = gpu_ckpt && cyclic && !any_loan && !o.prompt_cache_tail &&
             flag_is("STRATA_SWIFT_WRAP_WAVE", "1");
+        namespace wave = strata::program::wrap_wave;
+        // Weak identity only: do not pin any of the eight slices per owner.
+        std::array<std::weak_ptr<const strata::core::ResidentCheckpointLease>, 4> wave_origin;
+        enum class WaveLease { record_origin, verify_origin, verify_tail };
+        auto wave_leases = [&](const ConvCheckpoint& c, WaveLease action) {
+            if (c.stage_parts.size() != banks.size() - 1 || !c.imgs.empty()) return false;
+            for (size_t d = 0; d < banks.size(); ++d) {
+                const auto& part = d ? c.stage_parts[d-1] : c;
+                if (!banks[d].owns(part) || (d && part.ids != c.ids)) return false;
+                if (action == WaveLease::verify_origin && wave_origin[d].lock() != part.resident) return false;
+                if (action == WaveLease::record_origin) wave_origin[d] = part.resident;
+            }
+            return true;
+        };
         auto discard_wave = [&] {
             if (!wrap_wave || tail_ckpt_len < 0) return;
             checks.erase(std::remove_if(checks.begin(), checks.end(), [&](const ConvCheckpoint& c) {
@@ -11235,6 +11250,13 @@ int main(int argc, char** argv) {
             } else if (!next_line(line)) {
                 break;
             }
+            // A disposable tail can survive exactly one successful producer DONE.
+            // Rejected commands and early error exits must not extend its lifetime.
+            struct WaveScope {
+                decltype(discard_wave)& discard;
+                bool keep = false;
+                ~WaveScope() { if (!keep) discard(); }
+            } wave_scope{discard_wave};
             if (fixed26 && line != "QUIT" && line.rfind("GEN ", 0) != 0) {
                 std::fprintf(stderr, "split26 reject: fixed diagnostic accepts ordinary GEN or QUIT only\n");
                 return 1;
@@ -11792,7 +11814,8 @@ int main(int argc, char** argv) {
                 return turn_at;
             };
             wave_at = -1;
-            const bool wave_ok = wrap_wave && req_ckpt && !req_pin && req_imgs.empty() && req_temperature <= 0;
+            const bool wave_ok = wrap_wave && req_ckpt && !req_pin && !geni && req_imgs.empty() &&
+                                 req_temperature <= 0 && !stop_req.load();
             int64_t resume = 0;
             bool from_live = false;
             if (o.prompt_cache > 0 && want_cvec == cvec_cached) {
@@ -11811,13 +11834,19 @@ int main(int argc, char** argv) {
                     return (int64_t) c.ids.size() == tail_ckpt_len;
                 });
                 const int64_t end = last_turn_after(resume);
+                auto origin = std::find_if(checks.begin(), checks.end(), [&](const ConvCheckpoint& c) {
+                    return (int64_t) c.ids.size() == resume;
+                });
                 if (it != checks.end() && wave_ok && live_ok && !from_live && want_cvec == cvec_cached &&
                     resume > 0 && it->plan.from == resume && n - resume < o.prompt_cache_every &&
-                    end - tail_ckpt_len > o.short_read && n - tail_ckpt_len >= 2048 + 16 &&
+                    origin != checks.end() && wave::cold_segment(origin->plan, end) &&
+                    end - tail_ckpt_len > o.short_read && wave::fresh_taps(n, tail_ckpt_len) &&
+                    end == last_turn_after(tail_ckpt_len) && it->plan.chunk > 0 && !it->plan.lend &&
+                    tail_ckpt_len == resume + 4 * it->plan.chunk && !it->pinned &&
+                    wave_leases(*origin, WaveLease::verify_origin) && wave_leases(*it, WaveLease::verify_tail) &&
                     strata::prefill::Prefill::pipe_setting() == it->plan.pipe &&
                     sp.plan_chunk(end - resume) == it->plan.chunk && starts_with(it->ids, it->imgs)) {
-                    for (auto& c : checks)  // preserve the normal winner's recency
-                        if ((int64_t) c.ids.size() == resume) c.used = ++check_clock;
+                    origin->used = ++check_clock;  // preserve the normal winner's recency
                     resume = tail_ckpt_len;
                     it->plan.to = end;  // force the full segment's chunk, not a suffix replan
                     std::fprintf(stderr, "strata serve: wrap wave reuse at %lld, chunk %lld\n",
@@ -12717,7 +12746,9 @@ int main(int argc, char** argv) {
                 // wave, periodic overlap, live decode state, or normal cache eviction.
                 if (wave_ok && req_wrap_wave && !from_live && a0 == resume && resume > 0 && b0 == n - 1 &&
                     n - resume < o.prompt_cache_every && (int) checks.size() < o.prompt_cache &&
-                    planned && !plan.lend && plan.from == a0 && b0 - a0 > 4 * plan.chunk) {
+                    planned && !plan.lend && plan.from == a0 && b0 - a0 > 4 * plan.chunk &&
+                    !stop_req.load() && tail_ckpt_len < 0 && !checks.empty() &&
+                    (int64_t) checks.back().ids.size() == resume && wave_leases(checks.back(), WaveLease::record_origin)) {
                     wave_at = a0 + 4 * plan.chunk;
                     std::fprintf(stderr, "strata serve: wrap wave planned at %lld, chunk %lld\n",
                                  (long long) wave_at, (long long) plan.chunk);
@@ -13912,7 +13943,7 @@ int main(int argc, char** argv) {
                 }
             }
             if (drive.d.fs) std::fprintf(stderr, "strata serve: %s\n", drive.d.fs->report().c_str());
-            if (cancelled || nf_hit) discard_wave();
+            if (cancelled || nf_hit || !std::strcmp(finish, "cancel")) discard_wave();
             if (!cancelled) {
                 // a prompt stopped halfway leaves the session somewhere between two chunks: nothing to continue from
                 // (the checkpoints taken while reading it are still good)
@@ -14411,6 +14442,9 @@ int main(int argc, char** argv) {
                 helper_blobs_before = blobs;
                 helper_bytes_before = bytes;
             }
+            if (wrap_wave && wave_at > 0 && tail_ckpt_len == wave_at && live_ok &&
+                wave::completed(finish, cancelled, nf_hit, stop_req.load(), done_flush == 0 && !std::ferror(stdout)))
+                wave_scope.keep = true;
         }
         save_profile("exit");   // #477: QUIT, or the server closed stdin
         return 0;

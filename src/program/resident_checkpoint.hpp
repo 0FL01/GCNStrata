@@ -155,6 +155,12 @@ public:
                      owner_, slots, stride_ * slots, free, floor);
         return true;
     }
+    // Host-only, between joined reads. An equal token count is not ownership.
+    bool owns(const Checkpoint& c) const {
+        const auto& lease = c.resident;
+        return !unconfirmed_ && lease && lease->bank == this && lease->tokens == c.ids.size() &&
+               lease->slot < slots && busy_[lease->slot].lock() == lease;
+    }
     bool save(Checkpoint& c, const core::SessionState& ss) {
         if (!targets(ss, c.ids.size()) || c.resident || !c.gdn.empty()) return false;
         for (size_t i = 0; i < slots; ++i) if (busy_[i].expired()) {
