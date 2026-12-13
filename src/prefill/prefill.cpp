@@ -2823,11 +2823,11 @@ namespace {
 // are folded at every MoE layer's host sync, after which all of them have completed.
 enum PfPhase { kPfStart, kPfHc, kPfGdn, kPfQsa, kPfQsaIdx, kPfQsaSel, kPfQsaAttn, kPfRouter, kPfHostGroup, kPfGather,
                kPfWaitCopy, kPfDequant, kPfGemmGU, kPfGemmD, kPfCombine, kPfPle, kPfKvStage, kPfGdnConv, kPfGdnRec, kPfGdnOut,
-               kPfLoop, kPfHandoff, kPfCount };
+               kPfLoop, kPfHandoff, kPfDownload, kPfPleUpload, kPfCount };
 const char* const kPfNames[kPfCount] = {"embed+steps", "hc read", "gdn", "qsa proj", "qsa indexer", "qsa select",
                                         "qsa attn", "router+shared", "host grouping", "gather", "wait copy", "dequant",
                                         "gemm gate/up", "gemm down", "combine", "ple", "kv stage", "gdn conv+gates",
-                                        "gdn recurrence", "gdn out proj", "loop adapter", "handoff upload"};
+                                        "gdn recurrence", "gdn out proj", "loop adapter", "handoff upload", "cycle download", "PLE upload"};
 struct PfTimer {
     bool on = std::getenv("STRATA_PREFILL_TIMING") != nullptr;
     std::vector<cudaEvent_t> ev;
@@ -2956,8 +2956,11 @@ bool Prefill::run_cycle(const int64_t* tokens, int64_t n, int64_t pos0, std::str
     CycleGather gather{n, chunk, 0, {}, {}};
     const bool rolling = !serial && n > chunk && (!stage_callbacks || cycle_checkpoint_due);
     auto visit = [&](int v, int c, int64_t start, int64_t rows, std::string& error) {
-        return owners[v%4]->run_impl(tokens + start, rows, pos0 + start, error,
+        const auto start_us = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now().time_since_epoch()).count();
+        const bool ok = owners[v%4]->run_impl(tokens + start, rows, pos0 + start, error,
                                      -1, nullptr, 0, v/4, owners[c]->impl_->hand[0], rolling && !v ? &gather : nullptr);
+        if (std::getenv("STRATA_PREFILL_PROFILE")) std::fprintf(stderr,"PFC visit %d %lld %lld %lld %lld\n",v,(long long)(pos0+start),(long long)rows,(long long)start_us,(long long)std::chrono::duration_cast<std::chrono::microseconds>(Clock::now().time_since_epoch()).count());
+        return ok;
     };
     auto run = [&](auto guarded) {
         if (rolling) return detail::rolling_chunks(n, pos0, chunk, boundary, stop, guarded, stopped_at_, err);
@@ -3125,6 +3128,9 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
         }
     } help_scope{m, helped};
     PfTimer pt;
+    const bool observe = cyclic && std::getenv("STRATA_PREFILL_PROFILE");
+    pt.on |= observe;
+    double pf_wait=0, pf_callback=0, pf_publish=0;
     PeTimer pe;
     if (m.pp) pe.dev = m.pp->dev; else pe.on = false;
     const cudaStream_t cs = (cudaStream_t) m.cs;
@@ -3155,7 +3161,8 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
     const int32_t prev0[2] = {prev[0], prev[1]};
     const int64_t gather_n = ahead ? ahead->remaining : n;
     const int64_t gather_chunk = ahead ? ahead->chunk : C;
-    auto ple_gather = [&m, &ss, tokens, gather_n, prev0, gather_chunk](int64_t c0, int buf, std::string& e) -> bool {
+    auto ple_gather = [&m, &ss, tokens, gather_n, prev0, gather_chunk, observe,pos0](int64_t c0, int buf, std::string& e) -> bool {
+        const auto began=Clock::now();
         const int64_t T = std::min(gather_chunk, gather_n - c0);
         auto at = [&](int64_t i) { return i < 2 ? prev0[i] : (int32_t) tokens[i - 2]; };   // prev0, then the tokens
         int32_t pv[2] = {at(c0), at(c0 + 1)};
@@ -3166,7 +3173,9 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
             pv[0] = pv[1];
             pv[1] = tok;
         }
-        return ss.ple.table->gather_batch(m.ple_rows[buf].data(), (size_t) T, m.ple_emb_host[buf], e);
+        bool ok=ss.ple.table->gather_batch(m.ple_rows[buf].data(), (size_t) T, m.ple_emb_host[buf], e);
+        if (observe) std::fprintf(stderr,"PFC gather %lld %lld %.6f\n",(long long)(pos0+c0),(long long)T,ms_since(began));
+        return ok;
     };
     std::string ple_next_err;
     std::future<bool> ple_next;             // declared after everything it reads: an early return waits for it
@@ -3191,6 +3200,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
         const auto tsetup = Clock::now();
         // ---- embeddings, broadcast to the four streams - or, in a later stage of a layer split, the rows the
         // previous stage handed on
+        if (observe && hand_input) pt.mark(kPfHandoff,cs);
         if (hand_input != nullptr && hand_ev_ != nullptr) {
             // STRATA_HANDOFF_PIPE: each piece's upload waits on the GPU for its download on the stage before.  The
             // stage before split the chunk it handed on (n rows); one chunk here is all of it, otherwise (a smaller
@@ -3222,6 +3232,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 return false;
             }
         }
+        if (observe && hand_input) pt.mark(kPfStart,cs);
         if (loop_message && (!m.loop_rows || !loop_ok(m.loop_rows->import_message(loop_message,(int)T),"receive core message",step_of(0))))
             return false;
         if (visit > 0) pt.mark(kPfStart,cs);
@@ -3304,6 +3315,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 err = (ahead && ple_next_err.empty()) ? ahead->error : ple_next_err;
                 return false;
             }
+            pf_wait=ms_since(tp);
             if (ahead) {
                 ahead->remaining -= T;
                 ahead->slot ^= 1;
@@ -3314,7 +3326,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     });
                 }
             }
-            // #1996: the pageable fallback (no RAM to pin) goes up through a pinned slot; the pinned buffers as before
+            if(observe) pt.mark(kPfPleUpload,cs);
             if ((m.ple_pageable[ple_buf].empty()
                      ? cudaMemcpyAsync(m.ple_emb, m.ple_emb_host[ple_buf], (size_t) T * N * 4, cudaMemcpyHostToDevice, m.cs)
                      : m.up_ring.h2d(m.ple_emb, m.ple_emb_host[ple_buf], (size_t) T * N * 4, m.cs)) !=
@@ -3323,6 +3335,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 err = std::string("prefill: the PLE rows' upload failed: ") + cudaGetErrorString(cudaGetLastError());
                 return false;
             }
+            if(observe) pt.mark(kPfStart,cs);
             if (c0 + C < n) {
                 // the other buffer's upload (a chunk ago) is done before the SSD thread refills it
                 if (cudaEventSynchronize(m.ple_copied[ple_buf ^ 1]) != cudaSuccess) {
@@ -5773,14 +5786,17 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
         core::progress_at("reading the prompt (batched): finishing the chunk from token", p0);
         pt.mark(kPfStart, cs);
         if (cyclic && LE < g.n_layers) {
-            // The upload from this same slab is ordered before the download on cs.
-            if (cudaMemcpyAsync(cycle_rows, m.R, (size_t) T * D * sizeof(float), cudaMemcpyDeviceToHost, cs) != cudaSuccess ||
-                cudaStreamSynchronize(cs) != cudaSuccess) {
+            if(observe) pt.mark(kPfDownload,cs);
+            const auto sent = cudaMemcpyAsync(cycle_rows, m.R, (size_t) T * D * sizeof(float), cudaMemcpyDeviceToHost, cs);
+            if (observe) pt.mark(kPfStart,cs);
+            if (sent != cudaSuccess || cudaStreamSynchronize(cs) != cudaSuccess) {
                 err = "prefill: Swift cycle hand-off failed";
                 return false;
             }
             trace.ready();
+            const auto part_start=Clock::now();
             if (cycle_pass + 1 == core::cycle::passes && on_stage_chunk && !on_stage_chunk(p0 + T, err)) return false;
+            pf_callback=ms_since(part_start);
             continue;
         }
         if (next_ != nullptr) {
@@ -5887,7 +5903,10 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
             trace.span("tail_sync",std::chrono::duration_cast<std::chrono::microseconds>(toc.time_since_epoch()).count());
             const int64_t trace_callback = detail::pp_trace_now();
             if (on_stage_chunk && !on_stage_chunk(p0 + T, err)) return false;
+            pf_callback=ms_since(toc2);
+            const auto published=Clock::now();
             if (on_chunk && !on_chunk(m.R, T, p0, err)) return false;
+            pf_publish=ms_since(published);
             host_sync_ms += std::chrono::duration<double, std::milli>(toc2 - toc).count();
             host_chunk_ms += ms_since(toc2);
             trace.span("callback",trace_callback);
@@ -5945,6 +5964,11 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
     }
     if (pt.on) {
         pt.fold();
+        if (observe) {
+            std::string phases;
+            for (double v:pt.ms) phases+=" "+std::to_string(v);
+            std::fprintf(stderr,"PFC phase %d %lld %lld %lld %.6f %.6f %.6f%s\n",cycle_pass*4+owner,(long long)pos0,(long long)n,(long long)D,pf_wait,pf_callback,pf_publish,phases.c_str());
+        }
         double total = 0.0;
         for (double v : pt.ms) total += v;
         std::string line;
