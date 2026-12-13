@@ -2110,8 +2110,20 @@ void qsa_block_topk(const float* scores, const int32_t* steps, int64_t nq, int64
             const char* v = std::getenv("STRATA_SWIFT_TOPK_MID");
             return v && std::strcmp(v, "1") == 0;
         }();
-        if (mid && reach <= 0x1fffffff) block_topk_wide_kernel<false,false,true,true><<<(unsigned)nq,TK_T,0,(cudaStream_t)stream>>>(scores,steps,max_blocks,cap,ids);
-        else block_topk_wide_kernel<false,false,true><<<(unsigned)nq,TK_T,0,(cudaStream_t)stream>>>(scores,steps,max_blocks,cap,ids);
+        if (mid && reach <= 0x1fffffff) {
+            block_topk_wide_kernel<false,false,true,true><<<(unsigned)nq,TK_T,0,(cudaStream_t)stream>>>(scores,steps,max_blocks,cap,ids);
+#if STRATA_Q4_PHASE_TRACE_BUILD
+            // Dispatch only. The device reads the actual cell count at replay.
+            if (nq == 2) {
+                static std::atomic<unsigned> seen{0};
+                int device = -1;
+                if (cudaGetDevice(&device) != cudaSuccess || unsigned(device) >= 4) std::exit(1);
+                const unsigned bit = 1u << device;
+                if (!(seen.fetch_or(bit, std::memory_order_relaxed) & bit))
+                    std::fprintf(stderr, "SWIFT_TOPK_MID selected dev=%d nq=2 wide=1\n", device);
+            }
+#endif
+        } else block_topk_wide_kernel<false,false,true><<<(unsigned)nq,TK_T,0,(cudaStream_t)stream>>>(scores,steps,max_blocks,cap,ids);
     } else
     if (reach > fit || (turing_wide && counted && reach > 22528)) {   // past the register kernel's reach, or Turing's band
         block_topk_wide_kernel<false><<<(unsigned) nq, TK_T, 0, (cudaStream_t) stream>>>(scores, steps, max_blocks, cap, ids);
