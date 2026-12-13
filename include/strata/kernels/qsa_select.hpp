@@ -21,8 +21,16 @@
 #include "strata/kernels/qsa_topk_prefill.hpp"
 
 #include <cstdint>
+#include <cstddef>
 
 namespace strata::kernels {
+
+#if defined(STRATA_HIP_GFX906)
+// Only the counted 256 x 87502 prefill path. Non-candidates become zero;
+// only valid for selection, not for direct consumers of the score matrix.
+bool qsa_screen_prefill(const float* pooled, const float* dead, const float* query, const int32_t* steps,
+                        int64_t active, float* scores, void* scratch, size_t bytes, void* stream);
+#endif
 
 /// scores [nq, max_blocks]; q_idx [nq, idx_n_head, idx_dim] (normed and rotated); steps [nq, kStepCount].
 /// Batch windows: query q's own indexer keys - pooled[q], dead[q] (q < n <= 8).

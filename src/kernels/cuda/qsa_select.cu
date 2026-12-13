@@ -1681,6 +1681,10 @@ __global__ void __launch_bounds__(256, 1) block_scores_thread_kernel(const float
     }
 }
 
+#if defined(STRATA_HIP_GFX906) && defined(__HIPCC__)
+#include "qsa_screen.cuh"
+#endif
+
 // The exact scorer runs on gfx1100 (the PR's own card) when STRATA_SCORES_THREAD=1, and on gfx12 (RDNA4) unless STRATA_SCORES_THREAD=0:
 // there it is bitwise equal to the warp scorer on an R9700 (qsa_scores_gfx1100_parity --full, 35 cases; exact_pp residual dumps at 70K and
 // 131K tokens) and 3.6-4.4x faster in the scorer stage, +8% (131K) to +15% (230K) on a prompt read.  Other wave32 parts have no measurement.
@@ -1843,6 +1847,37 @@ bool scores_halve_on() {
     static const int env = [] { const char* v = std::getenv("STRATA_SCORES_HALVE"); return v ? (std::atoi(v) != 0 ? 1 : 0) : -1; }();
     return env > 0;
 }
+
+#if defined(STRATA_HIP_GFX906) && defined(__HIPCC__)
+bool qsa_screen_prefill(const float* pooled, const float* dead, const float* query, const int32_t* steps,
+                        int64_t active, float* scores, void* scratch, size_t bytes, void* stream) {
+    using namespace screen906;
+    if (active < 12288 || active > 87501 || scores_thread_arch() != 3) return false;
+    constexpr int stride = 87502;
+    const int pitch = (int(active)-1+127)/128*128;
+    const size_t pairs = size_t(pitch + 4*N) * 64;
+    if (!scratch || uintptr_t(scratch)%16 || bytes < pairs*sizeof(Pair) + sizeof(Metadata) + N*sizeof(Cut)) return false;
+    auto* key = static_cast<Pair*>(scratch);
+    auto* q = key + pitch*64;
+    auto* m = reinterpret_cast<Metadata*>(key + pairs);
+    auto* cuts = reinterpret_cast<Cut*>(m+1);
+    auto cs = static_cast<cudaStream_t>(stream);
+    // Repack only the accessible complete prefix. No derived keys survive
+    // this call; a changed frontier or checkpoint cannot reuse stale rows.
+    if (cudaMemsetAsync(m, 0, offsetof(Metadata,head), cs) != cudaSuccess) {
+        std::fprintf(stderr, "QSA screen metadata reset failed\n"); std::exit(1);
+    }
+    pack<false><<<pitch/32,256,0,cs>>>((const float4*)pooled, int(active)-1, pitch, key, m);
+    pack<true><<<4*N/32,256,0,cs>>>((const float4*)query, 4*N, 4*N, q, m);
+    screen<<<dim3(pitch/128,N/32),256,0,cs>>>(key,pitch,q,steps,scores,stride);
+    threshold<<<N,256,0,cs>>>(scores,stride,steps,m,cuts);
+    refine<<<dim3((active-2+Chunk)/Chunk,N),256,0,cs>>>((const float4*)pooled,(const float4*)query,steps,cuts,scores,stride);
+    block_scores_tail_kernel<<<N,32,0,cs>>>(dead,query,steps,stride,scores);
+    const auto rc = cudaGetLastError();
+    if (rc != cudaSuccess) { std::fprintf(stderr, "QSA screen: %s\n", cudaGetErrorString(rc)); std::exit(1); }
+    return true;
+}
+#endif
 
 void qsa_block_scores(const float* pooled, const float* dead, const float* q_idx, const int32_t* steps, int64_t nq,
                       int64_t max_blocks, const QsaShapes& s, float* scores, void* stream, int64_t active_blocks) {
