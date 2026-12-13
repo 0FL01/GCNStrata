@@ -21,11 +21,18 @@ def need(ok, message):
         raise ValueError(message)
 
 
-def witness(log, capacity, requests):
+def owner_admission(log, requests, *, shortlist=False):
     need(not re.search(r'PP4_GPU_CKPT (?:exhausted|fatal|sync_failed|reserve_failed|admission failed)', log)
          and 'mapped checkpoint upload active' not in log, 'unexpected path or checkpoint failure')
-    need('EXACT_PP4_ACTIVE down=1 tail=1 mode=head4 prefill=original' in log and
-         'DFlash2 HEAD4 active: Q8 owners=0,1,2,3 rows=62080 prefill=4096' in log, 'missing native R9 PP4')
+    # Only the draft shard contracts. The target TP4 geometry does not change.
+    rows = 24576 if shortlist else 62080
+    active = [line for line in log.splitlines() if 'DFlash2 HEAD4 active:' in line]
+    need('EXACT_PP4_ACTIVE down=1 tail=1 mode=head4 prefill=original' in log and len(active) == 1 and
+         active[0].endswith(f'DFlash2 HEAD4 active: Q8 owners=0,1,2,3 rows={rows} prefill=4096'),
+         'missing native PP4 or invalid draft geometry')
+    policy = [line for line in log.splitlines() if line.startswith('DFlash2 HEAD4 shortlist=')]
+    need(policy == (['DFlash2 HEAD4 shortlist=98304 backoff_positions=32'] if shortlist else []),
+         'unexpected draft shortlist policy')
     need(set(re.findall(r'STRATA_GFX906_QSA_ROW=1 active on device(\d+) G8 INT8 nq=2', log)) == set('0123'),
          'missing QSA row dispatch')
     ready = re.findall(r'PP4_GPU_CKPT ready owner=(\d+) cache=6 slots=8 bytes=(\d+) free=(\d+) floor=(\d+)', log)
@@ -45,6 +52,11 @@ def witness(log, capacity, requests):
     for i, (owner, windows, free, floor) in enumerate(post):
         need(windows == post[i - i % 4][1] and int(free) >= int(floor) == reserves[owner],
              'post-graph window or reserve mismatch')
+    return [int(row[1]) for row in post[::4]]
+
+
+def witness(log, capacity, requests):
+    owner_admission(log, requests)
     events = re.findall(r'PP4_GPU_CKPT (save|restore) owner=(\d+) tokens=(\d+) slot=(\d+)', log)
     slots, saves, restores = {}, {}, {}
     for action, owner, tokens, slot in events:

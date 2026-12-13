@@ -7,6 +7,17 @@ bool swift_edge_gu(int tokens) {
 
 template<int Format>
 void swift_edge_marker() {
+#if STRATA_Q4_PHASE_TRACE_BUILD
+    // Cyclic placement has both outer formats on every owner. A single
+    // process-wide witness per format would prove only the first capture.
+    static std::atomic<unsigned> owners{0};
+    int gpu = -1;
+    if (cudaGetDevice(&gpu) != cudaSuccess || unsigned(gpu)>=4) std::exit(1);
+    const unsigned bit = 1u << gpu;
+    if (!(owners.fetch_or(bit, std::memory_order_relaxed) & bit))
+        std::fprintf(stderr, "STRATA_SWIFT_EDGE_GU=1 gpu=%d T2 %s\n", gpu,
+                     Format == 23 ? "IQ4_XS" : "Q5_K");
+#else
     static const bool reported = [] {
         int gpu = -1;
         if (cudaGetDevice(&gpu) != cudaSuccess) std::exit(1);
@@ -15,6 +26,7 @@ void swift_edge_marker() {
         return true;
     }();
     (void)reported;
+#endif
 }
 
 static_assert(Fmt<23>::ipb==8 && Fmt<23>::step==4);

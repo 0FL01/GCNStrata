@@ -198,7 +198,7 @@ void native_qwen4_tail56(int gu_type,const int32_t* ids,int tokens,const int32_t
             sources,static_cast<const block_q8_1*>(xq),resolved,hq,error);
         check("tail56/gu_hq");
     });
-    qwen4_phase_trace_expert_mark(Q4Phase::RoutedGuDone,stream);
+    qwen4_phase_trace_expert_mark(Q4Phase::Tail56GuHq,stream);
     qwen4_phase_trace_expert_mark(Q4Phase::RoutedHqDone,stream);
     expert_launch(dpp.down, [&](auto mode) {
         tail56_down<decltype(mode)::value><<<dim3(128,entries),256,0,s>>>(reinterpret_cast<const Tail56Bank*>(bank),ids,resolved,hq,parts);

@@ -3,6 +3,7 @@
 // The per-token arithmetic of every kernel here is transcribed from its single-token original (fused_gdn.cu,
 // elementwise.cu) with the same operation order, so a verify window reproduces plain decode bit for bit.
 #include "strata/kernels/verify_kernels.hpp"
+#include "strata/kernels/qwen4_phase_trace.hpp"
 #include "strata/core/geometry.hpp"
 #include "strata/kernels/q8_1_finite.hpp"   // #606: q8_1_ds
 #include "strata/kernels/dp4a.hpp"
@@ -1338,9 +1339,10 @@ __global__ void wait_flag_ge_stamped_kernel(const volatile uint32_t* flag, uint3
 
 // One bounded acquire per CTA. Group slots are immutable after publication.
 // A timeout returns the entire CTA; the host rejects the whole window.
+template<bool Timed>
 __global__ void cycle_receive_kernel(float4* r, float4* bo, float4* inj, const float4* src,
                                       int tb, int n, int T, const volatile uint32_t* flag, uint32_t value,
-                                      uint32_t* err, unsigned long long timeout_ns) {
+                                      uint32_t* err, unsigned long long timeout_ns, Q4CycleRx* trace) {
     __shared__ int valid;
     if (!threadIdx.x) {
         const auto start = strata_now_ns();
@@ -1354,6 +1356,14 @@ __global__ void cycle_receive_kernel(float4* r, float4* bo, float4* inj, const f
             }
         }
         __threadfence_system();
+        if constexpr (Timed) {
+            // Same owner clock as the surrounding V8 markers. Timestamp
+            // before the write, without another wait, barrier or host poll.
+            const auto acquired = static_cast<unsigned long long>(wall_clock64());
+            const unsigned slot = trace->slot;
+            if (slot < Q4CycleRx::Capacity && blockIdx.x < 30)
+                trace->sample[slot][blockIdx.x] = {start / 40ull, acquired};
+        }
     }
     __syncthreads();
     if (!valid) return;
@@ -1364,9 +1374,13 @@ __global__ void cycle_receive_kernel(float4* r, float4* bo, float4* inj, const f
 }
 
 void cycle_receive(float* r, float* bo, float* inj, const float* src, int tb, int n, int T,
-                   const uint32_t* flag, uint32_t value, uint32_t* err, unsigned long long timeout_ns, void* stream) {
-    cycle_receive_kernel<<<10*n,256,0,(cudaStream_t)stream>>>((float4*)r,(float4*)bo,(float4*)inj,
-        (const float4*)src,tb,n,T,flag,value,err,timeout_ns);
+                   const uint32_t* flag, uint32_t value, uint32_t* err, unsigned long long timeout_ns, void* stream, Q4CycleRx* trace) {
+    if (trace)
+        cycle_receive_kernel<true><<<10*n,256,0,(cudaStream_t)stream>>>((float4*)r,(float4*)bo,(float4*)inj,
+            (const float4*)src,tb,n,T,flag,value,err,timeout_ns,trace);
+    else
+        cycle_receive_kernel<false><<<10*n,256,0,(cudaStream_t)stream>>>((float4*)r,(float4*)bo,(float4*)inj,
+            (const float4*)src,tb,n,T,flag,value,err,timeout_ns,nullptr);
     check("cycle_receive");
 }
 

@@ -24,6 +24,7 @@ class PhaseRequestScope(unittest.TestCase):
 #include <stdexcept>
 #include <vector>
 using strata::kernels::Q4Phase;
+using strata::kernels::Q4CycleRx;
 #define __global__
 struct { unsigned x=0; } threadIdx, blockIdx;
 unsigned long long wall_clock64(){static unsigned long long tick=0;return ++tick;}
@@ -43,20 +44,33 @@ int main(){
  for(int i=0;i<200;++i)for(int t:{1,2,3,8})window(t);
  need(c.window==800 && c.count==0);
  for(int t:{1,2,3,8})need(c.seen[t]==200 && c.eligible[t]==0 && c.sampled[t]==0);
- // Warm decode retains exactly the bounded T2/T3 samples.
+ // Warm decode retains exactly the bounded T2/T3/T4/T6/T8 samples.
  request_scope_kernel(&c,true,true);
- for(int i=0;i<60;++i)for(int t:{1,2,3,8})window(t);
- need(c.window==1040 && c.count==96 && c.dropped==0);
- for(int t:{1,2,3,8})need(c.seen[t]==260 && c.eligible[t]==60 && c.sampled[t]==((t==2||t==3)?48u:0u));
+ for(int i=0;i<60;++i)for(int t:{1,2,3,4,6,8})window(t);
+ need(c.window==1160 && c.count==100 && c.dropped==0);
+ for(int t:{1,2,3,8})need(c.seen[t]==260 && c.eligible[t]==60 && c.sampled[t]==(t==1?0u:20u));
  need(records.front().window==802 && records.front().width==2);
  // Closing the scope clears a prior active window before another marker.
  c.active=1;request_scope_kernel(&c,false,false);
  marker_kernel(&c,int(Q4Phase::LayerDone),3,0,&pos,nullptr);
- need(c.count==96 && c.active==0);
+ need(c.count==100 && c.active==0);
  // Historical all-request selection still counts/samples cold decode.
  c={};c.records=records.data();request_scope_kernel(&c,true,false);
  for(int i=0;i<3;++i)window(2);
  need(c.window==3 && c.seen[2]==3 && c.eligible[2]==3 && c.sampled[2]==3 && c.count==3);
+ window(8);
+ marker_kernel(&c,int(Q4Phase::GroupEntry),2,6,&pos,nullptr);
+ int ids[16]{};ids[15]=77;
+ marker_kernel(&c,int(Q4Phase::RouterDone),8,3,&pos,ids);
+ need(records[5].row==6 && records[5].local==2 && records[5].width==8 && records[5].route_ids[15]==77);
+ marker_kernel(&c,int(Q4Phase::HeadBegin),8,40,&pos,nullptr);
+ need(records[6].row==0 && records[6].local==8);
+ Q4CycleRx rx{}; c.rx=&rx;
+ marker_kernel(&c,int(Q4Phase::CycleRxEntry),2,8*12+6,&pos,nullptr);
+ need(records[7].row==6 && records[7].local==2 && records[7].layer==12 && rx.count==1 && rx.slot==0);
+ request_scope_kernel(&c,false,false);
+ marker_kernel(&c,int(Q4Phase::CycleRxEntry),2,8*12+6,&pos,nullptr);
+ need(rx.count==1 && rx.slot==Q4CycleRx::Capacity && c.count==8);
  std::cout<<"actual phase control: prompt exclusion, cold census, warm cap, close PASS\n";
 }
 '''
