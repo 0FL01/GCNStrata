@@ -32,6 +32,10 @@ template <typename T> T* up(const std::vector<T>& h) {
 }
 }  // namespace
 
+#if defined(STRATA_BENCH_QSA_DOT2)
+// Compile this TU alone as HIP; the diagnostic includes the stock selector.
+#include "qsa_dot2_bench.cuh"
+#else
 int main(int argc, char** argv) {
     const int64_t ctx = argc > 1 ? std::atoll(argv[1]) : 131072;
     const int64_t nq = argc > 2 ? std::atoll(argv[2]) : 256;
@@ -211,3 +215,4 @@ int main(int argc, char** argv) {
                 max_rel, (long long) same_sel, (long long) nq, cells_all ? 100.0 * (double) cells_diff / (double) cells_all : 0.0);
     return acc_ok && reg_same == nq ? 0 : 1;
 }
+#endif
