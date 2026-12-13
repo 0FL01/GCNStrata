@@ -125,24 +125,22 @@ void run(int T,const Buffer& bank,M::Context& ctx,cudaStream_t s) {
     product<true><<<dim3(N/128,R),128,0,s>>>(bank.data,Route.as<int>(),B.as<A32>(),Down.as<float>());
     combine<<<T*N/128,128,0,s>>>(Down.as<float>(),W.as<float>(),X.as<float>(),Sg.as<float>(),Out.as<float>());
     ck(cudaGetLastError(),"manual chain");
-    for(bool bucket:{false,true}) {
-        int poison=bucket?0xff:0xfe;
-        ck(cudaMemsetAsync(arena.data,poison,arena.bytes,s),"poison");
-        ck(cudaMemsetAsync(Y.data,poison,Y.bytes,s),"combine poison");
-        ck(cudaMemsetAsync(errors.data,0x7f,errors.bytes,s),"errors");
+    auto chain = [&](bool bucket, bool audit) {
         M::quantize_scatter(X.as<float>(),Slot.as<int>(),Src.as<int>(),const_cast<void*>(q.xq),8,N,N,T,K,s);
         if(bucket) {
             M::Qwen4BucketReceipt rec{};
             if(!M::try_qwen4_bucket(q,s,{},&rec)) fail("bucket refused");
-            printf("T=%d bucket J:",T);
-            for(int i=0;i<11;++i) {
-                auto& g=rec.gu[i]; auto& d=rec.down[i];
-                if(g.launches!=d.launches || (T==2048 && !g.launches)) fail("missing width");
-                if(!g.launches) continue;
-                if(g.tile.j!=widths[i] || d.tile.j!=widths[i]) fail("wrong J");
-                printf(" %d",widths[i]);
+            if (audit) {
+                printf("T=%d bucket J:",T);
+                for(int i=0;i<11;++i) {
+                    auto& g=rec.gu[i]; auto& d=rec.down[i];
+                    if(g.launches!=d.launches || (T==2048 && !g.launches)) fail("missing width");
+                    if(!g.launches) continue;
+                    if(g.tile.j!=widths[i] || d.tile.j!=widths[i]) fail("wrong J");
+                    printf(" %d",widths[i]);
+                }
+                puts("");
             }
-            puts("");
         } else {
             for(bool down:{false,true}) {
                 if(down) {
@@ -164,6 +162,13 @@ void run(int T,const Buffer& bank,M::Context& ctx,cudaStream_t s) {
             }
         }
         strata::prefill::moe_combine(q.down,Slot.as<int>(),W.as<float>(),X.as<float>(),Sg.as<float>(),Y.as<float>(),T,s);
+    };
+    for(bool bucket:{false,true}) {
+        int poison=bucket?0xff:0xfe;
+        ck(cudaMemsetAsync(arena.data,poison,arena.bytes,s),"poison");
+        ck(cudaMemsetAsync(Y.data,poison,Y.bytes,s),"combine poison");
+        ck(cudaMemsetAsync(errors.data,0x7f,errors.bytes,s),"errors");
+        chain(bucket,true);
         auto bad=errors.as<int>(); auto map=Slot.as<int>();
         check_pack<<<R*N/32/128,128,0,s>>>(A.as<A32>(),(const uint8_t*)q.xq,map,R,N/32,K,bad);
         check_rows<<<R*2*H/128,128,0,s>>>(Gu.as<float>(),q.gu,map,2*H,bad+1);
@@ -184,6 +189,25 @@ void run(int T,const Buffer& bank,M::Context& ctx,cudaStream_t s) {
         for(auto b:{&X,&W,&Sg,&Route,&Slot,&Src,&Ids,&Bounds,&A,&Gu,&Hid,&B,&Down,&Out,&arena,&Y,&errors}) b->check();
         bank.check();
         printf("T=%d %s exact Xq GU hidden Hq Down combined + guards PASS\n",T,bucket?"bucket":"resident"); fflush(stdout);
+    }
+    if (std::getenv("Q8_BULK_TIME")) {
+        // Precomputed routes, device inputs and scratch. Include scatter,
+        // both MMQs, activation/quant and ordered combine on one stream.
+        cudaEvent_t begin{}, end{};
+        ck(cudaEventCreate(&begin),"begin"); ck(cudaEventCreate(&end),"end");
+        std::vector<float> times[2];
+        for(int i=0;i<6;++i) for(bool b:{false,true,true,false}) {
+            ck(cudaEventRecord(begin,s),"record");
+            for(int j=0;j<3;++j) chain(b,false);
+            ck(cudaEventRecord(end,s),"record"); ck(cudaEventSynchronize(end),"done");
+            float ms=0; ck(cudaEventElapsedTime(&ms,begin,end),"time");
+            if(i) times[b].push_back(ms/3);
+        }
+        for(bool b:{false,true}) {
+            auto& v=times[b]; std::sort(v.begin(),v.end());
+            printf("bulk T=%d %s median_ms=%.5f min=%.5f max=%.5f\n",T,b?"bucket":"resident",(v[4]+v[5])/2,v.front(),v.back());
+        }
+        ck(cudaEventDestroy(begin),"destroy"); ck(cudaEventDestroy(end),"destroy");
     }
 }
 } // namespace
