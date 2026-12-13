@@ -186,3 +186,27 @@ and recovery. `r7_full_us` and `exact_full_us` time quantize through combine
 in ABBA order after three warm cycles, not routing or the entire PP stage.
 Compare paired local T2 first, then T1/3/4. These checks do not replace native
 model replay, warm AgentOps or post-capture memory measurements.
+
+### TTCR24 drain discriminator (marked lab ELF only)
+
+Use the private wide-r2 `obs` route (`STRATA_NUMERIC_WINDOWS=1`), then
+`python3 -B bench/qwen4_decode/window_drain.py RUN_DIRECTORY`. The reducer
+uses the same HTTP/native usage and decode-wall reconciliation as
+`window_service.py`, additionally checking one indexed DRAIN24 per WIN24 and
+per-leg Swift launch/ready, predrain and append counters. No task text or
+individual windows are returned. The 6144–6151 bucket uses native generated
+count, not HTTP output or inferred reasoning content. Both successful and
+failed tasks contribute. Treat marked timings as diagnostics, not clean TTCR.
+
+`first_ready` is the first host observation of the matching PP0 completion
+epoch: after provisional submission, verifier finish, commit entry, PP3 stage
+entry/return, PP0 join entry or after its existing drain. `joined` means
+pending at entry; compare `path.pending_pp3` with `ready_pp3` for the host
+cost of the drain above its already-ready floor. Compare PP3 stage, publish
+and drain costs against `no_pp0_pp3`. `pp0_slack` runs from submission return
+to join entry, `pp3_slack` from stage return to publish entry (includes PP0
+drain), `concurrent_slack` from stage return to join entry. These are overlap
+opportunities, not measured GPU occupancy or additive savings. Absent intervals
+are zero; use matching path groups for conditional distributions. `us` arrays
+are nearest-rank p10/p50/p90/p99. `wall` includes leg overhead and tail;
+`verify_commit` ends after token flush. No new device waits or events.

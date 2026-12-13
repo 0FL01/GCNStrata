@@ -13343,9 +13343,11 @@ int main(int argc, char** argv) {
             // Lab only: timestamps already sampled on the normal decode path.
             // No per-window I/O. Report cumulative endpoints after decode, so
             // subtraction in the reader telescopes even after rounding.
+            using DrainTrace = strata::core::SwiftEarly::DrainTrace;
             struct NumericSpan {
                 int width, accepted;
                 int64_t produced, end_us, verify_us, commit_us, draft_us;
+                DrainTrace drain;
             };
             const bool trace_windows = df2 && std::getenv("STRATA_NUMERIC_WINDOWS");
             std::vector<NumericSpan> spans;
@@ -13575,7 +13577,10 @@ int main(int argc, char** argv) {
                 tr("window", p, T);
                 const Clock::time_point tw0 = Clock::now();
 
-                if (swift_early) swift_early->begin(p, window.data(), T);
+                if (swift_early) {
+                    if (trace_windows) swift_early->observe(tw0);
+                    swift_early->begin(p, window.data(), T);
+                }
                 if (target_tp) ver.picks_only(true);
                 const bool window_ok = ver.run(T, window.data(), p, win_pool_fn, win_pool_user, outv.data(), err);
                 if (target_tp) ver.picks_only(false);
@@ -13616,6 +13621,7 @@ int main(int argc, char** argv) {
                 // (--adapt-async 1: the asynchronous tier above instead, ticked before the window)
                 if (!drive.d.usage.empty() && !ajob && ((rounds + 1) % o.adapt_every) == 0)
                     adapt_thr = std::thread([&] { strata::aux_cpus::pin_current_thread(); adapt_ok = adapt(); });
+                if (trace_windows && swift_early) swift_early->observe_commit();
                 if (!ver.commit(kept_rows, err)) {
 
                     if (adapt_thr.joinable()) adapt_thr.join();
@@ -13758,7 +13764,8 @@ int main(int argc, char** argv) {
                     if (trace_windows && spans.size() < 65536) {
                         auto us = [](auto d) { return std::chrono::duration_cast<std::chrono::microseconds>(d).count(); };
                         spans.push_back({merged ? 1 : T, merged ? 0 : a, produced_n,
-                                         us(tw3-d0), us(tw1-tw0), us(tw2-tw1), us(tw3-tw2)});
+                                         us(tw3-d0), us(tw1-tw0), us(tw2-tw1), us(tw3-tw2),
+                                         swift_early ? swift_early->observation() : DrainTrace{}});
                     }
                     ++dec_windows; dec_T += merged ? 1 : T;   // a merged window's prompt rows are not decode rows
                 }
@@ -13796,10 +13803,18 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr, "SPAN24 %lld %d %lld %lld %lld %lld %lld\n", (long long)trace_pos,
                     int(req_sp.greedy), (long long)dec_windows, (long long)produced_n, (long long)draft_accepted,
                     (long long)draft_offered, (long long)(decode_ms * 1000 + 0.5));
-                for (const auto& r : spans)
+                size_t index = 0;
+                for (const auto& r : spans) {
                     std::fprintf(stderr, "WIN24 %d %d %lld %lld %lld %lld %lld\n", r.width, r.accepted,
                         (long long)r.produced, (long long)r.end_us, (long long)r.verify_us,
                         (long long)r.commit_us, (long long)r.draft_us);
+                    const auto& d = r.drain.ns;
+                    static_assert(DrainTrace::Count == 11);
+                    std::fprintf(stderr, "DRAIN24 %zu %d %lld %lld %lld %lld %lld %lld %lld %lld %lld %lld %lld\n",
+                        ++index, r.drain.ready, (long long)d[0], (long long)d[1], (long long)d[2],
+                        (long long)d[3], (long long)d[4], (long long)d[5], (long long)d[6],
+                        (long long)d[7], (long long)d[8], (long long)d[9], (long long)d[10]);
+                }
             }
             // the last commit (set_commit_async): the session is complete before anything reads or copies it
             if (!ver.wait_commit(err)) {

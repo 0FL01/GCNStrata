@@ -11,9 +11,11 @@ def require(ok, message):
         raise ValueError(message)
 
 
-def read(log):
+def read(log, observer=None):
     batches = []
     for text in log:
+        if observer is not None:
+            observer.feed(text)
         m = re.search(r'\b(SPAN24|WIN24) ((?:\d+ ){6}\d+)\s*$', text)
         if m is None:
             continue
@@ -77,9 +79,9 @@ def summary(requests):
                 block_tps=quantiles(blocks), widths=widths)
 
 
-def report(folder):
+def report(folder, observer=None):
     with (folder/'server.log').open(errors='replace') as f:
-        spans = iter(read(f))
+        spans = iter(read(f, observer))
     run = json.loads((folder/'run/run.json').read_text())
     result = {'quantiles': 'nearest rank p10/p50/p90/p99; complete >=128-token blocks per request'}
     solved, failed = [], []
@@ -93,6 +95,8 @@ def report(folder):
             while calls == 0 or totals[0] < turn['engine_generated']:
                 batch = next(spans)
                 rows.append(reconcile(batch))
+                if observer is not None:
+                    observer.add(batch[0], rows[-1])
                 totals = [x+y for x, y in zip(totals, batch[0][3:])]
                 calls += 1
             require(totals[:3] == [turn[k] for k in (
@@ -101,6 +105,8 @@ def report(folder):
         result[task['task_id']] = dict(status=task['status'], **summary(rows))
         (solved if task['status'] == 'success' else failed).extend(rows)
     require(next(spans, None) is None, 'unpaired requests')
+    if observer is not None:
+        return observer.summary()
     for name, group in [('solved', solved), ('failed', failed)]:
         if group:
             result[name] = summary(group)

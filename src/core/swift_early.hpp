@@ -6,6 +6,8 @@
 #include "strata/core/on_device.hpp"
 #include "strata/kernels/verify_kernels.hpp"
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <cstdio>
 #include <memory>
 #include <stdexcept>
@@ -44,6 +46,35 @@ class SwiftEarly {
         return selected(device) && cudaStreamSynchronize(stream) == cudaSuccess;
     }
 public:
+    // Host observations, not GPU timestamps. Read the existing coherent epoch
+    // once at each milestone; never poll, record an event or add a fence.
+    struct DrainTrace {
+        using Clock = std::chrono::steady_clock;
+        enum Point { Launch, Submitted, Finish, Commit, Stage, Staged, Join, Joined,
+                     Publish, Published, Drained, Count };
+        std::array<int64_t, Count> ns{};
+        int ready = 0; // 1-based first observed point, zero without a launch
+    };
+private:
+    DrainTrace trace{};
+    bool observing = false;
+    DrainTrace::Clock::time_point origin{};
+    void mark(DrainTrace::Point point, bool ready = false) {
+        if (!observing) return;
+        if (!trace.ready && (ready || (point != DrainTrace::Launch &&
+            point != DrainTrace::Finish && lease.submitted &&
+            __atomic_load_n(host+80,__ATOMIC_ACQUIRE)==lease.epoch))) trace.ready = point+1;
+        trace.ns[point] = std::chrono::duration_cast<std::chrono::nanoseconds>(
+            DrainTrace::Clock::now()-origin).count();
+    }
+public:
+    const DrainTrace& observation() const { return trace; }
+    void observe(DrainTrace::Clock::time_point start) {
+        observing = true;
+        trace = {};
+        origin = start;
+    }
+    void observe_commit() { mark(DrainTrace::Commit); }
     static bool selected(int device) noexcept {
         int current = -1;
         return cudaGetDevice(&current) == cudaSuccess && current == device;
@@ -103,6 +134,7 @@ public:
         draft->reset(); lo=hi=-1; lease.invalidate();
     }
     void reset(bool enabled) {
+        observing = false;
         gap(); appended=0; active=enabled && !streams.lost; stats={};
     }
     // Queued behind the canonical append. The ordinary context sync completes
@@ -127,11 +159,13 @@ public:
         if (!armed || !staging || !active || hi < 0 || hi != p || n < 1 || n > 8 ||
             dq::sink_wrap_rows(p)<n || dq::sink_complete_from(p,p+n)!=p) return true;
         if (staged || !selected(3) || p!=lease.position) return false;
+        mark(DrainTrace::Stage);
         staged=n;
         try {
             check(cudaMemcpyAsync(staging,dq::sink_row(p),size_t(n)*5*width*sizeof(float),
                                   cudaMemcpyHostToDevice,canonical->stream()));
             canonical->context(staging,p,n);
+            mark(DrainTrace::Staged);
             return true;
         } catch (...) { return false; }
     }
@@ -143,8 +177,11 @@ public:
         try {
             const OnDevice on(3);
             if (!selected(3)) return false;
+            mark(DrainTrace::Publish);
             publish_context(hi,staged);
+            mark(DrainTrace::Published);
             if (!streams.record(drain(3,canonical->stream()))) return false;
+            mark(DrainTrace::Drained);
         } catch (...) { return false; }
         ++appended;
         staged=0;
@@ -170,14 +207,17 @@ public:
         const int ids[2] = {pair[0].id,pair[1].id};
         if (!lease.offer(next,ids)) return;
         ++stats.launches;
+        mark(DrainTrace::Launch);
         draft->provisional(reinterpret_cast<const float*>(dev[0]+taps),dev[0]+kv,lo,hi,lease.rows,lease.correction,
                            reinterpret_cast<float*>(dev[0]+residual),dev[0]+80,lease.epoch);
+        mark(DrainTrace::Submitted);
     }
     bool finish(int rejected) {
         ++stats.pairs;
         stats.rejects+=rejected!=0;
         if (!lease.submitted) return true;
         const bool on_time=__atomic_load_n(host+80,__ATOMIC_ACQUIRE)==lease.epoch;
+        mark(DrainTrace::Finish,on_time);
         pre_ready = on_time;
         stats.predrain+=on_time;
         pending_reject = rejected;
@@ -187,8 +227,10 @@ public:
         if (pending_reject < 0) return true;
         const int rejected = pending_reject;
         pending_reject = -1;
+        mark(DrainTrace::Join);
         if (!streams.record(drain(0,draft->stream())) || __atomic_load_n(host+80,__ATOMIC_ACQUIRE)!=lease.epoch)
             return false;
+        mark(DrainTrace::Joined,true);
         const bool bad=__atomic_load_n(host+81,__ATOMIC_ACQUIRE)!=0;
         // The cyclic tail provides less overlap. We have already paid for
         // the drain and verified its completion epoch. Retain the timing
