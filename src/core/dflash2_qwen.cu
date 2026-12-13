@@ -494,6 +494,38 @@ void validate_draft(const GgufFile& f, bool causal = false) {
 }
 
 #include "dflash2_qwen_fast.cuh"
+template<int Parts>
+__global__ void attention_pack(const float* partial, int n, int nq, Quant out) {
+    const int parts = Parts ? Parts : n;
+    __shared__ float ws[kMaxParts], denom;
+    const int g = blockIdx.x, qi = blockIdx.y, d = threadIdx.x;
+    const int stride = nq * (kH + 2);
+    const float* p = partial + (g * parts * nq + qi) * (kH + 2);
+    if (d < 64) {
+        const float m = d < parts ? p[d * stride + kH] : -INFINITY;
+        const float m2 = d + 64 < parts ? p[(d + 64) * stride + kH] : -INFINITY;
+        float big = fmaxf(m, m2);
+        for (int off = 32; off; off >>= 1) big = fmaxf(big, __shfl_xor(big, off, 64));
+        const float w = d < parts ? expf(m - big) : 0.f;
+        ws[d] = w;
+        float z = d < parts ? w * p[d * stride + kH + 1] : 0.f;
+        if (d + 64 < parts) {
+            const float w2 = expf(m2 - big);
+            ws[d + 64] = w2;
+            z += w2 * p[(d + 64) * stride + kH + 1];
+        }
+        z = sum_wave(z);
+        if (d == 0) denom = z;
+    }
+    __syncthreads();
+    float a = 0.f;
+#pragma unroll 16
+    for (int c = 0; c < parts; ++c) a = fmaf(ws[c], p[c * stride + d], a);
+    const int i = (qi / 4 * kQHeads + g * 4 + qi % 4) * kH + d;
+    quant_block<true>(a / denom, d % 32, out.q + i, out.d, out.sum, i / 32);
+}
+
+
 #ifdef STRATA_GEOMETRY_Q4_LITE
 #include "dflash2_qwen_split.cuh"
 #endif
@@ -544,6 +576,7 @@ struct Drafter::Impl {
     }
     int device;
     int64_t lo = 0, hi = 0;
+    bool merge_q = false;
     bool empty = true, int8 = false, packed = false, causal = false;
     int head_mode = 0, layout = 0;
     bool small_tiles = false;
@@ -740,6 +773,10 @@ struct Drafter::Impl {
         causal = donor == "1";
         if (donor != "0" && (!causal || !kQ4Lite || profile != "native"))
             throw std::invalid_argument("STRATA_DYMOO requires native Q4 Lite");
+        if (const char* m=std::getenv("STRATA_MERGE_PACK"); m && !std::strcmp(m,"1")) {
+            merge_q = true;
+            std::fprintf(stderr,"SWIFT_MERGE gpu=%d\n",device);
+        }
         validate_draft(f, causal);
         if (speed != "0" && speed != "1") throw std::invalid_argument("STRATA_DFLASH2_QWEN_FAST must be 0 or 1");
         if (profile != "native" && profile != "mixed") throw std::invalid_argument("unknown DFlash2 profile");
@@ -1015,8 +1052,13 @@ struct Drafter::Impl {
             norm_rope_kernel<<<dim3(kKVHeads, n), 64, 0, st>>>(k, l.kn, freq, kr, p);
             if (tail) attend3_part_kernel<true><<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc, l.vc, first, visible, n, partial, tail, causal);
             else attend3_part_kernel<false><<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc, l.vc, first, visible, n, partial, 0, causal);
-            attention_merge<<<dim3(kAttnGroups, n * 4), kH, 0, st>>>(partial, np, n * 4, att);
-            quantize(att, kQ, n, aq);
+            if (merge_q && n==8) {
+                if (np==65) attention_pack<65><<<dim3(kAttnGroups,32),kH,0,st>>>(partial,np,32,aq);
+                else attention_pack<0><<<dim3(kAttnGroups,32),kH,0,st>>>(partial,np,32,aq);
+            } else {
+                attention_merge<<<dim3(kAttnGroups, n * 4), kH, 0, st>>>(partial, np, n * 4, att);
+                quantize(att, kQ, n, aq);
+            }
             dense(l.po, aq, projected, n, 2);
             conv_kernel<<<conv_grid, 256, 0, st>>>(projected, dyn, l.abase, 1, x);
             norm_quant(x, l.fn, h, n, aq);
