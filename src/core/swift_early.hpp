@@ -1,6 +1,7 @@
 #pragma once
 #include "dflash2_qwen.hpp"
 #include "swift_early_contract.hpp"
+#include "strata/core/swift_cycle.hpp"
 #include "strata/core/on_device.hpp"
 #include "strata/kernels/verify_kernels.hpp"
 #include <algorithm>
@@ -50,11 +51,12 @@ public:
         // #267: the compatibility wrapper locks mapped pages and sets coherent.
         check(cudaHostAlloc((void**)&host,box_bytes,cudaHostAllocMapped|cudaHostAllocPortable));
         std::memset(host,0,box_bytes);
-        for (int k : {0,2,3}) {
+        for (int k : {0,1,2,3}) {
+            if (k == 1 && !cycle::enabled()) continue;
             const OnDevice device(k);
             if (!selected(k)) throw std::runtime_error("Swift early: mailbox owner selection failed");
             check(cudaHostGetDevicePointer((void**)&dev[k],host,0));
-            if (k) {
+            if (k || cycle::enabled()) {
                 check(cudaMalloc((void**)&counter[k],64));
                 check(cudaMemset(counter[k],0,64));
             }
@@ -67,7 +69,7 @@ public:
             (void)draft.release(); // lost device: leave its allocations to process teardown
             return;
         }
-        for (int k : {2,3}) if (counter[k]) {
+        for (int k : {0,1,2,3}) if (counter[k]) {
             const OnDevice on(k);
             if (!selected(k) || cudaFree(counter[k]) != cudaSuccess) return;
         }
@@ -94,7 +96,7 @@ public:
         lo=std::max(lo<0 ? p : lo,hi-dflash2_qwen::kWindow);
     }
     void capture(int device, int tap, const float* src, cudaStream_t stream) const {
-        if (device!=(tap<3?2:3)) throw std::logic_error("Swift early: tap owner");
+        if (tap<0 || tap>=5 || device!=(cycle::enabled()?cycle::owner(20+4*tap):(tap<3?2:3))) throw std::logic_error("Swift early: tap owner");
         kernels::head_split_publish(src,2*width*sizeof(float),dev[device]+taps+tap*2*width,dev[device]+16*tap,
                                     counter[device]+tap,stream);
     }

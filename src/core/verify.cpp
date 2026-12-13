@@ -451,8 +451,59 @@ const int64_t g_test_drop = [] {
 }();
 }  // namespace
 
+// Acyclic logical edges despite the physical 3 -> 0 wrap. All consumers
+// are bounded, one owner stream per device. Keep storage until ALL owner
+// graphs have disappeared; a failed drain must never recycle the mapping.
+struct Verifier::CycleBox {
+    struct Wire {
+        alignas(64) uint32_t ready;
+        alignas(64) uint32_t error;
+        alignas(64) float rows[8*(5*2048+4)];
+    };
+    Wire* host = nullptr;
+    Wire* dev[4] = {};
+    std::atomic<bool> lost{false};
+    ~CycleBox() { if (host && !lost.load()) cudaFreeHost(host); }
+    void release() {
+        lost.store(true);
+        for (int i=0;i<11;++i) __atomic_store_n(&host[i].ready,UINT32_MAX,__ATOMIC_RELEASE);
+    }
+};
+
+bool Verifier::cycle_prepare(std::string& err) {
+    if (!cycle_box_) {
+        auto box=std::make_shared<CycleBox>();
+        constexpr size_t bytes=11*sizeof(CycleBox::Wire);
+        if (cudaHostAlloc((void**)&box->host,bytes,cudaHostAllocMapped|cudaHostAllocPortable)!=cudaSuccess) {
+            err="cycle: host allocation";return false;
+        }
+        std::memset(box->host,0,bytes);
+        int k=0;
+        for (auto v=this;v;v=v->next_,++k) {
+            const OnDevice on(k);
+            if(k>=4 || v->device_!=k || !SwiftEarly::selected(k) || !v->hcount_d_ || v->released_ ||
+               !v->ar_on() || v->lb_!=10*k || v->le_!=10*k+10 || v->max_t_>8 ||
+               cudaHostGetDevicePointer((void**)&box->dev[k],box->host,0)!=cudaSuccess) {
+                err="cycle: expected four ordered resident owners";return false;
+            }
+        }
+        if(k!=4) {err="cycle: incomplete chain";return false;}
+        for(auto v=this;v;v=v->next_) v->cycle_box_=box;
+        std::fprintf(stderr,"SWIFT_CYCLE visits=12 edges=11 groups=4\n");
+    }
+    if(cycle_box_->lost.load() || released_) {err="cycle: previous window failed";return false;}
+    for(int i=0;i<11;i++) {
+        auto& e=cycle_box_->host[i];
+        e.error=0;
+        __atomic_store_n(&e.ready,0u,__ATOMIC_RELEASE);
+    }
+    _mm_sfence();
+    return true;
+}
+
 void Verifier::signal_gpu_waits() {
     released_.store(true);
+    if (cycle_box_) cycle_box_->release();
     ep_helper_.signal();
     dense_peers_.signal();
     if (auto* world = ep_window_cancel_.load(std::memory_order_acquire)) world->signal();
@@ -584,6 +635,7 @@ Verifier::~Verifier() {
     if (ep_window_) ep_window_->signal();
     if (cs_ && (!SwiftEarly::selected(device_) || cudaStreamSynchronize(cs_) != cudaSuccess)) {
         owner_lost_ = true;
+        if (cycle_box_) cycle_box_->release();
         if (swift_early_) swift_early_->abort_window();
     }
     (void)ep_helper_.drain(5000);
@@ -884,7 +936,7 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         return false;
     }
     cudaMemset(arena_, 0, count.used);
-    if (hflag_out_d_ != nullptr && hcount_d_ == nullptr) {   // the overlapped split's hand-off counter
+    if ((hflag_out_d_ != nullptr || cycle::enabled()) && hcount_d_ == nullptr) {   // the overlapped split's hand-off counter
         if (cudaMalloc((void**) &hcount_d_, 64) != cudaSuccess) { err = "verify: hand-off counter allocation failed"; return false; }
         cudaMemset(hcount_d_, 0, 64);
         if (!mapped(64, (void**) &hdrop_h_, (void**) &hdrop_d_)) { err = "verify: hand-off test word allocation failed"; return false; }
@@ -1160,7 +1212,9 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     const bool micro_requested = qwen4_micro_pipeline_requested();
     const int G = micro_requested ? qwen4_micro_pipeline_groups(T, qwen4_micro_pipeline_setting()) :
                                    (split_ && T >= 2 && !batch_rec_) ? 2 : 1;
-    const bool micro = micro_requested && G > 1;
+    const bool cyclic=cycle::enabled();
+    if(cyclic && (!cycle_box_ || !micro_requested || g_split_wait_ns==0)) {err="cycle: missing bounded edges";return false;}
+    const bool micro = micro_requested && (G > 1 || cyclic);
     const bool tile_requested = fused_gr_tile32_requested();
     const bool tile_window = tile_requested && !batch_rec_ && !loop_steps_ && !remote_opt_ && !prof_on_ &&
                              !qcnt_ && hcs_ && strata::kernels::cpu::expert_layout().native;
@@ -1367,7 +1421,11 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     {
         int64_t qi = 0, gi = 0;
         for (int64_t l = 0; l < g.n_layers; ++l) {
-            if (is_qsa_layer(g, l)) qsa_idx[(size_t) l] = qi++;
+            if (cyclic) {
+                if (cycle::owner(l)!=device_) continue;
+                if (is_qsa_layer(g,l)) qsa_idx[l]=cycle::qidx(l);
+                else gdn_idx[l]=cycle::gidx(l);
+            } else if (is_qsa_layer(g, l)) qsa_idx[(size_t) l] = qi++;
             else gdn_idx[(size_t) l] = gi++;
         }
     }
@@ -2730,27 +2788,32 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         err = "Swift early requires materialized paired final residuals"; return false;
     }
     if (micro) {
-        // Publish each known group through the stage in canonical row order.
-        for (int grp = 0; grp < G; ++grp) {
+        // One FIFO per card. Each visit finishes all its groups before the
+        // same owner is revisited four stages later. No inter-queue spin.
+        for (int pass=0; pass<(cyclic?3:1); ++pass) for (int grp = 0; grp < G; ++grp) {
+            const int visit=4*pass+device_;
+            const auto first=cyclic?cycle::begin(device_,pass):lb_;
+            const auto limit=cyclic?cycle::end(device_,pass):le_;
+            auto edges=cyclic?cycle_box_->dev[device_]:nullptr;
             const int tb = tb_[grp], n = te_[grp] - tb;
             micro_stamp(MicroTracePhase::GroupEntry, grp);
-            if (lb_ > 0) {
-                const float* hin = hand_in_ + (size_t)hrow0 * HB;
-                wait_handoff(hflag_in_d_, uint32_t(grp + 1), herr_d_, g_split_wait_ns, cs);
+            if (first > 0) {
+                const float* hin = cyclic ? edges[visit-1].rows : hand_in_ + (size_t)hrow0 * HB;
+                wait_handoff(cyclic?&edges[visit-1].ready:hflag_in_d_, uint32_t(grp + 1), cyclic?&edges[visit-1].error:herr_d_, g_split_wait_ns, cs);
                 micro_stamp(MicroTracePhase::WaitDone, grp);
                 copy_from_mapped(Rt(tb), hin + (size_t)tb * HC * N, (int64_t)n * HC * N, cs);
                 copy_from_mapped(bo_ + tb * N, hin + (size_t)T * HC * N + (size_t)tb * N, (int64_t)n * N, cs);
                 copy_from_mapped(inj2_ + tb * HC, hin + (size_t)T * (HC + 1) * N + (size_t)tb * HC, (int64_t)n * HC, cs);
             }
-            if (lb_ == 0) micro_stamp(MicroTracePhase::WaitDone, grp);
+            if (first == 0) micro_stamp(MicroTracePhase::WaitDone, grp);
             micro_stamp(MicroTracePhase::PayloadDone, grp);
-            if (!pre(lb_, grp)) return false;
-            for (int64_t l = lb_; l < le_; ++l) {
+            if (!pre(first, grp)) return false;
+            for (int64_t l = first; l < limit; ++l) {
                 if (!post(l, grp)) return false;
-                if (l + 1 < le_ && !pre(l + 1, grp)) return false;
+                if (l + 1 < limit && !pre(l + 1, grp)) return false;
             }
             micro_stamp(MicroTracePhase::ComputeDone, grp);
-            if (early_pair && grp == 0) {
+            if (early_pair && grp == 0 && limit==g.n_layers) {
                 // No pending residual, no changes to canonical scratch, flags or final head.
                 const auto* hn = wt.find("output_hc_norm.weight");
                 const auto* hd = wt.find("output_hc_down.weight");
@@ -2799,12 +2862,12 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 native_quantize_q8_1(mixed, packed, (int)N, 2, cs);
                 head_split_publish(packed, kEarlyInput, verdict_.producer+48, verdict_.producer, verdict_.scratch3, cs);
             }
-            if (le_ < g.n_layers) {
-                float* hout = hand_out_ + (size_t)hrow0 * HB;
+            if (limit < g.n_layers) {
+                float* hout = cyclic ? edges[visit].rows : hand_out_ + (size_t)hrow0 * HB;
                 handoff_publish_parts(hout + (size_t)tb * HC * N, Rt(tb), (int64_t)n * HC * N,
                     hout + (size_t)T * HC * N + (size_t)tb * N, bo_ + tb * N, (int64_t)n * N,
                     hout + (size_t)T * (HC + 1) * N + (size_t)tb * HC, inj2_ + tb * HC, (int64_t)n * HC,
-                    hcount_d_, hflag_out_d_, uint32_t(grp + 1), cs, g_test_drop > 0 ? hdrop_d_ : nullptr);
+                    hcount_d_, cyclic?&edges[visit].ready:hflag_out_d_, uint32_t(grp + 1), cs, g_test_drop > 0 ? hdrop_d_ : nullptr);
             }
             micro_stamp(MicroTracePhase::PublishDone, grp);
         }
@@ -3573,8 +3636,8 @@ bool Verifier::capture_commit(std::string& err) {
         if (commit_batch && !loop_steps_) {
             int64_t n_gdn = 0;
             bool norms_ok = true;   // the per-layer loop checks each layer's ssm_norm.weight: keep that check
-            for (int64_t l = lb_; l < le_ && norms_ok; ++l)
-                if (!is_qsa_layer(g, l)) {
+            for (int64_t j = lb_; j < le_ && norms_ok; ++j)
+                if (const auto l=cycle::enabled()?cycle::layer(device_,j-lb_):j; !is_qsa_layer(g, l)) {
                     ++n_gdn;
                     norms_ok = need(LayerView(*wt_, l), "ssm_norm.weight", err) != nullptr;
                 }
@@ -3594,7 +3657,8 @@ bool Verifier::capture_commit(std::string& err) {
             int nq = 0;
             int64_t mc = -1;
             bool fits = true;
-            for (int64_t l = lb_, qi = qsa_index; l < le_ && fits; ++l) {
+            for (int64_t j = lb_, qi = qsa_index; j < le_ && fits; ++j) {
+                const auto l=cycle::enabled()?cycle::layer(device_,j-lb_):j;
                 if (!is_qsa_layer(g, l)) continue;
                 const WeightRef* wikn = need(LayerView(*wt_, l), "indexer.k_norm.weight", err);
                 if (!wikn) { ok = false; fits = false; break; }
@@ -3614,7 +3678,8 @@ bool Verifier::capture_commit(std::string& err) {
                 qsa_batched = true;
             }
         }
-        for (int64_t l = lb_; l < le_ && ok; ++l) {
+        for (int64_t j = lb_; j < le_ && ok; ++j) {
+            const auto l=cycle::enabled()?cycle::layer(device_,j-lb_):j;
             const LayerView v(*wt_, l);
             const auto* loop=loop_steps_ ? loop_steps_+(l-lb_) : nullptr;
             if (is_qsa_layer(g, l) && qsa_batched) {
@@ -3781,6 +3846,11 @@ bool Verifier::adapt_gate_wait(int32_t layer, std::string& err) {
 }
 
 bool Verifier::handoff_failed(std::string& err) const {
+    if (cycle_box_) {
+        for(int i=0;i<11;i++) if (i%4==(device_+3)%4 && cycle_box_->host[i].error) {
+            err="cycle: timeout on edge "+std::to_string(i); return true;
+        }
+    }
     if (herr_h_ == nullptr || *(const volatile uint32_t*) herr_h_ == 0) return false;
     err = "verify: layer split: the hand-off into layer " + std::to_string(lb_) + " did not arrive within " +
           std::to_string(g_split_wait_ns / 1000000ull) + " ms (STRATA_SPLIT_WAIT_MS); the window was not used. "
@@ -3827,6 +3897,20 @@ bool Verifier::prelaunch(int T, const int32_t* tokens, int64_t pos0, std::string
 bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool, void* user, int32_t* out,
                    std::string& err) {
     if (top_poisoned_) { err = "target TP4: previous window failed; restart required"; return false; }
+    if (lb_==0 && cycle::enabled()) {
+        if (!cycle_prepare(err)) return false;
+        const bool ok=run_window(T,tokens,pos0,pool,user,out,err);
+        if (!ok) {
+            cycle_box_->release();
+            if (swift_early_) swift_early_->abort_window();
+            for (auto stage=this;stage;stage=stage->next_) stage->signal_gpu_waits();
+            for (auto stage=this;stage;stage=stage->next_) {
+                stage->top_poisoned_=true;
+                if(stage->top_ready_) (void)stage->top_drain();
+            }
+        }
+        return ok;
+    }
     if (!top_chain_ || lb_ != 0) return run_window(T, tokens, pos0, pool, user, out, err);
     // The root outlives every prelaunch thread and recursive owner. A failed
     // window (including a partial helper launch) must not reuse the mailbox,
@@ -3951,14 +4035,14 @@ bool Verifier::run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiF
         const int64_t le = le_ < 0 ? g.n_layers : le_;
         bool owns = false;
         for (int k = 0; k < dq::kTaps; ++k)
-            owns = owns || (dq::kTapLayers[k] + 1 >= lb_ && dq::kTapLayers[k] + 1 < le);
+            owns = owns || (owns_tap(dq::kTapLayers[k] + 1));
         if (!owns) return true;
         if (sink_ev_ == nullptr && cudaEventCreateWithFlags(&sink_ev_, cudaEventDisableTiming) != cudaSuccess) {
             err = "verify: DFlash2 taps event";
             return false;
         }
         for (int k = 0; k < dq::kTaps; ++k)
-            if (dq::kTapLayers[k] + 1 >= lb_ && dq::kTapLayers[k] + 1 < le)
+            if (owns_tap(dq::kTapLayers[k] + 1))
                 dq::sink_stage_rows(taps_ + (size_t) k * g.n_embd, T, (int64_t) dq::kTaps * g.n_embd, (int) g.n_embd, k, pos0, cs_);
         if (cudaEventRecord(sink_ev_, cs_) != cudaSuccess) { err = "verify: DFlash2 taps event record"; return false; }
         return true;
@@ -4477,7 +4561,7 @@ bool Verifier::commit(int n_keep, std::string& err, const PrimaryCommitContext* 
         namespace dq = strata::kernels::dflash_qwen;
         const int64_t le = le_ < 0 ? g_->n_layers : le_;
         for (int k = 0; k < dq::kTaps; ++k)
-            if (dq::kTapLayers[k] + 1 >= lb_ && dq::kTapLayers[k] + 1 < le)
+            if (owns_tap(dq::kTapLayers[k] + 1))
                 dq::taps_dump_rows(taps_ + (size_t) k * g_->n_embd, n_keep, (int64_t) dq::kTaps * g_->n_embd,
                                    (int) g_->n_embd, k, last_pos0_, cs_);
     }
@@ -4488,7 +4572,7 @@ bool Verifier::commit(int n_keep, std::string& err, const PrimaryCommitContext* 
         if (se != cudaSuccess) { err = std::string("verify: DFlash2 taps copy: ") + cudaGetErrorString(se); return false; }
         const int64_t le = le_ < 0 ? g_->n_layers : le_;
         for (int k = 0; k < dq::kTaps; ++k)
-            if (dq::kTapLayers[k] + 1 >= lb_ && dq::kTapLayers[k] + 1 < le) dq::sink_tag_rows(k, last_pos0_, n_keep);
+            if (owns_tap(dq::kTapLayers[k] + 1)) dq::sink_tag_rows(k, last_pos0_, n_keep);
     }
     const Clock::time_point t0 = Clock::now();
     bool sync_after_next = false;
