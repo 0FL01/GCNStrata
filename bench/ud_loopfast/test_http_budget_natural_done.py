@@ -227,6 +227,17 @@ class BudgetDoneTests(unittest.TestCase):
         self.assertEqual(len(cand[0].calls), 1)
         self.assertEqual(cand[0].calls[0]['cap'], 400)
 
+    def test_swift_budget_resumes_only_explicit_text_greedy(self):
+        def swift(eng, svc, cancel):
+            env = {ENV: '1', 'STRATA_SWIFT_CYCLE': '1', 'STRATA_DFLASH2': 'draft.gguf'}
+            eng.spawn = ('strata', ['--native', 'swift.gguf', '--vision'], None, None, env, False, None)
+        base = fixture(self.LONG, flag='0')
+        for temp in (0, 0.6, None):
+            eng, _, events, _ = fixture(self.LONG, before=swift, sampling={'temperature': temp})
+            self.assertEqual(semantic(base[2]), semantic(events))
+            self.assertEqual(eng.ends[0]['natural_done'], temp == 0)
+            self.assertEqual(eng.calls[1]['ids'], base[0].calls[1]['ids'])
+
     def test_model_engine_env_enables_with_parent_off(self):
         def engine_env(eng, svc, cancel):
             eng.spawn = (*eng.spawn[:4], {ENV: '1'}, *eng.spawn[5:])
