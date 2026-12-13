@@ -183,6 +183,11 @@ tasks, sampling, CPU image, and these explicit options on both targets:
 --max-turns 12 --max-tools 24 --request-timeout 600 --task-timeout 1800 --tool-timeout 20
 ```
 
+With the R23 frontend's default `answer_room`, a 32,768-token request reserves
+8,192 tokens for the answer and allows 24,576 for reasoning. `xhigh` changes the
+instruction, not this allocation. Completions above 8,192 tokens allow 16 MiB
+of SSE framing instead of 8 MiB; the line cap stays at 1 MiB.
+
 The completion limit includes reasoning and tool arguments. Every request is
 capped at the smaller of this limit and the remaining task budget. A `length`
 finish fails the task before any incomplete tool call can run. Check the actual

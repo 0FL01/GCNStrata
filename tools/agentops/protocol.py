@@ -52,14 +52,17 @@ def canonical_message(message):
     return result
 
 
-def parse_sse(lines, clock):
+def parse_sse(lines, clock, *, max_tokens=0):
+    # Each token may carry its own JSON envelope. 32K streamed tool or
+    # reasoning deltas can exceed 8 MiB even with a small decoded response.
+    wire_limit = (16 if max_tokens > 8192 else 8) << 20
     pieces, content, reasoning, calls = [], [], [], {}
     usage = timings = finish = model = None
     first_event = first_output = first_content = first_tool = None
     done, size = False, 0
     for line in lines:
         size += len(line)
-        if len(line) > (1 << 20) or size > (8 << 20):
+        if len(line) > (1 << 20) or size > wire_limit:
             raise ValueError('SSE size limit')
         if line not in (b'\n', b'\r\n'):
             if line.startswith(b'data:'):
@@ -202,7 +205,7 @@ class Client:
                     if not line:
                         return
                     yield line
-            result = parse_sse(lines(), lambda: time.monotonic() - started)
+            result = parse_sse(lines(), lambda: time.monotonic() - started, max_tokens=body.get('max_tokens', 0))
             result['http_s'] = time.monotonic() - started
             result['request_sha256'] = digest(payload)
             if expired.is_set():

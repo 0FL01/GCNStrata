@@ -238,6 +238,22 @@ class HostTests(unittest.TestCase):
         self.assertEqual(value['ttft_s'], 0.7)
         self.assertEqual(value['message']['tool_calls'][0]['function'], {'name': 'shell', 'arguments': '{"command":"id"}'})
 
+    def test_long_completion_sse_framing_is_bounded(self):
+        event = {'id': 'chatcmpl-' + '0' * 24, 'object': 'chat.completion.chunk',
+                 'created': 1797182713, 'model': 'Qwen4-35B-A3B-UD-Q4_K_M-abliterated',
+                 'choices': [{'index': 0, 'delta': {'reasoning_content': ' intermediate.'}, 'finish_reason': None}]}
+        line = b'data: ' + json.dumps(event).encode() + b'\n'
+        self.assertGreater((len(line) + 1) * 32768, 8 << 20)
+        lines = [line, b'\n'] * 32768 + sse_event({'choices': [{'delta': {}, 'finish_reason': 'length'}]}) + [b'data: [DONE]\n', b'\n']
+        reply = parse_sse(lines, lambda: 0.1, max_tokens=32768)
+        self.assertEqual(reply['finish_reason'], 'length')
+        self.assertEqual(reply['message']['reasoning_content'], ' intermediate.' * 32768)
+        for cap, mib in ((8192, 8), (32768, 16)):
+            with self.assertRaisesRegex(ValueError, 'SSE size limit'):
+                parse_sse([b':' * (1 << 20)] * (mib + 1), lambda: 0, max_tokens=cap)
+        with self.assertRaisesRegex(ValueError, 'SSE size limit'):
+            parse_sse([b':' * ((1 << 20) + 1)], lambda: 0, max_tokens=32768)
+
     def test_incomplete_sse_is_failure(self):
         with self.assertRaises(ValueError):
             parse_sse(sse_event({'choices': [{'delta': {'content': 'done'}, 'finish_reason': 'stop'}]}), lambda: 0.1)
