@@ -114,7 +114,9 @@ __global__ void __launch_bounds__(256) rms2048_quantize_kernel(const float* __re
     for (int j = 0; j < 8; ++j) {
         const float v = xreg[j] = xr[tid + j * 256];
         wreg[j] = w[tid + j * 256];
-        ss += v * v;
+        // Force the scalar loop's accumulation order: otherwise clang can
+        // round x[256]^2 first and contract x[0]^2 into that product.
+        ss = fmaf(v, v, ss);
     }
     for (int o = 32; o > 0; o >>= 1) ss += __shfl_xor(ss, o, 64);
     if ((tid & 63) == 0) sw[tid >> 6] = ss;
@@ -299,7 +301,7 @@ __global__ void __launch_bounds__(256) planar_kernel(
 template<bool Q4>
 void packed_b8_tile(Packed w, Quant a, Outs out, cudaStream_t st) {
     constexpr int R = Q4 ? 2 : 1;
-    planar_kernel<8, 8, R, Q4, false, true><<<w.out / (16 * R), 128, 0, st>>>(
+    planar_kernel<8, 8, R, Q4, false, true><<<ceil_div(w.out, 16 * R), 128, 0, st>>>(
         w.codes, w.scales, a.q, a.d, a.sum, out, nullptr, w.in, w.out);
 }
 
