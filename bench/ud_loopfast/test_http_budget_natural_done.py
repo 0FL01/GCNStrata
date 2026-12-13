@@ -227,6 +227,19 @@ class BudgetDoneTests(unittest.TestCase):
         self.assertEqual(len(cand[0].calls), 1)
         self.assertEqual(cand[0].calls[0]['cap'], 400)
 
+    def test_wrap_wave_marks_only_greedy_checkpointed_wrap_without_changing_gen(self):
+        def wave(eng, svc, cancel):
+            eng.spawn = (*eng.spawn[:4], {"STRATA_SWIFT_WRAP_WAVE": "1"}, *eng.spawn[5:])
+        for sampling in ({}, {'temperature': .7}, {'strata_checkpoint': False}):
+            base = fixture(self.LONG, flag='0', sampling=sampling)
+            eng, _, events, _ = fixture(self.LONG, flag='0', sampling=sampling, before=wave)
+            self.assertEqual(semantic(base[2]), semantic(events))
+            self.assertEqual(base[0].ends, eng.ends)
+            self.assertEqual([c['ids'] for c in base[0].calls], [c['ids'] for c in eng.calls])
+            keys = [eng.sampling_keys(c['sampling']) for c in eng.calls]
+            self.assertNotIn('wrap_wave=', keys[0])
+            self.assertEqual('wrap_wave=1' in keys[1], not sampling)
+
     def test_model_engine_env_enables_with_parent_off(self):
         def engine_env(eng, svc, cancel):
             eng.spawn = (*eng.spawn[:4], {ENV: '1'}, *eng.spawn[5:])

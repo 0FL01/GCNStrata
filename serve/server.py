@@ -1232,6 +1232,8 @@ class StrataEngine:
         # extends: no conversation checkpoint for it (#830).  It still reuses a cached prefix.  Absent = as before.
         if sampling.get("strata_checkpoint") is False:
             keys += " ckpt=0"
+        elif sampling.get("_wrap_wave") is True:
+            keys += " wrap_wave=1"
         # #2228: the pictures' keys (hex, in prompt order): the engine matches a picture by them, not by its embeddings
         ik = sampling.get("strata_img_keys")
         if isinstance(ik, list) and ik and all(isinstance(k, str) and k and all(c in "0123456789abcdef" for c in k)
@@ -5051,6 +5053,10 @@ class Service:
                         if stops is not None and stops.hit is not None:
                             finish = "stop"
                             break
+                        if (isinstance(self.engine, StrataEngine) and not par and not emb
+                                and budget_env.get("STRATA_SWIFT_WRAP_WAVE") == "1"
+                                and float((sampling or {}).get("temperature") or 0) <= 0):
+                            sampling = {**(sampling or {}), "_wrap_wave": wrap}
                         prompt = prompt + seg + extra
                     if cancel.is_set():
                         finish = "cancel"

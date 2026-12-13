@@ -9070,6 +9070,18 @@ int main(int argc, char** argv) {
             }
             return true;
         };
+        // Lab only: fixed, privately owned prompt buffers make plan_chunk() predictive.
+        // A wrap wave is a disposable tail, never a new periodic cadence or a pin.
+        const bool wrap_wave = gpu_ckpt && cyclic && !any_loan && !o.prompt_cache_tail &&
+            flag_is("STRATA_SWIFT_WRAP_WAVE", "1");
+        auto discard_wave = [&] {
+            if (!wrap_wave || tail_ckpt_len < 0) return;
+            checks.erase(std::remove_if(checks.begin(), checks.end(), [&](const ConvCheckpoint& c) {
+                return (int64_t) c.ids.size() == tail_ckpt_len;
+            }), checks.end());
+            tail_ckpt_len = -1;
+        };
+        int64_t wave_at = -1;
         auto publish_prefill_chunk = [&](int64_t T, int64_t p0, std::string& e) -> bool {
             // progress for the server window: PP <position reached> <prompt tokens> <ms> <fresh tokens/s>
             const int64_t done = p0 + T;
@@ -9086,7 +9098,7 @@ int main(int argc, char** argv) {
             const bool tail_checkpoint = o.prompt_cache_tail && o.prompt_cache > 0 && o.prompt_cache_every > 0 &&
                 !multi_gpu && !pp_tail_saved && pp_total - done > std::max<int64_t>(1, o.short_read) &&
                 pp_total - done <= T;   // this chunk's real size (--prefill auto chunks differ from o.prefill_chunk)
-            if (periodic_checkpoint || tail_checkpoint) {
+            if (periodic_checkpoint || tail_checkpoint || done == wave_at) {
                 bool saved = false;
                 if (multi_gpu) {   // the stages' parts, saved when each of them read this chunk
                     std::vector<ConvCheckpoint> parts;
@@ -9100,7 +9112,7 @@ int main(int argc, char** argv) {
                     for (const ConvCheckpoint& k : parts) complete = complete &&
                         (gpu_ckpt ? bool(k.resident) : !k.gdn.empty());
                     if (gpu_ckpt && !complete) banks.back().fatal("incomplete");
-                    saved = !complete || checkpoint_at(done, &parts);   // an incomplete set: no checkpoint here
+                    saved = !complete || checkpoint_at(done, &parts, done == wave_at);   // an incomplete set: no checkpoint here
                 } else {
                     saved = checkpoint_at(done, nullptr, tail_checkpoint && !periodic_checkpoint);
                 }
@@ -9121,7 +9133,7 @@ int main(int argc, char** argv) {
             // Share the actual stage guard with the cycle planner. Resumption
             // and request policy set part_next before each read.
             auto part_due = [&](size_t i, int64_t done) {
-                return o.prompt_cache > 0 && o.prompt_cache_every > 0 && done >= part_next[i];
+                return done == wave_at || (o.prompt_cache > 0 && o.prompt_cache_every > 0 && done >= part_next[i]);
             };
             sp.cycle_checkpoint_due = [part_due](int64_t done) { return part_due(0, done); };
             for (size_t i = 0; i <= stages.size(); ++i) {
@@ -9129,7 +9141,7 @@ int main(int argc, char** argv) {
                 strata::core::SessionState& stage_ss = i == 0 ? ss : stages[i - 1]->ss;
                 stage_sp.on_stage_chunk = [&, i, part_due](int64_t done, std::string& e) -> bool {
                     if (!part_due(i, done)) return true;
-                    part_next[i] = done + o.prompt_cache_every;
+                    if (done != wave_at) part_next[i] = done + o.prompt_cache_every;
                     ConvCheckpoint part;   // this stage's state at `done` (its stream is synchronized)
                     part.ids.assign(cur.begin(), cur.begin() + done);
                     if (!save_part_state(i, part, stage_ss)) { e = "saving a checkpoint part failed"; return false; }
@@ -11583,6 +11595,7 @@ int main(int argc, char** argv) {
             // parked after it.  It still resumes from a checkpoint it matches, and still saves the system-prompt root
             // when that reaches --prompt-cache-root.  Absent = checkpointed as before.
             int req_ckpt = 1;
+            bool req_wrap_wave = false;
             // pin=N: the first N prompt tokens are a shared read-only prefix (a long document that many short queries
             // follow).  The prompt is read in two parts at N, the checkpoint there is PINNED (retention never evicts it,
             // a parked conversation holding it stays parked) and a later request that resumes from it does not park the
@@ -11608,6 +11621,7 @@ int main(int argc, char** argv) {
                     if (key == "logit_bias") { req_bias_text = tok.substr(eq + 1); req_bias_present = true; }
                     else if (key == "cvec") req_cvec = std::atoi(tok.c_str() + eq + 1);
                     else if (key == "ckpt") req_ckpt = std::atoi(tok.c_str() + eq + 1) != 0;
+                    else if (tok == "wrap_wave=1") req_wrap_wave = true;
                     else if (key == "pin") req_pin = std::max<long long>(0, std::atoll(tok.c_str() + eq + 1));
                     else if (key == "temperature") req_temperature = fv;
                     else if (key == "top_p") req_top_p = fv;
@@ -11761,15 +11775,56 @@ int main(int argc, char** argv) {
                              n_checks == 1 ? "" : "s", n_parked, n_parked == 1 ? "" : "s", n_slots,
                              n_slots == 1 ? "" : "s", n_running, n_running == 1 ? "" : "s");
             }
+            auto last_turn_after = [&](int64_t start) {
+                int64_t turn_at = -1;
+                if (o.prompt_cache > 0 && o.turn_token >= 0)
+                    for (int64_t i = n - 1; i > start; --i)
+                        if (ids[(size_t) i] == o.turn_token) { turn_at = i; break; }
+                // #458 (opt-in): a short turn of --tail-role-token's role right before the new assistant turn (the
+                // server's trailing reasoning-effort turn) stays out of the checkpoint, so the next request - another
+                // effort, or the next turn of the chat - finds the conversation without it
+                if (turn_at > 0 && o.tail_role_token >= 0)
+                    for (int64_t i = turn_at - 1; i > start; --i)
+                        if (ids[(size_t) i] == o.turn_token) {
+                            if (ids[(size_t) i + 1] == o.tail_role_token) turn_at = i;
+                            break;
+                        }
+                return turn_at;
+            };
+            wave_at = -1;
+            const bool wave_ok = wrap_wave && req_ckpt && !req_pin && req_imgs.empty() && req_temperature <= 0;
             int64_t resume = 0;
             bool from_live = false;
             if (o.prompt_cache > 0 && want_cvec == cvec_cached) {
                 if (live_ok && starts_with(live, live_imgs)) { resume = (int64_t) live.size(); from_live = true; }
                 for (const ConvCheckpoint& c : checks)
-                    if ((int64_t) c.ids.size() > resume && starts_with(c.ids, c.imgs)) {
+                    if (!(wrap_wave && (int64_t) c.ids.size() == tail_ckpt_len) &&
+                        (int64_t) c.ids.size() > resume && starts_with(c.ids, c.imgs)) {
                         resume = (int64_t) c.ids.size();
                         from_live = false;
                     }
+            }
+            // First find the ordinary winner. Only substitute a full wave from the same
+            // segment origin with the same cold plan. Rebuild the entire DFlash tap ring.
+            if (wrap_wave && tail_ckpt_len > 0) {
+                auto it = std::find_if(checks.begin(), checks.end(), [&](const ConvCheckpoint& c) {
+                    return (int64_t) c.ids.size() == tail_ckpt_len;
+                });
+                const int64_t end = last_turn_after(resume);
+                if (it != checks.end() && wave_ok && live_ok && !from_live && want_cvec == cvec_cached &&
+                    resume > 0 && it->plan.from == resume && n - resume < o.prompt_cache_every &&
+                    end - tail_ckpt_len > o.short_read && n - tail_ckpt_len >= 2048 + 16 &&
+                    strata::prefill::Prefill::pipe_setting() == it->plan.pipe &&
+                    sp.plan_chunk(end - resume) == it->plan.chunk && starts_with(it->ids, it->imgs)) {
+                    for (auto& c : checks)  // preserve the normal winner's recency
+                        if ((int64_t) c.ids.size() == resume) c.used = ++check_clock;
+                    resume = tail_ckpt_len;
+                    it->plan.to = end;  // force the full segment's chunk, not a suffix replan
+                    std::fprintf(stderr, "strata serve: wrap wave reuse at %lld, chunk %lld\n",
+                                 (long long) resume, (long long) it->plan.chunk);
+                } else {
+                    discard_wave();
+                }
             }
             // STRATA_SLOT_CKPT_MOVE: a turn checkpoint a batch admission moved into its slot is still one of the main
             // session's while the main session holds its tokens (the cells below it are the ones it was taken over):
@@ -12154,6 +12209,7 @@ int main(int argc, char** argv) {
                         }
                         break;
                     }
+            discard_wave();  // restore and plan copy are complete
             // KV streaming: the drafter's ring may hold cells past `resume` from a longer turn; the main layers'
             // host copies and slots are always current (every writer writes both), so they need nothing
 
@@ -12657,6 +12713,15 @@ int main(int argc, char** argv) {
                     req_chunk_len = b0 - a0;
                     req_chunk = planned ? std::min(plan.chunk, b0 - a0) : std::min(sp.chunk(), b0 - a0);
                 }
+                // Capture only at an existing four-slab epoch. No new cut, shortened
+                // wave, periodic overlap, live decode state, or normal cache eviction.
+                if (wave_ok && req_wrap_wave && !from_live && a0 == resume && resume > 0 && b0 == n - 1 &&
+                    n - resume < o.prompt_cache_every && (int) checks.size() < o.prompt_cache &&
+                    planned && !plan.lend && plan.from == a0 && b0 - a0 > 4 * plan.chunk) {
+                    wave_at = a0 + 4 * plan.chunk;
+                    std::fprintf(stderr, "strata serve: wrap wave planned at %lld, chunk %lld\n",
+                                 (long long) wave_at, (long long) plan.chunk);
+                }
                 seg_plan = plan;   // the checkpoints taken inside it keep it; cleared when the segment is done
                 struct SegPlanScope {
                     ConvCheckpoint::PromptPlan& p;
@@ -13127,19 +13192,7 @@ int main(int argc, char** argv) {
             // (the conversation so far), a checkpoint there, then the new turn's header.  The next request of the same
             // chat renders the same history - but not always the same header or the thinking of this reply - so that
             // checkpoint is the one it reuses.
-            int64_t turn_at = -1;
-            if (o.prompt_cache > 0 && o.turn_token >= 0)
-                for (int64_t i = n - 1; i > resume; --i)
-                    if (ids[(size_t) i] == o.turn_token) { turn_at = i; break; }
-            // #458 (opt-in): a short turn of --tail-role-token's role right before the new assistant turn (the
-            // server's trailing reasoning-effort turn) stays out of the checkpoint, so the next request - another
-            // effort, or the next turn of the chat - finds the conversation without it
-            if (turn_at > 0 && o.tail_role_token >= 0)
-                for (int64_t i = turn_at - 1; i > resume; --i)
-                    if (ids[(size_t) i] == o.turn_token) {
-                        if (ids[(size_t) i + 1] == o.tail_role_token) turn_at = i;
-                        break;
-                    }
+            int64_t turn_at = last_turn_after(resume);
             // A prompt read from token 0 also stops at its FIRST turn boundary: the end of the system prompt (with
             // the tools), which every new chat of the same client shares.  That checkpoint becomes the chain's root,
             // which the retention policy pins (conv_cache.hpp), so the next new chat reads only what comes after it.
@@ -13859,6 +13912,7 @@ int main(int argc, char** argv) {
                 }
             }
             if (drive.d.fs) std::fprintf(stderr, "strata serve: %s\n", drive.d.fs->report().c_str());
+            if (cancelled || nf_hit) discard_wave();
             if (!cancelled) {
                 // a prompt stopped halfway leaves the session somewhere between two chunks: nothing to continue from
                 // (the checkpoints taken while reading it are still good)
