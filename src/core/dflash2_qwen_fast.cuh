@@ -100,6 +100,41 @@ __global__ void __launch_bounds__(256) rms_norm_quantize_kernel(const float* __r
     }
 }
 
+template <bool Sum, int N>
+__global__ void __launch_bounds__(256) rms_unroll20(const float* __restrict__ x, const float* __restrict__ w,
+                                                                float* __restrict__ y_out, int8_t* __restrict__ q,
+                                                                float* __restrict__ d, int32_t* xsum, int dynamic_in,
+                                                                float eps) {
+    const int n_in=N?N:dynamic_in;
+    __shared__ float sw[4];
+    const int r = int(blockIdx.x), tid = int(threadIdx.x);
+    const float* xr = x + (size_t) r * n_in;
+    float ss = 0.f;
+    float wreg[8],xreg[8];
+#pragma unroll
+    for(int j=0;j<8;++j){
+        const float v = xreg[j]=xr[tid+j*256];
+        wreg[j]=w[tid+j*256];
+        ss += v * v;
+    }
+    for (int o = 32; o > 0; o >>= 1) ss += __shfl_xor(ss, o, 64);
+    if ((tid & 63) == 0) sw[tid >> 6] = ss;
+    __syncthreads();
+    const float total = sw[0] + sw[1] + sw[2] + sw[3];
+    const float scale = rsqrtf(total / float(n_in) + eps);
+    const int sub = tid >> 5, lane = tid & 31, blocks = n_in / 32;
+    float* yr = y_out ? y_out + (size_t) r * n_in : nullptr;
+    int8_t* qr = q + (size_t) r * n_in;
+#pragma unroll
+    for (int j=0;j<8;++j) {
+        const int b=sub+8*j;
+        const int c = b * 32 + lane;
+        const float val = xreg[j] * scale * wreg[j];
+        if (yr) yr[c] = val;
+        quant_block<Sum>(val, lane, qr + c, d, xsum, (size_t) r * blocks + b);
+    }
+}
+
 template <bool Sum>
 __global__ void __launch_bounds__(256) conv_quantize_kernel(const float* __restrict__ x, const float* __restrict__ dyn,
                                                             const float* __restrict__ base, int stage,

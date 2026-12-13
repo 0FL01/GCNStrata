@@ -928,7 +928,7 @@ struct Drafter::Impl {
         quantize_kernel<true><<<dim3(ceil_div(cols, 256), rows), 256, 0, st>>>(in, cols, a.q, a.d, a.sum);
     }
     void norm_quant(const float* in, const float* w, float* out, int n, Quant a) {
-        if (cache20&32) rms_norm_quantize_kernel<true,kWidth><<<n,256,0,st>>>(in,w,out,a.q,a.d,a.sum,kWidth,kEps);
+        if (cache20&32) rms_unroll20<true,kWidth><<<n,256,0,st>>>(in,w,out,a.q,a.d,a.sum,kWidth,kEps);
         else rms_norm_quantize_kernel<true><<<n, 256, 0, st>>>(in, w, out, a.q, a.d, a.sum, kWidth, kEps);
     }
     const float* activation(const float* in, int cols, int rows) {
@@ -973,7 +973,17 @@ struct Drafter::Impl {
         const dim3 conv_grid(kWidth / 256, n);
         for (const auto& l : layers) {
             norm_quant(x, l.an, h, n, aq);
-            dense(l.pap, aq, dyn, n, 2);
+            auto small20=[&](Packed proj) {
+                const Outs so{{dyn,nullptr,nullptr},{kDyn,0,0}};
+                if (kQ4Lite && !layout && n==8 && (cache20&1024)) {
+                    if (proj.q4) swift20_launch<16,1,512,true,128>(proj,aq,so,st);
+                    else swift20_launch<16,1,512,false,128>(proj,aq,so,st);
+                } else if (kQ4Lite && !layout && n==8 && (cache20&2048)) {
+                    if(proj.q4) swift20_launch<16,1,512,true,64>(proj,aq,so,st);
+                    else swift20_launch<16,1,512,false,64>(proj,aq,so,st);
+                } else dense(proj,aq,dyn,n,2);
+            };
+            small20(l.pap);
             conv_quantize_kernel<true><<<conv_grid, 256, 0, st>>>(h, dyn, l.abase, 0, aq.q, aq.d, aq.sum);
             const bool probe=kQ4Lite && !layout && n==8 && cache20;
             const Outs qo{{q,k,v},{kQ,kKV,kKV}};
@@ -994,10 +1004,15 @@ struct Drafter::Impl {
             else dense(l.po, aq, projected, n, 2);
             conv_kernel<<<conv_grid, 256, 0, st>>>(projected, dyn, l.abase, 1, x);
             norm_quant(x, l.fn, h, n, aq);
-            dense(l.pfp, aq, dyn, n, 2);
+            small20(l.pfp);
             conv_quantize_kernel<true><<<conv_grid, 256, 0, st>>>(h, dyn, l.fbase, 0, aq.q, aq.d, aq.sum);
             const bool fast20 = kQ4Lite && cache20 && n==8 && !layout && l.gu.q4 && l.pdown.q4;
-            if (fast20 && (cache20&3)) {
+            if (fast20 && (cache20&12288)) {
+                const Outs o{{gate,up,nullptr},{kFF,kFF,0}};
+                if ((cache20&12288)==4096) swift20_launch<8,2,512,true,128>(l.gu,aq,o,st);
+                if ((cache20&12288)==8192) swift20_launch<8,2,1024,true,128>(l.gu,aq,o,st);
+                if ((cache20&12288)==12288) swift20_launch<8,2,2048,true,256>(l.gu,aq,o,st);
+            } else if (fast20 && (cache20&3)) {
                 const Outs o{{gate,up,nullptr},{kFF,kFF,0}};
                 if ((cache20&3)==1) swift20_launch<8,4,2048>(l.gu,aq,o,st);
                 if ((cache20&3)==2) swift20_launch<8,4,1024>(l.gu,aq,o,st);
@@ -1009,7 +1024,9 @@ struct Drafter::Impl {
             }
             swiglu_quantize_kernel<true><<<dim3(kFF / 256, n), 256, 0, st>>>(gate, up, kFF, aq.q, aq.d, aq.sum);
             const Outs dout{{projected,nullptr,nullptr},{kWidth,0,0}};
-            if (fast20 && (cache20&12)==4) swift20_launch<16,1,2048>(l.pdown,aq,dout,st);
+            if (fast20 && (cache20&16384)) swift20_launch<16,1,512,true,128>(l.pdown,aq,dout,st);
+            else if (fast20 && (cache20&32768)) swift20_launch<16,1,1024,true,128>(l.pdown,aq,dout,st);
+            else if (fast20 && (cache20&12)==4) swift20_launch<16,1,2048>(l.pdown,aq,dout,st);
             else if (fast20 && (cache20&12)==8) swift20_launch<16,1,1024>(l.pdown,aq,dout,st);
             else if (fast20 && (cache20&12)==12) swift20_launch<16,2,1024>(l.pdown,aq,dout,st);
             else dense(l.pdown, aq, projected, n, 2);
