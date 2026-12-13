@@ -288,6 +288,11 @@ if(STRATA_BUILD_TESTS)
   target_include_directories(share_rules_test PRIVATE include)
   add_test(NAME share_rules_test COMMAND share_rules_test)
 
+  add_executable(cycle_wave_test tests/prefill/cycle_wave_test.cpp)
+  target_include_directories(cycle_wave_test PRIVATE include src/prefill)
+  target_link_libraries(cycle_wave_test PRIVATE pthread)
+  add_test(NAME cycle_wave_test COMMAND cycle_wave_test)
+
   # Host allocation-limit policy: header-only, no GPU
   add_executable(host_limits_test tests/platform/host_limits_test.cpp)
   target_include_directories(host_limits_test PRIVATE include)

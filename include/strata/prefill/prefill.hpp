@@ -223,6 +223,11 @@ public:
     /// mid-prompt checkpoint takes each stage's part.  Runs on that stage's thread, with its device current.
     std::function<bool(int64_t done, std::string& err)> on_stage_chunk;
 
+    /// Swift cycle only, on the first owner: may an on_stage_chunk at this
+    /// absolute end position read state? Called between waves; absent means
+    /// every stage callback needs an exact boundary (no lookahead).
+    std::function<bool(int64_t done)> cycle_checkpoint_due;
+
     /// Checked before every chunk: true stops the prompt early (`run` returns false with err "cancelled").
     std::function<bool()> should_stop;
     /// The first stage only, checked before every chunk but the first: true ends the run there as if the prompt
