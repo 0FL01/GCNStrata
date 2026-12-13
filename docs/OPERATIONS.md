@@ -4,6 +4,17 @@ Installed control plane on amude: `/home/radneon/strata/stratactl`. Source main 
 
 ## Current production
 
+**2026-12-13 04:00 UTC+3: Swift R19** `c8505a959f2e27afd1b3887aeaeed2207eb318b3`, merged as `88bfb972`. R18 plus `STRATA_SWIFT_HEAD4_IDS` only. Full target TP4 and early verdict, original IQ4_NL Engram, Dymoo FFN Q4, cache 6/16384/parking0, segmented HIP. Shortlist only for eligible greedy asks, with full fallback after an omitted anchor.
+
+- `~/strata/releases/gfx906-qwen4-pp4-live-c8505a95-20261213-v1/strata`, SHA256 `95f8cd8d715237cb7814984dbea6c56dda4c1becad95cea805c9c6d83ded2550`.
+- `~/strata/configs/swift-qwen4-35b-a3b-q4km-pp4-dflash-live-c8505a95-cache6-20261213-v1.json`, SHA256 `d4ff69c4deee9bbf4fba1dd935e86fcbe32155e94dbf7902a667328739c9ffe5`. Compose `fcefc2d96749e0f8bb6ca044586e03b207dd24dbd3ff36ddd7593093b3268dda`.
+- `~/models-nvme/swift-dflash2-attn-mix-20261213/agentops-98304.i32`, SHA256 `1eb2c4ee1e6b656c1420b38ea79bc4f8f3a01292db2b84ce5cddbdd8862a80dc`. Same read-only directory as R18 drafter. Validate with `python3 -B bench/qwen4_decode/swift19_ids.py PATH`; runtime FNV is not a cryptographic pin.
+- [Live](goals/2026-12-13-swift19-live.json) and [gates](goals/2026-12-13-swift19-gates.json). Compose validation, health, SHA, auth/rejection and warm continuation passed.
+
+## Rollback to Swift R18
+
+Check traffic, leases and holders first. In `~/strata`, run `./stratactl rollback compose.yaml.before-swift19-c8505a95-20261213`, then verify live SHA, health, auth and warm reuse. No existing model or configuration was overwritten.
+
 **2026-12-13 01:40 UTC+3: Swift R18** `dce0edad7142110165a87a447e3df7cd80af08cd`, merged as `ffb3e611`. R17 + `STRATA_Q4_FURNACE=1`, `STRATA_DYMOO=1`, native single-file drafter. Keep original Swift target, IQ4_NL Engram, full vocabulary heads, cache6 and HIP 7.14 segmented scheduling. No driver change.
 
 - `~/strata/releases/gfx906-qwen4-pp4-live-dce0edad-20261213-v1/strata`, SHA256 `c6ec21c4008136e619d35f8a9d7bd881cac7c7255cea84339f6af6980a9f0be4`.

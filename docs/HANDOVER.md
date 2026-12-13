@@ -13,7 +13,7 @@
 
 ## Working production
 
-[Installed release and rollback](OPERATIONS.md): **Swift R18**, `dce0edad`, ELF `c6ec21c4…`, JSON `79a308b7…`, original IQ4_NL Engram, Dymoo attn_mix FFN Q4, cache6/16384/parking0. Check real status. **Prioritize AgentOps English reasoning and code**; Russian is rare, report separately. [Live](goals/2026-12-13-swift18-live.json): basic 8/8 at 209.38 t/s, advanced 8192/low 2/4 at 169.09 on successes. [State, 350K, replay, V8](goals/2026-12-13-swift18-gates.json). Keep independent tiers and budgets. Full goal remains open.
+[Installed release and rollback](OPERATIONS.md): **Swift R19**, `c8505a95`, ELF `95f8cd8d…`, JSON `d4ff69c4…`, original IQ4_NL Engram, Dymoo attn_mix FFN Q4, compact HEAD4 with resident fallback, cache6/16384/parking0. Check real status. **Prioritize AgentOps English reasoning and code**; Russian is rare, report separately. [Live](goals/2026-12-13-swift19-live.json): basic 8/8 at 210.64 t/s, advanced 8192/low 2/4 at 170.10 on successes. [State, 350K, replay, V8](goals/2026-12-13-swift19-gates.json). Keep independent tiers and budgets. Full goal remains open.
 
 ## Critical path and architectural freedom
 
