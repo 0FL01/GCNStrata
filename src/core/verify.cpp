@@ -1640,6 +1640,11 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     } else {
                         ple_block(ple_ + t * N, Rt(t), hist, pw, po, ss.ple.scratch, cs);
                     }
+                    if (!t && !batched && !ple_batch_kv) {
+                        auto base = static_cast<float*>(ss.ple.scratch);
+                        snap(l,tb,18000,base,HC*N);
+                        snap(l,tb,27000,base+5*HC*N,N);
+                    }
                     ple_history_advance(hist, normalized, cs);
                 } catch (const std::exception& e) {
                     err = std::string("verify PLE: ") + e.what();
@@ -2845,6 +2850,13 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         }
         if (remote_opt_) remote_opt_->combine(bo_ + tb * N, y_dummy_ + tb * N, tb, n,
                               device_plan_ ? skip_ + grp : nullptr, ring, cs);
+        snap(l,tb,30000,all_parts,K*N);
+        snap(l,tb,46400,shared_,N);
+        snap(l,tb,48500,R_,N*HC);
+        if(q8_sources_) {
+            snap(l,tb,57000,nat_xq_,64*9);
+            snap(l,tb,57600,static_cast<float*>(static_cast<void*>(hit_scratch_))+3*n*8*512,8*16*9);
+        }
         snap(l,tb,12288,logits_,NE);
         snap(l,tb,12544,ids_,K);
         snap(l,tb,12552,w_,K);

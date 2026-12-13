@@ -13601,7 +13601,7 @@ int main(int argc, char** argv) {
                     std::printf("ERR %s\n", drive.d.failed && drive.d.fail ? drive.d.fail : err.c_str());
                     return 1;
                 }
-                if (std::getenv("STRATA_LOC") && produced_n <= 6) {
+                if (std::getenv("STRATA_LOC") && produced_n <= 1) {
                     std::vector<float> h(ver.vocab());
                     char path[128]; snprintf(path,sizeof(path),"/loc/head.%lld.%d",(long long)p,T);
                     auto file=std::fopen(path,"wb");

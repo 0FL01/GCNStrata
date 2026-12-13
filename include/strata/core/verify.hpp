@@ -761,7 +761,7 @@ private:
     // device
     // Private numerical diagnostic; one fixed slot per physical layer.
     float* loc_rows_ = nullptr;
-    static constexpr int loc_stride = 32768;
+    static constexpr int loc_stride = 61440;
     void* arena_ = nullptr;
     int32_t *tok_ = nullptr, *step_ = nullptr, *pos_ = nullptr, *commit_ = nullptr;
     float *ple_ = nullptr, *emb_ = nullptr, *R_ = nullptr, *mixed_ = nullptr, *bo_ = nullptr;
