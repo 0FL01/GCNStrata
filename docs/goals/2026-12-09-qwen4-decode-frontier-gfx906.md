@@ -1,6 +1,6 @@
 # Qwen4 multi-GPU architecture frontier
 
-Architectural execution resumed, **2026-12-11 (UTC+3)**, from clean `16cd0abe` after the reset. Swift R23 exceeds 200 t/s on both tier totals, not every run or task.
+Architectural execution resumed, **2026-12-11 (UTC+3)**, from clean `16cd0abe` after the reset. Prior Q4 R23 rates are historical, not the current Q8 baseline.
 
 ## Active contract — Swift frontier, 2026-12-12
 
@@ -41,7 +41,7 @@ Old MMQ bit identity, reduction order, modality rebind, Resident Dual/host-one a
 
 ## Production and hardware budget
 
-- **R23 DOT2 + resident CPU Vision baseline:** JSON `91b917ac…`, PP4 `bfc8fe6c`, ELF `e16cb443…`, all 10,240 experts resident, 350000 context, INT8 KV, cache **6/16384/parking0**. [Operations and rollback](../OPERATIONS.md).
+- **Last qualified selection, not live status** ([Q8 gate interruption and recovery](2026-12-13-q8-direct.md)): R23 DOT2 + resident CPU Vision, JSON `91b917ac…`, PP4 `bfc8fe6c`, ELF `e16cb443…`, all 10,240 experts resident, 350000 context, INT8 KV, cache **6/16384/parking0**. [Operations and rollback](../OPERATIONS.md).
 - [Engram-only A/B](2026-12-12-engram-r12.json): keep the original IQ4_NL second shard. With Swift trunk fixed, IQ4_NL vs Swift Q8_0 solved **8/16 vs 6/16** in the full ABBA, **102.778 vs 128.106 s** across six paired successes. Advanced-only at 8192/low **2/4 vs 0/4**; at 4096/none both 0/4. Production unchanged.
 - [Live ABBA, expanded suite](2026-12-12-swift-hard-r12.json): 4/8 solved each round by each shard at 4096/low. Swift on the four common successes **180.185 t/s, 141.293 s** vs original 162.817/217.790 summed over two rounds. No suite TTCR; all advanced attempts truncated. [Advanced-only](2026-12-12-swift-extended-r12.json): 8192/low Swift 2/4 vs original 0/4, 4096/none both 0/4. [Swift state and capacity](2026-12-12-swift-gates-r12.json): own replay 25/25 application and usage, adaptive counters varied. Both 349000+16 fills followed by 349015 reuse + read1 passed.
 - Historical [R12](2026-12-12-architectural-frontier-r12.json) on the original first shard: 162.704 t/s, 216.977 s on two rounds of four tasks. The Swift switch changes trajectories; it is not a kernel speedup. Do not substitute its prices for Swift.

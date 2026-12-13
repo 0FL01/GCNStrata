@@ -564,3 +564,7 @@ AgentOps basic 8/8 255.34 t/s TTCR sum 122.699 s; advanced solved only 2/4 200.1
 ## 2026-12-13 — Q8 Direct selected, J24 for small groups
 
 [Isolation](2026-12-13-q8-isolation.md) · [independent sampled xhigh](2026-12-13-q8-sampled.json). Exact nonrouted binding checks, expert oracle and all logits at two anchors rule out a simple DFlash/slot bug there. The first expert-only divergence is L0 MoE; embedding and PLE independently change top-1. The low failures remain failures. Full Q8 Direct and Q4 each solved 4/4: 9679 vs 14502 generated, 105.62 vs 141.47 s. Direction reversed at the second seed. Treat as pilot evidence only. G32 is faster but 3/4, no gate transfer. Prefer better wave utilization over duplicating HBM weights: J24 halves the T512 bucket chain even though fetch bytes hardly change. Preserve GGUF payloads and private captures. From now on compare new work against full Q8, not Q4 trajectories.
+
+## 2026-12-13 — Direct J24 release gates interrupted
+
+[Qualification record](2026-12-13-q8-direct.md). Frozen source `777e72e0`, ELF `4c54f487…`. Bulk and mixed 9/9 passed. The amude reverse tunnels disappeared during the capacity stage. No final receipt retrieved, no promotion or verified restoration. Reconcile ownership and health before resuming; preserve the Q4 rollback intact. No conclusion on the cause of the disconnect.

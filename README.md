@@ -2,7 +2,7 @@
 
 GCNStrata is an inference engine for **AMD Vega20 / gfx906**. Active development targets **Qwen4-35B-A3B text-first inference** on four 16 GiB GPUs, with all 10,240 experts resident, PP4 and 350K context. The objective is **≥200 generated tokens/s single-stream on correctly completed real AgentOps tasks**.
 
-Start with the [execution context](docs/goals/2026-12-09-qwen4-decode-frontier-gfx906.md) and [handover](docs/HANDOVER.md). The [deployed cache6 release](docs/OPERATIONS.md) reached 125.956 generated t/s across eight correct direct AgentOps tasks. Current source is not automatically a qualified deployment.
+Start with the [execution context](docs/goals/2026-12-09-qwen4-decode-frontier-gfx906.md) and [handover](docs/HANDOVER.md). The [full Swift Q8_0 Direct baseline](docs/goals/2026-12-13-q8-direct.md) targets lower time to correct results on sampled xhigh English reasoning and code. Check [deployment and rollback](docs/OPERATIONS.md) separately: candidate source is not an installed release.
 
 ## Build
 
@@ -27,7 +27,7 @@ A gfx906-capable HIP compiler and matching rocBLAS/hipBLAS libraries must alread
 - [Deployment and recovery](docs/OPERATIONS.md): the existing installed `stratactl` route.
 - [Runtime configuration](docs/RUNTIME_CONFIGURATION.md) and [prefix-cache regression](docs/PREFIX_CACHE_QUALIFICATION.md): ordinary serving requires working cache6 continuation.
 
-The owner permits native arithmetic changes and has retired historical vision, modality rebinding, old drafter alternates and SAVE-format compatibility as Qwen4 obligations. Own numerical/state correctness and real task quality remain required; see [AGENTS.md](AGENTS.md).
+Native arithmetic changes are allowed. Keep resident CPU Vision, warm continuation and the original IQ4_NL Engram. Own numerical/state correctness and real task quality remain required; see [AGENTS.md](AGENTS.md).
 
 ## Reference
 
