@@ -1232,8 +1232,6 @@ class StrataEngine:
         # extends: no conversation checkpoint for it (#830).  It still reuses a cached prefix.  Absent = as before.
         if sampling.get("strata_checkpoint") is False:
             keys += " ckpt=0"
-        if sampling.get("_checkpoint_wrap") is True:
-            keys += " wrap_ckpt=1"
         # #2228: the pictures' keys (hex, in prompt order): the engine matches a picture by them, not by its embeddings
         ik = sampling.get("strata_img_keys")
         if isinstance(ik, list) and ik and all(isinstance(k, str) and k and all(c in "0123456789abcdef" for c in k)
@@ -5056,11 +5054,6 @@ class Service:
                         if stops is not None and stops.hit is not None:
                             finish = "stop"
                             break
-                        if (wrap and cap_budget and natural_end and budget_env.get("STRATA_SWIFT_CYCLE") == "1"
-                                and sampling.get("strata_checkpoint") is not False):
-                            # Only the committed prefix of the previous GEN is stable. The
-                            # template can change the end of the injected closing text.
-                            sampling = {**sampling, "_checkpoint_wrap": True}
                         prompt = prompt + seg + extra
                     if cancel.is_set():
                         finish = "cancel"

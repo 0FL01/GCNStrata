@@ -237,11 +237,6 @@ class BudgetDoneTests(unittest.TestCase):
             self.assertEqual(semantic(base[2]), semantic(events))
             self.assertEqual(eng.ends[0]['natural_done'], temp == 0)
             self.assertEqual(eng.calls[1]['ids'], base[0].calls[1]['ids'])
-            keys = [eng.sampling_keys(c['sampling']) for c in eng.calls]
-            self.assertNotIn('wrap_ckpt=', keys[0])
-            self.assertEqual('wrap_ckpt=1' in keys[1], temp == 0)
-        eng, *_ = fixture(self.LONG, before=swift, sampling={'strata_checkpoint': False})
-        self.assertNotIn('wrap_ckpt=', eng.sampling_keys(eng.calls[1]['sampling']))
 
     def test_model_engine_env_enables_with_parent_off(self):
         def engine_env(eng, svc, cancel):
