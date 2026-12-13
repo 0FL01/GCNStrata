@@ -13340,6 +13340,17 @@ int main(int argc, char** argv) {
             if (!phase_request(true, resume > 0)) {
                 std::printf("ERR %s\n", err.c_str()); return 1;
             }
+            // Lab only: timestamps already sampled on the normal decode path.
+            // No per-window I/O. Report cumulative endpoints after decode, so
+            // subtraction in the reader telescopes even after rounding.
+            struct NumericSpan {
+                int width, accepted;
+                int64_t produced, end_us, verify_us, commit_us, draft_us;
+            };
+            const bool trace_windows = df2 && std::getenv("STRATA_NUMERIC_WINDOWS");
+            std::vector<NumericSpan> spans;
+            if (trace_windows) spans.reserve(std::min<int64_t>(max_new, 65536));
+            const int64_t trace_pos = p;
             const Clock::time_point d0 = Clock::now();
             // STRATA_DFLASH2 state of this request: the drafter's context reaches df2_hi (-1: empty); df2_k proposals for
             // the next window are in drafts[0..df2_k)
@@ -13744,6 +13755,11 @@ int main(int argc, char** argv) {
                     dt_run += msd(tw0, tw1); dt_commit += msd(tw1, tw2); dt_draft += msd(tw2, tw3);
                     if (df2 && !df2_cost_by_width && !first_window) df2_pol.observe_cost(T, msd(tw0, tw2));
 
+                    if (trace_windows && spans.size() < 65536) {
+                        auto us = [](auto d) { return std::chrono::duration_cast<std::chrono::microseconds>(d).count(); };
+                        spans.push_back({merged ? 1 : T, merged ? 0 : a, produced_n,
+                                         us(tw3-d0), us(tw1-tw0), us(tw2-tw1), us(tw3-tw2)});
+                    }
                     ++dec_windows; dec_T += merged ? 1 : T;   // a merged window's prompt rows are not decode rows
                 }
                 pcie_auto_step(req_pcie_frac);   // the default share, refined from the CPU pool's speed (PcieAuto); a request's own share is left alone
@@ -13776,6 +13792,15 @@ int main(int argc, char** argv) {
                 df2_tap_carry.publish(int64_t(consumed.size()), !cancelled && !nf_hit && req_ckpt);
             }
             const double decode_ms = std::chrono::duration<double, std::milli>(Clock::now() - d0).count();
+            if (trace_windows) {
+                std::fprintf(stderr, "SPAN24 %lld %d %lld %lld %lld %lld %lld\n", (long long)trace_pos,
+                    int(req_sp.greedy), (long long)dec_windows, (long long)produced_n, (long long)draft_accepted,
+                    (long long)draft_offered, (long long)(decode_ms * 1000 + 0.5));
+                for (const auto& r : spans)
+                    std::fprintf(stderr, "WIN24 %d %d %lld %lld %lld %lld %lld\n", r.width, r.accepted,
+                        (long long)r.produced, (long long)r.end_us, (long long)r.verify_us,
+                        (long long)r.commit_us, (long long)r.draft_us);
+            }
             // the last commit (set_commit_async): the session is complete before anything reads or copies it
             if (!ver.wait_commit(err)) {
                 std::printf("ERR %s\n", err.c_str());
