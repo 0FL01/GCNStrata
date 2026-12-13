@@ -3710,6 +3710,19 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 return !stp || !stp->lora || adapter([&] { return m.loop_rows->add_f16(*stp,target,x,xs,y,ys,(int)T); },"LoRA f16");
             };
             if (l == std::max<int64_t>(LB, 1) && !ple_land()) return false;   // the PLE rows, read from layer 1 on
+            auto snap_row = [&](const char* label, const void* src, int cols, int count) {
+                if (!std::getenv("STRATA_LOC")) return;
+                std::vector<float> h(cols);
+                auto last=static_cast<const unsigned char*>(src)+size_t(count-1)*cols*4;
+                if (cudaStreamSynchronize(m.cs)!=cudaSuccess ||
+                    cudaMemcpy(h.data(),last,cols*4,cudaMemcpyDeviceToHost)!=cudaSuccess)
+                    throw std::runtime_error("private prefill snapshot");
+                char path[160];
+                snprintf(path,sizeof(path),"/loc/p.%lld.%lld.%s",(long long)(p0+T-1),(long long)l,label);
+                auto f = std::fopen(path,"wb");
+                if (!f || std::fwrite(h.data(),4,cols,f)!=size_t(cols) || std::fclose(f))
+                    throw std::runtime_error("private snapshot file");
+            };
             // ---- the PLE block at layer 1, token by token (its conv reads the previous tokens' rows)
             if (l == 1 && ple_on && ple_batch) {
                 // the whole chunk at once, in sub-batches carved from the idle scratch region: the key and value
@@ -3744,6 +3757,11 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     }
                     m.gemm.bf16(e16, pw.value_bf16, val, nb, N, N);
                     if (e16_lo) m.gemm.bf16(e16_lo, pw.value_bf16, val, nb, N, N, 0, 1.0f);
+                    if(s0+nb==T) {
+                        snap_row("ple",emb,N,nb);
+                        snap_row("key",key,HD,nb);
+                        snap_row("val",val,N,nb);
+                    }
                     try {
                         strata::kernels::native_ple_postops_batch(key, m.R + s0 * D, val, ss.ple.hist, pw, qn, gated,
                                                                   gate, (int) nb, m.cs);
@@ -3765,6 +3783,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 }
                 stats_.ms_ple += ms_since(tp);
             }
+            snap_row("r",m.R,D,T);
             for (int half = 0; half < 2; ++half) {
                 // ---- the hyper-connection read of this half
                 const char* pre = half == 0 ? "hc_attn_" : "hc_ffn_";
@@ -3953,6 +3972,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                              m.mixed_bf_lo);
                 }
 
+                snap_row(half?"ff":"mix",m.mixed,N,T);
                 if constexpr (strata::kernels::dflash_qwen::kBlockInput) {
                     if (half == 0) {
                         const int tk = strata::kernels::dflash_qwen::tap_of_layer(l - 1);
@@ -4351,6 +4371,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     pt.mark(kPfRouter, cs);
                     if (!bf16_proj(m.gemm, wr, m.mixed_bf, m.logits, T, v.name("ffn_gate_inp.weight"), err, 0, m.mixed_bf_lo)) return false;
                     if (!lora(LoopTarget::Router,m.mixed,N,m.logits,g.n_expert)) return false;
+                    snap_row("router",m.logits,g.n_expert,T);
                     route(m.logits, m.ids, m.w, T, m.g->n_expert, m.cs);
                     // RESEARCH HOOK (141-research, opt-in, never on by default): STRATA_DBG_FEAT=<file> dumps, per MoE layer and chunk,
                     // the routed ids + weights (and for the layers in STRATA_DBG_FEAT_LAYERS the router-input hidden state, bf16);
@@ -5809,6 +5830,10 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                          (long long) T);
                         }
                     }
+                }
+                if (half) {
+                    snap_row("ids",m.ids,K,T); snap_row("w",m.w,K,T);
+                    snap_row("bo",m.bo,N,T); snap_row("inj",m.inj,HC,T);
                 }
                 // ---- the hyper-connection write of this half; F-2: fused with the next half's norm when nothing else
                 // touches R in between (not the stage's last half, not before the PLE block of layer 1, not under a

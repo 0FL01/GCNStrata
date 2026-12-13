@@ -724,6 +724,7 @@ Verifier::~Verifier() {
     for (cudaEvent_t e : df_join_)
         if (e) cudaEventDestroy(e);
     hs_free();   // STRATA_GFX906_HEAD_SPLIT
+    if (loc_rows_) cudaFree(loc_rows_);
     if (arena_) cudaFree(arena_);
     if (hcount_d_) cudaFree(hcount_d_);
     void* hosts[] = {h_tok_, h_step_, h_pos_, h_commit_, h_ple_, h_out_, h_x_, h_ids_, h_w_, h_seq_, h_flag_, h_ymiss_,
@@ -976,6 +977,13 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
     if (cudaMalloc(&arena_, count.used) != cudaSuccess) {
         err = "verify: the device arena (" + std::to_string(count.used >> 20) + " MiB) does not fit";
         return false;
+    }
+    if (std::getenv("STRATA_LOC")) {
+        constexpr size_t bytes = 40 * loc_stride * sizeof(float);
+        if (N != 2048 || HC != 4 || K != 8 || g.n_layers != 40 ||
+            cudaMalloc((void**)&loc_rows_, bytes) != cudaSuccess || cudaMemset(loc_rows_,0,bytes) != cudaSuccess) {
+            err="localization buffer"; return false;
+        }
     }
     cudaMemset(arena_, 0, count.used);
     if ((hflag_out_d_ != nullptr || cycle::enabled()) && hcount_d_ == nullptr) {   // the overlapped split's hand-off counter
@@ -1242,6 +1250,18 @@ const float* Verifier::final_R(int t) const { return R_ + (size_t) t * (size_t) 
 // so the CPU computes A's experts of layer l while the GPU runs B's mixer and router of layer l, and B's experts
 // while the GPU combines A and runs A's layer l+1.  B's mixer only needs A's mixer of the same layer (K/V, GDN
 // state), never A's experts, so nothing waits that did not wait before.  Every token's arithmetic is unchanged.
+bool Verifier::loc_dump(int pos, int width) {
+    if (!loc_rows_) return false;
+    const OnDevice guard(device_);
+    std::vector<float> h(40*loc_stride);
+    if(cudaMemcpy(h.data(),loc_rows_,h.size()*4,cudaMemcpyDeviceToHost)!=cudaSuccess) return false;
+    char path[128];
+    snprintf(path,sizeof(path),"/loc/d.%d.%d.%d",pos,width,device_);
+    auto f = std::fopen(path,"wb");
+    if (!f || std::fwrite(h.data(),4,h.size(),f)!=h.size() || std::fclose(f)) return false;
+    return !next_ || next_->loc_dump(pos,width);
+}
+
 bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     using namespace strata::kernels;
     const ModelGeometry& g = *g_;
@@ -1492,6 +1512,11 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     int front_pairs = 0, rope_pairs = 0;
 #endif
     // ---------------------------------------------------------------- pre(l, group): up to the ring
+    auto snap = [&](int l, int tb, int at, const void* src, int words) {
+        if (loc_rows_ && !tb && cudaMemcpyAsync(loc_rows_+l*loc_stride+at,src,words*4,
+                                              cudaMemcpyDeviceToDevice,cs)!=cudaSuccess)
+            throw std::runtime_error("snapshot copy");
+    };
     auto pre = [&](int64_t l, int grp) -> bool {
         const int tb = tb_[grp], te = te_[grp], n = te - tb;
         const LoopStep* loop = loop_steps_ ? loop_steps_+(l-lb_) : nullptr;
@@ -1570,6 +1595,11 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             // below (the norms divide at run time as its norms do; the history advances token by token), which also
             // writes the commit's history snapshots.  Scratch: layer 0's expert rows, combined by now, and the
             // hyper-connection read's `lo_`, which the read below rewrites.
+            snap(l,tb,15000,ple_,N);
+            if (ple_batch_kv || batched) {
+                snap(l,tb,18000,ple_batch_kv ? xn_ : ple_key_,HC*N);
+                snap(l,tb,27000,ple_batch_kv ? z_ : ple_val_,N);
+            }
             static const bool ple_post_env = [] {
                 const char* e = std::getenv("STRATA_DF_PLE");
                 return e != nullptr && std::atoi(e) != 0;
@@ -1665,6 +1695,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         };
         const bool q8_attn = gr_read_group(0, pending, inj2_, inj_);   // true: xq_ holds mixed's q8_1 (STRATA_QFUSE)
         if (!hc_capture_ok) return false;
+        snap(l,tb,0,R_,HC*N);
+        snap(l,tb,8192,mixed_,N);
         // DFlash2: the first read of layer l folded layer l-1's FFN write into R, so R is layer l-1's full residual here
         if (const int tk = strata::kernels::dflash_qwen::tap_of_layer(l - 1); tk >= 0 && taps_ != nullptr) {
             constexpr int KT = strata::kernels::dflash_qwen::kTaps;
@@ -2379,6 +2411,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         phase_stamp(Q4Phase::MixerDone, int(l));
         const bool q8_ffn = gr_read_group(1, true, inj_, inj2_);   // true: nat_xq_ holds the MoE input's q8_1 (STRATA_QFUSE)
         if (!hc_capture_ok) return false;
+        snap(l,tb,10240,mixed_,N);
         stamp(l, 32, grp);   // the profile only: the FFN-side read ends here, the router starts
         // with CPU experts in the window the shared expert forks off once the doorbell is published (it no longer
         // competes with it for the GPU's first microseconds); STRATA_SH_FORK_LATE=0 forks at the top as before
@@ -2811,6 +2844,11 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         }
         if (remote_opt_) remote_opt_->combine(bo_ + tb * N, y_dummy_ + tb * N, tb, n,
                               device_plan_ ? skip_ + grp : nullptr, ring, cs);
+        snap(l,tb,12288,logits_,NE);
+        snap(l,tb,12544,ids_,K);
+        snap(l,tb,12552,w_,K);
+        snap(l,tb,12600,bo_,N);
+        snap(l,tb,14648,inj2_,HC);
         if (!moe_capture_.record((int)l, T, tb, n, G, !batch_rec_ && !loop_steps_ && !remote_opt_,
                                  sg_gated_[grp], ar_on(), mixed_ + tb * N, ids_ + tb * K,
                                  w_ + tb * K, shared_ + tb * N, sh_g_ + tb, bo_ + tb * N, cs, err)) return false;

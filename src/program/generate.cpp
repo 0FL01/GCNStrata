@@ -13594,6 +13594,15 @@ int main(int argc, char** argv) {
                     std::printf("ERR %s\n", drive.d.failed && drive.d.fail ? drive.d.fail : err.c_str());
                     return 1;
                 }
+                if (std::getenv("STRATA_LOC") && produced_n <= 6) {
+                    std::vector<float> h(ver.vocab());
+                    char path[128]; snprintf(path,sizeof(path),"/loc/head.%lld.%d",(long long)p,T);
+                    auto file=std::fopen(path,"wb");
+                    if (!file || !ver.loc_dump(p,T) || !ver.copy_logits(0,h.data()) ||
+                        std::fwrite(h.data(),4,h.size(),file)!=h.size() || std::fclose(file)) {
+                        std::printf("ERR private head copy\n"); return 1;
+                    }
+                }
                 if (aflipped) apply_pending(true);   // 0.1.43: every layer's copies were waited for in the window; the bookkeeping now
                 // Diagnostics (as in generate): STRATA_DUMP_FIRST_LOGITS=<path> writes the logits of each request's first
                 // window to <path>.<n>, so the prompt paths (a peer card's share, a split) can be compared by KL

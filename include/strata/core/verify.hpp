@@ -184,6 +184,7 @@ public:
     bool swift_eligible() const { return next_ ? next_->swift_eligible() : top_eligible(); }
     // Freeze PP2's tap graph key before capture/prelaunch, not when the first
     // request happens to set its sampler. PP3 already keys on top_active(T).
+    bool loc_dump(int pos, int width);
     void picks_only(bool on) {
         if (!next_) picks_only_ = on;
         else {
@@ -757,6 +758,9 @@ private:
     float* h_ymiss_ = nullptr;   float* m_ymiss_ = nullptr;     // T * k * n_embd
 
     // device
+    // Private numerical diagnostic; one fixed slot per physical layer.
+    float* loc_rows_ = nullptr;
+    static constexpr int loc_stride = 32768;
     void* arena_ = nullptr;
     int32_t *tok_ = nullptr, *step_ = nullptr, *pos_ = nullptr, *commit_ = nullptr;
     float *ple_ = nullptr, *emb_ = nullptr, *R_ = nullptr, *mixed_ = nullptr, *bo_ = nullptr;
