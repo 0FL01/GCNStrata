@@ -64,12 +64,12 @@ struct Fixture {
     }
 };
 
-// The seven admitted gfx906 choices. Only this CPU mapping oracle supplies
+// Seven K/IQ widths, eleven for Q8_0. Only this CPU mapping oracle supplies
 // stand-in LDS bytes; device code independently selects from the pinned GGML
 // configuration and verifies the real visible-device LDS limits.
 static mmq::LaunchReceipt select_reference(int type, int rows) {
     int wi = 0, best = INT_MAX;
-    for (int k = 0; k < 7 && best > 1; ++k) {
+    for (int k = 0; k < (type == 8 ? mmq::kQwen4BucketWidths : 7) && best > 1; ++k) {
         const int n = (rows+plan::qwen4_bucket_widths[k]-1)/plan::qwen4_bucket_widths[k];
         if (n < best) {wi = k; best = n;}
     }
@@ -78,8 +78,9 @@ static mmq::LaunchReceipt select_reference(int type, int rows) {
                           {64,64,64,64,64,64,64},{64,128,64,128,64,64,128}};
     const int j = plan::qwen4_bucket_widths[wi];
     mmq::LaunchReceipt t;
-    t.i = is[ti][wi]; t.j = j;
+    t.i = type == 8 ? 128 : is[ti][wi]; t.j = j;
     t.threads = (ti == 1 && j == 64) || (ti == 3 && (j == 32 || j == 64)) ? 512 : 256;
+    if (type == 8) t.threads = j == 16 ? 256 : 512;
     t.shared_bytes = 16384+size_t(wi)*1024;
     return t;
 }
@@ -94,7 +95,8 @@ static void mapping(Fixture& f, bool down) {
           p.xq == (down ? r.hq : r.xq) && p.dst == (down ? r.down : r.gu),"global product addresses");
     using Tile = std::tuple<int,int,int,int,int>; // active expert ordinal, I-row, absolute start, I, J
     std::vector<Tile> expected, got;
-    uint64_t rectangles[7] = {}, full[7] = {}, tail[7] = {}, experts[7] = {};
+    constexpr int widths = mmq::kQwen4BucketWidths;
+    uint64_t rectangles[widths] = {}, full[widths] = {}, tail[widths] = {}, experts[widths] = {};
     for (size_t first = 0; first < r.order_count; first += 16) {
         const size_t end = std::min(first+16,r.order_count);
         int mx = 0;
@@ -109,7 +111,7 @@ static void mapping(Fixture& f, bool down) {
             for (int i = 0; i < p.w_rows; i += t.i) expected.emplace_back(z,i,start,t.i,t.j);
         }
     }
-    for (int wi = 0; wi < 7; ++wi) {
+    for (int wi = 0; wi < mmq::kQwen4BucketWidths; ++wi) {
         const auto& b = set.plans[wi]; const auto& v = set.launch[wi]; const auto& t = v.tile;
         check(v.launches == 0,"planning is not launch evidence");
         check(v.full_groups == full[wi] && v.tail_groups == tail[wi] && v.experts == experts[wi],"original group counts");
@@ -203,7 +205,7 @@ static void admission() {
 
 static void trace_and_bad_selector() {
     Fixture f(257,12,13,63,1,1);
-    for (int fault = 0; fault < 4; ++fault) {
+    for (int fault = 0; fault < 5; ++fault) {
         plan::Qwen4BucketSet gu, down;
         check(plan::qwen4_bucket_plan(f.r,false,select_reference,gu),"GU preflight");
         auto bad = [&](int t,int n) {
@@ -212,6 +214,7 @@ static void trace_and_bad_selector() {
             if (fault == 1) c.i = 32;
             if (fault == 2) c.threads = 128;
             if (fault == 3) c.shared_bytes = 0;
+            if (fault == 4) c.j = 128; // Q8-only width
             return c;
         };
         check(!plan::qwen4_bucket_plan(f.r,true,bad,down),"bad down tile admitted");
@@ -221,13 +224,13 @@ static void trace_and_bad_selector() {
     check(plan::qwen4_bucket_plan(f.r,false,select_reference,gu),"trace GU plan");
     check(plan::qwen4_bucket_plan(f.r,true,select_reference,down),"trace down plan");
     mmq::Qwen4BucketReceipt r;
-    for (int wi = 0; wi < 7; ++wi) {r.gu[wi] = gu.launch[wi]; r.down[wi] = down.launch[wi];}
+    for (int wi = 0; wi < mmq::kQwen4BucketWidths; ++wi) {r.gu[wi] = gu.launch[wi]; r.down[wi] = down.launch[wi];}
     strata::prefill::detail::PpTrace trace(1,0,0,10,0,257,false);
     trace.begin = 1;
     trace.mmq_bucket(r);
     check(trace.mmq_counts.empty(),"planned but unlaunched buckets recorded");
     uint64_t expected_launches = 0;
-    for (int wi = 0; wi < 7; ++wi) {
+    for (int wi = 0; wi < mmq::kQwen4BucketWidths; ++wi) {
         if (gu.plans[wi].n) {r.gu[wi].launches = 1; ++expected_launches;}
         if (down.plans[wi].n) {r.down[wi].launches = 1; ++expected_launches;}
     }
@@ -249,7 +252,7 @@ static void trace_and_bad_selector() {
 int main() {
     try {
         admission();
-        const int pairs[3][2] = {{12,13},{23,13},{13,14}};
+        const int pairs[][2] = {{8,8},{12,13},{23,13},{13,14}};
         for (const auto& pair : pairs) for (int t : {32,33,257,2560,4096})
             for (int experts : {8,17,31,33,63,127,255,256}) for (int distribution : {0,1}) for (int sort : {0,1,2}) {
                 Fixture f(t,pair[0],pair[1],experts,distribution,sort);
@@ -258,7 +261,7 @@ int main() {
         trace_and_bad_selector();
         std::cout << "{\"status\":\"pass\",\"invalid_admission_cases\":" << rejected
                   << ",\"mapping_cases\":" << mappings << ",\"useful_tiles_checked\":" << tiles_checked
-                  << ",\"invalid_down_selectors\":4,\"actual_launch_trace_gate\":true,\"gpu_numeric_parity\":\"not_run\"}\n";
+                  << ",\"invalid_down_selectors\":5,\"actual_launch_trace_gate\":true,\"gpu_numeric_parity\":\"not_run\"}\n";
         return 0;
     } catch (const std::exception& e) {std::cerr << "FAIL: " << e.what() << '\n'; return 1;}
 }

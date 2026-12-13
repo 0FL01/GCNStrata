@@ -882,6 +882,9 @@ struct Prefill::Impl {
     core::ExpertSource* src = nullptr;
     const core::ExpertCache* cache = nullptr;
     const int32_t* host_res = nullptr;
+    // Immutable Swift Q8 owner-local rows, indexed by session ordinal, not physical layer.
+    std::vector<int32_t> q8_slots;
+    std::vector<const uint8_t*> q8_sources;
     int64_t T = 0, T_max = 0;
     bool borrowed = false, borrow_spill = false;
     cudaStream_t cs = nullptr, copy = nullptr;
@@ -1227,7 +1230,7 @@ const MmqPlan& mmq_plan() {
             for (int64_t l = 0; l < layers; ++l) {
                 const auto& f = lay.fmt[(size_t) l];
                 const int gt = f.gu_type, dt = f.d_type;
-                const bool pair = (gt == 12 && dt == 13) || (gt == 23 && dt == 13) || (gt == 13 && dt == 14);
+                const bool pair = (gt == 8 && dt == 8) || (gt == 12 && dt == 13) || (gt == 23 && dt == 13) || (gt == 13 && dt == 14);
                 if (!p.layer[(size_t) l] || !pair || f.n_embd != N || f.n_ff != kFF || f.tail_off ||
                     !mmq::qwen4_tab_fits(gt, kFF2, N) || !mmq::qwen4_tab_fits(dt, N, kFF) ||
                     f.up_off != mmq::matrix_bytes(gt, kFF2, N) / 2 || f.down_off != 2 * f.up_off ||
@@ -1264,7 +1267,7 @@ const MmqPlan& mmq_plan() {
             for (int64_t l = 0; l < layers; ++l) {
                 const auto& f = lay.fmt[(size_t) l];
                 const int gt = f.gu_type, dt = f.d_type;
-                const bool pair = (gt == 12 && dt == 13) || (gt == 23 && dt == 13) || (gt == 13 && dt == 14);
+                const bool pair = (gt == 8 && dt == 8) || (gt == 12 && dt == 13) || (gt == 23 && dt == 13) || (gt == 13 && dt == 14);
                 if (!p.layer[(size_t)l] || !pair || f.n_embd != N || f.n_ff != kFF || f.tail_off ||
                     !mmq::qwen4_group_sort_fits(gt, kFF2, N) || !mmq::qwen4_group_sort_fits(dt, N, kFF)) continue;
                 p.qwen4_sort[(size_t)l] = 1;
@@ -1382,6 +1385,63 @@ bool Prefill::init(const core::WeightTable& wt, const core::ModelGeometry& g, co
                    ss.gdn_alloc != core::cycle::gbase(owner+1) - ss.gdn_ord0)) {
         err = "prefill: Swift cycle requires four original ten-layer Qwen4 session budgets";
         return false;
+    }
+    const char* q8_env = std::getenv("STRATA_Q8_DIRECT512");
+    const bool q8_requested = q8_env && !std::strcmp(q8_env, "1");
+    m.q8_slots.clear();
+    m.q8_sources.clear();
+    if (cyclic || q8_requested || (core::kQ4Lite && g.n_layers == 40)) {
+        const auto& layout = strata::kernels::cpu::expert_layout();
+        const bool q8 = std::any_of(layout.fmt.begin(), layout.fmt.end(),
+            [cyclic](const auto& f) { return (f.gu_type == 8 && f.d_type == 8) ||
+                (cyclic && (f.gu_type == 8 || f.d_type == 8)); });
+        if (q8 || q8_requested) {
+            // Apply the same bank contract to the contiguous reference and the cycle.
+            // A mixed trunk or a gathered/FP16 fallback is not Swift Q8.
+            constexpr size_t matrix = 2048 * 512 / 32 * 34;
+            const auto& plan = mmq_plan();
+            if (!core::kQ4Lite || g.n_layers != 40 || serial_stage_ || stage_lb_ != owner * 10 ||
+                stage_le_ != stage_lb_ + 10 || !layout.native || layout.fmt.size() != 40 ||
+                layout.bytes.size() != 40 || layout.n_layers != 40 || layout.n_expert != 256 ||
+                g.n_expert != 256 || chunk < 1 || chunk > 4096 ||
+                g.n_embd != 2048 || g.n_ff != 512 || K != 8 || m.device != owner ||
+                borrow || borrow_spill || m.pp || m.help_pp || helper_ || cpu_share_on() ||
+                !cache || !cache->valid() || !host_res || cache->slots() != 2560 ||
+                cache->resident() != 2560 || !cache->slot_offsets() || plan.fallback ||
+                plan.qwen4_resident.size() != 40 || cache->slot_offsets()[0] != 0 || cache->bytes() <= 0) {
+                err = "prefill: Swift Q8 requires native resident MMQ and 2560 owned slots per GPU";
+                return false;
+            }
+            bool seen[2560] = {};
+            m.q8_slots.resize(2560);
+            m.q8_sources.resize(2560);
+            for (int i = 0; i < 10; ++i) {
+                const int l = cyclic ? core::cycle::layer(owner, i) : int(stage_lb_) + i;
+                const auto& f = layout.fmt[l];
+                if (!plan.qwen4_resident[l] || f.gu_type != 8 || f.d_type != 8 ||
+                    f.gu_row != 64 * 34 || f.d_row != 16 * 34 || layout.bytes[l] != f.bytes ||
+                    f.up_off != matrix || f.down_off != 2 * matrix || f.bytes != 3 * matrix || f.tail_off) {
+                    err = "prefill: Swift Q8 requires raw Q8_0 GU/down resident MMQ at layer " + std::to_string(l);
+                    return false;
+                }
+                for (int e = 0; e < 256; ++e) {
+                    const int slot = host_res[l * 256 + e];
+                    if (slot < 0 || slot >= 2560 || seen[slot] || cache->slot_of(l, e) != slot ||
+                        cache->slot_offsets()[slot] > cache->slot_offsets()[slot+1] ||
+                        cache->slot_offsets()[slot+1] > uint64_t(cache->bytes()) ||
+                        cache->slot_room(slot) < f.bytes || !cache->device_slot(slot) ||
+                        uintptr_t(cache->device_slot(slot)) % 16) {
+                        err = "prefill: Swift Q8 physical bank mismatch at layer " + std::to_string(l);
+                        return false;
+                    }
+                    seen[slot] = true;
+                    m.q8_slots[i * 256 + e] = slot;
+                    m.q8_sources[i * 256 + e] = cache->device_slot(slot);
+                }
+            }
+            std::fprintf(stderr, "strata prefill: Swift Q8 GPU%d resident W8A8 layers=10 slots=2560 payload=%zu\n",
+                         owner, 3 * matrix);
+        }
     }
     if (core::qwen4_affine_gu::config().error) {
         err = core::qwen4_affine_gu::config().error; return false;
@@ -1562,6 +1622,9 @@ bool Prefill::init(const core::WeightTable& wt, const core::ModelGeometry& g, co
         // image its GEMMs read, and set_act_f16 writes that device's symbol
         const core::OnDevice on_stage(m.device);
         m.f16_io = prompt_f16();
+        if (!m.q8_slots.empty() && m.f16_io) {
+            err = "prefill: Swift Q8 does not admit half IO"; return false;
+        }
         m.gemm.set_f16_io(m.f16_io);
         set_act_f16(m.f16_io);
         static const bool f16_range = std::getenv("STRATA_F16_RANGE") != nullptr;   // what reaches FP16's range
@@ -3005,9 +3068,18 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
     const bool forced_single = force_single_, forced_planned = force_planned_;
     Impl& m = *impl_;
     const core::OnDevice on_device(m.device);
+    const bool swift_q8 = !m.q8_slots.empty();
+    if (swift_q8 && (cyclic != core::cycle::enabled() || visit >= 0 || m.loop_plan || m.pp || m.help_pp ||
+                     helper_ || cpu_share_on() || m.borrowed || m.borrow_spill || !m.cache || !m.host_res ||
+                     !m.cache->valid() || m.cache->slots() != 2560 || m.cache->resident() != 2560 ||
+                     !m.cache->slot_offsets() || m.f16_io)) {
+        err = "prefill: Swift Q8 lost its immutable local owner"; return false;
+    }
+    // A visit spans consecutive physical layers and consecutive owner-local slots.
+    const int first_q8_slot = swift_q8 && cyclic ? core::cycle::slot(int(LB)) : 0;
     // A successful visit drains before publishing its slab. On failure the
     // owning cycle joins every worker and checks all three streams per device.
-    if (cyclic) {
+    if (cyclic || swift_q8) {
         int current = -1;
         if (cudaGetDevice(&current) != cudaSuccess || current != m.device) {
             err = "prefill: cannot select Swift cycle device";
@@ -3132,7 +3204,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
     // device error. Never read the affected rows or publish a cyclic slab.
     auto wait_compute = [&] {
         const auto status = cudaStreamSynchronize(cs);
-        if (!cyclic || status == cudaSuccess) return true;
+        if ((!cyclic && !swift_q8) || status == cudaSuccess) return true;
         err = std::string("prefill: Swift cycle compute: ") + cudaGetErrorString(status);
         return false;
     };
@@ -3385,6 +3457,15 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
         // k lands in ring slot k % ring); a copy is issued once the entry `ring` before it is consumed (its slot's
         // `used` event recorded), so the copy stream never waits on an event that is not queued yet
         const strata::kernels::cpu::ExpertLayout& lay0 = strata::kernels::cpu::expert_layout();
+        // Reject even negative slots before the streaming scheduler can stage a miss.
+        // One contiguous comparison per layer; live cache identity is checked at use.
+        if (swift_q8) for (int l = int(LB); l < LE; ++l) {
+            const int i = first_q8_slot + int(l - LB);
+            if (i < 0 || i >= 10 || std::memcmp(m.host_res + l * 256, m.q8_slots.data() + i * 256,
+                                                256 * sizeof(int32_t))) {
+                err = "prefill: Swift Q8 resident map changed at layer " + std::to_string(l); return false;
+            }
+        }
         const bool stream_all = m.ring > STAGE && T >= stream_all_min() && m.src != nullptr;
         // the CPU share: this chunk takes the pool if no other stage of a layer split has it now (released at the end
         // of the chunk, after the last layer's CPU thread is joined)
@@ -3597,7 +3678,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
             if (ms > 250.0 || a != cudaSuccess || b != cudaSuccess)
                 std::fprintf(stderr, "strata pf-step: chunk from token %lld, layer %lld: %s took %.0f ms (%s / %s)\n",
                              (long long) p0, (long long) layer, what, ms, cudaGetErrorString(a), cudaGetErrorString(b));
-            if (!cyclic || (a == cudaSuccess && b == cudaSuccess)) return true;
+            if ((!cyclic && !swift_q8) || (a == cudaSuccess && b == cudaSuccess)) return true;
             err = "prefill: Swift cycle step synchronization failed";
             return false;
         };
@@ -4718,6 +4799,12 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                         const size_t mmq_gub = use_mmq ? mmq::matrix_bytes(mmq_gt, kFF2, N) : 0;
                         const size_t mmq_db = use_mmq ? mmq::matrix_bytes(mmq_dt, N, kFF) : 0;
                         const bool affine_layer = core::qwen4_affine_gu::active_layer(l);
+                        if (swift_q8 && (affine_layer || !use_mmq || !lay.native || mmq_gt != 8 || mmq_dt != 8 ||
+                            !mmq_plan().qwen4_resident[(size_t)l] || helped || rows_cpu || rows_peer ||
+                            !on_peer.empty() || !order_peer.empty() || order.empty() || rows_local != T*K ||
+                            T < 1 || T > 4096 || (stream_all && seq_start[(size_t)vi] != seq_start[(size_t)vi+1]))) {
+                            err = "prefill: Swift Q8 requires a fully local resident MMQ route"; return false;
+                        }
                         if (affine_layer && (!use_mmq || !lay.native || !m.cache || !m.host_res ||
                             m.borrowed || m.borrow_spill || m.pp || m.help_pp || helper_ || helped ||
                             serial_stage_ || loop || visit >= 0 || m.f16_io || rows_cpu || rows_peer ||
@@ -5156,6 +5243,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                         // group's pointer tables give MMQ each expert's own address (group position q), the others are
                         // gathered at compact positions c = 0..ns-1 of the group buffers, as before (same bytes)
                         const bool qwen4_resident = use_mmq && lay.native && m.cache && mmq_plan().qwen4_resident[(size_t) l];
+                        const int q8_base = swift_q8 ? 256 * (first_q8_slot + int(l - LB)) : 0;
                         const bool direct = qwen4_resident || (use_mmq && lay.native && m.cache && mmq_plan().direct[(size_t) l]);
                         const bool ring_layer = !qwen4_resident && direct && prune && group_gather && !m.pp && ring_direct_enabled() &&
                             lay.fmt[(size_t) l].bytes <= lay.max_blob;
@@ -5199,6 +5287,11 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                         // a ring slot or the peer's), which STRATA_MMQ_DIRECT reads in place
                         auto compute = [&](size_t j, const uint8_t* blob_dev, int slot, int32_t cslot, bool hold = false) -> bool {
                             const int32_t e = order[j];
+                            if (swift_q8 && (cslot != m.q8_slots[q8_base+e] || blob_dev != m.q8_sources[q8_base+e] ||
+                                m.cache->slot_of(l,e) != cslot || m.cache->slot_offsets()[cslot+1] <
+                                m.cache->slot_offsets()[cslot] + lay.fmt[l].bytes)) {
+                                err = "prefill: Swift Q8 table source changed at layer " + std::to_string(l); return false;
+                            }
                             pt.mark(kPfDequant, cs);
                             if (use_mmq) {
                                 // gather the expert into its group slot (GGUF blocks, unchanged or converted)
@@ -5430,6 +5523,8 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                 if (slot < 0 || slot >= m.cache->slots() || m.cache->slot_of(l,e) != slot) return false;
                                 r.weights[e] = m.cache->device_slot(slot);
                                 r.room[e] = (size_t)m.cache->slot_room(slot);
+                                if (swift_q8 && (slot != m.q8_slots[q8_base+e] || r.weights[e] != m.q8_sources[q8_base+e]))
+                                    return false;
                             }
                             r.local_map_verified = true;
                             r.region_begin = m.region; r.region_bytes = (size_t)m.region_bytes;
@@ -5452,6 +5547,11 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                             if (trace.begin) trace.mmq_bucket(receipt);
                             return true;
                         };
+                        const bool want_bucket = !affine_layer && mmq::qwen4_bucket_requested() && T >= 32 && T <= 4096;
+                        const bool bucket_done = want_bucket && bucket_layer();
+                        if (swift_q8 && want_bucket && !bucket_done) {
+                            err = "prefill: Swift Q8 bucket rejected at layer " + std::to_string(l); return false;
+                        }
                         if (affine_layer) {
                             // This profile owns the GU and its native activation
                             // arithmetic for both narrow and bulk rows. The
@@ -5514,7 +5614,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                             }
                             stats_.experts_resident += (int64_t)order.size();
                             stats_.experts_direct += (int64_t)order.size();
-                        } else if (mmq::qwen4_bucket_requested() && T >= 32 && T <= 4096 && bucket_layer()) {
+                        } else if (bucket_done) {
                             // All useful GU and down tiles are queued on m.cs.
                             // No streamed entries were admitted, so no credits or
                             // ring release events are bypassed by this branch.

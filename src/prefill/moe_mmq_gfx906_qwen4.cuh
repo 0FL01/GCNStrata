@@ -39,7 +39,7 @@ __global__ void gfx906_qwen4_tab(WeightTab tab, Qwen4TilePlan plan, const int* x
 }
 
 bool qwen4_tab_type(int type) {
-    return type == GGML_TYPE_Q4_K || type == GGML_TYPE_Q5_K ||
+    return type == GGML_TYPE_Q8_0 || type == GGML_TYPE_Q4_K || type == GGML_TYPE_Q5_K ||
            type == GGML_TYPE_Q6_K || type == GGML_TYPE_IQ4_XS;
 }
 
@@ -56,7 +56,12 @@ bool qwen4_tab_config(int type, int64_t rows, int64_t cols) {
             const auto c = ggml_cuda_mmq_get_config((ggml_type)type, j, false, d.cc);
             if (c.type == GGML_TYPE_COUNT || mmq_get_nbytes_shared(c, d.cc) > d.smpbo) continue;
             any = true;
-            if (j > 64 || j == 56 || c.J != j || (c.I != 64 && c.I != 128) ||
+            // Q8_0 also has four wide, non-fallback GCN tiles. Verify the
+            // pinned launch geometry before either direct or sorted use.
+            if (type == GGML_TYPE_Q8_0 && (c.type != type || c.I != 128 ||
+                c.nthreads != (j == 16 ? 256 : 512) || c.occupancy != 2 ||
+                c.sram_layout != GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0)) return false;
+            if ((j > 64 && (type != GGML_TYPE_Q8_0 || j % 16)) || j == 56 || c.J != j || (c.I != 64 && c.I != 128) ||
                 c.K_vram != 256 || (c.nthreads != 256 && c.nthreads != 512) ||
                 c.stream_k || c.fallback || rows % c.I || cols % c.K_vram) return false;
         }
@@ -118,6 +123,15 @@ void run_qwen4_tab(const mmq_args& a, const WeightTab& tab, const int32_t* host_
         }
     };
 #define QWEN4_TAB(J) case J: launch.template operator()<J>(); break
+    if constexpr (T == GGML_TYPE_Q8_0) {
+        if (best > 64) {
+            switch (best) {
+                QWEN4_TAB(80); QWEN4_TAB(96); QWEN4_TAB(112); QWEN4_TAB(128);
+                default: GGML_ABORT("unexpected gfx906 Qwen4 Q8 pointer-table width");
+            }
+            return;
+        }
+    }
     switch (best) {
         QWEN4_TAB(8); QWEN4_TAB(16); QWEN4_TAB(24); QWEN4_TAB(32);
         QWEN4_TAB(40); QWEN4_TAB(48); QWEN4_TAB(64);

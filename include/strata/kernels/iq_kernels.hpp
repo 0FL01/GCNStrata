@@ -62,10 +62,11 @@ bool native_expert_supported(int gu_type, int d_type, int64_t n_embd, int64_t n_
 /// Bytes of scratch `native_expert_grouped` needs for `cap_entries` entries.
 size_t native_expert_scratch_bytes(int64_t cap_entries, int64_t n_ff);
 
-/// Only original IQ4_XS/Q5_K, Q4_K/Q5_K or Q5_K/Q6_K expert bytes.
+/// Only original Q8_0/Q8_0, IQ4_XS/Q5_K, Q4_K/Q5_K or Q5_K/Q6_K expert bytes.
 /// Validate CPU format metadata and GPU layouts against the same extents.
 template<class Layout> bool qwen4_direct512_layout(const Layout& f) {
     size_t gu = 0, down = 0;
+    if (f.gu_type == 8 && f.d_type == 8) { gu = 64 * 34; down = 16 * 34; }
     if (f.gu_type == 23 && f.d_type == 13) { gu = 1088; down = 352; }
     if (f.gu_type == 12 && f.d_type == 13) { gu = 1152; down = 352; }
 #ifdef STRATA_Q6K_EXPERTS
@@ -78,9 +79,12 @@ template<class Layout> bool qwen4_direct512_layout(const Layout& f) {
 
 /// Qwen4 resident-only, validated GU type above, K=8, T=1..4. Uses
 /// native expert scratch; both hidden blocks and output are in route order.
+/// Q8 requires sources[256] on device: immutable, extent-validated blob
+/// addresses by expert ID for this layer, independent of the live slot map.
 void native_qwen4_direct512(int gu_type, const int32_t* ids, int tokens, const int32_t* resident, int slots,
                             const uint8_t* cache, const unsigned long long* offsets, size_t stride,
-                            const void* xq, void* scratch, float* parts, uint32_t* error, void* stream);
+                            const void* xq, void* scratch, float* parts, uint32_t* error, void* stream,
+                            const uint8_t* const* sources = nullptr);
 
 // MICRO4 immutable owners: original GU, resident-only exact Q5_K Down sidecar.
 inline constexpr size_t kDown5Bytes = 2048 * 552;

@@ -1,9 +1,10 @@
 // Whole-layer launch coalescing of the measured Qwen4 bucket prototype. The
 // pinned mul_mat_q_process_tile body, per-original-group I/J and K order stay.
-// Included in moe_mmq.cu's anonymous namespace, only for native gfx906 K-quants.
+// Included in moe_mmq.cu's anonymous namespace, only for native gfx906 resident experts.
 using Qwen4BucketPlan = detail::Qwen4BucketPlan;
 using Qwen4BucketSet = detail::Qwen4BucketSet;
 
+static_assert(sizeof(block_q8_0) == 34);
 static_assert(sizeof(block_q8_1_mmq) == 144);
 static_assert(sizeof(block_q4_K) == 144 && sizeof(block_q5_K) == 176 && sizeof(block_q6_K) == 210);
 static_assert(sizeof(block_iq4_xs) == 136);
@@ -74,6 +75,15 @@ template<ggml_type T>
 void launch_qwen4_bucket_set(const Qwen4BucketRequest& r, bool down, Qwen4BucketSet& set, cudaStream_t stream) {
     for (int wi = 0; wi < kQwen4BucketWidths; ++wi) if (set.plans[wi].n) {
 #define QWEN4_BUCKET(J) case J: launch_qwen4_bucket<T,J>(r,down,set.plans[wi],set.launch[wi],stream); break
+        if constexpr (T == GGML_TYPE_Q8_0) {
+            if (detail::qwen4_bucket_widths[wi] > 64) {
+                switch (detail::qwen4_bucket_widths[wi]) {
+                    QWEN4_BUCKET(80); QWEN4_BUCKET(96); QWEN4_BUCKET(112); QWEN4_BUCKET(128);
+                    default: GGML_ABORT("unexpected gfx906 Qwen4 Q8 bucket width");
+                }
+                continue;
+            }
+        }
         switch (detail::qwen4_bucket_widths[wi]) {
             QWEN4_BUCKET(8); QWEN4_BUCKET(16); QWEN4_BUCKET(24); QWEN4_BUCKET(32);
             QWEN4_BUCKET(40); QWEN4_BUCKET(48); QWEN4_BUCKET(64);
@@ -85,6 +95,7 @@ void launch_qwen4_bucket_set(const Qwen4BucketRequest& r, bool down, Qwen4Bucket
 
 void launch_qwen4_bucket_type(const Qwen4BucketRequest& r, bool down, Qwen4BucketSet& set, cudaStream_t stream) {
     switch (down ? r.down_type : r.gu_type) {
+        case GGML_TYPE_Q8_0: launch_qwen4_bucket_set<GGML_TYPE_Q8_0>(r,down,set,stream); break;
         case GGML_TYPE_Q4_K: launch_qwen4_bucket_set<GGML_TYPE_Q4_K>(r,down,set,stream); break;
         case GGML_TYPE_Q5_K: launch_qwen4_bucket_set<GGML_TYPE_Q5_K>(r,down,set,stream); break;
         case GGML_TYPE_Q6_K: launch_qwen4_bucket_set<GGML_TYPE_Q6_K>(r,down,set,stream); break;

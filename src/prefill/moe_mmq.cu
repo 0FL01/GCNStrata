@@ -227,7 +227,7 @@ bool supported(int t) {
         case GGML_TYPE_Q4_1:   // bartowski Q4_1 experts: grouped MMQ prompt path (FP16 dequant + GEMM was 3.5x slower)
         case GGML_TYPE_IQ2_XXS: case GGML_TYPE_IQ2_XS: case GGML_TYPE_IQ2_S:
         case GGML_TYPE_IQ3_XXS: case GGML_TYPE_IQ3_S: case GGML_TYPE_IQ4_NL: case GGML_TYPE_IQ4_XS:
-        case GGML_TYPE_Q8_0:   // the draft layer's dense matrices (E-9)
+        case GGML_TYPE_Q8_0:   // Swift routed experts and draft dense matrices
             return true;
 #ifdef STRATA_MMQ_KQUANTS
         // Unsloth's UD-Q4/Q5/Q6_K_XL experts; on HIP also the dense GGUF projections (STRATA_DENSE_MMQ)
@@ -429,6 +429,7 @@ void Context::run(const Product& p, void* stream) {
             GGML_ASSERT(qwen4_resident_requested() && !p.last_tile && !p.y_scale &&
                         p.ld_dst == p.w_rows && qwen4_tab_fits(t, p.w_rows, p.w_cols));
             switch (t) {
+                case GGML_TYPE_Q8_0: run_qwen4_tab<GGML_TYPE_Q8_0>(a, *p.tab, p.host_bounds, p.launch_receipt, s); break;
                 case GGML_TYPE_Q4_K: run_qwen4_tab<GGML_TYPE_Q4_K>(a, *p.tab, p.host_bounds, p.launch_receipt, s); break;
                 case GGML_TYPE_Q5_K: run_qwen4_tab<GGML_TYPE_Q5_K>(a, *p.tab, p.host_bounds, p.launch_receipt, s); break;
                 case GGML_TYPE_Q6_K: run_qwen4_tab<GGML_TYPE_Q6_K>(a, *p.tab, p.host_bounds, p.launch_receipt, s); break;
@@ -578,12 +579,12 @@ bool qwen4_tab_fits(int type, int64_t rows, int64_t cols) {
 #if defined(STRATA_GFX906_QWEN4_TAB)
     if (!qwen4_resident_requested() || !supported(type)) return false;
     const int ti = type == GGML_TYPE_Q4_K ? 0 : type == GGML_TYPE_Q5_K ? 1 :
-                   type == GGML_TYPE_Q6_K ? 2 : type == GGML_TYPE_IQ4_XS ? 3 : -1;
+                   type == GGML_TYPE_Q6_K ? 2 : type == GGML_TYPE_IQ4_XS ? 3 : type == GGML_TYPE_Q8_0 ? 4 : -1;
     const int si = rows == 1024 && cols == 2048 ? 0 : rows == 2048 && cols == 512 ? 1 : -1;
     if (ti < 0 || si < 0) return false;
     // The device inventory and quant mode are process-immutable. Avoid a full
     // inventory/config scan for every product while keeping owner threads independent.
-    static thread_local int cache[4][2] = {};
+    static thread_local int cache[5][2] = {};
     if (!cache[ti][si]) cache[ti][si] =
         qwen4_tab_config(type, rows, cols) && overread_bytes(type, cols) == 0 ? 1 : -1;
     return cache[ti][si] > 0;
@@ -608,6 +609,7 @@ bool qwen4_group_sort_requested() {
 bool qwen4_group_sort_fits(int type, int64_t rows, int64_t cols) {
 #if defined(STRATA_GFX906_QWEN4_TAB)
     if (!qwen4_group_sort_requested() || !supported(type) || !qwen4_tab_config(type, rows, cols)) return false;
+    if (type == GGML_TYPE_Q8_0) return overread_bytes(type, cols) == 0; // fixed I128 checked above
     // Narrow qualification of the measured Qwen4 GCN table. The generic
     // whole_tiles() rule stays unchanged: it conservatively rejects varying I.
     const int ti = type == GGML_TYPE_Q4_K ? 0 : type == GGML_TYPE_Q5_K ? 1 :

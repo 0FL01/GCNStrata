@@ -5296,7 +5296,28 @@ int main(int argc, char** argv) {
     if (head4_env && !df2_head4 && std::strcmp(head4_env, "0")) {
         std::fprintf(stderr, "strata generate: STRATA_DFLASH2_QWEN_HEAD_TP4 must be 0 or 1\n"); return 2;
     }
-    const bool exact_on=down5_on || tail56_on;
+    const char* q8_env = std::getenv("STRATA_Q8_DIRECT512");
+    const bool q8_on = q8_env && !std::strcmp(q8_env, "1");
+    if (q8_env && !q8_on && std::strcmp(q8_env, "0")) {
+        std::fprintf(stderr, "strata generate: STRATA_Q8_DIRECT512 must be 0 or 1\n"); return 2;
+    }
+#if !defined(STRATA_HIP_GFX906) || !defined(STRATA_GEOMETRY_Q4_LITE)
+    if (q8_on) {
+        std::fprintf(stderr, "strata generate: Q8 DIRECT512 requires Qwen4 gfx906\n"); return 2;
+    }
+#endif
+    // The text-only T1 witness uses the same routed kernels with ordinary
+    // contiguous owners, without DFlash, MICRO or an early target helper.
+    const bool q8_reference = q8_on && !cyclic && !std::getenv("STRATA_DFLASH2") &&
+        !df2_head4 && o.spec <= 2 && state_hash_gdn_full;
+    if (q8_on && (down5_on || tail56_on || (!cyclic && !q8_reference) || !native_pack ||
+                  !o.serve || o.batch || o.pipeline_windows || !explicit_pw0 || !o.no_prefill_borrow ||
+                  o.adapt_every || o.adapt_async || o.pcie_frac != 0 || o.layer_split != "10,20,30" ||
+                  affine_on || dense_on || stages.size() != 3 || primary_device != 0 || !multi_gpu ||
+                  split_same || split_auto || stages[0]->dev != 1 || stages[1]->dev != 2 || stages[2]->dev != 3)) {
+        std::fprintf(stderr, "strata generate: Q8 DIRECT512 requires immutable native PP4 without K sidecars\n"); return 2;
+    }
+    const bool exact_on=down5_on || tail56_on || (q8_on && !q8_reference);
     std::unique_ptr<std::FILE,decltype(&std::fclose)> exact_replay(nullptr,&std::fclose);
     if (exact_on) {
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
@@ -5322,7 +5343,7 @@ int main(int argc, char** argv) {
             std::fprintf(stderr,"strata generate: exact sidecars require original R7 native PP4 "
                                 "MICRO4 spec8 serve and explicit --pipeline-windows 0\n"); return 2;
         }
-        for (const char* flag:{"STRATA_IQ4_DIRECT512","STRATA_Q4_DIRECT512","STRATA_Q5_DIRECT512"}) {
+        if (!q8_on) for (const char* flag:{"STRATA_IQ4_DIRECT512","STRATA_Q4_DIRECT512","STRATA_Q5_DIRECT512"}) {
             const char* value=std::getenv(flag);
             if (!value || std::strcmp(value,"1")) {
                 std::fprintf(stderr,"strata generate: exact sidecars require %s=1\n",flag); return 2;
@@ -5407,7 +5428,7 @@ int main(int argc, char** argv) {
         // Live GPU checkpoints still require adaptive HEAD4 and no replay.
         // Both paths inherit the fixed MICRO4 owners and exact-bank checks.
         const char* why = (!cycle_tape && (!df2_head4 || !micro4_price)) ||
-            !target_tp || !down5_on || !tail56_on || !df2_tap_cache ||
+            !target_tp || (!q8_on && (!down5_on || !tail56_on)) || !df2_tap_cache ||
             !flag_is("STRATA_GFX906_QSA_ROW", "1") || !flag_is("STRATA_VERIFY_ALL_RESIDENT", "1") ||
             o.native_preset.empty() || !o.stream_token || o.kv != "int8" || o.kv_resident || o.peer_device >= 0 || o.batch ||
             o.prefill_auto || o.prefill_chunk < 1 || o.prefill_chunk > 4096 || o.max_context > 350000
@@ -8584,6 +8605,7 @@ int main(int argc, char** argv) {
                     {"keep_canonical", o.keep_canonical}, {"no_fused_gr", o.no_fused_gr},
                     {"no_fast_attn", o.no_fast_attn}, {"no_fused_gdn", o.no_fused_gdn},
                     {"no_fast_select", o.no_fast_select}};
+                if (q8_on) c.switches.emplace_back("q8-direct512-dot4-v1",1);
                 if (down5_on) c.switches.emplace_back("q5k-down-exact-direct512-v1",1);
                 if (tail56_on) c.switches.emplace_back("tail56-exact-direct512-v1",1);
                 if (affine_on) {
@@ -10325,18 +10347,18 @@ int main(int argc, char** argv) {
             if (shortlist) std::fprintf(stderr, "DFlash2 HEAD4 shortlist=98304 backoff_positions=32\n");
         }
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
-        if (exact_on) {
+        if (exact_on || q8_reference) {
             // Validate all peer masks and immutable slot maps even for tail-only replay.
             for (int d=0;d<4;++d) {
                 const int mib=d && o.vram_reserve_later_mib>=0 ? o.vram_reserve_later_mib : o.vram_reserve_mib;
-                const int floor=tail56_on && (cyclic || d==3) ? 2048 : down5_on ? 768 : 0;
+                const int floor=q8_on || (tail56_on && (cyclic || d==3)) ? 2048 : down5_on ? 768 : 0;
                 const auto& owner=d ? stages[d-1]->cache : xcache;
-                if (!stage_ver(d).prepare_exact(down5_on,tail56_on,owner.bytes(),size_t(std::max(floor,mib))<<20,err)) {
+                if (!stage_ver(d).prepare_exact(down5_on,tail56_on,q8_on,owner.bytes(),size_t(std::max(floor,mib))<<20,err)) {
                     std::fprintf(stderr,"strata serve: %s\n",err.c_str()); return 1;
                 }
             }
             std::fprintf(stderr,"EXACT_PP4_ACTIVE down=%d tail=%d mode=%s prefill=original\n",
-                         down5_on,tail56_on,exact_replay ? "forced-replay" : "head4");
+                         down5_on,tail56_on,q8_reference ? "reference" : exact_replay ? "forced-replay" : "head4");
             if (down5_on)
                 std::fprintf(stderr,"DOWN5_EXACT_ACTIVE version=1 owners=4 layers=[0,32) math=q5k-direct512-exact "
                                 "bytes_per_expert=1130496 prefill=original T1=exact\n");

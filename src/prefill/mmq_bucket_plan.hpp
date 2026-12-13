@@ -5,9 +5,10 @@
 #include <limits>
 
 namespace strata::prefill::mmq::detail {
-constexpr int qwen4_bucket_widths[kQwen4BucketWidths] = {8,16,24,32,40,48,64};
+constexpr int qwen4_bucket_widths[kQwen4BucketWidths] = {8,16,24,32,40,48,64,80,96,112,128};
 
 inline size_t qwen4_bucket_matrix(int type, int rows, int cols) {
+    if (type == 8) return size_t(rows) * size_t(cols / 32) * 34;
     const size_t block = type == 12 ? 144 : type == 13 ? 176 : type == 14 ? 210 : type == 23 ? 136 : 0;
     return size_t(rows) * size_t(cols / 256) * block;
 }
@@ -25,7 +26,7 @@ inline bool qwen4_bucket_admit(const Qwen4BucketRequest& r) {
     if (!r.native || !r.local_map_verified || r.exclusions || r.tokens < 32 || r.tokens > 4096 ||
         r.capacity_tokens < r.tokens || r.capacity_tokens > 4096 ||
         r.n_embd != 2048 || r.n_ff != 512 || r.n_expert != 256 || r.n_used != 8 || r.n_layers != 40 ||
-        !((r.gu_type == 12 && r.down_type == 13) || (r.gu_type == 23 && r.down_type == 13) ||
+        !((r.gu_type == 8 && r.down_type == 8) || (r.gu_type == 12 && r.down_type == 13) || (r.gu_type == 23 && r.down_type == 13) ||
           (r.gu_type == 13 && r.down_type == 14)) || r.tail_off) return false;
     const size_t gu_bytes = qwen4_bucket_matrix(r.gu_type, 1024, 2048);
     const size_t down_bytes = qwen4_bucket_matrix(r.down_type, 2048, 512);
@@ -108,6 +109,7 @@ bool qwen4_bucket_plan(const Qwen4BucketRequest& r, bool down, Select select, Qw
         const LaunchReceipt tile = select(type, max_rows);
         int wi = 0;
         while (wi < kQwen4BucketWidths && qwen4_bucket_widths[wi] != tile.j) ++wi;
+        if ((type != 8 && tile.j > 64) || (type == 8 && (tile.i != 128 || tile.threads != (tile.j == 16 ? 256 : 512)))) return false;
         if (wi == kQwen4BucketWidths || (tile.i != 64 && tile.i != 128) ||
             (tile.threads != 256 && tile.threads != 512) || !tile.shared_bytes || w_rows % tile.i) return false;
         auto& p = set.plans[wi];
