@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Strict reader for current adaptive T2/T3 phase envelopes, never occupancy.
+"""Strict reader for adaptive MICRO4 phase envelopes, never occupancy.
 
 Every timed window has all 40 layers and all four owners. Native width counters
 and real request intervals bind the samples to actual adaptive execution. Clock
@@ -11,6 +11,7 @@ from fractions import Fraction
 import hashlib
 import json
 from pathlib import Path
+import re
 import statistics
 
 from phase_clock import Clock, require
@@ -22,6 +23,7 @@ FIELDS = {
     'sample': {'tick','window','pos','T','phase','layer'},
     'route': {'window','pos','T','layer','c0','c1','c2','c3','d0','d1','d2','d3'},
     'ids': {'window','pos','T','layer'} | {'i'+str(i) for i in range(24)},
+    'gather': {'T','pos','published','synced','drained','merged'},
     'complete': {'count','dropped'},
 }
 SPANS = {
@@ -51,6 +53,107 @@ QSA_SPANS = {
 }
 
 
+# Same V8 IDs, moved to the real paired launches. Tile32 has already
+# quantized the input, and the gate writes the final Q8 image itself.
+FRONT_SPANS = {
+    'qsa_input_ready_subset': (13,60),
+    'qsa_front_qkv_subset': (60,63),
+    'qsa_front_index_pair_subset': (63,65),
+    'qsa_key_norm_rope_subset': (65,61),
+    'qsa_state_append_subset': (61,62),
+    'qsa_query_norm_rope_subset': (62,64),
+    'qsa_index_query_norm_rope_subset': (64,66),
+    'qsa_scores_topk_subset': (66,67),
+    'qsa_kv_resolve_subset': (67,16),
+    'qsa_attention_subset': (16,17),
+    'qsa_gate_q8_subset': (17,69),
+    'qsa_output_projection_subset': (69,18),
+}
+
+
+# Even R20 groups normalize Q, K and index-Q together immediately after 65.
+# 61 still follows the optional KV rotation, 64 the optional Q rotation;
+# 64->66 is now a handoff between markers, not another normalization.
+ROPE2_RENAME = {
+    'qsa_key_norm_rope_subset': 'qsa_fused_q_k_indexq_rope2_and_kv_rotation_subset',
+    'qsa_query_norm_rope_subset': 'qsa_query_rotation_tail_subset',
+    'qsa_index_query_norm_rope_subset': 'qsa_index_query_ready_tail_subset',
+}
+ROPE2_FRONT_SPANS = {ROPE2_RENAME.get(k, k): v for k, v in FRONT_SPANS.items()}
+
+
+def require_r20(log, paired_captures):
+    """Bind every RoPE2 capture to the corresponding paired QSA graph."""
+    lines = log.splitlines()
+    expected = [f'SWIFT_DRAFT_TILES gpu={gpu} B=8 layers=5 qkv=8 gu=4' for gpu in (0, 3)]
+    # This proves selection of the MID-capable wide kernel, not entry into
+    # its device-side 16385..65536-cell branch on short prompts.
+    expected += [f'SWIFT_TOPK_MID selected dev={gpu} nq=2 wide=1' for gpu in range(4)]
+    require({c['gpu'] for c in paired_captures} == set(range(4)), 'missing RoPE2 owner')
+    for c in paired_captures:
+        gpu, t = c['gpu'], c['T']
+        expected.extend([f'SWIFT_ROPE2 capture dev={gpu} T={t} groups={t//2}'] * c['count'])
+    actual = sorted(line for line in lines if line.startswith(('SWIFT_DRAFT_TILES', 'SWIFT_ROPE2', 'SWIFT_TOPK_MID')))
+    require(actual == sorted(expected), 'Swift20 draft, RoPE2 or top-k dispatch mismatch')
+    return actual
+
+
+def require_r10(log, results, *, shortlist=False):
+    """Check every arm against actual decode counters, not requested flags."""
+    from compare_resident_checkpoints import owner_admission
+    windows = owner_admission(log, len(results), shortlist=shortlist)
+    require(windows == [r['diagnostics']['dflash']['windows'] for r in results],
+            'checkpoint post-graph windows disagree with decode')
+    active = {t for t in (2,4,6,8) if any(r['diagnostics']['widths']['noninitial_counts'][t-1]
+                                           for r in results)}
+    require(active, 'no even R10 parent widths')
+    parity = re.findall(r'strata hc: device(\d+) HC5 tile32 T2 parity=(\w+)',log)
+    require(sorted(parity)==[(str(g),'PASS') for g in range(4)] and 'tile32 launch:' not in log,
+            'missing or failed HC5 Tile32 parity')
+    tiles,front = defaultdict(int),defaultdict(int)
+    for line in log.splitlines():
+        if line.startswith('strata hc: device') and 'HC5 tile32 record' in line:
+            match = re.fullmatch(r'strata hc: device([0-3]) HC5 tile32 record T([1-8]) groups=(\d+) '
+                                 r'attn=(\d+) ffn=(\d+) n2_groups=(\d+) layers=10',line)
+            require(match is not None, 'invalid HC5 Tile32 capture')
+            gpu,t,g,a,f,n = map(int,match.groups())
+            if t%2 == 0:
+                require(g == n == t//2 and a == f == 10*g, 'incomplete HC5 Tile32 reads')
+                tiles[gpu,t]+=1
+        elif line.startswith('QSA_FRONT capture'):
+            match = re.fullmatch(r'QSA_FRONT capture dev=([0-3]) T=([2468]) groups=([1-4]) qkv=1 index=1 gate=1',line)
+            require(match is not None, 'invalid QSA front capture')
+            gpu,t,g = map(int,match.groups())
+            require(g == t//2, 'QSA front group count')
+            front[gpu,t]+=1
+    require(tiles == front and all((gpu,t) in tiles for gpu in range(4) for t in active),
+            'missing paired HC5 Tile32 or QSA front activation')
+    return dict(checkpoint_owner_windows=windows, tile32_parity_devices=list(range(4)),
+                paired_captures=[dict(gpu=gpu,T=t,count=count) for (gpu,t),count in sorted(tiles.items())])
+
+
+def require_qsa_rows(text):
+    """R9 admission for EACH arm, independent of phase marker sampling.
+
+    The native launcher reports once per device after a successful launch
+    check. This is not a count of replays or evidence for every QSA layer.
+    """
+    prefix = 'strata qsa: STRATA_GFX906_QSA_ROW='
+    devices = {}
+    for line in text.splitlines():
+        if not line.startswith(prefix):
+            continue
+        match = re.fullmatch(r'1 active on device([0-3]) G8 INT8 nq=2 cap=(\d+) chunks=(\d+)',
+                             line[len(prefix):])
+        require(match is not None, 'invalid R9 QSA row activation')
+        gpu,cap,chunks = map(int,match.groups())
+        require(gpu not in devices and 0 < cap <= 2112 and chunks == (cap+63)//64,
+                'duplicate device or invalid R9 QSA row geometry')
+        devices[gpu] = dict(gpu=gpu,cap=cap,chunks=chunks)
+    require(set(devices) == set(range(4)), 'R9 QSA row activation required on all four devices')
+    return [devices[gpu] for gpu in range(4)]
+
+
 def parse(text):
     data = defaultdict(lambda: {k: [] for k in FIELDS})
     for line in text.splitlines():
@@ -66,7 +169,8 @@ def parse(text):
             values[key] = int(value)
         require('gpu' in values, 'missing phase owner')
         gpu = values.pop('gpu')
-        optional = {'warm_only'} if kind == 'meta' else {'eligible'} if kind == 'width' else set()
+        optional = {'warm_only'} if kind == 'meta' else {'eligible'} if kind == 'width' else (
+            {'row','n'} if kind in ('sample','ids','route') else set())
         require(gpu in range(4) and set(values) in (FIELDS[kind], FIELDS[kind] | optional),
                 'phase owner/field schema')
         data[gpu][kind].append(values)
@@ -87,6 +191,103 @@ def expected_sequence(gpu, qsa_detail=False):
     return seq
 
 
+V7_WIDTHS = (2,3,4,6,8)
+
+
+def groups(t):
+    return [(0,t)] if t < 4 else [(row,2) for row in range(0,t,2)]
+
+
+def sequence(gpu, t, detail):
+    base = expected_sequence(gpu, detail)
+    if t < 4:
+        return [(0,t,l,p) for l,p in base]
+    result = [(0,t,-1,0)]
+    for row,n in groups(t):
+        result.append((row,n,row,6))
+        result.extend((row,n,l,p) for l,p in base if p in (1,2) or 0 <= l < 40)
+        result.extend((row,n,-1,p) for p in (3,4))
+    result.extend((0,t,l,p) for l,p in base if l == 40 or p == 5)
+    return result
+
+
+def r8_sequence(gpu,t,front=False):
+    result = []
+    for row,n,l,p in sequence(gpu,t,True):
+        if front and t%2 == 0 and p in (61,62,63,64,65):
+            p = {61:63,62:65,63:61,64:62,65:64}[p]
+        if p == 25:
+            p = 80 if l < 32 else 81  # actual fused GU + hidden quantization launcher
+        result.append((row,n,l,p))
+        if p == 42 and t%2 == 0:
+            result.extend((0,t,40,k) for k in (70,71))
+    if gpu < 3 and t%2 == 0:
+        result.extend((0,t,40,k) for k in (72,73,74,75))
+    return result
+
+
+def compact_head(windows,clocks,window,host,request):
+    # Helper graphs execute only after their own PP streams drain. GPU3's
+    # StageDone is NOT the end of the compact head: host syncs and merges.
+    published,synced,drained,merged = (host[k] for k in ('published','synced','drained','merged'))
+    require(request['raw_before_ns'] <= published <= synced <= drained <= merged <= request['raw_after_ns'],
+            'compact gather order/request')
+    h = {s['phase']:s['tick'] for s in windows[3][window] if s['layer']==40 or s['phase']==5}
+    owner = clocks[3]
+    require(owner.bounds(h[42])[0] <= published and owner.bounds(h[5])[0] <= synced,
+            'compact owner sync order')
+    done = [owner.bounds(h[43])]
+    peers = []
+    for gpu in range(3):
+        c = clocks[gpu]
+        peer = {s['phase']:s['tick'] for s in windows[gpu][window] if s['layer']==40}
+        begin,end = c.bounds(peer[72]),c.bounds(peer[75])
+        require(published <= begin[1] and end[0] <= drained, 'compact helper outside publish/drain')
+        done.append(end)
+        peers.append(dict(gpu=gpu,shard=gpu+1,launch_gap_ms_bounds=gap(begin,[published]*2),
+                          input_ms_bounds=c.duration(peer[72],peer[73]),matrix_ms_bounds=c.duration(peer[73],peer[74]),
+                          pick_ms_bounds=c.duration(peer[74],peer[75]),end_ns_bounds=list(map(float,end))))
+    latest = [max(x[i] for x in done) for i in (0,1)]
+    return dict(host_ns=host,helpers=peers,latest_pick_ns_bounds=list(map(float,latest)),
+                local_pick_to_merge_ms_bounds=gap([merged]*2,done[0]),
+                latest_pick_to_merge_ms_bounds=gap([merged]*2,latest),
+                critical_ms_bounds=gap([merged]*2,owner.bounds(h[42])),
+                host_helper_drain_ms=(drained-synced)/1e6,host_merge_ms=(merged-drained)/1e6)
+
+
+def gap(end, start):
+    return [float((end[i]-start[1-i])/1000000) for i in (0,1)]
+
+
+def pipeline(stages):
+    # Compare brackets, not raw ticks across cards. Publish can signal before
+    # its trailing marker, so the signed trailing-marker gap can be negative.
+    links = []
+    for prev,cur in zip(stages,stages[1:]):
+        for a,b in zip(prev['groups'],cur['groups']):
+            ready = [max(x,y) for x,y in zip(a['publish_end'],b['entry'])]
+            require(b['wait_end'][1] >= a['publish_begin'][0], 'consumer before publication')
+            links.append(dict(gpu=cur['gpu'],row=b['row'],
+                publish_to_wait_end_ms_bounds=gap(b['wait_end'],a['publish_end']),
+                critical_gap_ms_bounds=gap(b['wait_end'],ready)))
+    overlaps = []
+    for i,stage in enumerate(stages):
+        for other in stages[i+1:]:
+            for a in stage['groups']:
+                for b in other['groups']:
+                    end = [min(x,y) for x,y in zip(a['compute_end'],b['compute_end'])]
+                    start = [max(x,y) for x,y in zip(a['compute_begin'],b['compute_begin'])]
+                    span = [max(0.,x) for x in gap(end,start)]
+                    if span[1]:
+                        overlaps.append(dict(gpus=[i,other['gpu']],rows=[a['row'],b['row']],ms_bounds=span))
+    for stage in stages:
+        for group in stage['groups']:
+            for key in ('entry','wait_end','compute_begin','compute_end','publish_begin','publish_end'):
+                if key in group:
+                    group[key+'_ns_bounds'] = list(map(float,group.pop(key)))
+    return dict(links=links,pairwise_layer_envelope_intersections=overlaps)
+
+
 def mean_bounds(rows):
     require(bool(rows), 'empty interval population')
     return [statistics.fmean(x[i] for x in rows) for i in (0,1)]
@@ -97,7 +298,17 @@ def add_bounds(rows):
     return [sum(x[i] for x in rows) for i in (0,1)]
 
 
-def analyze(data, requests, minimum_per_width=16, warm=False):
+def comparable_front(bounds, rope2):
+    """Compare only the combined moved work, not the skipped single norms."""
+    labels = ROPE2_RENAME.values() if rope2 else ROPE2_RENAME.keys()
+    require(all(k in bounds for k in labels), 'incomplete paired normalization spans')
+    result = dict(bounds)
+    result['qsa_norm_rope_and_rotations_subset'] = add_bounds(result.pop(k) for k in labels)
+    return result
+
+
+def analyze(data, requests, minimum_per_width=16, warm=False, qsa_front=False, qsa_rope2=False):
+    require(not qsa_rope2 or qsa_front, 'RoPE2 requires paired QSA fronts')
     require(type(minimum_per_width) is int and minimum_per_width > 0, 'positive sample coverage required')
     require(len(requests) >= 2 if warm else len(requests) == 2, 'actual adaptive request sequence required')
     if warm:
@@ -122,7 +333,12 @@ def analyze(data, requests, minimum_per_width=16, warm=False):
         d = data[gpu]
         require(len(d['meta']) == len(d['complete']) == 1, 'unique metadata and completion required')
         m, footer = d['meta'][0], d['complete'][0]
-        require(m['version'] in (4,5,6) and m['capacity'] == 32768 and m['limit'] == 48 and
+        v8 = m['version'] == 8
+        require(not qsa_front or v8, 'paired QSA front requires V8')
+        v7 = m['version'] >= 7
+        require((v8 and gpu == 3) or not d['gather'], 'foreign compact gather')
+        selected = V7_WIDTHS if v7 else (2,3)
+        require(m['version'] in (4,5,6,7,8) and (m['capacity'],m['limit']) == ((65536,20) if v7 else (32768,48)) and
                 m['shared_fork'] in (0,1),
                 'observer version/capacity/limit')
         require((m['version'] == 4 and 'warm_only' not in m) or
@@ -143,53 +359,60 @@ def analyze(data, requests, minimum_per_width=16, warm=False):
         for t in range(1,9):
             require(('eligible' not in width[t]) if m['version'] == 4 else
                     width[t].get('eligible') == eligible_counts[t-1], 'eligible request width census differs')
-            require(width[t]['sampled'] == (min(48,eligible_counts[t-1]) if t in (2,3) else 0),
+            require(width[t]['sampled'] == (min(m['limit'],eligible_counts[t-1]) if t in selected else 0),
                     'sampling census differs')
         clock = Clock(d['cal'],m['nominal_khz'],m['resolution_ns']);clocks[gpu] = clock
         grouped = defaultdict(list)
+        for kind in ('sample','route','ids'):
+            for r in d[kind]:
+                require(('row' in r) == ('n' in r) == v7 and r['T'] in selected and
+                        (not v7 or (r['row'],r['n']) in groups(r['T']) or
+                         (kind == 'sample' and (r['row'],r['n']) == (0,r['T']))), 'local group geometry')
         for sample in d['sample']:
-            require(1 <= sample['window'] <= m['windows'] and sample['T'] in (2,3) and
+            require(1 <= sample['window'] <= m['windows'] and sample['T'] in selected and
                     sample['pos'] >= 0, 'sample window/width/position')
             clock.bounds(sample['tick'])
             grouped[sample['window']].append(sample)
         require(list(grouped) == sorted(grouped), 'nonmonotonic sampled window order')
-        require({t:sum(ss[0]['T']==t for ss in grouped.values()) for t in (2,3)} ==
-                {t:width[t]['sampled'] for t in (2,3)}, 'sampled window count')
+        require({t:sum(ss[0]['T']==t for ss in grouped.values()) for t in selected} ==
+                {t:width[t]['sampled'] for t in selected}, 'sampled window count')
         for window, ss in grouped.items():
             main=[s for s in ss if s['phase'] not in (50,51)]
             side=[s for s in ss if s['phase'] in (50,51)]
-            require([(s['layer'],s['phase']) for s in main] == expected_sequence(gpu, m['version'] >= 6) and
-                    len(side)==20 and {(s['layer'],s['phase']) for s in side}==
-                    {(layer,phase) for layer in range(gpu*10,gpu*10+10) for phase in (50,51)},
+            t = ss[0]['T']
+            def identity_key(s):
+                return (s.get('row',0),s.get('n',t),s['layer'],s['phase'])
+            require(list(map(identity_key,main)) == (r8_sequence(gpu,t,qsa_front) if v8 else sequence(gpu,t,m['version'] >= 6)) and
+                    len(side)==20*len(groups(t)) and set(map(identity_key,side))==
+                    {(row,n,layer,phase) for row,n in groups(t)
+                     for layer in range(gpu*10,gpu*10+10) for phase in (50,51)},
                     'complete ordered main and unique shared-stream phase coverage required')
             require(len({(s['pos'],s['T']) for s in ss}) == 1 and
                     all(a['tick'] < b['tick'] for a,b in zip(main,main[1:])), 'phase identity/main order')
-            phases={(s['layer'],s['phase']):s['tick'] for s in ss}
-            for layer in range(gpu*10,gpu*10+10):
-                # The shared stream reads the completed HC output, then joins
-                # before combine. It may overlap router and routed kernels.
-                require(phases[layer,20] < phases[layer,50] < phases[layer,51] < phases[layer,28],
-                        'shared-stream fork/join dependency order')
-                if not m['shared_fork']:
-                    require(phases[layer,22] < phases[layer,50] < phases[layer,51] < phases[layer,23],
-                            'inline shared-stream order')
+            phases = {identity_key(s):s['tick'] for s in ss}
+            for row,n in groups(t):
+                for layer in range(gpu*10,gpu*10+10):
+                    ticks = [phases[row,n,layer,p] for p in ((20,50,51,28) if m['shared_fork'] else (22,50,51,23))]
+                    require(all(a < b for a,b in zip(ticks,ticks[1:])), 'shared-stream fork/join dependency order')
         windows[gpu] = grouped
         route_ids={}
         for r in d['ids']:
-            key=r['window'],r['layer']
+            key=r['window'],r.get('row',0),r['layer']
+            n=r.get('n',r['T'])
             require(key not in route_ids and r['window'] in grouped and
                     gpu*10<=r['layer']<gpu*10+10, 'duplicate/foreign route-ID snapshot')
             first=grouped[r['window']][0]
             ids=[r['i'+str(i)] for i in range(24)]
             require((r['pos'],r['T'])==(first['pos'],first['T']) and
-                    all(0<=i<256 for i in ids[:r['T']*8]) and
-                    all(i==-1 for i in ids[r['T']*8:]) and
-                    all(len(set(ids[t*8:t*8+8]))==8 for t in range(r['T'])),
+                    all(0<=i<256 for i in ids[:n*8]) and
+                    all(i==-1 for i in ids[n*8:]) and
+                    all(len(set(ids[t*8:t*8+8]))==8 for t in range(n)),
                     'invalid actual route-ID snapshot')
-            route_ids[key]=ids[:r['T']*8]
+            route_ids[key]=ids[:n*8]
         route_map={}
         for r in d['route']:
-            key=r['window'],r['layer']
+            key=r['window'],r.get('row',0),r['layer']
+            n=r.get('n',r['T'])
             require(key not in route_map and r['window'] in grouped and
                     gpu*10<=r['layer']<gpu*10+10, 'duplicate/foreign route record')
             first=grouped[r['window']][0]
@@ -201,18 +424,18 @@ def analyze(data, requests, minimum_per_width=16, warm=False):
                     distinct==[len({e for e in ids if e%4==i}) for i in range(4)],
                     'host census differs from captured native route IDs')
             require((r['pos'],r['T'])==(first['pos'],first['T']) and
-                    sum(counts)==r['T']*8 and all(c>=0 and 0<=d<=min(c,64) and
+                    sum(counts)==n*8 and all(c>=0 and 0<=d<=min(c,64) and
                     (c==0)==(d==0) for c,d in zip(counts,distinct)), 'invalid actual route census')
             route_map[key]={'counts4':counts,'distinct4':distinct,
                 'counts2':[counts[0]+counts[2],counts[1]+counts[3]],
                 'distinct2':[distinct[0]+distinct[2],distinct[1]+distinct[3]]}
-        require(set(route_map)=={(w,l) for w in grouped for l in range(gpu*10,gpu*10+10)},
+        require(set(route_map)=={(w,row,l) for w,ss in grouped.items() for row,n in groups(ss[0]['T']) for l in range(gpu*10,gpu*10+10)},
                 'complete forty-layer actual route census required')
         require(set(route_ids)==set(route_map), 'route-ID and census coverage differs')
         routes[gpu]=route_map
         cards[str(gpu)] = {'clock':clock.report,'records':m['count'],'widths':d['width'],'shared_fork':bool(m['shared_fork']),
                           'warm_only':warm_only,'observer_version':m['version'],
-                          'stage_entry_to_wait_scope':'embedding plus broadcast' if gpu==0 else 'consumer wait',
+                          'stage_entry_to_wait_scope':'see group waits and separate wide setup' if v7 else 'embedding plus broadcast' if gpu==0 else 'consumer wait',
                           'stage_done_excludes_commit':True}
     require(all(set(windows[g]) == set(windows[0]) for g in range(1,4)), 'cross-owner window inventory')
     require(len({cards[str(g)]['shared_fork'] for g in range(4)})==1, 'cross-owner shared scheduling differs')
@@ -221,6 +444,24 @@ def analyze(data, requests, minimum_per_width=16, warm=False):
     by_width = defaultdict(list)
     per_layer = defaultdict(lambda:defaultdict(list))
     all_windows = []
+    gathers = {}
+    if v8:
+        compact = [w for w,ss in windows[3].items() if ss[0]['T']%2==0]
+        require(len(compact)==len(data[3]['gather']), 'compact gather coverage')
+        for w,host in zip(compact,data[3]['gather']):
+            first = windows[3][w][0]
+            require((host['T'],host['pos'])==(first['T'],first['pos']), 'compact gather identity')
+            gathers[w] = host
+    previous_pick = None
+    remaining = {}
+    if v7:
+        budget = dict.fromkeys(selected, m['limit'])
+        for req in requests:
+            if not warm_only or req['reused']:
+                for t in selected:
+                    take = min(budget[t],req['noninitial_counts'][t-1])
+                    remaining[req['corpus_index'],t] = take
+                    budget[t] -= take
     for window in windows[0]:
         identity = {(windows[g][window][0]['pos'],windows[g][window][0]['T']) for g in range(4)}
         require(len(identity)==1, 'cross-owner position/width differs')
@@ -233,44 +474,82 @@ def analyze(data, requests, minimum_per_width=16, warm=False):
         require(len(matched)==1, 'sample outside one actual noninitial request')
         require(not cards['0']['warm_only'] or matched[0].get('reused',0)>0,
                 'cold sample in warm-only observer')
+        if v7:
+            req = matched[0]
+            key = req['corpus_index'],T
+            remaining[key] -= 1
+            base = 1+sum(1+sum(r['noninitial_counts']) for r in requests if r['corpus_index'] < key[0])
+            require(remaining[key] >= 0 and base < window <= base+sum(req['noninitial_counts']),
+                    'sample outside request width budget or ordinal range')
         totals = defaultdict(lambda:[0.,0.]); stages = []; route_load=[]
         for gpu in range(4):
             ss = windows[gpu][window];clock=clocks[gpu]
-            phases = {(s['layer'],s['phase']):s['tick'] for s in ss}
-            duration = lambda layer,a,b:clock.duration(phases[layer,a],phases[layer,b])
-            stage = {'gpu':gpu,'entry_to_wait_ms_bounds':duration(-1,0,1),
-                     'payload_ms_bounds':duration(-1,1,2),'stage_ms_bounds':duration(-1,0,5),
-                     'host_entry_ns_bounds':list(map(float,clock.bounds(phases[-1,0]))),
-                     'host_done_ns_bounds':list(map(float,clock.bounds(phases[-1,5])))}
-            if gpu < 3:stage['handoff_ms_bounds']=duration(-1,3,4)
-            for layer in range(gpu*10,gpu*10+10):
-                route_load.append({'layer':layer,**routes[gpu][window,layer]})
-                row = {name:duration(layer,a,b) for name,(a,b) in SPANS.items()}
-                a,b=(16,17) if layer%4==3 else (14,15)
-                row['qsa_attention_subset' if layer%4==3 else 'gdn_recurrence_subset']=duration(layer,a,b)
-                if layer%4==3 and cards[str(gpu)]['observer_version'] >= 6:
-                    row.update({name:duration(layer,a,b) for name,(a,b) in QSA_SPANS.items()})
-                    qsa_covered=add_bounds(row[k] for k in QSA_SPANS)
-                    require(all(abs(qsa_covered[i]-row['mixer_including_state'][i]) < 1e-8 for i in (0,1)),
-                            'QSA detail must partition its parent mixer')
-                covered=add_bounds(row[k] for k in PARTITION)
-                # All partition spans share this card's affine rate; subtraction
-                # pairs the same endpoint, rather than subtracting independent bounds.
-                row['layer_other']=[row['layer_total'][i]-covered[i] for i in (0,1)]
-                require(min(row['layer_other']) >= -1e-8, 'overlapping layer partition')
-                row['shared_expert_elapsed_subset']=duration(layer,50,51)
-                # Intersecting stream envelopes do not prove simultaneous
-                # compute, and are not added to the main-stream partition.
-                first=max(phases[layer,50],phases[layer,24]);last=min(phases[layer,51],phases[layer,27])
-                row['shared_routed_envelope_intersection_subset']=clock.duration(first,last) if last>first else [0.,0.]
-                for key,value in row.items():
-                    if not warm or matched[0]['reused'] > 0:
-                        per_layer[layer,T][key].append(value)
-                    for i in (0,1):totals[key][i]+=value[i]
+            first,last = ss[0]['tick'],next(s['tick'] for s in ss if s['phase']==5)
+            stage = {'gpu':gpu,'stage_ms_bounds':clock.duration(first,last), 'groups':[],
+                     'host_entry_ns_bounds':list(map(float,clock.bounds(first))),
+                     'host_done_ns_bounds':list(map(float,clock.bounds(last)))}
+            for offset,n in groups(T):
+                phases = {(s['layer'],25 if s['phase'] in (80,81) else s['phase']):s['tick']
+                          for s in ss if s.get('row',0)==offset}
+                duration = lambda layer,a,b:clock.duration(phases[layer,a],phases[layer,b])
+                entry = phases[offset,6] if T>=4 else first
+                local = defaultdict(lambda:[0.,0.])
+                group = dict(row=offset,n=n,T=T,entry=clock.bounds(entry),wait_end=clock.bounds(phases[-1,1]),
+                             entry_to_wait_ms_bounds=clock.duration(entry,phases[-1,1]),payload_ms_bounds=duration(-1,1,2),
+                             compute_begin=clock.bounds(phases[gpu*10,10]),compute_end=clock.bounds(phases[gpu*10+9,30]),
+                             phase_ms_bounds=local)
+                if gpu < 3:
+                    group.update(publish_begin=clock.bounds(phases[-1,3]),publish_end=clock.bounds(phases[-1,4]),
+                                 handoff_ms_bounds=duration(-1,3,4))
+                if T<4:
+                    stage.update({k:v for k,v in group.items() if k.endswith('_ms_bounds')})
+                elif not offset:
+                    stage['setup_ms_bounds']=clock.duration(first,entry)
+                stage['groups'].append(group)
+                for layer in range(gpu*10,gpu*10+10):
+                    route_load.append({'layer':layer,'row':offset,'n':n,**routes[gpu][window,offset,layer]})
+                    row = {name:duration(layer,a,b) for name,(a,b) in SPANS.items()}
+                    if v8:
+                        # Both exact sidecars fuse GU and HQ. Marker 26 is
+                        # adjacent to marker 80/81, not another quantizer.
+                        row['exact_gu_hq'] = row['routed_gu']
+                        row['exact_down5' if layer < 32 else 'exact_tail56'] = row['routed_down']
+                    a,b=(16,17) if layer%4==3 else (14,15)
+                    row['qsa_attention_subset' if layer%4==3 else 'gdn_recurrence_subset']=duration(layer,a,b)
+                    if layer%4==3 and cards[str(gpu)]['observer_version'] >= 6:
+                        paired = ROPE2_FRONT_SPANS if qsa_rope2 else FRONT_SPANS
+                        spans = paired if qsa_front and T%2==0 else QSA_SPANS
+                        row.update({name:duration(layer,a,b) for name,(a,b) in spans.items()})
+                        qsa_covered=add_bounds(row[k] for k in spans)
+                        require(all(abs(qsa_covered[i]-row['mixer_including_state'][i]) < 1e-8 for i in (0,1)),
+                                'QSA detail must partition its parent mixer')
+                    covered=add_bounds(row[k] for k in PARTITION)
+                    # All partition spans share this card's affine rate; subtraction
+                    # pairs the same endpoint, rather than subtracting independent bounds.
+                    row['layer_other']=[row['layer_total'][i]-covered[i] for i in (0,1)]
+                    require(min(row['layer_other']) >= -1e-8, 'overlapping layer partition')
+                    row['shared_expert_elapsed_subset']=duration(layer,50,51)
+                    # Intersecting stream envelopes do not prove simultaneous
+                    # compute, and are not added to the main-stream partition.
+                    first=max(phases[layer,50],phases[layer,24]);last=min(phases[layer,51],phases[layer,27])
+                    row['shared_routed_envelope_intersection_subset']=clock.duration(first,last) if last>first else [0.,0.]
+                    for key,value in row.items():
+                        if not warm or matched[0]['reused'] > 0:
+                            per_layer[layer,T,offset,n][key].append(value)
+                        for i in (0,1):
+                            totals[key][i]+=value[i]
+                            local[key][i]+=value[i]
             if gpu==3:
-                for name,a,b in [('head_hc',40,41),('head_input_quantize',41,42),
-                                 ('head_matrix',42,43),('head_pick',43,44)]:
-                    totals[name]=duration(40,a,b)
+                head = {s['phase']:s['tick'] for s in ss if s['layer']==40}
+                spans = [('head_hc',40,41),('head_input_quantize',41,42)]
+                if window in gathers:
+                    spans.extend([('head_publish',42,70),('head_local_matrix',70,71),('head_local_pick',71,43)])
+                else:
+                    spans.extend([('head_matrix',42,43),('head_pick',43,44)])
+                for name,a,b in spans:
+                    totals[name]=clock.duration(head[a],head[b])
+            if not v7:
+                stage.pop('groups')
             stages.append(stage)
         route=add_bounds(totals[k] for k in ('routed_gu','routed_hidden_quantize','routed_down'))
         body=totals['layer_total']
@@ -282,11 +561,27 @@ def analyze(data, requests, minimum_per_width=16, warm=False):
                 'actual_route_load':route_load,
                 'body_C_without_routed_E_ms_bounds':other,'owners':stages,
                 'first_entry_to_final_pick_ms_bounds':[float((end[0]-start[1])/1000000),float((end[1]-start[0])/1000000)]}
+        if v7:
+            result.update(pipeline(stages))
+            pick = next(s for s in windows[3][window] if s['phase']==44)
+            pick_bounds = clocks[3].bounds(pick['tick'])
+            if window in gathers:
+                top = compact_head(windows,clocks,window,gathers[window],req)
+                result['compact_target'] = top
+                result['phase_ms_bounds']['head_input_to_host_merge_critical'] = top['critical_ms_bounds']
+                pick_bounds = [gathers[window]['merged']]*2
+            result['first_entry_to_final_pick_ms_bounds'] = gap(pick_bounds,start)
+            if previous_pick and previous_pick[:2] == (window-1,req['corpus_index']):
+                result['previous_pick_to_entry_ms_bounds'] = gap(start,previous_pick[2])
+            previous_pick = window,req['corpus_index'],pick_bounds
         require(result['first_entry_to_final_pick_ms_bounds'][0]>0,'cross-owner clock order')
         if not warm or matched[0]['reused'] > 0:
             by_width[T].append(result)
         all_windows.append(result)
-    require(set(by_width)=={2,3} and all(len(by_width[t])>=minimum_per_width for t in (2,3)),
+    if v7:
+        require(bool(by_width) and not any(remaining.values()), 'missing actual MICRO4 samples')
+    else:
+        require(set(by_width)=={2,3} and all(len(by_width[t])>=minimum_per_width for t in (2,3)),
             'insufficient actual warm adaptive T2/T3 coverage' if warm else 'insufficient actual adaptive T2/T3 coverage')
     width_report={}
     for t,rows in sorted(by_width.items()):
@@ -295,18 +590,26 @@ def analyze(data, requests, minimum_per_width=16, warm=False):
             'routed_E_mean_ms_bounds':mean_bounds([r['routed_E_ms_bounds'] for r in rows]),
             'body_C_without_routed_E_mean_ms_bounds':mean_bounds([r['body_C_without_routed_E_ms_bounds'] for r in rows]),
             'entry_to_final_pick_mean_ms_bounds':mean_bounds([r['first_entry_to_final_pick_ms_bounds'] for r in rows])}
+        if v7:
+            width_report[str(t)]['below_minimum'] = len(rows)<minimum_per_width
+            width_report[str(t)]['groups'] = [dict(gpu=gpu,row=offset,n=n,
+                phase_mean_ms_bounds={k:mean_bounds([r['owners'][gpu]['groups'][i]['phase_ms_bounds'][k]
+                                                     for r in rows])
+                                      for k in rows[0]['owners'][gpu]['groups'][i]['phase_ms_bounds']})
+                for gpu in range(4) for i,(offset,n) in enumerate(groups(t))]
         for ranks in (2,4):
-            loads=[max(layer['counts'+str(ranks)])/(t*8/ranks)
+            loads=[max(layer['counts'+str(ranks)])/(layer['n']*8/ranks)
                    for r in rows for layer in r['actual_route_load']]
             width_report[str(t)]['route_count_imbalance_'+str(ranks)]={
                 'mean_max_over_balanced':statistics.fmean(loads),'max_max_over_balanced':max(loads),
-                'scope':'Counts per actual layer/window, not weighted kernel cost or achieved EP speedup'}
-    return {'schema':'qwen4.adaptive-phase-timeline.v6' if cards['0']['observer_version'] >= 6 else 'qwen4.adaptive-phase-timeline.v5',
-            'status':'VALID_ACTUAL_WARM_ADAPTIVE_T2_T3_DIAGNOSTIC' if warm else 'VALID_ACTUAL_ADAPTIVE_T2_T3_DIAGNOSTIC',
+                'scope':'Counts per actual layer/group, not weighted kernel cost or achieved EP speedup'}
+    return {'schema':'qwen4.adaptive-phase-timeline.v8' if v8 else 'qwen4.adaptive-phase-timeline.v7' if v7 else 'qwen4.adaptive-phase-timeline.v6' if cards['0']['observer_version'] >= 6 else 'qwen4.adaptive-phase-timeline.v5',
+            'status':'MICRO4_OBSERVER_DIAGNOSTIC' if v7 else 'VALID_ACTUAL_WARM_ADAPTIVE_T2_T3_DIAGNOSTIC' if warm else 'VALID_ACTUAL_ADAPTIVE_T2_T3_DIAGNOSTIC',
             'cards':cards,'widths':width_report,'windows':all_windows,
-            'layers':[{'layer':layer,'T':t,'mean_ms_bounds':{k:mean_bounds(v) for k,v in values.items()}}
-                      for (layer,t),values in sorted(per_layer.items())],
-            'scope':{'native_operators_unchanged':True,'adaptive_policy_unchanged':True,
+            'layers':[{'layer':layer,'T':t,'row':offset,'n':n,'mean_ms_bounds':{k:mean_bounds(v) for k,v in values.items()}}
+                      for (layer,t,offset,n),values in sorted(per_layer.items())],
+            'scope':{'paired_rope2_even_widths':qsa_rope2,'paired_qsa_front_even_widths':qsa_front,'exact_sidecar_dispatch_verified':v8,'compact_even_widths_include_host_merge':v8,
+                     'native_operators_unchanged':True,'adaptive_policy_unchanged':True,
                      'cache_semantics':'warm_continuations_only' if warm else 'historical_cold_fixture',
                      'cold_seed_samples_excluded_from_aggregates':warm,
                      'route_census_verified_from_native_ID_snapshots':True,

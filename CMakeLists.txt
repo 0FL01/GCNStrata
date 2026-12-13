@@ -449,7 +449,9 @@ if(STRATA_HIP_GFX906)
                  COMPILE_DEFINITIONS STRATA_Q4_MICRO_TRACE_BUILD=1)
   endif()
   if(STRATA_QWEN4_PHASE_TRACE)
-    set_property(SOURCE src/kernels/cuda/qwen4_phase_trace.cu APPEND PROPERTY
+    set_property(SOURCE src/kernels/cuda/qwen4_phase_trace.cu src/kernels/cuda/fused_gr.cu
+                 src/kernels/cuda/native_bf16.cu src/kernels/cuda/router_top10.cu
+                 src/kernels/cuda/qsa_select.cu APPEND PROPERTY
                  COMPILE_DEFINITIONS STRATA_Q4_PHASE_TRACE_BUILD=1)
   endif()
   # #512: the top-k's active-block bound (Turing's dispatch, forced on any card by STRATA_TOPK_ACTIVE_ANY) against
@@ -744,6 +746,9 @@ if(STRATA_HIP_GFX906)
   target_link_libraries(strata_prefill PUBLIC strata_engine ${_strata_gpu_blas_target} ${_strata_gpu_runtime_target})
 
   add_executable(strata src/program/generate.cpp)
+  if(STRATA_QWEN4_PHASE_TRACE)
+    set_property(SOURCE src/program/generate.cpp src/core/verify.cpp APPEND PROPERTY COMPILE_DEFINITIONS STRATA_Q4_PHASE_TRACE_BUILD=1)
+  endif()
   # Opt-in when a glibc >= 2.43 build host targets the existing glibc 2.39
   # production image. Only the host libm symbol is version-pinned.
   option(STRATA_GLIBC_COMPAT_SQRTF "Use the historical x86-64 glibc sqrtf ABI" OFF)
