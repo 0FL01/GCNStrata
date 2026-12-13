@@ -142,28 +142,75 @@ __global__ void threshold(const float* scores,int stride,const int* steps,const 
     cut[q]={e,edge,m->unsafe ? 0.f : fmaxf(0.f,edge-2.001f*e)};
 }
 
-// CTA-local candidate list. Only retained blocks fetch FP32 keys. Preserve
-// ts_part and the 16,8,4,2,1 tree; list order does not affect output order.
-constexpr int Chunk=1024;
-__global__ void refine(const float4* pooled,const float4* query,const int* steps,
-                       const Cut* cut,float* scores,int stride) {
-    __shared__ int ids[Chunk], count;
-    int t=threadIdx.x, q=blockIdx.y, b0=blockIdx.x*Chunk;
+// 3 x 32 contiguous original blocks per gather thread. One ballot bit per
+// complete block, including zero padding in the last word. No global sort.
+constexpr int Slots=2048, Words=3*TK_T;
+static_assert(TK_T==1024 && Words*32>=87500 && N<=TS_MAXQ);
+__global__ void masks(const float* sc,int stride,const int* steps,const Cut* cut,
+                      unsigned* bits,int words) {
+    const int q=blockIdx.y, b=blockIdx.x*1024+threadIdx.x;
     const int nb=steps[q*kStepCount+kStepNBid];
-    if(!t) count=0;
-    __syncthreads();
-    for(int b=b0+t;b<b0+Chunk && b<nb;b+=256) {
-        if(scores[q*stride+b]>=cut[q].keep) ids[atomicAdd(&count,1)]=b;
-        else scores[q*stride+b]=0.f;
+    const float lower=cut[q].keep;
+#pragma unroll
+    for(int j=0;j<1024;j+=256) {
+        const int i=b+j;
+        unsigned mask=__ballot_sync(0xffffffffu,i<nb && sc[q*stride+i]>=lower);
+        if(!(threadIdx.x&31)) bits[q*words+i/32]=mask;
     }
+}
+
+// One CTA per query; exclusive prefix counts over ordered words. Only the
+// isolated, single-stream benchmark can reuse the stock selector's global
+// failure mask. Every launch sets all N entries, including successful rows.
+__global__ void __launch_bounds__(TK_T) gather(const unsigned* bits,int words,
+                  const int* steps,int* map,int* counts) {
+    __shared__ int sums[32];
+    const int t=threadIdx.x, q=blockIdx.x, warp=t/32, lane=t%32;
+    unsigned word[3];
+    int n=0;
+#pragma unroll
+    for(int i=0;i<3;i++) {
+        const int w=t*3+i;
+        word[i]=w<words ? bits[q*words+w] : 0u;
+        n+=__popc(word[i]);
+    }
+    const int inclusive=topk_scan32(n,lane);
+    if(lane==31) sums[warp]=inclusive;
     __syncthreads();
-    if(!count) return;
-    int lane=t&31;
+    if(!warp) sums[lane]=topk_scan32(sums[lane],lane);
+    __syncthreads();
+    const int count=sums[31];
+    const bool overflow=count>=Slots || count<(W+3)/4;
+    if(!t) {
+        counts[q]=count;
+        g_tk_fail[q]=int(overflow);
+        if(!overflow) map[q*Slots+count]=steps[q*kStepCount+kStepNBid];
+    }
+    if(overflow) return;
+    int slot=(warp?sums[warp-1]:0)+inclusive-n;
+#pragma unroll
+    for(int i=0;i<3;i++) {
+        unsigned m=word[i];
+        while(m) {
+            map[q*Slots+slot++]=(t*3+i)*32+__ffs(m)-1;
+            m&=m-1;
+        }
+    }
+}
+
+// The screen is dead now. Overwrite its first count slots, or every
+// complete block on overflow. Same exact ts_part and 16,8,4,2,1 tree.
+__global__ void refine(const float4* pooled,const float4* query,const int* steps,
+                       const int* map,const int* counts,float* scores,int stride) {
+    const int t=threadIdx.x, q=blockIdx.y, lane=t&31;
+    const bool fallback=g_tk_fail[q]!=0;
+    const int count=fallback ? steps[q*kStepCount+kStepNBid] : counts[q];
+    if(blockIdx.x*8>=count) return;
     float4 v[4];
 #pragma unroll
     for(int h=0;h<4;h++) v[h]=query[q*128+h*32+lane];
-    for(int i=t/32;i<count;i+=8) {
-        int b=ids[i];
+    for(int i=blockIdx.x*8+t/32;i<count;i+=gridDim.x*8) {
+        int b=fallback ? i : map[q*Slots+i];
         float4 k=pooled[b*32+lane];
         float s=0;
 #pragma unroll
@@ -173,7 +220,28 @@ __global__ void refine(const float4* pooled,const float4* query,const int* steps
             for(int j=16;j;j/=2) d+=__shfl_xor(d,j,32);
             s+=d>0.f?d:0.f;
         }
-        if(!lane) scores[q*stride+b]=s;
+        if(!lane) scores[q*stride+i]=s;
+    }
+}
+
+// The stock tail launch always writes sc[nb]. Retain its actual weight;
+// the compact order is strictly increasing, including the tail. Reuse the
+// stock weighted radix, then translate each compact cell back to a real ID.
+__global__ void __launch_bounds__(TK_T) compact_select(float* scores,int stride,
+                    const int* steps,const int* map,const int* counts,int* out) {
+    const int q=blockIdx.x, t=threadIdx.x;
+    if(g_tk_fail[q]) return;
+    __shared__ int local[W];
+    const int nb=steps[q*kStepCount+kStepNBid], count=counts[q];
+    const int tail=steps[q*kStepCount+kStepNKv]-4*nb;
+    float* row=scores+q*stride;
+    if(!t) row[count]=row[nb];
+    __syncthreads();
+    topk_short_row<2>(row,4*count+tail,W,local);
+    __syncthreads();
+    for(int j=t;j<W;j+=TK_T) {
+        int cell=local[j];
+        out[q*W+j]=4*map[q*Slots+cell/4]+cell%4;
     }
 }
 
@@ -202,7 +270,7 @@ struct Frame {
     std::vector<int> steps,ids;
     std::vector<float> q,k,dead;
     int active=0, end=0;
-    bool invalid=false, all=false;
+    bool invalid=false, all=false, split=false;
     explicit Frame(const std::string& name) {
         bool synth=name.starts_with(':');
         if(!synth) {
@@ -237,6 +305,15 @@ struct Frame {
             std::fill(q.begin(),q.end(),1.f);
             std::fill(k.begin(),k.end(),name==":zero" ? 0.f : 1.f);
             if(name==":near") for(auto& x:k) x+=1e-5f*rand(rng);
+        } else if(name==":split") {
+            // Exactly 2047 vs 2048 tied survivors, non-contiguous IDs. Each
+            // side exercises all four tail lengths within the same batch.
+            split=true;
+            std::fill(q.begin(),q.end(),0.f); std::fill(k.begin(),k.end(),0.f);
+            std::fill(dead.begin(),dead.end(),0.f);
+            for(int i=0;i<N;i++) q[512*i+((i/4)&1)]=1.f;
+            for(int i=0;i<Slots-1;i++) k[128*(2*i)]=1.f;
+            for(int i=0;i<Slots;i++) k[128*(2*i+1)+1]=1.f;
         } else if(name==":small") {
             for(auto& x:k) x*=1e-5f;
         } else if(name==":nan") {k[23]=NAN; invalid=all=true;}
@@ -280,6 +357,9 @@ void run(const Frame& f,int stride,int reps,bool force) {
     auto kh=alloc<Pair>(pitch*64), qh=alloc<Pair>(N*4*64);
     auto m=alloc<Metadata>(1);
     auto cut=alloc<Cut>(N);
+    const int groups=(f.active-2+1024)/1024, words=groups*32;
+    auto bits=alloc<unsigned>(N*words);
+    auto map=alloc<int>(N*Slots), counts=alloc<int>(N);
     bool coop=false;
     auto select=[&](float* s,int* out) {
         coop=qsa_block_topk_prefill_cooperative(s,steps,N,stride,W,shape,out,nullptr,f.active,true,true);
@@ -294,13 +374,17 @@ void run(const Frame& f,int stride,int reps,bool force) {
     };
     auto coarse=[&]{screen<<<dim3(pitch/128,N/32),256>>>(kh,pitch,qh,steps,sc,stride);};
     auto bound=[&]{threshold<<<N,256>>>(sc,stride,steps,m,cut);};
+    auto mark_rows=[&]{masks<<<dim3(groups,N),256>>>(sc,stride,steps,cut,bits,words);};
+    auto compact=[&]{gather<<<N,TK_T>>>(bits,words,steps,map,counts);};
     auto rescore=[&]{
-        refine<<<dim3((f.active-2+Chunk)/Chunk,N),256>>>((float4*)key,(float4*)q,steps,cut,sc,stride);
+        refine<<<dim3(32,N),256>>>((float4*)key,(float4*)q,steps,map,counts,sc,stride);
     };
     auto tail=[&]{block_scores_tail_kernel<<<N,32>>>(dead,q,steps,stride,sc);};
-    auto finish=[&]{rescore(); tail();};
+    auto emit=[&]{compact_select<<<N,TK_T>>>(sc,stride,steps,map,counts,ids);};
+    auto fallback=[&]{block_topk_wide_scan_kernel<true,false><<<N,TK_T>>>(sc,steps,stride,W,ids);};
+    auto finish=[&]{mark_rows(); compact(); rescore(); tail(); emit(); fallback();};
     auto baseline=[&]{exact(); select(ref,refids);};
-    auto candidate=[&]{packing(); coarse(); bound(); finish(); select(sc,ids);};
+    auto candidate=[&]{packing(); coarse(); bound(); finish();};
     check(hipMemset(ref,0xa5,size*4)); check(hipMemset(sc,0xa5,size*4));
     check(hipMemset(ids,0xff,N*W*4)); check(hipMemset(refids,0xff,N*W*4));
     baseline(); packing(); coarse(); bound();
@@ -308,17 +392,23 @@ void run(const Frame& f,int stride,int reps,bool force) {
     auto approx=download(sc,size);
     auto bounds=download(cut,N);
     bool unsafe=download(m,1)[0].unsafe;
-    finish(); select(sc,ids);
+    finish();
+    auto ns=download(counts,N), order=download(map,N*Slots);
     auto a=download(ref,size), b=download(sc,size);
     auto want=download(refids,N*W), got=download(ids,N*W);
     require(f.ids.empty() || f.ids==want,"capture/oracle cells");
     require(want==got,"screen/oracle cells");
     require(!f.invalid || unsafe,"unsafe pack not detected");
-    int pairs=0,kept=0,full=0;
+    int pairs=0,kept=0,full=0,overflows=0,maximum=0,charged=0;
     double max_ratio=0;
     unsigned long long hash=14695981039346656037ull;
     for(int i=0;i<N;i++) {
         int nb=f.steps[i*4+2], count=0;
+        const bool overflow=ns[i]>=Slots;
+        require(ns[i]>=(W+3)/4 && ns[i]<=nb,"candidate count");
+        require(!f.split || ns[i]==Slots-1+((i/4)&1),"split boundary");
+        maximum=std::max(maximum,ns[i]); overflows+=overflow;
+        charged+=overflow?nb:ns[i];
         const auto c=bounds[i];
         require(std::isfinite(c.error) && c.error>0 && std::isfinite(c.keep),"bound");
         for(int j=0;j<W;j++) {
@@ -342,18 +432,27 @@ void run(const Frame& f,int stride,int reps,bool force) {
                     max_ratio=std::max(max_ratio,ratio);
                 }
                 if(approx[p]<c.keep) {
-                    require(!unsafe && b[p]==0 && double(a[p])<double(c.floor)-c.error,"unsafe rejection");
-                    continue;
+                    require(!unsafe && double(a[p])<double(c.floor)-c.error,"unsafe rejection");
+                    if(!overflow) continue;
+                } else {
+                    if(!overflow) require(count<ns[i] && order[i*Slots+count]==j,"compact block order");
+                    count++;
                 }
-                count++;
+            } else {
+                require(count==ns[i],"mask count");
+                require(!memcmp(&a[p],&b[p],4),"stock tail bits");
+                if(!overflow) require(order[i*Slots+count]==nb,"tail map");
             }
-            require(!memcmp(&a[p],&b[p],4),"retained/tail score bits");
+            const int slot=overflow?j:j==nb?count:count-1;
+            require(!memcmp(&a[p],&b[i*stride+slot],4),"compact or fallback score bits");
         }
         full+=count==nb; kept+=count; pairs+=nb;
     }
     require(!(unsafe || f.all) || kept==pairs,"expected full refinement");
-    printf("end=%d active=%d pitch=%d packed_pitch=%d scratch_bytes=%zu selector=%s unsafe=%d full_rows=%d kept=%d pairs=%d max_error_ratio=%.6g digest=%016llx\n",
-           f.end,f.active,stride,pitch,(pitch+4*N)*64*sizeof(Pair)+sizeof(Metadata)+N*sizeof(Cut),
+    printf("slots=%d max_survivors=%d fallback_rows=%d charged_blocks=%d compact_bytes=%zu\n",
+           Slots,maximum,overflows,charged,N*(words+Slots+1)*sizeof(int));
+    printf("end=%d active=%d pitch=%d packed_pitch=%d scratch_bytes=%zu baseline_selector=%s unsafe=%d full_rows=%d kept=%d pairs=%d max_error_ratio=%.6g digest=%016llx\n",
+           f.end,f.active,stride,pitch,(pitch+4*N)*64*sizeof(Pair)+sizeof(Metadata)+N*sizeof(Cut)+N*(words+Slots+1)*sizeof(int),
            coop?"coop":force?"coop-lab":"stock",unsafe,full,kept,pairs,max_ratio,hash);
     for(int i=0;i<2;i++) {baseline(); candidate();}
     check(hipDeviceSynchronize());
@@ -361,16 +460,20 @@ void run(const Frame& f,int stride,int reps,bool force) {
         float base,test;
         if(i%2) {test=timed(reps,candidate); base=timed(reps,baseline);}
         else {base=timed(reps,baseline); test=timed(reps,candidate);}
-        printf("round=%d reps=%d baseline_us=%.3f dot2_us=%.3f\n",i,reps,base,test);
+        printf("round=%d reps=%d baseline_us=%.3f compact_us=%.3f\n",i,reps,base,test);
     }
     require(download(ids,N*W)==got && download(refids,N*W)==want,"repeat cells");
+    require(download(counts,N)==ns,"repeat counts");
+    auto again=download(map,N*Slots);
+    for(int i=0;i<N;i++) if(ns[i]<Slots)
+        require(!memcmp(&order[i*Slots],&again[i*Slots],4*(ns[i]+1)),"repeat order");
     auto repeat=download(sc,size);
     require(!memcmp(b.data(),repeat.data(),size*4),"repeat scores");
     auto limits=download(cut,N);
     require(!memcmp(limits.data(),bounds.data(),N*sizeof(Cut)),"repeat cuts");
     // Separate event pass: retain the true predecessor of every stage.
-    hipEvent_t mark[9];
-    float us[8]={};
+    hipEvent_t mark[12];
+    float us[11]={};
     for(auto& e:mark) check(hipEventCreate(&e));
     for(int rep=0;rep<reps;rep++) {
         check(hipEventRecord(mark[0]));
@@ -379,12 +482,14 @@ void run(const Frame& f,int stride,int reps,bool force) {
         packing(); check(hipEventRecord(mark[3]));
         coarse(); check(hipEventRecord(mark[4]));
         bound(); check(hipEventRecord(mark[5]));
-        rescore(); check(hipEventRecord(mark[6]));
-        tail();
-        check(hipEventRecord(mark[7]));
-        select(sc,ids); check(hipEventRecord(mark[8]));
-        check(hipEventSynchronize(mark[8]));
-        for(int j=0;j<8;j++) {
+        mark_rows(); check(hipEventRecord(mark[6]));
+        compact(); check(hipEventRecord(mark[7]));
+        rescore(); check(hipEventRecord(mark[8]));
+        tail(); check(hipEventRecord(mark[9]));
+        emit(); check(hipEventRecord(mark[10]));
+        fallback(); check(hipEventRecord(mark[11]));
+        check(hipEventSynchronize(mark[11]));
+        for(int j=0;j<11;j++) {
             float ms=0;
             check(hipEventElapsedTime(&ms,mark[j],mark[j+1]));
             us[j]+=ms*1000/reps;
@@ -393,12 +498,12 @@ void run(const Frame& f,int stride,int reps,bool force) {
     for(auto& e:mark) check(hipEventDestroy(e));
     check(hipGetLastError());
     printf("exact_tail_us=%.3f select_us=%.3f pack_meta_us=%.3f screen_us=%.3f threshold_us=%.3f "
-           "refine_us=%.3f tail_us=%.3f final_select_us=%.3f PASS\n",
-           us[0],us[1],us[2],us[3],us[4],us[5],us[6],us[7]);
+           "masks_us=%.3f prefix_us=%.3f refine_us=%.3f tail_us=%.3f compact_select_us=%.3f fallback_us=%.3f PASS\n",
+           us[0],us[1],us[2],us[3],us[4],us[5],us[6],us[7],us[8],us[9],us[10]);
 }
 } // namespace
 int main(int argc,char** argv) {
-    require(argc>=2 && argc<=5,"dot2 FRAME|:iid|:ties|:zero|:near|:small|:nan|:inf|:range|:tail [reps|--check] [pitch|0=active] [coop]");
+    require(argc>=2 && argc<=5,"compact FRAME|:split|:iid|:ties|:zero|:near|:small|:nan|:inf|:range|:tail [reps|--check] [pitch|0=active] [coop]");
     Frame f(argv[1]);
     if(argc>2 && !strcmp(argv[2],"--check")) {
         printf("host_only end=%d active=%d queries=%d captured=%d\n",f.end,f.active,N,!f.ids.empty());
