@@ -99,6 +99,43 @@ __global__ void __launch_bounds__(256) rms_norm_quantize_kernel(const float* __r
     }
 }
 
+// The B8 body always normalizes 2048 channels. Issue all eight independent
+// input/weight reads up front and keep the original ordered FP32 sum.
+__global__ void __launch_bounds__(256) rms2048_quantize_kernel(const float* __restrict__ x, const float* __restrict__ w,
+                                                                float* __restrict__ y_out, int8_t* __restrict__ q,
+                                                                float* __restrict__ d, int32_t* xsum, float eps) {
+    constexpr int n_in = 2048;
+    __shared__ float sw[4];
+    const int r = int(blockIdx.x), tid = int(threadIdx.x);
+    const float* xr = x + (size_t) r * n_in;
+    float ss = 0.f;
+    float wreg[8], xreg[8];
+#pragma unroll
+    for (int j = 0; j < 8; ++j) {
+        const float v = xreg[j] = xr[tid + j * 256];
+        wreg[j] = w[tid + j * 256];
+        // Force the scalar loop's accumulation order: otherwise clang can
+        // round x[256]^2 first and contract x[0]^2 into that product.
+        ss = fmaf(v, v, ss);
+    }
+    for (int o = 32; o > 0; o >>= 1) ss += __shfl_xor(ss, o, 64);
+    if ((tid & 63) == 0) sw[tid >> 6] = ss;
+    __syncthreads();
+    const float total = sw[0] + sw[1] + sw[2] + sw[3];
+    const float scale = rsqrtf(total / float(n_in) + eps);
+    const int sub = tid >> 5, lane = tid & 31, blocks = n_in / 32;
+    float* yr = y_out ? y_out + (size_t) r * n_in : nullptr;
+    int8_t* qr = q + (size_t) r * n_in;
+#pragma unroll
+    for (int j = 0; j < 8; ++j) {
+        const int b = sub + 8 * j;
+        const int c = b * 32 + lane;
+        const float val = xreg[j] * scale * wreg[j];
+        if (yr) yr[c] = val;
+        quant_block<true>(val, lane, qr + c, d, xsum, (size_t) r * blocks + b);
+    }
+}
+
 template <bool Sum>
 __global__ void __launch_bounds__(256) conv_quantize_kernel(const float* __restrict__ x, const float* __restrict__ dyn,
                                                             const float* __restrict__ base, int stage,
@@ -155,14 +192,16 @@ __device__ __forceinline__ void local_top16(const float* stage, Candidate* parts
     }
 }
 
-template <int M, int L, int R, bool Q4, bool Fused = false>
+template <int M, int L, int R, bool Q4, bool Fused = false, bool Small = false>
 __global__ void __launch_bounds__(256) planar_kernel(
         const int4* __restrict__ wq, const __half* __restrict__ wd,
         const int8_t* __restrict__ xq, const float* __restrict__ xd, const int32_t* __restrict__ xsum,
         Outs out, Candidate* __restrict__ parts, int k, int n) {
-    constexpr int rows = (256 / L) * R, kb_tile = kTileK / 32;
+    static_assert(!Small || (!Fused && M == 8 && L == 8 && R == (Q4 ? 2 : 1)));
+    constexpr int Threads = Small ? 128 : 256, Tile = Small ? 512 : kTileK;
+    constexpr int rows = (Threads / L) * R, kb_tile = Tile / 32;
     static_assert(!Fused || rows <= 64);
-    __shared__ int4 xs[M * (kTileK / 16)];
+    __shared__ int4 xs[M * (Tile / 16)];
     __shared__ float xds[M * kb_tile];
     __shared__ int xcs[Q4 ? M * kb_tile : 1];
     static_assert(!Fused || rows <= kb_tile);
@@ -176,11 +215,11 @@ __global__ void __launch_bounds__(256) planar_kernel(
     for (int k0 = 0; k0 < kb; k0 += kb_tile) {
         const int blks = min(kb_tile, kb - k0), chunks = 2 * blks;
         __syncthreads();
-        for (int i = t; i < M * chunks; i += 256) {
+        for (int i = t; i < M * chunks; i += Threads) {
             const int m = i / chunks, c = i % chunks;
-            xs[m * (kTileK / 16) + c] = reinterpret_cast<const int4*>(xq)[size_t(m) * 2 * kb + 2 * k0 + c];
+            xs[m * (Tile / 16) + (Small ? (c % 2) * kb_tile + c / 2 : c)] = reinterpret_cast<const int4*>(xq)[size_t(m) * 2 * kb + 2 * k0 + c];
         }
-        for (int i = t; i < M * blks; i += 256) {
+        for (int i = t; i < M * blks; i += Threads) {
             const int m = i / blks, b = i % blks;
             const size_t xi = size_t(m) * kb + k0 + b;
             xds[m * kb_tile + b] = xd[xi];
@@ -211,7 +250,8 @@ __global__ void __launch_bounds__(256) planar_kernel(
             }
 #pragma unroll
             for (int m = 0; m < M; ++m) {
-                const int4 x0 = xs[m * (kTileK / 16) + 2 * b], x1 = xs[m * (kTileK / 16) + 2 * b + 1];
+                const int base = m * (Tile / 16) + (Small ? b : 2 * b);
+                const int4 x0 = xs[base], x1 = xs[base + (Small ? kb_tile : 1)];
                 const float xd0 = xds[m * kb_tile + b];
                 const int init = Q4 ? xcs[m * kb_tile + b] : 0;   // -8 * sum(xq) for biased nibbles
 #pragma unroll
@@ -254,6 +294,15 @@ __global__ void __launch_bounds__(256) planar_kernel(
         __syncthreads();
         local_top16<M, rows>(xds, parts, n);
     }
+}
+
+// Same G32 order and XOR8 tree. Split the two 16-byte halves in LDS so
+// the eight lanes read consecutive int4 values, staging only 512 channels.
+template<bool Q4>
+void packed_b8_tile(Packed w, Quant a, Outs out, cudaStream_t st) {
+    constexpr int R = Q4 ? 2 : 1;
+    planar_kernel<8, 8, R, Q4, false, true><<<ceil_div(w.out, 16 * R), 128, 0, st>>>(
+        w.codes, w.scales, a.q, a.d, a.sum, out, nullptr, w.in, w.out);
 }
 
 template<bool Provisional>

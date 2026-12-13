@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import statistics
 
+EXTENDED = tuple(t for t in range(769, 1537) if t != 1024)
 SWEEP = tuple(t for t in range(96, 769) if t != 512)
 SMALL = (512, 1024, 1792, 2047, 2048, 4095)
 ADVERSE = ('rounding_ties', 'product_subnormal', 'input_subnormal', 'subnormal_to_normal',
@@ -63,9 +64,9 @@ def validate(stdout, stderr, exit_code, expected, *, short_inject=False, sweep=F
     need(expected['device'] == 0 and hpa in (0, 1) and small in (0, 1) and witnesses in (0, 1), 'unsupported device/flag')
     need(1 <= reps <= 30 and rounds in (2, 4), 'unbounded/unbalanced repetitions')
     if short_inject:
-        need(hpa == small == witnesses == 0 and t in SWEEP and source_rows == 4096,
+        need(hpa == small == witnesses == 0 and (t in SWEEP or t in EXTENDED) and source_rows == 4096,
              'unqualified short injection matrix')
-        need(not sweep or (t, reps, rounds) == (768, 8, 2), 'sweep maximum prefix/defaults required')
+        need(not sweep or (t in (768, 1536) and (reps, rounds) == (8, 2)), 'sweep maximum prefix/defaults required')
     else:
         need((hpa == 1 and small == 0 and t in (2560, 4096) and source_rows == t) or
              (hpa == 0 and small == 1 and t in SMALL and source_rows == 4096), 'unqualified component matrix')
@@ -88,8 +89,9 @@ def validate(stdout, stderr, exit_code, expected, *, short_inject=False, sweep=F
     if short_inject:
         exact(take(), {'kind':'short_inject', 'tile':'16x4', 'split':3, 'down':'library'}, 'short injection')
     if sweep:
-        exact(take(), {'kind':'short_inject_sweep', 'first':96, 'last':768, 'exclude':512,
-                       'shapes':672, 'bench':0}, 'sweep admission')
+        sizes = EXTENDED if t == 1536 else SWEEP
+        exact(take(), {'kind':'short_inject_sweep', 'first':sizes[0], 'last':t,
+                       'exclude':1024 if t==1536 else 512, 'shapes':len(sizes), 'bench':0}, 'sweep admission')
     identity = take()
     exact(identity, {'kind':'identity', 'protocol':3, 'mode':1, 'hpa':hpa, 'small':small, 'device':0,
         'T':t, 'N':256, 'K':8192, 'source_rows':source_rows, 'actual_weight':True, 'actual_activation':True,
@@ -115,11 +117,11 @@ def validate(stdout, stderr, exit_code, expected, *, short_inject=False, sweep=F
             'scope':'production HC component; not E2E qualification'}, 'terminal closure')
         need(cursor == len(rows), 'extra records after completion')
     if sweep:
-        for size in SWEEP:
+        for size in sizes:
             parity('stream_actual_capture', True, False, size)
         finish(0)
         return {'status':'PASS', 'kind':'SHORT_INJECT_SWEEP_PASS', 'identity':identity, 'device':device,
-                'shapes':len(SWEEP), 'down_words':sum(SWEEP)*256, 'inject_words':sum(SWEEP)*4,
+                'shapes':len(sizes), 'down_words':sum(sizes)*256, 'inject_words':sum(sizes)*4,
                 'timing_records':0, 'runtime_qualified':False, 'scope':'stream prefix parity only'}
     actual = parity('stream_actual_capture', True, False)
     need(parity('graph_actual_capture', True, False) == actual, 'graph changed captured outputs')
@@ -150,7 +152,7 @@ def validate(stdout, stderr, exit_code, expected, *, short_inject=False, sweep=F
             modes.append(row)
         need(len({r['saved_mode'] for r in modes}) == 1 and len({r['output_fnv64'] for r in modes}) == 4,
              'inconsistent or insensitive MODE witness')
-    exact(take(), {'kind':'admission_negatives', 'shape_calls':24, 'hpa_small_calls':6, 'pointer_calls':3,
+    exact(take(), {'kind':'admission_negatives', 'shape_calls':27 if short_inject else 24, 'hpa_small_calls':6, 'pointer_calls':3,
         'outputs_unchanged':True, 'immutable_inputs':True, 'guards_pass':True}, 'decline/no-write gate')
     def compare(arms, isolated=False):
         suffix = 'injection' if isolated else 'pair'
@@ -198,7 +200,7 @@ if __name__ == '__main__':
     p.add_argument('--exit-code', type=int, required=True)
     p.add_argument('--expected', type=Path, required=True)
     p.add_argument('--short-inject', action='store_true', help='require four-arm short injection protocol')
-    p.add_argument('--sweep', action='store_true', help='require all 672 stream checks instead of timing; expected pins use T768')
+    p.add_argument('--sweep', action='store_true', help='require ordered stream checks pinned to T768 or T1536')
     a = p.parse_args()
     print(json.dumps(validate(a.stdout.read_text(), a.stderr.read_text(), a.exit_code, decode(a.expected.read_text()),
                               short_inject=a.short_inject, sweep=a.sweep),

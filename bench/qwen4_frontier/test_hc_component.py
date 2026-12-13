@@ -167,11 +167,11 @@ class Component(unittest.TestCase):
         self.assertNotIn('GPU STUB', r.stderr)
 
     def test_short_injection_contract(self):
-        for t in (95, 96, 97, 511, 512, 513, 768, 769):
+        for t in (95, 96, 97, 511, 512, 513, 768, 769, 1023, 1024, 1025, 1536, 1537):
             args = ['--t', str(t), '--mode', '1', '--short-inject', '1', '--x-source-rows', '4096',
                     '--down', 'missing', '--inject', 'missing', '--x', 'missing']
             r = self.execute(*args)
-            self.assertIn('fixture length' if 96 <= t <= 768 and t != 512 else 'short injection requires', r.stderr)
+            self.assertIn('fixture length' if 96 <= t <= 1536 and t not in (512, 1024) else 'short injection requires', r.stderr)
             self.assertNotIn('GPU STUB', r.stderr)
 
     def test_sweep_requires_full_matrix_and_no_timing(self):
@@ -227,7 +227,7 @@ class Component(unittest.TestCase):
         source = (ROOT/'src/prefill/hc_qwen4.cu').read_text()
         stripped, count = re.subn(r'^#ifdef STRATA_HC_HPA_TEST_(?:ENTER|LEAVE)\n[^\n]+\n#endif\n', '', source, flags=re.M)
         self.assertEqual(count, 2)
-        self.assertEqual(hashlib.sha256(stripped.encode()).hexdigest(), 'a140df04aa7adc057f8b5bac90d9fbfb477493ab5f7a1988c33ff97b612941c4')
+        self.assertEqual(hashlib.sha256(stripped.encode()).hexdigest(), 'bad38cd24db6929d2ea3608dd9e34620720ddd7e28e07ae9f3b9685813eadbde')
         witness = (ROOT/'tests/hip/hc_qwen4_mode_witness.cu').read_text()
         self.assertIn('#include "../../src/prefill/hc_qwen4.cu"', witness)
         self.assertIn('#define qwen4_hc qwen4_hc_mode_test', witness)

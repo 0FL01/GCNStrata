@@ -984,8 +984,8 @@ __global__ void __launch_bounds__(TK_T) block_topk_reg17_tail_kernel(const float
 // reach > fit, i.e. the deep contexts where the ref radix was the only option on AMD).
 constexpr int TS_MAXQ = 4096;
 __device__ int g_tk_fail[TS_MAXQ];   // block_topk_sample_kernel: 1 = the query is block_topk_wide_kernel<true>'s
-// A short captured row has <=4096 blocks, vs 87502 reserved. Hold four
-// adjacent keys per lane, with a packed (above,tied) scan in cell units.
+// Short or medium live rows have at most 4096 or 16384 blocks vs 87502
+// reserved. Hold 1, 4 or 16 adjacent keys per lane for the packed scan.
 // A full block weighs four, and only the last block can weigh 1..3.
 // Consequently any nonempty digit of weight <=4 describes exactly one
 // block. Stop radix descent there, or if the whole digit fits exactly.
@@ -1040,13 +1040,18 @@ __device__ __forceinline__ void topk_short_row(const float* sc, int cells, int w
         prefix|=uint32_t(digit)<<shift;mask|=255u<<shift;prior=above;
         if(stop)break;
     }
-    // Each half of the sum is <=16384. No carry between fields, including
-    // all-equal scores. Exclusive counts give stable lowest-index ties.
+    // Scan blocks for longer rows. Only the very last block can be partial,
+    // so every *preceding* block of any live key has exactly four cells.
+    // The radix pass and the actual emission still use cell weights. Keep
+    // both fields below 32768 even when all live keys tie.
+    static_assert(PER <= 16);
+    constexpr int unit = PER > 4 ? 4 : 1;
     int pair=0;
 #pragma unroll
     for(int j=0;j<PER;++j){
         const uint32_t k=keys[j]&mask;
-        pair+=k>prefix?weights[j]:k==prefix?weights[j]<<16:0;
+        const int weight = unit == 1 ? weights[j] : int(weights[j] != 0);
+        pair+=k>prefix?weight:k==prefix?weight<<16:0;
     }
     const int inclusive=topk_scan32(pair,lane);
     if(lane==31)sums[warp]=inclusive;
@@ -1055,7 +1060,7 @@ __device__ __forceinline__ void topk_short_row(const float* sc, int cells, int w
     __syncthreads();
     const int preceding=sums[warp]+inclusive-pair;
     const int budget=width-prior;
-    int tied=preceding>>16, base=(preceding&65535)+min(tied,budget);
+    int tied=unit*(preceding>>16), base=unit*(preceding&65535)+min(tied,budget);
 #pragma unroll
     for(int j=0;j<PER;++j){
         const uint32_t k=keys[j]&mask;
@@ -1068,7 +1073,7 @@ __device__ __forceinline__ void topk_short_row(const float* sc, int cells, int w
 }
 
 
-template <bool ONLY_FAILED = false, bool FIT17_FALLBACK = false, bool SHORT_ROW = false>
+template <bool ONLY_FAILED = false, bool FIT17_FALLBACK = false, bool SHORT_ROW = false, bool MID_ROW = false>
 __global__ void __launch_bounds__(TK_T) block_topk_wide_kernel(const float* __restrict__ scores,
                                                                const int32_t* __restrict__ steps, int64_t max_blocks,
                                                                int64_t cap, int32_t* __restrict__ ids) {
@@ -1091,6 +1096,10 @@ __global__ void __launch_bounds__(TK_T) block_topk_wide_kernel(const float* __re
     }
     const float* sc = scores + qi * max_blocks;
     if constexpr(SHORT_ROW) {
+        if (MID_ROW && n_kv > 16384 && n_kv <= 65536 && n_bid == n_kv / 4 && width > 0) {
+            topk_short_row<16>(sc, int(n_kv), int(width), out);
+            return;
+        }
         if(n_kv<=16384 && n_bid==n_kv/4 && width>0){
             if(n_kv<=4096)topk_short_row<1>(sc,int(n_kv),int(width),out);
             else topk_short_row<4>(sc,int(n_kv),int(width),out);
@@ -1102,10 +1111,20 @@ __global__ void __launch_bounds__(TK_T) block_topk_wide_kernel(const float* __re
     auto weight = [&](int64_t b) -> int { return b < n_bid ? R : (int) (n_kv - n_bid * R); };
     uint32_t prefix = 0;
     int above = 0;
+    uint32_t selected_mask = ~0u;
     for (int shift = 24; shift >= 0; shift -= 8) {
         for (int i = lane; i < 256; i += 32) hist[warp][i] = 0;
         __syncwarp();
         const uint32_t hi_mask = shift == 24 ? 0u : (0xffffffffu << (shift + 8));
+        if constexpr (MID_ROW) {
+#pragma unroll 8
+            for (int b = t; b < int(nb); b += TK_T) {
+                const int w = weight(b);
+                if (!w) continue;
+                const uint32_t k = order_key(sc[b]);
+                if ((k & hi_mask) == prefix) atomicAdd(&hist[warp][(k >> shift) & 255], w);
+            }
+        } else
         for (int64_t b = t; b < nb; b += TK_T) {
             const int w = weight(b);
             if (w == 0) continue;
@@ -1119,7 +1138,25 @@ __global__ void __launch_bounds__(TK_T) block_topk_wide_kernel(const float* __re
             hist[0][t] = sum;
         }
         __syncthreads();
-        if (t == 0) {
+        if constexpr (MID_ROW) {
+            int count = 0, inc = 0;
+            if (t < 256) {
+                count = hist[0][255 - t];
+                inc = topk_scan32(count, lane);
+                if (lane == 31) s_gt[warp] = inc;
+            }
+            __syncthreads();
+            if (t < 256) {
+                int before = above + inc - count;
+#pragma unroll
+                for (int j = 0; j < 7; ++j) if (j < warp) before += s_gt[j];
+                if (before < width && before + count >= width) {
+                    s_digit = 255 - t;
+                    s_above = before;
+                    s_eq[0] = count <= R || before + count == width;
+                }
+            }
+        } else if (t == 0) {
             int cum = above, d = 255;
             for (; d > 0; --d) {
                 if (cum + hist[0][d] >= width) break;
@@ -1131,11 +1168,59 @@ __global__ void __launch_bounds__(TK_T) block_topk_wide_kernel(const float* __re
         __syncthreads();
         prefix |= (uint32_t) s_digit << shift;
         above = s_above;
+        if constexpr (MID_ROW) {
+            if (s_eq[0]) { selected_mask = ~0u << shift; break; }
+        }
         __syncthreads();
     }
+    // Publish the selected digit before emission reuses s_eq.
+    if constexpr (MID_ROW) __syncthreads();
     const uint32_t thr = prefix;
     const int eq_budget = (int) (width - above);      // cells equal to thr that fit, lowest index first
     const int64_t w0 = (int64_t) warp * 32 * per;
+    if constexpr (MID_ROW) {
+        // Exclusive block prefixes never include the partial last block.
+        // Ballots replace two serial scans per group of 32, retaining the
+        // order of emitted cells and the weighted tie budget from radix.
+        int better = 0, tied = 0;
+#pragma unroll 8
+        for (int64_t b = w0 + lane; b < nb && b < w0 + 32 * per; b += 32) {
+            if (weight(b) == 0) continue;
+            const uint32_t k = (order_key(sc[b]) & selected_mask);
+            better += k > thr;
+            tied += k == thr;
+        }
+        better = topk_scan32(better, lane);
+        tied = topk_scan32(tied, lane);
+        if (lane == 31) { s_gt[warp] = better; s_eq[warp] = tied; }
+        __syncthreads();
+        if (!warp) {
+            const int a = s_gt[lane], b = s_eq[lane];
+            s_gt[lane] = topk_scan32(a, lane) - a;
+            s_eq[lane] = topk_scan32(b, lane) - b;
+        }
+        __syncthreads();
+        int gt_blocks = s_gt[warp], eq_blocks = s_eq[warp];
+        const uint32_t before_lane = (1u << lane) - 1;
+#pragma unroll 4
+        for (int64_t r0 = w0; r0 < nb && r0 < w0 + 32 * per; r0 += 32) {
+            const int64_t b = r0 + lane;
+            const int w = b < nb ? weight(b) : 0;
+            const uint32_t k = w ? (order_key(sc[b]) & selected_mask) : 0u;
+            const uint32_t above_bits = __ballot_sync(0xffffffffu, w && k > thr);
+            const uint32_t tie_bits = __ballot_sync(0xffffffffu, w && k == thr);
+            if (w && k >= thr) {
+                const int pe = 4 * (eq_blocks + __popc(tie_bits & before_lane));
+                const int ps = 4 * (gt_blocks + __popc(above_bits & before_lane)) + min(eq_budget, pe);
+                const int take = k > thr ? w : min(w, max(0, eq_budget - pe));
+#pragma unroll
+                for (int c = 0; c < 4; ++c) if (c < take) out[ps + c] = int(b) * 4 + c;
+            }
+            gt_blocks += __popc(above_bits);
+            eq_blocks += __popc(tie_bits);
+        }
+        return;
+    }
     int gt = 0, eq = 0;
     for (int64_t b = w0 + lane; b < nb && b < w0 + 32 * per; b += 32) {
         const int w = weight(b);
@@ -2021,7 +2106,12 @@ void qsa_block_topk(const float* scores, const int32_t* steps, int64_t nq, int64
         return v && std::strcmp(v,"1")==0;
     }();
     if (short_rows && !counted && nq <= 8 && reach > fit && topk_current_device_is_gfx906()) {
-        block_topk_wide_kernel<false,false,true><<<(unsigned)nq,TK_T,0,(cudaStream_t)stream>>>(scores,steps,max_blocks,cap,ids);
+        static const bool mid = [] {
+            const char* v = std::getenv("STRATA_SWIFT_TOPK_MID");
+            return v && std::strcmp(v, "1") == 0;
+        }();
+        if (mid && reach <= 0x1fffffff) block_topk_wide_kernel<false,false,true,true><<<(unsigned)nq,TK_T,0,(cudaStream_t)stream>>>(scores,steps,max_blocks,cap,ids);
+        else block_topk_wide_kernel<false,false,true><<<(unsigned)nq,TK_T,0,(cudaStream_t)stream>>>(scores,steps,max_blocks,cap,ids);
     } else
     if (reach > fit || (turing_wide && counted && reach > 22528)) {   // past the register kernel's reach, or Turing's band
         block_topk_wide_kernel<false><<<(unsigned) nq, TK_T, 0, (cudaStream_t) stream>>>(scores, steps, max_blocks, cap, ids);
