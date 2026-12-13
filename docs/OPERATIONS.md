@@ -4,6 +4,20 @@ Installed control plane on amude: `/home/radneon/strata/stratactl`. Source main 
 
 ## Current production
 
+**2026-12-13: Swift R23 with resident CPU vision**, `bfc8fe6ced397600b3fde0667d6b619bb7d9dfbc`. Keep the screened prefill, Swift target, Dymoo draft and cache6/16384/parking0 unchanged. For future production releases carry forward `--vision`, `idle_unload_s: 0`, no lazy start, and the entire `vision` section. CPU defaults to elastic when omitted: **set both `gpu: false` and `elastic: false`**. The production frontend is still the mounted `qwen4-baseline-gfx906-20261208/serve`. Docker restart policy is `unless-stopped`.
+
+- `~/strata/releases/gfx906-qwen4-pp4-live-bfc8fe6c-vision-20261213-v1/strata`, SHA256 `e16cb44364085dd5b13649dc67eebf56a613d70ce80546764db0323cd52f24c9`.
+- `~/strata/configs/swift-qwen4-35b-a3b-q4km-pp4-dflash-live-bfc8fe6c-vision-cache6-20261213-v1.json`, SHA256 `91b917ac9ee43fd8e8122f2854a215826f4f29491476e41bee803271ad1f3697`. Compose `05a7c77ea9d587a533a0a963497bb885d30f3e0998ebc7e1044b2199d8fa030b`.
+- Encoder `/src/releases/gfx906-qwen4-35b-baseline-20261208/strata-vision` (`e591dc8974b625e98b7488b4ca427131f60a8d4b6a41ced96ec2b6da497190ca`), 16 CPU threads, max 1024 image tokens. `vision.model` is the Swift `--native` trunk. `vision.mmproj` = `/home/radneon/models-nvme/qwen4-35b-a3b-abliterated/mmproj-F16.gguf` (`3805de49141d2695d7d399ec67766b9f9d9b5f7b00050c1f3e78b3793be77ac6`). Do not select a GPU encoder or offload the projector. The GPU language model consumes projected vectors and uses an identity/image M-RoPE table per owner (~4 MiB each).
+
+**Installed checks:** `stratactl` live SHA, health and auth (including unauthenticated rejection); `/health` images true; only the language engine held KFD. One CPU encoder PID across text, red → blue (same grid, reuse 0), blue repeat (86 reused + 5 read), follow-up, rectangular green and text again. A two-image request produced the correct ordered `report_colors` tool call. At 20113 tokens, a question edit after the same image reused a 16384 snapshot inside the image; changing the image reused zero. The 17264-token case had only a turn snapshot: 1792-token chunks crossed the interval at the turn itself. Frozen text HTTP continuations passed 43506+614 and 44116+610. Private evidence `~/strata-rd/vision23/{prod-test,tool,cross}.log` and `vision23-wire01.json`. No new throughput or 350K fill claim.
+
+## Emergency rollback to screened text R23
+
+After checking callers, leases and GPU holders, in `~/strata` use `./stratactl rollback compose.yaml.before-vision23-bfc8fe6c-20261213`. Verify Compose, live SHA and authenticated warm continuation. This restores the previous text-only binary **and** JSON; it turns off image input. Do not mix the vision config with an older engine.
+
+## Previous screened R23
+
 **2026-12-13: Swift R23 with screened long prefill**, source `b8ccbad9fa144fabe7e1d999ac098e06fe4d5862`. [Gates and installed evidence](goals/2026-12-13-r23-screen.json). Same R23 weights, HIP settings, decode, rolling schedule, cache6/16384/parking0. Adds `STRATA_QSA_SCREEN=1` to R23 long. Cold 349K 126–130 s.
 
 - `~/strata/releases/gfx906-qwen4-pp4-live-b8ccbad9-20261213-v1/strata`, SHA256 `242e69768d9a1bec2b0dbc888814ce7e102de8bdf83410e3ceb8eb06ca40e2dd`.

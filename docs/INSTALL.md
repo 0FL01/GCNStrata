@@ -43,7 +43,7 @@ python3 serve/server.py --engine strata \
 
 Use configured API authentication for exposure outside loopback. The installed amude deployment uses [stratactl](OPERATIONS.md); the local development command is not another deployment/promotion controller.
 
-Ordinary Qwen4 serving requires cache6/period16384/conversation-cache0. New native configs are text-first. CPU vision and historical alternate-release recipes are not Qwen4 installation requirements.
+Ordinary Qwen4 serving requires cache6/period16384/conversation-cache0. For the production cyclic PP4 profile supply `--vision-exe` and `--mmproj` together to setup and preserve the [resident CPU settings](OPERATIONS.md#current-production). Text-only lab configurations may omit both.
 
 ## Validation
 

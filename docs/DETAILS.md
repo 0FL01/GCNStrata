@@ -27,7 +27,7 @@ Shared GGML, quantization, tokenizer and platform code may also serve `strata-po
 ## Cleanup dependency inventory
 
 - The selected native closure is target weights/pack + IQ4_NL PLE + Q4_0 DFlash, PP4/MICRO verification, prefill, committed state and cache6 continuation. The header census is in [MODELS](MODELS.md).
-- Shared HIP/platform, GGML/quantization and tokenizer code also has Inkling consumers; those dependencies remain. Native vision admission and modality-specific state are outside the new Qwen4 closure.
+- Shared HIP/platform, GGML/quantization and tokenizer code also has Inkling consumers; those dependencies remain. Cyclic Swift PP4 accepts CPU image embeddings. It keeps resident expert banks unchanged across image and text requests.
 - Closed full-body/router/HC compositions, QSA-output ablation and legacy modality/Loop/Tree branches were retired by their measured negative results or withdrawn product requirement. Existing useful Phase/Front32/Coeff16/GDN QKV code remains separate from archived unfinished implementations.
 - The native profiler used reusable protocol code stored under historical benchmark results. That code now lives in `bench/qwen4_decode/native_protocol.py`; generated results are no longer an executable dependency.
 - Candidate-specific AgentOps/promotion controllers duplicated the permanent harness and installed lifecycle. The maintained routes now use `profile_native.py`, `tools/agentops/harness.py` and installed `stratactl` directly. Prefix-cache validation is a focused serving regression, not another task harness.

@@ -37,6 +37,6 @@ Add the actual placement, DFlash, PLE and cache arguments through the existing e
 
 Preserve the actual model tokenizer's ordered tokens/merges, special IDs and chat template. Compatible earlier Qwen artifacts can use `pre=qwen35`; the Qwen4-35B artifact uses `pre=qwen4`. Tokenizer names do not identify a different target architecture.
 
-Native DFlash owns proposal state; PLE is an active target input. Historical MTP1207 preparation is not a Qwen4 release obligation. Native Qwen vision is retired. Inkling retains its separate admitted DFlash and optional sidecar code where used; shared format consumers are not removed by naming convention.
+Native DFlash owns proposal state; PLE is an active target input. Historical MTP1207 preparation is not a Qwen4 release obligation. Swift R23 cyclic PP4 accepts `GENI` with SVE1 vectors from the [resident CPU encoder](OPERATIONS.md#current-production). Grid dimensions and the actual embeddings participate in prefix identity, not just the image-pad IDs. Inkling retains its separate admitted DFlash and optional sidecar code where used; shared format consumers are not removed by naming convention.
 
 Changing internal arithmetic or session representations is allowed. Reading external GGUF tensors still requires the correct type/layout interpretation. [QUANTS](QUANTS.md) describes that boundary.
