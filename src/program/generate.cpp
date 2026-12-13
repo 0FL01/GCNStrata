@@ -5297,10 +5297,16 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "strata generate: STRATA_DFLASH2_QWEN_HEAD_TP4 must be 0 or 1\n"); return 2;
     }
     const char* q8_env = std::getenv("STRATA_Q8_DIRECT512");
-    const bool q8_on = q8_env && !std::strcmp(q8_env, "1");
-    if (q8_env && !q8_on && std::strcmp(q8_env, "0")) {
+    const char* g32_env = std::getenv("STRATA_Q8_G32");
+    const bool g32 = g32_env && !std::strcmp(g32_env, "1");
+    if (g32_env && !g32 && std::strcmp(g32_env, "0")) {
+        std::fprintf(stderr, "strata generate: STRATA_Q8_G32 must be 0 or 1\n"); return 2;
+    }
+    const bool direct_q8 = q8_env && !std::strcmp(q8_env, "1");
+    if (q8_env && !direct_q8 && std::strcmp(q8_env, "0")) {
         std::fprintf(stderr, "strata generate: STRATA_Q8_DIRECT512 must be 0 or 1\n"); return 2;
     }
+    const bool q8_on = direct_q8 || g32;
 #if !defined(STRATA_HIP_GFX906) || !defined(STRATA_GEOMETRY_Q4_LITE)
     if (q8_on) {
         std::fprintf(stderr, "strata generate: Q8 DIRECT512 requires Qwen4 gfx906\n"); return 2;
@@ -8605,7 +8611,7 @@ int main(int argc, char** argv) {
                     {"keep_canonical", o.keep_canonical}, {"no_fused_gr", o.no_fused_gr},
                     {"no_fast_attn", o.no_fast_attn}, {"no_fused_gdn", o.no_fused_gdn},
                     {"no_fast_select", o.no_fast_select}};
-                if (q8_on) c.switches.emplace_back("q8-direct512-dot4-v1",1);
+                if (q8_on) c.switches.emplace_back(g32 ? "q8-g32-dot32-v1" : "q8-direct512-dot4-v1",1);
                 if (down5_on) c.switches.emplace_back("q5k-down-exact-direct512-v1",1);
                 if (tail56_on) c.switches.emplace_back("tail56-exact-direct512-v1",1);
                 if (affine_on) {
@@ -10359,6 +10365,7 @@ int main(int argc, char** argv) {
             }
             std::fprintf(stderr,"EXACT_PP4_ACTIVE down=%d tail=%d mode=%s prefill=original\n",
                          down5_on,tail56_on,q8_reference ? "reference" : exact_replay ? "forced-replay" : "head4");
+            if (g32) std::fprintf(stderr,"Q8_G32_ACTIVE version=1 owners=4 layers=[0,40) T1=dot32\n");
             if (down5_on)
                 std::fprintf(stderr,"DOWN5_EXACT_ACTIVE version=1 owners=4 layers=[0,32) math=q5k-direct512-exact "
                                 "bytes_per_expert=1130496 prefill=original T1=exact\n");

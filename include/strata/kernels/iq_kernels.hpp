@@ -84,7 +84,7 @@ template<class Layout> bool qwen4_direct512_layout(const Layout& f) {
 void native_qwen4_direct512(int gu_type, const int32_t* ids, int tokens, const int32_t* resident, int slots,
                             const uint8_t* cache, const unsigned long long* offsets, size_t stride,
                             const void* xq, void* scratch, float* parts, uint32_t* error, void* stream,
-                            const uint8_t* const* sources = nullptr);
+                            const uint8_t* const* sources = nullptr, bool g32 = false);
 
 // MICRO4 immutable owners: original GU, resident-only exact Q5_K Down sidecar.
 inline constexpr size_t kDown5Bytes = 2048 * 552;
