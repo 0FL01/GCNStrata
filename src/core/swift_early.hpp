@@ -1,5 +1,6 @@
 #pragma once
 #include "dflash2_qwen.hpp"
+#include "strata/kernels/dflash_qwen.hpp"
 #include "swift_early_contract.hpp"
 #include "strata/core/swift_cycle.hpp"
 #include "strata/core/on_device.hpp"
@@ -26,6 +27,10 @@ class SwiftEarly {
     bool active = false;
     bool defer_drain = false, pre_ready = false;
     int pending_reject = -1;
+    float* staging = nullptr;
+    bool armed = false;
+    int staged = 0;
+    unsigned appended = 0;
     swift::Lease lease;
     swift::Drain streams;
     struct Stats {
@@ -47,6 +52,11 @@ public:
         const char* mode=std::getenv("STRATA_CYCLE_JOIN");
         defer_drain = cycle::enabled() && mode && !std::strcmp(mode,"1");
         canonical = owner;
+        if (const char* feed = std::getenv("STRATA_CYCLE_FEED"); defer_drain && feed && !std::strcmp(feed,"1")) {
+            const OnDevice on(3);
+            if (!selected(3)) throw std::runtime_error("Swift early: context device");
+            check(cudaMalloc((void**)&staging,8*5*width*sizeof(float)));
+        }
         const OnDevice on(0);
         if (!selected(0)) throw std::runtime_error("Swift early: cannot select PP0");
         dflash2_qwen::Borrow options;
@@ -77,10 +87,15 @@ public:
             const OnDevice on(k);
             if (!selected(k) || cudaFree(counter[k]) != cudaSuccess) return;
         }
+        if (staging) {
+            const OnDevice on(3);
+            if (selected(3)) (void)cudaFree(staging);
+        }
         if (host) (void)cudaFreeHost(host);
     }
     void abort_window() noexcept {
         pending_reject = -1;
+        if (staging && canonical) (void)drain(3,canonical->stream());
         streams.lost = true;
         lease.invalidate();
         if (draft) (void)drain(0,draft->stream());
@@ -89,7 +104,7 @@ public:
         draft->reset(); lo=hi=-1; lease.invalidate();
     }
     void reset(bool enabled) {
-        gap(); active=enabled && !streams.lost; stats={};
+        gap(); appended=0; active=enabled && !streams.lost; stats={};
     }
     // Queued behind the canonical append. The ordinary context sync completes
     // before the next verification reads these slots, including after a wrap.
@@ -105,8 +120,40 @@ public:
         kernels::head_split_publish(src,2*width*sizeof(float),dev[device]+taps+tap*2*width,dev[device]+16*tap,
                                     counter[device]+tap,stream);
     }
+    // After tagging the accepted prefix on all four owners, PP3 can
+    // prepare its independent context while the recurrent commit runs.
+    // Never overwrite the mapped mirror until PP0 has finished reading.
+    bool stage_context(int64_t p, int n) {
+        namespace dq = strata::kernels::dflash_qwen;
+        if (!armed || !staging || !active || hi < 0 || hi != p || n < 1 || n > 8 ||
+            dq::sink_wrap_rows(p)<n || dq::sink_complete_from(p,p+n)!=p) return true;
+        if (staged || !selected(3) || p!=lease.position) return false;
+        staged=n;
+        try {
+            check(cudaMemcpyAsync(staging,dq::sink_row(p),size_t(n)*5*width*sizeof(float),
+                                  cudaMemcpyHostToDevice,canonical->stream()));
+            canonical->context(staging,p,n);
+            return true;
+        } catch (...) { return false; }
+    }
+    bool fed(int64_t p, int n) const { return staging && active && p>=0 && hi==p+n; }
+    bool join_commit() {
+        armed = false;
+        if (!join()) return false;
+        if (!staged) return true;
+        try {
+            const OnDevice on(3);
+            if (!selected(3)) return false;
+            publish_context(hi,staged);
+            if (!streams.record(drain(3,canonical->stream()))) return false;
+        } catch (...) { return false; }
+        ++appended;
+        staged=0;
+        return true;
+    }
     void begin(int64_t p, const int32_t* tokens, int T) {
         if (pending_reject >= 0) throw std::logic_error("Swift early: previous commit not joined");
+        armed = true;
         lease.begin(p);
         if (!active || T<4 || (T&1)) return;
         next[0]=tokens[1]; next[1]=tokens[2];
@@ -169,6 +216,7 @@ public:
         return ok;
     }
     void report() const {
+        if (staging) std::fprintf(stderr,"SWIFT_CYCLE appended=%u\n",appended);
         if (cycle::enabled()) std::fprintf(stderr,"SWIFT_CYCLE predrain=%u join=%d\n",stats.predrain,defer_drain);
         std::fprintf(stderr,"SWIFT_EARLY active=%d pairs=%u rejects=%u launches=%u ready=%u bad=%u used=%u\n",
                      int(active),stats.pairs,stats.rejects,stats.launches,stats.ready,stats.bad,stats.used);

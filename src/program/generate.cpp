@@ -13588,7 +13588,10 @@ int main(int argc, char** argv) {
                     // the kept rows' taps are in the ring (every stage's commit); the next window's anchor is pending
                     const int64_t np = p + kept_rows;
                     const int B = (int) std::min<int64_t>({(int64_t) (df2_T > 0 ? df2_T : 8), (int64_t) S, o.max_context - np});
-                    if (!df2_feed(np)) {
+                    if (swift_early && df2_hi == p && swift_early->fed(p,kept_rows)) {
+                        df2_hi = np;
+                        df2_ctx_rows += kept_rows;
+                    } else if (!df2_feed(np)) {
                         if (adapt_thr.joinable()) adapt_thr.join();
                         std::printf("ERR STRATA_DFLASH2: the drafter's context failed\n"); return 1;
                     }

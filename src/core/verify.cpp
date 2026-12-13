@@ -4655,6 +4655,9 @@ bool Verifier::commit(int n_keep, std::string& err, const PrimaryCommitContext* 
         for (int k = 0; k < dq::kTaps; ++k)
             if (owns_tap(dq::kTapLayers[k] + 1)) dq::sink_tag_rows(k, last_pos0_, n_keep);
     }
+    if (!next_ && swift_early_ && !swift_early_->stage_context(last_pos0_,n_keep)) {
+        err="Swift: early canonical context staging"; return false;
+    }
     const Clock::time_point t0 = Clock::now();
     bool sync_after_next = false;
     h_commit_[0] = n_keep;
@@ -4739,7 +4742,7 @@ bool Verifier::commit(int n_keep, std::string& err, const PrimaryCommitContext* 
     // No early input, mirrored KV or output mailbox is reused by the
     // canonical commit. Finish before publishing any committed rows or
     // feeding the next draft. All earlier exits take TargetRound::abort.
-    if (lb_ == 0 && swift_early_ && !swift_early_->join()) {
+    if (lb_ == 0 && swift_early_ && !swift_early_->join_commit()) {
         err="Swift early: commit join failed";
         return false;
     }
