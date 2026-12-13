@@ -4063,6 +4063,43 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                         if (!cooperative)
                             strata::kernels::qsa_block_topk(m.sel_scores, steps0, nb, m.max_blocks, m.cap, s,
                                                             m.sel_ids + t0 * m.cap, m.cs, active);
+                        // Diagnostic only. The private runner precreates host-owned files under
+                        // <limit>.<physical layer> and renames by steps[0].pos after exit.
+                        // A short final chunk may leave the preceding chunk's last full batch.
+                        static const char* capture = std::getenv("STRATA_QSA23_CAPTURE");
+                        if (capture && *capture && nb == 256) {
+                            const int64_t end = p0 + t0 + nb;
+                            for (int limit : {65536, 200000, 349000}) {
+                                if (end > limit || limit - end >= 512 ||
+                                    (end + 256 <= limit && t0 + 512 <= T)) continue;
+                                if (m.cap != 2051 || s.idx_dim != 128 || s.idx_n_head != 4 ||
+                                    active <= 0 || active > st.idx_pooled_rows || m.sel_batch != 256) {
+                                    err = "unexpected QSA23 capture geometry";
+                                    return false;
+                                }
+                                const auto dir = std::string(capture) + "/" + std::to_string(limit) +
+                                                 "." + std::to_string(l) + "/";
+                                std::vector<unsigned char> host(size_t(active) * 128 * sizeof(float));
+                                auto save = [&](const char* name, const void* src, size_t bytes) {
+                                    host.resize(bytes);
+                                    if (cudaMemcpyAsync(host.data(), src, bytes, cudaMemcpyDeviceToHost, m.cs)
+                                            != cudaSuccess || !wait_compute()) return false;
+                                    auto* file = std::fopen((dir + name).c_str(), "wb");
+                                    if (!file) return false;
+                                    const bool ok = std::fwrite(host.data(), 1, bytes, file) == bytes;
+                                    return std::fclose(file) == 0 && ok;
+                                };
+                                static_assert(strata::kernels::kStepCount == 4);
+                                if (!save("pooled.f32", st.idx_pooled, active * 128 * sizeof(float)) ||
+                                    !save("idx_dead.f32", st.idx_dead, 128 * sizeof(float)) ||
+                                    !save("q_idx.f32", m.q_idx + t0 * 512, nb * 512 * sizeof(float)) ||
+                                    !save("ids.i32", m.sel_ids + t0 * m.cap, nb * m.cap * sizeof(int32_t)) ||
+                                    !save("steps.i32", steps0, nb * 4 * sizeof(int32_t))) {
+                                    err = "QSA23 capture failed: " + dir;
+                                    return false;
+                                }
+                            }
+                        }
                         if (trace.begin) topk_enqueues.add(nb, active, cooperative);
                     }
                     trace.qsa_topk(l,m.qsa_topk_cooperative_requested,topk_enqueues);
