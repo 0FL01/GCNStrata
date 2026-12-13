@@ -191,8 +191,8 @@ def validate_model_config(cfg: dict) -> dict:
     if model and family != "inkling2":
         raise ValueError("--model is the Inkling engine; Qwen4Exp uses --native")
     if family == "qwen4exp":
-        if cfg.get("vision") or "--vision" in args:
-            raise ValueError("Qwen4 is text-only; vision belongs to the separate Inkling engine")
+        if "--vision" in args and not cfg.get("vision"):
+            raise ValueError("Qwen4 --vision needs a vision section with CPU encoder and projector")
         for arg in args:
             flag = arg.partition("=")[0]
             if flag in {"--mtp", "--batch-mtp", "--loop-adapter"} or flag.startswith("--mtp-"):
@@ -212,9 +212,12 @@ def validate_model_config(cfg: dict) -> dict:
             raise ValueError("--ple-gguf belongs to Qwen4Exp")
         sidecars.append(_ple_role(config_path(cfg, ple), target))
     vision = cfg.get("vision")
-    if vision:
+    if vision or (family == "qwen4exp" and vision is not None):
         if not isinstance(vision, dict) or not all(isinstance(vision.get(k), str) and vision[k] for k in ("exe", "model", "mmproj")):
             raise ValueError("vision needs exe, model and mmproj paths")
+        # Vision.elastic_of defaults to elastic on CPU; require explicit residency.
+        if family == "qwen4exp" and (vision.get("gpu", False) is not False or vision.get("elastic") is not False):
+            raise ValueError("Qwen4 vision requires a resident CPU encoder (gpu=false, elastic=false)")
         vtarget = _gguf_role(config_path(cfg, vision["model"]), "vision target", set(TARGET_BACKENDS))
         if canonical_target_arch(vtarget["architecture"]) != family:
             raise ValueError("vision.model and the inference target belong to different families")

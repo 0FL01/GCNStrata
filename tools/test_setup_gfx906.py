@@ -147,6 +147,11 @@ class Prepare(unittest.TestCase):
             self.config(["--pack", str(pack)])
         (self.tok / "tokenizer.json").write_text(json.dumps({"pre": "qwen35"}))
         self.assertEqual(self.config(["--pack", str(pack)])["args"][0], "--native")
+        clip = gguf(self.root / "clip.gguf", "clip")
+        cfg = self.config(["--pack", str(pack), "--vision-exe", sys.executable, "--mmproj", str(clip)])
+        self.assertEqual(cfg["args"].count("--vision"), 1)
+        self.assertIs(cfg["vision"]["gpu"], False)
+        self.assertIs(cfg["vision"]["elastic"], False)
 
     def test_managed_selectors_and_duplicate_env_cannot_hide_overrides(self):
         with self.assertRaisesRegex(ValueError, "named setup options"):

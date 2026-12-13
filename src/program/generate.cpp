@@ -59,6 +59,8 @@
 #include "strata/kernels/native_qsa.hpp"
 #include "strata/kernels/native_qsa_indexer.hpp"
 #include "strata/kernels/native_rope.hpp"
+#include "strata/kernels/mrope.hpp"
+#include "strata/program/vision_rows.hpp"
 #include "strata/kernels/kv_q4.hpp"
 #include "strata/kernels/qsa.hpp"
 #include "strata/core/native_head.hpp"
@@ -713,6 +715,7 @@ struct Options {
     bool no_fast_attn = false;         ///< plan v0.3 P3 A/B: gather + one-block-per-head QSA attention
     bool no_publish_kernel = false;    ///< plan v0.3 P3 A/B: memcpy nodes for the doorbell and QSA step
     bool no_fused_gdn = false;         ///< plan v0.3 P3 A/B: llama.cpp-layout GDN step + separate out norm
+    bool vision = false;
     bool no_fast_select = false;       ///< plan v0.3 P7 A/B: FP64 row scores + bit-serial cell top-k
     /// Plan v0.3 P4: `--expert-cache auto` sizes the VRAM tier from what is free after the weights, the session
     /// and the KV state, minus this reserve for the graphs, the hit scratch and the head.
@@ -949,6 +952,7 @@ void usage() {
                  "  --no-capture         run the layers directly instead of replaying graphs\n"
                  "  --shared-late        A/B: shared expert after the CPU pool (default: overlapped with it)\n"
                  "  --keep-canonical     A/B: also load canonical copies of natively served tensors (more VRAM)\n"
+                 "  --vision             cyclic PP4: accept CPU-encoded images with GENI\n"
                  "  --prompt-cache N     --serve: keep N conversation checkpoints between requests (default 6, ~118 MB\n"
                  "                       of RAM each; 0 = read every prompt from the start)\n"
                  "  --conversation-cache-mib N  --serve: RAM budget for parked conversations (default 0 = off)\n"
@@ -2559,6 +2563,7 @@ int main(int argc, char** argv) {
         else if (a == "--split-device") o.split_device = next("--split-device");
         else if (a == "--split-skip-if-fits") o.split_skip_if_fits = true;
         else if (a == "--pcie-mode") o.pcie_mode = next("--pcie-mode");
+        else if (a == "--vision") o.vision = true;
         else if (a == "--serve") o.serve = true;
         else if (a == "--session-save-reclaim") o.session_save_reclaim = true;
         else if (a == "--prompt-cache") o.prompt_cache = std::max(0, std::atoi(next("--prompt-cache")));
@@ -2701,6 +2706,10 @@ int main(int argc, char** argv) {
         }
     }
     const bool cyclic = cycle::enabled();
+    if (o.vision && (!cyclic || !o.serve || o.batch || o.max_context < 1 || o.max_context > INT32_MAX-64)) {
+        std::fprintf(stderr, "--vision requires single-stream cyclic PP4 serve with bounded context\n");
+        return 2;
+    }
     if (const char* rx = std::getenv("STRATA_CYCLE_RX");
         cyclic ? (!rx || std::strcmp(rx,"1")) : (rx && std::strcmp(rx,"0"))) {
         std::fprintf(stderr, "STRATA_CYCLE_RX must be 1 for cyclic PP4 and off otherwise\n"); return 2;
@@ -3859,6 +3868,25 @@ int main(int argc, char** argv) {
     strata::kernels::native_qsa_set_enabled(o.native_qsa);
     strata::kernels::native_qsa_indexer_set_enabled(o.native_qsa_indexer);
     strata::kernels::native_rope_set_enabled(o.native_rope);
+    // Register the per-owner tables before any graph capture. The addresses
+    // stay fixed for the engine lifetime, including image -> text transitions.
+    strata::program::VisionRows vision;
+    int32_t* positions[4]{};
+    if (o.vision) {
+        vision.identity(size_t(o.max_context) + 64);
+        const size_t bytes = vision.positions.size()*sizeof(int32_t);
+        for (int d = 0; d < 4; ++d) {
+            const strata::core::OnDevice on(d);
+            int selected = -1;
+            if (cudaGetDevice(&selected) != cudaSuccess || selected != d ||
+                cudaMalloc(&positions[d], bytes) != cudaSuccess ||
+                cudaMemcpy(positions[d], vision.positions.data(), bytes, cudaMemcpyHostToDevice) != cudaSuccess) {
+                std::fprintf(stderr, "strata: cannot initialize M-RoPE on owner %d\n", d);
+                return 1;
+            }
+            strata::kernels::mrope_table_set(positions[d]);
+        }
+    }
     strata::kernels::ple_set_native_postops(o.native_ple_postops);
     // before session_init: every graph captured from here on has the vector's kernels where it applies
     std::string cvec_summary = "0";
@@ -10634,6 +10662,7 @@ int main(int argc, char** argv) {
 
         strata::spec::SuffixDrafter sfx(std::max(1, o.suffix_draft), 64, (size_t) o.max_context + 4096);
         strata::spec::DraftPolicy policy(S);   // DFlash or lookup window, learned over the whole process
+        bool image_positions = false;
         // ---- --batch: the slots of the batch windows
         struct BSlot {
             bool active = false, stop = false;
@@ -11522,12 +11551,13 @@ int main(int argc, char** argv) {
                 std::fflush(stdout);
                 continue;
             }
-            if (line.rfind("GEN ", 0) != 0) {
+            const bool geni = line.rfind("GENI ", 0) == 0;
+            if (!geni && line.rfind("GEN ", 0) != 0) {
                 std::printf("ERR expected: GEN <max_new> <id,id,...>\n");
                 continue;
             }
             char* endp = nullptr;
-            const char* const max_new_begin = line.c_str() + 4;
+            const char* const max_new_begin = line.c_str() + (geni ? 5 : 4);
             errno = 0;
             const long long max_new = std::strtoll(max_new_begin, &endp, 10);
             const bool max_new_parse_error = errno == ERANGE || endp == max_new_begin;
@@ -11599,6 +11629,14 @@ int main(int argc, char** argv) {
                 std::printf("ERR logit_bias: %s\n", o.batch > 0 ? "continuous batching is not supported" : bias_error.c_str());
                 continue;
             }
+            std::string emb_path;
+            if (geni && endp) {
+                while (*endp == ' ') ++endp;
+                char* gap = std::strchr(endp, ' ');
+                if (!gap || gap == endp) { std::printf("ERR missing image path or IDs\n"); continue; }
+                emb_path.assign(endp, size_t(gap-endp));
+                endp = gap;
+            }
             std::vector<int64_t> ids;
             std::string pe;
             if (max_new_parse_error || max_new < 1 || endp == nullptr || !parse_i64_list(endp, ids, pe)) {
@@ -11621,6 +11659,31 @@ int main(int argc, char** argv) {
             bool bad = false;
             for (int64_t t : ids) bad = bad || t < 0 || t >= n_vocab;
             if (bad) { std::printf("ERR a token id is outside the vocabulary\n"); continue; }
+            if (geni && !o.vision) { std::printf("ERR vision not enabled\n"); continue; }
+            if (geni || image_positions) {
+                if (geni) {
+                    if (const char* why = vision.read(emb_path, ids, int(g.n_embd), req_imgs, fnv1a)) {
+                        std::printf("ERR %s\n", why);
+                        continue;
+                    }
+                } else {
+                    vision.identity(size_t(o.max_context) + 64);
+                    vision.images.clear();
+                }
+                for (int d = 0; d < 4; ++d) {
+                    const strata::core::OnDevice on(d);
+                    int selected = -1;
+                    if (cudaGetDevice(&selected) != cudaSuccess || selected != d ||
+                        cudaDeviceSynchronize() != cudaSuccess ||
+                        cudaMemcpy(positions[d], vision.positions.data(), vision.positions.size()*sizeof(int32_t),
+                                   cudaMemcpyHostToDevice) != cudaSuccess) {
+                        std::fprintf(stderr, "strata: failed to update owner %d M-RoPE; cannot reuse graph\n", d);
+                        return 1;
+                    }
+                }
+                image_positions = geni;
+                if (geni) sp.embd_rows = vision.rows.data();
+            }
             std::array<int64_t, 3> remote_before{};
             std::array<int64_t, 3> launches_before{};
             std::array<uint64_t, 3> compact_before{}, full_before{};

@@ -108,8 +108,6 @@ def environment(values: list[str]) -> dict[str, str]:
 def prepare(a) -> dict:
     if a.mtp:
         raise ValueError("--mtp is retired; Qwen4 uses DFlash2")
-    if a.family == "qwen4exp" and (a.vision_exe or a.mmproj):
-        raise ValueError("Qwen4 is text-only; vision belongs to the separate Inkling engine")
     extra = list(a.engine_arg)
     if a.engine_args_file:
         loaded = json.loads(a.engine_args_file.read_text(encoding="utf-8-sig"))
@@ -145,7 +143,7 @@ def prepare(a) -> dict:
         if not (a.vision_exe and a.mmproj):
             raise ValueError("vision needs both --vision-exe and --mmproj")
         cfg["vision"] = {"exe": str(a.vision_exe.resolve()), "model": str(a.model.absolute()),
-                         "mmproj": str(a.mmproj.absolute()), "gpu": False, "elastic": True,
+                         "mmproj": str(a.mmproj.absolute()), "gpu": False, "elastic": a.family == "inkling2",
                          "threads": a.vision_threads, "max_tokens": a.vision_tokens}
         cfg["args"].append("--vision")
     identity = validate(cfg)

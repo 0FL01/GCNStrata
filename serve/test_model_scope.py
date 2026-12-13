@@ -77,24 +77,26 @@ class Admission(unittest.TestCase):
         cfg["family"] = "unsloth"
         self.assertEqual(validate_model_config(cfg)["backend"], "qwen4exp")
 
-    def test_inkling_keeps_cpu_elastic_vision(self):
-        for ink in (True,):
+    def test_cpu_vision_preserves_config(self):
+        for ink in (False, True):
             cfg = self.cfg(ink)
-            cfg["vision"] = {"exe": "qualified-vision", "model": str(self.ink if ink else self.native), "mmproj": str(self.clip), "gpu": False, "elastic": True}
+            cfg["vision"] = {"exe": "qualified-vision", "model": str(self.ink if ink else self.native), "mmproj": str(self.clip), "gpu": False, "elastic": ink}
             before = copy.deepcopy(cfg)
             ident = validate_model_config(cfg)
             self.assertEqual(ident["sidecars"][-1]["architecture"], "clip")
             self.assertEqual(cfg, before)
 
     def test_vision_role_and_target_family_are_checked(self):
-        cfg = self.cfg(True)
-        cfg["vision"] = {"exe": "vision", "model": str(self.native), "mmproj": str(self.clip)}
-        with self.assertRaisesRegex(ValueError, "different families"):
-            validate_model_config(cfg)
-        cfg["vision"]["model"] = str(self.ink)
-        cfg["vision"]["mmproj"] = str(self.draft)
-        with self.assertRaisesRegex(ValueError, "vision projector"):
-            validate_model_config(cfg)
+        for ink in (False, True):
+            cfg = self.cfg(ink)
+            cfg["vision"] = {"exe": "vision", "model": str(self.native if ink else self.ink),
+                             "mmproj": str(self.clip), "elastic": False}
+            with self.assertRaisesRegex(ValueError, "different families"):
+                validate_model_config(cfg)
+            cfg["vision"]["model"] = str(self.ink if ink else self.native)
+            cfg["vision"]["mmproj"] = str(self.draft)
+            with self.assertRaisesRegex(ValueError, "vision projector"):
+                validate_model_config(cfg)
 
     def test_inkling_drafter_role(self):
         cfg = self.cfg(True)
@@ -108,19 +110,21 @@ class Admission(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "belongs to Inkling"):
             validate_model_config(cfg)
 
-    def test_native_rejects_retired_modality_and_mtp_selectors(self):
+    def test_native_rejects_retired_mtp_selectors(self):
         for flag in ("--mtp", "--mtp-window", "--batch-mtp", "--loop-adapter"):
             cfg = self.cfg()
             cfg["args"] += [flag, "unused"]
             with self.subTest(flag=flag), self.assertRaisesRegex(ValueError, "retired"):
                 validate_model_config(cfg)
-        for configured in (False, True):
-            cfg = self.cfg()
-            if configured:
-                cfg["vision"] = {"exe": "vision", "model": str(self.native), "mmproj": str(self.clip)}
-            else:
-                cfg["args"].append("--vision")
-            with self.assertRaisesRegex(ValueError, "text-only"):
+
+    def test_native_vision_requires_resident_cpu_encoder(self):
+        cfg = self.cfg()
+        cfg["args"].append("--vision")
+        with self.assertRaisesRegex(ValueError, "vision section"):
+            validate_model_config(cfg)
+        for options in ({"gpu": True, "elastic": False}, {"elastic": True}, {}):
+            cfg["vision"] = {"exe": "vision", "model": str(self.native), "mmproj": str(self.clip), **options}
+            with self.subTest(options=options), self.assertRaisesRegex(ValueError, "resident CPU"):
                 validate_model_config(cfg)
 
     def test_ple_role_keeps_native_and_strata_ple(self):
@@ -226,19 +230,19 @@ class LaunchAdmission(unittest.TestCase):
         from serve.server import ByteTokenizer, start_model
         for ink in (False, True):
             cfg = self.cfg(ink)
-            if ink:
-                cfg["vision"] = {"exe": "qualified-vision", "model": str(self.ink),
-                                 "mmproj": str(self.clip), "gpu": False, "elastic": True}
+            if not ink:
+                cfg["args"].append("--vision")
+                cfg["env"]["STRATA_SWIFT_CYCLE"] = "1"
+            cfg["vision"] = {"exe": "qualified-vision", "model": str(self.ink if ink else self.native),
+                             "mmproj": str(self.clip), "elastic": ink}
             with self.subTest(ink=ink), mock.patch("serve.server.subprocess.Popen", side_effect=AssertionError("lazy start spawned a process")):
                 engine, vision, _, _, groups = start_model(cfg, ByteTokenizer(), lazy=True)
                 try:
                     self.assertEqual(groups, [])
                     self.assertEqual(engine.disk_sessions, not ink)
                     self.assertEqual(engine.whole_vocab, ink)
-                    if ink:
-                        self.assertTrue(vision.elastic)
-                    else:
-                        self.assertIsNone(vision)
+                    self.assertTrue(vision.on_cpu)
+                    self.assertEqual(vision.elastic, ink)
                 finally:
                     if vision:
                         vision.shutdown()

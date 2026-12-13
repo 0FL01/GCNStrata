@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Extract actual text GEN/BGEN parser blocks and test without a native engine.
-Requires g++ and a local git baseline. Device/session behavior is not exercised; retired GENI is rejected.
+"""Extract actual GEN/GENI/BGEN parser blocks and test without a native engine.
+Requires g++ and a local git baseline. Device/session behavior is not exercised; GENI image contents are tested separately.
 Output artifacts are local; optional --retained files are never bundled in this source.
 """
 from pathlib import Path
@@ -91,7 +91,7 @@ def wrapper(name,txt,extra=''):
         (void) S; (void) admit_slot; (void) admit_max_new; (void) line_drain_ms; (void) adm_drain_ms;
         const int64_t n_vocab = 200000; // Only used by the exact optional logit-bias parser.
         for (int once = 0; once != 1; ++once) {
-'''+(batch_prefix if name=='candidate' else '')+prefix(txt)+extra+(tail if name=='baseline' else tail.replace('result.img_keys = req_img_keys; result.emb_path = emb_path;', 'result.img_keys.clear(); result.emb_path.clear();')))
+'''+(batch_prefix if name=='candidate' else '')+prefix(txt)+extra+(tail if name=='baseline' else tail.replace('result.img_keys = req_img_keys; result.emb_path = emb_path;', 'result.img_keys.clear(); result.emb_path = emb_path;')))
 tests=r'''
 static size_t checks = 0;
 static void expect(bool good, const char* name) {
@@ -161,6 +161,7 @@ int main(int argc, char** argv) {
      "GEN 1 unknown=retained cvec=0 pipe=0.5 logit_bias=1:2.5 1,2",
      "GEN 262135 1"}) compare_valid(line);
  compare_valid("GEN 1 0",10);
+ compare_valid("GENI 16 temperature=0.1 seed=123 /not-opened 1,2,3");
  for(const std::string line:{
      "GEN 0 1","GEN -1 1","GEN -9223372036854775808 1","GEN -9223372036854775809 1",
      "GEN 9223372036854775807 1","GEN 9223372036854775808 1","GEN 99999999999999999999999999999999 1",
