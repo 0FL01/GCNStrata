@@ -206,12 +206,26 @@ int main(int argc,char** argv) {
   dx.upload();reference();reset();ck(cudaGraphLaunch(graph.executable,s));ct::need(verify("graph_changed_input",true,false)!=original,"changed input did not change outputs");
   dx.put(x);reference();reset();pair(o.hpa,true);ct::need(verify("restored_actual_capture",true,false)==original,"actual input was not restored before timing");
   if(o.witnesses)synthetic_witnesses(t,device,s,dwi,di);
-  // Negative calls are host admission only; they must not enqueue or change any
-  // output. All named tails remain outside both baseline and small whitelists.
+  // The short arm disables small-row Down, including T512 and T1024.
+  // T769 remains a Down negative but now requires positive Inject parity.
   const auto saved_lo=lo.read(),saved_di=di.read();
-  for(int tail:{1,o.tiny?95:255,o.tiny?769:511,o.tiny?512:513,1791,1793,2046,2049,2559,2561,4094,4097}) {
-   ct::need(hc::down(dx.dev(),dw.dev(),dwi.dev(),reinterpret_cast<float*>(lo.dev()),reinterpret_cast<float*>(di.dev()),tail,device,s)==0,"unqualified shape admitted");
-   ct::need(!candidate_inject(dx.dev(),dwi.dev(),reinterpret_cast<float*>(di.dev()),reinterpret_cast<float*>(lo.dev()),lo.n*4,tail,device,s),"unqualified injection shape admitted");
+  unsigned shape_calls=0;
+  auto reject_down=[&](unsigned tail){
+   if(hc::down(dx.dev(),dw.dev(),dwi.dev(),reinterpret_cast<float*>(lo.dev()),reinterpret_cast<float*>(di.dev()),tail,device,s)!=0)
+    throw std::runtime_error("unqualified down admitted T="+std::to_string(tail));
+   ++shape_calls;
+  };
+  auto reject_pair=[&](unsigned tail){
+   reject_down(tail);
+   if(candidate_inject(dx.dev(),dwi.dev(),reinterpret_cast<float*>(di.dev()),reinterpret_cast<float*>(lo.dev()),lo.n*4,tail,device,s))
+    throw std::runtime_error("unqualified injection admitted T="+std::to_string(tail));
+   ++shape_calls;
+  };
+  if(o.tiny){
+   reject_down(769);
+   for(auto tail:ct::short_negatives)reject_pair(tail);
+  }else{
+   for(int tail:{1,255,511,513,1791,1793,2046,2049,2559,2561,4094,4097})reject_pair(tail);
   }
   for(int small:{512,1024,1792,2047,2048,4095})ct::need(!hc::down_weights_hpa(dx.dev(),dw.dev(),reinterpret_cast<float*>(lo.dev()),small,device,s,metadata),"small shape widened HPA admission");
   ct::need(hc::down(dx.dev(),dw.dev()+1,dwi.dev(),reinterpret_cast<float*>(lo.dev()),reinterpret_cast<float*>(di.dev()),t,device,s)==0,"misaligned down W admitted");
@@ -219,7 +233,7 @@ int main(int argc,char** argv) {
   ct::need(!candidate_inject(dx.dev(),dwi.dev(),reinterpret_cast<float*>(di.dev()),reinterpret_cast<float*>(lo.dev()),size_t(t)*12*4-4,t,device,s),"undersized injection scratch admitted");
   ck(cudaStreamSynchronize(s));ct::need(lo.read()==saved_lo&&di.read()==saved_di,"declined call wrote output");
   dw.read(true);dwi.read(true);dx.read(true);
-  std::puts("{\"kind\":\"admission_negatives\",\"shape_calls\":24,\"hpa_small_calls\":6,\"pointer_calls\":3,\"outputs_unchanged\":true,\"immutable_inputs\":true,\"guards_pass\":true}");
+  std::printf("{\"kind\":\"admission_negatives\",\"shape_calls\":%u,\"hpa_small_calls\":6,\"pointer_calls\":3,\"outputs_unchanged\":true,\"immutable_inputs\":true,\"guards_pass\":true}\n",shape_calls);
   if(o.bench){
    Event begin,end;
    for(unsigned isolated=0;isolated<=o.tiny;++isolated)

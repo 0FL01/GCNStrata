@@ -152,7 +152,7 @@ def validate(stdout, stderr, exit_code, expected, *, short_inject=False, sweep=F
             modes.append(row)
         need(len({r['saved_mode'] for r in modes}) == 1 and len({r['output_fnv64'] for r in modes}) == 4,
              'inconsistent or insensitive MODE witness')
-    exact(take(), {'kind':'admission_negatives', 'shape_calls':24, 'hpa_small_calls':6, 'pointer_calls':3,
+    exact(take(), {'kind':'admission_negatives', 'shape_calls':27 if short_inject else 24, 'hpa_small_calls':6, 'pointer_calls':3,
         'outputs_unchanged':True, 'immutable_inputs':True, 'guards_pass':True}, 'decline/no-write gate')
     def compare(arms, isolated=False):
         suffix = 'injection' if isolated else 'pair'

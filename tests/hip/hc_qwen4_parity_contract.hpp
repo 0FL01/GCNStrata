@@ -19,9 +19,20 @@ inline unsigned integer(const std::string& value) {
     return static_cast<unsigned>(std::stoul(value));
 }
 inline bool baseline_rows(unsigned t) { return t == 2560 || t == 4096; }
-inline bool small_rows(unsigned t) {
+inline constexpr bool small_rows(unsigned t) {
     return t == 512 || t == 1024 || t == 1792 || t == 2047 || t == 2048 || t == 4095;
 }
+constexpr bool short_rows(unsigned t) {
+    return t >= 96 && t <= 1536 && !small_rows(t);
+}
+constexpr std::array<unsigned,13> short_negatives = {
+    1,95,512,1024,1537,1791,1793,2046,2049,2559,2561,4094,4097
+};
+static_assert([] {
+    for (auto t : short_negatives) if (short_rows(t)) return false;
+    for (auto t : {96,511,513,768,769,1023,1025,1536}) if (!short_rows(t)) return false;
+    return true;
+}(), "short injection boundary controls disagree with component admission");
 struct Options {
     unsigned t=0, device=0, mode=0, hpa=0, small=0, source_rows=0;
     unsigned tiny=0, sweep=0, bench=0, reps=8, rounds=2, witnesses=0, check_only=0;
@@ -59,7 +70,7 @@ inline Options options(int argc, const char* const* argv) {
          !seen.count("--t") && !seen.count("--rounds") && !seen.count("--reps"))),
          "sweep requires short injection, X4096, bench=0 and no shape/timing overrides");
     if (o.sweep) o.t=o.sweep==2?1536:768; // identity pins the maximum prefix; each shape uses its exact extent
-    need(o.tiny<=1 && (!o.tiny || (o.mode==1 && !o.small && !o.hpa && o.t>=96 && o.t<=1536 && !small_rows(o.t))),
+    need(o.tiny<=1 && (!o.tiny || (o.mode==1 && !o.small && !o.hpa && short_rows(o.t))),
          "short injection requires mode1, T96..1536 except T512/1024 and no other HC options");
     need(o.tiny || baseline_rows(o.t) || (o.small==1 && o.mode==1 && small_rows(o.t)),
          "shape is outside production admission");
