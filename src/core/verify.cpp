@@ -1141,6 +1141,8 @@ const float* Verifier::final_R(int t) const { return R_ + (size_t) t * (size_t) 
 // so the CPU computes A's experts of layer l while the GPU runs B's mixer and router of layer l, and B's experts
 // while the GPU combines A and runs A's layer l+1.  B's mixer only needs A's mixer of the same layer (K/V, GDN
 // state), never A's experts, so nothing waits that did not wait before.  Every token's arithmetic is unchanged.
+#include "verify_cyclic_price.inc"
+
 bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     using namespace strata::kernels;
     const ModelGeometry& g = *g_;
@@ -1160,7 +1162,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     const bool micro_requested = qwen4_micro_pipeline_requested();
     const int G = micro_requested ? qwen4_micro_pipeline_groups(T, qwen4_micro_pipeline_setting()) :
                                    (split_ && T >= 2 && !batch_rec_) ? 2 : 1;
-    const bool micro = micro_requested && G > 1;
+    const bool micro = micro_requested && (G > 1 || price22.ring);
     const bool tile_requested = fused_gr_tile32_requested();
     const bool tile_window = tile_requested && !batch_rec_ && !loop_steps_ && !remote_opt_ && !prof_on_ &&
                              !qcnt_ && hcs_ && strata::kernels::cpu::expert_layout().native;
@@ -1562,7 +1564,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             constexpr int KT = strata::kernels::dflash_qwen::kTaps;
             float* dst = taps_ + ((size_t) tb * KT + tk) * N;
             if constexpr (strata::kernels::dflash_qwen::kBlockInput) {
-                if (tap_graph(T) && tb == 0 && n == 2)
+                if (!price22.ring && tap_graph(T) && tb == 0 && n == 2)
                     swift_early_->capture(device_, tk, mixed_, cs);
                 // Qwen4's checkpoint consumes the mixed, normalized block input.
                 // gr_read_group has materialized mixed_ on this stream already.
@@ -2718,6 +2720,28 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         return true;
     };
 
+    if (auto* ring=price22.ring) {
+        for (int pass=0;pass<price22.passes;pass++) for(int grp=0;grp<G;grp++) {
+            const int stage=4*pass+device_, tb=tb_[grp], n=te_[grp]-tb;
+            if(stage) {
+                auto& e=ring->edges[stage-1];
+                wait_handoff(&e.ready,grp+1,&e.error,2000000000ull,cs);
+                const float* p=pass ? ring->edges[device_].payload :
+                        (price22.passes==1 ? e.payload : ring->frozen[device_-1].payload);
+                copy_from_mapped(Rt(tb),p+tb*HC*N,n*HC*N,cs);
+                copy_from_mapped(bo_+tb*N,p+T*HC*N+tb*N,n*N,cs);
+                copy_from_mapped(inj2_+tb*HC,p+T*(HC+1)*N+tb*HC,n*HC,cs);
+            }
+            for(int64_t l=pass ? lb_+price22.cut : lb_;l<(pass+1<price22.passes?lb_+price22.cut:le_);l++)
+                if(!pre(l,grp)||!post(l,grp)) return false;
+            if(stage+1<4*price22.passes) {
+                auto& e=ring->edges[stage];float* p=e.payload;
+                handoff_publish_parts(p+tb*HC*N,Rt(tb),n*HC*N,p+T*HC*N+tb*N,bo_+tb*N,n*N,
+                    p+T*(HC+1)*N+tb*HC,inj2_+tb*HC,n*HC,price22.counter,&e.ready,grp+1,cs,nullptr);
+            }
+        }
+        return true;
+    }
     auto report_tile = [&] {
         if (!tile_requested) return;
         int pairs = 0;
@@ -3844,6 +3868,7 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
             }
         }
     } round{this};
+    if (T==8 && pos0>=256 && std::getenv("STRATA_CYCLIC22_TERMINAL")) price_cyclic(tokens,pos0);
     round.complete = run_window(T, tokens, pos0, pool, user, out, err);
     return round.complete;
 }

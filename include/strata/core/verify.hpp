@@ -660,6 +660,7 @@ private:
     bool top_setup(std::string& err);
     bool top_capacity(bool pending, std::string& err) const;
     bool top_drain() noexcept;
+    [[noreturn]] void price_cyclic(const int32_t*, int64_t);
     bool run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool, void* user, int32_t* out, std::string& err);
     bool top_launch(int T, std::string& err);
     bool top_finish(int T, std::string& err);
