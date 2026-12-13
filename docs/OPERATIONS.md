@@ -4,7 +4,16 @@ Installed control plane on amude: `/home/radneon/strata/stratactl`. Source main 
 
 ## Current production
 
-Last qualified selection, **not** a health report. See the [Q8 qualification record](goals/2026-12-13-q8-direct.md) for staging and recovery. Confirm installed state on amude, including GPU holders and the live ELF, before changing anything.
+**2026-12-13 21:31 UTC — full Swift Q8_0 Direct J24**, source `777e72e0a5a9a7a20a63f71385edc08833fea66e`. [Release evidence and tokenizer recipe](goals/2026-12-13-q8-direct.md). This is an install snapshot. Verify both `./stratactl status` and actual Docker/GPU holders before maintenance.
+
+- `~/strata/releases/gfx906-swift-q8-direct-777e72e0-vision-20261213-v1/strata`, SHA256 `4c54f4873b1b80d3a2c2a67e8fb04898d05c68c40a899a13c32ae0e896c45412`.
+- `~/strata/configs/swift-qwen4-35b-a3b-q8-pp4-777e72e0-vision-cache6-20261213-v2.json` SHA256 `080e90a49b4ebe6d532e261e77868ea508c268e749c9f6b7d27fa7a2e69d936a`; Compose `5578dd55537a488799525c38f82236c6eec9044741b68e10e6a8edb8de273c97`. Live model `Swift-Qwen4-35B-A3B-Q8_0`. Never substitute staged v1.
+- In `~/models-nvme/swift-qwen4-35b-a3b/`: `Swift-Qwen4-35B-A3B-Q8_0-trunk40-v2.gguf` + `pack-q8-trunk40-v2`. Tokenizer `~/models-nvme/swift-q8-agent-tools-v1/`. `STRATA_Q8_DIRECT512=1`, 2560 experts on each owner. No G32 or Down5/Tail56. Keep the existing IQ4_NL second shard, Dymoo attn_mix FFNQ4, cyclic PP4, 350K INT8 KV, `--vision` with CPU resident encoder/projector below, cache6/16384/parking0 and the mounted frontend. Preserve the metadata and host locks.
+- Validate `docker compose --env-file /home/radneon/llama/.env config -q`, live SHA and authenticated warm + image/tool checks. The host's `~/models-nvme/q8base/gate2 prod` (run with bash) expects the two exclusive lab locks on descriptors 9 and 8. **Do not run the old Q4-pinned lab wrapper on Q8.**
+
+### Back to Q4 R23 + CPU Vision
+
+With both locks, an idle API and no lab, in `~/strata` use `./stratactl rollback compose.yaml.before-q8-777e72e0-20261213`. Backup SHA `05a7c77ea9d587a533a0a963497bb885d30f3e0998ebc7e1044b2199d8fa030b`. Verify Compose, live ELF and authenticated text, images, tools and reuse. No model or config file is restored by rolling back Compose alone. The older rollback **below** this Q4 snapshot disables Vision and is not the Q8 rollback.
 
 **2026-12-13: Swift R23 with resident CPU vision**, `bfc8fe6ced397600b3fde0667d6b619bb7d9dfbc`. Keep the screened prefill, Swift target, Dymoo draft and cache6/16384/parking0 unchanged. For future production releases carry forward `--vision`, `idle_unload_s: 0`, no lazy start, and the entire `vision` section. CPU defaults to elastic when omitted: **set both `gpu: false` and `elastic: false`**. The production frontend is still the mounted `qwen4-baseline-gfx906-20261208/serve`. Docker restart policy is `unless-stopped`.
 

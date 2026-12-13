@@ -2,7 +2,7 @@
 
 GCNStrata is an inference engine for **AMD Vega20 / gfx906**. Active development targets **Qwen4-35B-A3B text-first inference** on four 16 GiB GPUs, with all 10,240 experts resident, PP4 and 350K context. The objective is **≥200 generated tokens/s single-stream on correctly completed real AgentOps tasks**.
 
-Start with the [execution context](docs/goals/2026-12-09-qwen4-decode-frontier-gfx906.md) and [handover](docs/HANDOVER.md). The [full Swift Q8_0 Direct baseline](docs/goals/2026-12-13-q8-direct.md) targets lower time to correct results on sampled xhigh English reasoning and code. Check [deployment and rollback](docs/OPERATIONS.md) separately: candidate source is not an installed release.
+Start with the [execution context](docs/goals/2026-12-09-qwen4-decode-frontier-gfx906.md) and [handover](docs/HANDOVER.md). The [full Swift Q8_0 Direct baseline](docs/goals/2026-12-13-q8-direct.md) targets lower time to correct results on sampled xhigh English reasoning and code. Check [deployment and rollback](docs/OPERATIONS.md) separately: the installed Q8 Direct J24 executable is pinned to `777e72e0`, with Q4 R23 retained for rollback.
 
 ## Build
 

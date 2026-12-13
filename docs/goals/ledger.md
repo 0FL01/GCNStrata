@@ -568,3 +568,7 @@ AgentOps basic 8/8 255.34 t/s TTCR sum 122.699 s; advanced solved only 2/4 200.1
 ## 2026-12-13 — Direct J24 qualification resumed
 
 [Qualification record](2026-12-13-q8-direct.md). Source `777e72e0`, ELF `4c54f487…`. The SSH channel disappeared, but the on-host state gate completed (35/35, six STOP prefixes, forced reject, 349000 twice at 127.30/127.38 s) and R23 returned healthy. J24 shortened the Direct boundary prefill by 2.32%, identical generated IDs. CPU image and checkpoint checks passed, but the automatic two-image tool call failed. Do not equate transport loss with job failure, or forced tool choice with automatic selection.
+
+## 2026-12-13 — full Q8 Direct J24 installed
+
+[Qualification](2026-12-13-q8-direct.md) · [sampled xhigh](2026-12-13-q8-j24.json). All four original independent task/seed pairs passed; inventory-replay added two successes, package-lock two failures (workspace boundary, turn budget). Pooled correct decode 162.79 t/s, p10 142.64, 238.64 s TTCR. Strict counters 14/28; application/finish/usage/prefix 28/28. Corrected auto tool formatting with no-thinking-only XML guidance, never interpreting prose as a call. All 64 sampled xhigh inputs remained byte-for-byte identical as token IDs. Original two-image gate and authenticated warm passed live on `4c54f487…`, config `080e90a4…`; Q4 R23 remains pinned rollback. No rate claim from failed tasks, no transfer of this qualification to G32.
