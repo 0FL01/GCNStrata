@@ -17,7 +17,7 @@ QSA = 'strata serve: STATE_HASH_QSA_LAYER '
 QSA_HASHES = ('tail', 'dead', 'pooled', 'kv')
 QSA_FIELDS = ('version', 'cycle', 'owner', 'device', 'layer', 'storage', 'L') + QSA_HASHES
 # Independent expected physical visits, not inferred from observed layer IDs.
-CUTS = (0, 3, 7, 11, 15, 19, 23, 27, 31, 34, 36, 38, 40)
+CUTS = (0, 2, 4, 6, 9, 12, 15, 18, 21, 23, 26, 29, 31, 34, 36, 38, 40)
 COMPLETE = 'strata serve: STATE_HASH_GDN_COMPLETE '
 FIELDS = ('version', 'owner', 'device', 'layers', 'layer', 'ordinal', 'L',
           'recurrent_bytes', 'conv_bytes', 'bytes', 'hash')
@@ -42,7 +42,7 @@ def fields(line, prefix, keys):
 
 def owned(owner, cycle):
     if cycle:
-        return [layer for visit in range(owner, 12, 4)
+        return [layer for visit in range(owner, len(CUTS) - 1, 4)
                 for layer in range(CUTS[visit], CUTS[visit + 1])]
     return range(owner * 10, (owner + 1) * 10)
 
