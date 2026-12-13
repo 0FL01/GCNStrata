@@ -1111,10 +1111,20 @@ __global__ void __launch_bounds__(TK_T) block_topk_wide_kernel(const float* __re
     auto weight = [&](int64_t b) -> int { return b < n_bid ? R : (int) (n_kv - n_bid * R); };
     uint32_t prefix = 0;
     int above = 0;
+    uint32_t selected_mask = ~0u;
     for (int shift = 24; shift >= 0; shift -= 8) {
         for (int i = lane; i < 256; i += 32) hist[warp][i] = 0;
         __syncwarp();
         const uint32_t hi_mask = shift == 24 ? 0u : (0xffffffffu << (shift + 8));
+        if constexpr (MID_ROW) {
+#pragma unroll 8
+            for (int b = t; b < int(nb); b += TK_T) {
+                const int w = weight(b);
+                if (!w) continue;
+                const uint32_t k = order_key(sc[b]);
+                if ((k & hi_mask) == prefix) atomicAdd(&hist[warp][(k >> shift) & 255], w);
+            }
+        } else
         for (int64_t b = t; b < nb; b += TK_T) {
             const int w = weight(b);
             if (w == 0) continue;
@@ -1143,6 +1153,7 @@ __global__ void __launch_bounds__(TK_T) block_topk_wide_kernel(const float* __re
                 if (before < width && before + count >= width) {
                     s_digit = 255 - t;
                     s_above = before;
+                    s_eq[0] = count <= R || before + count == width;
                 }
             }
         } else if (t == 0) {
@@ -1157,8 +1168,13 @@ __global__ void __launch_bounds__(TK_T) block_topk_wide_kernel(const float* __re
         __syncthreads();
         prefix |= (uint32_t) s_digit << shift;
         above = s_above;
+        if constexpr (MID_ROW) {
+            if (s_eq[0]) { selected_mask = ~0u << shift; break; }
+        }
         __syncthreads();
     }
+    // Publish the selected digit before emission reuses s_eq.
+    if constexpr (MID_ROW) __syncthreads();
     const uint32_t thr = prefix;
     const int eq_budget = (int) (width - above);      // cells equal to thr that fit, lowest index first
     const int64_t w0 = (int64_t) warp * 32 * per;
@@ -1167,9 +1183,10 @@ __global__ void __launch_bounds__(TK_T) block_topk_wide_kernel(const float* __re
         // Ballots replace two serial scans per group of 32, retaining the
         // order of emitted cells and the weighted tie budget from radix.
         int better = 0, tied = 0;
+        #pragma unroll 8
         for (int64_t b = w0 + lane; b < nb && b < w0 + 32 * per; b += 32) {
             if (weight(b) == 0) continue;
-            const uint32_t k = order_key(sc[b]);
+            const uint32_t k = (order_key(sc[b]) & selected_mask);
             better += k > thr;
             tied += k == thr;
         }
@@ -1185,10 +1202,11 @@ __global__ void __launch_bounds__(TK_T) block_topk_wide_kernel(const float* __re
         __syncthreads();
         int gt_blocks = s_gt[warp], eq_blocks = s_eq[warp];
         const uint32_t before_lane = (1u << lane) - 1;
+        #pragma unroll 4
         for (int64_t r0 = w0; r0 < nb && r0 < w0 + 32 * per; r0 += 32) {
             const int64_t b = r0 + lane;
             const int w = b < nb ? weight(b) : 0;
-            const uint32_t k = w ? order_key(sc[b]) : 0u;
+            const uint32_t k = w ? (order_key(sc[b]) & selected_mask) : 0u;
             const uint32_t above_bits = __ballot_sync(0xffffffffu, w && k > thr);
             const uint32_t tie_bits = __ballot_sync(0xffffffffu, w && k == thr);
             if (w && k >= thr) {
