@@ -23,6 +23,14 @@ bool Verifier::top_active(int T) const {
     return picks_only_ && T >= 2 && T <= 8 && !(T & 1) && top_eligible();
 }
 
+bool Verifier::sample_active(int T) const {
+    const auto& p = sampling_;
+    return sample_enabled_ && top_ready_ && picks_only_ && T >= 2 && T <= 8 && !(T & 1) &&
+           !batch_rec_ && !ar_off_ && head_sampling_ && !p.greedy && p.temperature > 0 && p.top_k == 20 &&
+           !hist_d_ && !hist_len_ && !spec_q_ && !p.logit_bias && !p.penalty_last_n &&
+           p.penalty_repeat == 1 && p.penalty_freq == 0 && p.penalty_present == 0;
+}
+
 bool Verifier::top_capacity(bool pending, std::string& err) const {
     for (int k = 0; k < 4; ++k) {
         const OnDevice on(k);
@@ -34,6 +42,7 @@ bool Verifier::top_capacity(bool pending, std::string& err) const {
         }
         size_t extra = !pending ? 0 : k == 3 ? 64 : kTopBytes + 8*kTopInput + 8*kTopRows*sizeof(float) +
             64 + strata::kernels::argmax_rows_scratch_bytes(8);
+        if (pending && sample_enabled_) extra += strata::kernels::sample20_scratch_bytes();
         if (pending && k == 0 && swift_early_)
             extra += 4*kTopBytes + 2*4*kTopRows*sizeof(float) + 2*kTopInput + 256 +
                      strata::kernels::argmax_rows_scratch_bytes(2);
@@ -67,7 +76,12 @@ bool Verifier::prepare_target_tp4(size_t primary_floor, size_t later_floor, bool
             return false;
         }
     }
-    for (auto* owner : owners) owner->swift_early_ = early;
+    const char* mode = std::getenv("STRATA_Q4_SAMPLE_TP4");
+    for (auto* owner : owners) {
+        owner->swift_early_ = early;
+        owner->sample_audit_ = mode && !std::strcmp(mode, "audit");
+        owner->sample_enabled_ = owner->sample_audit_ || (mode && !std::strcmp(mode, "1"));
+    }
     if (!top_capacity(true, err)) return false;
     auto& last = *owners[3];
     const OnDevice on(3);
@@ -81,6 +95,7 @@ bool Verifier::prepare_target_tp4(size_t primary_floor, size_t later_floor, bool
     }
     for (auto* owner : owners) owner->top_chain_ = true;
     last.top_ready_ = true;
+    if (last.sample_enabled_) std::fprintf(stderr, "SAMPLE_TP4 enabled audit=%d k=20\n", int(last.sample_audit_));
     std::fprintf(stderr, "target TP4: native Q8_0 4x62080 T2/4/6/8 check=%d\n", int(check));
     return true;
 }
@@ -111,10 +126,13 @@ bool Verifier::top_setup(std::string& err) {
         cudaMemsetAsync(hs_ctr_, 0, 64, cs_) != cudaSuccess ||
         cudaMemsetAsync(arg_scratch_, 0, argmax_rows_scratch_bytes(8), cs_) != cudaSuccess ||
         cudaStreamSynchronize(cs_) != cudaSuccess) return fail("owner initialization", 3);
+    if (sample_enabled_ && (!mapped((void**)&sample_host_, (void**)&sample_local_, sizeof(Sample20Mailbox)) ||
+        cudaMalloc(&sample_scratch_[0], sample20_scratch_bytes()) != cudaSuccess)) return fail("sample owner", 3);
     std::vector<uint8_t> stage(4 << 20);
     for (int k = 0; k < 3; ++k) {
         HeadSplitPeer& p = hs_[k];
         HeadPick* picks = nullptr;
+        Sample20Mailbox* box = nullptr;
         {
             const OnDevice on(k);
             if (cudaGetDevice(&current) != cudaSuccess || current != k ||
@@ -129,6 +147,11 @@ bool Verifier::top_setup(std::string& err) {
                 cudaHostGetDevicePointer((void**)&p.hseq_d, hs_seq_h_, 0) != cudaSuccess ||
                 cudaHostGetDevicePointer((void**)&picks, top_results_, 0) != cudaSuccess) return fail("helper initialization", k);
         }
+        if (sample_enabled_) {
+            const OnDevice on(k);
+            if (cudaHostGetDevicePointer((void**)&box, sample_host_, 0) != cudaSuccess ||
+                cudaMalloc(&sample_scratch_[k+1], sample20_scratch_bytes()) != cudaSuccess) return fail("sample helper", k);
+        }
         // Copy the original native target bytes, not DFlash's private planar weights.
         for (size_t off = 0; off < kTopBytes; off += stage.size()) {
             const size_t n = std::min(stage.size(), kTopBytes - off);
@@ -140,20 +163,25 @@ bool Verifier::top_setup(std::string& err) {
                 cudaStreamSynchronize(p.s) != cudaSuccess) return fail("shard write", k);
         }
         const OnDevice on(k);
-        for (int T : {2,4,6,8}) {
+        for (int mode = 0; mode <= int(sample_enabled_); ++mode) for (int T : {2,4,6,8}) {
+            auto& exec = mode ? sample_peer_[k][T] : top_peer_[k][T];
             if (cudaStreamBeginCapture(p.s, cudaStreamCaptureModeThreadLocal) != cudaSuccess) return fail("helper capture", k);
             bool ok = false;
             try {
                 head_split_peer_in(p.hin_d, p.hseq_d, p.xq, T*kTopInput, p.words, p.s);
                 ok = target_rows(top_bank_[k], p.xq, p.y, T, p.s);
-                if (ok) head_pick(p.y, T, kTopRows, p.words+16, picks+(k+1)*8, p.s);
+                if (ok && mode) {
+                    static_assert(kNonfiniteBlocks == 16);
+                    logits_nonfinite_rows(p.y, T, kTopRows, box->flags[k+1][0], p.s);
+                    ok = sample20_shard(p.y, T, k+1, sample_scratch_[k+1], box, p.s);
+                } else if (ok) head_pick(p.y, T, kTopRows, p.words+16, picks+(k+1)*8, p.s);
             } catch (const std::exception&) { ok = false; }
             cudaGraph_t graph = nullptr;
             const auto ce = cudaStreamEndCapture(p.s, &graph);
-            ok = ok && ce == cudaSuccess && cudaGraphInstantiate(&top_peer_[k][T], graph, nullptr, nullptr, 0) == cudaSuccess;
+            ok = ok && ce == cudaSuccess && cudaGraphInstantiate(&exec, graph, nullptr, nullptr, 0) == cudaSuccess;
             if (graph) cudaGraphDestroy(graph);
             if (!ok) return fail("helper capture", k);
-            const auto uploaded = cudaGraphUpload(top_peer_[k][T], p.s);
+            const auto uploaded = cudaGraphUpload(exec, p.s);
             const auto synced = cudaStreamSynchronize(p.s);
             if (uploaded != cudaSuccess || synced != cudaSuccess) return fail("helper upload/sync", k);
         }
@@ -164,7 +192,7 @@ bool Verifier::top_setup(std::string& err) {
 bool Verifier::top_launch(int T, std::string& err) {
     // GPU3 publishes after consuming the last MICRO group. Also drain each
     // upstream stage explicitly: even a failed handoff cannot race a helper.
-    const bool early = verdict_.enabled && T >= 4;
+    const bool early = verdict_.enabled && top_active(T) && T >= 4;
     if (early && !verdict_launch(err)) return false;
     bool dispatched = false;
     ++top_seq_;
@@ -189,7 +217,7 @@ bool Verifier::top_launch(int T, std::string& err) {
     for (int k = 0; k < 3; ++k) {
         const OnDevice on(k);
         if (!SwiftEarly::selected(k) || cudaStreamSynchronize(top_owner_[k]) != cudaSuccess ||
-            cudaGraphLaunch(top_peer_[k][T], hs_[k].s) != cudaSuccess) {
+            cudaGraphLaunch(sample_active(T) ? sample_peer_[k][T] : top_peer_[k][T], hs_[k].s) != cudaSuccess) {
             err = "target TP4: owner drain or helper launch failed";
             return false;
         }
@@ -215,6 +243,7 @@ bool Verifier::top_finish(int T, std::string& err) {
         err = "target TP4: helper sync failed";
         return false;
     }
+    if (sample_active(T)) return true; // sample_finish runs after handoff validation
     const auto* picks = static_cast<const HeadPick*>(top_results_);
     for (int t = 0; t < T; ++t) {
         const auto pick = merge_head_picks(picks+t, kTopRows);
@@ -234,5 +263,75 @@ bool Verifier::top_finish(int T, std::string& err) {
         flags[0] = bad;
     }
     if (top_check_) std::fprintf(stderr, "target TP4: exact T=%d rows=%d\n", T, T);
+    return true;
+}
+
+// Called after owner and helper synchronization. Only this uncaptured launch
+// sees request parameters. Audit retains the full path's actual sampled IDs.
+bool Verifier::sample_finish(int T, uint64_t position, std::string& err) {
+    using namespace strata::kernels;
+    for (int t = 0; t < T; ++t) {
+        bool bad = false, ref_bad = false;
+        auto* flags = h_nf_ + t*kNonfiniteBlocks;
+        for (int b = 0; b < kNonfiniteBlocks; ++b) {
+            if (sample_audit_) ref_bad |= flags[b] != 0;
+            for (int k = 0; k < 4; ++k) bad |= sample_host_->flags[k][t][b] != 0;
+        }
+        if (sample_audit_ && bad != ref_bad) {
+            err = "sample TP4: nonfinite mismatch at row " + std::to_string(t);
+            return false;
+        }
+        std::fill_n(flags, kNonfiniteBlocks, 0u);
+        flags[0] = bad;
+        if (bad) {
+            err = "sample TP4: nonfinite target logits at row " + std::to_string(t);
+            return false;
+        }
+    }
+    SamplerParams sp = sampling_;
+    sp.counter = position;
+    auto sync = [&] {
+        if (cudaStreamSynchronize(cs_) == cudaSuccess) return true;
+        owner_lost_ = true;
+        err = "sample TP4: sampler sync failed";
+        return false;
+    };
+    const bool submitted = sample20_finish(sample_local_, T, sp, m_out_, sample_audit_, cs_);
+    if (!sync()) return false;
+    if (!submitted) { err = "sample TP4: merge launch failed"; return false; }
+    if (sample_audit_) {
+        int picks[8];
+        std::copy_n(h_out_, T, picks);
+        sample_tokens(head_logits_, T, (int)n_vocab_, nullptr, 0, sp, m_out_, cs_);
+        if (!sync()) return false;
+        // Independent total ordering from every full logit, not a second merge
+        // of the same candidate lists. Include discarded and bonus rows.
+        std::vector<float> logits(size_t(T) * n_vocab_);
+        if (cudaMemcpy(logits.data(), head_logits_, logits.size()*sizeof(float), cudaMemcpyDeviceToHost) != cudaSuccess) {
+            err = "sample TP4: full audit readback failed";
+            return false;
+        }
+        std::vector<int> ids(n_vocab_);
+        for (int t = 0; t < T; ++t) {
+            const float* row = logits.data() + t*n_vocab_;
+            for (int v = 0; v < n_vocab_; ++v) ids[v] = v;
+            std::partial_sort(ids.begin(), ids.begin()+20, ids.end(), [row](int a, int b) {
+                return row[a] > row[b] || (row[a] == row[b] && a < b);
+            });
+            for (int i = 0; i < 20; ++i) {
+                const auto& c = sample_host_->audit[t][i];
+                if (c.id != ids[i] || std::memcmp(&c.score, row + ids[i], sizeof(float))) {
+                    err = "sample TP4: full top20 id/score mismatch row=" + std::to_string(t) + " rank=" + std::to_string(i);
+                    return false;
+                }
+            }
+            if (picks[t] != h_out_[t]) {
+                err = "sample TP4: full draw mismatch row=" + std::to_string(t);
+                return false;
+            }
+        }
+        std::fprintf(stderr, "SAMPLE_TP4 exact T=%d entries=%d draws=%d\n", T, 20*T, T);
+    }
+    ++sample_windows_;
     return true;
 }

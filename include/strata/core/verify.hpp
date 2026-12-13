@@ -644,6 +644,15 @@ private:
     void* top_bank_[3] = {};
     void* top_results_ = nullptr;
     void* top_local_ = nullptr;
+    // PP3 alone selects the sampled graph. No Swift taps, drafts or RNG
+    // parameters are captured. Shard zero belongs to PP3; 1..3 to PP0..2.
+    bool sample_enabled_ = false, sample_audit_ = false;
+    cudaGraphExec_t sample_exec_[9] = {}, sample_peer_[3][9] = {};
+    void* sample_scratch_[4] = {};
+    strata::kernels::Sample20Mailbox *sample_host_ = nullptr, *sample_local_ = nullptr;
+    uint32_t sample_windows_ = 0;
+    bool sample_active(int T) const;
+    bool sample_finish(int T, uint64_t position, std::string& err);
     uint32_t top_seq_ = 0;
     // Single outstanding window, private PP3 producer and PP0 reader.
     SwiftEarly* swift_early_ = nullptr;
@@ -674,8 +683,9 @@ private:
     // Key the whole resident chain before capture/prelaunch. A restored short
     // prefix pays neither long radix preprocessing node on any of its visits.
     bool long_select_ = false;
-    cudaGraphExec_t long_exec_[2][9] = {};
+    cudaGraphExec_t long_exec_[3][9] = {};
     cudaGraphExec_t& window_exec(int T) {
+        if (sample_active(T)) return long_select_ ? long_exec_[2][T] : sample_exec_[T];
         const bool compact = top_active(T) || tap_graph(T);
         if (long_select_ && !ar_off_) return long_exec_[compact][T];
         return compact ? top_exec_[T] : (ar_off_ ? exec_nr_[T] : exec_[T]);
