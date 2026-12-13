@@ -24,6 +24,8 @@ class SwiftEarly {
     int64_t lo = -1, hi = -1;
     int next[2]{};
     bool active = false;
+    bool defer_drain = false, pre_ready = false;
+    int pending_reject = -1;
     swift::Lease lease;
     swift::Drain streams;
     struct Stats {
@@ -42,6 +44,8 @@ public:
         return cudaGetDevice(&current) == cudaSuccess && current == device;
     }
     void init(const char* path, const std::string& target, const std::shared_ptr<Draft>& owner) {
+        const char* mode=std::getenv("STRATA_CYCLE_JOIN");
+        defer_drain = cycle::enabled() && mode && !std::strcmp(mode,"1");
         canonical = owner;
         const OnDevice on(0);
         if (!selected(0)) throw std::runtime_error("Swift early: cannot select PP0");
@@ -76,6 +80,7 @@ public:
         if (host) (void)cudaFreeHost(host);
     }
     void abort_window() noexcept {
+        pending_reject = -1;
         streams.lost = true;
         lease.invalidate();
         if (draft) (void)drain(0,draft->stream());
@@ -101,6 +106,7 @@ public:
                                     counter[device]+tap,stream);
     }
     void begin(int64_t p, const int32_t* tokens, int T) {
+        if (pending_reject >= 0) throw std::logic_error("Swift early: previous commit not joined");
         lease.begin(p);
         if (!active || T<4 || (T&1)) return;
         next[0]=tokens[1]; next[1]=tokens[2];
@@ -126,14 +132,22 @@ public:
         stats.rejects+=rejected!=0;
         if (!lease.submitted) return true;
         const bool on_time=__atomic_load_n(host+80,__ATOMIC_ACQUIRE)==lease.epoch;
+        pre_ready = on_time;
+        stats.predrain+=on_time;
+        pending_reject = rejected;
+        return defer_drain || join();
+    }
+    bool join() {
+        if (pending_reject < 0) return true;
+        const int rejected = pending_reject;
+        pending_reject = -1;
         if (!streams.record(drain(0,draft->stream())) || __atomic_load_n(host+80,__ATOMIC_ACQUIRE)!=lease.epoch)
             return false;
         const bool bad=__atomic_load_n(host+81,__ATOMIC_ACQUIRE)!=0;
         // The cyclic tail provides less overlap. We have already paid for
         // the drain and verified its completion epoch. Retain the timing
         // count separately; a late completion can still be an exact hit.
-        stats.predrain+=on_time;
-        const bool available = on_time || cycle::enabled();
+        const bool available = cycle::enabled() || pre_ready;
         stats.ready+=available;
         stats.bad+=bad;
         lease.finish(rejected,available,bad);
@@ -155,7 +169,7 @@ public:
         return ok;
     }
     void report() const {
-        if (cycle::enabled()) std::fprintf(stderr,"SWIFT_CYCLE predrain=%u\n",stats.predrain);
+        if (cycle::enabled()) std::fprintf(stderr,"SWIFT_CYCLE predrain=%u join=%d\n",stats.predrain,defer_drain);
         std::fprintf(stderr,"SWIFT_EARLY active=%d pairs=%u rejects=%u launches=%u ready=%u bad=%u used=%u\n",
                      int(active),stats.pairs,stats.rejects,stats.launches,stats.ready,stats.bad,stats.used);
     }

@@ -4736,6 +4736,13 @@ bool Verifier::commit(int n_keep, std::string& err, const PrimaryCommitContext* 
     }
     if (!next_ok) return false;
     // Even if legacy global async mode was enabled elsewhere, the drafter's stage must be complete.
+    // No early input, mirrored KV or output mailbox is reused by the
+    // canonical commit. Finish before publishing any committed rows or
+    // feeding the next draft. All earlier exits take TargetRound::abort.
+    if (lb_ == 0 && swift_early_ && !swift_early_->join()) {
+        err="Swift early: commit join failed";
+        return false;
+    }
     round.complete = !defer_this || next_->wait_commit(err);
     return round.complete;
 }
