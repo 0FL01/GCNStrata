@@ -55,16 +55,18 @@ def sample(t=2560, hpa=1, witnesses=1):
     return e,rows
 
 
-def short_sample(sweep=False):
-    e, rows = sample(768, 0, 0)
+def short_sample(sweep=False, last=768):
+    e, rows = sample(last, 0, 0)
     e['small'] = rows[0]['small'] = 0
     rows.insert(0, dict(kind='short_inject', tile='16x4', split=3, down='library'))
     if sweep:
         rows[1]['bench'] = 0
         rows[-1]['timing_records'] = 0
         header = dict(kind='short_inject_sweep', first=96, last=768, exclude=512, shapes=672, bench=0)
+        if last == 1536:
+            header.update(first=769, last=1536, exclude=1024, shapes=767)
         checks = [dict(rows[3], T=t, down_words=t*256, inject_words=t*4, scratch_words=t*12)
-                  for t in range(96,769) if t != 512]
+                  for t in range(header['first'],last+1) if t != header['exclude']]
         return e, [rows[0], header, *rows[1:3], *checks, rows[-1]]
     isolated = copy.deepcopy(rows[8:-1])
     for r in rows:
@@ -108,6 +110,13 @@ class Parser(unittest.TestCase):
                       (25,'arm','hipblas_inject_only'),(25,'order',0),(-1,'timing_records',4)]:
             bad=copy.deepcopy(rows);bad[i][k]=v
             with self.assertRaises(RuntimeError):p.validate(text(bad),'',0,e,short_inject=True)
+
+    def test_extended_sweep(self):
+        e, rows = short_sample(True, 1536)
+        def check():return p.validate(text(rows),'',0,e,short_inject=True,sweep=True)
+        self.assertEqual(check()['shapes'],767)
+        rows[4+255]['T'] = 1024
+        with self.assertRaises(RuntimeError):check()
 
     def test_short_sweep_complete_ordered_stream_only(self):
         e, rows = short_sample(True)
