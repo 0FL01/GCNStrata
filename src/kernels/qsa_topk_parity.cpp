@@ -72,6 +72,7 @@ bool run_case(int64_t ctx, int64_t nq, int reps, int64_t capacity, bool counted)
         ck(cudaDeviceSynchronize(), "sync");
         ck(cudaMemcpy(a.data(), ids_ref, a.size() * 4, cudaMemcpyDeviceToHost), "down");
         ck(cudaMemcpy(b.data(), ids_new, b.size() * 4, cudaMemcpyDeviceToHost), "down");
+        if (a != b) return int64_t(-1); // include untouched padding
         int64_t n = 0;
         for (int64_t i = 0; i < nq; ++i) {
             const int64_t w = steps[(size_t) (i * k::kStepCount + k::kStepWidth)];
@@ -86,7 +87,22 @@ bool run_case(int64_t ctx, int64_t nq, int reps, int64_t capacity, bool counted)
     const float edges[] = {0.f, -0.f, inf, -inf, std::numeric_limits<float>::quiet_NaN(),
                            1.f, std::nextafter(1.f, 0.f), std::nextafter(1.f, inf)};
     for (size_t i = 0; i < equal.size(); ++i) equal[i] = edges[i % 8];
-    const int64_t same_edges = same(equal), same_cont = same(scores);   // d_scores: continuous
+    const int64_t same_edges = same(equal);
+    if (!counted && nq <= 8 && capacity == 350000) {
+        for (float fill : {inf, -inf, std::numeric_limits<float>::quiet_NaN(), 0.f}) {
+            for (size_t j = 0; j < equal.size(); ++j) equal[j] = j % 2 ? fill : -fill;
+            if (same(equal) != nq) { std::fprintf(stderr, "nonfinite or zero mismatch at %lld\n", (long long)ctx); return false; }
+            std::fill(equal.begin(), equal.end(), fill);
+            if (same(equal) != nq) { std::fprintf(stderr, "tied mismatch at %lld\n", (long long)ctx); return false; }
+        }
+        for (float tail : {-1.f, 0.f, 1.f}) {
+            std::fill(equal.begin(), equal.end(), 0.f);
+            for (int64_t i = 0; i < nq; ++i)
+                equal[i * max_blocks + steps[i*k::kStepCount + k::kStepNBid]] = tail;
+            if (same(equal) != nq) { std::fprintf(stderr, "partial tail mismatch at %lld\n", (long long)ctx); return false; }
+        }
+    }
+    const int64_t same_cont = same(scores);   // d_scores: continuous
     cudaEvent_t e0, e1;
     ck(cudaEventCreate(&e0), "event");
     ck(cudaEventCreate(&e1), "event");
@@ -176,7 +192,7 @@ bool guarded_graph_case(int64_t nq) {
 int main(int argc, char** argv) {
     if (argc == 2 && std::strcmp(argv[1], "--short-rows") == 0) {
         bool ok=true;
-        for (int n : {1, 2, 3, 8}) for (int ctx : {2051,2052,2056,2667,3500,4096,4097,8192,16384,16385,16957,32767,32768,32769,44116,65533,65534,65535,65536,65537,131072,350000})
+        for (int n : {1, 2, 3, 8}) for (int ctx : {2051,2052,2056,2667,3500,4096,4097,8192,16384,16385,16957,32767,32768,32769,44116,65533,65534,65535,65536,65537,65538,65539,131072,349001,349002,349003,350000})
             ok=run_case(ctx,n,64,350000,false) && ok;
         return ok ? 0 : 1;
     }

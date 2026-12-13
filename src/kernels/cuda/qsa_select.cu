@@ -1128,7 +1128,24 @@ __global__ void __launch_bounds__(TK_T) block_topk_wide_kernel(const float* __re
             hist[0][t] = sum;
         }
         __syncthreads();
-        if (t == 0) {
+        if constexpr (MID_ROW) {
+            int count = 0, inc = 0;
+            if (t < 256) {
+                count = hist[0][255 - t];
+                inc = topk_scan32(count, lane);
+                if (lane == 31) s_gt[warp] = inc;
+            }
+            __syncthreads();
+            if (t < 256) {
+                int before = above + inc - count;
+#pragma unroll
+                for (int j = 0; j < 7; ++j) if (j < warp) before += s_gt[j];
+                if (before < width && before + count >= width) {
+                    s_digit = 255 - t;
+                    s_above = before;
+                }
+            }
+        } else if (t == 0) {
             int cum = above, d = 255;
             for (; d > 0; --d) {
                 if (cum + hist[0][d] >= width) break;
@@ -1145,6 +1162,47 @@ __global__ void __launch_bounds__(TK_T) block_topk_wide_kernel(const float* __re
     const uint32_t thr = prefix;
     const int eq_budget = (int) (width - above);      // cells equal to thr that fit, lowest index first
     const int64_t w0 = (int64_t) warp * 32 * per;
+    if constexpr (MID_ROW) {
+        // Exclusive block prefixes never include the partial last block.
+        // Ballots replace two serial scans per group of 32, retaining the
+        // order of emitted cells and the weighted tie budget from radix.
+        int better = 0, tied = 0;
+        for (int64_t b = w0 + lane; b < nb && b < w0 + 32 * per; b += 32) {
+            if (weight(b) == 0) continue;
+            const uint32_t k = order_key(sc[b]);
+            better += k > thr;
+            tied += k == thr;
+        }
+        better = topk_scan32(better, lane);
+        tied = topk_scan32(tied, lane);
+        if (lane == 31) { s_gt[warp] = better; s_eq[warp] = tied; }
+        __syncthreads();
+        if (!warp) {
+            const int a = s_gt[lane], b = s_eq[lane];
+            s_gt[lane] = topk_scan32(a, lane) - a;
+            s_eq[lane] = topk_scan32(b, lane) - b;
+        }
+        __syncthreads();
+        int gt_blocks = s_gt[warp], eq_blocks = s_eq[warp];
+        const uint32_t before_lane = (1u << lane) - 1;
+        for (int64_t r0 = w0; r0 < nb && r0 < w0 + 32 * per; r0 += 32) {
+            const int64_t b = r0 + lane;
+            const int w = b < nb ? weight(b) : 0;
+            const uint32_t k = w ? order_key(sc[b]) : 0u;
+            const uint32_t above_bits = __ballot_sync(0xffffffffu, w && k > thr);
+            const uint32_t tie_bits = __ballot_sync(0xffffffffu, w && k == thr);
+            if (w && k >= thr) {
+                const int pe = 4 * (eq_blocks + __popc(tie_bits & before_lane));
+                const int ps = 4 * (gt_blocks + __popc(above_bits & before_lane)) + min(eq_budget, pe);
+                const int take = k > thr ? w : min(w, max(0, eq_budget - pe));
+#pragma unroll
+                for (int c = 0; c < 4; ++c) if (c < take) out[ps + c] = int(b) * 4 + c;
+            }
+            gt_blocks += __popc(above_bits);
+            eq_blocks += __popc(tie_bits);
+        }
+        return;
+    }
     int gt = 0, eq = 0;
     for (int64_t b = w0 + lane; b < nb && b < w0 + 32 * per; b += 32) {
         const int w = weight(b);
