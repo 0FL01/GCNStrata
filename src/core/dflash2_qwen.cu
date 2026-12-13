@@ -567,6 +567,18 @@ struct Drafter::Impl {
     std::unique_ptr<HeadSplit> split;
 #endif
 #ifdef STRATA_DFLASH2_INSPECT
+    bool probing = false;
+    size_t probe_index = 0;
+    std::vector<std::vector<unsigned char>> original;
+    template<class T> void probe(const char* name, const T* ptr, size_t count) {
+        std::vector<unsigned char> bytes(count * sizeof(T));
+        check(cudaMemcpyAsync(bytes.data(), ptr, bytes.size(), cudaMemcpyDeviceToHost, st), name);
+        check(cudaStreamSynchronize(st), name);
+        if (!small_tiles) original.push_back(std::move(bytes));
+        else if (probe_index >= original.size() || bytes != original[probe_index])
+            throw std::runtime_error(std::string("tile parity mismatch: ") + name + " snapshot=" + std::to_string(probe_index));
+        ++probe_index;
+    }
     int last_steps = 0, last_anchor = -1;
     FrozenPrefix refinement{};
     float* inspection_logits = nullptr;
@@ -922,12 +934,28 @@ struct Drafter::Impl {
     void quantize(const float* in, int cols, int rows, Quant a) {
         quantize_kernel<true><<<dim3(ceil_div(cols, 256), rows), 256, 0, st>>>(in, cols, a.q, a.d, a.sum);
     }
+#ifdef STRATA_DFLASH2_INSPECT
+    void probe_norm(float* out, int n, Quant a) {
+        if (probing && n == 8) {
+            if (out) probe("rms", out, n * kWidth);
+            probe("rms codes", a.q, n * kWidth);
+            probe("rms scales", a.d, n * kWidth / 32);
+            probe("rms sums", a.sum, n * kWidth / 32);
+        }
+    }
+#endif
     void norm_quant(const float* in, const float* w, float* out, int n, Quant a) {
         if (small_tiles && n == 8) {
             rms2048_quantize_kernel<<<n, 256, 0, st>>>(in, w, out, a.q, a.d, a.sum, kEps);
+#ifdef STRATA_DFLASH2_INSPECT
+            probe_norm(out, n, a);
+#endif
             return;
         }
         rms_norm_quantize_kernel<true><<<n, 256, 0, st>>>(in, w, out, a.q, a.d, a.sum, kWidth, kEps);
+#ifdef STRATA_DFLASH2_INSPECT
+        probe_norm(out, n, a);
+#endif
     }
     const float* activation(const float* in, int cols, int rows) {
         if (!int8) return in;
@@ -976,6 +1004,13 @@ struct Drafter::Impl {
             if (small_tiles && n == 8)
                 packed_b8_tile<false>(l.qkv, aq, {{q, k, v}, {kQ, kKV, kKV}}, st);
             else packed_product(l.qkv, aq, {{q, k, v}, {kQ, kKV, kKV}}, n, layout, st);
+#ifdef STRATA_DFLASH2_INSPECT
+            if (probing && n == 8) {
+                probe("q", q, n * kQ);
+                probe("k", k, n * kKV);
+                probe("v", v, n * kKV);
+            }
+#endif
             norm_rope_kernel<<<dim3(kQHeads, n), 64, 0, st>>>(q, l.qn, freq, qr, p);
             norm_rope_kernel<<<dim3(kKVHeads, n), 64, 0, st>>>(k, l.kn, freq, kr, p);
             if (tail) attend3_part_kernel<true><<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc, l.vc, first, visible, n, partial, tail, causal);
@@ -990,6 +1025,12 @@ struct Drafter::Impl {
             if (small_tiles && n == 8)
                 packed_b8_tile<true>(l.gu, aq, {{gate, up, nullptr}, {kFF, kFF, 0}}, st);
             else packed_product(l.gu, aq, {{gate, up, nullptr}, {kFF, kFF, 0}}, n, layout ? layout : 1, st);
+#ifdef STRATA_DFLASH2_INSPECT
+            if (probing && n == 8) {
+                probe("gate", gate, n * kFF);
+                probe("up", up, n * kFF);
+            }
+#endif
             swiglu_quantize_kernel<true><<<dim3(kFF / 256, n), 256, 0, st>>>(gate, up, kFF, aq.q, aq.d, aq.sum);
             dense(l.pdown, aq, projected, n, 2);
             conv_kernel<<<conv_grid, 256, 0, st>>>(projected, dyn, l.fbase, 1, x);
@@ -1323,6 +1364,25 @@ Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* hos
 }
 
 #ifdef STRATA_DFLASH2_INSPECT
+void Drafter::begin_tile_probe(bool tiled) {
+    auto& d = *impl_;
+    if (d.probing || d.head_mode != 8 || (!tiled && !d.small_tiles) || (tiled && d.original.empty()))
+        throw std::logic_error("tile parity requires validated STRATA_SWIFT_DRAFT_TILES=1, Q8 head and original first");
+    reset();
+    if (!tiled) d.original.clear();
+    d.probe_index = 0;
+    d.small_tiles = tiled;
+    d.probing = true;
+}
+
+void Drafter::end_tile_probe() {
+    auto& d = *impl_;
+    // Context RMS (no float output), two RMS + Q/K/V + gate/up per layer, final RMS.
+    if (!d.probing || d.probe_index != 3 + kLayers * (2 * 4 + 5) + 4)
+        throw std::logic_error("incomplete B8 tile coverage");
+    d.probing = false;
+}
+
 Result Drafter::ask_refined(int32_t anchor, int64_t p, int n, int frozen,
                             Result* first, Timing* timing, float* host_hidden) {
     if (!kQ4Lite || n != kBlock || frozen < 1 || frozen > 2)
