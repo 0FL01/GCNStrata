@@ -546,6 +546,7 @@ struct Drafter::Impl {
     int64_t lo = 0, hi = 0;
     bool empty = true, int8 = false, packed = false, causal = false;
     int head_mode = 0, layout = 0;
+    int cache20 = 0;
     size_t head_bytes = 0;
     Quant aq{}, aq2{};
     Packed pfc, phead, psel;
@@ -736,6 +737,7 @@ struct Drafter::Impl {
         else if (hmode == "q8") head_mode = 8;
         else if (hmode == "q6") head_mode = int8 ? 6 : 0;
         else if (hmode != "reference") throw std::invalid_argument("unknown DFlash2 head format");
+        cache20=std::stoi(env("STRATA_CACHE20", "0"));
         const auto ly = env("STRATA_DFLASH2_QWEN_LAYOUT", "default");
         if (ly == "wide") layout = 1;
         else if (ly == "narrow") layout = 2;
@@ -972,9 +974,19 @@ struct Drafter::Impl {
             norm_quant(x, l.fn, h, n, aq);
             dense(l.pfp, aq, dyn, n, 2);
             conv_quantize_kernel<true><<<conv_grid, 256, 0, st>>>(h, dyn, l.fbase, 0, aq.q, aq.d, aq.sum);
-            packed_product(l.gu, aq, {{gate, up, nullptr}, {kFF, kFF, 0}}, n, layout ? layout : 1, st);
+            const bool fast20 = kQ4Lite && cache20 && n==8 && !layout && l.gu.q4 && l.pdown.q4;
+            if (fast20 && (cache20&3)) {
+                for (int r=0;r<2;++r) {
+                    const Packed w=l.gu.slice(r*kFF,kFF);
+                    if ((cache20&3)==1) swift20_launch<8,1,64>(w,aq,r?up:gate,st);
+                    if ((cache20&3)==2) swift20_launch<8,2,64>(w,aq,r?up:gate,st);
+                    if ((cache20&3)==3) swift20_launch<8,4,64>(w,aq,r?up:gate,st);
+                }
+            } else packed_product(l.gu, aq, {{gate, up, nullptr}, {kFF, kFF, 0}}, n, layout ? layout : 1, st);
             swiglu_quantize_kernel<true><<<dim3(kFF / 256, n), 256, 0, st>>>(gate, up, kFF, aq.q, aq.d, aq.sum);
-            dense(l.pdown, aq, projected, n, 2);
+            if (fast20 && (cache20&4)) swift20_launch<16,1,192>(l.pdown,aq,projected,st);
+            else if (fast20 && (cache20&8)) swift20_launch<16,2,192>(l.pdown,aq,projected,st);
+            else dense(l.pdown, aq, projected, n, 2);
             conv_kernel<<<conv_grid, 256, 0, st>>>(projected, dyn, l.fbase, 1, x);
         }
         if (!borrow.body_only) norm_quant(x, fin, hidden, n, aq2);

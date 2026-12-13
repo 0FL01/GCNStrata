@@ -33,6 +33,8 @@ __global__ void pack_kernel(const uint8_t* __restrict__ src, uint8_t* q, __half*
     q[b * 32 + j] = blk[2 + j];
     if (j == 0) d[b] = *reinterpret_cast<const __half*>(blk);
 }
+#include "dflash2_qwen_cache.cuh"
+
 template <typename Scale>
 __global__ void pack4_kernel(const uint8_t* __restrict__ src, uint8_t* q, Scale* d, size_t total) {
     const size_t b = (size_t) blockIdx.x * 16 + threadIdx.x / 16;
