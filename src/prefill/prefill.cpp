@@ -3721,7 +3721,12 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 if constexpr (strata::kernels::dflash_qwen::kBlockInput) {
                     if (half == 0) {
                         const int tk = strata::kernels::dflash_qwen::tap_of_layer(l - 1);
-                        if (tk >= 0) {
+                        if (tk >= 0 && strata::kernels::dflash_qwen::track_b()) {
+                            // Same boundary as decode, including across owner changes.
+                            namespace dq = strata::kernels::dflash_qwen;
+                            if (dq::taps_dump_enabled()) dq::taps_dump_residual(m.R, (int) T, (int) HC, (int) N, tk, p0, m.cs);
+                            if (dq::sink_enabled()) dq::sink_residual(m.R, (int) T, (int) HC, (int) N, tk, p0, m.cs);
+                        } else if (tk >= 0) {
                             if (strata::kernels::dflash_qwen::taps_dump_enabled())
                                 strata::kernels::dflash_qwen::taps_dump_rows(m.mixed, (int) T, N, (int) N, tk, p0, m.cs);
                             if (strata::kernels::dflash_qwen::sink_enabled())

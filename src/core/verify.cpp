@@ -833,6 +833,7 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         mixed_ = b.take<float>(T * N); bo_ = b.take<float>(T * N);
         // DFlash2 target taps [T][5][N], only when they are computed (the arena, and so the expert cache, is unchanged otherwise)
         taps_ = taps_on() ? b.take<float>(T * (uint64_t) strata::kernels::dflash_qwen::kTaps * N) : nullptr;
+        mean_pair_ = taps_on() && strata::kernels::dflash_qwen::track_b() ? b.take<float>(2 * N) : nullptr;
         inj_ = b.take<float>(T * HC); inj2_ = b.take<float>(T * HC);
         lo_ = b.take<float>(T * (uint64_t) g.hc_lr); rs_ = b.take<float>(T * HC); xn_ = b.take<float>(T * HC * N);
         hcs_ = b.take<unsigned>(strata::kernels::kFusedGrSyncWords);
@@ -1562,14 +1563,25 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             constexpr int KT = strata::kernels::dflash_qwen::kTaps;
             float* dst = taps_ + ((size_t) tb * KT + tk) * N;
             if constexpr (strata::kernels::dflash_qwen::kBlockInput) {
-                if (tap_graph(T) && tb == 0 && n == 2)
-                    swift_early_->capture(device_, tk, mixed_, cs);
-                // Qwen4's checkpoint consumes the mixed, normalized block input.
-                // gr_read_group has materialized mixed_ on this stream already.
-                if (cudaMemcpy2DAsync(dst, (size_t) KT * N * sizeof(float), mixed_ + (size_t) tb * N,
-                        (size_t) N * sizeof(float), (size_t) N * sizeof(float), n, cudaMemcpyDeviceToDevice, cs) != cudaSuccess) {
-                    err = "verify: Qwen4 DFlash2 block-input tap copy";
-                    return false;
+                const bool pair = tap_graph(T) && tb == 0 && n == 2;
+                const bool mean = strata::kernels::dflash_qwen::track_b();
+                // FLOW3 has already folded any pending FFN write into Rt.
+                // Never overwrite mixed_: the mixer still needs it.
+                if (mean && !pair) {
+                    strata::kernels::dflash_qwen::hc_stream_mean(Rt(tb), n, (int) HC, (int) N,
+                                                                  dst, (int64_t) KT * N, cs);
+                } else {
+                    const float* src = mixed_ + (size_t) tb * N;
+                    if (mean) {
+                        strata::kernels::dflash_qwen::hc_stream_mean(Rt(tb), n, (int) HC, (int) N, mean_pair_, N, cs);
+                        src = mean_pair_;
+                    }
+                    if (pair) swift_early_->capture(device_, tk, src, cs);
+                    if (cudaMemcpy2DAsync(dst, (size_t) KT * N * sizeof(float), src,
+                            (size_t) N * sizeof(float), (size_t) N * sizeof(float), n, cudaMemcpyDeviceToDevice, cs) != cudaSuccess) {
+                        err = "verify: Qwen4 DFlash2 block-input tap copy";
+                        return false;
+                    }
                 }
             } else {
                 strata::kernels::dflash_qwen::hc_stream_mean(Rt(tb), n, (int) HC, (int) N, dst, (int64_t) KT * N, cs);

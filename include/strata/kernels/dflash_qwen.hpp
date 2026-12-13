@@ -10,6 +10,7 @@
 #pragma once
 
 #include <cstdint>
+#include <cstdlib>
 #include "strata/core/geometry.hpp"
 #include "strata/core/dflash_tap_cache.hpp"
 
@@ -19,6 +20,15 @@ constexpr int kTaps = 5;
 // Qwen4 is trained on the next block's mixed attention input, not a stream mean.
 // Keep predecessor IDs here: the verifier captures both styles at layer ID + 1.
 constexpr bool kBlockInput = strata::core::kQ4Lite;
+// Research only: select the feature representation together with a pinned
+// Track B checkpoint. Process-wide constant, including captured graphs.
+inline bool track_b() {
+    static const bool enabled = [] {
+        const char* p = std::getenv("STRATA_SWIFT_HC_MEAN");
+        return strata::core::kQ4Lite && p && p[0] == '1' && !p[1];
+    }();
+    return enabled;
+}
 #if defined(STRATA_GEOMETRY_Q4_LITE)
 constexpr int kTapLayers[kTaps] = {19, 23, 27, 31, 35};
 #else

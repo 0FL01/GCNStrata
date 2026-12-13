@@ -2,6 +2,7 @@
 // and selector lattice are adapted from src/poly/inkling_dflash2.cu.
 #include "dflash2_qwen.hpp"
 #include "swift_head4.hpp"
+#include "strata/kernels/dflash_qwen.hpp"
 #include "strata/artifact/gguf_reader.hpp"
 
 #include <cuda_fp16.h>
@@ -479,7 +480,10 @@ void validate_draft(const GgufFile& f, bool causal = false) {
             uint64_t fingerprint = 1469598103934665603ull;
             for (uint64_t i = 0; i < f.file_size(); ++i)
                 fingerprint = (fingerprint ^ f.file_data()[i]) * 1099511628211ull;
-            require((f.file_size() == 431124064 && fingerprint == 0x98293dba5cd7ec97ull) ||
+            if (strata::kernels::dflash_qwen::track_b()) {
+                require(f.file_size() == 334130784 && fingerprint == 0xf31bbb3d58918371ull, "Dymoo Track B");
+                std::fprintf(stderr, "DYMOO Track B hc_stream_mean enabled\n");
+            } else require((f.file_size() == 431124064 && fingerprint == 0x98293dba5cd7ec97ull) ||
                     (f.file_size() == 334130784 && fingerprint == 0x11844913167597c7ull), "dymoo attn_mix");
             std::fprintf(stderr, "DYMOO causal=1 trained=16 prefix=%d shortlist=%d\n", kBlock, kTop);
         } else {
@@ -740,6 +744,8 @@ struct Drafter::Impl {
         causal = donor == "1";
         if (donor != "0" && (!causal || !kQ4Lite || profile != "native"))
             throw std::invalid_argument("STRATA_DYMOO requires native Q4 Lite");
+        if (env("STRATA_SWIFT_HC_MEAN", "0") != "0" && (!causal || !strata::kernels::dflash_qwen::track_b()))
+            throw std::invalid_argument("Track B requires causal Dymoo");
         validate_draft(f, causal);
         if (speed != "0" && speed != "1") throw std::invalid_argument("STRATA_DFLASH2_QWEN_FAST must be 0 or 1");
         if (profile != "native" && profile != "mixed") throw std::invalid_argument("unknown DFlash2 profile");
