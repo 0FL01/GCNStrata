@@ -2701,6 +2701,10 @@ int main(int argc, char** argv) {
         }
     }
     const bool cyclic = cycle::enabled();
+    if (const char* rx = std::getenv("STRATA_CYCLE_RX");
+        cyclic ? (!rx || std::strcmp(rx,"1")) : (rx && std::strcmp(rx,"0"))) {
+        std::fprintf(stderr, "STRATA_CYCLE_RX must be 1 for cyclic PP4 and off otherwise\n"); return 2;
+    }
     if (const char* v = std::getenv("STRATA_SWIFT_CYCLE"); v && !cyclic && std::strcmp(v, "0")) {
         std::fprintf(stderr, "STRATA_SWIFT_CYCLE requires 0 or 1\n"); return 2;
     }

@@ -484,7 +484,6 @@ struct Verifier::CycleBox {
         alignas(64) uint32_t error[80];
         alignas(64) float rows[8*(5*2048+4)];
     };
-    bool rx = gfx906_opt_in("STRATA_CYCLE_RX");
     Wire* host = nullptr;
     Wire* dev[4] = {};
     std::atomic<bool> lost{false};
@@ -517,7 +516,7 @@ bool Verifier::cycle_prepare(std::string& err) {
             v->cycle_box_ = box;
             v->cycle_cancel_.store(box.get(), std::memory_order_release);
         }
-        std::fprintf(stderr,"SWIFT_CYCLE visits=%d edges=%d groups=4 rx=%d\n",cycle::visits,cycle::edges,box->rx);
+        std::fprintf(stderr,"SWIFT_CYCLE visits=%d edges=%d groups=4 rx=1\n",cycle::visits,cycle::edges);
     }
     if(cycle_box_->lost.load() || released_) {err="cycle: previous window failed";return false;}
     for(int i=0;i<cycle::edges;i++) {
@@ -708,6 +707,7 @@ Verifier::~Verifier() {
     if (side2_) cudaStreamDestroy(side2_);
     for (cudaEvent_t e : {mfork_, mjoin_, pfork_, pjoin_})
         if (e) cudaEventDestroy(e);
+    if (sink_ev_) cudaEventDestroy(sink_ev_);
     if (commit_done_) cudaEventDestroy(commit_done_);
     if (ev_done_) cudaEventDestroy(ev_done_);
     if (ev_commit_) cudaEventDestroy(ev_commit_);
@@ -2846,13 +2846,13 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             auto edges=cyclic?cycle_box_->dev[device_]:nullptr;
             const int tb = tb_[grp], n = te_[grp] - tb;
             micro_stamp(MicroTracePhase::GroupEntry, grp);
-            if (first > 0 && cyclic && cycle_box_->rx) {
+            if (first > 0 && cyclic) {
                 cycle_receive(Rt(tb),bo_+tb*N,inj2_+tb*HC,edges[visit-1].rows,tb,n,T,
                               &edges[visit-1].ready,grp+1,edges[visit-1].error,g_split_wait_ns,cs);
                 micro_stamp(MicroTracePhase::WaitDone, grp);
             } else if (first > 0) {
-                const float* hin = cyclic ? edges[visit-1].rows : hand_in_ + (size_t)hrow0 * HB;
-                wait_handoff(cyclic?&edges[visit-1].ready:hflag_in_d_, uint32_t(grp + 1), cyclic?edges[visit-1].error:herr_d_, g_split_wait_ns, cs);
+                const float* hin = hand_in_ + (size_t)hrow0 * HB;
+                wait_handoff(hflag_in_d_, uint32_t(grp + 1), herr_d_, g_split_wait_ns, cs);
                 micro_stamp(MicroTracePhase::WaitDone, grp);
                 copy_from_mapped(Rt(tb), hin + (size_t)tb * HC * N, (int64_t)n * HC * N, cs);
                 copy_from_mapped(bo_ + tb * N, hin + (size_t)T * HC * N + (size_t)tb * N, (int64_t)n * N, cs);
@@ -4741,7 +4741,7 @@ bool Verifier::commit(int n_keep, std::string& err, const PrimaryCommitContext* 
     // Even if legacy global async mode was enabled elsewhere, the drafter's stage must be complete.
     // No early input, mirrored KV or output mailbox is reused by the
     // canonical commit. Finish before publishing any committed rows or
-    // feeding the next draft. All earlier exits take TargetRound::abort.
+    // feeding the next draft. All earlier exits take the TargetRound failure path.
     if (lb_ == 0 && swift_early_ && !swift_early_->join_commit()) {
         err="Swift early: commit join failed";
         return false;

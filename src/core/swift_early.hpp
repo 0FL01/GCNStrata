@@ -25,7 +25,7 @@ class SwiftEarly {
     int64_t lo = -1, hi = -1;
     int next[2]{};
     bool active = false;
-    bool defer_drain = false, pre_ready = false;
+    bool pre_ready = false;
     int pending_reject = -1;
     float* staging = nullptr;
     bool armed = false;
@@ -49,10 +49,8 @@ public:
         return cudaGetDevice(&current) == cudaSuccess && current == device;
     }
     void init(const char* path, const std::string& target, const std::shared_ptr<Draft>& owner) {
-        const char* mode=std::getenv("STRATA_CYCLE_JOIN");
-        defer_drain = cycle::enabled() && mode && !std::strcmp(mode,"1");
         canonical = owner;
-        if (const char* feed = std::getenv("STRATA_CYCLE_FEED"); defer_drain && feed && !std::strcmp(feed,"1")) {
+        if (cycle::enabled()) {
             const OnDevice on(3);
             if (!selected(3)) throw std::runtime_error("Swift early: context device");
             check(cudaMalloc((void**)&staging,8*5*width*sizeof(float)));
@@ -94,6 +92,7 @@ public:
         if (host) (void)cudaFreeHost(host);
     }
     void abort_window() noexcept {
+        armed = false;
         pending_reject = -1;
         if (staging && canonical) (void)drain(3,canonical->stream());
         streams.lost = true;
@@ -182,7 +181,7 @@ public:
         pre_ready = on_time;
         stats.predrain+=on_time;
         pending_reject = rejected;
-        return defer_drain || join();
+        return cycle::enabled() || join();
     }
     bool join() {
         if (pending_reject < 0) return true;
@@ -217,7 +216,7 @@ public:
     }
     void report() const {
         if (staging) std::fprintf(stderr,"SWIFT_CYCLE appended=%u\n",appended);
-        if (cycle::enabled()) std::fprintf(stderr,"SWIFT_CYCLE predrain=%u join=%d\n",stats.predrain,defer_drain);
+        if (cycle::enabled()) std::fprintf(stderr,"SWIFT_CYCLE predrain=%u join=1\n",stats.predrain);
         std::fprintf(stderr,"SWIFT_EARLY active=%d pairs=%u rejects=%u launches=%u ready=%u bad=%u used=%u\n",
                      int(active),stats.pairs,stats.rejects,stats.launches,stats.ready,stats.bad,stats.used);
     }
