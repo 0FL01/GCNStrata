@@ -26,13 +26,10 @@ def read(log):
     return batches
 
 
-def reconcile(batch, turn):
+def reconcile(batch):
     (pos, greedy, n, generated, accepted, offered, elapsed), spans = batch
     require(n == len(spans) and n > 0, 'dropped or truncated window trace')
     require(greedy == 1, 'not a greedy AgentOps run')
-    require([generated, accepted, offered] == [turn[k] for k in (
-        'engine_generated', 'draft_accepted', 'draft_offered')], 'usage mismatch')
-    require(abs(turn['decode_ms'] * 1000 - elapsed) <= 51, 'wall mismatch')
     rows = []
     prev = last = 0
     for i, (t, a, end, stop, verify, commit, draft) in enumerate(spans):
@@ -87,7 +84,20 @@ def report(folder):
     result = {'quantiles': 'nearest rank p10/p50/p90/p99; complete >=128-token blocks per request'}
     solved, failed = [], []
     for task in run['results']:
-        rows = [reconcile(next(spans), turn) for turn in task['turns']]
+        rows = []
+        for turn in task['turns']:
+            # A reasoning-budget wrap issues a second GEN under one HTTP
+            # request. Match all three integer counters and additive wall.
+            totals = [0, 0, 0, 0]
+            calls = 0
+            while calls == 0 or totals[0] < turn['engine_generated']:
+                batch = next(spans)
+                rows.append(reconcile(batch))
+                totals = [x+y for x, y in zip(totals, batch[0][3:])]
+                calls += 1
+            require(totals[:3] == [turn[k] for k in (
+                'engine_generated', 'draft_accepted', 'draft_offered')], 'usage mismatch')
+            require(abs(turn['decode_ms']*1000 - totals[3]) <= calls*51, 'wall mismatch')
         result[task['task_id']] = dict(status=task['status'], **summary(rows))
         (solved if task['status'] == 'success' else failed).extend(rows)
     require(next(spans, None) is None, 'unpaired requests')
