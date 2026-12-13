@@ -467,23 +467,24 @@ const int64_t g_test_drop = [] {
 struct Verifier::CycleBox {
     struct Wire {
         alignas(64) uint32_t ready;
-        alignas(64) uint32_t error;
+        alignas(64) uint32_t error[80];
         alignas(64) float rows[8*(5*2048+4)];
     };
+    bool rx = gfx906_opt_in("STRATA_CYCLE_RX");
     Wire* host = nullptr;
     Wire* dev[4] = {};
     std::atomic<bool> lost{false};
     ~CycleBox() { if (host && !lost.load()) cudaFreeHost(host); }
     void release() {
         lost.store(true);
-        for (int i=0;i<11;++i) __atomic_store_n(&host[i].ready,UINT32_MAX,__ATOMIC_RELEASE);
+        for (int i=0;i<15;++i) __atomic_store_n(&host[i].ready,UINT32_MAX,__ATOMIC_RELEASE);
     }
 };
 
 bool Verifier::cycle_prepare(std::string& err) {
     if (!cycle_box_) {
         auto box=std::make_shared<CycleBox>();
-        constexpr size_t bytes=11*sizeof(CycleBox::Wire);
+        constexpr size_t bytes=15*sizeof(CycleBox::Wire);
         if (cudaHostAlloc((void**)&box->host,bytes,cudaHostAllocMapped|cudaHostAllocPortable)!=cudaSuccess) {
             err="cycle: host allocation";return false;
         }
@@ -498,13 +499,14 @@ bool Verifier::cycle_prepare(std::string& err) {
             }
         }
         if(k!=4) {err="cycle: incomplete chain";return false;}
+        std::fprintf(stderr,"SWIFT_CYCLE rx=%d\n",box->rx);
         for(auto v=this;v;v=v->next_) v->cycle_box_=box;
-        std::fprintf(stderr,"SWIFT_CYCLE visits=12 edges=11 groups=4\n");
+        std::fprintf(stderr,"SWIFT_CYCLE visits=16 edges=15 groups=4\n");
     }
     if(cycle_box_->lost.load() || released_) {err="cycle: previous window failed";return false;}
-    for(int i=0;i<11;i++) {
+    for(int i=0;i<15;i++) {
         auto& e=cycle_box_->host[i];
-        e.error=0;
+        std::memset(e.error,0,sizeof(e.error));
         __atomic_store_n(&e.ready,0u,__ATOMIC_RELEASE);
     }
     _mm_sfence();
@@ -2811,16 +2813,20 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     if (micro) {
         // One FIFO per card. Each visit finishes all its groups before the
         // same owner is revisited four stages later. No inter-queue spin.
-        for (int pass=0; pass<(cyclic?3:1); ++pass) for (int grp = 0; grp < G; ++grp) {
+        for (int pass=0; pass<(cyclic?4:1); ++pass) for (int grp = 0; grp < G; ++grp) {
             const int visit=4*pass+device_;
             const auto first=cyclic?cycle::begin(device_,pass):lb_;
             const auto limit=cyclic?cycle::end(device_,pass):le_;
             auto edges=cyclic?cycle_box_->dev[device_]:nullptr;
             const int tb = tb_[grp], n = te_[grp] - tb;
             micro_stamp(MicroTracePhase::GroupEntry, grp);
-            if (first > 0) {
+            if (first > 0 && cyclic && cycle_box_->rx) {
+                cycle_receive(Rt(tb),bo_+tb*N,inj2_+tb*HC,edges[visit-1].rows,tb,n,T,
+                              &edges[visit-1].ready,grp+1,edges[visit-1].error,g_split_wait_ns,cs);
+                micro_stamp(MicroTracePhase::WaitDone, grp);
+            } else if (first > 0) {
                 const float* hin = cyclic ? edges[visit-1].rows : hand_in_ + (size_t)hrow0 * HB;
-                wait_handoff(cyclic?&edges[visit-1].ready:hflag_in_d_, uint32_t(grp + 1), cyclic?&edges[visit-1].error:herr_d_, g_split_wait_ns, cs);
+                wait_handoff(cyclic?&edges[visit-1].ready:hflag_in_d_, uint32_t(grp + 1), cyclic?edges[visit-1].error:herr_d_, g_split_wait_ns, cs);
                 micro_stamp(MicroTracePhase::WaitDone, grp);
                 copy_from_mapped(Rt(tb), hin + (size_t)tb * HC * N, (int64_t)n * HC * N, cs);
                 copy_from_mapped(bo_ + tb * N, hin + (size_t)T * HC * N + (size_t)tb * N, (int64_t)n * N, cs);
@@ -3874,7 +3880,7 @@ bool Verifier::adapt_gate_wait(int32_t layer, std::string& err) {
 
 bool Verifier::handoff_failed(std::string& err) const {
     if (cycle_box_) {
-        for(int i=0;i<11;i++) if (i%4==(device_+3)%4 && cycle_box_->host[i].error) {
+        for(int i=0;i<15;i++) if (i%4==(device_+3)%4 ) for (auto fault : cycle_box_->host[i].error) if (fault) {
             err="cycle: timeout on edge "+std::to_string(i); return true;
         }
     }

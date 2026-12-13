@@ -10,15 +10,15 @@ inline bool enabled() {
     static const bool on = [] { const char* v = std::getenv("STRATA_SWIFT_CYCLE"); return v && !std::strcmp(v,"1"); }();
     return on;
 }
-inline constexpr int cuts[] = {0,3,7,11,15,19,23,27,31,34,36,38,40};
+inline constexpr int cuts[] = {0,2,4,6,9,12,15,18,21,23,26,29,31,34,36,38,40};
 constexpr int begin(int d,int pass) { return cuts[d+4*pass]; }
 constexpr int end(int d,int pass) { return cuts[d+4*pass+1]; }
 constexpr int owner(int l) {
-    for(int i=0;i<12;i++) if (l>=cuts[i] && l<cuts[i+1]) return i%4;
+    for(int i=0;i<16;i++) if (l>=cuts[i] && l<cuts[i+1]) return i%4;
     return -1;
 }
 constexpr int layer(int d,int slot) {
-    for(int i=d;i<12;i+=4) {
+    for(int i=d;i<16;i+=4) {
         const int n=cuts[i+1]-cuts[i];
         if(slot<n)return cuts[i]+slot;
         slot-=n;

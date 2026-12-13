@@ -22,7 +22,7 @@ int cycle_wave(int width, Stop stop, Visit visit, std::string& err) {
     }
     if (width == 1) {
         if (stop(0)) return 0;
-        for (int v = 0; v < 12; ++v)
+        for (int v = 0; v < 16; ++v)
             if (!visit(v, 0, err)) return -1;
         return 1;
     }
@@ -48,7 +48,7 @@ int cycle_wave(int width, Stop stop, Visit visit, std::string& err) {
             // Exactly one thread touches each owner's streams, session and
             // scratch. The pass-major order also serializes each layer's KV,
             // recurrent state and DFlash sink tap in increasing token order.
-            for (int v = owner; v < 12; v += 4) {
+            for (int v = owner; v < 16; v += 4) {
                 for (int c = 0; c < width; ++c) {
                     std::unique_lock<std::mutex> lock(mu);
                     changed.wait(lock, [&] { return failed || c >= count || ready[c] == v; });

@@ -8390,7 +8390,7 @@ int main(int argc, char** argv) {
             for (int st = 1; st < n_stages; ++st)
                 plan_s += ", " + std::to_string(split_at[(size_t) st - 1]) + "-" + std::to_string(split_drive.end[st] - 1) +
                           " (CUDA" + std::to_string(split_same ? 0 : stages[(size_t) st - 1]->dev) + ")";
-            if (cyclic) std::fprintf(stderr, "strata serve: SWIFT_CYCLE three passes, storage intervals %s\n", plan_s.c_str());
+            if (cyclic) std::fprintf(stderr, "strata serve: SWIFT_CYCLE four passes, storage intervals %s\n", plan_s.c_str());
             else std::fprintf(stderr, "strata serve: layer split: layers %s, one hand-off per window%s\n", plan_s.c_str(),
                          overlap ? " (overlapped: STRATA_SPLIT_OVERLAP=1)" : "");
         }
