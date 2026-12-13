@@ -1,6 +1,6 @@
 # Next architecture-agent handover
 
-**Owner priority:** full Swift Q8_0 Direct J24 is the [new R&D baseline](goals/2026-12-13-q8-direct.md). Measure time to correct English reasoning/code results under sampled xhigh, not Q4 token agreement. Keep G32 separate. Q4 R23 remains the recovery selection pending Q8 qualification; do not assume it is running. On reconnection check the interrupted capacity job and GPU holders before any lifecycle change. TTCR24 is [archived](goals/2026-12-13-ttcr24.json).
+**Owner priority:** full Swift Q8_0 Direct J24 is the [new R&D baseline](goals/2026-12-13-q8-direct.md). Measure time to correct English reasoning/code results under sampled xhigh, not Q4 token agreement. Keep G32 separate. Q4 R23 remains the recovery selection pending Q8 qualification; do not assume it is running. The capacity receipt was recovered; do not repeat it. The amude network can drop and self-heals. Lost SSH state does not establish process exit. On reconnect reconcile both leases, Docker, KFD holders, logs, exit receipts and actual service health before resuming; never launch a duplicate. TTCR24 is [archived](goals/2026-12-13-ttcr24.json).
 
 **Long-term objective:** a substantially more efficient multi-GPU inference architecture capable of ≥200 generated tokens/s, single stream, on correctly completed real AgentOps tasks. Improve TTCR and prefill; retain actual 350K continuation, deterministic own state and working warm prefix reuse.
 
