@@ -984,8 +984,8 @@ __global__ void __launch_bounds__(TK_T) block_topk_reg17_tail_kernel(const float
 // reach > fit, i.e. the deep contexts where the ref radix was the only option on AMD).
 constexpr int TS_MAXQ = 4096;
 __device__ int g_tk_fail[TS_MAXQ];   // block_topk_sample_kernel: 1 = the query is block_topk_wide_kernel<true>'s
-// A short captured row has <=4096 blocks, vs 87502 reserved. Hold four
-// adjacent keys per lane, with a packed (above,tied) scan in cell units.
+// Short or medium live rows have at most 4096 or 16384 blocks vs 87502
+// reserved. Hold 1, 4 or 16 adjacent keys per lane for the packed scan.
 // A full block weighs four, and only the last block can weigh 1..3.
 // Consequently any nonempty digit of weight <=4 describes exactly one
 // block. Stop radix descent there, or if the whole digit fits exactly.
@@ -1183,7 +1183,7 @@ __global__ void __launch_bounds__(TK_T) block_topk_wide_kernel(const float* __re
         // Ballots replace two serial scans per group of 32, retaining the
         // order of emitted cells and the weighted tie budget from radix.
         int better = 0, tied = 0;
-        #pragma unroll 8
+#pragma unroll 8
         for (int64_t b = w0 + lane; b < nb && b < w0 + 32 * per; b += 32) {
             if (weight(b) == 0) continue;
             const uint32_t k = (order_key(sc[b]) & selected_mask);
@@ -1202,7 +1202,7 @@ __global__ void __launch_bounds__(TK_T) block_topk_wide_kernel(const float* __re
         __syncthreads();
         int gt_blocks = s_gt[warp], eq_blocks = s_eq[warp];
         const uint32_t before_lane = (1u << lane) - 1;
-        #pragma unroll 4
+#pragma unroll 4
         for (int64_t r0 = w0; r0 < nb && r0 < w0 + 32 * per; r0 += 32) {
             const int64_t b = r0 + lane;
             const int w = b < nb ? weight(b) : 0;
@@ -2110,7 +2110,7 @@ void qsa_block_topk(const float* scores, const int32_t* steps, int64_t nq, int64
             const char* v = std::getenv("STRATA_SWIFT_TOPK_MID");
             return v && std::strcmp(v, "1") == 0;
         }();
-        if (mid) block_topk_wide_kernel<false,false,true,true><<<(unsigned)nq,TK_T,0,(cudaStream_t)stream>>>(scores,steps,max_blocks,cap,ids);
+        if (mid && reach <= 0x1fffffff) block_topk_wide_kernel<false,false,true,true><<<(unsigned)nq,TK_T,0,(cudaStream_t)stream>>>(scores,steps,max_blocks,cap,ids);
         else block_topk_wide_kernel<false,false,true><<<(unsigned)nq,TK_T,0,(cudaStream_t)stream>>>(scores,steps,max_blocks,cap,ids);
     } else
     if (reach > fit || (turing_wide && counted && reach > 22528)) {   // past the register kernel's reach, or Turing's band
