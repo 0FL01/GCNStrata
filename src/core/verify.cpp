@@ -1145,7 +1145,8 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
     const bool iq4 = gfx906_opt_in("STRATA_IQ4_DIRECT512");
     const bool q4 = gfx906_opt_in("STRATA_Q4_DIRECT512");
     const bool q5 = gfx906_opt_in("STRATA_Q5_DIRECT512");
-    const bool q8 = gfx906_opt_in("STRATA_Q8_DIRECT512");
+    q8_g32_ = gfx906_opt_in("STRATA_Q8_G32");
+    const bool q8 = gfx906_opt_in("STRATA_Q8_DIRECT512") || q8_g32_;
     if (iq4 || q4 || q5 || q8) {
         const auto& layout = strata::kernels::cpu::expert_layout();
         if (device_ok && gfx906_wave64_device(device_) && g.n_layers == 40 && g.n_expert == 256 &&
@@ -2744,7 +2745,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     native_qwen4_direct512(lay.fmt[l].gu_type, ids_ + tb * K, n, hits_.d_res + l * NE, int(hits_.n_slots),
                         hits_.cache_base, slot_off_d_, hits_.blob, nat_xq_ + (size_t)tb * (N / 32) * 36,
                         hit_scratch_, parts_out, m_plan_err_, cs,
-                        q8_sources_ ? q8_sources_ + 256 * (cycle::enabled() ? i : int(l-lb_)) : nullptr);
+                        q8_sources_ ? q8_sources_ + 256 * (cycle::enabled() ? i : int(l-lb_)) : nullptr, q8_g32_);
                 }
 #endif
             } else grouped(p_ptr, p_start, p_counts, 0, parts_out);

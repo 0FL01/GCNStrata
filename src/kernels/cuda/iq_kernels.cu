@@ -5563,9 +5563,11 @@ void expert_launch(bool dpp, Launch launch) {
     else launch(std::false_type{});
 }
 
+#include "qwen4_g32.cuh"
+
 // One CTA owns exactly one hidden Q8 block. Resolve the actual resident slot
 // once per tile and publish one pointer per entry for the much wider Down.
-template<int TG, bool CheckSource=false, bool Dpp=false>
+template<int TG, bool CheckSource=false, bool Dpp=false, bool G32=false>
 __global__ void __launch_bounds__(256) direct512_gu(const int32_t* ids, const int32_t* resident, int slots,
         const uint8_t* cache, const unsigned long long* offsets, size_t stride, const block_q8_1* x,
         const uint8_t** resolved, block_q8_1* hq, volatile uint32_t* error, const uint8_t* const* sources) {
@@ -5593,8 +5595,12 @@ __global__ void __launch_bounds__(256) direct512_gu(const int32_t* ids, const in
 #pragma unroll
     for (int j = warp; j < warp + 32; j += 8) {
         const auto* row = blob + (first + j) * direct_gu_bytes<TG>;
-        const float g = expert_writer_sum<Dpp,32>(row_partial32<TG>(row, activation, blocks, lane));
-        const float u = expert_writer_sum<Dpp,32>(row_partial32<TG>(row + 512 * direct_gu_bytes<TG>, activation, blocks, lane));
+        auto dot = [&](const uint8_t* w) {
+            if constexpr (G32) return g32_gu_row(w, lane, activation);
+            else return expert_writer_sum<Dpp,32>(row_partial32<TG>(w, activation, blocks, lane));
+        };
+        const float g = dot(row);
+        const float u = dot(row + 512 * direct_gu_bytes<TG>);
         if (!lane) { gate[j] = g; up[j] = u; }
     }
     __syncthreads();
@@ -5629,23 +5635,27 @@ __global__ void __launch_bounds__(256) direct512_down(const uint8_t* const* reso
 void native_qwen4_direct512(int gu_type, const int32_t* ids, int tokens, const int32_t* resident, int slots,
                             const uint8_t* cache, const unsigned long long* offsets, size_t stride,
                             const void* xq, void* scratch, float* parts, uint32_t* error, void* stream,
-                            const uint8_t* const* sources) {
+                            const uint8_t* const* sources, bool g32) {
     const int entries = tokens * 8;
     auto s = static_cast<cudaStream_t>(stream);
     auto resolved = static_cast<const uint8_t**>(scratch);
     auto hq = reinterpret_cast<block_q8_1*>(static_cast<float*>(scratch) + 3 * entries * 512);
-    auto launch = [&](auto type) {
+    auto launch = [&]<bool G32=false>(auto type) {
         constexpr int TG = decltype(type)::value;
-        direct512_gu<TG, TG == 8><<<dim3(16, entries), 256, 0, s>>>(ids, resident, slots, cache, offsets, stride,
+        direct512_gu<TG, TG == 8, false, G32><<<dim3(16, entries), 256, 0, s>>>(ids, resident, slots, cache, offsets, stride,
             static_cast<const block_q8_1*>(xq), resolved, hq, error, sources);
         check("direct512/gu_hq");
         qwen4_phase_trace_expert_mark(Q4Phase::RoutedGuDone, stream);
         qwen4_phase_trace_expert_mark(Q4Phase::RoutedHqDone, stream);
-        direct512_down<TG><<<dim3(256, entries), 256, 0, s>>>(resolved, hq, parts);
+        if constexpr (G32) g32_down<<<dim3(128, entries), 256, 0, s>>>(resolved, hq, parts);
+        else direct512_down<TG><<<dim3(256, entries), 256, 0, s>>>(resolved, hq, parts);
         check("direct512/down");
     };
     switch (gu_type) {
-        case 8: launch(std::integral_constant<int,8>{}); break;
+        case 8:
+            if (g32) launch.operator()<true>(std::integral_constant<int,8>{});
+            else launch(std::integral_constant<int,8>{});
+            break;
         case 23: launch(std::integral_constant<int,23>{}); break;
         case 12: launch(std::integral_constant<int,12>{}); break;
 #ifdef STRATA_Q6K_EXPERTS

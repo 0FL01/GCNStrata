@@ -1387,7 +1387,8 @@ bool Prefill::init(const core::WeightTable& wt, const core::ModelGeometry& g, co
         return false;
     }
     const char* q8_env = std::getenv("STRATA_Q8_DIRECT512");
-    const bool q8_requested = q8_env && !std::strcmp(q8_env, "1");
+    const char* g32_env = std::getenv("STRATA_Q8_G32");
+    const bool q8_requested = (q8_env && !std::strcmp(q8_env, "1")) || (g32_env && !std::strcmp(g32_env, "1"));
     m.q8_slots.clear();
     m.q8_sources.clear();
     if (cyclic || q8_requested || (core::kQ4Lite && g.n_layers == 40)) {
