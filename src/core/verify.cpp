@@ -680,6 +680,8 @@ Verifier::~Verifier() {
         if (e) cudaGraphExecDestroy(e);
     for (auto& e : top_exec_)
         if (e) cudaGraphExecDestroy(e);
+    for (auto& group : long_exec_)
+        for (auto& e : group) if (e) cudaGraphExecDestroy(e);
     for (auto& e : exec_nr_)
         if (e) cudaGraphExecDestroy(e);
     if (commit_exec_) cudaGraphExecDestroy(commit_exec_);
@@ -2097,7 +2099,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                                      s, scores_ + (size_t) tb * max_blocks_, ns);
                     qsa_block_topk(scores_ + (size_t) tb * max_blocks_, step_ + tb * kStepCount, n, max_blocks_, cap_, s,
                                    sel_ + (size_t) tb * cap_, ns, -1,
-                                   attn_scratch_ + (size_t) tb * attn_scratch_floats_, n * attn_scratch_floats_);
+                                   long_select_ ? attn_scratch_ + (size_t) tb * attn_scratch_floats_ : nullptr,
+                                   n * attn_scratch_floats_);
                     phase_stamp(Q4Phase::QsaSelectDone, int(l));
                 };
                 // the attention's queries: the projection (mm on cs, which may read F4's interleaved copy; on a branch
@@ -4061,6 +4064,13 @@ bool Verifier::run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiF
                 err = "verify: EP window owner eligibility changed";
                 return false;
             }
+            // The input positions are authoritative, also after a rollback or
+            // restore. The device checks each individual row at the boundary.
+            static const bool use_long = gfx906_opt_in("STRATA_SWIFT_TOPK_LONG");
+            stage->long_select_ = use_long && cycle::enabled() && pos0 + T > 65536;
+            if (stage->long_select_ && !stage->window_exec(T))
+                std::fprintf(stderr, "QSA_LONG capture owner=%d T=%d scratch=%lld\n",
+                             stage->device_, T, (long long)stage->attn_scratch_floats_);
             captured = captured || stage->window_exec(T) == nullptr ||
                        stage->commit_exec_ == nullptr;
             if (!stage->capture(T, err) || !stage->capture_commit(err)) return false;

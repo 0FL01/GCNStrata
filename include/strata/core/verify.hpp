@@ -671,7 +671,15 @@ private:
     bool run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool, void* user, int32_t* out, std::string& err);
     bool top_launch(int T, std::string& err);
     bool top_finish(int T, std::string& err);
-    cudaGraphExec_t& window_exec(int T) { return (top_active(T) || tap_graph(T)) ? top_exec_[T] : (ar_off_ ? exec_nr_[T] : exec_[T]); }
+    // Key the whole resident chain before capture/prelaunch. A restored short
+    // prefix pays neither long radix preprocessing node on any of its visits.
+    bool long_select_ = false;
+    cudaGraphExec_t long_exec_[2][9] = {};
+    cudaGraphExec_t& window_exec(int T) {
+        const bool compact = top_active(T) || tap_graph(T);
+        if (long_select_ && !ar_off_) return long_exec_[compact][T];
+        return compact ? top_exec_[T] : (ar_off_ ? exec_nr_[T] : exec_[T]);
+    }
     int hs_n_ = 0;                       ///< candidates; 0: the head is not split here
     int hs_m_ = 0;                       ///< slots
     HeadSplitPeer hs_[3];
