@@ -290,10 +290,11 @@ private:
     // Stage-1 pipeline: intermediate stages return after handing their chunk to
     // the direct successor. The public run() drains the chain once at prompt end.
     bool cycle_failed_ = false, cycle_drain_failed_ = false;
+    struct CycleGather;
     bool run_cycle(const int64_t* tokens, int64_t n, int64_t pos0, std::string& err);
     bool run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::string& err, int visit = -1,
                   const float* loop_message = nullptr, int loop_anchor = 0,
-                  int cycle_pass = -1, float* cycle_rows = nullptr);
+                  int cycle_pass = -1, float* cycle_rows = nullptr, CycleGather* ahead = nullptr);
     bool drain_pipeline(std::string& err);
 
     int64_t stage_lb_ = 0, stage_le_ = -1;
