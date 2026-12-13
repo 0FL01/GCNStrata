@@ -218,3 +218,51 @@ for a in "$frames"/*w5-t2.bin; do
 done
 grep -E '"kind":"(admission|cost|closure|native_vs_FLOW3)"' "$out/timing.log"
 ```
+
+### Swift21 R1 — preserve the first XOR4 rounding edge
+
+`swift21-comp/run01/gate.log` stopped after `paired_both` A/B statistics,
+before its staged oracle passed, **not** in `comp_high8`. Both earlier arms
+passed in-place. The eight mixed error summaries (rel/max for four rows) match
+R19's passing L3 half1 gate. The failed log lacked a first mismatch, so the
+following discrepancy is identified statically, not a device rerun.
+
+For the first Up reduction on native controls, R19 and Swift21 device ISA
+shuffle a rounded product and use `v_fma_mix_f32` to accumulate it with
+the local product. R19's oracle also fused the low lane into the rounded
+high lane. Adding optional compensation inside `oracle_block` prevented
+that contraction: Swift21's oracle added **two rounded products**. Pin the
+intended `fma(dot[j], scale[j], rn(dot[j+4]*scale[j+4]))` explicitly on both
+sides. W4 instead adds two independently corrected groups, each already
+rounded by its residual FMA. Keep scalar independent dots and exact byte
+checks. `first_mismatch` gives arm/window for the staged gate, first array,
+flat index, values and bits on stderr (lhs staged, rhs paired).
+
+CPU-only Release build `~/strata-rd/swift21-comp-r1` on amude, HIP 7.14
+and gfx906. The changed rounding alone affects 230495/1048576 first pairs
+and 52616/262144 scaled Up outputs on host, including 4222/32768 Up outputs
+on L3 half1. Host activations and exp are not a GPU oracle. Both complete
+passes matched SHA256 `82279de426b4af2a20e7c7014d2235a2aa4f9c8be17e8112bce2f15feb575620`;
+1205 vs 274 changed Q8 codes. Mode 6 disassembly unchanged vs Swift21;
+modes 2–5 differ only by swapping the two multiply operands and half selector
+on four mixed FMAs per kernel. Modes 4/6 still 64 VGPR, 1588 B LDS, zero
+scratch/spills and four waves/SIMD. No device replay in this revision.
+
+```bash
+# Bash, ONLY in a separately authorized idle GPU lab
+set -eu
+cd ~/strata-rd/swift21-comp-r1
+echo '75f739f60ed381a86aeaaa145097365c97e3a48f5bbb3b45483747192b8d5772  build/hc_native_pair' | sha256sum -c -
+frames=../architectural-frontier-20261211/evidence/e12-hc-capture-t2-r0/01-hc-capture/hc-capture
+pack=~/models-nvme/swift-qwen4-derived-r12-20261212/pack-trunk40
+unset HC_CPU_ONLY HC_PAIR_TRACE
+export STRATA_HC5_Q8=1 STRATA_HC_ONE_UPT=1 STRATA_HC_FORWARD_DIRECT=1 HC_PAIR_GPU=1
+out=$(mktemp -d ./run.XXXXXX)
+echo "$out"
+a=$frames/hc-p7-d0-v3-l3-h1-w5-t2.bin
+build/hc_native_pair "$pack" "$a" "${a/w5/w6}" 3 0 8 >"$out/gate.log" 2>&1
+grep PASS_OWN_REPLAY "$out/gate.log"
+for a in "$frames"/*w5-t2.bin; do
+  build/hc_native_pair "$pack" "$a" "${a/w5/w6}" 12 0 32 >>"$out/timing.log" 2>&1
+done
+```

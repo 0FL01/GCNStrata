@@ -25,12 +25,15 @@ __global__ void oracle_quant(const float* x, int* q, float* scale) {
         q[base + j] = max(-32639, min(32639, v));
     }
 }
-__device__ float oracle_block(PairBank w, int g, const int* q) {
+__device__ int oracle_dot(PairBank w, int g, const int* q) {
     const auto* codes = reinterpret_cast<const int8_t*>(w.codes) + g * 32;
     int v = 0;
 #pragma unroll 1
     for (int i = 0; i < 32; ++i) v += int(codes[i]) * q[i];
-    float base = float(v) * float(w.scales[g]);
+    return v;
+}
+__device__ float oracle_block(PairBank w, int g, const int* q) {
+    float base = __fmul_rn(float(oracle_dot(w, g, q)), float(w.scales[g]));
     if (!w.residual) return base;
     const auto* bytes = reinterpret_cast<const unsigned char*>(w.residual) + g * 16;
     int corr = 0;
@@ -64,19 +67,29 @@ __global__ void oracle_down(GrMulti m, PairBank w, const int* q, const float* sc
         }
     }
 }
+template<bool Comp>
 __global__ void oracle_mix(GrMulti m, PairBank w, const int* q, const float* scale) {
     int t = blockIdx.y, col = blockIdx.x * 64 + threadIdx.x;
     float y = 0;
     for (int c = 0; c < HC; ++c) {
         int row = c * N + col;
-        float dot[8];
+        // Only lanes 0..3 contribute after the first XOR4. In the native
+        // control the local multiply is fused; W4 already closed each dot
+        // with its correction FMA, so both sides are rounded before add.
+        float pair[4];
 #pragma unroll
-        for (int j = 0; j < 8; ++j) {
+        for (int j = 0; j < 4; ++j) {
             int g = row * 8 + j;
-            dot[j] = oracle_block(w, g, q + t * LR + 32 * j);
+            const int* a = q + t * LR + 32 * j;
+            if constexpr (Comp) {
+                pair[j] = __fadd_rn(oracle_block(w, g, a), oracle_block(w, g+4, a+128));
+            } else {
+                float remote = __fmul_rn(float(oracle_dot(w, g+4, a+128)), float(w.scales[g+4]));
+                pair[j] = fmaf(float(oracle_dot(w, g, a)), float(w.scales[g]), remote);
+            }
         }
-        float e = (dot[0]+dot[4]) + (dot[2]+dot[6]);
-        float o = (dot[1]+dot[5]) + (dot[3]+dot[7]);
+        float e = pair[0] + pair[2];
+        float o = pair[1] + pair[3];
         float gate = sigmoidf_((e + o) * scale[t]);
         y = __fadd_rn(y, __fmul_rn(m.xn[t * D + row], gate));
     }
@@ -89,7 +102,8 @@ void staged_pair(GrMulti m, PairData p, bool native, int* q, float* d, hipStream
     oracle_down<<<dim3(260,2),64,0,stream>>>(m,p.down,q,d);
     if (native) {
         oracle_quant<LR><<<2,256,0,stream>>>(m.a[0].lo, q, d);
-        oracle_mix<<<dim3(32,2),64,0,stream>>>(m,p.up,q,d);
+        if (p.up.residual) oracle_mix<true><<<dim3(32,2),64,0,stream>>>(m,p.up,q,d);
+        else oracle_mix<false><<<dim3(32,2),64,0,stream>>>(m,p.up,q,d);
     } else {
         gr_up_fast_kernel<<<UPM_BLOCKS,THREADS,0,stream>>>(m);
     }

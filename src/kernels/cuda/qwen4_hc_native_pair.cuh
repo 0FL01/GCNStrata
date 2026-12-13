@@ -204,9 +204,19 @@ __device__ __forceinline__ void pair_up_native(const GrMulti& m, PairBank w, int
     for (int c = 0; c < HC; ++c) {
         int row = c * N + pos, g = row * 8 + j;
         int dot = pair_dot(c < ahead ? words[c] : w.codes + 8*g, a, j);
-        float v = float(dot) * (c < ahead ? scales[c] : float(w.scales[g]));
-        if constexpr (Comp) v = pair_correct(v, w, g, a, j);
-        v = xor8(v) * d;
+        float scale = c < ahead ? scales[c] : float(w.scales[g]);
+        float base = __fmul_rn(float(dot), scale);
+        float v;
+        if constexpr (Comp) {
+            v = xor8(pair_correct(base, w, g, a, j));
+        } else {
+            // Preserve R19's contracted first XOR: the remote product is
+            // rounded for the shuffle, the local one is fused into the sum.
+            v = fmaf(float(dot), scale, __shfl_xor(base, 4, 64));
+            v += __shfl_xor(v, 2, 64);
+            v += __shfl_xor(v, 1, 64);
+        }
+        v *= d;
         if (!j) gate[c][col] = Early ? sigmoidf_(v) : m.xn[t * D + row] * sigmoidf_(v);
     }
     __syncthreads();

@@ -32,8 +32,9 @@ void cpu_check(const Frame& f, Pack& pack, const Source& w, bool comp) {
         q[i] = d[c] ? std::clamp(int(nearbyintf(x[i]/d[c])), -32639, 32639) : 0;
     }
     std::vector<float> out(rows);
+    int changed_pairs = 0, changed_up = 0;
     for (int r = 0; r < rows; ++r) {
-      float v[64] = {};
+      float v[64] = {}, raw[4] = {};
       for (int c = 0; c < channels; ++c) {
         for (int lane = 0; lane < lanes; ++lane) {
           int g = (r*channels+c)*lanes + lane, exact = 0, hi = 0, lo = 0, corr = 0, packed = 0;
@@ -50,6 +51,7 @@ void cpu_check(const Frame& f, Pack& pack, const Source& w, bool comp) {
             lo += int(int8_t(a-h*256))*b;
           }
           need(exact == 256*hi+lo, "scalar vs plane dot");
+          if (channels == 1 && lane < 4) raw[lane] = float(exact);
           float z = float(exact)*float(bank.scales[g]);
           if (comp) {
             need(packed == 16*corr, "signed nibble vs byte plane");
@@ -58,11 +60,26 @@ void cpu_check(const Frame& f, Pack& pack, const Source& w, bool comp) {
           v[lane] = channels == 1 ? z : std::fma(z, d[c], v[lane]);
         }
       }
-      for (int k = lanes/2; k; k >>= 1)
+      if (!comp && channels == 1) {
+        // Reproduce the failed oracle's split rounding on the same host
+        // activations, then use the R19 fused low lane for the actual result.
+        float split = ((v[0]+v[4]) + (v[2]+v[6])) + ((v[1]+v[5]) + (v[3]+v[7]));
+        for (int j = 0; j < 4; ++j) {
+          float fused = std::fma(raw[j], float(bank.scales[8*r+j]), v[j+4]);
+          changed_pairs += fused != v[j]+v[j+4];
+          v[j] = fused;
+        }
+        float fused = (v[0]+v[2]) + (v[1]+v[3]);
+        changed_up += split*d[0] != fused*d[0];
+      }
+      for (int k = !comp && channels == 1 ? 2 : lanes/2; k; k >>= 1)
         for (int j = 0; j < k; ++j) v[j] += v[j+k];
       out[r] = channels == 1 ? v[0]*d[0] : v[0];
       need(std::isfinite(out[r]), "finite own reference");
     }
+    if (!comp && channels == 1)
+      printf("{\"kind\":\"cpu_up_contraction\",\"changed_pairs\":%d,\"changed_up\":%d}\n",
+             changed_pairs, changed_up);
     return out;
   };
   Snapshot got, flow;

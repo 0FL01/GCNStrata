@@ -342,13 +342,32 @@ void errors(const Snapshot &got, const Snapshot &ref, const Frame &frame,
              sqrt(e / std::max(n, 1e-30)), peak);
     }
 }
-void exact(const Snapshot &a, const Snapshot &b, const char *why) {
-  need(a.q8 == b.q8 && a.xn.size() == b.xn.size() &&
-       !memcmp(a.xn.data(), b.xn.data(), a.xn.size()*4), why);
-  for (int i = 0; i < 5; ++i)
-    need(a.f[i].size() == b.f[i].size() &&
-             std::memcmp(a.f[i].data(), b.f[i].data(), a.f[i].size() * 4) == 0,
-         why);
+void exact(const Snapshot &a, const Snapshot &b, const char *why,
+           const char *arm = "unknown", long long window = -1) {
+  auto compare = [&](const char* name, const auto& lhs, const auto& rhs) {
+    need(lhs.size() == rhs.size(), why);
+    constexpr size_t bytes = sizeof(lhs[0]);
+    static_assert(bytes == 1 || bytes == 4);
+    if (!memcmp(lhs.data(), rhs.data(), bytes * lhs.size())) return;
+    for (size_t i = 0; i < lhs.size(); ++i) {
+      uint32_t x = 0, y = 0;
+      memcpy(&x, &lhs[i], bytes);
+      memcpy(&y, &rhs[i], bytes);
+      if (x == y) continue;
+      fprintf(stderr, "{\"kind\":\"first_mismatch\",\"gate\":\"%s\",\"arm\":\"%s\","
+              "\"window\":%lld,\"array\":\"%s\",\"index\":%zu,\"lhs_bits\":\"%08x\","
+              "\"rhs_bits\":\"%08x\",\"lhs\":%.9g,\"rhs\":%.9g}\n",
+              why, arm, window, name, i, x, y, double(lhs[i]), double(rhs[i]));
+      throw std::runtime_error(why);
+    }
+  };
+  compare("residual", a.f[0], b.f[0]);
+  compare("rs", a.f[2], b.f[2]);
+  compare("xn", a.xn, b.xn);
+  compare("lo", a.f[1], b.f[1]);
+  compare("inject", a.f[3], b.f[3]);
+  compare("mixed", a.f[4], b.f[4]);
+  compare("q8_byte", a.q8, b.q8);
 }
 #include "hc_pair_cpu.cuh"
 struct Op {
@@ -697,7 +716,7 @@ int main(int argc, char **argv) {
           arm.execute(false, true);
           ck(hipStreamSynchronize(arm.stream), "staged oracle drain");
           exact(arm.snapshot(), frame == &a ? own[mode] : own_b,
-                "independent staged oracle mismatch");
+                "independent staged oracle mismatch", arm_name(mode), frame->h[10]);
         }
       }
       if (!mode) {
