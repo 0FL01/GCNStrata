@@ -139,7 +139,8 @@ int main(int argc,char** argv) {
   ct::need(setenv("STRATA_Q4_HC_SMALL_ROWS",o.small?"1":"0",1)==0,"set small admission");
   ct::need(setenv("STRATA_Q4_HC_SHORT_INJECT",o.tiny?"1":"0",1)==0,"set short injection");
   if(o.tiny)std::puts(R"({"kind":"short_inject","tile":"16x4","split":3,"down":"library"})");
-  if(o.sweep)std::puts(R"({"kind":"short_inject_sweep","first":96,"last":768,"exclude":512,"shapes":672,"bench":0})");
+  if(o.sweep==2)std::puts(R"({"kind":"short_inject_sweep","first":769,"last":1536,"exclude":1024,"shapes":767,"bench":0})");
+  if(o.sweep==1)std::puts(R"({"kind":"short_inject_sweep","first":96,"last":768,"exclude":512,"shapes":672,"bench":0})");
   auto w=load<uint16_t>(o.down,256*8192),wi=load<uint16_t>(o.inject,4*8192),x=load<uint16_t>(o.x,size_t(o.source_rows)*8192);
   finite_bf16(w);finite_bf16(wi);finite_bf16(x);
   const auto source_x_hash=hash(x.data(),x.size()*2);x.resize(size_t(o.t)*8192);
@@ -155,8 +156,8 @@ int main(int argc,char** argv) {
   Buffer<uint16_t> dw(w.size()),dwi(wi.size());dw.put(w);dwi.put(wi);
   // Reuse the fixture, stream and BLAS handle. Keep allocation canaries at
   // the actual prefix boundary, including the final partial wave.
-  for(unsigned t=o.sweep?96:o.t;t<=o.t;++t) {
-  if(o.sweep && t==512)continue;
+  for(unsigned t=o.sweep==2?769:o.sweep?96:o.t;t<=o.t;++t) {
+  if(o.sweep && ct::small_rows(t))continue;
   Buffer<uint16_t> dx(size_t(t)*8192);
   if(o.sweep)dx.put(std::vector<uint16_t>(x.begin(),x.begin()+dx.n));else dx.put(x);
   Buffer<uint32_t> lo(size_t(t)*256),observed(size_t(t)*256),di(size_t(t)*4),partial(size_t(t)*12),refd(size_t(t)*256),refi(size_t(t)*4);

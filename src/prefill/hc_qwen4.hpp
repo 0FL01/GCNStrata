@@ -30,8 +30,8 @@ bool down_weights_hpa(const uint16_t* x, const uint16_t* wd, float* lo,
 // API retains no pointer and performs no allocation or synchronization.
 bool inject(const uint16_t* x, const uint16_t* wi, float* inj,
             float* dead_lo, size_t dead_lo_bytes, int64_t t, int device, void* stream);
-// Same scratch contract, only after library down. Mode 1, T96..768 except
-// existing T512, 16-byte aligned inputs, STRATA_Q4_HC_SHORT_INJECT=1.
+// Same scratch contract, only after library down. Mode 1, T96..1536 except
+// existing T512/1024, 16-byte aligned inputs, STRATA_Q4_HC_SHORT_INJECT=1.
 bool short_inject(const uint16_t* x, const uint16_t* wi, float* inj,
                   float* dead_lo, size_t bytes, int64_t t, int device, void* stream);
 }  // namespace strata::prefill::qwen4_hc

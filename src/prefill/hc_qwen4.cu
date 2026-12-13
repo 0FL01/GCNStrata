@@ -402,7 +402,7 @@ __global__ __launch_bounds__(64) void short_n4(const uint16_t* __restrict__ w,
 bool short_inject(const uint16_t* x,const uint16_t* wi,float* inj,
                   float* dead_lo,size_t bytes,int64_t t,int device,void* stream) {
  static const bool enabled=row_gate::requested(std::getenv("STRATA_Q4_HC_SHORT_INJECT"));
- if(!enabled||requested_mode()!=Mode::separate||t<96||t>768||t==512||bytes<size_t(t)*48)return false;
+ if(!enabled||requested_mode()!=Mode::separate||t<96||t>1536||row_gate::measured_extension(t)||bytes<size_t(t)*48)return false;
  Span spans[4];
  if(!span(x,size_t(t)*8192*2,16,spans[0])||!span(wi,4*8192*2,16,spans[1])||
     !span(inj,size_t(t)*4*4,4,spans[2])||!span(dead_lo,size_t(t)*48,4,spans[3])||
