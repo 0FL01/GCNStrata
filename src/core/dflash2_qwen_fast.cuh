@@ -314,11 +314,12 @@ __device__ __forceinline__ float attend_xor(float x) {
     return __int_as_float(__builtin_amdgcn_mov_dpp(bits, Mask == 4 ? 0x1b : Mask == 2 ? 0x4e : 0xb1, 15, 15, false));
 }
 
-template<bool Provisional>
+template<bool Provisional, bool Dynamic = false>
 __global__ void __launch_bounds__(256) attend3_part_kernel(const float* __restrict__ q, const float* __restrict__ kb,
                                                             const float* __restrict__ vb, const __half* __restrict__ kc,
                                                             const __half* __restrict__ vc, int64_t lo0,
-                                                            int n_ring, int rows, float* part, int tail, bool causal) {
+                                                            int n_ring, int rows, float* part, int tail, bool causal, const int64_t* pos=nullptr) {
+    if constexpr (Dynamic) lo0 = *pos - n_ring;
     // QK and PV have disjoint lifetimes. Pad by one vector so that
     // consecutive keys hit distinct LDS banks for each vector read.
     static_assert(kH == 128 && kChunk == 32 && kBlock == 8);

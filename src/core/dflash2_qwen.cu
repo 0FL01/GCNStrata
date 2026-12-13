@@ -184,7 +184,11 @@ __global__ void rms_kernel(const float* x, const float* w, float* y) {
     for (int c = t; c < kWidth; c += 256) y[c] = (x[c] * scale) * w[c];
 }
 
-__global__ void norm_rope_kernel(const float* x, const float* w, const float* freq, float* y, int64_t first) {
+__global__ void set_body_pos(int64_t* out, int64_t p) { *out = p; }
+
+template<bool Dynamic = false>
+__global__ void norm_rope_kernel(const float* x, const float* w, const float* freq, float* y, int64_t first, const int64_t* pos = nullptr) {
+    if constexpr (Dynamic) first = *pos;
     const int c = threadIdx.x, row = blockIdx.y;
     const size_t off = (size_t(row) * gridDim.x + blockIdx.x) * kH;
     const float u = x[off + c], v = x[off + c + 64];
@@ -513,6 +517,9 @@ struct Layer {
 }  // namespace
 
 struct Drafter::Impl {
+    int64_t* body_pos = nullptr;
+    cudaGraphExec_t body_exec[3]{};
+    bool replayed[3]{};
     explicit Impl(int d) : device(d) {}
     ~Impl() {
         int old = device;
@@ -534,6 +541,7 @@ struct Drafter::Impl {
         (void)drained;
 #endif
         if (!drained) { (void)cudaSetDevice(old); return; }
+        for (auto g:body_exec) if (g) (void)cudaGraphExecDestroy(g);
         if (blas) (void)cublasDestroy(blas);
         for (auto e : events) if (e) (void)cudaEventDestroy(e);
         if (st) (void)cudaStreamDestroy(st);
@@ -899,6 +907,27 @@ struct Drafter::Impl {
             if (!packed) rounded = alloc<float>(kContextBatch * kTapWidth);
         }
         partial = alloc<float>(kAttnGroups * kMaxParts * (kBlock * 4) * (kH + 2));
+        const char* mode = std::getenv("STRATA_SWIFT_BODY_GRAPH");
+        if (mode && (std::atoi(mode) & (borrow.body_only ? 1 : 2)) && packed && kQ4Lite) {
+            body_pos = alloc<int64_t>(1);
+            check(cudaStreamSynchronize(st), "before body graph");
+            for (int i = 0; i <= 2; ++i) {
+                if (bool(i) != borrow.body_only) continue;
+                cudaGraph_t graph = nullptr;
+                check(cudaStreamBeginCapture(st, cudaStreamCaptureModeThreadLocal), "begin B8");
+                try {
+                    layers_packed<true>(kWindow-1, kBlock, i, 0);
+                } catch (...) {
+                    if (cudaStreamEndCapture(st,&graph)==cudaSuccess && graph) cudaGraphDestroy(graph);
+                    throw;
+                }
+                check(cudaStreamEndCapture(st,&graph), "end B8");
+                auto ok=cudaGraphInstantiate(&body_exec[i],graph,nullptr,nullptr,0);
+                cudaGraphDestroy(graph);
+                check(ok, "instantiate B8");
+                check(cudaGraphUpload(body_exec[i],st), "upload B8");
+            }
+        }
         if (borrow.body_only) {
             check(cudaStreamSynchronize(st), "initialize private body");
             return;
@@ -995,6 +1024,20 @@ struct Drafter::Impl {
     void block_packed(int32_t anchor, int64_t p, int n, int tail = 0) {
         embed_rows(anchor, n);
         const int64_t first = empty ? p : std::max(lo, p - (kWindow - (kQ4Lite ? 1 : n)));
+        if (body_pos && n == kBlock && p-first == kWindow-1 && tail >= 0 && tail <= 2 && body_exec[tail]) {
+            set_body_pos<<<1,1,0,st>>>(body_pos,p);
+            check(cudaGetLastError(), "B8 position");
+            check(cudaGraphLaunch(body_exec[tail],st), "replay B8");
+            if (!replayed[tail]) {
+                std::fprintf(stderr,"SWIFT_BODY gpu=%d tail=%d\n",device,tail);
+                replayed[tail]=true;
+            }
+            return;
+        }
+        layers_packed<false>(p,n,tail,first);
+    }
+    template<bool Dynamic>
+    void layers_packed(int64_t p, int n, int tail, int64_t first) {
         const int visible = int(p - first), np = ceil_div(visible + n, kChunk);
         const dim3 conv_grid(kWidth / 256, n);
         for (const auto& l : layers) {
@@ -1011,10 +1054,10 @@ struct Drafter::Impl {
                 probe("v", v, n * kKV);
             }
 #endif
-            norm_rope_kernel<<<dim3(kQHeads, n), 64, 0, st>>>(q, l.qn, freq, qr, p);
-            norm_rope_kernel<<<dim3(kKVHeads, n), 64, 0, st>>>(k, l.kn, freq, kr, p);
-            if (tail) attend3_part_kernel<true><<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc, l.vc, first, visible, n, partial, tail, causal);
-            else attend3_part_kernel<false><<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc, l.vc, first, visible, n, partial, 0, causal);
+            norm_rope_kernel<Dynamic><<<dim3(kQHeads, n), 64, 0, st>>>(q, l.qn, freq, qr, p, body_pos);
+            norm_rope_kernel<Dynamic><<<dim3(kKVHeads, n), 64, 0, st>>>(k, l.kn, freq, kr, p, body_pos);
+            if (tail) attend3_part_kernel<true,Dynamic><<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc, l.vc, first, visible, n, partial, tail, causal, body_pos);
+            else attend3_part_kernel<false,Dynamic><<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc, l.vc, first, visible, n, partial, 0, causal, body_pos);
             attention_merge<<<dim3(kAttnGroups, n * 4), kH, 0, st>>>(partial, np, n * 4, att);
             quantize(att, kQ, n, aq);
             dense(l.po, aq, projected, n, 2);
