@@ -32,10 +32,10 @@ def observe(source=None, row=None):
 def cycle_frames(cycle):
     frames, states = [], []
     # Fixed disjoint inventory, independent of observer visit boundaries.
-    layout = ([0, 1, 2, 15, 16, 17, 18, 31, 32, 33],
-              [3, 4, 5, 6, 19, 20, 21, 22, 34, 35],
-              [7, 8, 9, 10, 23, 24, 25, 26, 36, 37],
-              [11, 12, 13, 14, 27, 28, 29, 30, 38, 39])
+    layout = ([0, 1, 9, 10, 11, 21, 22, 31, 32, 33],
+              [2, 3, 12, 13, 14, 23, 24, 25, 34, 35],
+              [4, 5, 15, 16, 17, 26, 27, 28, 36, 37],
+              [6, 7, 8, 18, 19, 20, 29, 30, 38, 39])
     rows = {int(x['layer']): x for x in g.inventory()}
     slot = 0
     for d in range(4):
@@ -90,7 +90,7 @@ class CycleTests(unittest.TestCase):
                       frames[:2] + frames[2:3] + frames[2:]):
             with self.assertRaises(RuntimeError):
                 cycle_request('1', wrong)
-        for old, new in [('storage=0', 'storage=1'), ('cycle=1', 'cycle=0'), ('layer=15', 'layer=3'),
+        for old, new in [('storage=0', 'storage=1'), ('cycle=1', 'cycle=0'), ('layer=11', 'layer=3'),
                          ('device=0', 'device=1'), ('L=287', 'L=286'), ('kv=0', 'kv=')]:
             bad = list(frames)
             bad[2] = bad[2].replace(old, new)
