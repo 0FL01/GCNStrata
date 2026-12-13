@@ -60,8 +60,12 @@ bool Verifier::prepare_target_tp4(size_t primary_floor, size_t later_floor, bool
         top_floor_[k] = k ? later_floor : primary_floor;
         stage = stage->next_;
     }
-    if (early && (!owners[2]->taps_ || !owners[3]->taps_)) {
-        err = "Swift early: missing PP2/PP3 block taps"; return false;
+    // The cyclic cuts distribute the five block inputs across all four owners.
+    for (int k = cycle::enabled() ? 0 : 2; early && k < 4; ++k) {
+        if (!owners[k]->taps_) {
+            err = "Swift early: missing block taps on PP" + std::to_string(k);
+            return false;
+        }
     }
     for (auto* owner : owners) owner->swift_early_ = early;
     if (!top_capacity(true, err)) return false;

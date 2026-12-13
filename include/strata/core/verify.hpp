@@ -553,8 +553,10 @@ private:
     LoopRows* loop_rows_ = nullptr;
     const float* loop_message_ = nullptr;
     int loop_count_ = 0;
+    struct TargetRound;
     struct CycleBox;
     std::shared_ptr<CycleBox> cycle_box_;
+    std::atomic<CycleBox*> cycle_cancel_{nullptr};  // watchdog only; published once, pinned by cycle_box_
     bool cycle_prepare(std::string& err);
     bool owns_tap(int l) const { return cycle::enabled() ? cycle::owner(l) == device_ : l >= lb_ && l < le_; }
     uint32_t* hflag_in_h_ = nullptr;     ///< set_handoff_flags: the incoming hand-off's ready word (host / device)

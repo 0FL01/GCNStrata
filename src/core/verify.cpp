@@ -58,6 +58,7 @@
 #include <atomic>
 #include <map>
 #include <mutex>
+#include <charconv>
 #include <string>
 #include <optional>
 #include <thread>
@@ -409,7 +410,11 @@ void diag_active_verifier(std::FILE* f) {
 // #267: every live verifier (a layer split has one per stage), for the release before the engine ends
 constexpr int kLiveMax = 16;
 std::atomic<Verifier*> g_live[kLiveMax];
+// Do not let destruction reclaim a registered verifier during watchdog release.
+// Only the fatal callback and unregistration take this lock, never a window.
+std::mutex g_live_teardown;
 void release_live_verifiers(std::FILE* f) {
+    const std::lock_guard<std::mutex> guard(g_live_teardown);
     for (auto& slot : g_live) if (auto* v=slot.load()) v->signal_gpu_waits();
     for (auto& slot : g_live)
         if (Verifier* v = slot.load()) {
@@ -451,6 +456,15 @@ const int64_t g_test_stall = [] {
 // a host that is gone (a killed process must not leave a kernel spinning on its card).
 const unsigned long long g_split_wait_ns = [] {
     const char* e = std::getenv("STRATA_SPLIT_WAIT_MS");
+    if (e && cycle::enabled()) {
+        // A cyclic failure may encounter several consecutive waits. Never
+        // accept an unbounded wait or a larger budget than the default.
+        unsigned ms = 0;
+        const char* end = e + std::strlen(e);
+        const auto parsed = std::from_chars(e, end, ms);
+        if (parsed.ec != std::errc{} || parsed.ptr != end || !ms || ms > 30000) return 0ull;
+        return ms * 1000000ull;
+    }
     return (unsigned long long) (e != nullptr ? std::atoll(e) : 30000) * 1000000ull;
 }();
 // test hook: STRATA_TEST_HANDOFF_DROP=N - the writing stage's N-th window (1-based) leaves its hand-off flag down, as
@@ -498,7 +512,10 @@ bool Verifier::cycle_prepare(std::string& err) {
             }
         }
         if(k!=4) {err="cycle: incomplete chain";return false;}
-        for(auto v=this;v;v=v->next_) v->cycle_box_=box;
+        for (auto v=this; v; v=v->next_) {
+            v->cycle_box_ = box;
+            v->cycle_cancel_.store(box.get(), std::memory_order_release);
+        }
         std::fprintf(stderr,"SWIFT_CYCLE visits=12 edges=11 groups=4\n");
     }
     if(cycle_box_->lost.load() || released_) {err="cycle: previous window failed";return false;}
@@ -508,12 +525,14 @@ bool Verifier::cycle_prepare(std::string& err) {
         __atomic_store_n(&e.ready,0u,__ATOMIC_RELEASE);
     }
     _mm_sfence();
+    // A concurrent watchdog can have raised the words during the reset.
+    if (cycle_box_->lost.load() || released_) { err="cycle: released during preparation"; return false; }
     return true;
 }
 
 void Verifier::signal_gpu_waits() {
     released_.store(true);
-    if (cycle_box_) cycle_box_->release();
+    if (auto* box = cycle_cancel_.load(std::memory_order_acquire)) box->release();
     ep_helper_.signal();
     dense_peers_.signal();
     if (auto* world = ep_window_cancel_.load(std::memory_order_acquire)) world->signal();
@@ -635,9 +654,12 @@ Verifier::~Verifier() {
     const OnDevice owner(device_);
     const Verifier* self = this;
     g_diag_verifier.compare_exchange_strong(self, nullptr);
-    for (auto& slot : g_live) {
-        Verifier* me = this;
-        slot.compare_exchange_strong(me, nullptr);
+    {
+        const std::lock_guard<std::mutex> guard(g_live_teardown);
+        for (auto& slot : g_live) {
+            Verifier* me = this;
+            slot.compare_exchange_strong(me, nullptr);
+        }
     }
     ep_helper_.signal();
     dense_peers_.signal();
@@ -726,6 +748,10 @@ bool Verifier::set_logit_bias(const std::vector<float>& bias, std::string& err) 
 
 bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState& ss, const VerifyHits& hits,
                     const NativeHead* head, int max_t, std::string& err) {
+    if (cycle::enabled() && !g_split_wait_ns) {
+        err = "cycle: STRATA_SPLIT_WAIT_MS must be an integer in 1..30000";
+        return false;
+    }
     g_diag_verifier.store(this);
     diag_verify_fn().store(&diag_active_verifier);
     bool registered=false;
@@ -733,6 +759,7 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         Verifier* none = nullptr;
         if (slot.load() == this || slot.compare_exchange_strong(none, this)) { registered=true; break; }
     }
+    if (cycle::enabled() && !registered) { err="cycle: verifier exceeds the #267 peer registry"; return false; }
     if (loop_steps_ && always_publish_ && !registered) { err="Loop verifier exceeds the #267 peer registry"; return false; }
     release_gpu_fn().store(&release_live_verifiers);
     const bool device_ok = cudaGetDevice(&device_) == cudaSuccess;   // this stage's actual device
@@ -3110,6 +3137,10 @@ void Verifier::refresh_ar() {
 }
 
 void Verifier::hs_free() {
+    // The same-device comparison verifier is never initialized on real PP4.
+    // Both setup paths acquire their first resource before creating helpers.
+    if (!hs_done_ && !hs_in_h_ && !hs_ctr_ && !hs_stage_ && !hs_stat_ &&
+        !hs_seq_h_ && !hs_err_h_ && !top_results_ && !verdict_.host) return;
     const OnDevice owner(device_);
     const NativeHead::Split* sp = head_ != nullptr ? &head_->split() : nullptr;
     bool drained = !owner_lost_ && SwiftEarly::selected(device_);
@@ -3874,6 +3905,8 @@ bool Verifier::adapt_gate_wait(int32_t layer, std::string& err) {
 
 bool Verifier::handoff_failed(std::string& err) const {
     if (cycle_box_) {
+        // Cancellation raises ready without producing data or a timeout bit.
+        if (cycle_box_->lost.load() || released_) { err="cycle: released window"; return true; }
         for(int i=0;i<11;i++) if (i%4==(device_+3)%4 && cycle_box_->host[i].error) {
             err="cycle: timeout on edge "+std::to_string(i); return true;
         }
@@ -3921,41 +3954,39 @@ bool Verifier::prelaunch(int T, const int32_t* tokens, int64_t pos0, std::string
     return true;
 }
 
+// The root outlives every prelaunch thread and recursive owner. A failed
+// launch, verification or partial commit must not reuse the epoch. Signal
+// every cyclic wait before any potentially blocking draft/helper drain.
+struct Verifier::TargetRound {
+    Verifier* root;
+    bool complete = false;
+    ~TargetRound() {
+        if (!root || complete) return;
+        for (auto* stage = root; stage; stage = stage->next_) {
+            stage->top_poisoned_ = true;
+            if (cycle::enabled()) stage->signal_gpu_waits();
+        }
+        if (root->swift_early_) root->swift_early_->abort_window();
+        for (auto* stage = root; stage; stage = stage->next_) {
+            if (stage->top_ready_ && !stage->top_drain())
+                std::fprintf(stderr, "target TP4: helper drain failed; restart required\n");
+        }
+    }
+};
+
 bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool, void* user, int32_t* out,
                    std::string& err) {
     if (top_poisoned_) { err = "target TP4: previous window failed; restart required"; return false; }
-    if (lb_==0 && cycle::enabled()) {
-        if (!cycle_prepare(err)) return false;
-        const bool ok=run_window(T,tokens,pos0,pool,user,out,err);
-        if (!ok) {
-            cycle_box_->release();
-            if (swift_early_) swift_early_->abort_window();
-            for (auto stage=this;stage;stage=stage->next_) stage->signal_gpu_waits();
-            for (auto stage=this;stage;stage=stage->next_) {
-                stage->top_poisoned_=true;
-                if(stage->top_ready_) (void)stage->top_drain();
-            }
-        }
-        return ok;
+    if (lb_ != 0 || (!top_chain_ && !cycle::enabled())) return run_window(T, tokens, pos0, pool, user, out, err);
+    TargetRound round{this};
+    try {
+        if (cycle::enabled() && !cycle_prepare(err)) return false;
+        round.complete = run_window(T, tokens, pos0, pool, user, out, err);
+    } catch (const std::exception& e) {
+        err = std::string("target TP4: window exception: ") + e.what();
+    } catch (...) {
+        err = "target TP4: unknown window exception";
     }
-    if (!top_chain_ || lb_ != 0) return run_window(T, tokens, pos0, pool, user, out, err);
-    // The root outlives every prelaunch thread and recursive owner. A failed
-    // window (including a partial helper launch) must not reuse the mailbox,
-    // counters or pending state. Drain all slots even if one sync fails.
-    struct TargetRound {
-        Verifier* root;
-        bool complete = false;
-        ~TargetRound() {
-            if (complete) return;
-            if (root->swift_early_) root->swift_early_->abort_window();
-            for (auto* stage = root; stage; stage = stage->next_) {
-                stage->top_poisoned_ = true;
-                if (stage->top_ready_ && !stage->top_drain())
-                    std::fprintf(stderr, "target TP4: helper drain failed; restart required\n");
-            }
-        }
-    } round{this};
-    round.complete = run_window(T, tokens, pos0, pool, user, out, err);
     return round.complete;
 }
 
@@ -4140,9 +4171,11 @@ bool Verifier::run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiF
         std::thread th;
         bool ok = true;
         bool handed = false;
+        std::exception_ptr thrown;
         std::string err;
         bool join(std::string& e) {
             if (th.joinable()) th.join();
+            if (thrown) std::rethrow_exception(thrown);
             if (!ok) e = err;
             return ok;
         }
@@ -4153,7 +4186,10 @@ bool Verifier::run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiF
     } nl;
     if (chain) {
         nl.next = next_;
-        nl.th = std::thread([&nl, T, tokens, pos0] { nl.ok = nl.next->prelaunch(T, tokens, pos0, nl.err); });
+        nl.th = std::thread([&nl, T, tokens, pos0] {
+            try { nl.ok = nl.next->prelaunch(T, tokens, pos0, nl.err); }
+            catch (...) { nl.thrown = std::current_exception(); }
+        });
     }
     volatile uint32_t* const seq = h_seq_;
     volatile uint32_t* const flag = h_flag_;
@@ -4273,6 +4309,9 @@ bool Verifier::run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiF
         nl.handed = true;
         ++windows;
         const bool ok = next_->run(T, tokens, pos0, pool, next_user_, out, err);
+        // A failed successor may never publish the input for our next pass.
+        // Wake the entire shared box before synchronizing this owner.
+        if (!ok && cycle_box_) cycle_box_->release();
         const OnDevice back(device_);
         const cudaError_t se = cudaStreamSynchronize(cs_);
         if (copy_used_) {
@@ -4583,6 +4622,10 @@ bool Verifier::can_defer_primary_commit(const PrimaryCommitContext& context) con
 
 bool Verifier::commit(int n_keep, std::string& err, const PrimaryCommitContext* context) {
     if (top_poisoned_) { err = "target TP4: cannot commit a failed window"; return false; }
+    TargetRound round{lb_ == 0 && top_chain_ ? this : nullptr};
+    if (cycle_box_ && (cycle_box_->lost.load() || released_)) {
+        err = "cycle: cannot commit a released window"; return false;
+    }
     const OnDevice on_device(device_);
     const bool defer_this = context != nullptr && can_defer_primary_commit(*context);
     if (primary_commit_live_ || (defer_this && commit_pending_)) {
@@ -4688,10 +4731,12 @@ bool Verifier::commit(int n_keep, std::string& err, const PrimaryCommitContext* 
     }
     if (!next_ok) return false;
     // Even if legacy global async mode was enabled elsewhere, the drafter's stage must be complete.
-    return !defer_this || next_->wait_commit(err);
+    round.complete = !defer_this || next_->wait_commit(err);
+    return round.complete;
 }
 
 bool Verifier::wait_commit(std::string& err) {
+    TargetRound round{lb_ == 0 && top_chain_ ? this : nullptr};
     if (primary_commit_live_) {
         const OnDevice on_device(device_);
         const cudaError_t se = commit_pending_ ? cudaEventSynchronize(commit_done_) : cudaStreamSynchronize(cs_);
@@ -4705,7 +4750,8 @@ bool Verifier::wait_commit(std::string& err) {
         std::string next_err;
         const bool next_ok = next_ == nullptr || next_->wait_commit(next_err);
         if (ok && !next_ok) err = next_err;
-        return ok && next_ok;
+        round.complete = ok && next_ok;
+        return round.complete;
     }
     if (commit_pending_) {
         const OnDevice on_device(device_);
@@ -4713,7 +4759,8 @@ bool Verifier::wait_commit(std::string& err) {
         const cudaError_t se = cudaEventSynchronize(commit_done_);
         if (se != cudaSuccess) { err = std::string("verify: commit: ") + cudaGetErrorString(se); return false; }
     }
-    return next_ == nullptr || next_->wait_commit(err);
+    round.complete = next_ == nullptr || next_->wait_commit(err);
+    return round.complete;
 }
 
 // ================================ BATCH WINDOWS (see init_slots) ================================
