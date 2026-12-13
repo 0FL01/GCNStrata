@@ -236,6 +236,9 @@ public:
     /// (STRATA_PIPED_CONCURRENT) gives way to a waiting shorter request there.
     std::function<bool()> stop_at_chunk;
     int64_t stopped_at() const { return stopped_at_; }
+    /// Sticky after a hard cycle failure. STOP must not permit refill or reuse.
+    bool cycle_failed() const { return cycle_failed_; }
+    bool cycle_drain_failed() const { return cycle_drain_failed_; }
     /// Grows this stage's (and the later stages') pinned upload slots to what a text chunk of `T` tokens uploads, so
     /// a run of such chunks allocates no pinned memory (STRATA_PIPED_CONCURRENT: an allocation or free on the read's
     /// thread takes the driver's lock).  Before the run, with nothing of this path in flight.  False: a slot could
@@ -286,6 +289,7 @@ private:
     kernels::cpu::ExpertPool* cpu_pool_ = nullptr;   ///< set_cpu_pool
     // Stage-1 pipeline: intermediate stages return after handing their chunk to
     // the direct successor. The public run() drains the chain once at prompt end.
+    bool cycle_failed_ = false, cycle_drain_failed_ = false;
     bool run_cycle(const int64_t* tokens, int64_t n, int64_t pos0, std::string& err);
     bool run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::string& err, int visit = -1,
                   const float* loop_message = nullptr, int loop_anchor = 0,

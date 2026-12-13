@@ -35,10 +35,11 @@ int cycle_wave(int width, Stop stop, Visit visit, std::string& err) {
     std::exception_ptr thrown;
     auto fail = [&](std::string message, std::exception_ptr exception) {
         std::lock_guard<std::mutex> lock(mu);
+        // An exception from another in-flight owner must survive a STOP.
+        if (exception && !thrown) thrown = exception;
         if (!failed) {
             failed = true;
             err = std::move(message);
-            thrown = exception;
             changed.notify_all();
         }
     };
@@ -101,6 +102,55 @@ bool cycle_chunks(int64_t n, int64_t pos0, int64_t chunk, Boundary boundary, Sto
         if (done < width) { stopped_at = offset; break; }
     }
     return true;
+}
+
+enum class CycleResult { complete, cancelled, failed, unsafe };
+
+// Only the explicit stop callback can cancel. A visit can fail concurrently
+// (including a checkpoint callback) and must win even if STOP woke us first.
+// Each slot has a single writer until cycle_wave has joined all workers.
+template<class Run, class Cancel, class Visit, class Drain>
+CycleResult owned_cycle(Run run, Cancel cancel, Visit visit, Drain drain, std::string& err) {
+    bool cancelled[4] = {}, failed[4] = {};
+    std::string errors[4];
+    auto guarded = [&](int v, int c, int64_t start, int64_t rows, std::string& error) {
+        const int d = v%4;
+        if (cancel(d)) {
+            cancelled[d] = true;
+            return false;
+        }
+        if (visit(v, c, start, rows, error)) return true;
+        failed[d] = true;
+        errors[d] = std::move(error);
+        return false;
+    };
+    bool threw = false;
+    try {
+        if (run(guarded)) return CycleResult::complete;
+    } catch (...) { threw = true; }
+
+    // No failed visit publishes its slab. After the join all issuers are
+    // gone, including on exceptions. Attempt EVERY owner before reporting.
+    bool safe = true;
+    for (int d = 0; d < 4; ++d) if (!drain(d)) safe = false;
+    if (!safe) {
+        err = "prefill: Swift cycle owner stream drain failed";
+        return CycleResult::unsafe;
+    }
+    bool stop = false;
+    for (int d = 0; d < 4; ++d) {
+        if (failed[d]) {
+            err = "prefill: Swift cycle owner " + std::to_string(d) + ": " + errors[d];
+            return CycleResult::failed;
+        }
+        stop |= cancelled[d];
+    }
+    if (threw) err = "prefill: Swift cycle worker or callback threw";
+    else if (stop) {
+        err = "cancelled";
+        return CycleResult::cancelled;
+    }
+    return CycleResult::failed;
 }
 
 } // namespace strata::prefill::detail

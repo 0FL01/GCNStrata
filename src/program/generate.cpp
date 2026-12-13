@@ -13176,7 +13176,9 @@ int main(int argc, char** argv) {
                                      (long long) (n - merge_at));
                     std::fflush(stderr);
                 }
-                if (!sp_ok && nf_hit) {   // #879: DONE nonfinite (the lent slots are refilled below)
+                // A worker fault may be invisible to cudaPeekAtLastError on
+                // this thread. Never let STOP, BYIELD or #879 refill its slots.
+                if (!sp_ok && nf_hit && !sp.cycle_failed()) {
                     cancelled = true;
                     break;
                 }
@@ -13187,12 +13189,12 @@ int main(int argc, char** argv) {
                     std::fflush(stdout);
                 }
                 if (!sp_ok) {
-                    if (yielded_at < 0 && (batch_fatal || !stop_req.load())) {
+                    if (sp.cycle_failed() || (yielded_at < 0 && (batch_fatal || !stop_req.load()))) {
                         std::fprintf(stderr, "strata serve: %s\n", err.c_str());
                         std::printf("ERR %s\n", err.c_str());
                         // #224: a CUDA fault (an illegal address) poisons the context for the whole process, and
                         // unwinding the destructors on it could hang until the 60 s watchdog: leave at once
-                        if (cudaPeekAtLastError() != cudaSuccess) {
+                        if (sp.cycle_drain_failed() || cudaPeekAtLastError() != cudaSuccess) {
                             std::fflush(stdout);
                             std::fflush(stderr);
                             std::_Exit(1);
