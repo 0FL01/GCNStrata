@@ -15,11 +15,12 @@ from gguf_reader import GGUFFile
 ROOT = Path.home() / 'models-nvme'
 BASE = ROOT / 'swift-qwen4-35b-a3b' / 'Swift-Qwen4-35B-A3B-Q8_0'
 SOURCE = Path(f'{BASE}-00001-of-00002.gguf')
-TARGET = Path(f'{BASE}-trunk40.gguf')
+TARGET = Path(f'{BASE}-trunk40-v2.gguf')
 REFERENCE = ROOT / 'swift-qwen4-derived-r12-20261212/trunk40.gguf'
 SHA = '657e8f1d7e59073bb6edef638c4e0e0faf53c667aba64ffe1b3c1303037a6e30'
 SIZE = 38232743904
-FICLONE = 0x40049409
+FICLONERANGE = 0x4020940D
+SHIFT = 16384  # Aligned room for the expanded directory; preserve all GGUF types.
 FS_IOC_FIEMAP = 0xc020660b
 
 
@@ -91,12 +92,6 @@ def make_header(src, model, ref):
             require(len(metadata[key]) == 41, key)
             metadata[key] = metadata[key][:40]
             record = record[:-41*width-8] + struct.pack('<Q', 40) + record[-41*width:-width]
-        if key == 'tokenizer.ggml.token_type':
-            # Strata consumes decoded values. Narrow this array losslessly to
-            # GGUF UINT8 to fit the 140 extra views without shifting any bytes.
-            values = bytes(metadata[key])
-            require(set(values) == {1, 3, 5}, key)
-            record = record[:12+len(key)] + struct.pack('<IQ', 0, len(values)) + values
         fields.append(record)
     for key in metadata.keys() | ref.metadata.keys():
         if key.startswith(('qwen4exp.', 'tokenizer.', 'general.architecture')):
@@ -107,11 +102,11 @@ def make_header(src, model, ref):
     directory = b''.join(map(descriptor, tensors))
     prefix = raw[:8] + struct.pack('<QQ', len(tensors), len(fields)+1) + b''.join(fields)
     key = b'strata.padding'
-    room = start - len(prefix) - len(directory) - 20 - len(key)
+    room = start + SHIFT - len(prefix) - len(directory) - 20 - len(key)
     require(room >= 0, 'header overflow')
     pad = struct.pack('<Q', len(key)) + key + struct.pack('<IQ', 8, room) + b' '*room
     metadata[key.decode()] = ' '*room
-    return prefix + pad + directory, start + model.tensors[881].offset, metadata
+    return prefix + pad + directory, start + SHIFT + model.tensors[881].offset, metadata
 
 
 def shared_bytes(fd, start, size):
@@ -138,7 +133,7 @@ def verify(path, model, metadata):
     trunk = GGUFFile(path)
     reader = gguf.GGUFReader(str(path))
     require(trunk.metadata == metadata and trunk.tensors == views(model, GGUFFile(REFERENCE)), 'directory')
-    require(reader.data_offset == trunk.data_start == model.data_start, 'data start')
+    require(reader.data_offset == trunk.data_start == model.data_start + SHIFT, 'data start')
     totals = collections.Counter()
     for a, b in zip(trunk.tensors, reader.tensors, strict=True):
         require((a.name, a.shape, a.type_id, a.offset + trunk.data_start, a.expected_bytes()) ==
@@ -156,23 +151,23 @@ def main():
         original = os.fstat(src)
         require(original.st_size == SIZE and original.st_dev == os.fstat(dst).st_dev, 'size/device')
         header, size, metadata = make_header(src, model, GGUFFile(REFERENCE))
-        fcntl.ioctl(dst, FICLONE, src)  # No copy fallback.
-        require(os.pwrite(dst, header, 0) == model.data_start, 'short header')
+        fcntl.ioctl(dst, FICLONERANGE, struct.pack('<qQQQ', src, 0, 0, SHIFT))  # No copy fallback.
+        require(os.pwrite(dst, header, 0) == model.data_start + SHIFT, 'short header')
         os.ftruncate(dst, size)
         os.fsync(dst)
         verify(Path(tmp.name), model, metadata)
-        shared = shared_bytes(dst, model.data_start, size)
+        shared = shared_bytes(dst, len(header), size)
         print('size', size, 'shared tensor bytes', shared, flush=True)
-        require(shared >= size-model.data_start-2**20, 'insufficient sharing')
+        require(shared >= size-len(header)-2**20, 'insufficient sharing')
         # Hash the original after cloning and compare every retained byte, including
         # both COW boundaries. No destination is published on any mismatch.
         before = hashlib.sha256(source.read(model.data_start))
         after = hashlib.sha256(header)
         payload = hashlib.sha256()
-        while source.tell() < size:
+        while source.tell() + SHIFT < size:
             pos = source.tell()
-            block = source.read(min(8 << 20, size-pos))
-            require(block and os.pread(dst, len(block), pos) == block, f'mismatch at {pos}')
+            block = source.read(min(8 << 20, size-SHIFT-pos))
+            require(block and os.pread(dst, len(block), pos+SHIFT) == block, f'mismatch at {pos}')
             before.update(block)
             after.update(block)
             payload.update(block)
