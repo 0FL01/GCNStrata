@@ -77,6 +77,18 @@ static void mapping() {
     Fixture before({0, 10, 20, 30, 40}), after({0, 10, 20, 31, 40});
     const auto a = read_all(before), b = read_all(after, 65521); // deliberately non-dividing workspace
     assert(a == b);
+    Fixture cycle({0, 10, 20, 30, 40});
+    std::string error;
+    assert(!w::make_plan(strata::core::kCompiledGeometry, after.owners, cycle.plan, error, true));
+    assert(w::make_plan(strata::core::kCompiledGeometry, cycle.owners, cycle.plan, error, true));
+    for (const auto& owner : cycle.plan.owners) for (size_t i = 0; i < owner.count; ++i) {
+        const auto& row = owner.rows[i];
+        assert(strata::core::cycle::owner(int(row.layer)) == owner.view.device);
+        const auto& src = before.plan.owners[row.layer / 10].view;
+        std::memcpy(cycle.storage[owner.view.device].data() + row.offset,
+                    static_cast<const uint8_t*>(src.base) + (row.ordinal - src.gdn_ord0) * w::kRowBytes, w::kRowBytes);
+    }
+    assert(read_all(cycle) == a);
     assert(before.plan.owners[2].count == 8 && after.plan.owners[2].count == 9);
     assert(before.plan.owners[3].count == 7 && after.plan.owners[3].count == 6);
     assert(before.plan.owners[3].rows[0].layer == 30 && before.plan.owners[3].rows[0].ordinal == 23);

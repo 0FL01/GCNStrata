@@ -3,6 +3,7 @@
 #pragma once
 
 #include "strata/core/geometry.hpp"
+#include "strata/core/swift_cycle.hpp"
 
 #include <algorithm>
 #include <array>
@@ -64,6 +65,7 @@ struct Row {
 
 struct OwnerPlan {
     Owner view;
+    bool cyclic = false;
     size_t count = 0;
     std::array<Row, kRows> rows{};
 };
@@ -80,7 +82,7 @@ inline bool fail(std::string& error, const char* reason) {
 // Price/index exactly the committed session carve. No physical address is logged.
 // Output is committed only when every owner covers one disjoint part of the trunk.
 inline bool make_plan(const core::ModelGeometry& g, const std::array<Owner, kOwners>& owners,
-                      Plan& out, std::string& error) {
+                      Plan& out, std::string& error, bool cyclic = false) {
     if (!geometry(g)) return fail(error, "unsupported geometry");
     Plan candidate;
     int64_t next_layer = 0, next_gdn = 0, next_qsa = 0;
@@ -93,14 +95,18 @@ inline bool make_plan(const core::ModelGeometry& g, const std::array<Owner, kOwn
             return fail(error, "invalid physical-owner partition");
         auto& target = candidate.owners[i];
         target.view = owner;
+        target.cyclic = cyclic;
+        if (cyclic && owner.hi - owner.lo != 10) return fail(error, "invalid cyclic stage extent");
         const int64_t first_gdn = next_gdn, first_qsa = next_qsa;
-        for (int64_t layer = owner.lo; layer < owner.hi; ++layer) {
+        for (int64_t pos = owner.lo; pos < owner.hi; ++pos) {
+            // File/log identity is canonical even when the arena ordinal is not.
+            const int64_t layer = cyclic ? core::cycle::layer(owner.device, int(pos - owner.lo)) : pos;
             if (core::is_qsa_layer(g, layer)) {
                 ++next_qsa;
             } else {
                 if (next_gdn >= static_cast<int64_t>(kRows) || target.count >= kRows)
                     return fail(error, "GDN ordinal overflow");
-                target.rows[target.count] = {layer, next_gdn, target.count * kRowBytes};
+                target.rows[target.count] = {layer, layer - layer / 4, target.count * kRowBytes};
                 ++target.count;
                 ++next_gdn;
             }
@@ -145,8 +151,12 @@ bool read_owner(const OwnerPlan& plan, uint8_t* workspace, size_t workspace_byte
         return fail(error, "invalid GDN read span");
     Hashes candidate;
     for (size_t i = 0; i < plan.count; ++i) {
-        if (plan.rows[i].offset != i * kRowBytes || plan.rows[i].ordinal != plan.view.gdn_ord0 + static_cast<int64_t>(i) ||
-            plan.rows[i].layer < plan.view.lo || plan.rows[i].layer >= plan.view.hi ||
+        const int64_t layer = plan.rows[i].layer;
+        if (layer < 0 || layer >= 40) return fail(error, "invalid GDN layer");
+        const bool owned = plan.cyclic ? core::cycle::owner(int(layer)) == plan.view.device
+                                       : layer >= plan.view.lo && layer < plan.view.hi;
+        const int64_t storage = plan.cyclic ? core::cycle::gidx(int(layer)) : plan.rows[i].ordinal;
+        if (!owned || plan.rows[i].offset != i * kRowBytes || storage != plan.view.gdn_ord0 + static_cast<int64_t>(i) ||
             plan.rows[i].layer % 4 == 3 ||
             plan.rows[i].ordinal != plan.rows[i].layer - plan.rows[i].layer / 4)
             return fail(error, "invalid canonical row mapping");
