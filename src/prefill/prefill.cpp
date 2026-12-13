@@ -23,6 +23,7 @@
 #endif
 #include "mmq_resident_sort.hpp"
 #include "pp_trace.hpp"
+#include "cycle_wave.hpp"
 #include "strata/core/mtp.hpp"
 #include "strata/core/qwen4_affine_gu_profile.hpp"
 #include "strata/core/pinned_ring.hpp"
@@ -1419,8 +1420,9 @@ bool Prefill::init(const core::WeightTable& wt, const core::ModelGeometry& g, co
     }
     // the CPU share's staged-chunk limit, before the ring is sized below (a caller that sizes loans first armed it)
     arm_cpu_share(cpu_pool_ != nullptr);
-    // A serial cycle reuses one portable pinned slab, including the 3 -> 0 edges.
-    const int hand_slots = cyclic ? int(owner == 0) : (next_ ? 2 : 0);
+    // A cyclic wave borrows one slab from each owner at most. Allocate at
+    // init, never on a prompt worker or per edge (including the 3 -> 0 wrap).
+    const int hand_slots = cyclic ? 1 : (next_ ? 2 : 0);
     for (int b = 0; b < hand_slots; ++b)
         if (!m.hand[b] && cudaHostAlloc((void**) &m.hand[b], (size_t) chunk * D * 4, cudaHostAllocPortable) != cudaSuccess) {
             err = "prefill: the layer split's hand-off buffers";
@@ -2902,37 +2904,43 @@ struct PeTimer {
 };
 }  // namespace
 
-// Keep the ordinary four-owner chain acyclic. Each call finishes all work on
-// one owner before the next visit can reuse its workspace or the pinned rows.
 bool Prefill::run_cycle(const int64_t* tokens, int64_t n, int64_t pos0, std::string& err) {
     stopped_at_ = -1;
     const int64_t forced = std::exchange(force_chunk_, 0);
     const int64_t planned = forced > 0 ? forced : plan_chunk(n);
     const int64_t chunk = planned > 0 ? planned : impl_->T;
-    if (stage_count() != 4 || !impl_->hand[0] || chunk < 1) {
+    if (stage_count() != 4 || chunk < 1) {
         err = "prefill: incomplete Swift cycle chain";
         return false;
     }
+    Prefill* owners[4];
+    bool stage_callbacks = false;
     int d = 0;
     for (Prefill* p = this; p; p = p->next_, ++d) {
         Impl& m = *p->impl_;
-        if (p->stage_lb_ != 10*d || m.T < chunk || m.loop_plan || m.pp || p->helper_ || cpu_share_on()) {
+        if (p->stage_lb_ != 10*d || !m.hand[0] || m.T < chunk || m.loop_plan || m.pp || p->helper_ || cpu_share_on()) {
             err = "prefill: Swift cycle needs ordered PP4 owners with local workspace";
             return false;
         }
+        owners[d] = p;
+        stage_callbacks |= bool(p->on_stage_chunk);
         m.trace_request_id = impl_->trace_request_id;
     }
-    for (int64_t offset = 0; offset < n; offset += chunk) {
-        if (offset && stop_at_chunk && stop_at_chunk()) { stopped_at_ = offset; break; }
-        const int64_t rows = std::min(chunk, n-offset);
-        for (int pass = 0; pass < 3; ++pass) {
-            for (Prefill* p = this; p; p = p->next_) {
-                if (!p->run_impl(tokens+offset, rows, pos0+offset, err, -1, nullptr, 0, pass, impl_->hand[0]))
-                    return false;
-            }
-        }
-    }
-    return true;
+    // Legacy opt-in probes have process-wide mutable counters, files or
+    // scratch. Do not enter those paths concurrently on different devices.
+    const bool serial = std::getenv("STRATA_HC_UPMIX_CHECK") ||
+        std::getenv("STRATA_CVEC_FUSE_CHECK") || std::getenv("STRATA_IDX_FP16_CHECK") ||
+        std::getenv("STRATA_DBG_FEAT") || std::getenv("STRATA_DBG_ROUTE_OVERRIDE") ||
+        std::getenv("STRATA_DUMP_MOE_INPUT") || std::getenv("STRATA_DBG_NAN");
+    auto boundary = [&](int64_t done) {
+        return serial || (stage_callbacks && (!cycle_checkpoint_due || cycle_checkpoint_due(done)));
+    };
+    auto stop = [&] { return stop_at_chunk && stop_at_chunk(); };
+    auto visit = [&](int v, int c, int64_t start, int64_t rows, std::string& error) {
+        return owners[v%4]->run_impl(tokens + start, rows, pos0 + start, error,
+                                     -1, nullptr, 0, v/4, owners[c]->impl_->hand[0]);
+    };
+    return detail::cycle_chunks(n, pos0, chunk, boundary, stop, visit, stopped_at_, err);
 }
 
 bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::string& err, int visit,

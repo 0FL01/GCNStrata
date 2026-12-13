@@ -9070,11 +9070,17 @@ int main(int argc, char** argv) {
         if (multi_gpu) {   // the batched prompt is reported by its last stage (the drafter's rows are there)
             stages.back()->sp.on_chunk = std::move(sp.on_chunk);
             sp.on_chunk = nullptr;
+            // Share the actual stage guard with the cycle planner. Resumption
+            // and request policy set part_next before each read.
+            auto part_due = [&](size_t i, int64_t done) {
+                return o.prompt_cache > 0 && o.prompt_cache_every > 0 && done >= part_next[i];
+            };
+            sp.cycle_checkpoint_due = [part_due](int64_t done) { return part_due(0, done); };
             for (size_t i = 0; i <= stages.size(); ++i) {
                 strata::prefill::Prefill& stage_sp = i == 0 ? sp : stages[i - 1]->sp;
                 strata::core::SessionState& stage_ss = i == 0 ? ss : stages[i - 1]->ss;
-                stage_sp.on_stage_chunk = [&, i](int64_t done, std::string& e) -> bool {
-                    if (o.prompt_cache <= 0 || o.prompt_cache_every <= 0 || done < part_next[i]) return true;
+                stage_sp.on_stage_chunk = [&, i, part_due](int64_t done, std::string& e) -> bool {
+                    if (!part_due(i, done)) return true;
                     part_next[i] = done + o.prompt_cache_every;
                     ConvCheckpoint part;   // this stage's state at `done` (its stream is synchronized)
                     part.ids.assign(cur.begin(), cur.begin() + done);
