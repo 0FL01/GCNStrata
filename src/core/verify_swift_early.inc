@@ -3,7 +3,7 @@
 // Never queue a waiting kernel. Both graphs drain on the normal TP4 streams.
 namespace {
 constexpr size_t kEarlyInput = 2*kTopInput;
-constexpr size_t kEarlyBox = 192 + kEarlyInput;
+constexpr size_t kEarlyBox = (kEarlyFlags+kEarlyFlagCount)*sizeof(uint32_t);
 constexpr size_t kEarlyRows = 4*kTopRows;
 constexpr size_t kEarlyBank = 4*kTopBytes;
 constexpr size_t kEarlySync = strata::kernels::kFusedGrSyncWords;
@@ -61,36 +61,42 @@ bool Verifier::verdict_setup(std::string& err) {
     }
     const OnDevice on(0);
     if (!SwiftEarly::selected(0)) return fail("PP0 capture device");
-    if (cudaStreamBeginCapture(stream,cudaStreamCaptureModeThreadLocal)!=cudaSuccess) return fail("capture begin");
-    bool ok=true;
-    try {
-        auto* xq=v.scratch0+64;
-        auto* logits=reinterpret_cast<float*>(xq+kEarlyInput/4);
-        auto* scratch=logits+2*kEarlyRows;
-        auto* result=reinterpret_cast<HeadPick*>(v.scratch0+32);
-        head_split_peer_in(v.reader+48,v.reader,xq,kEarlyInput,v.scratch0,stream);
-        const auto policy=qwen4_q8_policy(2048,kEarlyRows,2);
-        ok=native_qwen4_q8_rows_variant(v.bank,xq,logits,2048,kEarlyRows,kEarlyRows,2,
-                                        policy.rows_per_wave,policy.activation_lds,stream);
-        if (ok) {
-            head_pick(logits,2,kEarlyRows,scratch,result,stream);
-            head_split_publish(result,32,v.reader+32,v.reader+16,v.scratch0+16,stream);
+    auto capture = [&](cudaGraphExec_t& exec, bool sampled) {
+        if (cudaStreamBeginCapture(stream,cudaStreamCaptureModeThreadLocal)!=cudaSuccess) return fail("capture begin");
+        bool ok=true;
+        try {
+            auto* xq=v.scratch0+64;
+            auto* logits=reinterpret_cast<float*>(xq+kEarlyInput/4);
+            auto* scratch=logits+2*kEarlyRows;
+            auto* result=reinterpret_cast<HeadPick*>(v.scratch0+32);
+            head_split_peer_in(v.reader+48,v.reader,xq,kEarlyInput,v.scratch0,stream);
+            const auto policy=qwen4_q8_policy(2048,kEarlyRows,2);
+            ok=native_qwen4_q8_rows_variant(v.bank,xq,logits,2048,kEarlyRows,kEarlyRows,2,
+                                            policy.rows_per_wave,policy.activation_lds,stream);
+            if (ok && sampled) {
+                logits_nonfinite_rows(logits,2,kEarlyRows,v.reader+kEarlyFlags,stream);
+            } else if (ok) {
+                head_pick(logits,2,kEarlyRows,scratch,result,stream);
+                head_split_publish(result,32,v.reader+32,v.reader+16,v.scratch0+16,stream);
+            }
+        } catch (const std::exception&) { ok=false; }
+        cudaGraph_t graph=nullptr;
+        const auto end=cudaStreamEndCapture(stream,&graph);
+        ok=ok && end==cudaSuccess && cudaGraphInstantiate(&exec,graph,nullptr,nullptr,0)==cudaSuccess;
+        if (graph && cudaGraphDestroy(graph)!=cudaSuccess) return fail("PP0 capture cleanup");
+        if (!ok || cudaGraphUpload(exec,stream)!=cudaSuccess) return fail("PP0 graph");
+        if (cudaStreamSynchronize(stream)!=cudaSuccess) {
+            helper_lost_[0]=true;
+            return fail("PP0 sync");
         }
-    } catch (const std::exception&) { ok=false; }
-    cudaGraph_t graph=nullptr;
-    const auto end=cudaStreamEndCapture(stream,&graph);
-    ok=ok && end==cudaSuccess && cudaGraphInstantiate(&v.graph,graph,nullptr,nullptr,0)==cudaSuccess;
-    if (graph && cudaGraphDestroy(graph)!=cudaSuccess) return fail("PP0 capture cleanup");
-    if (!ok || cudaGraphUpload(v.graph,stream)!=cudaSuccess) return fail("PP0 graph");
-    if (cudaStreamSynchronize(stream)!=cudaSuccess) {
-        helper_lost_[0]=true;
-        return fail("PP0 sync");
-    }
+        return true;
+    };
+    if (!capture(v.graph,false) || (sample_early_ && !capture(v.sampled,true))) return false;
     v.enabled=true;
     return true;
 }
 
-bool Verifier::verdict_launch(std::string& err) {
+bool Verifier::verdict_launch(bool sampled, uint64_t position, std::string& err) {
     auto& v=verdict_;
     ++v.seq;
     unsigned polls=0;
@@ -102,8 +108,20 @@ bool Verifier::verdict_launch(std::string& err) {
         _mm_pause();
     }
     const OnDevice on(0);
-    if (!SwiftEarly::selected(0) || cudaStreamSynchronize(top_owner_[0])!=cudaSuccess || cudaGraphLaunch(v.graph,hs_[0].s)!=cudaSuccess) {
+    if (!SwiftEarly::selected(0) || cudaStreamSynchronize(top_owner_[0])!=cudaSuccess || cudaGraphLaunch(sampled ? v.sampled : v.graph,hs_[0].s)!=cudaSuccess) {
         err="Swift early: PP0 drain/launch"; return false;
+    }
+    if (sampled) {
+        // Draw outside capture: neither the seed nor position is a graph key.
+        // PP0's canonical shard follows this publication on the same stream.
+        auto p = sampling_;
+        p.counter = position;
+        auto* logits = reinterpret_cast<float*>(v.scratch0+64+kEarlyInput/4);
+        auto* ids = reinterpret_cast<int*>(v.scratch0+32);
+        if (!kernels::sample20_pair(logits,sample_scratch_[1],p,ids,hs_[0].s)) {
+            err="Swift early: PP0 sample launch"; return false;
+        }
+        kernels::head_split_publish(ids,32,v.reader+32,v.reader+16,v.scratch0+16,hs_[0].s);
     }
     return true;
 }
@@ -113,6 +131,19 @@ bool Verifier::verdict_check(int T, const int32_t* tokens, std::string& err) {
     auto& v=verdict_;
     if (__atomic_load_n(v.host+16,__ATOMIC_ACQUIRE)!=v.seq) {
         err="Swift early: completion epoch mismatch"; return false;
+    }
+    const int rejected=h_out_[0]!=tokens[1] ? 1 : h_out_[1]!=tokens[2] ? 2 : 0;
+    if (sample_active(T)) {
+        // Only canonical draws authorize reuse. #879 poisons the whole window,
+        // including a nonfinite speculative suffix outside the predicted pair.
+        int ids[2];
+        const bool clean = std::none_of(h_nf_,h_nf_+T*kNonfiniteBlocks,[](uint32_t x){return x!=0;});
+        const bool exact = clean && !std::memcmp(v.host+48,hs_in_h_,kEarlyInput) &&
+                           early_draws(v.host,ids) && ids[0]==h_out_[0] && ids[1]==h_out_[1];
+        if (!swift_early_->finish_sample(clean ? rejected : 0,exact)) {
+            err="Swift early: sampled body drain"; return false;
+        }
+        return true;
     }
     if (std::memcmp(v.host+48,hs_in_h_,kEarlyInput)) {
         err="Swift early: packed input mismatch T="+std::to_string(T); return false;
@@ -127,8 +158,6 @@ bool Verifier::verdict_check(int T, const int32_t* tokens, std::string& err) {
             err="Swift early: pick id/value/nonfinite mismatch"; return false;
         }
     }
-    // Compare both predictions to their NEXT input, including row 2 in the next pair.
-    const int rejected=h_out_[0]!=tokens[1] ? 1 : h_out_[1]!=tokens[2] ? 2 : 0;
     if (!swift_early_->finish(rejected)) {
         err="Swift early body drain or depth mismatch"; return false;
     }

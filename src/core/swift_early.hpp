@@ -35,6 +35,7 @@ class SwiftEarly {
     swift::Drain streams;
     struct Stats {
         unsigned pairs=0, rejects=0, launches=0, ready=0, predrain=0, bad=0, used=0;
+        unsigned sampled=0, discarded=0;
     } stats;
     static void check(cudaError_t status) {
         if (status != cudaSuccess) throw std::runtime_error(cudaGetErrorString(status));
@@ -165,22 +166,32 @@ public:
         const bool first = swift::normalize(pair[0],dflash2_qwen::kVocab);
         const bool second = swift::normalize(pair[1],dflash2_qwen::kVocab);
         if (!first || !second) { ++stats.bad; return; }
+        const int ids[2] = {pair[0].id,pair[1].id};
+        launch_ids(ids);
+    }
+    void launch_ids(const int* ids) {
+        if (!active || hi!=lease.position || lo<0 || lo>=hi) return;
         for (int tap=0;tap<5;++tap)
             if (!__atomic_load_n(host+16*tap,__ATOMIC_ACQUIRE)) return;
-        const int ids[2] = {pair[0].id,pair[1].id};
         if (!lease.offer(next,ids)) return;
         ++stats.launches;
         draft->provisional(reinterpret_cast<const float*>(dev[0]+taps),dev[0]+kv,lo,hi,lease.rows,lease.correction,
                            reinterpret_cast<float*>(dev[0]+residual),dev[0]+80,lease.epoch);
     }
-    bool finish(int rejected) {
+    bool finish_sample(int rejected, bool exact) {
+        ++stats.sampled;
+        stats.discarded+=!exact;
+        // Still drain a submitted body, but no rejection depth can authorize it.
+        return finish(rejected,exact);
+    }
+    bool finish(int rejected, bool exact=true) {
         ++stats.pairs;
         stats.rejects+=rejected!=0;
         if (!lease.submitted) return true;
         const bool on_time=__atomic_load_n(host+80,__ATOMIC_ACQUIRE)==lease.epoch;
         pre_ready = on_time;
         stats.predrain+=on_time;
-        pending_reject = rejected;
+        pending_reject = exact ? rejected : 0;
         return cycle::enabled() || join();
     }
     bool join() {
@@ -215,6 +226,7 @@ public:
         return ok;
     }
     void report() const {
+        if (stats.sampled) std::fprintf(stderr,"SWIFT_SAMPLE_EARLY pairs=%u discarded=%u\n",stats.sampled,stats.discarded);
         if (staging) std::fprintf(stderr,"SWIFT_CYCLE appended=%u\n",appended);
         if (cycle::enabled()) std::fprintf(stderr,"SWIFT_CYCLE predrain=%u join=1\n",stats.predrain);
         std::fprintf(stderr,"SWIFT_EARLY active=%d pairs=%u rejects=%u launches=%u ready=%u bad=%u used=%u\n",

@@ -54,6 +54,8 @@ struct Sample20Mailbox {
     Sample20Entry audit[8][20];
 };
 size_t sample20_scratch_bytes();
+// PP0 private full-vocabulary pair. Reuses one shard's scratch on its own stream.
+bool sample20_pair(const float* logits, void* scratch, const SamplerParams& params, int* out, void* stream);
 bool sample20_shard(const float* logits, int rows, int shard, void* scratch, Sample20Mailbox* box, void* stream);
 bool sample20_finish(Sample20Mailbox* box, int rows, const SamplerParams& p, int* out, bool audit, void* stream);
 

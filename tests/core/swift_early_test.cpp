@@ -61,6 +61,11 @@ int main() {
             assert(hit==(j==0));
             assert(!l.take(2047,depth,depth-1,30,8,2047+depth,base.epoch,false,false));
         }
+        // A disagreement on either sampled draw (even the row after a
+        // rejection) drains normally but supplies depth zero to the lease.
+        auto discarded=base;
+        discarded.finish(0,true,false);
+        assert(!discarded.take(2047,depth,depth-1,30,8,2047+depth,base.epoch,false,false));
         base.finish(depth,true,false);
         assert(!base.take(2047,depth,depth-1,30,8,2047+depth,base.epoch,false,true));
     }

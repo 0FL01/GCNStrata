@@ -1143,6 +1143,19 @@ __global__ void sample20_merge(const int2* parts, Sample20Mailbox* box, int shar
 
 size_t sample20_scratch_bytes() { return 8 * kQuarterBlocks * 20 * sizeof(int2); }
 
+bool sample20_pair(const float* logits, void* scratch, const SamplerParams& params, int* out, void* stream) {
+    constexpr int vocab = 4 * kQuarter, blocks = (vocab + kSplitBlockSpan - 1) / kSplitBlockSpan;
+    static_assert(blocks <= kSplitMaxBlocks && 2 * blocks <= 8 * kQuarterBlocks);
+    auto* parts = static_cast<int2*>(scratch);
+    SamplerParams p = params;
+    p.gumbel = p.gumbel || gumbel_env();
+    sampler_split_part_kernel<<<dim3(blocks, 2), kSplitWarps * 32, 0, (cudaStream_t) stream>>>(
+        logits, vocab, nullptr, 0, p, 20, blocks, parts);
+    if (cudaGetLastError() != cudaSuccess) return false;
+    sampler_split_merge_kernel<<<2, 32, 0, (cudaStream_t) stream>>>(parts, blocks, vocab, p, 20, out);
+    return cudaGetLastError() == cudaSuccess;
+}
+
 bool sample20_shard(const float* logits, int rows, int shard, void* scratch, Sample20Mailbox* box, void* stream) {
     auto* parts = static_cast<int2*>(scratch);
     sampler_split_part_kernel<<<dim3(kQuarterBlocks, rows), kSplitWarps * 32, 0, (cudaStream_t) stream>>>(

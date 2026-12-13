@@ -182,13 +182,17 @@ public:
     bool prepare_target_tp4(size_t primary_floor, size_t later_floor, bool check, std::string& err,
                             SwiftEarly* early = nullptr);
     bool swift_eligible() const { return next_ ? next_->swift_eligible() : top_eligible(); }
+    // Request reset precedes picks_only(true); use the same policy gate as dispatch.
+    bool swift_sample_eligible() const {
+        return next_ ? next_->swift_sample_eligible() : sample_early_ && sample_eligible();
+    }
     // Freeze PP2's tap graph key before capture/prelaunch, not when the first
     // request happens to set its sampler. PP3 already keys on top_active(T).
     void picks_only(bool on) {
         if (!next_) picks_only_ = on;
         else {
             next_->picks_only(on);
-            if (swift_early_ && (device_ == 2 || cycle::enabled())) early_taps_ = on && next_->swift_eligible();
+            if (swift_early_ && (device_ == 2 || cycle::enabled())) early_taps_ = on && (next_->swift_eligible() || next_->swift_sample_eligible());
         }
     }
     /// Off: `run` skips the request's head sampling and `out` is the recorded greedy pick.  For windows whose
@@ -651,6 +655,8 @@ private:
     void* sample_scratch_[4] = {};
     strata::kernels::Sample20Mailbox *sample_host_ = nullptr, *sample_local_ = nullptr;
     uint32_t sample_windows_ = 0;
+    bool sample_early_ = false;
+    bool sample_eligible() const;
     bool sample_active(int T) const;
     bool sample_finish(int T, uint64_t position, std::string& err);
     uint32_t top_seq_ = 0;
@@ -662,23 +668,24 @@ private:
         uint32_t *scratch3 = nullptr, *scratch0 = nullptr;
         void* bank = nullptr;
         cudaGraphExec_t graph = nullptr;
+        cudaGraphExec_t sampled = nullptr;
         uint32_t seq = 0;
     } verdict_;
     bool verdict_setup(std::string& err);
-    bool verdict_launch(std::string& err);
+    bool verdict_launch(bool sampled, uint64_t position, std::string& err);
     bool verdict_check(int T, const int32_t* tokens, std::string& err);
     bool top_eligible() const;
     bool top_active(int T) const;
     bool early_taps_ = false, owner_lost_ = false, helper_lost_[3] = {};
     bool tap_graph(int T) const {
         return swift_early_ && T >= 4 && T <= 8 && !(T & 1) &&
-               (device_ == 3 ? top_active(T) : early_taps_);
+               (device_ == 3 ? top_active(T) || (sample_early_ && sample_active(T)) : early_taps_);
     }
     bool top_setup(std::string& err);
     bool top_capacity(bool pending, std::string& err) const;
     bool top_drain() noexcept;
     bool run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool, void* user, int32_t* out, std::string& err);
-    bool top_launch(int T, std::string& err);
+    bool top_launch(int T, uint64_t position, std::string& err);
     bool top_finish(int T, std::string& err);
     // Key the whole resident chain before capture/prelaunch. A restored short
     // prefix pays neither long radix preprocessing node on any of its visits.

@@ -5,6 +5,15 @@ namespace {
 constexpr int kTopRows = 248320 / 4;
 constexpr size_t kTopBytes = size_t(kTopRows) * 64 * 34;
 constexpr int kTopInput = 64 * 36;
+constexpr size_t kEarlyFlags = 48 + 2*kTopInput/sizeof(uint32_t);
+constexpr size_t kEarlyFlagCount = 2*strata::kernels::kNonfiniteBlocks;
+
+bool early_draws(const uint32_t* host, int (&ids)[2]) {
+    std::memcpy(ids, host+32, sizeof ids);
+    for (int id : ids) if (id < 0 || id >= 4*kTopRows) return false;
+    for (size_t i=0; i<kEarlyFlagCount; ++i) if (host[kEarlyFlags+i]) return false;
+    return true;
+}
 
 bool target_rows(const void* weights, const void* input, float* logits, int T, cudaStream_t stream) {
     // Select by the ORIGINAL matrix extent, not the shard shape.
@@ -24,8 +33,12 @@ bool Verifier::top_active(int T) const {
 }
 
 bool Verifier::sample_active(int T) const {
+    return picks_only_ && T >= 2 && T <= 8 && !(T & 1) && sample_eligible();
+}
+
+bool Verifier::sample_eligible() const {
     const auto& p = sampling_;
-    return sample_enabled_ && nan_guard_on() && top_ready_ && picks_only_ && T >= 2 && T <= 8 && !(T & 1) &&
+    return sample_enabled_ && nan_guard_on() && top_ready_ &&
            !batch_rec_ && !ar_off_ && head_sampling_ && !p.greedy && p.temperature > 0 && p.top_k == 20 &&
            !hist_d_ && !hist_len_ && !spec_q_ && !p.logit_bias && !p.penalty_last_n &&
            p.penalty_repeat == 1 && p.penalty_freq == 0 && p.penalty_present == 0;
@@ -77,11 +90,13 @@ bool Verifier::prepare_target_tp4(size_t primary_floor, size_t later_floor, bool
         }
     }
     const char* mode = std::getenv("STRATA_Q4_SAMPLE_TP4");
+    const char* sampled_early = std::getenv("STRATA_SWIFT_SAMPLE_EARLY");
     for (auto* owner : owners) {
         owner->swift_early_ = early;
         owner->sample_audit_ = mode && !std::strcmp(mode, "audit");
         owner->sample_enabled_ = owner->sample_audit_ || (mode && !std::strcmp(mode, "1"));
     }
+    owners[3]->sample_early_ = early && owners[3]->sample_enabled_ && sampled_early && !std::strcmp(sampled_early, "1");
     if (!top_capacity(true, err)) return false;
     auto& last = *owners[3];
     const OnDevice on(3);
@@ -189,11 +204,11 @@ bool Verifier::top_setup(std::string& err) {
     return true;
 }
 
-bool Verifier::top_launch(int T, std::string& err) {
+bool Verifier::top_launch(int T, uint64_t position, std::string& err) {
     // GPU3 publishes after consuming the last MICRO group. Also drain each
     // upstream stage explicitly: even a failed handoff cannot race a helper.
-    const bool early = verdict_.enabled && top_active(T) && T >= 4;
-    if (early && !verdict_launch(err)) return false;
+    const bool early = verdict_.enabled && tap_graph(T);
+    if (early && !verdict_launch(sample_active(T), position, err)) return false;
     bool dispatched = false;
     ++top_seq_;
     unsigned polls = 0;
@@ -201,7 +216,10 @@ bool Verifier::top_launch(int T, std::string& err) {
         if (early && !dispatched && __atomic_load_n(verdict_.host+16,__ATOMIC_ACQUIRE)==verdict_.seq) {
             dispatched = true;
             try {
-                swift_early_->launch(verdict_.host+32);
+                if (sample_active(T)) {
+                    int draws[2];
+                    if (early_draws(verdict_.host, draws)) swift_early_->launch_ids(draws);
+                } else swift_early_->launch(verdict_.host+32);
             } catch (const std::exception& e) {
                 err=std::string("Swift early body launch: ")+e.what(); return false;
             }
