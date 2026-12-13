@@ -87,6 +87,7 @@ public:
     // Floors are free bytes required AFTER allocating all resident shards.
     void split_head(bool enabled, size_t primary_floor = 256u << 20, size_t later_floor = 256u << 20,
                     const char* shortlist = nullptr);
+    void begin_adapter_request(bool greedy);
     void report_head4() const;
 
 #ifdef STRATA_DFLASH2_INSPECT

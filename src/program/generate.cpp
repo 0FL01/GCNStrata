@@ -13367,6 +13367,7 @@ int main(int argc, char** argv) {
             float* df2_buf = nullptr;   // [128][5][n_embd] on the drafter's GPU
             if (df2) {
                 const bool eligible = swift_early && ver.swift_eligible();
+                df2->begin_adapter_request(req_sp.greedy);
                 df2->reset(true, eligible);
                 if (swift_early) swift_early->reset(eligible);
                 const strata::core::OnDevice on(df2_dev);

@@ -501,6 +501,40 @@ void validate_draft(const GgufFile& f, bool causal = false) {
 #include "dflash2_qwen_inspect.cuh"
 #endif
 
+// Swift16 pilot export, down transposed for coalesced wave reads. No selector weights.
+struct Swift16 {
+    float mean[2048], inv[2048], down[32][3][2048], depth[7][32], up[32][2048];
+};
+
+__global__ void swift16_down(const Swift16* w, const float* h, float* z) {
+    const int t = blockIdx.y, r = blockIdx.x, i = threadIdx.x;
+    float sum = 0;
+    for (int j = i; j < 2048; j += 256) {
+        const float mean = w->mean[j], inv = w->inv[j];
+        #pragma unroll
+        for (int a = 0; a < 3; ++a) {
+            const int row = a == 2 ? 0 : t + 1 - a;
+            const float x = fminf(5.f, fmaxf(-5.f, (h[row * 2048 + j] - mean) * inv));
+            sum = fmaf(a ? .5f * x : x, w->down[r][a][j], sum);
+        }
+    }
+    __shared__ float waves[4];
+    for (int d = 32; d; d >>= 1) sum += __shfl_xor(sum, d, 64);
+    if (!(i & 63)) waves[i >> 6] = sum;
+    __syncthreads();
+    if (!i) z[t * 32 + r] = tanhf(waves[0] + waves[1] + waves[2] + waves[3] + w->depth[t][r]);
+}
+
+__global__ void swift16_up(const Swift16* w, const float* h, const float* z, Quant dst, float gain, float* audit) {
+    const int t = blockIdx.y, j = blockIdx.x * 256 + threadIdx.x, k = t * 2048 + j;
+    float delta = 0;
+    #pragma unroll
+    for (int r = 0; r < 32; ++r) delta = fmaf(z[t * 32 + r], w->up[r][j], delta);
+    const float y = h[2048 + k] + gain * delta;
+    if (audit) audit[k] = y;
+    quant_block<true>(y, j & 31, dst.q + k, dst.d, dst.sum, k / 32);
+}
+
 struct Layer {
     Matrix ap, fp, q, k, v, o, gate, up, down;
     Packed pap, pfp, qkv, po, gu, pdown;
@@ -549,6 +583,10 @@ struct Drafter::Impl {
     bool small_tiles = false;
     size_t head_bytes = 0;
     Quant aq{}, aq2{};
+    Swift16* frozen = nullptr;
+    bool greedy_only = false, apply = false, audit = false;
+    int samples[4]{};
+    float gain = 0;
     Packed pfc, phead, psel;
     float* rounded = nullptr;
     cudaStream_t st = nullptr;
@@ -903,6 +941,30 @@ struct Drafter::Impl {
             check(cudaStreamSynchronize(st), "initialize private body");
             return;
         }
+        // The private early body returns above. Both fresh and early final
+        // normalization feed the same primary owner's run_head below.
+        const auto mode = env("STRATA_RISK24", "native");
+        if (mode != "native") {
+            greedy_only = mode == "price";
+            if ((!greedy_only && mode != "risk") || !packed || !causal || !int8 || kWidth != 2048 ||
+                head_mode != 8 || map(t, "output.weight", {kWidth, kVocab}, {Q8_0}).type != Q8_0)
+                throw std::invalid_argument("Risk24 requires Dymoo and native Q8 head");
+            auto w = std::make_unique<Swift16>();
+            auto* file = std::fopen("/pilot/frozen.bin", "rb");
+            if (!file) throw std::runtime_error("missing Risk24 export");
+            const bool ok = std::fread(w.get(), sizeof(Swift16), 1, file) == 1 && std::fgetc(file) == EOF;
+            std::fclose(file);
+            uint64_t hash = 14695981039346656037ull;
+            for (size_t i = 0; i < sizeof(Swift16); ++i)
+                hash = (hash ^ reinterpret_cast<const unsigned char*>(w.get())[i]) * 1099511628211ull;
+            if (!ok || hash != (greedy_only ? 0x5b021b2eb4787655ull : 0xeef8442dc9250e5aull))
+                throw std::runtime_error("wrong Risk24 export");
+            frozen = alloc<Swift16>(1);
+            check(cudaMemcpy(frozen, w.get(), sizeof(Swift16), cudaMemcpyHostToDevice), "Risk24 setup");
+            gain = greedy_only ? 1.f : .5f;
+            audit = std::getenv("STRATA_RISK24_AUDIT") != nullptr;
+            std::fprintf(stderr, "RISK24 mode=%s gain=%.2f audit=%d\n", mode.c_str(), gain, int(audit));
+        }
         sel = alloc<float>(kRank * kSteps);
         edges = alloc<float>(kTop * kTop * kSteps);
         parts = alloc<Candidate>((head_mode ? kHeadLists : kTopParts) * kTop * kSteps);
@@ -1072,13 +1134,21 @@ struct Drafter::Impl {
         else rms_kernel<<<n, 256, 0, st>>>(x, fin, hidden);
     }
     template <int M> void run_fast_head() {
+        // Both dense and compact HEAD4 broadcast these same seven Q8 rows.
+        const Quant input = apply ? aq : aq2.slice(kWidth, 1);
 #ifdef STRATA_GEOMETRY_Q4_LITE
-        if (split && split->active) return split->run<M>(phead, aq2.slice(kWidth, 1), parts, result, st);
+        if (split && split->active) return split->run<M>(phead, input, parts, result, st);
 #endif
-        if (int8) packed_head<M>(phead, head, aq2.slice(kWidth, 1), parts, result, st);
+        if (int8) packed_head<M>(phead, head, input, parts, result, st);
         else packed_float_head<M>(phead, hidden + kWidth, parts, result, st);
     }
     void run_head(int steps) {
+        if (apply) {
+            if (steps != 7) throw std::invalid_argument("Risk24 requires B8");
+            // Reuse dead body scratch. Leave aq2 untouched for the selector.
+            swift16_down<<<dim3(32, 7), 256, 0, st>>>(frozen, hidden, projected);
+            swift16_up<<<dim3(8, 7), 256, 0, st>>>(frozen, hidden, projected, aq, gain, audit ? h : nullptr);
+        }
         if (!head_mode) {
             // Reference mode always uses the original float-activation head.
             linear(head, hidden + kWidth, logits, steps);
@@ -1157,6 +1227,11 @@ void Drafter::split_head(bool enabled, size_t primary_floor, size_t later_floor,
 }
 
 cudaStream_t Drafter::stream() const { return impl_->st; }
+void Drafter::begin_adapter_request(bool greedy) {
+    auto& d = *impl_;
+    d.apply = d.frozen && (!d.greedy_only || greedy);
+    if (d.frozen) std::fprintf(stderr, "RISK24 greedy=%d apply=%d\n", int(greedy), int(d.apply));
+}
 void Drafter::report_head4() const {
 #ifdef STRATA_GEOMETRY_Q4_LITE
     if (impl_->split && impl_->split->ids) {
@@ -1341,6 +1416,22 @@ Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* hos
     check(cudaStreamSynchronize(d.st), "complete DFlash2 ask");
 #ifdef STRATA_GEOMETRY_Q4_LITE
     pending.split = nullptr;
+    if (d.audit && d.apply) {
+        const int flags = int(verdict_residual != nullptr) + 2 * int(d.split && d.split->policy.sparse);
+        if (d.samples[flags] < 4) {
+            ++d.samples[flags];
+            std::array<float, 15 * 2048> rows;
+            check(cudaMemcpy(rows.data(), d.hidden, 8 * 2048 * sizeof(float), cudaMemcpyDeviceToHost), "audit RMS");
+            check(cudaMemcpy(rows.data()+8*2048, d.h, 7 * 2048 * sizeof(float), cudaMemcpyDeviceToHost), "audit residual");
+            auto* file = std::fopen("/pilot/audit.bin", "ab");
+            if (!file) throw std::runtime_error("open Risk24 audit");
+            const bool ok = std::fwrite(&flags, sizeof(int), 1, file) == 1 &&
+                std::fwrite(rows.data(), sizeof(rows), 1, file) == 1 &&
+                std::fwrite(d.readback->ids, sizeof(int32_t), 112, file) == 112 &&
+                std::fwrite(d.readback->unary, sizeof(float), 112, file) == 112;
+            if (std::fclose(file) || !ok) throw std::runtime_error("write Risk24 audit");
+        }
+    }
     if (d.split && d.split->active && d.split->ids)
         swift::check_head4<kTop>(*d.readback, steps, d.split->member, d.split->policy.sparse, verdict_residual != nullptr);
 #endif
