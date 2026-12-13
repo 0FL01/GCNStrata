@@ -106,7 +106,7 @@ public:
         next[0]=tokens[1]; next[1]=tokens[2];
         for (int i=0;i<6;++i) __atomic_store_n(host+16*i,0u,__ATOMIC_RELEASE);
     }
-    void launch(const uint32_t* picks) {
+    void launch(const kernels::HeadPick* picks) {
         if (!active || hi!=lease.position || lo<0 || lo>=hi) return;
         kernels::HeadPick pair[2];
         std::memcpy(pair,picks,sizeof pair);

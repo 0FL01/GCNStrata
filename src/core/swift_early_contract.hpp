@@ -28,6 +28,20 @@ bool normalize(Pick& pick, int vocab) {
     return valid;
 }
 
+// Merge ascending contiguous halves like canonical TP4. Preserve signed
+// zero on ties and propagate nonfinite flags even from the losing half.
+template<class Pick>
+Pick merge_halves(Pick low, const Pick& high, int rows) {
+    low.bad |= high.bad;
+    if (high.value > low.value) {
+        low.value = high.value;
+        low.id = rows + high.id;
+    } else if (low.id == rows) {
+        low.id = 0;
+    }
+    return low;
+}
+
 struct Lease {
     int64_t position = -1;
     int rows = 0, correction = -1;

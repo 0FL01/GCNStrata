@@ -3161,10 +3161,12 @@ void Verifier::hs_free() {
                 drained = false;
                 continue;
             }
-            if (k == 0) {
-                if (verdict_.graph) cudaGraphExecDestroy(verdict_.graph);
-                if (verdict_.scratch0) cudaFree(verdict_.scratch0);
-                if (verdict_.bank) cudaFree(verdict_.bank);
+            if (k < verdict_.count) {
+                auto& h = verdict_.helpers[k];
+                if (h.graph) cudaGraphExecDestroy(h.graph);
+                if (h.idle) cudaEventDestroy(h.idle);
+                if (h.scratch) cudaFree(h.scratch);
+                if (h.bank) cudaFree(h.bank);
             }
             for (auto& e : top_peer_[k]) {
                 if (e) cudaGraphExecDestroy(e);

@@ -34,8 +34,8 @@ bool Verifier::top_capacity(bool pending, std::string& err) const {
         }
         size_t extra = !pending ? 0 : k == 3 ? 64 : kTopBytes + 8*kTopInput + 8*kTopRows*sizeof(float) +
             64 + strata::kernels::argmax_rows_scratch_bytes(8);
-        if (pending && k == 0 && swift_early_)
-            extra += 4*kTopBytes + 2*4*kTopRows*sizeof(float) + 2*kTopInput + 256 +
+        if (pending && k < verdict_.count && swift_early_)
+            extra += (4*kTopBytes + 2*4*kTopRows*sizeof(float))/verdict_.count + 2*kTopInput + 256 +
                      strata::kernels::argmax_rows_scratch_bytes(2);
         std::fprintf(stderr, "target TP4: GPU%d free=%zu floor=%zu pending=%zu\n", k, free, top_floor_[k], extra);
         if (free < top_floor_[k] || free - top_floor_[k] < extra) {
@@ -67,6 +67,8 @@ bool Verifier::prepare_target_tp4(size_t primary_floor, size_t later_floor, bool
             return false;
         }
     }
+    const bool tp2 = early && cycle::enabled() && gfx906_opt_in("STRATA_SWIFT_EARLY_TP2");
+    verdict_.count = owners[3]->verdict_.count = tp2 ? 2 : 1;
     for (auto* owner : owners) owner->swift_early_ = early;
     if (!top_capacity(true, err)) return false;
     auto& last = *owners[3];
@@ -170,10 +172,11 @@ bool Verifier::top_launch(int T, std::string& err) {
     ++top_seq_;
     unsigned polls = 0;
     while (*(volatile uint32_t*)hs_seq_h_ != top_seq_) {
-        if (early && !dispatched && __atomic_load_n(verdict_.host+16,__ATOMIC_ACQUIRE)==verdict_.seq) {
+        kernels::HeadPick pair[2];
+        if (early && !dispatched && verdict_.read(pair)) {
             dispatched = true;
             try {
-                swift_early_->launch(verdict_.host+32);
+                swift_early_->launch(pair);
             } catch (const std::exception& e) {
                 err=std::string("Swift early body launch: ")+e.what(); return false;
             }

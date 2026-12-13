@@ -42,6 +42,14 @@ int main() {
     pick={std::numeric_limits<float>::quiet_NaN(),0,0}; assert(!swift::normalize(pick,8));
     pick={-std::numeric_limits<float>::infinity(),8,1}; assert(!swift::normalize(pick,8) && pick.id==0);
 
+    const auto tie = swift::merge_halves(Pick{-0.f,7,0}, Pick{0.f,0,1}, 8);
+    assert(tie.id==7 && std::signbit(tie.value) && tie.bad==1);
+    const auto high = swift::merge_halves(Pick{1,1,1}, Pick{2,7,0}, 8);
+    assert(high.id==15 && high.value==2 && high.bad==1);
+    const auto none = swift::merge_halves(pick,pick,8);
+    assert(none.id==0 && none.bad==1 && !std::isfinite(none.value));
+    assert(swift::merge_halves(Pick{1,7,0},Pick{2,0,0},8).id==8);
+
     const int next[]={10,20};
     for (int depth : {1,2}) {
         const int picks[]={depth==1 ? 30 : 10,30};

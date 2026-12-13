@@ -1,14 +1,14 @@
 // Included next to verify_target_head.inc. One private mailbox per PP4 chain.
-// Cache lines: PP3 ready, PP0 done, PP0 picks, then the two Q8_1 inputs.
+// Cache lines: PP3 ready, PP0 done, PP0 picks, two Q8_1 inputs, optional PP1 done/picks.
 // Never queue a waiting kernel. Both graphs drain on the normal TP4 streams.
 namespace {
 constexpr size_t kEarlyInput = 2*kTopInput;
 constexpr size_t kEarlyBox = 192 + kEarlyInput;
+constexpr size_t done_word(int k) { return k ? kEarlyBox/4 : 16; }
 constexpr size_t kEarlyRows = 4*kTopRows;
 constexpr size_t kEarlyBank = 4*kTopBytes;
 constexpr size_t kEarlySync = strata::kernels::kFusedGrSyncWords;
-constexpr size_t kEarlyLogits = 2*kEarlyRows*sizeof(float);
-constexpr size_t kEarlyScratch0 = 256 + kEarlyInput + kEarlyLogits;
+static_assert(kEarlyBox%64 == 0);
 // Match the canonical width's HC dispatch (not just the T2 kernel). Only the
 // first pair is real; duplicate those read-only inputs for other lanes.
 constexpr size_t kEarlyScratch3 = 256 + 4*kEarlySync + kEarlyInput + 8*sizeof(float)*(4*2048+2048+256+4);
@@ -27,7 +27,8 @@ bool Verifier::verdict_setup(std::string& err) {
         err=std::string("Swift early: ")+stage; return false;
     };
     const size_t scratch3 = kEarlyScalarOffset + gr_workspace_bytes({g_->n_embd,g_->hc,g_->hc_lr});
-    if (cudaHostAlloc((void**)&v.host,kEarlyBox,cudaHostAllocMapped|cudaHostAllocPortable)!=cudaSuccess ||
+    const size_t box = kEarlyBox + (v.count-1)*128;
+    if (cudaHostAlloc((void**)&v.host,box,cudaHostAllocMapped|cudaHostAllocPortable)!=cudaSuccess ||
         cudaHostGetDevicePointer((void**)&v.producer,v.host,0)!=cudaSuccess ||
         cudaMalloc((void**)&v.scratch3,scratch3)!=cudaSuccess ||
         cudaMemsetAsync(v.scratch3,0,scratch3,cs_)!=cudaSuccess) return fail("PP3 allocation");
@@ -35,57 +36,64 @@ bool Verifier::verdict_setup(std::string& err) {
         owner_lost_=true;
         return fail("PP3 sync");
     }
-    std::memset(v.host,0,kEarlyBox);
-    const size_t bytes = kEarlyScratch0 + argmax_rows_scratch_bytes(2);
-    auto stream = hs_[0].s;
-    {
-        const OnDevice on(0);
-        if (!SwiftEarly::selected(0) ||
-            cudaHostGetDevicePointer((void**)&v.reader,v.host,0)!=cudaSuccess ||
-            cudaMalloc(&v.bank,kEarlyBank)!=cudaSuccess || cudaMalloc((void**)&v.scratch0,bytes)!=cudaSuccess ||
-            cudaMemsetAsync(v.scratch0,0,bytes,stream)!=cudaSuccess) return fail("PP0 allocation");
+    std::memset(v.host,0,box);
+    const int rows = kEarlyRows/v.count;
+    const size_t bank_bytes = kEarlyBank/v.count;
+    const size_t bytes = 256 + kEarlyInput + 2*rows*sizeof(float) + argmax_rows_scratch_bytes(2);
+    for (int k=0; k<v.count; ++k) {
+        auto& h=v.helpers[k];
+        auto stream = hs_[k].s;
+        {
+            const OnDevice on(k);
+            if (!SwiftEarly::selected(k) ||
+                (v.count==2 && cudaEventCreateWithFlags(&h.idle,cudaEventDisableTiming)!=cudaSuccess) ||
+                cudaHostGetDevicePointer((void**)&h.reader,v.host,0)!=cudaSuccess ||
+                cudaMalloc(&h.bank,bank_bytes)!=cudaSuccess || cudaMalloc((void**)&h.scratch,bytes)!=cudaSuccess ||
+                cudaMemsetAsync(h.scratch,0,bytes,stream)!=cudaSuccess) return fail("helper allocation");
+            if (cudaStreamSynchronize(stream)!=cudaSuccess) {
+                helper_lost_[k]=true;
+                return fail("helper allocation sync");
+            }
+        }
+        // Setup only. Synchronous host staging never spans a capture or launch.
+        std::vector<uint8_t> stage(4<<20);
+        for (size_t off=0; off<bank_bytes; off+=stage.size()) {
+            const size_t n=std::min(stage.size(),bank_bytes-off);
+            if (!SwiftEarly::selected(3) || cudaMemcpy(stage.data(),static_cast<const uint8_t*>(head_->weights())+k*bank_bytes+off,
+                                                      n,cudaMemcpyDeviceToHost)!=cudaSuccess) return fail("PP3 bank read");
+            const OnDevice on(k);
+            if (!SwiftEarly::selected(k) || cudaMemcpy(static_cast<uint8_t*>(h.bank)+off,stage.data(),n,
+                                                      cudaMemcpyHostToDevice)!=cudaSuccess) return fail("helper bank write");
+        }
+        const OnDevice on(k);
+        if (!SwiftEarly::selected(k)) return fail("helper capture device");
+        if (cudaStreamBeginCapture(stream,cudaStreamCaptureModeThreadLocal)!=cudaSuccess) return fail("capture begin");
+        bool ok=true;
+        try {
+            auto* xq=h.scratch+64;
+            auto* logits=reinterpret_cast<float*>(xq+kEarlyInput/4);
+            auto* scratch=logits+2*rows;
+            auto* result=reinterpret_cast<HeadPick*>(h.scratch+32);
+            head_split_peer_in(h.reader+48,h.reader,xq,kEarlyInput,h.scratch,stream);
+            const auto policy=qwen4_q8_policy(2048,kEarlyRows,2);
+            ok=native_qwen4_q8_rows_variant(h.bank,xq,logits,2048,rows,rows,2,
+                                            policy.rows_per_wave,policy.activation_lds,stream);
+            if (ok) {
+                head_pick(logits,2,rows,scratch,result,stream);
+                head_split_publish(result,32,h.reader+done_word(k)+16,h.reader+done_word(k),h.scratch+16,stream);
+            }
+        } catch (const std::exception&) { ok=false; }
+        cudaGraph_t graph=nullptr;
+        const auto end=cudaStreamEndCapture(stream,&graph);
+        ok=ok && end==cudaSuccess && cudaGraphInstantiate(&h.graph,graph,nullptr,nullptr,0)==cudaSuccess;
+        if (graph && cudaGraphDestroy(graph)!=cudaSuccess) return fail("helper capture cleanup");
+        if (!ok || cudaGraphUpload(h.graph,stream)!=cudaSuccess) return fail("helper graph");
         if (cudaStreamSynchronize(stream)!=cudaSuccess) {
-            helper_lost_[0]=true;
-            return fail("PP0 allocation sync");
+            helper_lost_[k]=true;
+            return fail("helper sync");
         }
     }
-    // Setup only. Synchronous host staging never spans a capture or launch.
-    std::vector<uint8_t> stage(4<<20);
-    for (size_t off=0; off<kEarlyBank; off+=stage.size()) {
-        const size_t n=std::min(stage.size(),kEarlyBank-off);
-        if (!SwiftEarly::selected(3) || cudaMemcpy(stage.data(),static_cast<const uint8_t*>(head_->weights())+off,
-                                                  n,cudaMemcpyDeviceToHost)!=cudaSuccess) return fail("PP3 bank read");
-        const OnDevice on(0);
-        if (!SwiftEarly::selected(0) || cudaMemcpy(static_cast<uint8_t*>(v.bank)+off,stage.data(),n,
-                                                  cudaMemcpyHostToDevice)!=cudaSuccess) return fail("PP0 bank write");
-    }
-    const OnDevice on(0);
-    if (!SwiftEarly::selected(0)) return fail("PP0 capture device");
-    if (cudaStreamBeginCapture(stream,cudaStreamCaptureModeThreadLocal)!=cudaSuccess) return fail("capture begin");
-    bool ok=true;
-    try {
-        auto* xq=v.scratch0+64;
-        auto* logits=reinterpret_cast<float*>(xq+kEarlyInput/4);
-        auto* scratch=logits+2*kEarlyRows;
-        auto* result=reinterpret_cast<HeadPick*>(v.scratch0+32);
-        head_split_peer_in(v.reader+48,v.reader,xq,kEarlyInput,v.scratch0,stream);
-        const auto policy=qwen4_q8_policy(2048,kEarlyRows,2);
-        ok=native_qwen4_q8_rows_variant(v.bank,xq,logits,2048,kEarlyRows,kEarlyRows,2,
-                                        policy.rows_per_wave,policy.activation_lds,stream);
-        if (ok) {
-            head_pick(logits,2,kEarlyRows,scratch,result,stream);
-            head_split_publish(result,32,v.reader+32,v.reader+16,v.scratch0+16,stream);
-        }
-    } catch (const std::exception&) { ok=false; }
-    cudaGraph_t graph=nullptr;
-    const auto end=cudaStreamEndCapture(stream,&graph);
-    ok=ok && end==cudaSuccess && cudaGraphInstantiate(&v.graph,graph,nullptr,nullptr,0)==cudaSuccess;
-    if (graph && cudaGraphDestroy(graph)!=cudaSuccess) return fail("PP0 capture cleanup");
-    if (!ok || cudaGraphUpload(v.graph,stream)!=cudaSuccess) return fail("PP0 graph");
-    if (cudaStreamSynchronize(stream)!=cudaSuccess) {
-        helper_lost_[0]=true;
-        return fail("PP0 sync");
-    }
+    std::fprintf(stderr,"SWIFT_EARLY_HEAD shards=%d rows=%d\n",v.count,rows);
     v.enabled=true;
     return true;
 }
@@ -101,9 +109,33 @@ bool Verifier::verdict_launch(std::string& err) {
         }
         _mm_pause();
     }
-    const OnDevice on(0);
-    if (!SwiftEarly::selected(0) || cudaStreamSynchronize(top_owner_[0])!=cudaSuccess || cudaGraphLaunch(v.graph,hs_[0].s)!=cudaSuccess) {
-        err="Swift early: PP0 drain/launch"; return false;
+    // One finite graph per shard, on its existing TP4 helper stream. Record
+    // behind the complete owner graph (including its last cyclic visit), not
+    // merely the publication of pair zero. No host wait on PP1 and no extra
+    // GPU consumer while the owner is busy. TP4 follows on the same stream.
+    for (int k=0; k<v.count; ++k) {
+        const OnDevice on(k);
+        const auto& h=v.helpers[k];
+        const auto stream=hs_[k].s;
+        if (!SwiftEarly::selected(k) ||
+            (v.count==1 ? cudaStreamSynchronize(top_owner_[k])!=cudaSuccess :
+                cudaEventRecord(h.idle,top_owner_[k])!=cudaSuccess ||
+                cudaStreamWaitEvent(stream,h.idle,0)!=cudaSuccess) ||
+            cudaGraphLaunch(h.graph,stream)!=cudaSuccess) {
+            err="Swift early: owner dependency/launch PP"+std::to_string(k); return false;
+        }
+    }
+    return true;
+}
+
+bool Verifier::EarlyPair::read(kernels::HeadPick* pair) const {
+    for (int k=0; k<count; ++k)
+        if (__atomic_load_n(host+done_word(k),__ATOMIC_ACQUIRE)!=seq) return false;
+    std::memcpy(pair,host+done_word(0)+16,2*sizeof(*pair));
+    if (count==2) {
+        kernels::HeadPick high[2];
+        std::memcpy(high,host+done_word(1)+16,sizeof high);
+        for (int t=0;t<2;++t) pair[t]=swift::merge_halves(pair[t],high[t],kEarlyRows/2);
     }
     return true;
 }
@@ -111,14 +143,13 @@ bool Verifier::verdict_launch(std::string& err) {
 bool Verifier::verdict_check(int T, const int32_t* tokens, std::string& err) {
     using namespace strata::kernels;
     auto& v=verdict_;
-    if (__atomic_load_n(v.host+16,__ATOMIC_ACQUIRE)!=v.seq) {
+    HeadPick result[2];
+    if (!v.read(result)) {
         err="Swift early: completion epoch mismatch"; return false;
     }
     if (std::memcmp(v.host+48,hs_in_h_,kEarlyInput)) {
         err="Swift early: packed input mismatch T="+std::to_string(T); return false;
     }
-    HeadPick result[2];
-    std::memcpy(result,v.host+32,sizeof result);
     for (int t=0;t<2;++t) {
         const auto ref=merge_head_picks(static_cast<const HeadPick*>(top_results_)+t,kTopRows);
         swift::normalize(result[t],int(kEarlyRows));

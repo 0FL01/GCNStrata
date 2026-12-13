@@ -46,6 +46,7 @@
 #include <string>
 #include <vector>
 
+namespace strata::kernels { struct HeadPick; }
 namespace strata::core {
 
 /// 0.1.43 (STRATA_ADAPT_OVERLAP): the adaptive tier's copies still landing while a decode window runs.  The window's
@@ -645,14 +646,19 @@ private:
     void* top_results_ = nullptr;
     void* top_local_ = nullptr;
     uint32_t top_seq_ = 0;
-    // Single outstanding window, private PP3 producer and PP0 reader.
+    // Single outstanding window, private PP3 producer and one or two readers.
     SwiftEarly* swift_early_ = nullptr;
     struct EarlyPair {
         bool enabled = false;
-        uint32_t *host = nullptr, *producer = nullptr, *reader = nullptr;
-        uint32_t *scratch3 = nullptr, *scratch0 = nullptr;
-        void* bank = nullptr;
-        cudaGraphExec_t graph = nullptr;
+        uint32_t *host = nullptr, *producer = nullptr, *scratch3 = nullptr;
+        int count = 1;
+        struct Helper {
+            uint32_t *reader = nullptr, *scratch = nullptr;
+            void* bank = nullptr;
+            cudaGraphExec_t graph = nullptr;
+            cudaEvent_t idle = nullptr;
+        } helpers[2];
+        bool read(kernels::HeadPick* pair) const;
         uint32_t seq = 0;
     } verdict_;
     bool verdict_setup(std::string& err);
