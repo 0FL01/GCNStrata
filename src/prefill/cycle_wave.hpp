@@ -107,6 +107,94 @@ bool cycle_chunks(int64_t n, int64_t pos0, int64_t chunk, Boundary boundary, Sto
 
 enum class CycleResult { complete, cancelled, failed, unsafe };
 
+// Keep the pass-major order within each owner, but let its next epoch
+// start after its own last callback. Only owner zero plans (after its
+// part_next update). Slab c is released by visit 15 *after* publication;
+// even a short epoch needs slab zero. Thus at most four chunks are live,
+// and no owner can lead the tail by more than one epoch. In particular
+// visit 3 of the next epoch follows the previous publication on owner 3:
+// no new final-pass checkpoint can race that publication or its eviction.
+// Each tap (including its modulo-ring tags) has just one ordered writer.
+template<class Boundary, class Stop, class Visit>
+bool rolling_chunks(int64_t n, int64_t pos0, int64_t chunk, Boundary boundary, Stop stop,
+                    Visit visit, int64_t& stopped_at, std::string& err) {
+    struct Slab {
+        int64_t start = -1;
+        int next = 0, width = 0;
+    } slabs[4];
+    std::mutex mu;
+    std::condition_variable changed;
+    int64_t limit = n;
+    bool failed = false;
+    std::exception_ptr thrown;
+    auto fail = [&](std::string message, std::exception_ptr exception) {
+        std::lock_guard<std::mutex> lock(mu);
+        if (exception && !thrown) thrown = exception;
+        if (!failed) {
+            failed = true;
+            err = std::move(message);
+            changed.notify_all();
+        }
+    };
+    auto worker = [&](int owner) {
+        try {
+            std::string error;
+            for (int64_t offset = 0; offset < n;) {
+                int width = 1; // successors learn the plan with slab zero
+                if (owner == 0) {
+                    while (width < 4 && offset + width*chunk < n &&
+                           !boundary(pos0 + offset + width*chunk)) ++width;
+                }
+                for (int v = owner; v < core::cycle::visits; v += 4) {
+                    for (int c = 0; c < width; ++c) {
+                        const int64_t start = offset + c*chunk;
+                        Slab& slab = slabs[c];
+                        std::unique_lock<std::mutex> lock(mu);
+                        changed.wait(lock, [&] {
+                            return failed || start >= limit || (slab.next == v && (!v || slab.start == start));
+                        });
+                        if (failed) return;
+                        if (start >= limit) {
+                            if (!c) return;
+                            width = c; // finish all remaining passes of the admitted prefix
+                            break;
+                        }
+                        if (v && !c && v < 4) width = slab.width;
+                        lock.unlock();
+                        if (!v && start && stop()) {
+                            lock.lock();
+                            limit = start;
+                            changed.notify_all();
+                            if (!c) return;
+                            width = c;
+                            break;
+                        }
+                        if (!visit(v, c, start, std::min(chunk, n-start), error)) {
+                            fail(std::move(error), nullptr);
+                            return;
+                        }
+                        lock.lock();
+                        slab = {start, (v+1) % core::cycle::visits, width};
+                        changed.notify_all();
+                    }
+                }
+                offset += width*chunk;
+                std::lock_guard<std::mutex> lock(mu);
+                if (failed || offset >= limit) return;
+            }
+        } catch (...) { fail({}, std::current_exception()); }
+    };
+    std::thread workers[3];
+    try {
+        for (int d = 1; d < 4; ++d) workers[d-1] = std::thread(worker, d);
+        worker(0);
+    } catch (...) { fail({}, std::current_exception()); }
+    for (auto& t : workers) if (t.joinable()) t.join();
+    if (thrown) std::rethrow_exception(thrown);
+    if (!failed && limit < n) stopped_at = limit;
+    return !failed;
+}
+
 // Only the explicit stop callback can cancel. A visit can fail concurrently
 // (including a checkpoint callback) and must win even if STOP woke us first.
 // Each slot has a single writer until cycle_wave has joined all workers.

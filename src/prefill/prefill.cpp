@@ -2945,10 +2945,18 @@ bool Prefill::run_cycle(const int64_t* tokens, int64_t n, int64_t pos0, std::str
         return owners[v%4]->run_impl(tokens + start, rows, pos0 + start, error,
                                      -1, nullptr, 0, v/4, owners[c]->impl_->hand[0]);
     };
+    const char* lab = std::getenv("STRATA_SWIFT_CYCLE_ROLLING");
+    const bool rolling = lab && !std::strcmp(lab, "1") && !serial && n > chunk &&
+                         (!stage_callbacks || cycle_checkpoint_due);
     auto run = [&](auto guarded) {
+        if (rolling) return detail::rolling_chunks(n, pos0, chunk, boundary, stop, guarded, stopped_at_, err);
         return detail::cycle_chunks(n, pos0, chunk, boundary, stop, guarded, stopped_at_, err);
     };
-    auto cancel = [&](int d) { return owners[d]->should_stop && owners[d]->should_stop(); };
+    auto cancel = [&](int d) {
+        // Native serve installs its atomic STOP reader on the head only.
+        if (rolling && d && should_stop && should_stop()) return true;
+        return owners[d]->should_stop && owners[d]->should_stop();
+    };
     auto drain = [&](int d) noexcept {
         Impl& m = *owners[d]->impl_;
         int previous = -1;
