@@ -516,6 +516,7 @@ bool Verifier::cycle_prepare(std::string& err) {
             v->cycle_box_ = box;
             v->cycle_cancel_.store(box.get(), std::memory_order_release);
         }
+        if (gfx906_opt_in("STRATA_CYCLE_WIRE")) std::fprintf(stderr,"SWIFT_WIRE active\n");
         std::fprintf(stderr,"SWIFT_CYCLE visits=%d edges=%d groups=4 rx=1\n",cycle::visits,cycle::edges);
     }
     if(cycle_box_->lost.load() || released_) {err="cycle: previous window failed";return false;}
@@ -1487,6 +1488,9 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     int front_pairs = 0, rope_pairs = 0;
 #endif
     // ---------------------------------------------------------------- pre(l, group): up to the ring
+    const bool wire = cyclic && gfx906_opt_in("STRATA_CYCLE_WIRE");
+    int pushing = -1;
+    bool pushed = false;
     auto pre = [&](int64_t l, int grp) -> bool {
         const int tb = tb_[grp], te = te_[grp], n = te - tb;
         const LoopStep* loop = loop_steps_ ? loop_steps_+(l-lb_) : nullptr;
@@ -2553,6 +2557,12 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             }
             if (phase_width)
                 qwen4_phase_trace_mark(Q4Phase::SharedWorkDone, T, int(l), step_ + kStepPos, sh_stream);
+            if (pushing >= 0 && l+1 == cycle::cuts[pushing+1]) {
+                if (!sh_fork || sh_fork_late || cvec().covers(l)) { err="cycle: invalid shared fork for wire"; return false; }
+                cycle_push_residual(cycle_box_->dev[device_][pushing].rows + size_t(tb)*HC*N,
+                                    Rt(tb), n*HC*N, sh_stream);
+                pushed = true;
+            }
             if (sh_fork) cudaEventRecord(ev_join_, sh_cs_);
         }
         phase_stamp(Q4Phase::SharedDone, int(l));
@@ -2860,6 +2870,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             }
             if (first == 0) micro_stamp(MicroTracePhase::WaitDone, grp);
             micro_stamp(MicroTracePhase::PayloadDone, grp);
+            pushed = false;
+            pushing = wire && limit<g.n_layers ? visit : -1;
             if (!pre(first, grp)) return false;
             for (int64_t l = first; l < limit; ++l) {
                 if (!post(l, grp)) return false;
@@ -2916,8 +2928,9 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 head_split_publish(packed, kEarlyInput, verdict_.producer+48, verdict_.producer, verdict_.scratch3, cs);
             }
             if (limit < g.n_layers) {
+                if (pushing >= 0 && !pushed) {err="cycle: unissued residual"; return false;}
                 float* hout = cyclic ? edges[visit].rows : hand_out_ + (size_t)hrow0 * HB;
-                handoff_publish_parts(hout + (size_t)tb * HC * N, Rt(tb), (int64_t)n * HC * N,
+                handoff_publish_parts(hout + (size_t)tb * HC * N, Rt(tb), pushing>=0 ? 0 : (int64_t)n * HC * N,
                     hout + (size_t)T * HC * N + (size_t)tb * N, bo_ + tb * N, (int64_t)n * N,
                     hout + (size_t)T * (HC + 1) * N + (size_t)tb * HC, inj2_ + tb * HC, (int64_t)n * HC,
                     hcount_d_, cyclic?&edges[visit].ready:hflag_out_d_, uint32_t(grp + 1), cs, g_test_drop > 0 ? hdrop_d_ : nullptr);

@@ -1336,6 +1336,16 @@ __global__ void wait_flag_ge_stamped_kernel(const volatile uint32_t* flag, uint3
 }
 }  // namespace
 
+__global__ void cycle_push_residual_kernel(volatile float* dst,const float* r,int n) {
+    const int i=blockIdx.x*blockDim.x+threadIdx.x;
+    if (i<n) dst[i]=r[i];
+    __threadfence_system();
+}
+void cycle_push_residual(float* out,const float* r,int n,void* stream) {
+    cycle_push_residual_kernel<<<(n+255)/256,256,0,(cudaStream_t)stream>>>(out,r,n);
+    check("cycle_push_residual");
+}
+
 // One bounded acquire per CTA. Group slots are immutable after publication.
 // A timeout returns the entire CTA; the host rejects the whole window.
 __global__ void cycle_receive_kernel(float4* r, float4* bo, float4* inj, const float4* src,
@@ -1391,7 +1401,7 @@ void handoff_publish(float* dst, const float* a, int64_t na, const float* b, int
 void handoff_publish_parts(float* da, const float* a, int64_t na, float* db, const float* b, int64_t nb,
                            float* dc, const float* c, int64_t nc, uint32_t* counter, uint32_t* flag,
                            uint32_t value, void* stream, const uint32_t* drop) {
-    if (!da || !a || !db || !b || !dc || !c || !counter || !flag || na <= 0 || nb <= 0 || nc <= 0 ||
+    if (!da || !a || !db || !b || !dc || !c || !counter || !flag || na < 0 || nb <= 0 || nc <= 0 ||
         value < 1 || value > 4) {
         std::fprintf(stderr, "handoff_publish_parts: invalid arguments\n");
         std::exit(1);
