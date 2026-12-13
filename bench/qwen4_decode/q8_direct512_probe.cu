@@ -108,12 +108,17 @@ struct Arm {
             else if(test<4) b[e]=test==3?256:-1;
             else if(test==4) std::swap(b[e],b[0]);
             else std::swap(c[b[e]],c[b[0]]);
-            ids.put(a); res.put(b); off.put(c); poison(); launch(); join();
+            ids.put(a); res.put(b); off.put(c); poison();
+            // Every group reuses the same HQ storage. Establish the witness
+            // after earlier pairs have written it, not before the whole graph.
+            for(int g=0;g<groups-1;++g) direct(g);
+            join(); auto prior=scratch.get(); clear();
+            poison(); launch(); join();
             uint32_t err; std::memcpy(&err,error.get().data(),4);
             auto bytes=parts.get(), temp=scratch.get();
             auto untouched=[](const uint8_t* p,size_t size){return std::all_of(p,p+size,[](uint8_t v){return v==255;});};
             if(err!=1 || !untouched(bytes.data()+row*N*4,N*4) ||
-               !untouched(temp.data()+3*entries*H*4+(entries-1)*576,576)) fail("bad route not rejected before write");
+               std::memcmp(temp.data()+3*entries*H*4+(entries-1)*576,prior.data()+3*entries*H*4+(entries-1)*576,576)) fail("bad route not rejected before write");
             ids.put(routes); res.put(slots); off.put(offsets); clear(); repeat();
         }
     }
