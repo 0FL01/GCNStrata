@@ -29,6 +29,81 @@ def observe(source=None, row=None):
     return observer.finish(request() if row is None else row)
 
 
+def cycle_frames(cycle):
+    frames, states = [], []
+    # Fixed disjoint inventory, independent of observer visit boundaries.
+    layout = ([0, 1, 9, 10, 11, 21, 22, 31, 32, 33],
+              [2, 3, 12, 13, 14, 23, 24, 25, 34, 35],
+              [4, 5, 15, 16, 17, 26, 27, 28, 36, 37],
+              [6, 7, 8, 18, 19, 20, 29, 30, 38, 39])
+    rows = {int(x['layer']): x for x in g.inventory()}
+    slot = 0
+    for d in range(4):
+        layers = layout[d] if cycle == '1' else range(10*d, 10*d+10)
+        qsa = [l for l in layers if l % 4 == 3]
+        owner = dict(owner=str(d), device=str(d), layers=f'{10*d}:{10*d+10}',
+                     qsa=str(len(qsa)), gdn_rows=str(10-len(qsa)))
+        state = dict.fromkeys(g.q.COMMITTED, '0')
+        state.update(L='287', kv=cycle, gdn=cycle)
+        states.append(dict(owner=owner, state=state))
+        frames += [g.OWNER + f'owner={d}', g.STATE + 'L=287']
+        for l in qsa:
+            frames.append(g.QSA + f'version=1 cycle={cycle} owner={d} device={d} layer={l} storage={slot} L=287 '
+                          + ' '.join(f'{k}={l:016x}' for k in g.QSA_HASHES))
+            slot += 1
+        for l in layers:
+            if l in rows:
+                row = dict(rows[l], owner=str(d), device=str(d), layers=owner['layers'], L='287', hash=f'{l:016x}')
+                frames.append(g.LAYER + ' '.join(k + '=' + row[k] for k in g.FIELDS))
+    return frames + [g.COMPLETE + 'version=1 owners=4 rows=30 L=287'], states
+
+
+def cycle_request(cycle, frames=None):
+    source, states = cycle_frames(cycle)
+    observer = g.Observer(cycle)
+    for line in source if frames is None else frames:
+        observer.feed(line)
+    return observer.finish(dict(request(), states=states))
+
+
+class CycleTests(unittest.TestCase):
+    def test_compare_every_committed_component(self):
+        ref, live = cycle_request('0'), cycle_request('1')
+        self.assertNotEqual(g.q.committed(ref), g.q.committed(live))
+        self.assertTrue(g.compare_committed(ref, live))
+        self.assertTrue(g.compare(ref, live))
+        for group, key in [('layers', 'hash')] + [('qsa', k) for k in g.QSA_HASHES]:
+            bad = copy.deepcopy(live)
+            bad['full_gdn_state'][group][-1][key] = 'f' * 16
+            with self.subTest(key=key), self.assertRaises(RuntimeError):
+                g.compare_committed(ref, bad)
+        for key in ('ple', 'ple_prev', 'L', 'gdn', *g.QSA_HASHES):
+            bad = copy.deepcopy(live)
+            bad['states'][1]['state'][key] = 'changed'
+            self.assertFalse(g.compare_committed(live, bad))
+            if key in ('ple', 'ple_prev', 'L'):
+                self.assertFalse(g.compare_committed(ref, bad))
+
+    def test_wrong_layout_or_storage_and_missing_witness_fail(self):
+        frames, _ = cycle_frames('1')
+        for wrong in (cycle_frames('0')[0], lines(), frames[:2] + frames[3:],
+                      frames[:2] + frames[2:3] + frames[2:]):
+            with self.assertRaises(RuntimeError):
+                cycle_request('1', wrong)
+        for old, new in [('storage=0', 'storage=1'), ('cycle=1', 'cycle=0'), ('layer=11', 'layer=3'),
+                         ('device=0', 'device=1'), ('L=287', 'L=286'), ('kv=0', 'kv=')]:
+            bad = list(frames)
+            bad[2] = bad[2].replace(old, new)
+            with self.subTest(old=old), self.assertRaises(RuntimeError):
+                cycle_request('1', bad)
+
+    def test_prefill_stop_has_no_state(self):
+        a, b = [g.Observer(c).finish(dict(request(), finish='cancel', read_n=64, generated=0, states=[]))
+                for c in ('0', '1')]
+        self.assertTrue(g.compare_committed(a, b))
+        self.assertFalse(g.compare(a, b))
+
+
 class FullStateTests(unittest.TestCase):
     def native_frames(self):
         frames = []

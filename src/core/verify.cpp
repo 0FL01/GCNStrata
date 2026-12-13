@@ -4,6 +4,7 @@
 #include "strata/kernels/dflash_qwen.hpp"
 #include "strata/kernels/gfx_arch.hpp"
 #include "strata/core/verify.hpp"
+#include "strata/core/swift_cycle.hpp"
 #include "swift_early.hpp"
 #include "strata/kernels/qwen4_phase_trace.hpp"
 #include "strata/core/loop_plan.hpp"
@@ -57,6 +58,7 @@
 #include <atomic>
 #include <map>
 #include <mutex>
+#include <charconv>
 #include <string>
 #include <optional>
 #include <thread>
@@ -71,6 +73,15 @@
 
 namespace strata::core {
 namespace {
+
+// Only exact snapshots and packed sidecars use local ordinals. Resident
+// tables, DIRECT512 masks and kernel dispatch always use physical layers.
+inline int expert_layer(int device, int lb, int i) {
+    return cycle::enabled() ? cycle::layer(device, i) : lb + i;
+}
+inline uint64_t exact_owner_mask(int device, int lb) {
+    return cycle::enabled() ? cycle::mask(device) : uint64_t(0x3ff) << lb;
+}
 
 constexpr float EPS = 1e-6f;
 using Clock = std::chrono::steady_clock;
@@ -399,7 +410,11 @@ void diag_active_verifier(std::FILE* f) {
 // #267: every live verifier (a layer split has one per stage), for the release before the engine ends
 constexpr int kLiveMax = 16;
 std::atomic<Verifier*> g_live[kLiveMax];
+// Do not let destruction reclaim a registered verifier during watchdog release.
+// Only the fatal callback and unregistration take this lock, never a window.
+std::mutex g_live_teardown;
 void release_live_verifiers(std::FILE* f) {
+    const std::lock_guard<std::mutex> guard(g_live_teardown);
     for (auto& slot : g_live) if (auto* v=slot.load()) v->signal_gpu_waits();
     for (auto& slot : g_live)
         if (Verifier* v = slot.load()) {
@@ -441,6 +456,15 @@ const int64_t g_test_stall = [] {
 // a host that is gone (a killed process must not leave a kernel spinning on its card).
 const unsigned long long g_split_wait_ns = [] {
     const char* e = std::getenv("STRATA_SPLIT_WAIT_MS");
+    if (e && cycle::enabled()) {
+        // A cyclic failure may encounter several consecutive waits. Never
+        // accept an unbounded wait or a larger budget than the default.
+        unsigned ms = 0;
+        const char* end = e + std::strlen(e);
+        const auto parsed = std::from_chars(e, end, ms);
+        if (parsed.ec != std::errc{} || parsed.ptr != end || !ms || ms > 30000) return 0ull;
+        return ms * 1000000ull;
+    }
     return (unsigned long long) (e != nullptr ? std::atoll(e) : 30000) * 1000000ull;
 }();
 // test hook: STRATA_TEST_HANDOFF_DROP=N - the writing stage's N-th window (1-based) leaves its hand-off flag down, as
@@ -451,8 +475,64 @@ const int64_t g_test_drop = [] {
 }();
 }  // namespace
 
+// Acyclic logical edges despite the physical 3 -> 0 wrap. All consumers
+// are bounded, one owner stream per device. Keep storage until ALL owner
+// graphs have disappeared; a failed drain must never recycle the mapping.
+struct Verifier::CycleBox {
+    struct Wire {
+        alignas(64) uint32_t ready;
+        alignas(64) uint32_t error[80];
+        alignas(64) float rows[8*(5*2048+4)];
+    };
+    Wire* host = nullptr;
+    Wire* dev[4] = {};
+    std::atomic<bool> lost{false};
+    ~CycleBox() { if (host && !lost.load()) cudaFreeHost(host); }
+    void release() {
+        lost.store(true);
+        for (int i=0;i<cycle::edges;++i) __atomic_store_n(&host[i].ready,UINT32_MAX,__ATOMIC_RELEASE);
+    }
+};
+
+bool Verifier::cycle_prepare(std::string& err) {
+    if (!cycle_box_) {
+        auto box=std::make_shared<CycleBox>();
+        constexpr size_t bytes=cycle::edges*sizeof(CycleBox::Wire);
+        if (cudaHostAlloc((void**)&box->host,bytes,cudaHostAllocMapped|cudaHostAllocPortable)!=cudaSuccess) {
+            err="cycle: host allocation";return false;
+        }
+        std::memset(box->host,0,bytes);
+        int k=0;
+        for (auto v=this;v;v=v->next_,++k) {
+            const OnDevice on(k);
+            if(k>=4 || v->device_!=k || !SwiftEarly::selected(k) || !v->hcount_d_ || v->released_ ||
+               !v->ar_on() || v->lb_!=10*k || v->le_!=10*k+10 || v->max_t_>8 ||
+               cudaHostGetDevicePointer((void**)&box->dev[k],box->host,0)!=cudaSuccess) {
+                err="cycle: expected four ordered resident owners";return false;
+            }
+        }
+        if(k!=4) {err="cycle: incomplete chain";return false;}
+        for (auto v=this; v; v=v->next_) {
+            v->cycle_box_ = box;
+            v->cycle_cancel_.store(box.get(), std::memory_order_release);
+        }
+        std::fprintf(stderr,"SWIFT_CYCLE visits=%d edges=%d groups=4 rx=1\n",cycle::visits,cycle::edges);
+    }
+    if(cycle_box_->lost.load() || released_) {err="cycle: previous window failed";return false;}
+    for(int i=0;i<cycle::edges;i++) {
+        auto& e=cycle_box_->host[i];
+        std::memset(e.error,0,sizeof(e.error));
+        __atomic_store_n(&e.ready,0u,__ATOMIC_RELEASE);
+    }
+    _mm_sfence();
+    // A concurrent watchdog can have raised the words during the reset.
+    if (cycle_box_->lost.load() || released_) { err="cycle: released during preparation"; return false; }
+    return true;
+}
+
 void Verifier::signal_gpu_waits() {
     released_.store(true);
+    if (auto* box = cycle_cancel_.load(std::memory_order_acquire)) box->release();
     ep_helper_.signal();
     dense_peers_.signal();
     if (auto* world = ep_window_cancel_.load(std::memory_order_acquire)) world->signal();
@@ -574,9 +654,12 @@ Verifier::~Verifier() {
     const OnDevice owner(device_);
     const Verifier* self = this;
     g_diag_verifier.compare_exchange_strong(self, nullptr);
-    for (auto& slot : g_live) {
-        Verifier* me = this;
-        slot.compare_exchange_strong(me, nullptr);
+    {
+        const std::lock_guard<std::mutex> guard(g_live_teardown);
+        for (auto& slot : g_live) {
+            Verifier* me = this;
+            slot.compare_exchange_strong(me, nullptr);
+        }
     }
     ep_helper_.signal();
     dense_peers_.signal();
@@ -584,6 +667,7 @@ Verifier::~Verifier() {
     if (ep_window_) ep_window_->signal();
     if (cs_ && (!SwiftEarly::selected(device_) || cudaStreamSynchronize(cs_) != cudaSuccess)) {
         owner_lost_ = true;
+        if (cycle_box_) cycle_box_->release();
         if (swift_early_) swift_early_->abort_window();
     }
     (void)ep_helper_.drain(5000);
@@ -623,6 +707,7 @@ Verifier::~Verifier() {
     if (side2_) cudaStreamDestroy(side2_);
     for (cudaEvent_t e : {mfork_, mjoin_, pfork_, pjoin_})
         if (e) cudaEventDestroy(e);
+    if (sink_ev_) cudaEventDestroy(sink_ev_);
     if (commit_done_) cudaEventDestroy(commit_done_);
     if (ev_done_) cudaEventDestroy(ev_done_);
     if (ev_commit_) cudaEventDestroy(ev_commit_);
@@ -664,6 +749,10 @@ bool Verifier::set_logit_bias(const std::vector<float>& bias, std::string& err) 
 
 bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState& ss, const VerifyHits& hits,
                     const NativeHead* head, int max_t, std::string& err) {
+    if (cycle::enabled() && !g_split_wait_ns) {
+        err = "cycle: STRATA_SPLIT_WAIT_MS must be an integer in 1..30000";
+        return false;
+    }
     g_diag_verifier.store(this);
     diag_verify_fn().store(&diag_active_verifier);
     bool registered=false;
@@ -671,6 +760,7 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         Verifier* none = nullptr;
         if (slot.load() == this || slot.compare_exchange_strong(none, this)) { registered=true; break; }
     }
+    if (cycle::enabled() && !registered) { err="cycle: verifier exceeds the #267 peer registry"; return false; }
     if (loop_steps_ && always_publish_ && !registered) { err="Loop verifier exceeds the #267 peer registry"; return false; }
     release_gpu_fn().store(&release_live_verifiers);
     const bool device_ok = cudaGetDevice(&device_) == cudaSuccess;   // this stage's actual device
@@ -884,7 +974,7 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         return false;
     }
     cudaMemset(arena_, 0, count.used);
-    if (hflag_out_d_ != nullptr && hcount_d_ == nullptr) {   // the overlapped split's hand-off counter
+    if ((hflag_out_d_ != nullptr || cycle::enabled()) && hcount_d_ == nullptr) {   // the overlapped split's hand-off counter
         if (cudaMalloc((void**) &hcount_d_, 64) != cudaSuccess) { err = "verify: hand-off counter allocation failed"; return false; }
         cudaMemset(hcount_d_, 0, 64);
         if (!mapped(64, (void**) &hdrop_h_, (void**) &hdrop_d_)) { err = "verify: hand-off test word allocation failed"; return false; }
@@ -974,7 +1064,11 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
             if (!okb) { cudaGetLastError(); df_branch_ = false; }
         }
     }
-    // Check whether 100% of experts across [lb_, le_) are resident in this stage's VRAM cache.
+    if (cycle::enabled() && (g.n_layers != 40 || device_ < 0 || device_ > 3 || lb_ != 10*device_ || le_ != lb_+10)) {
+        err = "verify: cyclic expert residency requires four ten-slot owners";
+        return false;
+    }
+    // Check whether 100% of this owner's experts are resident in its VRAM cache.
     // When true, every layer plans on device and writes directly into parts_ without any CPU doorbells,
     // wait_flag_ge spins, PCIe empty launches, or moe_hit_add copies.
     all_resident_ = false;
@@ -985,7 +1079,8 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         const char* v_ar = std::getenv("STRATA_VERIFY_ALL_RESIDENT");
         if (v_ar == nullptr || std::atoi(v_ar) != 0) {
             bool all_ok = true;
-            for (int64_t l = lb_; l < le_ && all_ok; ++l) {
+            for (int i = 0; i < le_ - lb_ && all_ok; ++i) {
+                const int l = expert_layer(device_, lb_, i);
                 for (int64_t e = 0; e < g.n_expert; ++e) {
                     if (hits.h_res[l * g.n_expert + e] < 0) {
                         all_ok = false;
@@ -1044,7 +1139,8 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
             g.n_embd == 2048 && g.n_ff == 512 && ss.k == 8 && hits.n_slots > 0 && hits.n_slots <= INT32_MAX &&
             layout.native && layout.fmt.size() == 40 && layout.bytes.size() == 40 &&
             (!hits.slot_off || slot_off_d_) && !qwen4_affine_gu::requested() && !gfx906_opt_in("STRATA_Q4_KQUANT_REUSE")) {
-            for (int l = int(lb_); l < le_; ++l) {
+            for (int i = 0; i < le_ - lb_; ++i) {
+                const int l = expert_layer(device_, lb_, i);
                 const auto& f = layout.fmt[l];
                 const bool selected = l < 8 ? iq4 && f.gu_type == 23 :
                                       l < 32 ? q4 && f.gu_type == 12 : q5 && f.gu_type == 13;
@@ -1052,7 +1148,7 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
                     (slot_off_d_ || size_t(hits.blob) >= f.bytes)) direct512_layers_ |= uint64_t(1) << l;
             }
         }
-        std::fprintf(stderr, "strata: direct512 dev=%d layers=[%lld,%lld) slots=%lld offsets=%d init_resident=%d eligible=0x%010llx\n",
+        std::fprintf(stderr, "strata: direct512 dev=%d storage=[%lld,%lld) slots=%lld offsets=%d init_resident=%d eligible=0x%010llx\n",
             device_, (long long)lb_, (long long)le_, (long long)hits.n_slots, !!slot_off_d_, all_resident_,
             (unsigned long long)direct512_layers_);
     }
@@ -1160,7 +1256,9 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     const bool micro_requested = qwen4_micro_pipeline_requested();
     const int G = micro_requested ? qwen4_micro_pipeline_groups(T, qwen4_micro_pipeline_setting()) :
                                    (split_ && T >= 2 && !batch_rec_) ? 2 : 1;
-    const bool micro = micro_requested && G > 1;
+    const bool cyclic=cycle::enabled();
+    if(cyclic && (!cycle_box_ || !micro_requested || g_split_wait_ns==0)) {err="cycle: missing bounded edges";return false;}
+    const bool micro = micro_requested && (G > 1 || cyclic);
     const bool tile_requested = fused_gr_tile32_requested();
     const bool tile_window = tile_requested && !batch_rec_ && !loop_steps_ && !remote_opt_ && !prof_on_ &&
                              !qcnt_ && hcs_ && strata::kernels::cpu::expert_layout().native;
@@ -1255,7 +1353,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     // Require the selected exact path on a width change (including T1).
     if (!exact_slots_.empty()) {
         for (int group=0; group<G; ++group)
-            if (!direct512(lb_,te_[group]-tb_[group]) || direct512_layers_!=(uint64_t(0x3ff)<<lb_)) {
+            if (!direct512(expert_layer(device_,lb_,0),te_[group]-tb_[group]) ||
+                direct512_layers_!=exact_owner_mask(device_,lb_)) {
                 err="verify: exact owner lost its direct resident schedule";
                 return false;
             }
@@ -1367,7 +1466,11 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     {
         int64_t qi = 0, gi = 0;
         for (int64_t l = 0; l < g.n_layers; ++l) {
-            if (is_qsa_layer(g, l)) qsa_idx[(size_t) l] = qi++;
+            if (cyclic) {
+                if (cycle::owner(l)!=device_) continue;
+                if (is_qsa_layer(g,l)) qsa_idx[l]=cycle::qidx(l);
+                else gdn_idx[l]=cycle::gidx(l);
+            } else if (is_qsa_layer(g, l)) qsa_idx[(size_t) l] = qi++;
             else gdn_idx[(size_t) l] = gi++;
         }
     }
@@ -2585,15 +2688,19 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
             } else if (direct512(l, n)) {
                 Q4PhaseExpertScope phase_scope(phase_width, T, int(l), step_ + kStepPos, cs);
-                if (down5_layer(l)) {
+                // Keep physical l for Furnace/Edge and source guards; only the bank is compact.
+                const int i = cycle::enabled() ? cycle::slot(int(l)) : int(l);
+                if (cycle::enabled() ? down5_bank_ && i < 8 : down5_layer(l)) {
+                    const size_t first = size_t(i-down5_first_)*256;
                     native_qwen4_down5(int(l),lay.fmt[l].gu_type,ids_+tb*K,n,hits_.d_res+l*NE,hits_.cache_base,
-                        slot_off_d_,down5_bank_+size_t(l-down5_first_)*256*kDown5Bytes,
-                        down5_sources_+size_t(l-down5_first_)*256,nat_xq_+size_t(tb)*(N/32)*36,
+                        slot_off_d_,down5_bank_+first*kDown5Bytes,
+                        down5_sources_+first,nat_xq_+size_t(tb)*(N/32)*36,
                         hit_scratch_,parts_out,m_plan_err_,cs);
-                } else if (tail56_layer(l)) {
+                } else if (cycle::enabled() ? tail56_bank_ && i >= 8 : tail56_layer(l)) {
+                    const size_t first = size_t(i-tail56_first_)*256;
                     native_qwen4_tail56(lay.fmt[l].gu_type,ids_+tb*K,n,hits_.d_res+l*NE,hits_.cache_base,
-                        slot_off_d_,tail56_bank_+size_t(l-tail56_first_)*256*kTail56Bytes,
-                        tail56_sources_+size_t(l-tail56_first_)*256,nat_xq_+size_t(tb)*(N/32)*36,
+                        slot_off_d_,tail56_bank_+first*kTail56Bytes,
+                        tail56_sources_+first,nat_xq_+size_t(tb)*(N/32)*36,
                         hit_scratch_,parts_out,m_plan_err_,cs);
                 } else {
                     native_qwen4_direct512(lay.fmt[l].gu_type, ids_ + tb * K, n, hits_.d_res + l * NE, int(hits_.n_slots),
@@ -2730,11 +2837,20 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         err = "Swift early requires materialized paired final residuals"; return false;
     }
     if (micro) {
-        // Publish each known group through the stage in canonical row order.
-        for (int grp = 0; grp < G; ++grp) {
+        // One FIFO per card. Each visit finishes all its groups before the
+        // same owner is revisited four stages later. No inter-queue spin.
+        for (int pass=0; pass<(cyclic?cycle::passes:1); ++pass) for (int grp = 0; grp < G; ++grp) {
+            const int visit=4*pass+device_;
+            const auto first=cyclic?cycle::begin(device_,pass):lb_;
+            const auto limit=cyclic?cycle::end(device_,pass):le_;
+            auto edges=cyclic?cycle_box_->dev[device_]:nullptr;
             const int tb = tb_[grp], n = te_[grp] - tb;
             micro_stamp(MicroTracePhase::GroupEntry, grp);
-            if (lb_ > 0) {
+            if (first > 0 && cyclic) {
+                cycle_receive(Rt(tb),bo_+tb*N,inj2_+tb*HC,edges[visit-1].rows,tb,n,T,
+                              &edges[visit-1].ready,grp+1,edges[visit-1].error,g_split_wait_ns,cs);
+                micro_stamp(MicroTracePhase::WaitDone, grp);
+            } else if (first > 0) {
                 const float* hin = hand_in_ + (size_t)hrow0 * HB;
                 wait_handoff(hflag_in_d_, uint32_t(grp + 1), herr_d_, g_split_wait_ns, cs);
                 micro_stamp(MicroTracePhase::WaitDone, grp);
@@ -2742,15 +2858,15 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 copy_from_mapped(bo_ + tb * N, hin + (size_t)T * HC * N + (size_t)tb * N, (int64_t)n * N, cs);
                 copy_from_mapped(inj2_ + tb * HC, hin + (size_t)T * (HC + 1) * N + (size_t)tb * HC, (int64_t)n * HC, cs);
             }
-            if (lb_ == 0) micro_stamp(MicroTracePhase::WaitDone, grp);
+            if (first == 0) micro_stamp(MicroTracePhase::WaitDone, grp);
             micro_stamp(MicroTracePhase::PayloadDone, grp);
-            if (!pre(lb_, grp)) return false;
-            for (int64_t l = lb_; l < le_; ++l) {
+            if (!pre(first, grp)) return false;
+            for (int64_t l = first; l < limit; ++l) {
                 if (!post(l, grp)) return false;
-                if (l + 1 < le_ && !pre(l + 1, grp)) return false;
+                if (l + 1 < limit && !pre(l + 1, grp)) return false;
             }
             micro_stamp(MicroTracePhase::ComputeDone, grp);
-            if (early_pair && grp == 0) {
+            if (early_pair && grp == 0 && limit==g.n_layers) {
                 // No pending residual, no changes to canonical scratch, flags or final head.
                 const auto* hn = wt.find("output_hc_norm.weight");
                 const auto* hd = wt.find("output_hc_down.weight");
@@ -2799,12 +2915,12 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 native_quantize_q8_1(mixed, packed, (int)N, 2, cs);
                 head_split_publish(packed, kEarlyInput, verdict_.producer+48, verdict_.producer, verdict_.scratch3, cs);
             }
-            if (le_ < g.n_layers) {
-                float* hout = hand_out_ + (size_t)hrow0 * HB;
+            if (limit < g.n_layers) {
+                float* hout = cyclic ? edges[visit].rows : hand_out_ + (size_t)hrow0 * HB;
                 handoff_publish_parts(hout + (size_t)tb * HC * N, Rt(tb), (int64_t)n * HC * N,
                     hout + (size_t)T * HC * N + (size_t)tb * N, bo_ + tb * N, (int64_t)n * N,
                     hout + (size_t)T * (HC + 1) * N + (size_t)tb * HC, inj2_ + tb * HC, (int64_t)n * HC,
-                    hcount_d_, hflag_out_d_, uint32_t(grp + 1), cs, g_test_drop > 0 ? hdrop_d_ : nullptr);
+                    hcount_d_, cyclic?&edges[visit].ready:hflag_out_d_, uint32_t(grp + 1), cs, g_test_drop > 0 ? hdrop_d_ : nullptr);
             }
             micro_stamp(MicroTracePhase::PublishDone, grp);
         }
@@ -3004,16 +3120,18 @@ std::string Verifier::profile_report() {
     return out;
 }
 
-// #871: is the zero-doorbell graph right for the next window?  Only while every expert of [lb_, le_) is in VRAM now
+// #871: is the zero-doorbell graph right for the next window?  Only while every owned expert is in VRAM now
 // (the host table is the one the device copy was uploaded from; a loan, a VRAM shrink or a swap in flight has
 // marked some -1).  Not: the doorbell graph, which asks the pool for what the device does not hold.
 void Verifier::refresh_ar() {
     if (!all_resident_ || h_res_ == nullptr || g_ == nullptr) return;
     const int64_t ne = g_->n_expert;
-    const int32_t* r = h_res_ + lb_ * ne;
-    const int64_t n = (le_ < 0 ? g_->n_layers : le_) * ne - lb_ * ne;
+    const int64_t count = (le_ < 0 ? g_->n_layers : le_) - lb_;
     int32_t lo = 0;
-    for (int64_t i = 0; i < n; ++i) lo = std::min(lo, r[i]);
+    for (int i = 0; i < count; ++i) {
+        const int32_t* r = h_res_ + expert_layer(device_, lb_, i) * ne;
+        for (int64_t e = 0; e < ne; ++e) lo = std::min(lo, r[e]);
+    }
     const bool off = lo < 0;
     if (off != ar_off_) {
         ar_off_ = off;
@@ -3024,6 +3142,10 @@ void Verifier::refresh_ar() {
 }
 
 void Verifier::hs_free() {
+    // The same-device comparison verifier is never initialized on real PP4.
+    // Both setup paths acquire their first resource before creating helpers.
+    if (!hs_done_ && !hs_in_h_ && !hs_ctr_ && !hs_stage_ && !hs_stat_ &&
+        !hs_seq_h_ && !hs_err_h_ && !top_results_ && !verdict_.host) return;
     const OnDevice owner(device_);
     const NativeHead::Split* sp = head_ != nullptr ? &head_->split() : nullptr;
     bool drained = !owner_lost_ && SwiftEarly::selected(device_);
@@ -3261,22 +3383,24 @@ bool Verifier::prepare_exact(bool down, bool tail, size_t arena_bytes, size_t re
     if (!layout.native || layout.fmt.size()!=40 || layout.bytes.size()!=40 ||
         hits_.slot_off[0] || hits_.slot_off[2560]!=arena_bytes)
         return reject("inconsistent native bank extents");
-    if (direct512_layers_ != (uint64_t(0x3ff) << lb_)) return reject("incomplete DIRECT512 mask");
+    if (direct512_layers_ != exact_owner_mask(device_,lb_)) return reject("incomplete DIRECT512 mask");
     std::array<unsigned long long,2560> offsets;
     if (cudaMemcpy(offsets.data(),slot_off_d_,sizeof offsets,cudaMemcpyDeviceToHost)!=cudaSuccess ||
         !std::equal(offsets.begin(),offsets.end(),hits_.slot_off)) return reject("slot offsets mismatch");
     auto& slots=exact_slots_;
     slots.resize(2560);
-    if (cudaMemcpy(slots.data(), hits_.d_res + lb_*256, slots.size()*sizeof(int32_t), cudaMemcpyDeviceToHost)!=cudaSuccess ||
-        !std::equal(slots.begin(),slots.end(),h_res_ + lb_*256)) return reject("resident map mismatch");
     std::array<bool,2560> seen{};
-    for (int l=int(lb_); l<le_; l++) {
+    for (int i=0; i<10; i++) {
+        const int l=expert_layer(device_,lb_,i);
+        auto* row=slots.data()+i*256;
+        if (cudaMemcpy(row,hits_.d_res+l*256,256*sizeof(int32_t),cudaMemcpyDeviceToHost)!=cudaSuccess ||
+            !std::equal(row,row+256,h_res_+l*256)) return reject("resident map mismatch");
         const auto& f=layout.fmt[l];
         if (!(direct512_layers_ & (uint64_t(1)<<l)) || !qwen4_direct512_layout(f) ||
             f.gu_type!=(l<8?23:l<32?12:13) || f.d_type!=(l<32?13:14) || f.bytes!=layout.bytes[l])
             return reject("requires all three original R7 DIRECT512 layouts");
         for (int e=0;e<256;e++) {
-            int slot=slots[(l-lb_)*256+e];
+            int slot=row[e];
             if (unsigned(slot)>=2560 || seen[slot]) return reject("missing or duplicate slot");
             seen[slot]=true;
             const auto begin=hits_.slot_off[slot], end=hits_.slot_off[slot+1];
@@ -3286,8 +3410,8 @@ bool Verifier::prepare_exact(bool down, bool tail, size_t arena_bytes, size_t re
     }
     exact_reserve_=reserve;
     if (down) {
-        down5_first_=int(lb_);
-        const int limit=std::min(32,int(le_));
+        down5_first_=cycle::enabled() ? 0 : int(lb_);
+        const int limit=cycle::enabled() ? 8 : std::min(32,int(le_));
         const size_t bank_bytes=size_t(limit-down5_first_)*256*kDown5Bytes;
         const size_t map_bytes=size_t(limit-down5_first_)*256*sizeof(const uint8_t*);
         const size_t bytes=bank_bytes+map_bytes+sizeof(uint32_t);
@@ -3303,8 +3427,9 @@ bool Verifier::prepare_exact(bool down, bool tail, size_t arena_bytes, size_t re
         down5_sources_=reinterpret_cast<const uint8_t**>(down5_bank_+bank_bytes);
         auto* status=reinterpret_cast<uint32_t*>(down5_bank_+bank_bytes+map_bytes);
         if (cudaMemsetAsync(status,0,sizeof *status,cs_)!=cudaSuccess) return reject("pack status init");
-        for (int l=down5_first_;l<limit;l++) {
-            const size_t first=size_t(l-down5_first_)*256;
+        for (int i=down5_first_;i<limit;i++) {
+            const int l=cycle::enabled() ? cycle::layer(device_,i) : i;
+            const size_t first=size_t(i-down5_first_)*256;
             if (!qwen4_down5_pack(hits_.d_res+l*256,hits_.cache_base,slot_off_d_,layout.fmt[l].down_off,
                                   down5_bank_+first*kDown5Bytes,down5_sources_+first,status,cs_))
                 return reject("pack launch");
@@ -3314,13 +3439,13 @@ bool Verifier::prepare_exact(bool down, bool tail, size_t arena_bytes, size_t re
             cudaMemcpy(&failed,status,sizeof failed,cudaMemcpyDeviceToHost)!=cudaSuccess || failed)
             return reject("pack failed or invalid slot");
         if (cudaMemGetInfo(&after,&total)!=cudaSuccess || after<floor) return reject("post-pack reserve");
-        std::fprintf(stderr,"DOWN5_EXACT_READY dev=%d layers=[%d,%d) down_bytes=%zu metadata=%zu free_before=%zu "
+        std::fprintf(stderr,"DOWN5_EXACT_READY dev=%d %s=[%d,%d) down_bytes=%zu metadata=%zu free_before=%zu "
                             "free_after=%zu startup_floor=%zu gu=original schedule=MICRO4-PW0\n",
-                     device_,down5_first_,limit,bank_bytes,bytes-bank_bytes,before,after,floor);
+                     device_,cycle::enabled()?"slots":"layers",down5_first_,limit,bank_bytes,bytes-bank_bytes,before,after,floor);
     }
-    if (tail && device_==3) {
-        tail56_first_=32;
-        const int limit=40;
+    if (tail && (cycle::enabled() || device_==3)) {
+        tail56_first_=cycle::enabled() ? 8 : 32;
+        const int limit=cycle::enabled() ? 10 : 40;
         const size_t bank_bytes=size_t(limit-tail56_first_)*256*kTail56Bytes;
         const size_t map_bytes=size_t(limit-tail56_first_)*256*sizeof(const uint8_t*);
         const size_t bytes=bank_bytes+map_bytes+sizeof(uint32_t);
@@ -3336,8 +3461,9 @@ bool Verifier::prepare_exact(bool down, bool tail, size_t arena_bytes, size_t re
         tail56_sources_=reinterpret_cast<const uint8_t**>(tail56_bank_+bank_bytes);
         auto* status=reinterpret_cast<uint32_t*>(tail56_bank_+bank_bytes+map_bytes);
         if (cudaMemsetAsync(status,0,sizeof *status,cs_)!=cudaSuccess) return reject("pack status init");
-        for (int l=tail56_first_;l<limit;l++) {
-            const size_t first=size_t(l-tail56_first_)*256;
+        for (int i=tail56_first_;i<limit;i++) {
+            const int l=cycle::enabled() ? cycle::layer(device_,i) : i;
+            const size_t first=size_t(i-tail56_first_)*256;
             if (!qwen4_tail56_pack(hits_.d_res+l*256,hits_.cache_base,slot_off_d_,
                                   tail56_bank_+first*kTail56Bytes,tail56_sources_+first,status,cs_))
                 return reject("pack launch");
@@ -3347,9 +3473,9 @@ bool Verifier::prepare_exact(bool down, bool tail, size_t arena_bytes, size_t re
             cudaMemcpy(&failed,status,sizeof failed,cudaMemcpyDeviceToHost)!=cudaSuccess || failed)
             return reject("pack failed or invalid slot");
         if (cudaMemGetInfo(&after,&total)!=cudaSuccess || after<floor) return reject("post-pack reserve");
-        std::fprintf(stderr,"TAIL56_EXACT_READY dev=%d layers=[%d,%d) tail_bytes=%zu metadata=%zu free_before=%zu "
+        std::fprintf(stderr,"TAIL56_EXACT_READY dev=%d %s=[%d,%d) tail_bytes=%zu metadata=%zu free_before=%zu "
                             "free_after=%zu startup_floor=%zu schedule=MICRO4-PW0\n",
-                     device_,tail56_first_,limit,bank_bytes,bytes-bank_bytes,before,after,floor);
+                     device_,cycle::enabled()?"slots":"layers",tail56_first_,limit,bank_bytes,bytes-bank_bytes,before,after,floor);
     }
     return true;
 }
@@ -3573,8 +3699,8 @@ bool Verifier::capture_commit(std::string& err) {
         if (commit_batch && !loop_steps_) {
             int64_t n_gdn = 0;
             bool norms_ok = true;   // the per-layer loop checks each layer's ssm_norm.weight: keep that check
-            for (int64_t l = lb_; l < le_ && norms_ok; ++l)
-                if (!is_qsa_layer(g, l)) {
+            for (int64_t j = lb_; j < le_ && norms_ok; ++j)
+                if (const auto l=cycle::enabled()?cycle::layer(device_,j-lb_):j; !is_qsa_layer(g, l)) {
                     ++n_gdn;
                     norms_ok = need(LayerView(*wt_, l), "ssm_norm.weight", err) != nullptr;
                 }
@@ -3594,7 +3720,8 @@ bool Verifier::capture_commit(std::string& err) {
             int nq = 0;
             int64_t mc = -1;
             bool fits = true;
-            for (int64_t l = lb_, qi = qsa_index; l < le_ && fits; ++l) {
+            for (int64_t j = lb_, qi = qsa_index; j < le_ && fits; ++j) {
+                const auto l=cycle::enabled()?cycle::layer(device_,j-lb_):j;
                 if (!is_qsa_layer(g, l)) continue;
                 const WeightRef* wikn = need(LayerView(*wt_, l), "indexer.k_norm.weight", err);
                 if (!wikn) { ok = false; fits = false; break; }
@@ -3614,7 +3741,8 @@ bool Verifier::capture_commit(std::string& err) {
                 qsa_batched = true;
             }
         }
-        for (int64_t l = lb_; l < le_ && ok; ++l) {
+        for (int64_t j = lb_; j < le_ && ok; ++j) {
+            const auto l=cycle::enabled()?cycle::layer(device_,j-lb_):j;
             const LayerView v(*wt_, l);
             const auto* loop=loop_steps_ ? loop_steps_+(l-lb_) : nullptr;
             if (is_qsa_layer(g, l) && qsa_batched) {
@@ -3781,6 +3909,13 @@ bool Verifier::adapt_gate_wait(int32_t layer, std::string& err) {
 }
 
 bool Verifier::handoff_failed(std::string& err) const {
+    if (cycle_box_) {
+        // Cancellation raises ready without producing data or a timeout bit.
+        if (cycle_box_->lost.load() || released_) { err="cycle: released window"; return true; }
+        for (int i=(device_+3)%4;i<cycle::edges;i+=4) for (auto fault : cycle_box_->host[i].error) if (fault) {
+            err="cycle: timeout on edge "+std::to_string(i); return true;
+        }
+    }
     if (herr_h_ == nullptr || *(const volatile uint32_t*) herr_h_ == 0) return false;
     err = "verify: layer split: the hand-off into layer " + std::to_string(lb_) + " did not arrive within " +
           std::to_string(g_split_wait_ns / 1000000ull) + " ms (STRATA_SPLIT_WAIT_MS); the window was not used. "
@@ -3824,27 +3959,39 @@ bool Verifier::prelaunch(int T, const int32_t* tokens, int64_t pos0, std::string
     return true;
 }
 
+// The root outlives every prelaunch thread and recursive owner. A failed
+// launch, verification or partial commit must not reuse the epoch. Signal
+// every cyclic wait before any potentially blocking draft/helper drain.
+struct Verifier::TargetRound {
+    Verifier* root;
+    bool complete = false;
+    ~TargetRound() {
+        if (!root || complete) return;
+        for (auto* stage = root; stage; stage = stage->next_) {
+            stage->top_poisoned_ = true;
+            if (cycle::enabled()) stage->signal_gpu_waits();
+        }
+        if (root->swift_early_) root->swift_early_->abort_window();
+        for (auto* stage = root; stage; stage = stage->next_) {
+            if (stage->top_ready_ && !stage->top_drain())
+                std::fprintf(stderr, "target TP4: helper drain failed; restart required\n");
+        }
+    }
+};
+
 bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool, void* user, int32_t* out,
                    std::string& err) {
     if (top_poisoned_) { err = "target TP4: previous window failed; restart required"; return false; }
-    if (!top_chain_ || lb_ != 0) return run_window(T, tokens, pos0, pool, user, out, err);
-    // The root outlives every prelaunch thread and recursive owner. A failed
-    // window (including a partial helper launch) must not reuse the mailbox,
-    // counters or pending state. Drain all slots even if one sync fails.
-    struct TargetRound {
-        Verifier* root;
-        bool complete = false;
-        ~TargetRound() {
-            if (complete) return;
-            if (root->swift_early_) root->swift_early_->abort_window();
-            for (auto* stage = root; stage; stage = stage->next_) {
-                stage->top_poisoned_ = true;
-                if (stage->top_ready_ && !stage->top_drain())
-                    std::fprintf(stderr, "target TP4: helper drain failed; restart required\n");
-            }
-        }
-    } round{this};
-    round.complete = run_window(T, tokens, pos0, pool, user, out, err);
+    if (lb_ != 0 || (!top_chain_ && !cycle::enabled())) return run_window(T, tokens, pos0, pool, user, out, err);
+    TargetRound round{this};
+    try {
+        if (cycle::enabled() && !cycle_prepare(err)) return false;
+        round.complete = run_window(T, tokens, pos0, pool, user, out, err);
+    } catch (const std::exception& e) {
+        err = std::string("target TP4: window exception: ") + e.what();
+    } catch (...) {
+        err = "target TP4: unknown window exception";
+    }
     return round.complete;
 }
 
@@ -3893,10 +4040,16 @@ bool Verifier::run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiF
             const OnDevice on_stage(stage->device_);
             stage->refresh_ar();
             // Even a permutation with no -1 entries invalidates the immutable sidecar.
-            if (!exact_slots_.empty() && (stage->exact_slots_.size()!=2560 || !stage->h_res_ ||
-                std::memcmp(stage->h_res_+stage->lb_*256,stage->exact_slots_.data(),2560*sizeof(int32_t)))) {
-                err="verify: exact DIRECT512 resident mapping changed";
-                return false;
+            if (!exact_slots_.empty()) {
+                bool same = stage->exact_slots_.size()==2560 && stage->h_res_;
+                for (int i=0; same && i<10; ++i) {
+                    const int l=expert_layer(stage->device_,stage->lb_,i);
+                    same = !std::memcmp(stage->h_res_+l*256,stage->exact_slots_.data()+i*256,256*sizeof(int32_t));
+                }
+                if (!same) {
+                    err="verify: exact DIRECT512 resident mapping changed";
+                    return false;
+                }
             }
             if (qwen4_micro_pipeline_requested() && (!stage->ar_on() || stage->released_.load() ||
                 stage->primary_commit_live_ || (stage->next_ && !stage->chain_overlap()))) {
@@ -3951,14 +4104,14 @@ bool Verifier::run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiF
         const int64_t le = le_ < 0 ? g.n_layers : le_;
         bool owns = false;
         for (int k = 0; k < dq::kTaps; ++k)
-            owns = owns || (dq::kTapLayers[k] + 1 >= lb_ && dq::kTapLayers[k] + 1 < le);
+            owns = owns || (owns_tap(dq::kTapLayers[k] + 1));
         if (!owns) return true;
         if (sink_ev_ == nullptr && cudaEventCreateWithFlags(&sink_ev_, cudaEventDisableTiming) != cudaSuccess) {
             err = "verify: DFlash2 taps event";
             return false;
         }
         for (int k = 0; k < dq::kTaps; ++k)
-            if (dq::kTapLayers[k] + 1 >= lb_ && dq::kTapLayers[k] + 1 < le)
+            if (owns_tap(dq::kTapLayers[k] + 1))
                 dq::sink_stage_rows(taps_ + (size_t) k * g.n_embd, T, (int64_t) dq::kTaps * g.n_embd, (int) g.n_embd, k, pos0, cs_);
         if (cudaEventRecord(sink_ev_, cs_) != cudaSuccess) { err = "verify: DFlash2 taps event record"; return false; }
         return true;
@@ -4023,9 +4176,11 @@ bool Verifier::run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiF
         std::thread th;
         bool ok = true;
         bool handed = false;
+        std::exception_ptr thrown;
         std::string err;
         bool join(std::string& e) {
             if (th.joinable()) th.join();
+            if (thrown) std::rethrow_exception(thrown);
             if (!ok) e = err;
             return ok;
         }
@@ -4036,7 +4191,10 @@ bool Verifier::run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiF
     } nl;
     if (chain) {
         nl.next = next_;
-        nl.th = std::thread([&nl, T, tokens, pos0] { nl.ok = nl.next->prelaunch(T, tokens, pos0, nl.err); });
+        nl.th = std::thread([&nl, T, tokens, pos0] {
+            try { nl.ok = nl.next->prelaunch(T, tokens, pos0, nl.err); }
+            catch (...) { nl.thrown = std::current_exception(); }
+        });
     }
     volatile uint32_t* const seq = h_seq_;
     volatile uint32_t* const flag = h_flag_;
@@ -4156,6 +4314,9 @@ bool Verifier::run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiF
         nl.handed = true;
         ++windows;
         const bool ok = next_->run(T, tokens, pos0, pool, next_user_, out, err);
+        // A failed successor may never publish the input for our next pass.
+        // Wake the entire shared box before synchronizing this owner.
+        if (!ok && cycle_box_) cycle_box_->release();
         const OnDevice back(device_);
         const cudaError_t se = cudaStreamSynchronize(cs_);
         if (copy_used_) {
@@ -4466,6 +4627,10 @@ bool Verifier::can_defer_primary_commit(const PrimaryCommitContext& context) con
 
 bool Verifier::commit(int n_keep, std::string& err, const PrimaryCommitContext* context) {
     if (top_poisoned_) { err = "target TP4: cannot commit a failed window"; return false; }
+    TargetRound round{lb_ == 0 && top_chain_ ? this : nullptr};
+    if (cycle_box_ && (cycle_box_->lost.load() || released_)) {
+        err = "cycle: cannot commit a released window"; return false;
+    }
     const OnDevice on_device(device_);
     const bool defer_this = context != nullptr && can_defer_primary_commit(*context);
     if (primary_commit_live_ || (defer_this && commit_pending_)) {
@@ -4477,7 +4642,7 @@ bool Verifier::commit(int n_keep, std::string& err, const PrimaryCommitContext* 
         namespace dq = strata::kernels::dflash_qwen;
         const int64_t le = le_ < 0 ? g_->n_layers : le_;
         for (int k = 0; k < dq::kTaps; ++k)
-            if (dq::kTapLayers[k] + 1 >= lb_ && dq::kTapLayers[k] + 1 < le)
+            if (owns_tap(dq::kTapLayers[k] + 1))
                 dq::taps_dump_rows(taps_ + (size_t) k * g_->n_embd, n_keep, (int64_t) dq::kTaps * g_->n_embd,
                                    (int) g_->n_embd, k, last_pos0_, cs_);
     }
@@ -4488,7 +4653,10 @@ bool Verifier::commit(int n_keep, std::string& err, const PrimaryCommitContext* 
         if (se != cudaSuccess) { err = std::string("verify: DFlash2 taps copy: ") + cudaGetErrorString(se); return false; }
         const int64_t le = le_ < 0 ? g_->n_layers : le_;
         for (int k = 0; k < dq::kTaps; ++k)
-            if (dq::kTapLayers[k] + 1 >= lb_ && dq::kTapLayers[k] + 1 < le) dq::sink_tag_rows(k, last_pos0_, n_keep);
+            if (owns_tap(dq::kTapLayers[k] + 1)) dq::sink_tag_rows(k, last_pos0_, n_keep);
+    }
+    if (!next_ && swift_early_ && !swift_early_->stage_context(last_pos0_,n_keep)) {
+        err="Swift: early canonical context staging"; return false;
     }
     const Clock::time_point t0 = Clock::now();
     bool sync_after_next = false;
@@ -4571,10 +4739,19 @@ bool Verifier::commit(int n_keep, std::string& err, const PrimaryCommitContext* 
     }
     if (!next_ok) return false;
     // Even if legacy global async mode was enabled elsewhere, the drafter's stage must be complete.
-    return !defer_this || next_->wait_commit(err);
+    // No early input, mirrored KV or output mailbox is reused by the
+    // canonical commit. Finish before publishing any committed rows or
+    // feeding the next draft. All earlier exits take the TargetRound failure path.
+    if (lb_ == 0 && swift_early_ && !swift_early_->join_commit()) {
+        err="Swift early: commit join failed";
+        return false;
+    }
+    round.complete = !defer_this || next_->wait_commit(err);
+    return round.complete;
 }
 
 bool Verifier::wait_commit(std::string& err) {
+    TargetRound round{lb_ == 0 && top_chain_ ? this : nullptr};
     if (primary_commit_live_) {
         const OnDevice on_device(device_);
         const cudaError_t se = commit_pending_ ? cudaEventSynchronize(commit_done_) : cudaStreamSynchronize(cs_);
@@ -4588,7 +4765,8 @@ bool Verifier::wait_commit(std::string& err) {
         std::string next_err;
         const bool next_ok = next_ == nullptr || next_->wait_commit(next_err);
         if (ok && !next_ok) err = next_err;
-        return ok && next_ok;
+        round.complete = ok && next_ok;
+        return round.complete;
     }
     if (commit_pending_) {
         const OnDevice on_device(device_);
@@ -4596,7 +4774,8 @@ bool Verifier::wait_commit(std::string& err) {
         const cudaError_t se = cudaEventSynchronize(commit_done_);
         if (se != cudaSuccess) { err = std::string("verify: commit: ") + cudaGetErrorString(se); return false; }
     }
-    return next_ == nullptr || next_->wait_commit(err);
+    round.complete = next_ == nullptr || next_->wait_commit(err);
+    return round.complete;
 }
 
 // ================================ BATCH WINDOWS (see init_slots) ================================

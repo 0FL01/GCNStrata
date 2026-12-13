@@ -40,6 +40,8 @@
 #include <chrono>
 #include <functional>
 #include <map>
+#include <memory>
+#include "strata/core/swift_cycle.hpp"
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -186,7 +188,7 @@ public:
         if (!next_) picks_only_ = on;
         else {
             next_->picks_only(on);
-            if (swift_early_ && device_ == 2) early_taps_ = on && next_->top_eligible();
+            if (swift_early_ && (device_ == 2 || cycle::enabled())) early_taps_ = on && next_->swift_eligible();
         }
     }
     /// Off: `run` skips the request's head sampling and `out` is the recorded greedy pick.  For windows whose
@@ -551,6 +553,12 @@ private:
     LoopRows* loop_rows_ = nullptr;
     const float* loop_message_ = nullptr;
     int loop_count_ = 0;
+    struct TargetRound;
+    struct CycleBox;
+    std::shared_ptr<CycleBox> cycle_box_;
+    std::atomic<CycleBox*> cycle_cancel_{nullptr};  // watchdog only; published once, pinned by cycle_box_
+    bool cycle_prepare(std::string& err);
+    bool owns_tap(int l) const { return cycle::enabled() ? cycle::owner(l) == device_ : l >= lb_ && l < le_; }
     uint32_t* hflag_in_h_ = nullptr;     ///< set_handoff_flags: the incoming hand-off's ready word (host / device)
     uint32_t* hflag_in_d_ = nullptr;
     uint32_t* hflag_out_h_ = nullptr;    ///< ... and the outgoing one's
@@ -655,7 +663,7 @@ private:
     bool early_taps_ = false, owner_lost_ = false, helper_lost_[3] = {};
     bool tap_graph(int T) const {
         return swift_early_ && T >= 4 && T <= 8 && !(T & 1) &&
-               (device_ == 2 ? early_taps_ : device_ == 3 && top_active(T));
+               (device_ == 3 ? top_active(T) : early_taps_);
     }
     bool top_setup(std::string& err);
     bool top_capacity(bool pending, std::string& err) const;

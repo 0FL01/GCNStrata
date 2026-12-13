@@ -20,6 +20,7 @@
 
 #include <cuda_runtime.h>
 
+#include <atomic>
 #include <cfloat>
 #include <cstdio>
 #include <cstdlib>
@@ -530,9 +531,8 @@ bool qsa_pattn_batch_any_arch(const float* q, const QsaAttnPools& pools, const i
     if (e != cudaSuccess) {
         if (receipt) *receipt = {};
         // a launch that did not start: say so once, and let the caller run the usual attention over the whole chunk
-        static bool warned = false;
-        if (!warned) {
-            warned = true;
+        static std::atomic<bool> warned{false};
+        if (!warned.exchange(true, std::memory_order_relaxed)) {
             std::fprintf(stderr, "strata pattn: launch failed (%s); the usual attention runs instead\n", cudaGetErrorString(e));
         }
         return false;

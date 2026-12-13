@@ -84,6 +84,7 @@
 #include "strata/program/pipeline_shape_plan.hpp"
 #include "strata/program/message_boundary.hpp"
 #include "strata/program/gdn_state_witness.hpp"
+#include "strata/core/swift_cycle.hpp"
 #include "strata/spec/draft_policy.hpp"
 #include "strata/spec/draft_source.hpp"
 #include "strata/spec/suffix_drafter.hpp"
@@ -138,6 +139,7 @@
 #include <vector>
 
 namespace {
+namespace cycle = strata::core::cycle;
 namespace gdn_state_witness = strata::program::gdn_state_witness;
 namespace affine_gu = strata::core::qwen4_affine_gu;
 namespace dense_w4 = strata::core::qwen4_dense_w4;
@@ -1297,7 +1299,8 @@ void drive_pool_split(void* user, const float* x_f, const int32_t* ids, int64_t 
                       int64_t layer) {
     SplitDrive* s = (SplitDrive*) user;
     int st = 0;
-    while (st + 1 < s->n && layer >= s->end[st]) ++st;
+    if (cycle::enabled()) st = cycle::owner((int) layer);
+    else while (st + 1 < s->n && layer >= s->end[st]) ++st;
     Drive& d = *s->base;
     d.d.plan = s->plan[st];
     d.d.cache_base = s->cache_base[st];
@@ -2697,8 +2700,18 @@ int main(int argc, char** argv) {
         }
         }
     }
+    const bool cyclic = cycle::enabled();
+    if (const char* rx = std::getenv("STRATA_CYCLE_RX");
+        cyclic ? (!rx || std::strcmp(rx,"1")) : (rx && std::strcmp(rx,"0"))) {
+        std::fprintf(stderr, "STRATA_CYCLE_RX must be 1 for cyclic PP4 and off otherwise\n"); return 2;
+    }
+    if (const char* v = std::getenv("STRATA_SWIFT_CYCLE"); v && !cyclic && std::strcmp(v, "0")) {
+        std::fprintf(stderr, "STRATA_SWIFT_CYCLE requires 0 or 1\n"); return 2;
+    }
     const int gdn_full_policy = gdn_state_witness::policy(std::getenv("STRATA_STATE_HASH_GDN_FULL"));
     const bool state_hash_gdn_full = gdn_full_policy == 1;
+    // Only the explicit two-layout gate needs QSA layer fingerprints.
+    const bool layer_witness = state_hash_gdn_full && std::getenv("STRATA_SWIFT_CYCLE");
     const char* gdn_full_loop = std::getenv("STRATA_LOOP_LAB");
     if (gdn_full_policy < 0 || (state_hash_gdn_full && !gdn_state_witness::request_scope(
             o.serve, o.prompt_cache, std::getenv("STRATA_STATE_HASH"),
@@ -3706,6 +3719,20 @@ int main(int argc, char** argv) {
     // is on the later cards (CUDA2 1241 -> 2485, CUDA3 533 -> 1772), and THEIR weights load after the search,
     // so they trim under `auto` too - see the block past it.
     const bool stage_trim = trim_asked && multi_gpu && !split_auto && !split_at.empty();
+    // The four split intervals are arena extents only. Require the R20 path
+    // before applying a non-contiguous mask to any weight or expert loader.
+    if (cyclic && (!gdn_state_witness::geometry(g) || !native_pack || !stage_trim || split_same ||
+            o.split_skip_if_fits || primary_device != 0 || split_at != std::vector<int64_t>{10,20,30} ||
+            split_devs != std::vector<int>{1,2,3} || !o.serve || o.batch || o.pipeline_windows ||
+            o.max_context != 350000 || o.prefill_chunk != 4096 || o.prefill_auto || !o.no_prefill_borrow ||
+            o.native_dense_gguf.empty() || !o.mmap_experts || o.expert_profile.empty() || o.expert_cache != -1 ||
+            o.expert_cache_per_layer || o.adapt_every || o.adapt_async || !pcie_given || o.pcie_frac != 0 ||
+            remote_caches || o.remote_expert_opt || o.peer_device >= 0 || o.resident_cpu_experts ||
+            fixed26 || memory_policy_audit || affine_on || dense_on || o.no_capture || o.no_token_graph ||
+            o.no_pool || o.graph_only || o.gpu_only_full || o.gpu_stages || !o.dump_layers.empty() || !o.dump_halves.empty())) {
+        std::fprintf(stderr, "STRATA_SWIFT_CYCLE requires R20 trimmed PP4 10,20,30, 350K, owned prefill4096 and immutable native experts\n");
+        return 2;
+    }
     if (o.trim_stage_weights && !multi_gpu)
         std::fprintf(stderr, "strata generate: --trim-stage-weights needs a layer split across GPUs (ignored)\n");
     // Only `--layer-split auto` WITH the trim asked loads the later stages' weights after the split search (they can
@@ -3725,14 +3752,14 @@ int main(int argc, char** argv) {
             if (n.rfind("blk.", 0) != 0 || n.find("ple") != std::string::npos) continue;
             if (keep_routers && n.ends_with(".ffn_gate_inp.weight")) continue;
             const int64_t l = std::atoll(name + 4);
-            if (l < lb || l >= le) out.insert(n);
+            if (cyclic ? cycle::owner((int) l) != lb / 10 : (l < lb || l >= le)) out.insert(n);
         }
         std::fclose(f);
     };
     if (stage_trim) {
         add_foreign(0, split_at[0], skip, o.mmap_experts);
         strata::core::NativeDense::set_layer_range(0, (int) split_at[0]);
-        std::fprintf(stderr, "strata generate: layer split: CUDA0 loads the dense weights of layers 0-%lld only\n",
+        std::fprintf(stderr, "strata generate: layer split: CUDA0 loads the dense weights of stage slots 0-%lld only\n",
                      (long long) split_at[0] - 1);
     }
     // STRATA_HC_REQ8=1 (opt-in, changes the output): the hyper-connection projections are not loaded as BF16;
@@ -4131,7 +4158,7 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr, "strata generate: %s\n", err.c_str());
                 return false;
             }
-            std::fprintf(stderr, "strata generate: layer split: CUDA%d loads the dense weights of layers %lld-%lld only\n",
+            std::fprintf(stderr, "strata generate: layer split: CUDA%d loads the dense weights of stage slots %lld-%lld only\n",
                          st.dev, (long long) lb, (long long) le - 1);
         } else {
             skip_s = skip;
@@ -4920,6 +4947,7 @@ int main(int argc, char** argv) {
         }
     // the stage that runs a layer (0: CUDA0's)
     auto stage_of = [&](int64_t l) -> int {
+        if (cyclic) return cycle::owner((int) l);
         int st = 0;
         while (st < (int) split_at.size() && l >= split_at[(size_t) st]) ++st;
         return st;
@@ -4929,6 +4957,20 @@ int main(int argc, char** argv) {
     // 0..K-1's experts and read every later layer's from the files)
     std::vector<std::pair<int32_t, int32_t>> profile_all;
     if (multi_gpu) {
+        // Validate before ranking feeds heterogeneous slot sizes: a duplicate
+        // would reuse an earlier slot and shift every subsequent admission.
+        if (cyclic) {
+            std::array<bool, 40 * 256> seen{};
+            if (profile.size() != seen.size()) {
+                std::fprintf(stderr, "SWIFT_CYCLE requires all 10240 expert pairs\n"); return 2;
+            }
+            for (const auto& [l, e] : profile) {
+                if (l < 0 || l >= 40 || e < 0 || e >= 256 || seen[l * 256 + e]) {
+                    std::fprintf(stderr, "SWIFT_CYCLE invalid or duplicate expert %d:%d\n", l, e); return 2;
+                }
+                seen[l * 256 + e] = true;
+            }
+        }
         profile_all = profile;
         std::vector<std::pair<int32_t, int32_t>> mine;
         for (const auto& pr : profile) {
@@ -5321,16 +5363,24 @@ int main(int argc, char** argv) {
     if (gpu_ckpt_env && !gpu_ckpt && std::strcmp(gpu_ckpt_env, "0")) {
         std::fprintf(stderr, "strata generate: STRATA_Q4_GPU_CKPT must be 0 or 1\n"); return 2;
     }
-    if (gpu_ckpt) {
+    // R20's rejection gate replaces only proposal production with a validated
+    // B8 tape. Keep MICRO4, target TP4, exact banks and all warm-cache guards.
+    // T1 has no MICRO4; its reference process must explicitly select CYCLE=0.
+    const auto flag_is = [](const char* name, const char* expected) {
+        const char* value = std::getenv(name);
+        return value && !std::strcmp(value, expected);
+    };
+    const bool cycle_tape = cyclic && exact_replay && state_hash_gdn_full &&
+        !gpu_ckpt && !df2_head4 && !micro4_price && !df2_cost_by_width &&
+        flag_is("STRATA_DFLASH2_T", "8") && flag_is("STRATA_SWIFT_EARLY", "1") &&
+        flag_is("STRATA_PP4_SNAPSHOT_VERIFY", "1") && !std::getenv("STRATA_SNAPSHOT_VERIFY");
+    if (gpu_ckpt || cycle_tape) {
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
-        // Inherit the MICRO4, HEAD4 and adaptive admission checks (including
-        // fixed owners, native pack, single stream, no loans or replay).
-        const auto one = [](const char* name) {
-            const char* v = std::getenv(name);
-            return v && !std::strcmp(v, "1");
-        };
-        const char* why = !df2_head4 || !target_tp || !down5_on || !tail56_on || !df2_tap_cache ||
-            !micro4_price || !one("STRATA_GFX906_QSA_ROW") || !one("STRATA_VERIFY_ALL_RESIDENT") ||
+        // Live GPU checkpoints still require adaptive HEAD4 and no replay.
+        // Both paths inherit the fixed MICRO4 owners and exact-bank checks.
+        const char* why = (!cycle_tape && (!df2_head4 || !micro4_price)) ||
+            !target_tp || !down5_on || !tail56_on || !df2_tap_cache ||
+            !flag_is("STRATA_GFX906_QSA_ROW", "1") || !flag_is("STRATA_VERIFY_ALL_RESIDENT", "1") ||
             o.native_preset.empty() || !o.stream_token || o.kv != "int8" || o.kv_resident || o.peer_device >= 0 || o.batch ||
             o.prefill_auto || o.prefill_chunk < 1 || o.prefill_chunk > 4096 || o.max_context > 350000
             ? "requires native R9 PP4, resident KV, fixed prefill <=4096, context <=350000"
@@ -5343,7 +5393,7 @@ int main(int argc, char** argv) {
 #else
         const char* why = "requires gfx906 q4_lite";
 #endif
-        if (why) { std::fprintf(stderr, "strata generate: STRATA_Q4_GPU_CKPT: %s\n", why); return 2; }
+        if (why) { std::fprintf(stderr, "strata generate: %s: %s\n", cycle_tape ? "SWIFT_CYCLE replay" : "STRATA_Q4_GPU_CKPT", why); return 2; }
     }
     if (micro4_price && (!df2_cost_by_width || !df2_head4)) {
         std::fprintf(stderr, "strata generate: STRATA_DFLASH2_R6_PRIOR requires COST_BY_WIDTH and PP4 MICRO4 HEAD_TP4\n");
@@ -5370,6 +5420,9 @@ int main(int argc, char** argv) {
     if (early == strata::core::swift::Admission::invalid) {
         std::fprintf(stderr, "STRATA_SWIFT_EARLY must be 0 or 1; requires live PP4 Swift with GPU checkpoints and materialized final HC\n");
         return 2;
+    }
+    if (cyclic && !cycle_tape && (!gpu_ckpt || early != strata::core::swift::Admission::on)) {
+        std::fprintf(stderr, "STRATA_SWIFT_CYCLE requires live Swift EARLY with GPU checkpoints or full-state B8 rejection tape\n"); return 2;
     }
     const char* shortlist = std::getenv("STRATA_SWIFT_HEAD4_IDS");
     if (shortlist) {
@@ -5764,6 +5817,17 @@ int main(int argc, char** argv) {
         const int64_t reserve = (((int64_t) o.vram_reserve_mib + prefill_mib) << 20);
         const int64_t blob = (int64_t) affine_cache::max_payload_bytes();
         int64_t slots = ((int64_t) free_b - reserve) / blob;
+        if (cyclic) {
+            // Every owner now mixes original and tail formats. Charge actual
+            // profile strides, not 2560 copies of the largest tail payload.
+            int64_t need = 0;
+            for (const auto& pr : profile)
+                need += strata::core::ExpertCache::slot_stride(affine_cache::payload_bytes(pr.first), slot_guard);
+            if (need + reserve > (int64_t) free_b) {
+                std::fprintf(stderr, "SWIFT_CYCLE primary expert bank and prefill reserve do not fit\n"); return 1;
+            }
+            slots = (int64_t) profile.size();
+        }
         if (!profile.empty()) slots = std::min<int64_t>(slots, (int64_t) profile.size());
         o.expert_cache = (int) std::max<int64_t>(slots, 0);
         std::fprintf(stderr, "strata generate: expert cache auto: %.2f GiB free, %d MiB reserved -> %d slots\n",
@@ -5886,7 +5950,7 @@ int main(int argc, char** argv) {
         uint64_t used = 0;
         const size_t keep_free = ((size_t) o.vram_reserve_mib << 20);
         size_t free_room = free_b > keep_free ? free_b - keep_free : 0;
-        const uint64_t cap = std::min<uint64_t>(budget, (uint64_t) free_room);
+        const uint64_t cap = cyclic ? free_room : std::min<uint64_t>(budget, (uint64_t) free_room);
         for (const auto& pr : profile) {
             const uint64_t b = (uint64_t) strata::core::ExpertCache::slot_stride((int64_t) affine_cache::payload_bytes(pr.first), slot_guard);
             if (used + b > cap) break;
@@ -5973,7 +6037,7 @@ int main(int argc, char** argv) {
                 // so with a small page file the cache's one big cudaMalloc fails while the VRAM is free.  An auto
                 // cache then tries three quarters of the size, a few times, instead of stopping the engine.
                 char commit[96] = "";
-                if (!fixed26 && auto_cache && failed < 8 && shrink_to(cache_bytes() / 4 * 3)) {
+                if (!cyclic && !fixed26 && auto_cache && failed < 8 && shrink_to(cache_bytes() / 4 * 3)) {
                     ++failed;
                     std::fprintf(stderr, "strata generate: %s%s; trying a smaller expert cache: %d slots\n", err.c_str(),
                                  commit, o.expert_cache);
@@ -6054,12 +6118,12 @@ int main(int argc, char** argv) {
         return xc.seal_fixed_map(err) && xc.resident() == strata::program::Split26Fixed::logical[origin];
     };
     affine_cache::Fill affine_fill;
-    if (affine_on) {
+    if (affine_on || cyclic) {
         int current=-1;
         bool complete=cudaGetDevice(&current)==cudaSuccess && current==0 &&
             profile.size()==2560 && xcache.slots()==2560 && stages.size()==3;
         for (const auto& stage:stages) complete=complete && stage->profile.size()==2560;
-        if (!complete) {std::fprintf(stderr,"strata generate: affine GU complete PP4 profile/cache admission failed\n");return 1;}
+        if (!complete) {std::fprintf(stderr,"strata generate: complete PP4 profile/cache admission failed\n");return 1;}
     }
     int64_t prefilled = 0;
     if (fixed26) {
@@ -6190,7 +6254,7 @@ int main(int argc, char** argv) {
         for (int attempt = 0; !sized.empty(); ++attempt) {
             stage_open = native_pack ? st.cache.open_sized(sized, g.n_layers, g.n_expert, err)
                                      : st.cache.open((int64_t) sized.size(), g.n_layers, g.n_expert, (int64_t) affine_cache::max_payload_bytes(), err);
-            if (stage_open || fixed26 || attempt >= 3) break;
+            if (stage_open || cyclic || fixed26 || attempt >= 3) break;
             (void) cudaGetLastError();
             const size_t keep = sized.size() * 9 / 10;
             std::fprintf(stderr, "strata generate: layer split, CUDA%d expert cache: %s; trying %zu of %zu slots "
@@ -6204,10 +6268,10 @@ int main(int argc, char** argv) {
                          sized.empty() ? "no room" : err.c_str());
             return 1;
         }
-        if (affine_on) {
+        if (affine_on || cyclic) {
             int current=-1;
             if (st.cache.slots()!=2560 || cudaGetDevice(&current)!=cudaSuccess || current!=st.dev) {
-                std::fprintf(stderr,"strata generate: affine GU CUDA%d did not retain all2560 slots on its owner\n",st.dev);return 1;
+                std::fprintf(stderr,"strata generate: PP4 CUDA%d did not retain all 2560 slots on its owner\n",st.dev);return 1;
             }
         }
         int64_t filled = 0;
@@ -6235,7 +6299,7 @@ int main(int argc, char** argv) {
                          filled == 0 ? "nothing filled" : err.c_str());
             return 1;
         }
-        std::fprintf(stderr, "strata generate: layer split: CUDA%d runs layers %lld-%lld, expert cache %lld slots "
+        std::fprintf(stderr, "strata generate: layer split: CUDA%d stage slots %lld-%lld, expert cache %lld slots "
                              "(%.2f GiB), %lld of its %zu profiled pairs; slot 0 verified\n",
                      st.dev, (long long) st.lb, (long long) (st.le - 1), (long long) st.cache.slots(), st.cache.gib(),
                      (long long) filled, st.profile.size());
@@ -6252,7 +6316,7 @@ int main(int argc, char** argv) {
     }
 
     if (multi_gpu)
-        std::fprintf(stderr, "strata generate: layer split: CUDA0 runs layers 0-%lld\n", (long long) (split_at[0] - 1));
+        std::fprintf(stderr, "strata generate: layer split: CUDA0 stage slots 0-%lld\n", (long long) (split_at[0] - 1));
     // STRATA_GFX906_HEAD_SPLIT=<candidate peer cards, e.g. 0,1,2> (off by default; "0" alone means off): the verify
     // head's rows over the head's card and up to two idle candidates per window, bitwise (NativeHead::load_split,
     // Verifier::hs_*). Loaded after the expert caches are sized, from the room they leave, so the placement of the
@@ -7088,6 +7152,24 @@ int main(int argc, char** argv) {
                 host_res[(size_t) (l * g.n_expert + e)] = slot;
                 if (slot != strata::core::kNotResident) ++resident;
             }
+        if (cyclic) {
+            for (int d = 0; d < 4; ++d) {
+                const auto& cache = d ? stages[d - 1]->cache : xcache;
+                const auto& rank = d ? stages[d - 1]->profile : profile;
+                if (rank.size() != 2560 || cache.slots() != 2560 || cache.resident() != 2560 || !cache.slot_offsets()) {
+                    std::fprintf(stderr, "SWIFT_CYCLE owner=%d incomplete sized cache\n", d); return 1;
+                }
+                for (int i = 0; i < 2560; ++i) {
+                    const auto [l, e] = rank[i];
+                    const auto stride = strata::core::ExpertCache::slot_stride(affine_cache::payload_bytes(l), slot_guard);
+                    if (stage_of(l) != d || host_res[l * 256 + e] != i || cache.bytes_of(i + 1) - cache.bytes_of(i) != stride) {
+                        std::fprintf(stderr, "SWIFT_CYCLE owner=%d slot=%d expert=%d:%d mapping mismatch\n", d, i, l, e); return 1;
+                    }
+                }
+                std::fprintf(stderr, "SWIFT_CYCLE owner=%d physical_mask=%010llx slots=2560 bytes=%lld\n",
+                             d, (unsigned long long) cycle::mask(d), (long long) cache.bytes());
+            }
+        }
         if (affine_on && (host_res.size()!=10240 || resident!=10240 ||
             std::any_of(host_res.begin(),host_res.end(),[](int32_t s){return s<0 || s>=2560;}))) {
             std::fprintf(stderr,"strata generate: affine GU resident map changed before publication\n");return 1;
@@ -7147,8 +7229,8 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "strata generate: token graph hit path: %lld resident experts, decided on the device\n",
                      (long long) resident);
     }
-    if (affine_on && (!thits.on() || !d_res || host_res.size()!=10240)) {
-        std::fprintf(stderr,"strata generate: affine GU requires published native resident hits\n");return 1;
+    if ((affine_on || cyclic) && (!thits.on() || !d_res || host_res.size()!=10240)) {
+        std::fprintf(stderr,"strata generate: affine GU / SWIFT_CYCLE requires published native resident hits\n");return 1;
     }
     if (!o.no_capture && !o.no_token_graph && layer_dump == nullptr && half_dump == nullptr &&
         (hit_fn == nullptr || thits.on()) && !native_pack && !multi_gpu) {   // a split's token graph cannot span stages
@@ -7694,7 +7776,7 @@ int main(int argc, char** argv) {
                     std::fprintf(stderr, "%s\n", error.c_str()); return 2;
                 }
             gdn_full_plan = std::make_unique<gdn_state_witness::Plan>();
-            if (!gdn_state_witness::make_plan(g, views, *gdn_full_plan, error)) {
+            if (!gdn_state_witness::make_plan(g, views, *gdn_full_plan, error, cyclic)) {
                 std::fprintf(stderr, "%s\n", error.c_str()); return 2;
             }
         }
@@ -8322,7 +8404,8 @@ int main(int argc, char** argv) {
             for (int st = 1; st < n_stages; ++st)
                 plan_s += ", " + std::to_string(split_at[(size_t) st - 1]) + "-" + std::to_string(split_drive.end[st] - 1) +
                           " (CUDA" + std::to_string(split_same ? 0 : stages[(size_t) st - 1]->dev) + ")";
-            std::fprintf(stderr, "strata serve: layer split: layers %s, one hand-off per window%s\n", plan_s.c_str(),
+            if (cyclic) std::fprintf(stderr, "strata serve: SWIFT_CYCLE four passes, storage intervals %s\n", plan_s.c_str());
+            else std::fprintf(stderr, "strata serve: layer split: layers %s, one hand-off per window%s\n", plan_s.c_str(),
                          overlap ? " (overlapped: STRATA_SPLIT_OVERLAP=1)" : "");
         }
            // --batch-mtp only: slot rotation makes many layouts (LRU); 0.1.39 keeps all
@@ -9001,11 +9084,17 @@ int main(int argc, char** argv) {
         if (multi_gpu) {   // the batched prompt is reported by its last stage (the drafter's rows are there)
             stages.back()->sp.on_chunk = std::move(sp.on_chunk);
             sp.on_chunk = nullptr;
+            // Share the actual stage guard with the cycle planner. Resumption
+            // and request policy set part_next before each read.
+            auto part_due = [&](size_t i, int64_t done) {
+                return o.prompt_cache > 0 && o.prompt_cache_every > 0 && done >= part_next[i];
+            };
+            sp.cycle_checkpoint_due = [part_due](int64_t done) { return part_due(0, done); };
             for (size_t i = 0; i <= stages.size(); ++i) {
                 strata::prefill::Prefill& stage_sp = i == 0 ? sp : stages[i - 1]->sp;
                 strata::core::SessionState& stage_ss = i == 0 ? ss : stages[i - 1]->ss;
-                stage_sp.on_stage_chunk = [&, i](int64_t done, std::string& e) -> bool {
-                    if (o.prompt_cache <= 0 || o.prompt_cache_every <= 0 || done < part_next[i]) return true;
+                stage_sp.on_stage_chunk = [&, i, part_due](int64_t done, std::string& e) -> bool {
+                    if (!part_due(i, done)) return true;
                     part_next[i] = done + o.prompt_cache_every;
                     ConvCheckpoint part;   // this stage's state at `done` (its stream is synchronized)
                     part.ids.assign(cur.begin(), cur.begin() + done);
@@ -10176,6 +10265,9 @@ int main(int argc, char** argv) {
             return 1;
         }
 
+        if (cyclic && o.prefill_chunk != 4096) {
+            std::fprintf(stderr, "SWIFT_CYCLE prefill capacity changed during admission\n"); return 1;
+        }
         if (df2_head4 || target_tp || exact_on) {
             // Late admission: caches, owned prefill scratch and verifier buffers
             // have their normal size. Never trade away an expert or a chunk to
@@ -10209,7 +10301,7 @@ int main(int argc, char** argv) {
             // Validate all peer masks and immutable slot maps even for tail-only replay.
             for (int d=0;d<4;++d) {
                 const int mib=d && o.vram_reserve_later_mib>=0 ? o.vram_reserve_later_mib : o.vram_reserve_mib;
-                const int floor=tail56_on && d==3 ? 2048 : down5_on ? 768 : 0;
+                const int floor=tail56_on && (cyclic || d==3) ? 2048 : down5_on ? 768 : 0;
                 const auto& owner=d ? stages[d-1]->cache : xcache;
                 if (!stage_ver(d).prepare_exact(down5_on,tail56_on,owner.bytes(),size_t(std::max(floor,mib))<<20,err)) {
                     std::fprintf(stderr,"strata serve: %s\n",err.c_str()); return 1;
@@ -10221,8 +10313,8 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr,"DOWN5_EXACT_ACTIVE version=1 owners=4 layers=[0,32) math=q5k-direct512-exact "
                                 "bytes_per_expert=1130496 prefill=original T1=exact\n");
             if (tail56_on)
-                std::fprintf(stderr,"TAIL56_EXACT_ACTIVE version=1 owner=3 layers=[32,40) math=direct512-exact "
-                                "prefill=original T1=exact\n");
+                std::fprintf(stderr,"TAIL56_EXACT_ACTIVE version=1 owner=%s layers=[32,40) math=direct512-exact "
+                                "prefill=original T1=exact\n", cyclic ? "0,1,2,3" : "3");
         }
 #endif
         {
@@ -10231,7 +10323,7 @@ int main(int argc, char** argv) {
             if (gpu_ckpt) for (int d = 0; d < 4; ++d) {
                 const strata::core::OnDevice on(d);
                 const int mib = d && o.vram_reserve_later_mib >= 0 ? o.vram_reserve_later_mib : o.vram_reserve_mib;
-                const size_t floor = size_t(std::max(d == 3 ? 2048 : 768, mib)) << 20;
+                const size_t floor = size_t(std::max((cyclic || d == 3) ? 2048 : 768, mib)) << 20;
                 if (!banks[d].init(d, d ? stages[d - 1]->ss : ss, g, floor)) {
                     std::fprintf(stderr, "PP4_GPU_CKPT admission failed owner=%d reserve=%zu\n", d, floor);
                     return 1;
@@ -13098,7 +13190,9 @@ int main(int argc, char** argv) {
                                      (long long) (n - merge_at));
                     std::fflush(stderr);
                 }
-                if (!sp_ok && nf_hit) {   // #879: DONE nonfinite (the lent slots are refilled below)
+                // A worker fault may be invisible to cudaPeekAtLastError on
+                // this thread. Never let STOP, BYIELD or #879 refill its slots.
+                if (!sp_ok && nf_hit && !sp.cycle_failed()) {
                     cancelled = true;
                     break;
                 }
@@ -13109,12 +13203,12 @@ int main(int argc, char** argv) {
                     std::fflush(stdout);
                 }
                 if (!sp_ok) {
-                    if (yielded_at < 0 && (batch_fatal || !stop_req.load())) {
+                    if (sp.cycle_failed() || (yielded_at < 0 && (batch_fatal || !stop_req.load()))) {
                         std::fprintf(stderr, "strata serve: %s\n", err.c_str());
                         std::printf("ERR %s\n", err.c_str());
                         // #224: a CUDA fault (an illegal address) poisons the context for the whole process, and
                         // unwinding the destructors on it could hang until the 60 s watchdog: leave at once
-                        if (cudaPeekAtLastError() != cudaSuccess) {
+                        if (sp.cycle_drain_failed() || cudaPeekAtLastError() != cudaSuccess) {
                             std::fflush(stdout);
                             std::fflush(stderr);
                             std::_Exit(1);
@@ -13498,7 +13592,10 @@ int main(int argc, char** argv) {
                     // the kept rows' taps are in the ring (every stage's commit); the next window's anchor is pending
                     const int64_t np = p + kept_rows;
                     const int B = (int) std::min<int64_t>({(int64_t) (df2_T > 0 ? df2_T : 8), (int64_t) S, o.max_context - np});
-                    if (!df2_feed(np)) {
+                    if (swift_early && df2_hi == p && swift_early->fed(p,kept_rows)) {
+                        df2_hi = np;
+                        df2_ctx_rows += kept_rows;
+                    } else if (!df2_feed(np)) {
                         if (adapt_thr.joinable()) adapt_thr.join();
                         std::printf("ERR STRATA_DFLASH2: the drafter's context failed\n"); return 1;
                     }
@@ -13742,7 +13839,7 @@ int main(int argc, char** argv) {
                     const strata::kernels::QsaShapes qs = strata::core::qsa_shapes(g);
                     bool hash_ok = true;
                     std::array<uint8_t, 65536> hash_buffer;
-                    auto hash_dev = [&](const void* p, size_t bytes, uint64_t h) {
+                    auto hash_dev = [&](const void* p, size_t bytes, uint64_t h, uint64_t* layer = nullptr) {
                         for (size_t offset = 0; hash_ok && offset < bytes;) {
                             const size_t n = std::min(hash_buffer.size(), bytes - offset);
                             // VRAM or a streamed host copy, with fixed diagnostic workspace.
@@ -13751,18 +13848,19 @@ int main(int argc, char** argv) {
                                 break;
                             }
                             h = fnv1a(hash_buffer.data(), n, h);
+                            if (layer) *layer = fnv1a(hash_buffer.data(), n, *layer);
                             offset += n;
                         }
                         return h;
                     };
                     // the cells [c0, c1) of one int8 K or V pool ([page][kv_head][page_size][head_dim]), bytes per value `w`
-                    auto hash_cells = [&](const void* pool, int64_t per_cell, int64_t c0, int64_t c1, uint64_t h) {
+                    auto hash_cells = [&](const void* pool, int64_t per_cell, int64_t c0, int64_t c1, uint64_t h, uint64_t* layer = nullptr) {
                         const int64_t ps = qs.page_size;
                         for (int64_t pg = c0 / ps; pg * ps < c1; ++pg)
                             for (int64_t hd = 0; hd < qs.n_head_kv; ++hd) {
                                 const int64_t a = std::max(c0, pg * ps) - pg * ps, e = std::min(c1, (pg + 1) * ps) - pg * ps;
                                 const size_t off = (size_t) (((pg * qs.n_head_kv + hd) * ps + a) * per_cell);
-                                h = hash_dev((const uint8_t*) pool + off, (size_t) ((e - a) * per_cell), h);
+                                h = hash_dev((const uint8_t*) pool + off, (size_t) ((e - a) * per_cell), h, layer);
                             }
                         return h;
                     };
@@ -13827,16 +13925,32 @@ int main(int argc, char** argv) {
                     };
                     const int64_t end_cell = std::min<int64_t>(((L + qs.page_size - 1) / qs.page_size) * qs.page_size,
                                                                hash_ss.max_cells);   // = the primary state's max_cells
+                    // Preserve raw owner aggregates. Hash the identical committed spans
+                    // independently by physical layer in the same bounded D2H pass.
+                    struct QsaHash {
+                        uint64_t tail = 1469598103934665603ull, dead = tail, pooled = tail, kv = tail;
+                        int layer = -1;
+                    };
+                    std::array<QsaHash, 10> qsa_hashes{};
                     for (int64_t j = 0; j < hash_ss.qsa_alloc; ++j) {   // this session's owned QSA ordinals only
+                        QsaHash* row = nullptr;
+                        if (layer_witness) {
+                            row = &qsa_hashes.at(size_t(j));
+                            for (int l = 3; l < 40; l += 4) {
+                                if ((cyclic ? cycle::owner(l) : l / 10) == hash_device &&
+                                    (cyclic ? cycle::qidx(l) : l / 4) == hash_ss.qsa_ord0 + j) row->layer = l;
+                            }
+                            if (row->layer < 0) { std::printf("ERR canonical QSA owner binding changed\n"); return 1; }
+                        }
                         const strata::core::QsaState& st = hash_ss.qsa_states[hash_ss.qsa_ord0 + j];
-                        h_tail = hash_dev(st.idx_tail, z.tail, h_tail);
-                        h_dead = hash_dev(st.idx_dead, z.dead, h_dead);
-                        h_pool = hash_dev(st.idx_pooled, (size_t) (L / qs.idx_block) * qs.idx_dim * 4, h_pool);
+                        h_tail = hash_dev(st.idx_tail, z.tail, h_tail, row ? &row->tail : nullptr);
+                        h_dead = hash_dev(st.idx_dead, z.dead, h_dead, row ? &row->dead : nullptr);
+                        h_pool = hash_dev(st.idx_pooled, (size_t) (L / qs.idx_block) * qs.idx_dim * 4, h_pool, row ? &row->pooled : nullptr);
                         h_pool_full = hash_dev(st.idx_pooled, (size_t) (L > 0 ? L / qs.idx_block + 1 : 0) * qs.idx_dim * 4,
                                                h_pool_full);
                         // KV streaming: the host copy is the identity layout and holds every cell
                         for (const auto& [pool, w] : kv_arrays(st)) {
-                            h_kv = hash_cells(pool, w, 0, L, h_kv);
+                            h_kv = hash_cells(pool, w, 0, L, h_kv, row ? &row->kv : nullptr);
                             h_stale = hash_cells(pool, w, L, end_cell, h_stale);
                         }
                     }
@@ -13867,6 +13981,14 @@ int main(int argc, char** argv) {
                                  (unsigned long long) h_stale, (unsigned long long) h_dead,
                                  (unsigned long long) h_pool_full, hash_ss.ple_prev[0], hash_ss.ple_prev[1]);
                     if (state_hash_gdn_full) {
+                        if (layer_witness) for (int64_t j = 0; j < hash_ss.qsa_alloc; ++j) {
+                            const auto& row = qsa_hashes[size_t(j)];
+                            std::fprintf(stderr, "strata serve: STATE_HASH_QSA_LAYER version=1 cycle=%d owner=%zu device=%d "
+                                                 "layer=%d storage=%lld L=%lld tail=%016llx dead=%016llx pooled=%016llx kv=%016llx\n",
+                                         int(cyclic), hash_owner, hash_device, row.layer, (long long)(hash_ss.qsa_ord0 + j),
+                                         (long long)L, (unsigned long long)row.tail, (unsigned long long)row.dead,
+                                         (unsigned long long)row.pooled, (unsigned long long)row.kv);
+                        }
                         const auto& plan = gdn_full_plan->owners[hash_owner];
                         for (size_t i = 0; i < gdn_full_hashes.count; ++i)
                             std::fprintf(stderr, "strata serve: STATE_HASH_GDN_LAYER version=1 owner=%zu device=%d "

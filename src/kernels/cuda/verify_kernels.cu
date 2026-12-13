@@ -1336,6 +1336,40 @@ __global__ void wait_flag_ge_stamped_kernel(const volatile uint32_t* flag, uint3
 }
 }  // namespace
 
+// One bounded acquire per CTA. Group slots are immutable after publication.
+// A timeout returns the entire CTA; the host rejects the whole window.
+__global__ void cycle_receive_kernel(float4* r, float4* bo, float4* inj, const float4* src,
+                                      int tb, int n, int T, const volatile uint32_t* flag, uint32_t value,
+                                      uint32_t* err, unsigned long long timeout_ns) {
+    __shared__ int valid;
+    if (!threadIdx.x) {
+        const auto start = strata_now_ns();
+        valid = 1;
+        while (*flag < value) {
+            strata_spin_pause();
+            if (strata_now_ns()-start > timeout_ns) {
+                reinterpret_cast<volatile uint32_t*>(err)[blockIdx.x] = 1;
+                valid = 0;
+                break;
+            }
+        }
+        __threadfence_system();
+    }
+    __syncthreads();
+    if (!valid) return;
+    const int j = blockIdx.x * blockDim.x + threadIdx.x;
+    if (j < 2048*n) r[j] = src[2048*tb+j];
+    else if (j < 2560*n) bo[j-2048*n] = src[T*2048+tb*512+j-2048*n];
+    if (j < n) inj[j] = src[T*2560+tb+j];
+}
+
+void cycle_receive(float* r, float* bo, float* inj, const float* src, int tb, int n, int T,
+                   const uint32_t* flag, uint32_t value, uint32_t* err, unsigned long long timeout_ns, void* stream) {
+    cycle_receive_kernel<<<10*n,256,0,(cudaStream_t)stream>>>((float4*)r,(float4*)bo,(float4*)inj,
+        (const float4*)src,tb,n,T,flag,value,err,timeout_ns);
+    check("cycle_receive");
+}
+
 void wait_handoff(const uint32_t* flag, uint32_t value, uint32_t* err, unsigned long long timeout_ns, void* stream) {
     wait_handoff_kernel<<<1, 1, 0, (cudaStream_t) stream>>>(flag, value, err, timeout_ns);
     check("wait_handoff");

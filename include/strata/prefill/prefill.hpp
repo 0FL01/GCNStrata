@@ -223,6 +223,11 @@ public:
     /// mid-prompt checkpoint takes each stage's part.  Runs on that stage's thread, with its device current.
     std::function<bool(int64_t done, std::string& err)> on_stage_chunk;
 
+    /// Swift cycle only, on the first owner: may an on_stage_chunk at this
+    /// absolute end position read state? Called between waves; absent means
+    /// every stage callback needs an exact boundary (no lookahead).
+    std::function<bool(int64_t done)> cycle_checkpoint_due;
+
     /// Checked before every chunk: true stops the prompt early (`run` returns false with err "cancelled").
     std::function<bool()> should_stop;
     /// The first stage only, checked before every chunk but the first: true ends the run there as if the prompt
@@ -231,6 +236,9 @@ public:
     /// (STRATA_PIPED_CONCURRENT) gives way to a waiting shorter request there.
     std::function<bool()> stop_at_chunk;
     int64_t stopped_at() const { return stopped_at_; }
+    /// Sticky after a hard cycle failure. STOP must not permit refill or reuse.
+    bool cycle_failed() const { return cycle_failed_; }
+    bool cycle_drain_failed() const { return cycle_drain_failed_; }
     /// Grows this stage's (and the later stages') pinned upload slots to what a text chunk of `T` tokens uploads, so
     /// a run of such chunks allocates no pinned memory (STRATA_PIPED_CONCURRENT: an allocation or free on the read's
     /// thread takes the driver's lock).  Before the run, with nothing of this path in flight.  False: a slot could
@@ -281,8 +289,11 @@ private:
     kernels::cpu::ExpertPool* cpu_pool_ = nullptr;   ///< set_cpu_pool
     // Stage-1 pipeline: intermediate stages return after handing their chunk to
     // the direct successor. The public run() drains the chain once at prompt end.
+    bool cycle_failed_ = false, cycle_drain_failed_ = false;
+    bool run_cycle(const int64_t* tokens, int64_t n, int64_t pos0, std::string& err);
     bool run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::string& err, int visit = -1,
-                  const float* loop_message = nullptr, int loop_anchor = 0);
+                  const float* loop_message = nullptr, int loop_anchor = 0,
+                  int cycle_pass = -1, float* cycle_rows = nullptr);
     bool drain_pipeline(std::string& err);
 
     int64_t stage_lb_ = 0, stage_le_ = -1;
