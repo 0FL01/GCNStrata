@@ -544,6 +544,7 @@ struct Drafter::Impl {
     }
     int device;
     int64_t lo = 0, hi = 0;
+    int draft_span = kWindow - 1;
     bool empty = true, int8 = false, packed = false, causal = false;
     int head_mode = 0, layout = 0;
     bool small_tiles = false;
@@ -740,6 +741,13 @@ struct Drafter::Impl {
         causal = donor == "1";
         if (donor != "0" && (!causal || !kQ4Lite || profile != "native"))
             throw std::invalid_argument("STRATA_DYMOO requires native Q4 Lite");
+        if (const char* short_span = std::getenv("STRATA_DRAFT_HISTORY")) {
+            if (!kQ4Lite || !causal) throw std::invalid_argument("draft history: require Dymoo");
+            draft_span=std::stoi(short_span);
+            if (draft_span < 256 || draft_span > kWindow-1 || std::to_string(draft_span)!=short_span)
+                throw std::invalid_argument("draft history: invalid visible length");
+            std::fprintf(stderr,"SWIFT_HISTORY gpu=%d visible=%d\n",device,draft_span);
+        }
         validate_draft(f, causal);
         if (speed != "0" && speed != "1") throw std::invalid_argument("STRATA_DFLASH2_QWEN_FAST must be 0 or 1");
         if (profile != "native" && profile != "mixed") throw std::invalid_argument("unknown DFlash2 profile");
@@ -994,7 +1002,7 @@ struct Drafter::Impl {
     }
     void block_packed(int32_t anchor, int64_t p, int n, int tail = 0) {
         embed_rows(anchor, n);
-        const int64_t first = empty ? p : std::max(lo, p - (kWindow - (kQ4Lite ? 1 : n)));
+        const int64_t first = empty ? p : std::max(lo, p - (kQ4Lite ? draft_span : kWindow - n));
         const int visible = int(p - first), np = ceil_div(visible + n, kChunk);
         const dim3 conv_grid(kWidth / 256, n);
         for (const auto& l : layers) {
