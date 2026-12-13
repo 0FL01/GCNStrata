@@ -1380,7 +1380,9 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         !loop_steps_ && !batch_rec_ && !side_mixer && !df_branch_ && !dense_config.requested && !dense_peers_.enabled() &&
         !ep4 && !ep_helper_.enabled() && !phase_trace && !micro_trace && g.n_layers == 40 && N == 2048 &&
         NH == 16 && HD == 256 && NKV == 2 && IQ == 4 && ID == 128;
-    int front_pairs = 0;
+    static const bool rope2 = gfx906_opt_in("STRATA_SWIFT_ROPE2");
+    static const bool guard_rope2 = gfx906_opt_in("STRATA_SWIFT_ROPE2_CHECK");
+    int front_pairs = 0, rope_pairs = 0;
 #endif
     // ---------------------------------------------------------------- pre(l, group): up to the ring
     auto pre = [&](int64_t l, int grp) -> bool {
@@ -1910,7 +1912,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     }
                     norm_rope_on(data, norm, rows, cols, pos, ns);
                 };
-                bool fused_front = false;
+                bool fused_front = false, fused_rope = false;
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
                 auto q8_matrix = [](const WeightRef* w, int in, int out) {
                     return w->native_type == 8 && w->native_data && w->ne0 == in && w->ne1 == out;
@@ -1924,6 +1926,31 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     if (fused_front) {
                         bf16_qsa_index2(mixed_ + tb * N, (const uint16_t*) wiq->data, (const uint16_t*) wik->data,
                                         qidx_ + tb * 512, idx_raw + tb * 128, cs);
+                        // Only the actual inline paired projection, with R19's split norm + analytic RoPE.
+                        // qsa_pairs excludes LoRA loops and side branches. All three inputs are ready on cs.
+                        if (rope2 && !fuse_nr && s.n_rot == 64 && !remote_opt_ && !sidem && !side_proj && !qbr &&
+                            wqn->data && wkn->data && wiqn->data) {
+                            float* qf = qfull_ + tb * 8192;
+                            float* k = kcur_ + tb * 512;
+                            float* i = qidx_ + tb * 512;
+                            // Both attention outputs are dead until after this group's K store and index selection.
+                            float* rq = guard_rope2 ? attn32_ + tb * 4096 : nullptr;
+                            float* rki = guard_rope2 ? attn_ + tb * 4096 : nullptr;
+                            if (guard_rope2) {
+                                copy_rows_strided(rq, qf, 32, 256, 512, cs);
+                                copy_rows_strided(rki, k, 4, 256, 256, cs);
+                                copy_rows_strided(rki + 1024, i, 8, 128, 128, cs);
+                                norm_rope(rq, wqn, 32, 256, pos_ + tb * 16);
+                                norm_rope(rki, wkn, 4, 256, pos_k + tb * 2);
+                                norm_rope(rki + 1024, wiqn, 8, 128, pos_i + tb * 4);
+                            }
+                            fused_rope = native_front_rope2(qf, qcur_ + tb * 4096, k, i, (const float*) wqn->data,
+                                (const float*) wkn->data, (const float*) wiqn->data, pos_ + tb * 16, pos_k + tb * 2,
+                                pos_i + tb * 4, EPS, rope_scaling(), rq, rki, cs);
+                            if (fused_rope && ++rope_pairs == 1)
+                                std::fprintf(stderr, "SWIFT_ROPE2 capture dev=%d T=%d groups=%d check=%d\n",
+                                             device_, T, G, int(guard_rope2));
+                        }
                     }
                 }
 #endif
@@ -1963,7 +1990,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                             bf16_gemv_fp32_mmvf_multi(mixed_ + tb * N, N, (const uint16_t*) wiq->data, qidx_ + tb * IQ * ID,
                                                       IQ * ID, N, IQ * ID, n, ns);
                         phase_stamp(Q4Phase::QsaIndexProjectionDone, int(l));
-                        norm_rope_s(qidx_ + tb * IQ * ID, wiqn, (int) (n * IQ), (int) ID, pos_i + tb * IQ, ns);
+                        if (!fused_rope) norm_rope_s(qidx_ + tb * IQ * ID, wiqn, (int) (n * IQ), (int) ID, pos_i + tb * IQ, ns);
                     } else
                         for (int t = tb; t < te; ++t) {
                             float* qx = qidx_ + t * IQ * ID;
@@ -1994,7 +2021,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     if (!lora(LoopTarget::QsaQ,xm,N,qfull_+tb*NH*2*HD,NH*2*HD)) return false;
                     phase_stamp(Q4Phase::QsaQueryProjectionDone, int(l));
                     if (qb) {
-                        if (fuse_nr) {   // the q/gate split reads q straight out of the q|gate rows (stride 2 * HD)
+                        if (fused_rope) { /* qcur_ ready; keep optional rotation below */ }
+                        else if (fuse_nr) {   // the q/gate split reads q straight out of the q|gate rows (stride 2 * HD)
                             native_qsa_rms_norm_rope(qfull_ + tb * NH * 2 * HD, (int) (2 * HD), (const float*) wqn->data,
                                                      qcur_ + tb * NH * HD, (int) (n * NH), (int) HD, (int) s.n_rot, EPS,
                                                      rope_scaling(), pos_ + tb * NH, ns);
@@ -2048,7 +2076,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 }
                 if (!lora(LoopTarget::QsaK,xm,N,kcur_+tb*NKV*HD,NKV*HD) ||
                     !lora(LoopTarget::QsaV,xm,N,vcur_+tb*NKV*HD,NKV*HD)) return false;
-                if (qb) norm_rope(kcur_ + tb * NKV * HD, wkn, (int) (n * NKV), (int) HD, pos_k + tb * NKV);
+                if (fused_rope) { /* kcur_ ready before KV rotation/store */ }
+                else if (qb) norm_rope(kcur_ + tb * NKV * HD, wkn, (int) (n * NKV), (int) HD, pos_k + tb * NKV);
                 else for (int t = tb; t < te; ++t) norm_rope(kcur_ + t * NKV * HD, wkn, (int) NKV, (int) HD, pos_ + t * NH);
                 if (st.kv_rot) {   // K and V rotated before they are stored (kv_q4.hpp)
                     fwht256_inplace_cuda(kcur_ + tb * NKV * HD, (int64_t) n * NKV, cs);

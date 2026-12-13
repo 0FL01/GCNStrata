@@ -8,6 +8,12 @@ PP4 is the working production baseline, not a requirement. The active architectu
 
 Cache6 is required. See [operations](../OPERATIONS.md) for active identity and rollback.
 
+## H-Swift20-RoPE2 — research only, pending hardware
+
+R19's pinned `swift19.json` enables QSA_FRONT but not STRATA_NORM_ROPE. Test replacing the Q split and three separate norm/apply pairs **only after the actual paired projection**. One grid of 22 two-head blocks reuses analytic angles within each adjacent pair, retaining the 256-thread XOR order even for 128-wide index heads. No prefill or float64 angle-table change. The risk is compiler contraction or a longer critical path despite fewer launches.
+
+CPU-only Release link on amude from `swift19-final/source` + these changes passed (`strata`, `strata-poly`, `dflash2_qwen_bench`), as did `python3 -B rope20.py check` in `~/strata-rd/swift20-rope`. The lab copy of `bench/qwen4_decode/rope20.py` uses R19's `swift19_abba.py` and `swift19_ids.py`. With inherited locks 8/9 in an exclusive lab, run `python3 -Bu rope20.py guard01 guard` first (bitwise trap on any of 10,240 words per invocation before consumers). Only after success run `python3 -Bu rope20.py warm01 warm` (same Release ELF, off/on/on/off, no guard). Reject activation or warm trajectory mismatch. GPU parity, timing and promotion are open; no lifecycle action.
+
 ## Preserve under a changed architecture
 
 - Full40 head-sharded EP4 source 6499676c and QSA WIP 9469558c: replacement expert banks, 80 exchanges and useful ownership/state proof. Faster than its prior EP4; not fully qualified or faster against production.

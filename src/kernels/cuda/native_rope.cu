@@ -238,4 +238,85 @@ void native_qsa_rms_norm_rope(const float* x, int in_stride, const float* gamma,
     const auto error = cudaGetLastError();
     if (error != cudaSuccess) throw std::runtime_error(cudaGetErrorString(error));
 }
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+namespace {
+__device__ __forceinline__ float front_sum(float v) {
+#pragma unroll
+    for (int d = 16; d; d >>= 1) v += __shfl_xor_sync(0xffffffffu, v, d, 32);
+    return v;
+}
+
+// Two adjacent heads per CTA. Their angle is identical, so only lanes 0..31
+// evaluate it, once for both heads. Keep norm<256>'s two XOR trees, including
+// four zero subgroups for the indexer. No reassociation across the two heads.
+__global__ void front_rope2(const float* qfull, float* q, float* k, float* i,
+                            const float* gq, const float* gk, const float* gi,
+                            const int* pq, const int* pk, const int* pi, float epsilon,
+                            float theta_scale, RopeKernelArgs args, const int32_t* mtab) {
+    const int block = blockIdx.x, t = threadIdx.x;
+    const bool query = block < 16, index = block >= 18;
+    const int row = 2 * (query ? block : index ? block - 18 : block - 16);
+    const int width = index ? 128 : 256, stride = query ? 512 : width;
+    const float* x = (query ? qfull : index ? i : k) + row * stride;
+    float* out = (query ? q : index ? i : k) + row * width;
+    const float* gamma = query ? gq : index ? gi : gk;
+    const int* positions = query ? pq : index ? pi : pk;
+    __shared__ float sums[2][8];
+    float a[2], b[2];
+#pragma unroll
+    for (int h = 0; h < 2; ++h) {
+        a[h] = t < width ? x[h * stride + t] : 0.0f;
+        b[h] = t < 32 ? x[h * stride + t + 32] : 0.0f;
+        const float total = front_sum(a[h] * a[h]);
+        if (t % 32 == 0) sums[h][t / 32] = total;
+    }
+    __syncthreads();
+    float c = 0, s = 0;
+    if (t < 32) {
+        const float angle = mrope_pos(mtab, positions[row], t) * powf(theta_scale, float(t));
+        rope_scaled_angle(angle, args.freq_scale, args.corr_low, args.corr_high,
+                          args.ext_factor, args.attn_factor, t, c, s);
+    }
+#pragma unroll
+    for (int h = 0; h < 2; ++h) {
+        const int lane = t % 32;
+        const float total = front_sum(lane < 8 ? sums[h][lane] : 0.0f);
+        const float scale = rsqrtf(total / width + epsilon);
+        float* y = out + h * width;
+        if (t < 32) {
+            // Same expressions as apply<false>, not norm_rope_kernel's explicit FMA.
+            const float lo = scale * a[h] * gamma[t];
+            const float hi = scale * b[h] * gamma[t + 32];
+            y[t] = lo * c - hi * s;
+            y[t + 32] = lo * s + hi * c;
+        } else if (t >= 64 && t < width) y[t] = scale * a[h] * gamma[t];
+    }
+}
+
+__global__ void check_front_rope2(const float* q, const float* k, const float* i,
+                                  const float* ref_q, const float* ref_ki) {
+    const int j = blockIdx.x * 256 + threadIdx.x;
+    const float actual = j < 8192 ? q[j] : j < 9216 ? k[j - 8192] : i[j - 9216];
+    const float expected = j < 8192 ? ref_q[j] : ref_ki[j - 8192];
+    if (__float_as_uint(actual) != __float_as_uint(expected)) __builtin_trap();
+}
+} // namespace
+
+bool native_front_rope2(const float* qfull, float* q, float* k, float* i,
+                        const float* gq, const float* gk, const float* gi,
+                        const int* pq, const int* pk, const int* pi, float epsilon,
+                        const RopeScaling& scaling, const float* ref_q, const float* ref_ki, void* stream) {
+    if (rope_table_for(scaling).cos || rope_scaling_invalid(scaling)) return false;
+    auto cs = static_cast<cudaStream_t>(stream);
+    front_rope2<<<22, 256, 0, cs>>>(qfull, q, k, i, gq, gk, gi, pq, pk, pi, epsilon,
+                                    powf((float) scaling.freq_base, -2.0f / 64), scaling.kernel_args(64), mrope_table());
+    auto error = cudaGetLastError();
+    if (error == cudaSuccess && ref_q) {
+        check_front_rope2<<<40, 256, 0, cs>>>(q, k, i, ref_q, ref_ki);
+        error = cudaGetLastError();
+    }
+    if (error != cudaSuccess) throw std::runtime_error(cudaGetErrorString(error));
+    return true;
+}
+#endif
 }
