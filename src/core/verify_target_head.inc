@@ -25,7 +25,7 @@ bool Verifier::top_active(int T) const {
 
 bool Verifier::sample_active(int T) const {
     const auto& p = sampling_;
-    return sample_enabled_ && top_ready_ && picks_only_ && T >= 2 && T <= 8 && !(T & 1) &&
+    return sample_enabled_ && nan_guard_on() && top_ready_ && picks_only_ && T >= 2 && T <= 8 && !(T & 1) &&
            !batch_rec_ && !ar_off_ && head_sampling_ && !p.greedy && p.temperature > 0 && p.top_k == 20 &&
            !hist_d_ && !hist_len_ && !spec_q_ && !p.logit_bias && !p.penalty_last_n &&
            p.penalty_repeat == 1 && p.penalty_freq == 0 && p.penalty_present == 0;
@@ -270,6 +270,7 @@ bool Verifier::top_finish(int T, std::string& err) {
 // sees request parameters. Audit retains the full path's actual sampled IDs.
 bool Verifier::sample_finish(int T, uint64_t position, std::string& err) {
     using namespace strata::kernels;
+    bool poisoned = false;
     for (int t = 0; t < T; ++t) {
         bool bad = false, ref_bad = false;
         auto* flags = h_nf_ + t*kNonfiniteBlocks;
@@ -283,10 +284,13 @@ bool Verifier::sample_finish(int T, uint64_t position, std::string& err) {
         }
         std::fill_n(flags, kNonfiniteBlocks, 0u);
         flags[0] = bad;
-        if (bad) {
-            err = "sample TP4: nonfinite target logits at row " + std::to_string(t);
-            return false;
-        }
+        poisoned |= bad;
+    }
+    if (poisoned) {
+        // #879 discards the entire window, even if only a speculative suffix
+        // was bad. Leave the row mask for note_nonfinite, not a fatal ERR.
+        std::fill_n(h_out_, T, 0);
+        return true;
     }
     SamplerParams sp = sampling_;
     sp.counter = position;
