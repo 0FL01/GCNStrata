@@ -576,3 +576,7 @@ AgentOps basic 8/8 255.34 t/s TTCR sum 122.699 s; advanced solved only 2/4 200.1
 ## 2026-12-13 — distinguish missing verification from a wrong implementation
 
 Direct J24 `777e72e0`, package-lock, xhigh. Neither failed attempt called `check`; all six successes did. Applied the retained `final-artifacts.json` to the frozen initial trees, verified `final_workspace_sha256` and ran the original pinned CPU oracle. Seed 1234's last persisted edit (turn 4) failed 30/94 cases. Seed 4321 passed 94/94 only at turn 12, after exhausting the turn budget. This is post-mortem evidence, **not** task success: still 6/8. No extra turns, prompt tuning, oracle changes or training on this evidence. All 64 requests used sampling (no greedy early verdict). Next measure exact sampled target sharding on Q8 rather than transferring Q4 performance numbers.
+
+## 2026-12-13 — sampled k20 TP4 installed
+
+[Qualification and limitations](2026-12-13-q8-tp4.md). On Q8 Direct J24, all seven common successes faster, unchanged pass set, −3.24% summed TTCR, +5.13% pooled t/s. No all-attempt wall gain. Frozen replay differences only in adaptive counters. Keep full path for unsupported policies. Candidate passed state, poison recovery, 350K and live CPU Vision; J24 is rollback. Next change only BF16 source bytes in isolated packs.

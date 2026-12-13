@@ -4,6 +4,14 @@ Installed control plane on amude: `/home/radneon/strata/stratactl`. Source main 
 
 ## Current production
 
+**2026-12-13 23:24 UTC — [Q8 Direct J24 sampled TP4](goals/2026-12-13-q8-tp4.md)** `6e3f21de`. No weight or tokenizer changes. Adds `STRATA_Q4_SAMPLE_TP4=1` (historical flag name, full Q8 model). Verify live status, not just files.
+
+- `~/strata/releases/gfx906-swift-q8-sample-6e3f21de-vision-20261213-v1/strata` SHA256 `28126ceb4043bd2fc266ef0b5c50a1601a15e31571aefb39ec20c1513ce9e7ff`.
+- `~/strata/configs/swift-qwen4-35b-a3b-q8-pp4-6e3f21de-vision-cache6-20261213-v1.json` SHA256 `bc53b3763d747b5cac0cab3a3eecfb374a9670a0030d486cd2bf25354a48673f`; Compose `6967775a6683500fee993a4f35944d59dcc56b23e9c0ab2e5e3ed312cafc9892`. Lab JSON `q8sample20/q8sample.json` `cf0505e247c325987af07abafba93a465c25b39bd04ff07267ddbab3bac4ecbb`.
+- Use `bash ~/models-nvme/q8sample20/gate2 prod` under both locks. For rollback after confirming idle and exclusive maintenance: `./stratactl rollback compose.yaml.before-q8sample-6e3f21de-20261213`, then verify the J24 pins and run its own gate. Do not use the J24-pinned lab wrapper on TP4.
+
+### Previous Q8 rollback
+
 **2026-12-13 21:31 UTC — full Swift Q8_0 Direct J24**, source `777e72e0a5a9a7a20a63f71385edc08833fea66e`. [Release evidence and tokenizer recipe](goals/2026-12-13-q8-direct.md). This is an install snapshot. Verify both `./stratactl status` and actual Docker/GPU holders before maintenance.
 
 - `~/strata/releases/gfx906-swift-q8-direct-777e72e0-vision-20261213-v1/strata`, SHA256 `4c54f4873b1b80d3a2c2a67e8fb04898d05c68c40a899a13c32ae0e896c45412`.
