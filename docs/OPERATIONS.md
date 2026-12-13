@@ -4,6 +4,8 @@ Installed control plane on amude: `/home/radneon/strata/stratactl`. Source main 
 
 ## Current production
 
+Last qualified selection, **not** a health report. See the [Q8 qualification record](goals/2026-12-13-q8-direct.md) for staging and recovery. Confirm installed state on amude, including GPU holders and the live ELF, before changing anything.
+
 **2026-12-13: Swift R23 with resident CPU vision**, `bfc8fe6ced397600b3fde0667d6b619bb7d9dfbc`. Keep the screened prefill, Swift target, Dymoo draft and cache6/16384/parking0 unchanged. For future production releases carry forward `--vision`, `idle_unload_s: 0`, no lazy start, and the entire `vision` section. CPU defaults to elastic when omitted: **set both `gpu: false` and `elastic: false`**. The production frontend is still the mounted `qwen4-baseline-gfx906-20261208/serve`. Docker restart policy is `unless-stopped`.
 
 - `~/strata/releases/gfx906-qwen4-pp4-live-bfc8fe6c-vision-20261213-v1/strata`, SHA256 `e16cb44364085dd5b13649dc67eebf56a613d70ce80546764db0323cd52f24c9`.
