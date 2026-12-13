@@ -1,4 +1,4 @@
-// Derived from 77f894d2 comp_high8. T1 uses the same lane and reduction
+// Derived from 286d74c4 comp_up2. T1 uses the same lane and reduction
 // topology, not a second residual read or an alias of the live row.
 namespace strata::kernels {
 namespace {
@@ -46,21 +46,6 @@ __device__ __forceinline__ int pair_dot(const int* w, PairPlanes x, int group) {
         l = __builtin_amdgcn_sdot4(w[j], reinterpret_cast<const int*>(x.low)[i], l, false);
     }
     return 256 * h + l;
-}
-// A signed nibble shifted into the upper half of a byte is 16*r. Thus
-// dot4 consumes H unchanged, and 16*dr restores the missing factor of 256.
-// No new activation planes, LDS, or publication points.
-__device__ __forceinline__ float pair_correct(float base, PairBank w, int g,
-                                               PairPlanes x, int group) {
-    const auto* h = reinterpret_cast<const int*>(x.high) + 8*group;
-    int v = 0;
-#pragma unroll
-    for (int k = 0; k < 4; ++k) {
-        unsigned r = w.residual[4*g+k];
-        v = __builtin_amdgcn_sdot4(int((r << 4) & 0xf0f0f0f0u), h[k], v, false);
-        v = __builtin_amdgcn_sdot4(int(r & 0xf0f0f0f0u), h[k+4], v, false);
-    }
-    return fmaf(float(v), float(w.correction[g]) * 0x1p-8f, base);
 }
 // Keep exactly the two float4s per thread in registers across the same
 // ordered RMS reduction. Pack the rounded XN, not the pre-RMS numerator.
@@ -114,40 +99,6 @@ __device__ __forceinline__ void pair_norm_local(const GrMulti& m, PairPlanes x, 
     }
 }
 
-// Down-only correction: one physical load and nibble decode per weight
-// word for both tokens. Feed the same H word to both dot chains. Keep the
-// three accumulators independent and combine only at the G32 boundary.
-__device__ __forceinline__ void pair_down_shared(PairData p, int g, int group,
-                                                  int c, float d, float (&sum)[2]) {
-    int hi[2] = {}, lo[2] = {}, corr[2] = {};
-#pragma unroll
-    for (int k = 0; k < 4; ++k) {
-        unsigned packed = p.down.residual[4*g+k];
-#pragma unroll
-        for (int half = 0; half < 2; ++half) {
-            int j = k + 4*half;
-            int r = int((half ? packed : packed << 4) & 0xf0f0f0f0u);
-            int w = p.down.codes[8*g+j];
-#pragma unroll
-            for (int t = 0; t < 2; ++t) {
-                int i = 8*(group + 256*t) + j;
-                int h = reinterpret_cast<const int*>(p.x.high)[i];
-                int l = reinterpret_cast<const int*>(p.x.low)[i];
-                hi[t] = __builtin_amdgcn_sdot4(w, h, hi[t], false);
-                lo[t] = __builtin_amdgcn_sdot4(w, l, lo[t], false);
-                corr[t] = __builtin_amdgcn_sdot4(r, h, corr[t], false);
-            }
-        }
-    }
-    float dr = float(p.down.correction[g]) * 0x1p-8f;
-#pragma unroll
-    for (int t = 0; t < 2; ++t) {
-        float base = __fmul_rn(float(256*hi[t]+lo[t]), d);
-        float z = fmaf(float(corr[t]), dr, base);
-        sum[t] = fmaf(z, p.x.scale[t*HC+c], sum[t]);
-    }
-}
-
 template<int T>
 __device__ __forceinline__ void pair_project(const GrMulti& m, PairData p, int row) {
     const int lane = threadIdx.x & 63;
@@ -159,7 +110,7 @@ __device__ __forceinline__ void pair_project(const GrMulti& m, PairData p, int r
 #pragma unroll
         for (int t = 0; t < T; ++t) {
             int dot = pair_dot(p.down.codes + g * 8, p.x, t * 256 + group);
-            float z = pair_correct(float(dot) * d, p.down, g, p.x, t * 256 + group);
+            float z = float(dot) * d;
             sum[t] = fmaf(z, p.x.scale[t * HC + c], sum[t]);
         }
     }
@@ -178,13 +129,33 @@ __device__ __forceinline__ void pair_project(const GrMulti& m, PairData p, int r
         }
     }
 }
+// Two complete early records instead of three partial ones. Keep both
+// signed planes live across all four channels; use high for both dots.
+__device__ __forceinline__ float pair_up_record(const int* w, const unsigned* r,
+                                                float d, float dr, PairPlanes a, int j) {
+    int hi = 0, lo = 0, corr = 0;
+#pragma unroll
+    for (int k = 0; k < 8; ++k) {
+        int h = reinterpret_cast<const int*>(a.high)[8*j+k];
+        int l = reinterpret_cast<const int*>(a.low)[8*j+k];
+        unsigned packed = r[k & 3];
+        int delta = int((k < 4 ? packed << 4 : packed) & 0xf0f0f0f0u);
+        hi = __builtin_amdgcn_sdot4(w[k], h, hi, false);
+        lo = __builtin_amdgcn_sdot4(w[k], l, lo, false);
+        corr = __builtin_amdgcn_sdot4(delta, h, corr, false);
+    }
+    float base = __fmul_rn(float(256*hi+lo), d);
+    return fmaf(float(corr), dr * 0x1p-8f, base);
+}
+
 __device__ __forceinline__ void pair_up_native(const GrMulti& m, PairBank w, int t, int bx, uint32_t* invalid) {
     __shared__ __align__(16) int8_t low[LR], high[LR];
     __shared__ float gate[HC][32];
     int i = threadIdx.x, j = i & 7, col = i >> 3, pos = 32 * bx + col;
     PairPlanes a{low, high, nullptr};
-    // Three Q8 records fit across the acquire; leave the last and W4 until after it.
-    constexpr int ahead = HC - 1;
+    constexpr int ahead = 2;
+    unsigned residual[ahead][4];
+    float correction[ahead];
     int words[HC][8];
     float scales[HC];
     __shared__ float xn[HC][32];
@@ -194,6 +165,9 @@ __device__ __forceinline__ void pair_up_native(const GrMulti& m, PairBank w, int
 #pragma unroll
         for (int k = 0; k < 8; ++k) words[c][k] = w.codes[8*g+k];
         scales[c] = float(w.scales[g]);
+#pragma unroll
+        for (int k = 0; k < 4; ++k) residual[c][k] = w.residual[4*g+k];
+        correction[c] = float(w.correction[g]);
     }
     one_wait(m.sync + 16, pair_down);
     float x = m.a[t].lo[i];
@@ -204,10 +178,11 @@ __device__ __forceinline__ void pair_up_native(const GrMulti& m, PairBank w, int
 #pragma unroll
     for (int c = 0; c < HC; ++c) {
         int row = c * N + pos, g = row * 8 + j;
-        int dot = pair_dot(c < ahead ? words[c] : w.codes + 8*g, a, j);
-        float scale = c < ahead ? scales[c] : float(w.scales[g]);
-        float base = __fmul_rn(float(dot), scale);
-        float v = xor8(pair_correct(base, w, g, a, j)) * d;
+        float z = pair_up_record(c < ahead ? words[c] : w.codes + 8*g,
+                                 c < ahead ? residual[c] : w.residual + 4*g,
+                                 c < ahead ? scales[c] : float(w.scales[g]),
+                                 c < ahead ? correction[c] : float(w.correction[g]), a, j);
+        float v = xor8(z) * d;
         if (!j) gate[c][col] = sigmoidf_(v);
     }
     __syncthreads();
@@ -255,12 +230,10 @@ int hc_pair_resident(int device) {
 bool hc_pair_read(const FusedGrArgs* a, int n, float* xn, unsigned* sync, const uint8_t* bank,
                   uint8_t* scratch, uint32_t* invalid, void* stream) {
     if (!a || n < 1 || n > kFusedGrMaxT || !xn || !sync || !bank || !scratch || !invalid) return false;
-    auto view = [](const uint8_t* b, int groups) -> PairBank {
-        return {(const int*)b, (const _Float16*)(b + groups*32),
-                (const unsigned*)(b + groups*34), (const _Float16*)(b + groups*50)};
-    };
-    PairData p{view(bank, kPairDownGroups),
-               view(bank + kPairDownGroups*kPairGroupBytes, kPairUpGroups), invalid,
+    const auto* up = bank + kPairDownBytes;
+    PairData p{{(const int*)bank, (const _Float16*)(bank + kPairDownGroups*32), nullptr, nullptr},
+               {(const int*)up, (const _Float16*)(up + kPairUpGroups*32),
+                (const unsigned*)(up + kPairUpGroups*34), (const _Float16*)(up + kPairUpGroups*50)}, invalid,
                {(int8_t*)scratch, (int8_t*)scratch + 2 * D, (float*)(scratch + 4 * D)}};
     for (int i = 0; i < n; ++i) {
         const auto& r = a[i];

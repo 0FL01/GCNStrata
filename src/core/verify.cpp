@@ -1545,7 +1545,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             if (!moe_capture_.hc().before((int)l,half,T,tb,n,G,!batch_rec_&&!loop_steps_&&!remote_opt_,fa,cs,err)) {
                 hc_capture_ok=false;return false;
             }
-            // Tile32 owns two rows; comp_high8 also handles odd tails. Attention scratch starts at
+            // Tile32 owns two rows; comp_up2 also handles odd tails. Attention scratch starts at
             // zero; routed MoE and legacy QDEDUP both read absolute rows tb..te.
             // Do not change the forked shared expert's private quantization.
             const bool tile = hc_pair_bank_ || (tile_window && n == 2);
@@ -3268,6 +3268,74 @@ bool Verifier::ep_window_eligible() const {
 }
 
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+// Startup-only bitwise check of the actual linked kernels, not a second model
+// path. No verifier rows, graph counters or canonical state are touched.
+static bool hc_pair_selfcheck(const uint8_t* banks, std::string& err) {
+    using namespace strata::kernels;
+    struct Row {
+        float residual[8192], lo[256], rs[4], inject[4], mixed[2048];
+        uint8_t q8[64*36];
+    };
+    struct Probe {
+        Row row[2];
+        float xn[2][8192], norm[8192], bo[2][2048], prev[2][4];
+        uint8_t scratch[kPairScratchBytes];
+        unsigned sync[kFusedGrSyncWords], invalid;
+    };
+    static_assert(sizeof(Row) % 16 == 0);
+    Probe* d = nullptr;
+    if (cudaMalloc((void**)&d, sizeof(Probe)) != cudaSuccess) {
+        err = "T1/T2 probe allocation";
+        return false;
+    }
+    auto release = [](Probe* ptr) { cudaFree(ptr); };
+    std::unique_ptr<Probe, decltype(release)> owned(d, release);
+    auto input = std::make_unique<Probe>();
+    auto pair = std::make_unique<Probe>();
+    auto single = std::make_unique<Probe>();
+    FusedGrArgs a[2];
+    for (int i = 0; i < 8192; ++i) input->norm[i] = 0.75f + (i % 31) / 64.f;
+    for (int t = 0; t < 2; ++t) {
+        for (int i = 0; i < 8192; ++i)
+            input->row[t].residual[i] = ((i * (73 + 12*t) + t) % 509 - 254) / 128.f;
+        for (int i = 0; i < 2048; ++i) input->bo[t][i] = ((i + t) % 23 - 11) / 64.f;
+        for (int c = 0; c < 4; ++c) input->prev[t][c] = (c - t) / 8.f;
+        auto& r = a[t];
+        r.R = r.R_out = d->row[t].residual;
+        r.w_norm = d->norm;
+        r.bo_prev = d->bo[t]; r.inj_prev = d->prev[t];
+        r.lo = d->row[t].lo; r.rs = d->row[t].rs;
+        r.inject_out = d->row[t].inject; r.mixed = d->row[t].mixed;
+        r.q8_mixed = d->row[t].q8;
+    }
+    for (int i = 0; i < 20; ++i) {
+        const auto* bank = banks + i*kPairWeightBytes;
+        for (auto& r : a) r.apply = (i % 2 != 0);
+        auto run = [&](int width, Probe& out) {
+            // Different sentinels prevent missing stores from looking equal.
+            const int fill = width == 1 ? 0x55 : 0xaa;
+            for (auto& row : input->row)
+                std::memset(reinterpret_cast<uint8_t*>(&row) + sizeof(row.residual), fill,
+                            sizeof(Row) - sizeof(row.residual));
+            std::memset(input->xn, fill, sizeof(input->xn));
+            std::memset(input->scratch, fill, sizeof(input->scratch));
+            if (cudaMemcpy(d, input.get(), sizeof(Probe), cudaMemcpyHostToDevice) != cudaSuccess) return false;
+            for (int t = 0; t < 2; t += width)
+                if (!hc_pair_read(a+t, width, d->xn[t], d->sync, bank, d->scratch, &d->invalid, nullptr))
+                    return false;
+            return cudaMemcpy(&out, d, sizeof(Probe), cudaMemcpyDeviceToHost) == cudaSuccess &&
+                   !out.invalid && !std::memcmp(out.sync, input->sync, sizeof(out.sync));
+        };
+        if (!run(2, *pair) || !run(1, *single) ||
+            std::memcmp(pair->row, single->row, sizeof(pair->row)) ||
+            std::memcmp(pair->xn, single->xn, sizeof(pair->xn))) {
+            err = "T1/T2 selfcheck bank=" + std::to_string(i);
+            return false;
+        }
+    }
+    return true;
+}
+
 // After exact banks, head shards and checkpoints; no residency or context trade.
 bool Verifier::prepare_hc_pair(const std::string& trunk, std::string& err) try {
     using namespace strata::kernels;
@@ -3295,7 +3363,7 @@ bool Verifier::prepare_hc_pair(const std::string& trunk, std::string& err) try {
     std::vector<uint8_t> host(kPairWeightBytes), check(kPairWeightBytes);
     for (int i = 0; i < 20; ++i) {
         const auto stem = "blk." + std::to_string(lb_ + i/2) + (i%2 ? ".hc_ffn_" : ".hc_attn_");
-        auto pack = [&](const char* part, int k, int rows, uint8_t* dst, int groups, int offset) {
+        auto pack = [&](const char* part, int k, int rows, uint8_t* dst, int groups, int offset, bool correct) {
             const auto name = stem + part + ".weight";
             const auto* t = gguf.find(name);
             const size_t count = k/32 * rows;
@@ -3310,7 +3378,8 @@ bool Verifier::prepare_hc_pair(const std::string& trunk, std::string& err) try {
                 if ((src[1] & 0x7c) == 0x7c) { err = "nonfinite scale " + name; return false; }
                 std::memcpy(dst + (offset+j)*32, src+2, 32);
                 std::memcpy(dst + groups*32 + (offset+j)*2, src, 2);
-                // Match comp_high8: approximate only BF16 rounding error, never
+                if (!correct) continue;
+                // Match comp_up2: approximate only BF16 rounding error, never
                 // requantize the original GGUF codes or replace their scale.
                 _Float16 scale;
                 std::memcpy(&scale, src, 2);
@@ -3336,9 +3405,9 @@ bool Verifier::prepare_hc_pair(const std::string& trunk, std::string& err) try {
             }
             return true;
         };
-        if (!pack("down", 8192, 256, host.data(), kPairDownGroups, 0) ||
-            !pack("inject", 8192, 4, host.data(), kPairDownGroups, 256*256) ||
-            !pack("up", 256, 8192, host.data()+kPairDownGroups*kPairGroupBytes, kPairUpGroups, 0)) return false;
+        if (!pack("down", 8192, 256, host.data(), kPairDownGroups, 0, false) ||
+            !pack("inject", 8192, 4, host.data(), kPairDownGroups, 256*256, false) ||
+            !pack("up", 256, 8192, host.data()+kPairDownBytes, kPairUpGroups, 0, true)) return false;
         auto* dst = hc_pair_bank_ + i*kPairWeightBytes;
         if (cudaMemcpy(dst, host.data(), host.size(), cudaMemcpyHostToDevice) != cudaSuccess ||
             cudaMemcpy(check.data(), dst, check.size(), cudaMemcpyDeviceToHost) != cudaSuccess || check != host) {
@@ -3346,6 +3415,8 @@ bool Verifier::prepare_hc_pair(const std::string& trunk, std::string& err) try {
             return false;
         }
     }
+    if (!hc_pair_selfcheck(hc_pair_bank_, err)) return false;
+    std::fprintf(stderr, "HC_PAIR_SELFCHECK dev=%d banks=20 rows=40 T1_vs_T2=bitwise_PASS\n", device_);
     // Word 0 belongs to resident_plan. Word 1 stays sticky across graph replays.
     h_plan_err_[1] = 0;
     if (cudaMemGetInfo(&after, &total) != cudaSuccess || after < floor) {

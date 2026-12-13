@@ -10253,7 +10253,7 @@ int main(int argc, char** argv) {
                         return 1;
                     }
                 }
-                std::fprintf(stderr, "HC_PAIR_ACTIVE owners=4 body=comp_high8 T1=native prefill=original head=original unqualified=1\n");
+                std::fprintf(stderr, "HC_PAIR_ACTIVE owners=4 body=comp_up2 T1=native prefill=original head=original unqualified=1\n");
             }
 #endif
             // what is left once everything is allocated: under WDDM a GPU filled to the brim does not fail, it pages -
