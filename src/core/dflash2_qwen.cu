@@ -547,6 +547,17 @@ struct Drafter::Impl {
     bool empty = true, int8 = false, packed = false, causal = false;
     int head_mode = 0, layout = 0;
     int cache20 = 0;
+    float* ref20=nullptr;
+    int checked20=0;
+    void check20(const float* got, const float* ref, int n) {
+        std::vector<float> a(n),b(n);
+        check(cudaMemcpyAsync(a.data(),got,4*n,cudaMemcpyDeviceToHost,st),"read result");
+        check(cudaMemcpyAsync(b.data(),ref,4*n,cudaMemcpyDeviceToHost,st),"read reference");
+        check(cudaStreamSynchronize(st),"wait reference");
+        if (memcmp(a.data(),b.data(),4*n)) throw std::runtime_error("FFN20 bit mismatch");
+        for (auto v:a) if (!std::isfinite(v)) throw std::runtime_error("FFN20 nonfinite");
+        if (++checked20==15) std::cerr<<"FFN20 checked five B8 layers\n";
+    }
     size_t head_bytes = 0;
     Quant aq{}, aq2{};
     Packed pfc, phead, psel;
@@ -869,6 +880,7 @@ struct Drafter::Impl {
         gate = alloc<float>(kFF * kBlock);
         up = alloc<float>(kFF * kBlock);
         gated = alloc<float>(kFF * kBlock);
+        if (cache20&16) ref20=alloc<float>(2*kFF*kBlock);
         hidden = alloc<float>(kWidth * kBlock);
         if (!borrow.body_only && !head_mode) logits = alloc<float>(kVocab * kSteps);
         if (int8) {
@@ -983,10 +995,15 @@ struct Drafter::Impl {
                     if ((cache20&3)==3) swift20_launch<8,4,64>(w,aq,r?up:gate,st);
                 }
             } else packed_product(l.gu, aq, {{gate, up, nullptr}, {kFF, kFF, 0}}, n, layout ? layout : 1, st);
+            if (fast20 && ref20) {
+                packed_product(l.gu,aq,{{ref20,ref20+n*kFF,nullptr},{kFF,kFF,0}},n,1,st);
+                check20(gate,ref20,n*kFF);check20(up,ref20+n*kFF,n*kFF);
+            }
             swiglu_quantize_kernel<true><<<dim3(kFF / 256, n), 256, 0, st>>>(gate, up, kFF, aq.q, aq.d, aq.sum);
             if (fast20 && (cache20&4)) swift20_launch<16,1,192>(l.pdown,aq,projected,st);
             else if (fast20 && (cache20&8)) swift20_launch<16,2,192>(l.pdown,aq,projected,st);
             else dense(l.pdown, aq, projected, n, 2);
+            if (fast20 && ref20) { dense(l.pdown,aq,ref20,n,2);check20(projected,ref20,n*kWidth); }
             conv_kernel<<<conv_grid, 256, 0, st>>>(projected, dyn, l.fbase, 1, x);
         }
         if (!borrow.body_only) norm_quant(x, fin, hidden, n, aq2);
