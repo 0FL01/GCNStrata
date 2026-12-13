@@ -64,7 +64,7 @@ def read(split, head):
     live = np.fromfile(root/'pilot/asks.bin', r.LIVE)
     pos, width, accept = np.fromfile(root/'pilot/verdict.bin', '<i8').reshape(-1, 3).T
     assert len(tape) == len(live) == len(pos) == stats['asks'] and (live['B'] == 8).all()
-    assert np.array_equal(pos, tape['pos']) and np.isin(width, WIDTH).all()
+    assert np.array_equal(pos, tape['pos']) and ((width >= 1) & (width <= 8)).all()
     assert ((accept >= 0) & (accept < width)).all()
     assert all(np.array_equal(live[k], tape[k]) for k in ('pos', 'anchor'))
     r.audit(tape, head)
@@ -176,7 +176,9 @@ def progress(d, head, model=None, gain=0.):
 
 def metrics(d, out, mask):
     # Block boundaries fixed by native generated tokens. Never join separate requests.
-    cost = PRICE[np.searchsorted(WIDTH, d['width'])]
+    # Cold exploration can also exercise T3, T5 and T7. Keep every
+    # observation; price unmodeled widths at the next even width.
+    cost = PRICE[np.searchsorted(WIDTH, d["width"])]
     blocks = []
     for req in np.unique(d['req'][mask]):
         count = tokens = 0
