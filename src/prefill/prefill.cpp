@@ -3632,7 +3632,17 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 const bool xf16 = m.xn_f16 && !m.xn16_lo && ldx == D;
 
                 if (gr_unfused()) gr_norm(m.R, (const float*) wn->data, EPS, m.xn, m.xn16, T, m.cs, m.xn16_lo, xf16);
-                else if (!normed) gr_norm_rs(m.R, (const float*) wn->data, EPS, m.grs, m.xn16, T, m.cs, m.xn16_lo, ldx, xf16);
+                else if (cyclic && !half && l == LB && l%10 != 0 && !normed) {
+                    // R20 uses the unrolled fused reduction at this physical layer.
+                    // The preceding visit already wrote R. Replay just its norm
+                    // with a zero update to preserve the reduction's FP32 order.
+                    if (cudaMemsetAsync(m.bo, 0, size_t(T)*N*sizeof(float), m.cs) != cudaSuccess ||
+                        cudaMemsetAsync(m.inj, 0, size_t(T)*HC*sizeof(float), m.cs) != cudaSuccess) {
+                        err = "prefill: cycle norm staging failed"; return false;
+                    }
+                    gr_write_norm_rs(m.R, m.bo, m.inj, HC, (const float*)wn->data, EPS, m.grs, m.xn16, T, m.cs,
+                                     m.xn16_lo, ldx, xf16);
+                } else if (!normed) gr_norm_rs(m.R, (const float*) wn->data, EPS, m.grs, m.xn16, T, m.cs, m.xn16_lo, ldx, xf16);
                 normed = false;
                 if (core::kQ4Lite && l == 0 && !capture_q4_hc_input(m.xn16, half, false, m.device,
                     T, D, p0, !m.f16_io && !xf16 && !m.xn16_lo && ldx == D, m.cs, err)) return false;
@@ -5611,7 +5621,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 const bool cv_fused = steered && !loop_boundary && cvec_fuse() && !gr_unfused() && nl < LE && !(nl == 1 && ple_on) &&
                                       strata::kernels::cvec().n_embd == N && strata::kernels::cvec().hc == HC &&
                                       strata::kernels::cvec_tables(&cv_dir, &cv_s, &cv_on);
-                const bool fuse = !loop_boundary && !gr_unfused() && nl < LE && !(half == 1 && nl == 1 && ple_on) && (!steered || cv_fused);
+                const bool fuse = !(cyclic && half == 1 && nl % 10 == 0) && !loop_boundary && !gr_unfused() && nl < LE && !(half == 1 && nl == 1 && ple_on) && (!steered || cv_fused);
                 const core::WeightRef* wnn = nullptr;
                 if (fuse) {
                     const core::LayerView vn(*m.wt, nl);
