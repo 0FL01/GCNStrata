@@ -638,7 +638,7 @@ Verifier::~Verifier() {
     if (arena_) cudaFree(arena_);
     if (hcount_d_) cudaFree(hcount_d_);
     void* hosts[] = {h_tok_, h_step_, h_pos_, h_commit_, h_ple_, h_out_, h_x_, h_ids_, h_w_, h_seq_, h_flag_, h_ymiss_,
-                     h_flagA_, h_plan_, h_flagB_, h_plan_err_, h_nf_, herr_h_, hdrop_h_, h_bal_};
+                     h_flagA_, h_plan_, h_flagB_, h_plan_err_, h_nf_, herr_h_, rope_h_, hdrop_h_, h_bal_};
     for (void* h : hosts)
         if (h) cudaFreeHost(h);
 }
@@ -889,6 +889,14 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         cudaMemset(hcount_d_, 0, 64);
         if (!mapped(64, (void**) &hdrop_h_, (void**) &hdrop_d_)) { err = "verify: hand-off test word allocation failed"; return false; }
     }
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+    if (gfx906_opt_in("STRATA_SWIFT_ROPE2_CHECK") &&
+        (!gfx906_opt_in("STRATA_SWIFT_ROPE2") ||
+         !mapped(40 * 4 * sizeof(*rope_h_), (void**) &rope_h_, (void**) &rope_d_))) {
+        err = "SWIFT_ROPE2 guard requires paired path and private mapped page";
+        return false;
+    }
+#endif
     if (hflag_in_d_ != nullptr && herr_h_ == nullptr &&
         !mapped(64, (void**) &herr_h_, (void**) &herr_d_)) { err = "verify: hand-off error word allocation failed"; return false; }
     if (g_trace && trace_h_ == nullptr) {   // #649: the breadcrumbs, mapped so they read while the GPU hangs
@@ -1381,7 +1389,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         !ep4 && !ep_helper_.enabled() && !phase_trace && !micro_trace && g.n_layers == 40 && N == 2048 &&
         NH == 16 && HD == 256 && NKV == 2 && IQ == 4 && ID == 128;
     static const bool rope2 = gfx906_opt_in("STRATA_SWIFT_ROPE2");
-    static const bool guard_rope2 = gfx906_opt_in("STRATA_SWIFT_ROPE2_CHECK");
+    const bool guard_rope2 = rope_d_ != nullptr;
     int front_pairs = 0, rope_pairs = 0;
 #endif
     // ---------------------------------------------------------------- pre(l, group): up to the ring
@@ -1946,7 +1954,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                             }
                             fused_rope = native_front_rope2(qf, qcur_ + tb * 4096, k, i, (const float*) wqn->data,
                                 (const float*) wkn->data, (const float*) wiqn->data, pos_ + tb * 16, pos_k + tb * 2,
-                                pos_i + tb * 4, EPS, rope_scaling(), rq, rki, cs);
+                                pos_i + tb * 4, EPS, rope_scaling(), rq, rki,
+                                guard_rope2 ? rope_d_ + l * 4 + grp : nullptr, cs);
                             if (fused_rope && ++rope_pairs == 1)
                                 std::fprintf(stderr, "SWIFT_ROPE2 capture dev=%d T=%d groups=%d check=%d\n",
                                              device_, T, G, int(guard_rope2));
@@ -2985,6 +2994,16 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     micro_stamp(MicroTracePhase::StageDone);
     phase_stamp(Q4Phase::HeadPickDone, int(g.n_layers));
     phase_stamp(Q4Phase::StageDone);
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+    if (guard_rope2 && !batch_rec_ && T >= 2 && T <= 8 && !(T & 1)) {
+        int expected = 0;
+        for (int64_t l = lb_; l < le_; ++l) if (is_qsa_layer(g, l)) expected += T / 2;
+        if (!qsa_pairs || front_pairs != expected || rope_pairs != expected) {
+            err = "SWIFT_ROPE2 guard: incomplete paired front capture";
+            return false;
+        }
+    }
+#endif
     return true;
 }
 
@@ -3834,10 +3853,59 @@ bool Verifier::prelaunch(int T, const int32_t* tokens, int64_t pos0, std::string
     return true;
 }
 
+// Only inspect completed windows. In PP4 the root waits for run_window to
+// unwind through every stage, including peer tails and prelaunch joins.
+bool Verifier::rope_finish(int T, std::string& err) {
+    if (!rope_h_ || T < 2 || T > 8 || T % 2) return true;
+    unsigned pairs = 0, issued[3]{}, checked[3]{};
+    char first[512]{};
+    for (int64_t l = lb_; l < le_; ++l) {
+        if (!is_qsa_layer(*g_, l)) continue;
+        for (int group = 0; group < T / 2; ++group) {
+            ++pairs;
+            const auto& slot = rope_h_[4 * l + group];
+            for (int b = 0; b < 22; ++b) {
+                issued[b < 16 ? 0 : b < 18 ? 1 : 2] += slot.issued[b];
+                if (slot.issued[b] != 1 && !first[0])
+                    std::snprintf(first, sizeof first, "layer=%lld group=%d owner=%d issued=%u expected=1",
+                                  (long long)l, group, b, slot.issued[b]);
+            }
+            for (int p = 0; p < 3; ++p) {
+                const auto& r = slot.path[p];
+                const unsigned width = p == 2 ? 128 : 256, heads = p == 0 ? 16 : p == 1 ? 2 : 4;
+                const unsigned words = 2 * width * heads;
+                checked[p] += r.words;
+                if (!first[0] && (r.errors || r.words != words || r.first != words)) {
+                    const unsigned row = r.first / width;
+                    std::snprintf(first, sizeof first,
+                        "layer=%lld group=%d path=%c row=%u token=%u head=%u col=%u pos=%u words=%u/%u "
+                        "errors=%u actual=0x%08x expected=0x%08x xor=0x%08x",
+                        (long long)l, group, "QKI"[p], row, 2 * group + row / heads, row % heads, r.first % width,
+                        r.position, r.words, words, r.errors, r.actual, r.expected, r.actual ^ r.expected);
+                }
+            }
+        }
+    }
+    std::memset(rope_h_, 0, 40 * 4 * sizeof(*rope_h_));
+    std::fprintf(stderr, "SWIFT_ROPE2 %s dev=%d T=%d pos0=%lld pairs=%u owners=%u,%u,%u words=%u,%u,%u%s%s\n",
+                 first[0] ? "FAIL" : "PASS", device_, T, (long long)last_pos0_, pairs, issued[0], issued[1], issued[2],
+                 checked[0], checked[1], checked[2], first[0] ? " " : "", first);
+    if (first[0] && err.empty()) err = "SWIFT_ROPE2 mismatch dev=" + std::to_string(device_) + " " + first;
+    return !first[0];
+}
+
 bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool, void* user, int32_t* out,
                    std::string& err) {
     if (top_poisoned_) { err = "target TP4: previous window failed; restart required"; return false; }
-    if (!top_chain_ || lb_ != 0) return run_window(T, tokens, pos0, pool, user, out, err);
+    auto verified = [&] {
+        if (!run_window(T, tokens, pos0, pool, user, out, err)) return false;
+        bool ok = true;
+        if (rope_h_ && lb_ == 0)
+            for (auto* stage = this; stage; stage = stage->next_)
+                if (!stage->rope_finish(T, err)) ok = false;
+        return ok;
+    };
+    if (!top_chain_ || lb_ != 0) return verified();
     // The root outlives every prelaunch thread and recursive owner. A failed
     // window (including a partial helper launch) must not reuse the mailbox,
     // counters or pending state. Drain all slots even if one sync fails.
@@ -3854,7 +3922,7 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
             }
         }
     } round{this};
-    round.complete = run_window(T, tokens, pos0, pool, user, out, err);
+    round.complete = verified();
     return round.complete;
 }
 
@@ -5583,6 +5651,7 @@ bool Verifier::pl_finish(int32_t* out, std::string& err) {
     const OnDevice on_device(device_);
     const ModelGeometry& g = *g_;
     fl_active_ = false;
+    if (rope_h_ && !rope_finish(fl_T_, err)) return false;
     if (fl_prof_) accumulate_profile(prof_pin_);
     if (!moe_capture_.finish(fl_T_, last_pos0_, last_tokens_, head_sampling_, ar_on(), cs_, err)) return false;
     ++windows;

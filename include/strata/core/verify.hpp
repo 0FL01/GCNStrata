@@ -44,6 +44,8 @@
 #include <string>
 #include <vector>
 
+namespace strata::kernels { struct FrontRopeCheck; }
+
 namespace strata::core {
 
 /// 0.1.43 (STRATA_ADAPT_OVERLAP): the adaptive tier's copies still landing while a decode window runs.  The window's
@@ -558,6 +560,9 @@ private:
     uint32_t* hcount_d_ = nullptr;       ///< handoff_publish's block counter (device memory)
     uint32_t* herr_h_ = nullptr;         ///< the bounded hand-off wait gave up (mapped; the reading stage's)
     uint32_t* herr_d_ = nullptr;
+    // Guard-only mapped output; never shared with wait/signal or hand-off errors.
+    strata::kernels::FrontRopeCheck *rope_h_ = nullptr, *rope_d_ = nullptr;
+    bool rope_finish(int T, std::string& err);
     uint32_t* hdrop_h_ = nullptr;        ///< STRATA_TEST_HANDOFF_DROP: the writing stage withholds its flag (mapped)
     uint32_t* hdrop_d_ = nullptr;
     bool handoff_failed(std::string& err) const;   ///< the bounded hand-off wait timed out in the last window

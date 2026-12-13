@@ -252,7 +252,7 @@ __device__ __forceinline__ float front_sum(float v) {
 __global__ void front_rope2(const float* qfull, float* q, float* k, float* i,
                             const float* gq, const float* gk, const float* gi,
                             const int* pq, const int* pk, const int* pi, float epsilon,
-                            float theta_scale, RopeKernelArgs args, const int32_t* mtab) {
+                            float theta_scale, RopeKernelArgs args, const int32_t* mtab, FrontRopeCheck* check) {
     const int block = blockIdx.x, t = threadIdx.x;
     const bool query = block < 16, index = block >= 18;
     const int row = 2 * (query ? block : index ? block - 18 : block - 16);
@@ -267,7 +267,11 @@ __global__ void front_rope2(const float* qfull, float* q, float* k, float* i,
     for (int h = 0; h < 2; ++h) {
         a[h] = t < width ? x[h * stride + t] : 0.0f;
         b[h] = t < 32 ? x[h * stride + t + 32] : 0.0f;
-        const float total = front_sum(a[h] * a[h]);
+        // norm<256> rounds the square before the first XOR. Without this
+        // boundary clang emitted mul, bpermute, fmac instead of ... add.
+        float square = a[h] * a[h];
+        asm volatile("" : "+v"(square));
+        const float total = front_sum(square);
         if (t % 32 == 0) sums[h][t / 32] = total;
     }
     __syncthreads();
@@ -284,35 +288,69 @@ __global__ void front_rope2(const float* qfull, float* q, float* k, float* i,
         const float scale = rsqrtf(total / width + epsilon);
         float* y = out + h * width;
         if (t < 32) {
-            // Same expressions as apply<false>, not norm_rope_kernel's explicit FMA.
+            // Match the Release gfx906 apply<false> ISA: round BOTH sine
+            // products, then contract the cosine products. Source spelling
+            // alone let clang contract lo*s instead in the second output.
             const float lo = scale * a[h] * gamma[t];
             const float hi = scale * b[h] * gamma[t + 32];
-            y[t] = lo * c - hi * s;
-            y[t + 32] = lo * s + hi * c;
+            y[t] = fmaf(lo, c, -(hi * s));
+            y[t + 32] = fmaf(hi, c, lo * s);
         } else if (t >= 64 && t < width) y[t] = scale * a[h] * gamma[t];
     }
+    if (check && t == 0) ++check->issued[block];
 }
 
-__global__ void check_front_rope2(const float* q, const float* k, const float* i,
-                                  const float* ref_q, const float* ref_ki) {
-    const int j = blockIdx.x * 256 + threadIdx.x;
-    const float actual = j < 8192 ? q[j] : j < 9216 ? k[j - 8192] : i[j - 9216];
-    const float expected = j < 8192 ? ref_q[j] : ref_ki[j - 8192];
-    if (__float_as_uint(actual) != __float_as_uint(expected)) __builtin_trap();
+// One CTA per path. Only LDS atomics; no host polling, cross-device atomics
+// or use of the hand-off protocol. Repair differing words before consumers.
+__global__ void check_front_rope2(float* q, float* k, float* i, const float* ref_q, const float* ref_ki,
+                                  const int* pq, const int* pk, const int* pi, FrontRopeCheck* check) {
+    const unsigned path = blockIdx.x, t = threadIdx.x;
+    float* out = path == 0 ? q : path == 1 ? k : i;
+    const float* ref = path == 0 ? ref_q : path == 1 ? ref_ki : ref_ki + 1024;
+    const int* pos = path == 0 ? pq : path == 1 ? pk : pi;
+    const unsigned n = path == 0 ? 8192 : 1024;
+    __shared__ unsigned first, errors, words;
+    if (!t) { first = n; errors = words = 0; }
+    __syncthreads();
+    unsigned bad = 0, compared = 0, index = n, bits = 0;
+    for (unsigned j = t; j < n; j += blockDim.x) {
+        const unsigned actual = __float_as_uint(out[j]);
+        if (actual != __float_as_uint(ref[j])) {
+            if (!bad) { index = j; bits = actual; }
+            ++bad;
+            out[j] = ref[j];
+        }
+        ++compared;
+    }
+    if (bad) { atomicMin(&first, index); atomicAdd(&errors, bad); }
+    atomicAdd(&words, compared);
+    __syncthreads();
+    auto& result = check->path[path];
+    if (index < n && first == index) {
+        result.actual = bits;
+        result.expected = __float_as_uint(ref[index]);
+        result.position = pos[index / (path == 2 ? 128 : 256)];
+    }
+    if (!t) {
+        result.words += words;
+        result.errors = errors;
+        result.first = first;
+    }
 }
 } // namespace
 
 bool native_front_rope2(const float* qfull, float* q, float* k, float* i,
                         const float* gq, const float* gk, const float* gi,
                         const int* pq, const int* pk, const int* pi, float epsilon,
-                        const RopeScaling& scaling, const float* ref_q, const float* ref_ki, void* stream) {
+                        const RopeScaling& scaling, const float* ref_q, const float* ref_ki,
+                        FrontRopeCheck* check, void* stream) {
     if (rope_table_for(scaling).cos || rope_scaling_invalid(scaling)) return false;
     auto cs = static_cast<cudaStream_t>(stream);
     front_rope2<<<22, 256, 0, cs>>>(qfull, q, k, i, gq, gk, gi, pq, pk, pi, epsilon,
-                                    powf((float) scaling.freq_base, -2.0f / 64), scaling.kernel_args(64), mrope_table());
+                                    powf((float) scaling.freq_base, -2.0f / 64), scaling.kernel_args(64), mrope_table(), check);
     auto error = cudaGetLastError();
-    if (error == cudaSuccess && ref_q) {
-        check_front_rope2<<<40, 256, 0, cs>>>(q, k, i, ref_q, ref_ki);
+    if (error == cudaSuccess && check) {
+        check_front_rope2<<<3, 256, 0, cs>>>(q, k, i, ref_q, ref_ki, pq, pk, pi, check);
         error = cudaGetLastError();
     }
     if (error != cudaSuccess) throw std::runtime_error(cudaGetErrorString(error));

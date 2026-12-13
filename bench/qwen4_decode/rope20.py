@@ -5,7 +5,8 @@ python3 -Bu rope20.py OUT guard|warm (guard is never a timing arm).
 
 import fcntl
 import swift19_abba as abba
-from swift19_abba import RD, FRESH, KEY, INPUTS, pin, price, receive
+from swift19_abba import RD, FRESH, KEY, INPUTS, pin, price
+from collections import Counter
 import json
 import os
 from pathlib import Path
@@ -14,9 +15,34 @@ import runpy
 from swift19_ids import SHA, verify
 import sys
 
-HOME = RD/'swift20-rope'
-ELF = 'd19f9d9bfa601abf65669cc6d634315cb82111c1a5c06ea5b4efa4e389de13d6'
+HOME = RD/'swift20-rope-r1'
+ELF = 'd4c15b0ef18b55c6fc1f173f2cc5e9eabf47d301572302a3a2f30657def8feb2'
 CONFIG = 'd4ff69c4deee9bbf4fba1dd935e86fcbe32155e94dbf7902a667328739c9ffe5'
+
+
+def guard_census(log, rows):
+    # R19 starts each request at T1. Compare actual paired issues against
+    # adaptive native window counts, not against graph-capture messages.
+    pattern = (r'^SWIFT_ROPE2 PASS dev=([0-3]) T=([2468]) pos0=(\d+) pairs=(\d+) '
+               r'owners=(\d+),(\d+),(\d+) words=(\d+),(\d+),(\d+)$')
+    seen = [Counter() for _ in range(4)]
+    pairs = 0
+    assert 'SWIFT_ROPE2 FAIL' not in log
+    for record in re.findall(pattern, log, re.M):
+        dev, t, pos, n, q, k, i, rq, rk, ri = map(int, record)
+        assert n > 0 and n % (t // 2) == 0
+        assert (q, k, i) == (16*n, 2*n, 4*n)
+        assert (rq, rk, ri) == (512*q, 512*k, 256*i)
+        seen[dev][t, pos] += 1
+        pairs += n
+    assert all(card == seen[0] for card in seen)
+    expected = {t: sum(row['diagnostics']['widths']['noninitial_counts'][t-1] for row in rows)
+                for t in (2, 4, 6, 8)}
+    assert log.count('SWIFT_ROPE2 PASS') == 4 * sum(expected.values())
+    assert all(sum(count for (width, _), count in seen[0].items() if width == t) == n
+               for t, n in expected.items())
+    assert pairs == 10 * sum(t//2 * n for t, n in expected.items()) > 0
+    return dict(windows=expected, pairs=pairs, words=[8192*pairs, 1024*pairs, 1024*pairs])
 
 
 if __name__ == '__main__':
@@ -74,7 +100,13 @@ if __name__ == '__main__':
         arm = out/f'{i}-{variant}'
         pin(w.ELF, ELF)
         w.gpu_guard(9)
-        result, startup = w.one_arm(arm, 'clean', 0, cfg['args'], env, rows)
+        try:
+            result, startup = w.one_arm(arm, 'clean', 0, cfg['args'], env, rows)
+        finally:
+            if guard and (arm/'native.private.log').exists():
+                for line in (arm/'native.private.log').read_text(errors='replace').splitlines():
+                    if line.startswith('SWIFT_ROPE2 FAIL '):
+                        print(line, file=sys.stderr, flush=True)
         match = profile.compare(reference, result, warm=True)
         log = (arm/'native.private.log').read_text()
         n = 24576
@@ -83,6 +115,12 @@ if __name__ == '__main__':
         active = sorted(re.findall(r'^SWIFT_ROPE2 capture (dev=\d+ T=\d+ groups=\d+) check=(\d)$', log, re.M))
         assert front and {x.split()[0] for x in front} == {f'dev={d}' for d in range(4)}
         assert active == ([] if variant == 'off' else [(x, str(int(guard))) for x in front])
+        if guard:
+            counts = guard_census(log, result)
+            q.dump(arm/'guard.json', counts)
+            print('SWIFT_ROPE2 COVERAGE', counts, flush=True)
+        else:
+            assert 'SWIFT_ROPE2 PASS' not in log and 'SWIFT_ROPE2 FAIL' not in log
         probe = dual['activation'](log, model, result)
         counts = re.findall(r'^DFlash2 HEAD4 compact=(\d+) backoff=(\d+) misses=(\d+)$', log, re.M)
         assert log.count('DFlash2 HEAD4 shortlist=98304 backoff_positions=32') == 1

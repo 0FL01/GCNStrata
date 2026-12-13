@@ -28,12 +28,19 @@ void native_qsa_rms_norm_rope(const float* x, int in_stride, const float* gamma,
 /// CUDA build it is on unless STRATA_NO_NORM_ROPE=1; on the HIP build it is off until the AMD parity check passes there
 /// (rope_parity check 6) and only STRATA_NORM_ROPE=1 turns it on.
 bool native_norm_rope_usable(int head_dim, int n_rot);
+// Guard-only mapped records, private to one verifier. One writer per owner
+// and one comparison block per path, consumed only after window completion.
+struct FrontRopeCheck {
+    unsigned issued[22];
+    struct Path { unsigned words, errors, first, actual, expected, position; } path[3];
+};
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
 // Two tokens, 16 Q|gate and 2 K heads of width 256, 4 index heads of width 128.
 // Adjacent heads have identical positions. Optional references: 8192 Q and 1024 K + 1024 I.
 bool native_front_rope2(const float* qfull, float* q, float* k, float* i,
                         const float* gq, const float* gk, const float* gi,
                         const int* pq, const int* pk, const int* pi, float epsilon,
-                        const RopeScaling& scaling, const float* ref_q, const float* ref_ki, void* stream);
+                        const RopeScaling& scaling, const float* ref_q, const float* ref_ki,
+                        FrontRopeCheck* check, void* stream);
 #endif
 }
