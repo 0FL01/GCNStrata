@@ -5748,7 +5748,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 return false;
             }
             trace.ready();
-            if (cycle_pass == 3 && on_stage_chunk && !on_stage_chunk(p0 + T, err)) return false;
+            if (cycle_pass + 1 == core::cycle::passes && on_stage_chunk && !on_stage_chunk(p0 + T, err)) return false;
             continue;
         }
         if (next_ != nullptr) {

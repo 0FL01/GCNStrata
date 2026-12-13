@@ -491,14 +491,14 @@ struct Verifier::CycleBox {
     ~CycleBox() { if (host && !lost.load()) cudaFreeHost(host); }
     void release() {
         lost.store(true);
-        for (int i=0;i<15;++i) __atomic_store_n(&host[i].ready,UINT32_MAX,__ATOMIC_RELEASE);
+        for (int i=0;i<cycle::edges;++i) __atomic_store_n(&host[i].ready,UINT32_MAX,__ATOMIC_RELEASE);
     }
 };
 
 bool Verifier::cycle_prepare(std::string& err) {
     if (!cycle_box_) {
         auto box=std::make_shared<CycleBox>();
-        constexpr size_t bytes=15*sizeof(CycleBox::Wire);
+        constexpr size_t bytes=cycle::edges*sizeof(CycleBox::Wire);
         if (cudaHostAlloc((void**)&box->host,bytes,cudaHostAllocMapped|cudaHostAllocPortable)!=cudaSuccess) {
             err="cycle: host allocation";return false;
         }
@@ -517,10 +517,10 @@ bool Verifier::cycle_prepare(std::string& err) {
             v->cycle_box_ = box;
             v->cycle_cancel_.store(box.get(), std::memory_order_release);
         }
-        std::fprintf(stderr,"SWIFT_CYCLE visits=16 edges=15 groups=4 rx=%d\n",box->rx);
+        std::fprintf(stderr,"SWIFT_CYCLE visits=%d edges=%d groups=4 rx=%d\n",cycle::visits,cycle::edges,box->rx);
     }
     if(cycle_box_->lost.load() || released_) {err="cycle: previous window failed";return false;}
-    for(int i=0;i<15;i++) {
+    for(int i=0;i<cycle::edges;i++) {
         auto& e=cycle_box_->host[i];
         std::memset(e.error,0,sizeof(e.error));
         __atomic_store_n(&e.ready,0u,__ATOMIC_RELEASE);
@@ -2839,7 +2839,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     if (micro) {
         // One FIFO per card. Each visit finishes all its groups before the
         // same owner is revisited four stages later. No inter-queue spin.
-        for (int pass=0; pass<(cyclic?4:1); ++pass) for (int grp = 0; grp < G; ++grp) {
+        for (int pass=0; pass<(cyclic?cycle::passes:1); ++pass) for (int grp = 0; grp < G; ++grp) {
             const int visit=4*pass+device_;
             const auto first=cyclic?cycle::begin(device_,pass):lb_;
             const auto limit=cyclic?cycle::end(device_,pass):le_;
@@ -3912,7 +3912,7 @@ bool Verifier::handoff_failed(std::string& err) const {
     if (cycle_box_) {
         // Cancellation raises ready without producing data or a timeout bit.
         if (cycle_box_->lost.load() || released_) { err="cycle: released window"; return true; }
-        for (int i=(device_+3)%4;i<15;i+=4) for (auto fault : cycle_box_->host[i].error) if (fault) {
+        for (int i=(device_+3)%4;i<cycle::edges;i+=4) for (auto fault : cycle_box_->host[i].error) if (fault) {
             err="cycle: timeout on edge "+std::to_string(i); return true;
         }
     }

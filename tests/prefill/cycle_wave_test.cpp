@@ -30,7 +30,7 @@ static void replay(int yield_after) {
             ++slab[c];
             state[l] += rows;
         }
-        if (pass == 2 && due(base + start + rows)) {
+        if (pass + 1 == cycle::passes && due(base + start + rows)) {
             for (int i = 0; i < 10; ++i) assert(state[cycle::layer(d, i)] == start + rows);
             assert(parts == d);
             if (++parts == 4) {
@@ -38,7 +38,7 @@ static void replay(int yield_after) {
                 checkpoint = base + start + rows + 47;
             }
         }
-        if (v == 11) {
+        if (v == cycle::visits-1) {
             assert(delivered == start);
             delivered += rows;
         }
@@ -110,7 +110,7 @@ int main() {
     };
     const int completed = cycle_wave(4, go, overlap, err);
     assert(completed == 4 && active == 4);
-    for (int fail = 0; fail < 12; ++fail) {
+    for (int fail = 0; fail < cycle::visits; ++fail) {
         auto visit = [&](int v, int c, std::string& e) {
             if (v != fail || c != 1) return true;
             if (v%2) throw std::runtime_error("visit");

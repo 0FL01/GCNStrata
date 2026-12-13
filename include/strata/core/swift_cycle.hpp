@@ -11,14 +11,18 @@ inline bool enabled() {
     return on;
 }
 inline constexpr int cuts[] = {0,2,4,6,9,12,15,18,21,23,26,29,31,34,36,38,40};
+inline constexpr int visits = int(sizeof(cuts)/sizeof(cuts[0])) - 1;
+inline constexpr int edges = visits - 1;
+inline constexpr int passes = visits / 4;
+static_assert(visits % 4 == 0 && cuts[0] == 0 && cuts[visits] == 40);
 constexpr int begin(int d,int pass) { return cuts[d+4*pass]; }
 constexpr int end(int d,int pass) { return cuts[d+4*pass+1]; }
 constexpr int owner(int l) {
-    for(int i=0;i<16;i++) if (l>=cuts[i] && l<cuts[i+1]) return i%4;
+    for(int i=0;i<visits;i++) if (l>=cuts[i] && l<cuts[i+1]) return i%4;
     return -1;
 }
 constexpr int layer(int d,int slot) {
-    for(int i=d;i<16;i+=4) {
+    for(int i=d;i<visits;i+=4) {
         const int n=cuts[i+1]-cuts[i];
         if(slot<n)return cuts[i]+slot;
         slot-=n;
