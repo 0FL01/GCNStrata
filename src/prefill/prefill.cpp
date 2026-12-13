@@ -49,6 +49,7 @@
 #include "strata/core/layer.hpp"
 #include "strata/core/loop_device_gfx906.hpp"
 #include "strata/core/native_dense.hpp"
+#include "strata/core/swift_cycle.hpp"
 #include "strata/core/native_head.hpp"
 #include "strata/kernels/verify_kernels.hpp"
 #include "strata/kernels/qsa_decode_attn.hpp"
@@ -1371,6 +1372,16 @@ bool Prefill::init(const core::WeightTable& wt, const core::ModelGeometry& g, co
         err = "prefill: the stage's layer range is wrong";
         return false;
     }
+    const bool cyclic = core::cycle::enabled();
+    const int owner = int(stage_lb_ / 10);
+    if (cyclic && (!core::kQ4Lite || g.n_layers != 40 || serial_stage_ || stage_lb_ != owner * 10 ||
+                   stage_le_ != stage_lb_ + 10 || ss.qsa_ord0 != core::cycle::qbase(owner) ||
+                   ss.gdn_ord0 != core::cycle::gbase(owner) ||
+                   ss.qsa_alloc != core::cycle::qbase(owner+1) - ss.qsa_ord0 ||
+                   ss.gdn_alloc != core::cycle::gbase(owner+1) - ss.gdn_ord0)) {
+        err = "prefill: Swift cycle requires four original ten-layer Qwen4 session budgets";
+        return false;
+    }
     if (core::qwen4_affine_gu::config().error) {
         err = core::qwen4_affine_gu::config().error; return false;
     }
@@ -1386,7 +1397,8 @@ bool Prefill::init(const core::WeightTable& wt, const core::ModelGeometry& g, co
             err = "prefill: native Q4 affine GU requires owned main40 resident stages and capacity1..4096";
             return false;
         }
-        for (int64_t l = stage_lb_; l < stage_le_; ++l) {
+        for (int64_t i = stage_lb_; i < stage_le_; ++i) {
+            const int64_t l = cyclic ? core::cycle::layer(owner, int(i-stage_lb_)) : i;
             const auto& f = layout.fmt[(size_t)l];
             const auto source = strata::kernels::native_expert_layout(f.gu_type, f.d_type, f.n_embd, f.n_ff);
             if (!core::qwen4_affine_gu::source_layout_valid(l, source)) {
@@ -1407,12 +1419,14 @@ bool Prefill::init(const core::WeightTable& wt, const core::ModelGeometry& g, co
     }
     // the CPU share's staged-chunk limit, before the ring is sized below (a caller that sizes loans first armed it)
     arm_cpu_share(cpu_pool_ != nullptr);
-    for (int b = 0; next_ != nullptr && b < 2; ++b)
+    // A serial cycle reuses one portable pinned slab, including the 3 -> 0 edges.
+    const int hand_slots = cyclic ? int(owner == 0) : (next_ ? 2 : 0);
+    for (int b = 0; b < hand_slots; ++b)
         if (!m.hand[b] && cudaHostAlloc((void**) &m.hand[b], (size_t) chunk * D * 4, cudaHostAllocPortable) != cudaSuccess) {
             err = "prefill: the layer split's hand-off buffers";
             return false;
         }
-    if (next_ != nullptr && handoff_pipe_pieces() > 0 && m.hand_pieces == 0) {   // events only: no device memory
+    if (!cyclic && next_ != nullptr && handoff_pipe_pieces() > 0 && m.hand_pieces == 0) {   // events only: no device memory
         bool ok = true;
         auto make = [](cudaEvent_t& e) { return e != nullptr || cudaEventCreateWithFlags(&e, cudaEventDisableTiming) == cudaSuccess; };
         for (int b = 0; b < 2; ++b) {   // (a retry after a failed init keeps the events it made)
@@ -1580,7 +1594,9 @@ namespace {
 bool split_help_env();
 qwen4_hpa::Binding hpa_binding(const core::WeightRef* w, int layer, int half) {
     qwen4_hpa::Binding b;
-    b.layer = layer; b.half = half;
+    // Metadata uses contiguous storage ordinals, not the physical tensor names.
+    b.layer = core::cycle::enabled() ? 10 * core::cycle::owner(layer) + core::cycle::slot(layer) : layer;
+    b.half = half;
     if (w) {
         b.data = static_cast<const uint16_t*>(w->data); b.bytes = w->bytes;
         b.n = w->ne1; b.k = w->ne0;
@@ -1637,7 +1653,8 @@ bool Prefill::prepare_qwen4_hpa_weights(std::string& err) {
     std::array<qwen4_hpa::Binding, qwen4_hpa::kMaxMatrices> weights{};
     unsigned count = 0;
     if (compatible) {
-        for (int layer = int(stage_lb_); layer < stage_le_; ++layer) for (int half = 0; half < 2; ++half) {
+        for (int i = int(stage_lb_); i < stage_le_; ++i) for (int half = 0; half < 2; ++half) {
+            const int layer = core::cycle::enabled() ? core::cycle::layer(i / 10, i % 10) : i;
             const std::string name = "blk." + std::to_string(layer) + (half == 0 ? ".hc_attn_down.weight" : ".hc_ffn_down.weight");
             weights[count++] = hpa_binding(m.wt->find(name), layer, half);
         }
@@ -2885,18 +2902,66 @@ struct PeTimer {
 };
 }  // namespace
 
+// Keep the ordinary four-owner chain acyclic. Each call finishes all work on
+// one owner before the next visit can reuse its workspace or the pinned rows.
+bool Prefill::run_cycle(const int64_t* tokens, int64_t n, int64_t pos0, std::string& err) {
+    stopped_at_ = -1;
+    const int64_t forced = std::exchange(force_chunk_, 0);
+    const int64_t planned = forced > 0 ? forced : plan_chunk(n);
+    const int64_t chunk = planned > 0 ? planned : impl_->T;
+    if (stage_count() != 4 || !impl_->hand[0] || chunk < 1) {
+        err = "prefill: incomplete Swift cycle chain";
+        return false;
+    }
+    int d = 0;
+    for (Prefill* p = this; p; p = p->next_, ++d) {
+        Impl& m = *p->impl_;
+        if (p->stage_lb_ != 10*d || m.T < chunk || m.loop_plan || m.pp || p->helper_ || cpu_share_on()) {
+            err = "prefill: Swift cycle needs ordered PP4 owners with local workspace";
+            return false;
+        }
+        m.trace_request_id = impl_->trace_request_id;
+    }
+    for (int64_t offset = 0; offset < n; offset += chunk) {
+        if (offset && stop_at_chunk && stop_at_chunk()) { stopped_at_ = offset; break; }
+        const int64_t rows = std::min(chunk, n-offset);
+        for (int pass = 0; pass < 3; ++pass) {
+            for (Prefill* p = this; p; p = p->next_) {
+                if (!p->run_impl(tokens+offset, rows, pos0+offset, err, -1, nullptr, 0, pass, impl_->hand[0]))
+                    return false;
+            }
+        }
+    }
+    return true;
+}
+
 bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::string& err, int visit,
-                       const float* loop_message, int loop_anchor) {
+                       const float* loop_message, int loop_anchor, int cycle_pass, float* cycle_rows) {
+    const bool cyclic = cycle_pass >= 0;
+    const int owner = int(stage_lb_ / 10);
+    const int64_t LB = cyclic ? core::cycle::begin(owner, cycle_pass) : stage_lb_;
+    const int64_t LE = cyclic ? core::cycle::end(owner, cycle_pass) : stage_le_;
+    const float* hand_input = cyclic ? (LB == 0 ? nullptr : cycle_rows) : hand_in_;
     err.clear();
     if (serial_stage_ && visit < 0) {
         err = "prefill: a serial owner must run via its itinerary";
         return false;
     }
     // force_chunk is for this run only: taken before any early return can leave it to the next one
-    const int64_t forced = hand_in_ == nullptr ? std::exchange(force_chunk_, 0) : 0;
+    const int64_t forced = cyclic ? n : (hand_input == nullptr ? std::exchange(force_chunk_, 0) : 0);
     const bool forced_single = force_single_, forced_planned = force_planned_;
     Impl& m = *impl_;
     const core::OnDevice on_device(m.device);
+    // If a visit fails after enqueueing its upload, the next request must not
+    // overwrite the shared host slab until that owner has finished reading it.
+    struct CycleDrain {
+        Impl* active;
+        ~CycleDrain() {
+            if (!active) return;
+            cudaStreamSynchronize(active->cs);
+            cudaStreamSynchronize(active->copy);
+        }
+    } cycle_drain{cyclic ? &m : nullptr};
 #if defined(STRATA_QWEN4_HC_BUILT)
     const auto q4_hc_mode = core::kQ4Lite ? qwen4_hc::requested_mode() : qwen4_hc::Mode::off;
     uint64_t q4_hc_counts[4] = {}; // separate down, separate injection, fused, declined
@@ -2918,7 +2983,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 (unsigned long long)*hpa_launches, (unsigned long long)*hpa_w_slabs);
         }
     } q4_hc_receipt{qwen4_hc::report_enabled(), int(q4_hc_mode), m.device,
-                    stage_lb_, stage_le_, n, pos0, q4_hc_counts, m.hc_hpa.active, &q4_hpa_launches, &q4_hpa_w_slabs};
+                    LB, LE, n, pos0, q4_hc_counts, m.hc_hpa.active, &q4_hpa_launches, &q4_hpa_w_slabs};
 #endif
 #if defined(STRATA_HC_BF16_CLONE_BUILT)
     uint64_t hc_clone_counts[2] = {};
@@ -2929,12 +2994,11 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 (long long)lb,(long long)le,device,(long long)n,(long long)pos,
                 (unsigned long long)counts[0],(unsigned long long)counts[1],10);
         }
-    } hc_clone_receipt{m.hc_clone,stage_lb_,stage_le_,n,pos0,m.device,hc_clone_counts};
+    } hc_clone_receipt{m.hc_clone,LB,LE,n,pos0,m.device,hc_clone_counts};
 #endif
     const core::ModelGeometry& g = *m.g;
     core::SessionState& ss = *m.ss;
     const auto t_start = Clock::now();
-    const int64_t LB = stage_lb_, LE = stage_le_;
     const auto* const loop = m.loop_plan;
     auto loop_ok = [&](hipError_t e, const char* op, const core::LoopStep& step) {
         if (e == hipSuccess) return true;
@@ -2989,10 +3053,10 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
     const int64_t planned_C = forced > 0 ? 0 : plan_chunk(n);
     const int64_t C = forced > 0 ? forced : planned_C > 0 ? planned_C : m.T;
     if (planned_C > 0 && C < std::min(n, m.T)) log_plan(n, C, stage_count());
-    const bool single_chunk = hand_in_ == nullptr ? (forced > 0 ? forced_single : n <= C) : single_chunk_;
+    const bool single_chunk = hand_input == nullptr ? (forced > 0 ? forced_single : n <= C) : single_chunk_;
     // a read the pipe chunked takes no CPU share: its chunks overlap on the stages by design, and which stage won the
     // pool would decide which experts the CPU computed (other bits) - timing, where the chunks are a function of n
-    const bool pipe_chunked = hand_in_ == nullptr ? (forced > 0 ? forced_planned : planned_C > 0 && C < std::min(n, m.T))
+    const bool pipe_chunked = hand_input == nullptr ? (forced > 0 ? forced_planned : planned_C > 0 && C < std::min(n, m.T))
                                                   : pipe_chunked_;
     const bool helped = single_chunk && bind_stage_helper(n);
     if (helped) std::swap(m.pp, m.help_pp);
@@ -3046,12 +3110,12 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
     std::future<bool> ple_next;             // declared after everything it reads: an early return waits for it
     int ple_buf = 0;
 
-    if (hand_in_ == nullptr) stopped_at_ = -1;
+    if (hand_input == nullptr) stopped_at_ = -1;
     for (int64_t c0 = 0; c0 < n; c0 += C) {
         if (should_stop && should_stop()) { err = "cancelled"; return false; }
         // the first stage: end the run before this chunk (every chunk before it is handed on; the caller's drain
         // waits for the later stages to read them)
-        if (c0 > 0 && hand_in_ == nullptr && stop_at_chunk && stop_at_chunk()) {
+        if (c0 > 0 && hand_input == nullptr && stop_at_chunk && stop_at_chunk()) {
             stopped_at_ = c0;
             break;
         }
@@ -3059,12 +3123,12 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
         const int64_t T = std::min(C, n - c0), p0 = pos0 + c0;
         detail::PpTrace trace(m.trace_request_id,m.device,LB,LE,p0,T);
         core::progress_at("reading the prompt (batched): preparing the chunk from token", p0);   // #251
-        ++stats_.chunks;
+        if (cycle_pass <= 0) ++stats_.chunks;
         pt.mark(kPfStart, cs);
         const auto tsetup = Clock::now();
         // ---- embeddings, broadcast to the four streams - or, in a later stage of a layer split, the rows the
         // previous stage handed on
-        if (hand_in_ != nullptr && hand_ev_ != nullptr) {
+        if (hand_input != nullptr && hand_ev_ != nullptr) {
             // STRATA_HANDOFF_PIPE: each piece's upload waits on the GPU for its download on the stage before.  The
             // stage before split the chunk it handed on (n rows); one chunk here is all of it, otherwise (a smaller
             // chunk here) every piece is waited for before the one copy.
@@ -3076,20 +3140,20 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 handoff_piece(n, hand_pieces_, i, r0, nr);
                 ok = cudaStreamWaitEvent(m.cs, ev[i], 0) == cudaSuccess;
                 if (ok && whole && nr > 0)
-                    ok = cudaMemcpyAsync(m.R + (size_t) r0 * D, hand_in_ + (size_t) r0 * D, (size_t) nr * D * 4,
+                    ok = cudaMemcpyAsync(m.R + (size_t) r0 * D, hand_input + (size_t) r0 * D, (size_t) nr * D * 4,
                                          cudaMemcpyHostToDevice, m.cs) == cudaSuccess;
             }
             if (ok && !whole)
-                ok = cudaMemcpyAsync(m.R, hand_in_ + (size_t) c0 * D, (size_t) T * D * 4, cudaMemcpyHostToDevice,
+                ok = cudaMemcpyAsync(m.R, hand_input + (size_t) c0 * D, (size_t) T * D * 4, cudaMemcpyHostToDevice,
                                      m.cs) == cudaSuccess;
             if (!ok) {
                 err = std::string("prefill: the layer split's hand-off upload failed (STRATA_HANDOFF_PIPE): ") +
                       cudaGetErrorString(cudaGetLastError());
                 return false;
             }
-        } else if (hand_in_ != nullptr) {
+        } else if (hand_input != nullptr) {
             if (visit >= 0) pt.mark(kPfHandoff,cs);
-            if (cudaMemcpyAsync(m.R, hand_in_ + (size_t) c0 * D, (size_t) T * D * 4, cudaMemcpyHostToDevice, m.cs) !=
+            if (cudaMemcpyAsync(m.R, hand_input + (size_t) c0 * D, (size_t) T * D * 4, cudaMemcpyHostToDevice, m.cs) !=
                 cudaSuccess) {
                 err = "prefill: the layer split's hand-off upload failed";
                 return false;
@@ -3100,9 +3164,9 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
         if (visit > 0) pt.mark(kPfStart,cs);
         // C-4: the whole chunk's rows in one gather (the same per-element arithmetic as the per-token path, so the
         // same bits); a chunk with picture rows, or a token outside the table, takes the per-token path
-        bool batched = hand_in_ == nullptr && m.tok_dev != nullptr;
+        bool batched = hand_input == nullptr && m.tok_dev != nullptr;
         const core::NativeEmbed* nemb = core::native_embed();
-        const core::WeightRef* wemb = nemb ? nullptr : m.wt->find("token_embd.weight");
+        const core::WeightRef* wemb = hand_input || nemb ? nullptr : m.wt->find("token_embd.weight");
         if (batched && nemb == nullptr &&
             (wemb == nullptr || wemb->codebook_iq4nl || wemb->ne0 != g.n_embd || wemb->group_elems <= 0 ||
              (wemb->code_bits != 2 && wemb->code_bits != 4 && wemb->code_bits != 8)))
@@ -3130,7 +3194,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                                       (uint64_t) (wemb->ne0 / wemb->group_elems), m.emb, m.cs);
             }
         }
-        for (int64_t t = 0; hand_in_ == nullptr && !batched && t < T;) {
+        for (int64_t t = 0; hand_input == nullptr && !batched && t < T;) {
             const float* row = embd_rows ? embd_rows[p0 + t] : nullptr;
             if (row) {
                 // #1996: the picture's rows live in the caller's (pageable) memory.  A run of consecutive rows is
@@ -3158,7 +3222,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 ++t;
             }
         }
-        if (hand_in_ == nullptr) gr_broadcast(m.emb, m.R, T, m.cs);
+        if (hand_input == nullptr) gr_broadcast(m.emb, m.R, T, m.cs);
         // ---- the PLE rows of the whole chunk, one batched SSD request on a thread (see ple_gather).  A later chunk's
         // were read ahead during the previous chunk; the first chunk's are read beside layer 0 - they are needed from
         // layer 1 on, and gathering them here first left the GPU idle for the whole read (~0.4 s of a 32K prompt)
@@ -3210,7 +3274,11 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
         }
 
         int64_t qsa_index = 0, gdn_index = 0;
-        for (int64_t l = 0; l < LB; ++l) (core::is_qsa_layer(g, l) ? qsa_index : gdn_index) += 1;
+        // A visit is contiguous; the usual per-kind increments also feed KV prefetch.
+        if (cyclic) {
+            qsa_index = core::cycle::qidx(int(LB));
+            gdn_index = core::cycle::gidx(int(LB));
+        } else for (int64_t l = 0; l < LB; ++l) (core::is_qsa_layer(g, l) ? qsa_index : gdn_index) += 1;
         int64_t kv_pending = -1;
         auto kv_prefetch_after = [&](int64_t layer, int64_t ordinal) -> bool {
             if (!kv_prefetch || p0 <= 0) return true;
@@ -5614,9 +5682,20 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
             stats_.experts_streamed += iss_streamed;
             stats_.experts_dma += iss_dma;
         }
-        stats_.tokens += T;
+        if (cycle_pass <= 0) stats_.tokens += T;
         core::progress_at("reading the prompt (batched): finishing the chunk from token", p0);
         pt.mark(kPfStart, cs);
+        if (cyclic && LE < g.n_layers) {
+            // The upload from this same slab is ordered before the download on cs.
+            if (cudaMemcpyAsync(cycle_rows, m.R, (size_t) T * D * sizeof(float), cudaMemcpyDeviceToHost, cs) != cudaSuccess ||
+                cudaStreamSynchronize(cs) != cudaSuccess) {
+                err = "prefill: Swift cycle hand-off failed";
+                return false;
+            }
+            trace.ready();
+            if (cycle_pass == 2 && on_stage_chunk && !on_stage_chunk(p0 + T, err)) return false;
+            continue;
+        }
         if (next_ != nullptr) {
             // The current hand-off slot was used two chunks ago.
             float* h = m.hand[hand_buf_];
@@ -5729,7 +5808,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
     }
     // Do not drain the successor here. This is the overlap: an intermediate
     // stage can return while later GPUs are still processing the previous chunk.
-    if (visit < 0 || ple_on) {
+    if (cycle_pass <= 0 && (visit < 0 || ple_on)) {
         ss.ple_prev[0] = prev[0];
         ss.ple_prev[1] = prev[1];
     }
@@ -5768,6 +5847,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
         std::fprintf(stderr, "strata KV prefetch: %lld layer prefixes, single existing staging pool\n",
                      (long long) kv_prefetches);
     }
+    cycle_drain.active = nullptr;
     stats_.ms_total += ms_since(t_start);
     {
         static const bool f16_range = std::getenv("STRATA_F16_RANGE") != nullptr;
@@ -5934,7 +6014,7 @@ bool Prefill::run(const int64_t* tokens, int64_t n, int64_t pos0, std::string& e
     detail::PpTrace request_trace(impl_->trace_request_id,impl_->device,stage_lb_,stage_le_,pos0,n,false);
     bool body_ok=false,drain_ok=false;
     std::string drain_err;
-    body_ok=run_impl(tokens,n,pos0,err);
+    body_ok=core::cycle::enabled() ? run_cycle(tokens,n,pos0,err) : run_impl(tokens,n,pos0,err);
     drain_ok=drain_pipeline(drain_err);
     request_trace.span("request",request_trace.begin);
 
