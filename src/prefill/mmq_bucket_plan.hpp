@@ -109,6 +109,7 @@ bool qwen4_bucket_plan(const Qwen4BucketRequest& r, bool down, Select select, Qw
         const LaunchReceipt tile = select(type, max_rows);
         int wi = 0;
         while (wi < kQwen4BucketWidths && qwen4_bucket_widths[wi] != tile.j) ++wi;
+        if ((type != 8 && tile.j > 64) || (type == 8 && (tile.i != 128 || tile.threads != (tile.j == 16 ? 256 : 512)))) return false;
         if (wi == kQwen4BucketWidths || (tile.i != 64 && tile.i != 128) ||
             (tile.threads != 256 && tile.threads != 512) || !tile.shared_bytes || w_rows % tile.i) return false;
         auto& p = set.plans[wi];
