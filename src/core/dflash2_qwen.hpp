@@ -90,6 +90,9 @@ public:
     void report_head4() const;
 
 #ifdef STRATA_DFLASH2_INSPECT
+    // Compare the first B8 append/ask of each arm, then replay without probes.
+    void begin_tile_probe(bool tiled);
+    void end_tile_probe();
     // Observe the immediately preceding ask; context/reset invalidate it.
     // trajectory contains its anchor followed by B-1 true continuation IDs.
     // Allocates lazily and reruns only the fast head. Exclude this from timing.

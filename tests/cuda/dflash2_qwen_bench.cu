@@ -161,6 +161,55 @@ double median(std::vector<double> values) {
     return (values[n / 2] + values[(n - 1) / 2]) / 2;
 }
 
+#ifdef STRATA_DFLASH2_INSPECT
+void tile_parity(df::Drafter& d, const std::string& stem, int reps) {
+    auto ids = open(stem + ".ids.bin"), start = open(stem + ".start"), taps = open(stem + ".taps.f32");
+    const auto n = length(ids) / sizeof(int32_t);
+    int64_t anchor;
+    constexpr int w = df::kWindow, b = df::kBlock;
+    if (reps < 3 || !(start >> anchor) || anchor < w || std::max<int64_t>(anchor, 2*w+1) + 1 >= int64_t(n) ||
+        length(taps) != n * tap_bytes) throw std::invalid_argument("tile parity needs two rings, anchor and >=3 asks per arm");
+    Buffer buf(batch * df::kTapWidth);
+    std::vector<float> hidden(b * df::kWidth), reference(hidden.size());
+    // Cross a 32-key attention partition and both physical ring seams.
+    const int64_t positions[] = {8, 23, 24, 25, w-1, w, w+1, 2*w-1, 2*w, 2*w+1, anchor};
+    for (auto p : positions) {
+        ids.seekg(p * sizeof(int32_t));
+        const auto token = read<int32_t>(ids);
+        df::Result ref{};
+        for (bool tiled : {false, true}) {
+            d.begin_tile_probe(tiled);
+            // Exactly one B8 context append, even when the prefix ends on a batch boundary.
+            const auto first = std::max<int64_t>(0, p - w);
+            append_from_file(d, taps, first, p - b, buf);
+            append_from_file(d, taps, p - b, p, buf);
+            for (int i = 0; i < reps; ++i) {
+                const auto got = d.ask(token, p, b, nullptr, hidden.data());
+                if (!i) d.end_tile_probe();
+                const auto fail = [&](const char* field) {
+                    throw std::runtime_error(std::string("tile parity ") + field + " pos=" + std::to_string(p) +
+                        " tiled=" + std::to_string(tiled) + " ask=" + std::to_string(i));
+                };
+                if (!tiled && !i) {
+                    ref = got;
+                    reference = hidden;
+                    for (float x : hidden) if (!std::isfinite(x)) fail("nonfinite hidden");
+                    for (float x : ref.unary) if (!std::isfinite(x)) fail("nonfinite unary");
+                    for (float x : ref.prob) if (!std::isfinite(x)) fail("nonfinite prob");
+                }
+                if (got.steps != b - 1 || got.tokens != ref.tokens || got.top_ids != ref.top_ids) fail("IDs");
+                if (std::memcmp(hidden.data(), reference.data(), hidden.size() * sizeof(float))) fail("hidden");
+                if (std::memcmp(got.unary.data(), ref.unary.data(), got.unary.size() * sizeof(float))) fail("unary");
+                if (std::memcmp(got.prob.data(), ref.prob.data(), got.prob.size() * sizeof(float))) fail("prob");
+            }
+        }
+        std::cout << "TILE_EXACT pos=" << p << " B=8 asks_per_arm=" << reps
+                  << " snapshots=72 rms=12 qkv=5 gu=5 hidden tokens top_ids unary prob" << std::endl;
+    }
+    std::cout << "TILE_PARITY_PASS positions=" << sizeof(positions)/sizeof(*positions) << std::endl;
+}
+#endif
+
 void latency(df::Drafter& d, const std::string& stem, int reps, bool head4) {
     constexpr int warmups = 5;
     auto ids = open(stem + ".ids.bin"), start = open(stem + ".start"), taps = open(stem + ".taps.f32");
@@ -438,12 +487,17 @@ int main(int argc, char** argv) try {
     const bool val = argc >= 4 && std::string(argv[3]) == "validate";
     const bool head4 = argc == 6 && std::string(argv[3]) == "head4";
     const bool bench = head4 || (argc == 6 && std::string(argv[3]) == "latency");
+#ifdef STRATA_DFLASH2_INSPECT
+    const bool parity = argc == 6 && std::string(argv[3]) == "parity";
+#else
+    constexpr bool parity = false;
+#endif
     const bool study = argc >= 5 && std::string(argv[3]) == "accept";
     const bool inspection = argc == 8 && std::string(argv[3]) == "inspect";
     const bool refinement = argc == 9 && std::string(argv[3]) == "refine";
-    if ((!val || argc < 6 || argc % 2) && !bench && !study && !inspection && !refinement) {
+    if ((!val || argc < 6 || argc % 2) && !bench && !parity && !study && !inspection && !refinement) {
         std::cerr << "usage: " << argv[0] << " DRAFT_GGUF TARGET_SHARD validate TAP_STEM ORACLE [TAP_STEM ORACLE ...]\n"
-                  << "       " << argv[0] << " DRAFT_GGUF TARGET_SHARD latency|head4 TAP_STEM REPS\n"
+                  << "       " << argv[0] << " DRAFT_GGUF TARGET_SHARD latency|head4|parity TAP_STEM REPS\n"
                   << "       " << argv[0] << " DRAFT_GGUF TARGET_SHARD accept TAP_STEM [TAP_STEM ...]\n"
                   << "       " << argv[0] << " DRAFT_GGUF TARGET_SHARD inspect TAP_STEM OUTPUT ANCHORS REPS\n"
                   << "       " << argv[0] << " DRAFT_GGUF TARGET_SHARD refine TAP_STEM OUTPUT ANCHORS REPS FROZEN\n";
@@ -503,6 +557,9 @@ int main(int argc, char** argv) try {
     size_t parsed = 0;
     const int reps = std::stoi(argv[5], &parsed);
     if (parsed != std::strlen(argv[5]) || reps < 1 || reps > 10000) throw std::invalid_argument("REPS must be in 1..10000");
+#ifdef STRATA_DFLASH2_INSPECT
+    if (parity) { tile_parity(model, argv[4], reps); return 0; }
+#endif
     latency(model, argv[4], reps, head4);
     return 0;
 } catch (const std::exception& e) {
