@@ -101,7 +101,8 @@ static void mapping(Fixture& f, bool down) {
         const size_t end = std::min(first+16,r.order_count);
         int mx = 0;
         for (size_t z = first; z < end; ++z) mx = std::max(mx,r.counts[r.order[z]]);
-        const auto t = select_reference(p.type,mx);
+        auto t = select_reference(p.type,mx);
+        if (p.type == 8 && t.j == 16) t = select_reference(8,24);
         int wi = 0; while (plan::qwen4_bucket_widths[wi] != t.j) ++wi;
         full[wi] += end-first == 16; tail[wi] += end-first < 16; experts[wi] += end-first;
         rectangles[wi] += uint64_t(p.w_rows/t.i)*(end-first)*((mx+t.j-1)/t.j);

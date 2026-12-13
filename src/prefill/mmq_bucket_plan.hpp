@@ -95,7 +95,7 @@ struct Qwen4BucketSet {
     Qwen4BucketLaunch launch[kQwen4BucketWidths];
 };
 
-// select(type, original_group_max_rows) returns the original first-minimum J,
+// select(type, requested_rows) returns the first-minimum J,
 // I/threads/LDS, or j=0. Device-specific selection stays in the GPU translation
 // unit. The admitted request and a zero-initialized set are prerequisites.
 template<class Select>
@@ -106,7 +106,11 @@ bool qwen4_bucket_plan(const Qwen4BucketRequest& r, bool down, Select select, Qw
         const size_t end = std::min(r.order_count, first + kGatherGroupMax);
         int max_rows = 0;
         for (size_t z = first; z < end; ++z) max_rows = std::max(max_rows, r.counts[r.order[z]]);
-        const LaunchReceipt tile = select(type, max_rows);
+        // On gfx906 the Q8 J16 tile has half as many waves as J24 and
+        // takes twice as long for the same group. Pad only the tile choice;
+        // absolute bounds, CTA prefixes and K reductions use the true extents.
+        const bool pad = type == 8 && max_rows > 8 && max_rows <= 16;
+        const LaunchReceipt tile = select(type, pad ? 24 : max_rows);
         int wi = 0;
         while (wi < kQwen4BucketWidths && qwen4_bucket_widths[wi] != tile.j) ++wi;
         if ((type != 8 && tile.j > 64) || (type == 8 && (tile.i != 128 || tile.threads != (tile.j == 16 ? 256 : 512)))) return false;

@@ -137,7 +137,9 @@ void run(int T,const Buffer& bank,M::Context& ctx,cudaStream_t s) {
             printf("T=%d bucket J:",T);
             for(int i=0;i<11;++i) {
                 auto& g=rec.gu[i]; auto& d=rec.down[i];
-                if(g.launches!=d.launches || (T==2048 && !g.launches)) fail("missing width");
+                if(g.launches!=d.launches ||
+                   (T==2048 && bool(g.launches)!=(widths[i]!=16)) ||
+                   (T==512 && bool(g.launches)!=(widths[i]==24))) fail("wrong bucket dispatch");
                 if(!g.launches) continue;
                 if(g.tile.j!=widths[i] || d.tile.j!=widths[i]) fail("wrong J");
                 printf(" %d",widths[i]);
