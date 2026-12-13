@@ -1,5 +1,8 @@
 // Single-device DIRECT512 component, not a verifier or a PP throughput test.
 // Usage: q8check Swift-Q8_0-first.gguf Swift-Q4_K_M-first.gguf [cycles]
+// Or: q8perf Swift-Q8_0-trunk40-v2.gguf --q8-mode MASK [cycles]
+#include <cstdlib>
+#include <memory>
 #include "ep_common.cuh"
 #include "strata/core/qwen4_micro_pipeline.hpp"
 #include "strata/kernels/native_mmvq.hpp"
@@ -130,15 +133,31 @@ struct Arm {
 }
 
 int main(int argc,char** argv) try {
-    if(argc<3 || argc>4) fail("usage: q8check Q8.gguf Q4.gguf [cycles]");
-    int cycles=argc==4?number(argv[3],1,1000):30;
+    const bool compare=argc>=3 && !std::strcmp(argv[2],"--q8-mode");
+    const int args=compare?4:3;
+    if(argc<args || argc>args+1) fail("usage: q8check Q8.gguf (Q4.gguf | --q8-mode MASK) [cycles]");
+    const int mode=compare?number(argv[3],1,15):0;
+    const int cycles=argc>args?number(argv[args],1,1000):30;
+    auto select=[](int mask) {
+        if(setenv("STRATA_Q8_DIRECT512",std::to_string(mask).c_str(),1)) fail("mode selection");
+    };
     On device(0); cudaStream_t s; cudaEvent_t start,end;
     ck(cudaStreamCreateWithFlags(&s,cudaStreamNonBlocking),"stream");
     ck(cudaEventCreate(&start),"begin event"); ck(cudaEventCreate(&end),"end event");
     K::native_expert_set_mode(7,0);
-    Bank q8(argv[1],true), q4(argv[2],false);
+    Bank q8(argv[1],true);
+    std::unique_ptr<Bank> q4;
+    if(!compare) q4=std::make_unique<Bank>(argv[2],false);
+    Bank& other=compare?q8:*q4;
     for(int t:{1,2,3,4,6,8}) {
-        Arm a(q8,t,s),b(q4,t,s);
+        if(compare && t!=2 && t!=6 && t!=8) continue;
+        // Both captured graphs point into one raw bank. Selection is host-only
+        // at capture, never part of timed replay. Each arm checks its own HQ.
+        select(0);
+        Arm a(q8,t,s);
+        select(mode);
+        Arm b(other,t,s);
+        if(compare && a.expected!=b.expected) fail("mismatched DIRECT512 arms");
         auto measure=[&](Arm& arm) {
             ck(cudaEventRecord(start,s),"begin"); arm.launch(); ck(cudaEventRecord(end,s),"end"); arm.join();
             float ms; ck(cudaEventElapsedTime(&ms,start,end),"elapsed");
@@ -153,9 +172,14 @@ int main(int argc,char** argv) try {
         a.check(); b.check();
         auto median=[](auto& v){std::sort(v.begin(),v.end());return (v[v.size()/2-1]+v[v.size()/2])/2;};
         double u=median(x),v=median(y);
-        std::printf("{\"layer\":%d,\"T\":%d,\"groups\":%d,\"rows\":%d,\"hq_down_exact\":true,\"q8_negative_reset\":true,"
+        if(compare) {
+            std::printf("{\"layer\":%d,\"T\":%d,\"groups\":%d,\"rows\":%d,\"hq_down_exact\":true,\"q8_negative_reset\":true,"
+                        "\"samples_each\":%zu,\"baseline_mode\":0,\"candidate_mode\":%d,\"baseline_us\":%.3f,\"candidate_us\":%.3f,"
+                        "\"candidate_over_baseline\":%.4f,\"baseline_logical_GBs\":%.2f,\"candidate_logical_GBs\":%.2f}\n",
+                        layer,t,a.groups,a.n,x.size(),mode,u,v,v/u,t*Ktop*q8.layout.bytes/(u*1000),t*Ktop*q8.layout.bytes/(v*1000));
+        } else std::printf("{\"layer\":%d,\"T\":%d,\"groups\":%d,\"rows\":%d,\"hq_down_exact\":true,\"q8_negative_reset\":true,"
                     "\"samples_each\":%zu,\"q8_us\":%.3f,\"q4k_q5k_us\":%.3f,\"ratio\":%.4f,\"q8_logical_GBs\":%.2f,\"q4_logical_GBs\":%.2f}\n",
-                    layer,t,a.groups,a.n,x.size(),u,v,u/v,t*Ktop*q8.layout.bytes/(u*1000),t*Ktop*q4.layout.bytes/(v*1000));
+                    layer,t,a.groups,a.n,x.size(),u,v,u/v,t*Ktop*q8.layout.bytes/(u*1000),t*Ktop*other.layout.bytes/(v*1000));
         std::fflush(stdout);
     }
     cudaEventDestroy(start); cudaEventDestroy(end); cudaStreamDestroy(s);

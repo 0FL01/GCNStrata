@@ -5563,9 +5563,52 @@ void expert_launch(bool dpp, Launch launch) {
     else launch(std::false_type{});
 }
 
+// Q8_0 pairs occupy 17 DWORDs. Even payloads start two bytes into a
+// DWORD, odd payloads are aligned. Both paths stay inside the 34-byte
+// block (including the last part of the final Down row).
+template<bool Aligned>
+__device__ __forceinline__ float q8_direct_term(const block_q8_0* w, int b, int part,
+                                                int x0, int x1, float dx) {
+    int a, c;
+    if constexpr (Aligned) {
+        static_assert(sizeof(block_q8_0) == 34);
+        const auto* p = reinterpret_cast<const uint32_t*>(w) + (b * 17 + 1) / 2 + part * 2;
+        const uint32_t lo = p[0], hi = p[1];
+        const uint32_t tail = reinterpret_cast<const uint16_t*>(w[b].qs)[part * 4 + 3];
+        a = (b & 1) ? lo : (lo >> 16) | (hi << 16);
+        c = (b & 1) ? hi : (hi >> 16) | (tail << 16);
+    } else {
+        a = get_int_b2(w[b].qs, part * 2);
+        c = get_int_b2(w[b].qs, part * 2 + 1);
+    }
+    const int sum = ggml_cuda_dp4a(c, x1, ggml_cuda_dp4a(a, x0, 0));
+    return __half2float(w[b].d) * dx * float(sum);
+}
+
+// A lane keeps the grouped block order b, b+8, ... for each independent
+// output. Share the two activation words and scale across two GU row pairs.
+template<bool Aligned, int Blocks, int Rows>
+__device__ __forceinline__ void q8_direct_rows(const uint8_t* row, const block_q8_1* x,
+                                              int lane, float (&s)[Rows]) {
+    const int part = lane & 3;
+    // Bound live weight fragments when four independent rows share x.
+#pragma unroll 2
+    for (int b = lane >> 2; b < Blocks; b += 8) {
+        const int x0 = get_int_b4(x[b].qs, part * 2);
+        const int x1 = get_int_b4(x[b].qs, part * 2 + 1);
+        const float dx = __low2float(x[b].ds);
+#pragma unroll
+        for (int r = 0; r < Rows; ++r) {
+            const int delta = (r / 2) * 8 + (r & 1) * 512;
+            const auto* w = reinterpret_cast<const block_q8_0*>(row) + delta * Blocks;
+            s[r] += q8_direct_term<Aligned>(w, b, part, x0, x1, dx);
+        }
+    }
+}
+
 // One CTA owns exactly one hidden Q8 block. Resolve the actual resident slot
 // once per tile and publish one pointer per entry for the much wider Down.
-template<int TG, bool CheckSource=false, bool Dpp=false>
+template<int TG, bool CheckSource=false, bool Dpp=false, bool Aligned=false, bool Reuse=false>
 __global__ void __launch_bounds__(256) direct512_gu(const int32_t* ids, const int32_t* resident, int slots,
         const uint8_t* cache, const unsigned long long* offsets, size_t stride, const block_q8_1* x,
         const uint8_t** resolved, block_q8_1* hq, volatile uint32_t* error, const uint8_t* const* sources) {
@@ -5590,12 +5633,38 @@ __global__ void __launch_bounds__(256) direct512_gu(const int32_t* ids, const in
     // Keep native Fmt<8>'s four lanes per raw block, two signed DOT4s per
     // lane and the same lane-strided accumulation and warp_sum as grouped.
     constexpr int blocks = 2048 / Fmt<TG>::qk;
+    if constexpr (TG == 8 && (Aligned || Reuse)) {
+        constexpr int pairs = Reuse ? 2 : 1;
 #pragma unroll
-    for (int j = warp; j < warp + 32; j += 8) {
-        const auto* row = blob + (first + j) * direct_gu_bytes<TG>;
-        const float g = expert_writer_sum<Dpp,32>(row_partial32<TG>(row, activation, blocks, lane));
-        const float u = expert_writer_sum<Dpp,32>(row_partial32<TG>(row + 512 * direct_gu_bytes<TG>, activation, blocks, lane));
-        if (!lane) { gate[j] = g; up[j] = u; }
+        for (int j = warp; j < warp + 32; j += 8 * pairs) {
+            const auto* row = blob + (first + j) * direct_gu_bytes<8>;
+            float sums[2 * pairs] = {};
+            if constexpr (Reuse) {
+                q8_direct_rows<Aligned,64>(row, activation, lane, sums);
+            } else {
+                // Separate passes keep activation reuse independently selectable.
+#pragma unroll
+                for (int r = 0; r < 2; ++r) {
+                    float one[1] = {};
+                    q8_direct_rows<true,64>(row + r * 512 * direct_gu_bytes<8>, activation, lane, one);
+                    sums[r] = one[0];
+                }
+            }
+#pragma unroll
+            for (int r = 0; r < pairs; ++r) {
+                const float g = expert_writer_sum<Dpp,32>(sums[2*r]);
+                const float u = expert_writer_sum<Dpp,32>(sums[2*r+1]);
+                if (!lane) { gate[j + r*8] = g; up[j + r*8] = u; }
+            }
+        }
+    } else {
+#pragma unroll
+        for (int j = warp; j < warp + 32; j += 8) {
+            const auto* row = blob + (first + j) * direct_gu_bytes<TG>;
+            const float g = expert_writer_sum<Dpp,32>(row_partial32<TG>(row, activation, blocks, lane));
+            const float u = expert_writer_sum<Dpp,32>(row_partial32<TG>(row + 512 * direct_gu_bytes<TG>, activation, blocks, lane));
+            if (!lane) { gate[j] = g; up[j] = u; }
+        }
     }
     __syncthreads();
     if (tid < 32) {
@@ -5606,7 +5675,7 @@ __global__ void __launch_bounds__(256) direct512_gu(const int32_t* ids, const in
     }
 }
 
-template<int TG>
+template<int TG, bool Aligned=false, bool Dpp=false>
 __global__ void __launch_bounds__(256) direct512_down(const uint8_t* const* resolved,
                                                        const block_q8_1* hq, float* parts) {
     const int entry = blockIdx.y, lane = threadIdx.x & 31;
@@ -5618,7 +5687,14 @@ __global__ void __launch_bounds__(256) direct512_down(const uint8_t* const* reso
     constexpr int bytes = blocks * (TD == 8 ? sizeof(block_q8_0) :
                                     TD == 14 ? sizeof(block_q6_K) : sizeof(block_q5_K));
     const auto* w = blob + 1024 * direct_gu_bytes<TG> + row * bytes;
-    const float s = row_dot<TD>(w, hq + entry * 16, blocks, lane);
+    float s;
+    if constexpr (TG == 8 && Aligned) {
+        float one[1] = {};
+        q8_direct_rows<true,16>(w, hq + entry * 16, lane, one);
+        s = expert_writer_sum<Dpp,32>(one[0]);
+    } else {
+        s = expert_writer_sum<Dpp,32>(row_partial32<TD>(w, hq + entry * 16, blocks, lane));
+    }
     if (!lane) parts[entry * 2048 + row] = s;
 }
 } // namespace
@@ -5634,22 +5710,41 @@ void native_qwen4_direct512(int gu_type, const int32_t* ids, int tokens, const i
     auto s = static_cast<cudaStream_t>(stream);
     auto resolved = static_cast<const uint8_t**>(scratch);
     auto hq = reinterpret_cast<block_q8_1*>(static_cast<float*>(scratch) + 3 * entries * 512);
-    auto launch = [&](auto type) {
-        constexpr int TG = decltype(type)::value;
-        direct512_gu<TG, TG == 8><<<dim3(16, entries), 256, 0, s>>>(ids, resident, slots, cache, offsets, stride,
+    auto launch = [&]<int TG, bool Aligned=false, bool Reuse=false, bool GuDpp=false, bool DownDpp=false>() {
+        direct512_gu<TG, TG == 8, GuDpp, Aligned, Reuse><<<dim3(16, entries), 256, 0, s>>>(ids, resident, slots, cache, offsets, stride,
             static_cast<const block_q8_1*>(xq), resolved, hq, error, sources);
         check("direct512/gu_hq");
         qwen4_phase_trace_expert_mark(Q4Phase::RoutedGuDone, stream);
         qwen4_phase_trace_expert_mark(Q4Phase::RoutedHqDone, stream);
-        direct512_down<TG><<<dim3(256, entries), 256, 0, s>>>(resolved, hq, parts);
+        direct512_down<TG, Aligned, DownDpp><<<dim3(256, entries), 256, 0, s>>>(resolved, hq, parts);
         check("direct512/down");
     };
     switch (gu_type) {
-        case 8: launch(std::integral_constant<int,8>{}); break;
-        case 23: launch(std::integral_constant<int,23>{}); break;
-        case 12: launch(std::integral_constant<int,12>{}); break;
+        case 8: {
+            // Capture-time mask, default original kernels. No device-side switches.
+            const char* text = std::getenv("STRATA_Q8_DIRECT512");
+            char* end = nullptr;
+            const long mode = text ? std::strtol(text, &end, 10) : 0;
+            if (text && (!*text || *end || mode < 0 || mode > 15)) {
+                std::fprintf(stderr, "STRATA_Q8_DIRECT512: expected mask 0..15\n");
+                std::exit(1);
+            }
+            expert_launch(mode & 1, [&](auto aligned) {
+                expert_launch(mode & 2, [&](auto reuse) {
+                    expert_launch(mode & 4, [&](auto gu) {
+                        expert_launch(mode & 8, [&](auto down) {
+                            launch.template operator()<8, decltype(aligned)::value, decltype(reuse)::value,
+                                                       decltype(gu)::value, decltype(down)::value>();
+                        });
+                    });
+                });
+            });
+            break;
+        }
+        case 23: launch.template operator()<23>(); break;
+        case 12: launch.template operator()<12>(); break;
 #ifdef STRATA_Q6K_EXPERTS
-        case 13: launch(std::integral_constant<int,13>{}); break;
+        case 13: launch.template operator()<13>(); break;
 #endif
         default: std::fprintf(stderr, "direct512: unsupported GU %d\n", gu_type); std::exit(1);
     }

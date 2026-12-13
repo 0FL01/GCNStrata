@@ -81,6 +81,8 @@ template<class Layout> bool qwen4_direct512_layout(const Layout& f) {
 /// native expert scratch; both hidden blocks and output are in route order.
 /// Q8 requires sources[256] on device: immutable, extent-validated blob
 /// addresses by expert ID for this layer, independent of the live slot map.
+/// STRATA_Q8_DIRECT512 capture mask: 1 aligned loads, 2 GU activation reuse,
+/// 4 GU writer DPP, 8 Down writer DPP. Unset/0 keeps the grouped-order baseline.
 void native_qwen4_direct512(int gu_type, const int32_t* ids, int tokens, const int32_t* resident, int slots,
                             const uint8_t* cache, const unsigned long long* offsets, size_t stride,
                             const void* xq, void* scratch, float* parts, uint32_t* error, void* stream,
