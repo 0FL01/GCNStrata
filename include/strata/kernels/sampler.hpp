@@ -53,6 +53,7 @@ struct Sample20Mailbox {
     uint32_t flags[4][8][16];
     Sample20Entry audit[8][20];
 };
+void sample20_poison_once(float* logit, uint32_t* fired, void* stream);
 size_t sample20_scratch_bytes();
 bool sample20_shard(const float* logits, int rows, int shard, void* scratch, Sample20Mailbox* box, void* stream);
 bool sample20_finish(Sample20Mailbox* box, int rows, const SamplerParams& p, int* out, bool audit, void* stream);

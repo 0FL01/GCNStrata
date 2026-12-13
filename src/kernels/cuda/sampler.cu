@@ -1141,6 +1141,15 @@ __global__ void sample20_merge(const int2* parts, Sample20Mailbox* box, int shar
 
 }  // namespace
 
+// Diagnostic only. One helper stream, including replays at different widths.
+__global__ void poison_one_logit(float* logit, uint32_t* fired) {
+    if (atomicCAS(fired, 0u, 1u) == 0u) *logit = __int_as_float(0x7fc00001);
+}
+
+void sample20_poison_once(float* logit, uint32_t* fired, void* stream) {
+    poison_one_logit<<<1, 1, 0, (cudaStream_t) stream>>>(logit, fired);
+}
+
 size_t sample20_scratch_bytes() { return 8 * kQuarterBlocks * 20 * sizeof(int2); }
 
 bool sample20_shard(const float* logits, int rows, int shard, void* scratch, Sample20Mailbox* box, void* stream) {

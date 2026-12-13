@@ -25,7 +25,7 @@ bool Verifier::top_active(int T) const {
 
 bool Verifier::sample_active(int T) const {
     const auto& p = sampling_;
-    return sample_enabled_ && top_ready_ && picks_only_ && T >= 2 && T <= 8 && !(T & 1) &&
+    return sample_enabled_ && nan_guard_on() && top_ready_ && picks_only_ && T >= 2 && T <= 8 && !(T & 1) &&
            !batch_rec_ && !ar_off_ && head_sampling_ && !p.greedy && p.temperature > 0 && p.top_k == 20 &&
            !hist_d_ && !hist_len_ && !spec_q_ && !p.logit_bias && !p.penalty_last_n &&
            p.penalty_repeat == 1 && p.penalty_freq == 0 && p.penalty_present == 0;
@@ -87,6 +87,12 @@ bool Verifier::prepare_target_tp4(size_t primary_floor, size_t later_floor, bool
     const OnDevice on(3);
     for (int k = 0; k < 3; ++k) last.top_owner_[k] = owners[k]->cs_;
     last.top_check_ = check;
+    if (const char* v = std::getenv("STRATA_SAMPLE20_POISON"); v && std::strcmp(v, "0") &&
+        (std::strcmp(v, "1") || !last.sample_enabled_ || last.sample_audit_ || !nan_guard_on() ||
+         std::getenv("STRATA_NAN_INJECT"))) {
+        err = "sample poison requires clean sampled TP4, guard on, no synthetic guard override";
+        return false;
+    }
     // Only the helper graphs are independent of request sampling and PLE.
     // Owner graphs remain lazy, checked as a group before their first launch.
     if (!last.top_setup(err) || (early && !last.verdict_setup(err)) || !top_capacity(false, err)) {
@@ -172,6 +178,11 @@ bool Verifier::top_setup(std::string& err) {
                 ok = target_rows(top_bank_[k], p.xq, p.y, T, p.s);
                 if (ok && mode) {
                     static_assert(kNonfiniteBlocks == 16);
+                    // Lab only: word 0 receives the published sequence, 16+ is
+                    // greedy scratch. Word 1 starts at zero and is shared by
+                    // every width graph on this helper across requests.
+                    if (k == 0 && T >= 4 && gfx906_opt_in("STRATA_SAMPLE20_POISON"))
+                        sample20_poison_once(p.y + T*kTopRows - 1, p.words+1, p.s);
                     logits_nonfinite_rows(p.y, T, kTopRows, box->flags[k+1][0], p.s);
                     ok = sample20_shard(p.y, T, k+1, sample_scratch_[k+1], box, p.s);
                 } else if (ok) head_pick(p.y, T, kTopRows, p.words+16, picks+(k+1)*8, p.s);
@@ -270,6 +281,7 @@ bool Verifier::top_finish(int T, std::string& err) {
 // sees request parameters. Audit retains the full path's actual sampled IDs.
 bool Verifier::sample_finish(int T, uint64_t position, std::string& err) {
     using namespace strata::kernels;
+    bool any_bad = false;
     for (int t = 0; t < T; ++t) {
         bool bad = false, ref_bad = false;
         auto* flags = h_nf_ + t*kNonfiniteBlocks;
@@ -283,10 +295,16 @@ bool Verifier::sample_finish(int T, uint64_t position, std::string& err) {
         }
         std::fill_n(flags, kNonfiniteBlocks, 0u);
         flags[0] = bad;
-        if (bad) {
-            err = "sample TP4: nonfinite target logits at row " + std::to_string(t);
-            return false;
-        }
+        any_bad |= bad;
+    }
+    if (any_bad) {
+        // #879: no draw is consumed or emitted. Let run_window collect ALL
+        // row flags and the ordinary request-level recovery invalidate cache.
+        std::fill_n(h_out_, T, 0);
+        if (gfx906_opt_in("STRATA_SAMPLE20_POISON"))
+            std::fprintf(stderr, "SAMPLE20_POISON observed T=%d pos=%llu shard=1 last_block=%u\n",
+                         T, (unsigned long long)position, sample_host_->flags[1][T-1][kNonfiniteBlocks-1]);
+        return true;
     }
     SamplerParams sp = sampling_;
     sp.counter = position;

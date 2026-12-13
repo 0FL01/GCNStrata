@@ -461,9 +461,75 @@ void bench_sampled() {
     cudaStreamDestroy(s);
 }
 
+// Standalone, one GPU. Exercise the actual shard and owner kernels, without
+// changing any model logits or using the distributed verifier's audit code.
+int sample20_ties() {
+    using namespace strata::kernels;
+    constexpr int Q = 62080, V = 4*Q, T = 8;
+    std::vector<float> logits(T*V, -8.f), quarter(T*Q);
+    for (int t = 0; t < T; ++t) {
+        float* row = logits.data() + t*V;
+        // 19 higher scores, then a tie spanning a shard boundary. Exercise
+        // signed zero in both directions. Last two rows: 4-way and all ties.
+        for (int i = 0; i < 19; ++i) row[(i%4)*Q + 100 + i] = 1.f;
+        const int boundary = (1 + t%3)*Q;
+        row[boundary-1] = t < 3 ? -0.f : 0.f;
+        row[boundary] = t < 3 ? 0.f : -0.f;
+        if (t == 6) for (int k = 0; k < 4; ++k) row[k*Q+1] = 0.f;
+        if (t == 7) std::fill_n(row, V, 0.f);
+    }
+    cudaStream_t stream;
+    check(cudaStreamCreate(&stream), "stream");
+    void* scratch = nullptr;
+    float* device = nullptr;
+    Sample20Mailbox *box = nullptr, result{};
+    int *out = nullptr, picks[2*T];
+    check(cudaMalloc((void**)&device, logits.size()*sizeof(float)), "logits");
+    check(cudaMalloc((void**)&box, sizeof(result)), "box");
+    check(cudaMalloc((void**)&out, sizeof(picks)), "out");
+    check(cudaMalloc(&scratch, sample20_scratch_bytes()), "scratch");
+    for (int k = 0; k < 4; ++k) {
+        for (int t = 0; t < T; ++t)
+            std::copy_n(logits.data()+t*V+k*Q, Q, quarter.data()+t*Q);
+        check(cudaMemcpyAsync(device, quarter.data(), quarter.size()*sizeof(float), cudaMemcpyHostToDevice, stream), "quarter");
+        if (!sample20_shard(device, T, k, scratch, box, stream)) return 1;
+        check(cudaStreamSynchronize(stream), "shard");
+    }
+    SamplerParams p;
+    p.seed = 1234567; p.counter = 349000;
+    if (!sample20_finish(box, T, p, out, true, stream)) return 1;
+    check(cudaMemcpyAsync(device, logits.data(), logits.size()*sizeof(float), cudaMemcpyHostToDevice, stream), "full");
+    sample_tokens(device, T, V, nullptr, 0, p, out+T, stream);
+    check(cudaStreamSynchronize(stream), "finish");
+    check(cudaMemcpy(&result, box, sizeof(result), cudaMemcpyDeviceToHost), "lists");
+    check(cudaMemcpy(picks, out, sizeof(picks), cudaMemcpyDeviceToHost), "picks");
+    std::vector<int> ids(V);
+    for (int t = 0; t < T; ++t) {
+        const float* row = logits.data()+t*V;
+        for (int v = 0; v < V; ++v) ids[v] = v;
+        std::partial_sort(ids.begin(), ids.begin()+21, ids.end(), [row](int a, int b) {
+            return row[a] > row[b] || (row[a] == row[b] && a < b);
+        });
+        if (row[ids[19]] != row[ids[20]] || ids[19] >= ids[20] || picks[t] != picks[t+T]) return 1;
+        for (int i = 0; i < 20; ++i) {
+            const auto& c = result.audit[t][i];
+            if (c.id != ids[i] || std::memcmp(&c.score, row+ids[i], sizeof(float))) {
+                std::fprintf(stderr, "sample20 tie mismatch row=%d rank=%d\n", t, i+1);
+                return 1;
+            }
+        }
+    }
+    check(cudaFree(device), "free logits"); check(cudaFree(box), "free box");
+    check(cudaFree(out), "free out"); check(cudaFree(scratch), "free scratch");
+    check(cudaStreamDestroy(stream), "destroy");
+    std::puts("SAMPLE20_TIES PASS rows=8 entries=160 draws=8");
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 2 && std::string(argv[1]) == "--sample20-ties") return sample20_ties();
     bool selftest = false, bench = false;
     for (int i = 1; i < argc; ++i) {
         if (std::string(argv[i]) == "--selftest") selftest = true;
