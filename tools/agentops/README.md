@@ -173,6 +173,24 @@ finish reason and check the delivered artifact separately. For a paired budget
 diagnostic use `--max-tokens 8192 --max-output-tokens 16384` on both arms;
 keep these results separate from the 4096-token runs.
 
+### Swift xhigh comparison (separate from the historical low profile)
+
+Qualify the current harness before running either arm. Use the same tool limits,
+tasks, sampling, CPU image, and these explicit options on both targets:
+
+```sh
+--reasoning-effort xhigh --max-tokens 32768 --max-output-tokens 98304 \
+--max-turns 12 --max-tools 24 --request-timeout 600 --task-timeout 1800 --tool-timeout 20
+```
+
+The completion limit includes reasoning and tool arguments. Every request is
+capped at the smaller of this limit and the remaining task budget. A `length`
+finish fails the task before any incomplete tool call can run. Check the actual
+rendered effort and distinguish these truncations from oracle failures. To
+isolate budget exhaustion, retain `low` and the old per-request limit while
+raising only the total generation allowance and providing enough wall time.
+Do not pool these runs with the low baseline or count failed wall time as TTCR.
+
 ## Live model baseline
 
 The caller establishes an exclusive, idle API window using the installed

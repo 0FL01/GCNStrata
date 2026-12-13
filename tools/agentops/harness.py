@@ -24,6 +24,7 @@ TOOLS = [
     {'type': 'function', 'function': {'name': 'check', 'description': 'Independently check the current artifact against the task requirements and regression cases.',
      'parameters': {'type': 'object', 'properties': {}, 'required': [], 'additionalProperties': False}}},
 ]
+MAX_COMPLETION_TOKENS = 32768  # live and frozen replay share one admission limit
 DEFAULT_LIMITS = dict(max_turns=12, max_tools=24, max_tokens=4096, max_output_tokens=16384,
                       task_timeout=900.0, request_timeout=240.0, tool_timeout=20.0)
 DEFAULT_SAMPLING = dict(temperature=0.0, top_k=1, top_p=1.0, min_p=0.0,
@@ -35,7 +36,7 @@ def validate_request(body):
     expected = {'model', 'messages', 'tools', 'tool_choice', 'stream', 'stream_options', 'max_tokens', *DEFAULT_SAMPLING}
     if (not isinstance(body, dict) or set(body) != expected or body['tools'] != TOOLS or
             body['tool_choice'] != 'auto' or body['stream'] is not True or body['stream_options'] != {'include_usage': True} or
-            type(body['max_tokens']) is not int or not 1 <= body['max_tokens'] <= 8192 or
+            type(body['max_tokens']) is not int or not 1 <= body['max_tokens'] <= MAX_COMPLETION_TOKENS or
             not isinstance(body['model'], str) or not isinstance(body['messages'], list)):
         raise ValueError('replay accepts only ordinary frozen harness requests; no server-side tools or policy overrides')
     for message in body['messages']:
@@ -382,7 +383,7 @@ def main():
     live_parser.add_argument('--qualification', type=Path, required=True)
     live_parser.add_argument('--model', required=True)
     live_parser.add_argument('--seed', type=int, default=1234)
-    live_parser.add_argument('--reasoning-effort', choices=('none', 'low', 'medium', 'high'), default='low')
+    live_parser.add_argument('--reasoning-effort', choices=('none', 'low', 'medium', 'high', 'xhigh'), default='low')
     for name, value in DEFAULT_LIMITS.items():
         live_parser.add_argument('--' + name.replace('_', '-'), type=type(value), default=value)
     commands.choices['replay'].add_argument('--record', type=Path, required=True)
@@ -396,7 +397,7 @@ def main():
         if len(set(selected)) != len(selected) or any(task not in TASK_IDS for task in selected):
             parser.error('unknown/duplicate tasks')
     if args.mode == 'live':
-        bounds = {'max_turns': (1, 64), 'max_tools': (1, 128), 'max_tokens': (1, 8192),
+        bounds = {'max_turns': (1, 64), 'max_tools': (1, 128), 'max_tokens': (1, MAX_COMPLETION_TOKENS),
                   'max_output_tokens': (1, 131072), 'task_timeout': (1, 7200),
                   'request_timeout': (1, 1800), 'tool_timeout': (1, 120)}
         if any(not lo <= getattr(args, key) <= hi for key, (lo, hi) in bounds.items()) or not 1 <= args.seed < 2 ** 31:

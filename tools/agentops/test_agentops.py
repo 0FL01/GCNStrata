@@ -130,6 +130,17 @@ class HostTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate_request(dict(body, **{name: value}))
 
+    def test_xhigh_completion_bound_and_task_budget(self):
+        body = dict(model='mock', messages=[], tools=TOOLS, tool_choice='auto', stream=True,
+                    stream_options={'include_usage': True}, max_tokens=32768, **DEFAULT_SAMPLING)
+        body['reasoning_effort'] = 'xhigh'
+        validate_request(body)
+        for bad in (0, True, 32769, '32768'):
+            with self.assertRaises(ValueError):
+                validate_request(dict(body, max_tokens=bad))
+        self.assertEqual(DEFAULT_SAMPLING['reasoning_effort'], 'low')
+        self.assertEqual(DEFAULT_LIMITS['max_output_tokens'], 16384)
+
     def test_absolute_http_deadline_includes_response_headers(self):
         class Handler(http.server.BaseHTTPRequestHandler):
             def log_message(self, *_args):
