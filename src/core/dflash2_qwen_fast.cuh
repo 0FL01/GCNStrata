@@ -70,11 +70,12 @@ __global__ void quantize_kernel(const float* __restrict__ x, int n_in, int8_t* q
     const size_t at = (size_t) r * n_in + b * 32 + j;
     quant_block<Sum>(x[at], j, q + at, d, xsum, (size_t) r * (n_in / 32) + b);
 }
-template <bool Sum>
+template <bool Sum, int N=0>
 __global__ void __launch_bounds__(256) rms_norm_quantize_kernel(const float* __restrict__ x, const float* __restrict__ w,
                                                                 float* __restrict__ y_out, int8_t* __restrict__ q,
-                                                                float* __restrict__ d, int32_t* xsum, int n_in,
+                                                                float* __restrict__ d, int32_t* xsum, int dynamic_in,
                                                                 float eps) {
+    const int n_in=N?N:dynamic_in;
     __shared__ float sw[4];
     const int r = int(blockIdx.x), tid = int(threadIdx.x);
     const float* xr = x + (size_t) r * n_in;
@@ -155,12 +156,12 @@ __device__ __forceinline__ void local_top16(const float* stage, Candidate* parts
     }
 }
 
-template <int M, int L, int R, bool Q4, bool Fused = false, int Tile = kTileK, bool Planes = false>
+template <int M, int L, int R, bool Q4, bool Fused = false, int Tile = kTileK, bool Planes = false, int Threads = 256>
 __global__ void __launch_bounds__(256) planar_kernel(
         const int4* __restrict__ wq, const __half* __restrict__ wd,
         const int8_t* __restrict__ xq, const float* __restrict__ xd, const int32_t* __restrict__ xsum,
         Outs out, Candidate* __restrict__ parts, int k, int n) {
-    constexpr int rows = (256 / L) * R, kb_tile = Tile / 32;
+    constexpr int rows = (Threads / L) * R, kb_tile = Tile / 32;
     static_assert(!Fused || rows <= 64);
     __shared__ int4 xs[M * (Tile / 16)];
     __shared__ float xds[M * kb_tile];
@@ -176,11 +177,11 @@ __global__ void __launch_bounds__(256) planar_kernel(
     for (int k0 = 0; k0 < kb; k0 += kb_tile) {
         const int blks = min(kb_tile, kb - k0), chunks = 2 * blks;
         __syncthreads();
-        for (int i = t; i < M * chunks; i += 256) {
+        for (int i = t; i < M * chunks; i += Threads) {
             const int m = i / chunks, c = i % chunks;
             xs[m * (Tile / 16) + (Planes ? (c % 2)*kb_tile + c/2 : c)] = reinterpret_cast<const int4*>(xq)[size_t(m) * 2 * kb + 2 * k0 + c];
         }
-        for (int i = t; i < M * blks; i += 256) {
+        for (int i = t; i < M * blks; i += Threads) {
             const int m = i / blks, b = i % blks;
             const size_t xi = size_t(m) * kb + k0 + b;
             xds[m * kb_tile + b] = xd[xi];
@@ -257,9 +258,9 @@ __global__ void __launch_bounds__(256) planar_kernel(
     }
 }
 
-template<int L,int R,int Tile,bool Planes=true>
+template<int L,int R,int Tile,bool Q4=true,int T=256>
 void swift20_launch(Packed w, Quant a, Outs out, cudaStream_t st) {
-    planar_kernel<8,L,R,true,false,Tile,Planes><<<w.out/(256/L*R),256,0,st>>>(
+    planar_kernel<8,L,R,Q4,false,Tile,true,T><<<w.out/(T/L*R),T,0,st>>>(
         w.codes,w.scales,a.q,a.d,a.sum,out,nullptr,w.in,w.out);
 }
 

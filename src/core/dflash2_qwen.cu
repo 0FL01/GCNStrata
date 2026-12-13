@@ -928,7 +928,8 @@ struct Drafter::Impl {
         quantize_kernel<true><<<dim3(ceil_div(cols, 256), rows), 256, 0, st>>>(in, cols, a.q, a.d, a.sum);
     }
     void norm_quant(const float* in, const float* w, float* out, int n, Quant a) {
-        rms_norm_quantize_kernel<true><<<n, 256, 0, st>>>(in, w, out, a.q, a.d, a.sum, kWidth, kEps);
+        if (cache20&32) rms_norm_quantize_kernel<true,kWidth><<<n,256,0,st>>>(in,w,out,a.q,a.d,a.sum,kWidth,kEps);
+        else rms_norm_quantize_kernel<true><<<n, 256, 0, st>>>(in, w, out, a.q, a.d, a.sum, kWidth, kEps);
     }
     const float* activation(const float* in, int cols, int rows) {
         if (!int8) return in;
@@ -974,14 +975,23 @@ struct Drafter::Impl {
             norm_quant(x, l.an, h, n, aq);
             dense(l.pap, aq, dyn, n, 2);
             conv_quantize_kernel<true><<<conv_grid, 256, 0, st>>>(h, dyn, l.abase, 0, aq.q, aq.d, aq.sum);
-            packed_product(l.qkv, aq, {{q, k, v}, {kQ, kKV, kKV}}, n, layout, st);
+            const bool probe=kQ4Lite && !layout && n==8 && cache20;
+            const Outs qo{{q,k,v},{kQ,kKV,kKV}};
+            if (probe && !l.qkv.q4 && (cache20&192)==64) swift20_launch<8,1,1024,false>(l.qkv,aq,qo,st);
+            else if (probe && !l.qkv.q4 && (cache20&192)==128) swift20_launch<8,1,512,false,128>(l.qkv,aq,qo,st);
+            else if (probe && !l.qkv.q4 && (cache20&192)==192) swift20_launch<8,2,512,false,128>(l.qkv,aq,qo,st);
+            else packed_product(l.qkv, aq, {{q, k, v}, {kQ, kKV, kKV}}, n, layout, st);
             norm_rope_kernel<<<dim3(kQHeads, n), 64, 0, st>>>(q, l.qn, freq, qr, p);
             norm_rope_kernel<<<dim3(kKVHeads, n), 64, 0, st>>>(k, l.kn, freq, kr, p);
             if (tail) attend3_part_kernel<true><<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc, l.vc, first, visible, n, partial, tail, causal);
             else attend3_part_kernel<false><<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc, l.vc, first, visible, n, partial, 0, causal);
             attention_merge<<<dim3(kAttnGroups, n * 4), kH, 0, st>>>(partial, np, n * 4, att);
             quantize(att, kQ, n, aq);
-            dense(l.po, aq, projected, n, 2);
+            const Outs oo{{projected,nullptr,nullptr},{kWidth,0,0}};
+            if (probe && !l.po.q4 && (cache20&768)==256) swift20_launch<16,1,1024,false>(l.po,aq,oo,st);
+            else if (probe && !l.po.q4 && (cache20&768)==512) swift20_launch<16,1,512,false,128>(l.po,aq,oo,st);
+            else if (probe && !l.po.q4 && (cache20&768)==768) swift20_launch<16,2,512,false,128>(l.po,aq,oo,st);
+            else dense(l.po, aq, projected, n, 2);
             conv_kernel<<<conv_grid, 256, 0, st>>>(projected, dyn, l.abase, 1, x);
             norm_quant(x, l.fn, h, n, aq);
             dense(l.pfp, aq, dyn, n, 2);
@@ -1127,6 +1137,7 @@ void Drafter::split_head(bool enabled, size_t primary_floor, size_t later_floor,
 #endif
 }
 
+void Drafter::experiment20(int v) { impl_->cache20=v; }
 cudaStream_t Drafter::stream() const { return impl_->st; }
 void Drafter::report_head4() const {
 #ifdef STRATA_GEOMETRY_Q4_LITE

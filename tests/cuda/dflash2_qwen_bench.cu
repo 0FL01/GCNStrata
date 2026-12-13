@@ -1,3 +1,4 @@
+#include <sstream>
 // Stand-alone gfx906 correctness + latency runner. The NumPy export format and
 // invocation are in the lab's dflash2-native/make_oracle.py and report.
 #include "dflash2_qwen.hpp"
@@ -175,6 +176,27 @@ void latency(df::Drafter& d, const std::string& stem, int reps, bool head4) {
     append_from_file(d, taps, p - df::kWindow, p, buf);
     std::cout << "LATENCY fixture=" << stem << " pos=" << p << " ring=" << df::kWindow
               << " window=trtllm reps=" << reps << " warmups=" << warmups << '\n';
+    if (std::getenv("SWIFT20_COMPARE")) {
+        std::vector<float> a(8*df::kWidth),b(a.size());
+        d.experiment20(0);
+        const auto ref=d.ask(token,p,8,nullptr,a.data());
+        std::istringstream arms(std::getenv("SWIFT20_COMPARE"));
+        for (int mode; arms>>mode;) {
+            d.experiment20(mode);
+            auto got=d.ask(token,p,8,nullptr,b.data());
+            if (std::memcmp(a.data(),b.data(),a.size()*4) || ref.tokens!=got.tokens || ref.top_ids!=got.top_ids ||
+                ref.unary!=got.unary || ref.prob!=got.prob) throw std::runtime_error("identity changed mode "+std::to_string(mode));
+            std::vector<double> times;
+            for(int i=-5;i<reps;++i) {
+                df::Timing t;
+                got=d.ask(token,p,8,&t);
+                if (got.tokens!=ref.tokens || got.unary!=ref.unary) throw std::runtime_error("unstable replay");
+                if(i>=0) times.push_back(t.layers_ms);
+            }
+            std::cout<<"EXACT "<<mode<<" "<<median(times)<<std::endl;
+        }
+        return;
+    }
     if (head4) {
         d.split_head(true); // allocate before either timing bracket
         for (int b = 2; b <= df::kBlock; ++b) {
