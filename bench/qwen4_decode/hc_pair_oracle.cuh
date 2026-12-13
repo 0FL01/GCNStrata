@@ -25,12 +25,22 @@ __global__ void oracle_quant(const float* x, int* q, float* scale) {
         q[base + j] = max(-32639, min(32639, v));
     }
 }
-__device__ int oracle_block(PairBank w, int g, const int* q) {
+__device__ float oracle_block(PairBank w, int g, const int* q) {
     const auto* codes = reinterpret_cast<const int8_t*>(w.codes) + g * 32;
     int v = 0;
 #pragma unroll 1
     for (int i = 0; i < 32; ++i) v += int(codes[i]) * q[i];
-    return v;
+    float base = float(v) * float(w.scales[g]);
+    if (!w.residual) return base;
+    const auto* bytes = reinterpret_cast<const unsigned char*>(w.residual) + g * 16;
+    int corr = 0;
+#pragma unroll 1
+    for (int i = 0; i < 32; ++i) {
+        int nib = (bytes[i % 16] >> (i >= 16 ? 4 : 0)) & 15;
+        int hi = (q[i] + 128) >> 8;
+        corr += (nib >= 8 ? nib - 16 : nib) * hi;
+    }
+    return fmaf(float(corr), float(w.correction[g]) / 16.f, base);
 }
 __global__ void oracle_down(GrMulti m, PairBank w, const int* q, const float* scale) {
     int t = blockIdx.y, row = blockIdx.x, lane = threadIdx.x;
@@ -38,8 +48,8 @@ __global__ void oracle_down(GrMulti m, PairBank w, const int* q, const float* sc
     float v = 0;
     for (int c = 0; c < HC; ++c) {
         int g = row * 256 + c * 64 + lane;
-        int dot = oracle_block(w, g, q + t * D + c * N + lane * 32);
-        v = fmaf(float(dot) * float(w.scales[g]), scale[t * HC + c], v);
+        float dot = oracle_block(w, g, q + t * D + c * N + lane * 32);
+        v = fmaf(dot, scale[t * HC + c], v);
     }
     acc[lane] = v;
     for (int d = 32; d; d >>= 1) {
@@ -63,7 +73,7 @@ __global__ void oracle_mix(GrMulti m, PairBank w, const int* q, const float* sca
 #pragma unroll
         for (int j = 0; j < 8; ++j) {
             int g = row * 8 + j;
-            dot[j] = float(oracle_block(w, g, q + t * LR + 32 * j)) * float(w.scales[g]);
+            dot[j] = oracle_block(w, g, q + t * LR + 32 * j);
         }
         float e = (dot[0]+dot[4]) + (dot[2]+dot[6]);
         float o = (dot[1]+dot[5]) + (dot[3]+dot[7]);

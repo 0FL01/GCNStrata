@@ -137,3 +137,84 @@ on a future run. No assertion of trajectory parity or task qualification.
 On an authorized idle GPU lab only, from `~/strata-rd/swift19-hc-r1`:
 `bash bench19r1.sh` checks the ELF, runs a traced gate and then all eight
 unmarked comparisons into a new `run.*` directory. No lifecycle commands.
+
+## Swift21: W8 + W4 against high A8 (component only)
+
+Mode 6 `comp_high8` starts from R1 `local_norm` (4). Both retain early
+immutable Up Q8 loads and the same XN, activation pack, LDS and publication
+order. The extra Up correction is read in the projection, not held across
+acquire. No new wait, barrier, CTA, or activation plane. Retain all six
+original arms for the same-ELF comparison including `FLOW3` (0).
+
+For each original GGUF G32 compute `e = BF16_RNE(s*q) - s*q`, verify the
+BF16 words against the real pack, and store `d = half(4096*maxabs(e)/7)`
+with signed `r = clamp(rne(e*4096/d), -7, 7)` (zero for zero residual).
+Reject nonzero scale underflow and nonfinite scale. Low/high nibbles of byte
+j encode r[j] and r[j+16]. Total 52 B/group, versus 34 native or 64 BF16.
+For `A=256H+L` the new group value before activation scaling is
+`fma(dot(r,H), d/16, s*dot(q,A))`. Ignore r×L. Left-aligning each nibble
+produces signed byte 16r, so eight extra dot4 use unchanged H with scale
+d/256. An independent staged scalar oracle sign-extends each nibble and
+extracts H from the full quantized activation instead. The W4 approximation
+is **not** exact BF16 arithmetic.
+
+`bf16_weight_error` reports squared norms against the verified BF16 values;
+aggregate before taking the square root. `cpu_*_vs_FLOW3` compares host lo,
+inject and mixed to captured BF16 outputs using captured R_after and rs;
+host Q8 sensitivity is not a GPU byte gate. On device, `*_vs_FLOW3` uses
+same-ELF FLOW3, itself checked against capture. Unqualified arm names in
+`error` still refer to the original GGUF FP32 reference. Admission requires
+at least 193 resident CTAs for mode 6. Retain the staged, alias, replay,
+standalone Q8 and post-timing exact checks; compare XN, rs and residual to
+FLOW3 but do not require corrected projections to equal uncorrected ones.
+
+### CPU screen, amude `~/strata-rd/swift21-comp`
+
+ROCm 7.14 Release gfx906, HIP disabled at execution. The fourth early Q8
+record in mode 6 cost one VGPR spill (8 B scratch/lane), so prefetch only
+three and fetch the fourth after acquire. Final modes 4/6: SGPR 26/30,
+VGPR 64/64, no scratch or spills, four waves/SIMD, LDS 1588 B/CTA. Static
+ISA dot4 sites 96/144, s_barrier sites 10/10. Nominal 240 CTAs across 60
+CUs; not a runtime occupancy check. ELF SHA256
+`cfa44771bf1c6dc513c6bad8f24c1566a4a6e3bcf5112b14f2a942f714f68ee8`.
+Two independent eight-pair host passes produced identical logs, SHA256
+`f1257f5ccbbf223b7d0bdafd172fd7f896c4013215c363205e9fe1db3502247a`.
+24 tensors, 33,816,576 weights: pooled BF16-relative L2 0.141802% raw,
+0.017797% corrected. 32 rows, host relative L2 vs captured BF16 FLOW3:
+
+| output | local_norm median / max % | comp_high8 median / max % |
+|---|---:|---:|
+| lo | 0.062340 / 0.105691 | 0.008018 / 0.020530 |
+| inject | 0.033678 / 0.183659 | 0.003075 / 0.031047 |
+| mixed | 0.055786 / 0.129825 | 0.012291 / 0.030381 |
+
+Host changed rounded codes 1205 vs 274 of 65536. No GPU execution,
+latency measurement, task qualification or deployment. Historical R19
+`201ba02a` paired medians FLOW3/local_norm 40.255/30.640 us are context,
+not timings of this ELF. Use the same-ELF controls below.
+
+```bash
+# Bash, from ~/strata-rd/swift21-comp, existing configured tree
+set -eu
+frames=../architectural-frontier-20261211/evidence/e12-hc-capture-t2-r0/01-hc-capture/hc-capture
+pack=~/models-nvme/swift-qwen4-derived-r12-20261212/pack-trunk40
+HIP_VISIBLE_DEVICES=-1 CCACHE_DISABLE=1 nice -n 10 ninja -C build -j2 hc_native_pair
+for a in "$frames"/*w5-t2.bin; do
+  HIP_VISIBLE_DEVICES=-1 HC_CPU_ONLY=1 nice -n 10 build/hc_native_pair "$pack" "$a" "${a/w5/w6}" 3
+done
+```
+
+```bash
+# ONLY in a separately authorized idle GPU lab, same Bash variables
+set -eu
+echo 'cfa44771bf1c6dc513c6bad8f24c1566a4a6e3bcf5112b14f2a942f714f68ee8  build/hc_native_pair' | sha256sum -c -
+unset HC_CPU_ONLY HC_PAIR_TRACE
+export STRATA_HC5_Q8=1 STRATA_HC_ONE_UPT=1 STRATA_HC_FORWARD_DIRECT=1 HC_PAIR_GPU=1
+out=$(mktemp -d ./run.XXXXXX)
+a=$frames/hc-p7-d0-v3-l3-h1-w5-t2.bin
+build/hc_native_pair "$pack" "$a" "${a/w5/w6}" 3 0 8 >"$out/gate.log"
+for a in "$frames"/*w5-t2.bin; do
+  build/hc_native_pair "$pack" "$a" "${a/w5/w6}" 12 0 32 >>"$out/timing.log"
+done
+grep -E '"kind":"(admission|cost|closure|native_vs_FLOW3)"' "$out/timing.log"
+```

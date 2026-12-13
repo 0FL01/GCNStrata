@@ -57,7 +57,7 @@ template <class T> struct Buffer {
 using strata::kernels::PairBank;
 const char *arm_name(int mode) {
   constexpr const char *names[] = {"FLOW3", "paired_down", "paired_both",
-      "early_up", "local_norm", "down2"};
+      "early_up", "local_norm", "down2", "comp_high8"};
   return names[mode];
 }
 struct Frame {
@@ -175,6 +175,12 @@ struct Pack {
 struct Original {
   std::vector<int8_t> codes;
   std::vector<_Float16> scales;
+  std::vector<uint8_t> residual;
+  std::vector<_Float16> correction;
+  int nibble(int i) const {
+    int n = (residual[(i/32)*16 + i%16] >> ((i & 16) ? 4 : 0)) & 15;
+    return n >= 8 ? n - 16 : n;
+  }
   void append(const std::string &name, int n) {
     std::ifstream index("q8.offsets");
     std::string key;
@@ -195,6 +201,34 @@ struct Original {
       need(std::isfinite(float(scales[base / 32 + i])), "finite Q8_0 scale");
       memcpy(&codes[base + 32 * i], raw.data() + 34 * i + 2, 32);
     }
+    residual.resize(codes.size()/2);
+    correction.resize(scales.size());
+    double norm = 0, raw_err = 0, comp_err = 0, worst = 0;
+    for (size_t g = base/32; g < scales.size(); ++g) {
+      float e[32], peak = 0;
+      for (int j = 0; j < 32; ++j) {
+        float x = float(codes[32*g+j]) * float(scales[g]);
+        float y = strata::kernels::f32_from_bf16(strata::kernels::bf16_from_f32(x));
+        e[j] = y - x;
+        norm += double(y)*y;
+        raw_err += double(e[j])*e[j];
+        peak = std::max(peak, fabsf(e[j]));
+      }
+      correction[g] = _Float16(4096.f * peak / 7.f);
+      float dr = float(correction[g]) / 4096.f;
+      need(std::isfinite(dr) && (peak == 0 || dr > 0), "W4 scale range");
+      for (int j = 0; j < 32; ++j) {
+        int r = dr ? std::clamp(int(nearbyintf(e[j]/dr)), -7, 7) : 0;
+        residual[g*16+j%16] |= uint8_t((r & 15) << (j < 16 ? 0 : 4));
+        need(nibble(32*g+j) == r, "W4 round trip");
+        double delta = double(e[j]) - double(r)*dr;
+        comp_err += delta*delta;
+        worst = std::max(worst, fabs(delta));
+      }
+    }
+    printf("{\"kind\":\"bf16_weight_error\",\"name\":\"%s\",\"n\":%d,"
+           "\"norm2\":%.17g,\"raw_err2\":%.17g,\"comp_err2\":%.17g,\"max_abs\":%.9g}\n",
+           name.c_str(), n, norm, raw_err, comp_err, worst);
     printf("{\"kind\":\"GGUF_Q8_0\",\"name\":\"%s\",\"fnv\":\"%016llx\"}\n",
            name.c_str(), (unsigned long long)hash(raw.data(), bytes));
   }
@@ -220,13 +254,20 @@ struct Source {
 struct DeviceBank {
   Buffer<int8_t> codes;
   Buffer<_Float16> scales;
+  Buffer<uint8_t> residual;
+  Buffer<_Float16> correction;
   explicit DeviceBank(const Original &w)
-      : codes(w.codes.size()), scales(w.scales.size()) {
+      : codes(w.codes.size()), scales(w.scales.size()),
+        residual(w.residual.size()), correction(w.correction.size()) {
+    residual.put(w.residual.data(), residual.n);
+    correction.put(w.correction.data(), correction.n);
     codes.put(w.codes.data(), codes.n);
     scales.put(w.scales.data(), scales.n);
   }
-  PairBank view() const {
-    return {reinterpret_cast<const int *>(codes.p), scales.p};
+  PairBank view(bool comp) const {
+    return {reinterpret_cast<const int *>(codes.p), scales.p,
+            comp ? reinterpret_cast<const unsigned*>(residual.p) : nullptr,
+            comp ? correction.p : nullptr};
   }
 };
 struct Weights {
@@ -280,11 +321,12 @@ Snapshot reference(const Frame &f, const Source &w) {
   return ref;
 }
 void errors(const Snapshot &got, const Snapshot &ref, const Frame &frame,
-            const char *arm) {
+            const char *arm, bool projected_only = false) {
   const char *names[] = {"residual", "lo", "rs", "inject", "mixed"};
   int T = frame.h[6];
   for (int k = 0; k < 5; ++k)
     for (int t = 0; t < T; ++t) {
+      if (projected_only && (k == 0 || k == 2)) continue; // host uses captured R_after and rs
       double e = 0, n = 0, peak = 0;
       int width = ref.f[k].size() / T;
       for (int i = t * width; i < (t + 1) * width; ++i) {
@@ -408,7 +450,7 @@ struct Op {
         m.a[t].q8_mixed = image.p + t * (N / 32) * sizeof(k::GrQ81);
       }
     }
-    k::PairData p{w.qdown.view(), w.qup.view(), {low.p, high.p, scales.p}};
+    k::PairData p{w.qdown.view(mode == 6), w.qup.view(mode == 6), {low.p, high.p, scales.p}};
     if (oracle) {
       k::staged_pair(m, p, mode >= 2, oracle_codes.p, scales.p, stream);
       k::native_quantize_q8_1(mixed.p, image.p, N, T, stream);
@@ -424,6 +466,7 @@ struct Op {
         case 3: ok = k::launch_pair<3>(m,p,stream); break;
         case 4: ok = k::launch_pair<4>(m,p,stream); break;
         case 5: ok = k::launch_pair<5>(m,p,stream); break;
+        case 6: ok = k::launch_pair<6>(m,p,stream); break;
       }
       need(ok, "paired admission");
     }
@@ -574,8 +617,10 @@ int main(int argc, char **argv) {
     need(a.h[15] == 1, "Inject required");
     Source source(a);
     auto ref_a = reference(a, source), ref_b = reference(b, source);
-    cpu_check(a, pack, source);
-    cpu_check(b, pack, source);
+    for (bool comp : {false,true}) {
+      cpu_check(a, pack, source, comp);
+      cpu_check(b, pack, source, comp);
+    }
     if (std::getenv("HC_CPU_ONLY")) {
       puts("{\"kind\":\"closure\",\"status\":\"CPU_ONLY\"}");
       return 0;
@@ -588,7 +633,7 @@ int main(int argc, char **argv) {
     need(prop.warpSize == 64 && prop.multiProcessorCount == 60 &&
          !strncmp(prop.gcnArchName, "gfx906", 6), "require Vega20 60 CU");
     const int cu = prop.multiProcessorCount;
-    admit<1>(cu); admit<2>(cu); admit<3>(cu); admit<4>(cu); admit<5>(cu);
+    admit<1>(cu); admit<2>(cu); admit<3>(cu); admit<4>(cu); admit<5>(cu); admit<6>(cu);
     const bool trace = std::getenv("HC_PAIR_TRACE") && !strcmp(std::getenv("HC_PAIR_TRACE"),"1");
     if (trace) admit<2,true>(cu);
     Weights weights(pack, a, source);
@@ -606,7 +651,7 @@ int main(int argc, char **argv) {
                 "repeats\":%d}\n",
                 repeats);
     const int t = int(a.h[6]);
-    constexpr int arms = 6;
+    constexpr int arms = 7;
     Snapshot r0_b, flow_b;
     std::array<std::unique_ptr<Op>, arms> op;
     std::array<Snapshot, arms> own;
@@ -621,22 +666,28 @@ int main(int argc, char **argv) {
       auto own_b = arm.snapshot();
       errors(own_b, ref_b, b, arm_name(mode));
       if (!mode) flow_b = own_b;
-      if (mode == 2) {
-        r0_b = own_b;
+      if (mode == 2) r0_b = own_b;
+      if (mode == 4 || mode == 6) {
+        errors(own[mode], own[0], a, mode == 4 ? "local_norm_vs_FLOW3" : "comp_high8_vs_FLOW3");
+        errors(own_b, flow_b, b, mode == 4 ? "local_norm_vs_FLOW3" : "comp_high8_vs_FLOW3");
         int qs = 0, ds = 0;
         for (int n = 0; n < 2; ++n) {
-          auto& base = n ? flow_b.q8 : own[0].q8;
-          auto& native = n ? own_b.q8 : own[mode].q8;
+          const auto& control = n ? flow_b : own[0];
+          const auto& candidate = n ? own_b : own[mode];
+          need(control.xn == candidate.xn && control.f[0] == candidate.f[0] &&
+               control.f[2] == candidate.f[2], "norm/residual differs from FLOW3");
+          const auto& base = control.q8;
+          const auto& native = candidate.q8;
           need(base.size() == native.size(), "Q8 image extent");
           for (size_t i = 0; i < base.size(); i += 36) {
             ds += memcmp(base.data()+i,native.data()+i,4) != 0;
             for (int j = 4; j < 36; ++j) qs += base[i+j] != native[i+j];
           }
         }
-        printf("{\"kind\":\"native_vs_FLOW3\",\"changed_qs_of_8192\":%d,"
-               "\"changed_ds_of_256\":%d}\n",qs,ds);
+        printf("{\"kind\":\"native_vs_FLOW3\",\"arm\":\"%s\",\"changed_qs_of_8192\":%d,"
+               "\"changed_ds_of_256\":%d}\n",arm_name(mode),qs,ds);
       }
-      if (mode > 2) {
+      if (mode > 2 && mode < 6) {
         exact(own[mode],own[2],"r1 differs from r0 on A");
         exact(own_b,r0_b,"r1 differs from r0 on B");
       }

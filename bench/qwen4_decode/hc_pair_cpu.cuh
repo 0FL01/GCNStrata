@@ -1,6 +1,6 @@
 // CPU-only fixture and integer arithmetic preflight. Use captured RMS/residual
 // (not a claim that host exp matches gfx906). Never call HIP in this path.
-void cpu_check(const Frame& f, Pack& pack, const Source& w) {
+void cpu_check(const Frame& f, Pack& pack, const Source& w, bool comp) {
   const std::string stem = "blk." + std::to_string(f.h[4]) +
                            (f.h[5] ? ".hc_ffn_" : ".hc_attn_");
   auto compare = [&](const char* name, const Original& bank, int k, int m, int offset) {
@@ -18,7 +18,7 @@ void cpu_check(const Frame& f, Pack& pack, const Source& w) {
     int h = (q + 32896) / 256 - 128, l = q - h * 256;
     need(h >= -128 && h <= 127 && l >= -128 && l <= 127 && 256*h+l == q, "planes");
   }
-  auto project = [](const Original& bank, const float* x, int rows, int channels, int width) {
+  auto project = [comp](const Original& bank, const float* x, int rows, int channels, int width) {
     int lanes = width / 32;
     std::vector<int> q(width * channels);
     float d[HC] = {};
@@ -36,16 +36,25 @@ void cpu_check(const Frame& f, Pack& pack, const Source& w) {
       float v[64] = {};
       for (int c = 0; c < channels; ++c) {
         for (int lane = 0; lane < lanes; ++lane) {
-          int g = (r*channels+c)*lanes + lane, exact = 0, hi = 0, lo = 0;
+          int g = (r*channels+c)*lanes + lane, exact = 0, hi = 0, lo = 0, corr = 0, packed = 0;
           for (int j = 0; j < 32; ++j) {
             int a = q[c*width+32*lane+j], b = bank.codes[32*g+j];
             int h = (a + 32896)/256 - 128;
+            if (comp) {
+              corr += h*bank.nibble(32*g+j);
+              uint8_t r = bank.residual[16*g+j%16];
+              packed += h*int8_t((j < 16 ? r << 4 : r) & 0xf0);
+            }
             exact += a*b;
             hi += h*b;
             lo += int(int8_t(a-h*256))*b;
           }
           need(exact == 256*hi+lo, "scalar vs plane dot");
           float z = float(exact)*float(bank.scales[g]);
+          if (comp) {
+            need(packed == 16*corr, "signed nibble vs byte plane");
+            z = std::fma(float(corr), float(bank.correction[g])/16.f, z);
+          }
           v[lane] = channels == 1 ? z : std::fma(z, d[c], v[lane]);
         }
       }
@@ -56,6 +65,9 @@ void cpu_check(const Frame& f, Pack& pack, const Source& w) {
     }
     return out;
   };
+  Snapshot got, flow;
+  for (int i = 0; i < 5; ++i) got.f[i] = flow.f[i] = f.f[i+3];
+  const char* arm = comp ? "comp_high8" : "local_norm";
   for (int t = 0; t < 2; ++t) {
     float x[D], mixed[N] = {};
     for (int i = 0; i < D; ++i)
@@ -65,12 +77,15 @@ void cpu_check(const Frame& f, Pack& pack, const Source& w) {
       float z = lo[i]*.25f;
       lo[i] = z/(1.f+expf(-z));
     }
+    std::copy_n(lo.data(),LR,got.f[1].data()+t*LR);
+    std::copy_n(lo.data()+LR,HC,got.f[3].data()+t*HC);
     auto up = project(w.up, lo.data(), D, 1, LR);
     for (int i = 0; i < D; ++i) mixed[i%N] += x[i]*(1.f/(1.f+expf(-up[i])));
     for (auto& v : mixed) {
       v *= .25f;
       need(std::isfinite(v), "nonfinite CPU mix");
     }
+    std::copy_n(mixed,N,got.f[4].data()+t*N);
     // Host diagnostic, not native Q8 byte parity. Report sensitivity to the
     // actual consumer's G32 rounding boundaries relative to captured FLOW3.
     int changed = 0;
@@ -94,10 +109,11 @@ void cpu_check(const Frame& f, Pack& pack, const Source& w) {
       };
       for (int j = 0; j < 32; ++j) changed += code(base[j],a) != code(mixed[i+j],b);
     }
-    printf("{\"kind\":\"cpu_sensitivity\",\"changed_qs\":%d,\"peak\":%.9g,"
-           "\"max_abs_sum\":%.9g,\"rel_vs_flow3\":%.9g}\n",changed,peak,sm,
+    printf("{\"kind\":\"cpu_sensitivity\",\"arm\":\"%s\",\"changed_qs\":%d,\"peak\":%.9g,"
+           "\"max_abs_sum\":%.9g,\"rel_vs_flow3\":%.9g}\n",arm,changed,peak,sm,
            sqrt(delta/std::max(norm,1e-30)));
-    printf("{\"kind\":\"cpu_planes_checked\",\"row\":%d,\"mixed_fnv\":\"%016llx\"}\n",
-           t,(unsigned long long)hash(mixed,sizeof mixed));
+    printf("{\"kind\":\"cpu_planes_checked\",\"arm\":\"%s\",\"row\":%d,\"mixed_fnv\":\"%016llx\"}\n",
+           arm,t,(unsigned long long)hash(mixed,sizeof mixed));
   }
+  errors(got, flow, f, comp ? "cpu_comp_high8_vs_FLOW3" : "cpu_local_norm_vs_FLOW3", true);
 }
