@@ -1286,6 +1286,17 @@ void Drafter::provisional(const float* taps, const void* kv, int64_t lo, int64_t
     check(cudaGetLastError(),"Swift early provisional publication");
 }
 
+void Drafter::read_b8_edges(EdgeBlock& dst) const {
+    const auto& d = *impl_;
+    const OnDevice on(d.device);
+    check(cudaMemcpyAsync(dst.data(), d.edges, kTop * sizeof(float), cudaMemcpyDeviceToHost, d.st),
+          "read DFlash2 anchor edges");
+    check(cudaMemcpyAsync(dst.data() + kTop, d.edges + kTop * kTop,
+                          (dst.size() - kTop) * sizeof(float), cudaMemcpyDeviceToHost, d.st),
+          "read DFlash2 transition edges");
+    check(cudaStreamSynchronize(d.st), "complete DFlash2 edge readback");
+}
+
 Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* host_hidden,
                     const float* verdict_residual) {
     auto& d = *impl_;

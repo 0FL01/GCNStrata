@@ -79,6 +79,11 @@ public:
 
     // Positions p .. p+B-1 belong to [anchor, mask, ...]. Requires p at the end
     // of the committed prefix (or an empty prefix). Does not mutate the cache.
+    // Immediately after a synchronous B8 ask, before the next context/ask.
+    // Skip unused predecessor rows at step zero (never initialized).
+    using EdgeBlock = std::array<float, kTop + (kBlock - 2) * kTop * kTop>;
+    void read_b8_edges(EdgeBlock& dst) const;
+
     // Synchronous result; optional host_hidden has room for B*kWidth floats.
     Result ask(int32_t anchor_id, int64_t p, int B, Timing* timing = nullptr, float* host_hidden = nullptr,
                const float* verdict_residual = nullptr);

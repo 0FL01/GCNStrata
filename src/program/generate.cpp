@@ -13628,6 +13628,16 @@ int main(int argc, char** argv) {
                     draft_offered += T - 1;
                     draft_accepted += a;
                 }
+                if (!first_window && std::getenv("STRATA_DISTILL24")) {
+                    const int64_t verdict[] = {p, T, a};
+                    auto* file = std::fopen("/pilot/verdict.bin", "ab");
+                    const bool ok = file && std::fwrite(verdict, sizeof verdict, 1, file) == 1;
+                    if (!file || std::fclose(file) || !ok) {
+                        if (adapt_thr.joinable()) adapt_thr.join();
+                        std::printf("ERR distillation verdict write failed\n");
+                        return 1;
+                    }
+                }
                 first_window = false;
                 bool eos = false;
                 for (int i = merged ? a : 0; i < kept_rows && produced_n < max_new && !eos; ++i) {   // (merged: row T-1 only)
@@ -13669,7 +13679,8 @@ int main(int argc, char** argv) {
                             // STRATA_DFLASH2_RECORD=<file>: every ask's block {p, anchor, B, tokens} is appended;
                             // STRATA_DFLASH2_REPLAY=<file>: the recorded blocks are proposed instead (the key must
                             // match: the same trajectory), so verifier variants run the same speculative work
-                            static std::FILE* rec = [] { const char* f = std::getenv("STRATA_DFLASH2_RECORD"); return f ? std::fopen(f, "ab") : nullptr; }();
+                            static std::FILE* rec = [] { const char* f = std::getenv("STRATA_DFLASH2_RECORD"); if (std::getenv("STRATA_DISTILL24")) f = "/pilot/asks.bin";
+                                return f ? std::fopen(f, "ab") : nullptr; }();
                             std::FILE* rep = exact_replay.get();
                             if (!rep) {
                                 static std::FILE* replay = [] { const char* f = std::getenv("STRATA_DFLASH2_REPLAY"); return f ? std::fopen(f, "rb") : nullptr; }();
@@ -13690,13 +13701,31 @@ int main(int argc, char** argv) {
                                 const float* residual = swift_early ? swift_early->take(
                                     p, kept_rows, a, anchor, B, merged || !timed_round || stop_req.load()) : nullptr;
                                 reused_body = residual != nullptr;
-                                auto r = df2->ask(anchor, np, B, nullptr, nullptr, residual);
+                                static const bool trace = std::getenv("STRATA_DISTILL24") != nullptr;
+                                static thread_local std::array<float, 8 * strata::core::dflash2_qwen::kWidth> hidden;
+                                auto r = df2->ask(anchor, np, B, nullptr, trace ? hidden.data() : nullptr, residual);
                                 if (reused_body && !swift_early->valid_proposal(r)) {
                                     // Numerical rejection after a fully drained ask is recoverable;
                                     // submission or synchronization errors are not.
                                     reused_body = false;
                                     retried = true;
-                                    r = df2->ask(anchor, np, B);
+                                    r = df2->ask(anchor, np, B, nullptr, trace ? hidden.data() : nullptr);
+                                }
+                                if (trace) {
+                                    static int remaining = 43000;
+                                    if (!rec || B != 8 || r.steps != 7 || remaining-- <= 0)
+                                        throw std::runtime_error("distill requires recorded B8 within tape budget");
+                                    strata::core::dflash2_qwen::Drafter::EdgeBlock edges;
+                                    df2->read_b8_edges(edges);
+                                    auto* f = std::fopen("/pilot/hidden.bin", "ab");
+                                    if (!f) throw std::runtime_error("cannot open hidden trace");
+                                    const bool ok = std::fwrite(&np, sizeof np, 1, f) == 1 &&
+                                        std::fwrite(&anchor, sizeof anchor, 1, f) == 1 &&
+                                        std::fwrite(r.top_ids.data(), sizeof(int32_t), 112, f) == 112 &&
+                                        std::fwrite(r.unary.data(), sizeof(float), 112, f) == 112 &&
+                                        std::fwrite(edges.data(), sizeof(float), edges.size(), f) == edges.size() &&
+                                        std::fwrite(hidden.data(), sizeof(float), hidden.size(), f) == hidden.size();
+                                    if (std::fclose(f) || !ok) throw std::runtime_error("incomplete hidden trace");
                                 }
                                 for (int i = 0; i < r.steps; ++i) drafts[(size_t) i] = r.tokens[(size_t) i];
                                 df2_k = r.steps;
