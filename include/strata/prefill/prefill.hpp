@@ -224,11 +224,13 @@ public:
     std::function<bool(int64_t done, std::string& err)> on_stage_chunk;
 
     /// Swift cycle only, on the first owner: may an on_stage_chunk at this
-    /// absolute end position read state? Called between waves; absent means
+    /// absolute end position read state? Owner zero plans after its own callback;
+    /// the other owners can still be completing theirs. Absent means
     /// every stage callback needs an exact boundary (no lookahead).
     std::function<bool(int64_t done)> cycle_checkpoint_due;
 
     /// Checked before every chunk: true stops the prompt early (`run` returns false with err "cancelled").
+    /// In cyclic PP4 this reader can be called concurrently by the four owners.
     std::function<bool()> should_stop;
     /// The first stage only, checked before every chunk but the first: true ends the run there as if the prompt
     /// ended there.  `run` returns true once every stage has read the tokens before that chunk, and `stopped_at()`
@@ -290,10 +292,11 @@ private:
     // Stage-1 pipeline: intermediate stages return after handing their chunk to
     // the direct successor. The public run() drains the chain once at prompt end.
     bool cycle_failed_ = false, cycle_drain_failed_ = false;
+    struct CycleGather;
     bool run_cycle(const int64_t* tokens, int64_t n, int64_t pos0, std::string& err);
     bool run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::string& err, int visit = -1,
                   const float* loop_message = nullptr, int loop_anchor = 0,
-                  int cycle_pass = -1, float* cycle_rows = nullptr);
+                  int cycle_pass = -1, float* cycle_rows = nullptr, CycleGather* ahead = nullptr);
     bool drain_pipeline(std::string& err);
 
     int64_t stage_lb_ = 0, stage_le_ = -1;

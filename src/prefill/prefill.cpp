@@ -2904,6 +2904,15 @@ struct PeTimer {
 };
 }  // namespace
 
+// Lives until the entire cycle joins. Only owner zero launches/consumes
+// a gather. Each prior upload has drained before its buffer is lent again.
+struct Prefill::CycleGather {
+    int64_t remaining, chunk;
+    int slot = 0;
+    std::string error;
+    std::future<bool> pending;
+};
+
 bool Prefill::run_cycle(const int64_t* tokens, int64_t n, int64_t pos0, std::string& err) {
     if (cycle_failed_) {
         err = "prefill: refusing to reuse failed Swift cycle";
@@ -2941,14 +2950,24 @@ bool Prefill::run_cycle(const int64_t* tokens, int64_t n, int64_t pos0, std::str
         return serial || (stage_callbacks && (!cycle_checkpoint_due || cycle_checkpoint_due(done)));
     };
     auto stop = [&] { return stop_at_chunk && stop_at_chunk(); };
+    // Speculative IO on a suffix never admitted due to STOP/yield has no
+    // semantic effect. Wait for it before returning; failures of a consumed
+    // gather always propagate via get() in the corresponding visit.
+    CycleGather gather{n, chunk, 0, {}, {}};
+    const bool rolling = !serial && n > chunk && (!stage_callbacks || cycle_checkpoint_due);
     auto visit = [&](int v, int c, int64_t start, int64_t rows, std::string& error) {
         return owners[v%4]->run_impl(tokens + start, rows, pos0 + start, error,
-                                     -1, nullptr, 0, v/4, owners[c]->impl_->hand[0]);
+                                     -1, nullptr, 0, v/4, owners[c]->impl_->hand[0], rolling && !v ? &gather : nullptr);
     };
     auto run = [&](auto guarded) {
+        if (rolling) return detail::rolling_chunks(n, pos0, chunk, boundary, stop, guarded, stopped_at_, err);
         return detail::cycle_chunks(n, pos0, chunk, boundary, stop, guarded, stopped_at_, err);
     };
-    auto cancel = [&](int d) { return owners[d]->should_stop && owners[d]->should_stop(); };
+    auto cancel = [&](int d) {
+        // Native serve installs its atomic STOP reader on the head only.
+        if (rolling && d && should_stop && should_stop()) return true;
+        return owners[d]->should_stop && owners[d]->should_stop();
+    };
     auto drain = [&](int d) noexcept {
         Impl& m = *owners[d]->impl_;
         int previous = -1;
@@ -2970,7 +2989,7 @@ bool Prefill::run_cycle(const int64_t* tokens, int64_t n, int64_t pos0, std::str
 }
 
 bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::string& err, int visit,
-                       const float* loop_message, int loop_anchor, int cycle_pass, float* cycle_rows) {
+                       const float* loop_message, int loop_anchor, int cycle_pass, float* cycle_rows, CycleGather* ahead) {
     const bool cyclic = cycle_pass >= 0;
     const int owner = int(stage_lb_ / 10);
     const int64_t LB = cyclic ? core::cycle::begin(owner, cycle_pass) : stage_lb_;
@@ -3134,8 +3153,10 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                            (ss.ple.w.key_bf16 != nullptr || ss.ple.w.key_native_data != nullptr) &&
                            m.region_bytes / ((uint64_t) (3 * strata::kernels::NG_HC_DIM + N + 4) * 4 + (uint64_t) N * 2 + 4096) >= 64;
     const int32_t prev0[2] = {prev[0], prev[1]};
-    auto ple_gather = [&m, &ss, tokens, n, prev0, C](int64_t c0, int buf, std::string& e) -> bool {
-        const int64_t T = std::min(C, n - c0);
+    const int64_t gather_n = ahead ? ahead->remaining : n;
+    const int64_t gather_chunk = ahead ? ahead->chunk : C;
+    auto ple_gather = [&m, &ss, tokens, gather_n, prev0, gather_chunk](int64_t c0, int buf, std::string& e) -> bool {
+        const int64_t T = std::min(gather_chunk, gather_n - c0);
         auto at = [&](int64_t i) { return i < 2 ? prev0[i] : (int32_t) tokens[i - 2]; };   // prev0, then the tokens
         int32_t pv[2] = {at(c0), at(c0 + 1)};
         for (int64_t t = 0; t < T; ++t) {
@@ -3149,7 +3170,8 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
     };
     std::string ple_next_err;
     std::future<bool> ple_next;             // declared after everything it reads: an early return waits for it
-    int ple_buf = 0;
+    int ple_buf = ahead ? ahead->slot : 0;
+    if (ahead && ple_on && ahead->pending.valid()) ple_next=std::move(ahead->pending);
 
     if (hand_input == nullptr) stopped_at_ = -1;
     for (int64_t c0 = 0; c0 < n; c0 += C) {
@@ -3279,8 +3301,18 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
             ple_pending = false;
             const auto tp = Clock::now();
             if (!ple_next.get()) {
-                err = ple_next_err;
+                err = (ahead && ple_next_err.empty()) ? ahead->error : ple_next_err;
                 return false;
+            }
+            if (ahead) {
+                ahead->remaining -= T;
+                ahead->slot ^= 1;
+                if (ahead->remaining > 0) {
+                    ahead->pending = std::async(std::launch::async, [ahead,ple_gather,T] {
+                        strata::aux_cpus::pin_current_thread();
+                        return ple_gather(T, ahead->slot, ahead->error);
+                    });
+                }
             }
             // #1996: the pageable fallback (no RAM to pin) goes up through a pinned slot; the pinned buffers as before
             if ((m.ple_pageable[ple_buf].empty()
