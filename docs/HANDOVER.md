@@ -1,6 +1,8 @@
 # Next architecture-agent handover
 
-**Next objective:** a substantially more efficient multi-GPU inference architecture capable of ≥200 generated tokens/s, single stream, on correctly completed real AgentOps tasks. Improve TTCR and prefill; retain actual 350K continuation, deterministic own state and working warm prefix reuse.
+**Owner priority:** preserve R23 and improve prefill only. Decode experiments paused.
+
+**Long-term objective:** a substantially more efficient multi-GPU inference architecture capable of ≥200 generated tokens/s, single stream, on correctly completed real AgentOps tasks. Improve TTCR and prefill; retain actual 350K continuation, deterministic own state and working warm prefix reuse.
 
 **PP4 is the production baseline, not an architectural requirement.** Execution architecture, ownership, scheduling, memory layout, speculative verification and arithmetic may be replaced. Architectural R&D is active; use the goal for the latest measured decisions.
 
@@ -13,7 +15,7 @@
 
 ## Working production
 
-[Installed release and rollback](OPERATIONS.md): **Swift R23**, `17ef87b9`, ELF `1e7bc8ce…`, JSON `017a54cb…`, original IQ4_NL Engram, Dymoo attn_mix FFN Q4, compact HEAD4 with resident fallback, cache6/16384/parking0. Check real status. **Prioritize AgentOps English reasoning and code**; Russian is rare, report separately. [Live](goals/2026-12-13-swift23-live.json): basic 8/8 at 254.68 t/s, advanced 8192/low 2/4 each at 200.55, 199.88 and 200.61 on successes (pooled 200.35). [State, 350K, replay, V8](goals/2026-12-13-swift23-gates.json). Keep independent tiers and budgets. Rolling prefill reduced 349K from 192 to 172 s. The advanced mean clears 200, but one repeat and prefix-arena individually fall short. Decode is paused. [Long prefill](goals/2026-12-13-r23-long.json) now takes 138.3 s with the same binary. Use this baseline for QSA work.
+[Installed release and rollback](OPERATIONS.md): **Swift R23**, prefill revision `b8ccbad9`, ELF `242e6976…`, JSON `75aa70c7…`, original IQ4_NL Engram, Dymoo attn_mix FFN Q4, compact HEAD4 with resident fallback, cache6/16384/parking0. Check real status. **Prioritize AgentOps English reasoning and code**; Russian is rare, report separately. [Live](goals/2026-12-13-swift23-live.json): basic 8/8 at 254.68 t/s, advanced 8192/low 2/4 each at 200.55, 199.88 and 200.61 on successes (pooled 200.35). [State, 350K, replay, V8](goals/2026-12-13-swift23-gates.json). Keep independent tiers and budgets. Rolling prefill reduced 349K from 192 to 172 s. The advanced mean clears 200, but one repeat and prefix-arena individually fall short. Decode is paused. [Long prefill](goals/2026-12-13-r23-long.json) now takes 138.3 s with the same binary. The [screened prefill update](goals/2026-12-13-r23-screen.json) reduced this to 126–130 s and is now installed.
 
 ## Critical path and architectural freedom
 

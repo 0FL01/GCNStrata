@@ -4,6 +4,15 @@ Installed control plane on amude: `/home/radneon/strata/stratactl`. Source main 
 
 ## Current production
 
+**2026-12-13: Swift R23 with screened long prefill**, source `b8ccbad9fa144fabe7e1d999ac098e06fe4d5862`. [Gates and installed evidence](goals/2026-12-13-r23-screen.json). Same R23 weights, HIP settings, decode, rolling schedule, cache6/16384/parking0. Adds `STRATA_QSA_SCREEN=1` to R23 long. Cold 349K 126–130 s.
+
+- `~/strata/releases/gfx906-qwen4-pp4-live-b8ccbad9-20261213-v1/strata`, SHA256 `242e69768d9a1bec2b0dbc888814ce7e102de8bdf83410e3ceb8eb06ca40e2dd`.
+- `~/strata/configs/swift-qwen4-35b-a3b-q4km-pp4-dflash-live-b8ccbad9-cache6-20261213-v1.json`, SHA256 `75aa70c7ea79076ac743d54ce90f31cc5d01fcc6c2af148de623d0b1a7f7c978`. Compose `1ed751fb77a7baba84102ca9ea16cb4caaf90581908b8e86347882ea1d70a576`.
+
+## Rollback to R23 long
+
+Check traffic, leases and GPU holders. In `~/strata`, `./stratactl rollback compose.yaml.before-qsa23-b8ccbad9-20261213`, then verify Compose with the required env file, health, live ELF and authenticated warm reuse. The backup selects both the original `17ef87b9` release and the long JSON. Do not edit the existing files.
+
 **2026-12-13: Swift R23 long prefill**, same release and ELF below. Only `STRATA_GFX906_SCORES_LONG=1` added. Selected JSON `~/strata/configs/swift-qwen4-35b-a3b-q4km-pp4-dflash-live-17ef87b9-cache6-20261213-long.json`, SHA256 `017a54cb1e1ab77f61b2300a32c28efa9784889c841c76783a88c134be2602b1`. Compose `9a67f888e01c234dd0fbc08f446ac67032677ff5d423772cb88f4847c7aafb1e`. [Receipt](goals/2026-12-13-r23-long.json). Cold 349K ~138.3 s. Check live status independently after any lab.
 
 ## Rollback to original R23
