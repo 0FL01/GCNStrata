@@ -11582,6 +11582,7 @@ int main(int argc, char** argv) {
             // a parked conversation holding it stays parked) and a later request that resumes from it does not park the
             // branch it leaves: N queries cost one prefix, not N.  Absent = as before.
             int64_t req_pin = 0;
+            bool wrap_ckpt = false;
             // tuning keys (setup's calibration measures settings without restarting the engine): the PCIe share of
             // the missed experts and the draft-probability floor, for this request only
             double req_pcie_frac = o.pcie_frac, req_spec_min_p = o.spec_min_p;
@@ -11602,6 +11603,7 @@ int main(int argc, char** argv) {
                     if (key == "logit_bias") { req_bias_text = tok.substr(eq + 1); req_bias_present = true; }
                     else if (key == "cvec") req_cvec = std::atoi(tok.c_str() + eq + 1);
                     else if (key == "ckpt") req_ckpt = std::atoi(tok.c_str() + eq + 1) != 0;
+                    else if (tok == "wrap_ckpt=1") wrap_ckpt = true;
                     else if (key == "pin") req_pin = std::max<long long>(0, std::atoll(tok.c_str() + eq + 1));
                     else if (key == "temperature") req_temperature = fv;
                     else if (key == "top_p") req_top_p = fv;
@@ -13220,6 +13222,15 @@ int main(int argc, char** argv) {
                 df2_carry_ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
             } else {
                 strata::kernels::dflash_qwen::sink_begin(n - 2048 - 16);
+            }
+            // The serial HTTP reasoning cap ended with DONE. Save that *live*
+            // prefix before consuming the wrap, without pinning it or snapshotting
+            // speculative rows. Future requests still require exact starts_with.
+            if (wrap_ckpt && req_ckpt && o.prompt_cache >= 3 && cycle::enabled() &&
+                from_live && read_from > 0 && read_from == resume && !stop_req.load() &&
+                !checkpoint_at(read_from)) {
+                std::printf("ERR saving wrap checkpoint failed%s\n", ckpt_why.c_str());
+                return 1;
             }
             for (const int64_t to : cuts) {
                 if (to <= at) continue;
