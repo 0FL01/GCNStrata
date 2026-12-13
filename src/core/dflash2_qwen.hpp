@@ -90,6 +90,9 @@ public:
     void report_head4() const;
 
 #ifdef STRATA_DFLASH2_INSPECT
+#ifdef STRATA_SWIFT20_REFINE
+    void shadow(int32_t anchor, int64_t p, const Result& base, int64_t generated, int width);
+#endif
     // Observe the immediately preceding ask; context/reset invalidate it.
     // trajectory contains its anchor followed by B-1 true continuation IDs.
     // Allocates lazily and reruns only the fast head. Exclude this from timing.

@@ -8,6 +8,7 @@
 #include <cublas_v2.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstdio>
@@ -568,6 +569,9 @@ struct Drafter::Impl {
 #ifdef STRATA_DFLASH2_INSPECT
     int last_steps = 0, last_anchor = -1;
     FrozenPrefix refinement{};
+#ifdef STRATA_SWIFT20_REFINE
+    const Result* frozen_source = nullptr;
+#endif
     float* inspection_logits = nullptr;
     Candidate* inspection_parts = nullptr;
     DeviceInspection* inspection_result = nullptr;
@@ -1283,6 +1287,14 @@ Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* hos
     check(cudaStreamSynchronize(d.st), "complete DFlash2 ask");
 #ifdef STRATA_GEOMETRY_Q4_LITE
     pending.split = nullptr;
+#ifdef STRATA_SWIFT20_REFINE
+    // The known-token position is not a prediction in pass two. Retain the
+    // actual first-pass shortlist there, including its original confidence.
+    if (d.frozen_source) {
+        std::copy_n(d.frozen_source->top_ids.begin(), kTop, d.readback->ids);
+        std::copy_n(d.frozen_source->unary.begin(), kTop, d.readback->unary);
+    }
+#endif
     if (d.split && d.split->active && d.split->ids)
         swift::check_head4<kTop>(*d.readback, steps, d.split->member, d.split->policy.sparse, verdict_residual != nullptr);
 #endif
@@ -1306,6 +1318,67 @@ Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* hos
 }
 
 #ifdef STRATA_DFLASH2_INSPECT
+#ifdef STRATA_SWIFT20_REFINE
+void Drafter::shadow(int32_t anchor, int64_t p, const Result& base, int64_t generated, int width) {
+    auto& d = *impl_;
+    const OnDevice on(d.device);
+    if (!d.split || !d.split->ids || !d.split->active || d.refinement.count || d.last_anchor != anchor ||
+        d.last_steps != kSteps || base.steps != kSteps || p != d.hi || d.split->policy.last != p)
+        throw std::logic_error("unexpected Swift20 shadow state");
+    using Clock = std::chrono::steady_clock;
+    auto timed = [&](double& ms) {
+        auto start = Clock::now();
+        auto r = ask(anchor, p, kBlock);
+        ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+        return r;
+    };
+    double extra, sham;
+    Result suffix;
+    {
+        struct Clear {
+            Impl& d;
+            ~Clear() { d.refinement.count = 0; d.frozen_source = nullptr; }
+        } clear{d};
+        d.frozen_source = &base;
+        d.refinement.count = 1;
+        d.refinement.tokens[0] = base.tokens[0];
+        suffix = timed(extra);
+    }
+    if (suffix.tokens[0] != base.tokens[0]) throw std::runtime_error("Swift20 changed d1");
+
+    // Independently use the production edge kernel on a six-step lattice
+    // starting at d1. Shift both the candidate rows and selector projections,
+    // not the body, positions or committed KV. Rewalk on the CPU (first tie).
+    constexpr int n = kSteps - 1;
+    std::copy_n(suffix.top_ids.begin() + kTop, n * kTop, d.readback->ids);
+    std::copy_n(suffix.unary.begin() + kTop, n * kTop, d.readback->unary);
+    check(cudaMemcpyAsync(d.result, d.readback, sizeof(DeviceResult), cudaMemcpyHostToDevice, d.st), "shadow rebase");
+    edges_kernel<<<n, 256, 0, d.st>>>(d.result, d.sel + kRank, d.pred, d.succ, base.tokens[0], d.edges);
+    check(cudaGetLastError(), "shadow independent edges");
+    std::array<float, n * kTop * kTop> edges;
+    check(cudaMemcpyAsync(edges.data(), d.edges, sizeof(edges), cudaMemcpyDeviceToHost, d.st), "shadow edges");
+    check(cudaStreamSynchronize(d.st), "shadow edge drain");
+    int prev = 0;
+    for (int i = 0; i < n; ++i) {
+        const float* row = edges.data() + (i * kTop + prev) * kTop;
+        for (int j = 0; j < kTop; ++j)
+            if (!std::isfinite(row[j])) throw std::runtime_error("Swift20 nonfinite edge");
+        prev = int(std::max_element(row, row + kTop) - row);
+        if (suffix.top_ids[(i + 1) * kTop + prev] != suffix.tokens[i + 1])
+            throw std::runtime_error("Swift20 selector mismatch");
+    }
+    // Leave ordinary scratch behind. Also catches leakage into committed KV.
+    const auto restored = timed(sham);
+    if (restored.tokens != base.tokens || restored.top_ids != base.top_ids || restored.unary != base.unary ||
+        restored.prob != base.prob) throw std::runtime_error("Swift20 sham mismatch");
+    std::string line;
+    for (const Result* r : {&base, static_cast<const Result*>(&suffix)})
+        for (int t : r->tokens) line += " " + std::to_string(t);
+    std::fprintf(stderr, "SWIFT20 %lld %lld %d %d %.6f %.6f%s\n", (long long)generated, (long long)p,
+                 anchor, width, extra, sham, line.c_str());
+}
+#endif
+
 Result Drafter::ask_refined(int32_t anchor, int64_t p, int n, int frozen,
                             Result* first, Timing* timing, float* host_hidden) {
     if (!kQ4Lite || n != kBlock || frozen < 1 || frozen > 2)

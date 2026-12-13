@@ -13503,6 +13503,9 @@ int main(int argc, char** argv) {
                         std::printf("ERR STRATA_DFLASH2: the drafter's context failed\n"); return 1;
                     }
                     if (B >= 2 && df2_hi == np && (!swift_early || !stop_req.load())) {
+#ifdef STRATA_SWIFT20_REFINE
+                        strata::core::dflash2_qwen::Result shadow_base;
+#endif
                         bool reused_body = false, retried = false;
                         const Clock::time_point k0 = Clock::now();
                         try {
@@ -13540,6 +13543,9 @@ int main(int argc, char** argv) {
                                 }
                                 for (int i = 0; i < r.steps; ++i) drafts[(size_t) i] = r.tokens[(size_t) i];
                                 df2_k = r.steps;
+#ifdef STRATA_SWIFT20_REFINE
+                                shadow_base = r;
+#endif
                                 // the proposal's unary margin: its target-head logit minus the best other candidate's
                                 for (int i = 0; i < r.steps; ++i) {
                                     const float* u = r.unary.data() + (size_t) i * strata::core::dflash2_qwen::kTop;
@@ -13576,6 +13582,18 @@ int main(int argc, char** argv) {
                             df2_k_sum += df2_k;
                             ++df2_k_n;
                         }
+#ifdef STRATA_SWIFT20_REFINE
+                        // Only after the ordinary proposal, price and width are fixed.
+                        if (std::getenv("STRATA_SWIFT20_SHADOW")) {
+                            try {
+                                df2->shadow(outv[(size_t) kept_rows - 1], np, shadow_base, produced_n, df2_k + 1);
+                            } catch (const std::exception& e) {
+                                if (swift_early) swift_early->abort_window();
+                                if (adapt_thr.joinable()) adapt_thr.join();
+                                std::printf("ERR Swift20: %s\n", e.what()); return 1;
+                            }
+                        }
+#endif
                     }
                 }
                 {

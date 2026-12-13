@@ -545,6 +545,13 @@ if(STRATA_HIP_GFX906)
   target_include_directories(strata_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
   target_link_libraries(strata_engine PUBLIC strata_core strata_kernels strata_kernels_cpu ${_strata_gpu_runtime_target})
   if(STRATA_HIP_GFX906)
+    option(STRATA_SWIFT20_REFINE "Private Q4 diagnostic: own-d1 shadow" OFF)
+    if(STRATA_SWIFT20_REFINE)
+      if(NOT STRATA_GEOMETRY STREQUAL "q4_lite")
+        message(FATAL_ERROR "Swift20 shadow requires q4_lite")
+      endif()
+      target_compile_definitions(strata_engine PUBLIC STRATA_DFLASH2_INSPECT=1 STRATA_SWIFT20_REFINE=1)
+    endif()
     # STRATA_DFLASH2 (opt-in): the native Qwen3.8 DFlash2 drafter in the serve loop
     target_sources(strata_engine PRIVATE src/core/dflash2_qwen.cu src/core/loop_math_gfx906.cu
       src/core/loop_checkpoint.cpp src/core/loop_device_gfx906.cpp)
