@@ -1299,6 +1299,30 @@ __global__ void handoff_publish_kernel(float* dst, const float* __restrict__ a, 
     }
 }
 
+__global__ void cycle_tx_kernel(float* da, const float* a, int64_t na,
+                                              float* db, const float* b, int64_t nb,
+                                              float* dc, const float* c, int64_t nc,
+                                              uint32_t* counter, uint32_t* flag, uint32_t value,
+                                              const volatile uint32_t* drop) {
+    const int j = blockIdx.x * blockDim.x + threadIdx.x;
+    if (j < na/4) reinterpret_cast<float4*>(da)[j] = reinterpret_cast<const float4*>(a)[j];
+    else reinterpret_cast<float4*>(db)[j-na/4] = reinterpret_cast<const float4*>(b)[j-na/4];
+    if (j < nc) reinterpret_cast<volatile float*>(dc)[j] = c[j];
+    __threadfence_system();
+    __syncthreads();
+    if (threadIdx.x == 0) {
+        const uint32_t previous = atomicAdd(counter, 1u);
+        if (previous == gridDim.x - 1) {
+            *(volatile uint32_t*)counter = 0;
+            __threadfence_system();
+            if (!drop || *drop == 0) {
+                *(volatile uint32_t*)flag = value;
+                __threadfence_system();
+            }
+        }
+    }
+}
+
 __global__ void handoff_publish_parts_kernel(float* da, const float* a, int64_t na,
                                               float* db, const float* b, int64_t nb,
                                               float* dc, const float* c, int64_t nc,
@@ -1395,6 +1419,16 @@ void handoff_publish_parts(float* da, const float* a, int64_t na, float* db, con
         value < 1 || value > 4) {
         std::fprintf(stderr, "handoff_publish_parts: invalid arguments\n");
         std::exit(1);
+    }
+    static const bool vector_tx = std::getenv("STRATA_VECTOR_TX") && std::atoi(std::getenv("STRATA_VECTOR_TX")) == 1;
+    if (vector_tx && na == nc*2048 && nb == nc*512 && nc%4==0 && nc<=32 &&
+        !((uintptr_t(da)|uintptr_t(db)|uintptr_t(a)|uintptr_t(b)) & 15u)) {
+        static const int announced = std::fprintf(stderr, "SWIFT_TX vector=1\n");
+        (void)announced;
+        cycle_tx_kernel<<<int((na+nb)/1024),256,0,(cudaStream_t)stream>>>(
+            da,a,na,db,b,nb,dc,c,nc,counter,flag,value,drop);
+        check("cycle_tx");
+        return;
     }
     const int64_t needed = (na + nb + nc + 255) / 256;
     const int blocks = int(needed < 64 ? needed : 64);
