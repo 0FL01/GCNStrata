@@ -1539,6 +1539,85 @@ __global__ void __launch_bounds__(SCORE_WARPS * 32) block_scores_slots_kernel(Sc
                             QsaScoreRows{});
 }
 
+#if defined(STRATA_HIP_GFX906)
+#if defined(__gfx906__)
+// Two independent 32-lane key rows per wave. Keep the XOR tree inside
+// each half; row_shl:4 only needs to be correct for lanes 0..3 of each octet.
+template<int X>
+__device__ __forceinline__ float score_peer(float x) {
+    const int v = __float_as_int(x);
+    if constexpr (X >= 16) return __int_as_float(__builtin_amdgcn_ds_swizzle(v, (X << 10) | 31));
+    constexpr int op = X == 8 ? 0x128 : X == 4 ? 0x104 : X == 2 ? 0x4e : 0xb1;
+    return __int_as_float(__builtin_amdgcn_mov_dpp(v, op, 15, 15, false));
+}
+
+__device__ __forceinline__ float score_wave_row(float4 k, const float4* q, int lane) {
+    float d[4];
+#pragma unroll
+    for (int h = 0; h < 4; ++h) {
+        // dfc11422 Release multi_body rounds x on even heads, y on odd.
+        const float xy = (h & 1) ? fmaf(k.x, q[h].x, __fmul_rn(k.y, q[h].y))
+                                 : fmaf(k.y, q[h].y, __fmul_rn(k.x, q[h].x));
+        d[h] = fmaf(k.w, q[h].w, fmaf(k.z, q[h].z, xy));
+    }
+    float pair[2];
+#pragma unroll
+    for (int i = 0; i < 2; ++i)
+        pair[i] = (lane & 16 ? d[i+2] : d[i]) + score_peer<16>(lane & 16 ? d[i] : d[i+2]);
+    float r = (lane & 8 ? pair[1] : pair[0]) + score_peer<8>(lane & 8 ? pair[0] : pair[1]);
+    r += score_peer<4>(r);
+    r += score_peer<2>(r);
+    r += score_peer<1>(r);
+    r = r > 0.f ? r : 0.f;
+    return ((r + score_peer<8>(r)) + score_peer<16>(r)) + score_peer<24>(r);
+}
+#endif
+
+__global__ void __launch_bounds__(128) block_scores_wave2_kernel(
+    const float4* __restrict__ pooled, const float4* __restrict__ dead, const float4* __restrict__ query,
+    const int32_t* __restrict__ steps, int64_t stride, float* __restrict__ out) {
+#if defined(__gfx906__)
+    const int lane = threadIdx.x & 31;
+    int64_t b = blockIdx.x * 4 + (threadIdx.x >> 5);
+    const int delta = gridDim.x * 4;
+    const int n[2] = {steps[kStepNBid], steps[kStepCount + kStepNBid]};
+    const int common = n[0] < n[1] ? n[0] : n[1];
+    const int top = n[0] > n[1] ? n[0] : n[1];
+    if (b > top || b >= stride) return;
+    float4 q[2][4];
+#pragma unroll
+    for (int i = 0; i < 8; ++i) q[i/4][i%4] = query[i * 32 + lane];
+    // Pipeline pairs of grid strides. Both loads issue before the first
+    // reduction; the second remains outstanding while the first executes.
+    // Leave an unpaired row for the bounded cleanup below.
+    for (; b + delta < common && b + delta < stride; b += 2 * delta) {
+        const float4 key[2] = {pooled[b * 32 + lane], pooled[(b + delta) * 32 + lane]};
+#pragma unroll
+        for (int j = 0; j < 2; ++j) {
+#pragma unroll
+            for (int i = 0; i < 2; ++i) {
+                const float score = score_wave_row(key[j], q[i], lane);
+                if (!lane) out[i * stride + b + j * delta] = score;
+            }
+        }
+    }
+    // Crossing a block boundary: the same index can be dead for one query
+    // and pooled for the other. Branches are uniform within each half-wave.
+    for (; b <= top && b < stride; b += delta) {
+#pragma unroll
+        for (int i = 0; i < 2; ++i) {
+            if (b > n[i]) continue;
+            float score = score_wave_row(b == n[i] ? dead[lane] : pooled[b * 32 + lane], q[i], lane);
+            if (!lane) {
+                if (b == n[i] && steps[i * kStepCount + kStepNKv] % R != 0) score += 1e9f;
+                out[i * stride + b] = score;
+            }
+        }
+    }
+#endif
+}
+#endif
+
 // QSAROWS (docs/QSAROWS.md, STRATA_QSA_ROWS=1): block_scores_multi_kernel's work for NQ <= 4 queries with less issue
 // pressure per (block, query).  nsys of a 131k decode window (RTX 2080 Ti + RTX 3060): the multi kernel costs ~20 us more a
 // call for every row of the window on both cards - per (block, query) it reads the four query slices from shared memory
@@ -1910,7 +1989,7 @@ bool qsa_screen_prefill(const float* pooled, const float* dead, const float* que
 #endif
 
 void qsa_block_scores(const float* pooled, const float* dead, const float* q_idx, const int32_t* steps, int64_t nq,
-                      int64_t max_blocks, const QsaShapes& s, float* scores, void* stream, int64_t active_blocks) {
+                      int64_t max_blocks, const QsaShapes& s, float* scores, void* stream, int64_t active_blocks, bool long_select) {
     if (nq <= 0) return;
     if (s.idx_dim != IDX_DIM || s.idx_n_head != IDX_HEADS || s.idx_block != R || nq > 65535) {
         std::fprintf(stderr, "qsa_block_scores: unsupported indexer geometry\n");
@@ -1918,6 +1997,25 @@ void qsa_block_scores(const float* pooled, const float* dead, const float* q_idx
     }
     // a block past a query's n_bid returns at once: the grid need only reach the batch's largest n_bid (C-1)
     if (scores_multi_on() && nq <= MQ && active_blocks <= 0) {   // no active count: decode (captured or not) and prefill's pooled16
+#if defined(STRATA_HIP_GFX906)
+        static const bool wave2 = [] {
+            const char* v = std::getenv("STRATA_QSA_WAVE2");
+            return v && std::strcmp(v, "1") == 0;
+        }();
+        if (long_select && nq == 2 && wave2 && scores_thread_arch() == 3) {
+            static const bool trace = [] {
+                if (std::getenv("QSA_BENCH_DECODE")) std::fprintf(stderr, "QSA_WAVE2 grid=512 threads=128\n");
+                return true;
+            }();
+            (void) trace;
+            block_scores_wave2_kernel<<<512, 128, 0, (cudaStream_t) stream>>>(
+                reinterpret_cast<const float4*>(pooled), reinterpret_cast<const float4*>(dead),
+                reinterpret_cast<const float4*>(q_idx), steps, max_blocks, scores);
+            const auto e = cudaGetLastError();
+            if (e != cudaSuccess) { std::fprintf(stderr, "qsa_block_scores wave2: %s\n", cudaGetErrorString(e)); std::exit(1); }
+            return;
+        }
+#endif
         // QSAROWS: STRATA_QSA_ROWS=1 (exactly) takes block_scores_rows_kernel for calls of up to 4 queries - the same bits
         static const bool rows_env = [] { const char* v = std::getenv("STRATA_QSA_ROWS"); return v != nullptr && v[0] == '1' && v[1] == '\0'; }();
         if (rows_env && qsa_block_scores_rows(pooled, dead, q_idx, steps, nq, max_blocks, s, scores, stream)) return;

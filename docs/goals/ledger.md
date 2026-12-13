@@ -543,3 +543,59 @@ AgentOps vs retained R23: 8/8 basic (TTCR 122.72→123.63 s); advanced 2/4 (solv
 GPU DOT2 with coarser bins kept 3.93/1.32/0.82%, zero lost winners. The wide final radix alone still cost ~2.4 ms at 349K. Compaction reduced that to ~45 µs. Full pack through ordered IDs 8.104→3.158 ms there, not a model rate. Production-linked selector: 4 × 90 checks passed incl dense fallback and 2047/2048 split. Actual clean native 64K stock 24.233→24.300 s (no activation), 200K 76.718→72.928 s (candidate flag off 78.645 s). Retained long R23 vs new candidate, two independent fills per version: 349K 138.328/138.260→130.027/126.408 s, **−7.29% mean latency**. Not interleaved. Warm reuse 349015 + read1 both. Separate STOP after activation at 81920, recovered 118080 more and then read one; committed state, all 30 GDN/10 QSA, IDs and finish matched the uninterrupted 200K control at both frontiers. Ordinary state 35/35, six cancelled common prefixes and forced rejection passed. Private roots `amude:~/strata-rd/{qsa23-*,r23-prefill-pair,pp-screen-r1}`.
 
 AgentOps basic 8/8 255.34 t/s TTCR sum 122.699 s; advanced solved only 2/4 200.15 t/s 178.513 s. Same final artifacts, one different advanced trajectory. No new dispatch in these short runs. Replay `MISMATCH`: application, finish, usage, generated and prefixes 25/25, full counters 13/25; only offered (12) and accepted (3) differed. Installed authenticated synthetic long prompt 88925 activates all four owners; last turn at 88920 explains the five-token reread, verified independently. No change to decode policy. G16 (`c4c6a142`, `fa1ce13f`) remains separate: 4.686→3.515 ms at actual T512 for its own W4A4 target, not a Swift runtime win. Do not revive rejected arithmetic without a new mechanism.
+
+### R25 P2 — paired long score rows (research only)
+
+`dfc11422` control, gfx906 Release, actual long P2 motivation: ~314 µs
+scorer vs ~30 µs top-k (reported, not remeasured). `STRATA_QSA_WAVE2=1`
+only overrides the existing uncounted multi dispatch for two queries on
+`long_select_` (`STRATA_SWIFT_TOPK_LONG=1`, cycle enabled, end >65536).
+Keep the same graph key; do not infer length from capacity. Separate
+processes for switches. Default unchanged. No deployment or GPU result.
+
+CPU checks: matched even-x/odd-y rounded products in control multi ISA;
+paired grid-stride loads give `vmcnt(1)` before first reduction, unlike
+the rejected conditional prefetch (`vmcnt(0)`). Verified exact gfx906
+code-object inclusion in control/native untouched bench and candidate
+bench/strata respectively. Control = base with only the bench dump change
+(remove `long_select` declaration and trailing argument), **not** a
+candidate rebuild with the switch off. Compare concatenated active fp32
+rows through each n_bid inclusive. At 350000 the first tail is boosted,
+the second is not, and one key is both dead and pooled across queries.
+
+Pending idle GPU window, from `~/models-nvme/ttcr25-score` (synthetic
+component ABBA, not actual filled model latency):
+
+```bash
+set -eu
+export QSA_BENCH_DECODE=1 STRATA_SCORES_MULTI=1 STRATA_SCORES_HALVE=0
+d=$(mktemp -d)
+run() {
+    case $1 in
+        multi) exe=./control; rows=0; wave=0 ;;
+        rows)  exe=./control; rows=1; wave=0 ;;
+        wave)  exe=./build/qsa_select_bench; rows=0; wave=1 ;;
+    esac
+    echo "mode=$1 ctx=$2"
+    STRATA_QSA_ROWS=$rows STRATA_QSA_WAVE2=$wave QSA_BENCH_SCORE_DUMP="$d/$1" \
+        "$exe" "$2" 2 "$3" 360000 >"$d/log" 2>&1 || { cat "$d/log"; exit 1; }
+    cat "$d/log"
+    if [ "$wave" = 1 ]; then grep -q '^QSA_WAVE2 ' "$d/log"; fi
+    test "$(wc -c <"$d/$1")" -eq "$((4*((($2-1)/4)+$2/4+2)))"
+}
+for ctx in 65537 349999 350000 350001 350002; do
+    run multi "$ctx" 3
+    run rows "$ctx" 3
+    run wave "$ctx" 3
+    cmp "$d/multi" "$d/rows"
+    cmp "$d/multi" "$d/wave"
+    if [ "$ctx" = 350000 ]; then cp "$d/multi" "$d/multi-350000"; fi
+    echo "PASS active+dead ctx=$ctx"
+done
+for a in multi rows; do
+    for mode in "$a" wave wave "$a"; do
+        run "$mode" 350000 500
+        cmp "$d/$mode" "$d/multi-350000" 2>/dev/null || exit 1
+    done
+done
+```

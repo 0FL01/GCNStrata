@@ -39,6 +39,7 @@ int main(int argc, char** argv) {
     const k::QsaShapes s = k::qsa_real_shapes();
     const int64_t capacity = argc > 4 ? std::atoll(argv[4]) : 0;
     const int64_t max_blocks = capacity > 0 ? capacity / 4 + 2 : ctx / 4 + 1, cap = k::qsa_selection_width(k::kTopkMaxCells, s);
+    if (std::getenv("QSA_BENCH_DECODE") && (nq < 1 || ctx < nq || reps < 1 || (capacity && capacity < ctx))) return 2;
     std::mt19937 rng(7);
     std::normal_distribution<float> nd(0.f, 1.f);
     // keys with a shared direction plus noise, so the scores have a spread like a real indexer's
@@ -72,7 +73,8 @@ int main(int argc, char** argv) {
     ck(cudaMalloc(&ids_new, (size_t) (nq * cap) * 4), "malloc");
     const int64_t active = steps[(size_t) ((nq - 1) * k::kStepCount + k::kStepNBid)] + 1;
     if (std::getenv("QSA_BENCH_DECODE")) {   // a decode window's call: no block count (block_scores_multi_kernel)
-        auto run_dec = [&] { k::qsa_block_scores(d_pooled, d_dead, d_q, d_steps, nq, max_blocks, s, sc_old, nullptr, -1); };
+        const bool long_select = ctx > 65536;
+        auto run_dec = [&] { k::qsa_block_scores(d_pooled, d_dead, d_q, d_steps, nq, max_blocks, s, sc_old, nullptr, -1, long_select); };
         run_dec();
         ck(cudaDeviceSynchronize(), "sync");
         cudaEvent_t a0, a1;
@@ -87,6 +89,22 @@ int main(int argc, char** argv) {
         for (int64_t i = 0; i < nq; ++i) {
             const int64_t nbid = steps[(size_t) (i * k::kStepCount + k::kStepNBid)];
             for (int64_t j = 0; j <= nbid; ++j) { uint32_t u; std::memcpy(&u, &h[(size_t) (i * max_blocks + j)], 4); x = (x ^ u) * 1099511628211ull; }
+        }
+        // A separate Release build can export its original multi/rows bytes.
+        // Include each query's own dead block, never inactive capacity padding.
+        if (const char* path = std::getenv("QSA_BENCH_SCORE_DUMP")) {
+            FILE* f = std::fopen(path, "wb");
+            if (!f) { std::perror(path); return 2; }
+            size_t total = 0;
+            for (int64_t i = 0; i < nq; ++i) {
+                const size_t count = steps[i * k::kStepCount + k::kStepNBid] + 1;
+                if (std::fwrite(h.data() + i * max_blocks, sizeof(float), count, f) != count) {
+                    std::perror(path); std::fclose(f); return 2;
+                }
+                total += count;
+            }
+            if (std::fclose(f)) { std::perror(path); return 2; }
+            std::printf("QSA_SCORE_DUMP active=%zu dead=%lld\n", total, (long long)nq);
         }
         const double gb = (double) active * 512.0 / 1e9;
         std::printf("decode scores ctx %lld, %lld queries: %.1f us (%.0f GB/s of pooled keys), hash %016llx\n", (long long) ctx,
