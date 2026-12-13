@@ -4066,15 +4066,19 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                             st.kv_int8 && st.max_cells == 350000 && nb == 256 && m.max_blocks == 87502 &&
                             m.cap == 2051 && s.idx_block == 4 && s.idx_top_k == 2048 && s.idx_dim == 128 && s.idx_n_head == 4) {
                             screened = strata::kernels::qsa_screen_prefill(st.idx_pooled, st.idx_dead, m.q_idx + t0*512,
-                                steps0, active, m.sel_scores, m.gated, size_t(T)*D*sizeof(float), m.cs);
+                                steps0, active, m.sel_scores, m.sel_ids + t0*m.cap, m.gated, size_t(T)*D*sizeof(float), m.cs);
                             static std::atomic<unsigned> seen{0};
                             if (screened && !(seen.fetch_or(1u << owner) & (1u << owner)))
                                 std::fprintf(stderr,"QSA_SCREEN owner=%d active=%lld\n",owner,(long long)active);
                         }
 #endif
-                        if (!screened && (old_sel || !strata::kernels::qsa_block_scores_tc(st.idx_pooled, st.idx_dead, m.q_idx + t0 * 512,
+                        if (screened) {
+                            if (trace.begin) topk_enqueues.add(nb, active, false);
+                            continue;
+                        }
+                        if (old_sel || !strata::kernels::qsa_block_scores_tc(st.idx_pooled, st.idx_dead, m.q_idx + t0 * 512,
                                                                              steps0, nb, m.max_blocks, s, m.sel_scores,
-                                                                             m.cs, active)))
+                                                                             m.cs, active))
                             strata::kernels::qsa_block_scores(st.idx_pooled, st.idx_dead, m.q_idx + t0 * 512, steps0, nb,
                                                               m.max_blocks, s, m.sel_scores, m.cs, active);
                         const bool cooperative = cooperative_scope &&

@@ -143,28 +143,73 @@ __global__ void threshold(const float* scores,int stride,const int* steps,const 
     cut[q]={e,edge,m->unsafe || invalid || !isfinite(e) || e<=0.f ? 0.f : fmaxf(0.f,edge-2.001f*e)};
 }
 
-// CTA-local candidate list. Only retained blocks fetch FP32 keys. Preserve
-// ts_part and the 16,8,4,2,1 tree; list order does not affect output order.
-constexpr int Chunk=1024;
-__global__ void refine(const float4* pooled,const float4* query,const int* steps,
-                       const Cut* cut,float* scores,int stride) {
-    __shared__ int ids[Chunk], count;
-    int t=threadIdx.x, q=blockIdx.y, b0=blockIdx.x*Chunk;
+// 3 x 32 contiguous original blocks per gather thread. One ballot bit per
+// complete block, including zero padding in the last word. No global sort.
+constexpr int Slots=2048, Words=3*TK_T;
+static_assert(TK_T==1024 && Words*32>=87500 && N<=TS_MAXQ);
+__global__ void masks(const float* sc,int stride,const int* steps,const Cut* cut,
+                      unsigned* bits,int words) {
+    const int q=blockIdx.y, b=blockIdx.x*1024+threadIdx.x;
     const int nb=steps[q*kStepCount+kStepNBid];
-    if(!t) count=0;
-    __syncthreads();
-    for(int b=b0+t;b<b0+Chunk && b<nb;b+=256) {
-        if(cut[q].keep == 0.f || scores[q*stride+b]>=cut[q].keep) ids[atomicAdd(&count,1)]=b;
-        else scores[q*stride+b]=0.f;
+    const float lower=cut[q].keep;
+#pragma unroll
+    for(int j=0;j<1024;j+=256) {
+        const int i=b+j;
+        unsigned mask=__ballot_sync(0xffffffffu,i<nb && (lower == 0.f || sc[q*stride+i]>=lower));
+        if(!(threadIdx.x&31)) bits[q*words+i/32]=mask;
     }
+}
+
+// One CTA per query; exclusive prefix counts over ordered words. A negative
+// count requests dense refinement on this stream, never a global flag.
+__global__ void __launch_bounds__(TK_T) gather(const unsigned* bits,int words,
+                  const int* steps,int* map,int* counts) {
+    __shared__ int sums[32];
+    const int t=threadIdx.x, q=blockIdx.x, warp=t/32, lane=t%32;
+    unsigned word[3];
+    int n=0;
+#pragma unroll
+    for(int i=0;i<3;i++) {
+        const int w=t*3+i;
+        word[i]=w<words ? bits[q*words+w] : 0u;
+        n+=__popc(word[i]);
+    }
+    const int inclusive=topk_scan32(n,lane);
+    if(lane==31) sums[warp]=inclusive;
     __syncthreads();
-    if(!count) return;
-    int lane=t&31;
+    if(!warp) sums[lane]=topk_scan32(sums[lane],lane);
+    __syncthreads();
+    const int count=sums[31];
+    const bool overflow=count>=Slots || count<(W+3)/4;
+    if(!t) {
+        counts[q]=overflow ? -1 : count;
+        if(!overflow) map[q*Slots+count]=steps[q*kStepCount+kStepNBid];
+    }
+    if(overflow) return;
+    int slot=(warp?sums[warp-1]:0)+inclusive-n;
+#pragma unroll
+    for(int i=0;i<3;i++) {
+        unsigned m=word[i];
+        while(m) {
+            map[q*Slots+slot++]=(t*3+i)*32+__ffs(m)-1;
+            m&=m-1;
+        }
+    }
+}
+
+// The screen is dead now. Overwrite its first count slots, or every
+// complete block on overflow. Same exact ts_part and 16,8,4,2,1 tree.
+__global__ void refine(const float4* pooled,const float4* query,const int* steps,
+                       const int* map,const int* counts,float* scores,int stride) {
+    const int t=threadIdx.x, q=blockIdx.y, lane=t&31;
+    const bool fallback=counts[q]<0;
+    const int count=fallback ? steps[q*kStepCount+kStepNBid] : counts[q];
+    if(blockIdx.x*8>=count) return;
     float4 v[4];
 #pragma unroll
     for(int h=0;h<4;h++) v[h]=query[q*128+h*32+lane];
-    for(int i=t/32;i<count;i+=8) {
-        int b=ids[i];
+    for(int i=blockIdx.x*8+t/32;i<count;i+=gridDim.x*8) {
+        int b=fallback ? i : map[q*Slots+i];
         float4 k=pooled[b*32+lane];
         float s=0;
 #pragma unroll
@@ -174,8 +219,33 @@ __global__ void refine(const float4* pooled,const float4* query,const int* steps
             for(int j=16;j;j/=2) d+=__shfl_xor(d,j,32);
             s+=d>0.f?d:0.f;
         }
-        if(!lane) scores[q*stride+b]=s;
+        if(!lane) scores[q*stride+i]=s;
     }
 }
 
+// The stock tail launch always writes sc[nb]. Retain its actual weight;
+// the compact order is strictly increasing, including the tail. Reuse the
+// stock weighted radix, then translate each compact cell back to a real ID.
+__global__ void __launch_bounds__(TK_T) compact_select(float* scores,int stride,
+                    const int* steps,const int* map,const int* counts,int* out) {
+    const int q=blockIdx.x, t=threadIdx.x;
+    if(counts[q]<0) return;
+    __shared__ int local[W];
+    const int nb=steps[q*kStepCount+kStepNBid], count=counts[q];
+    const int tail=steps[q*kStepCount+kStepNKv]-4*nb;
+    float* row=scores+q*stride;
+    if(!t) row[count]=row[nb];
+    __syncthreads();
+    topk_short_row<2>(row,4*count+tail,W,local);
+    __syncthreads();
+    for(int j=t;j<W;j+=TK_T) {
+        int cell=local[j];
+        out[q*W+j]=4*map[q*Slots+cell/4]+cell%4;
+    }
+}
+
+__global__ void __launch_bounds__(TK_T) dense_select(const float* scores, int stride, const int* steps,
+                                                        const int* counts, int* out) {
+    if (counts[blockIdx.x] < 0) wide_scan_body(scores, steps, stride, W, out);
+}
 } // namespace screen906

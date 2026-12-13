@@ -1278,16 +1278,8 @@ __global__ void __launch_bounds__(TK_T) block_topk_wide_kernel(const float* __re
 }
 
 
-// Default-off wide digit-search experiment; all streaming and emission code stays unchanged.
-template <bool ONLY_FAILED = false, bool FIT17_FALLBACK = false>
-__global__ void __launch_bounds__(TK_T) block_topk_wide_scan_kernel(const float* __restrict__ scores,
-                                                               const int32_t* __restrict__ steps, int64_t max_blocks,
-                                                               int64_t cap, int32_t* __restrict__ ids) {
-    if (ONLY_FAILED && !g_tk_fail[blockIdx.x]) return;
-    if constexpr (FIT17_FALLBACK) {
-        static_assert(!ONLY_FAILED, "FIT17 fallback is independent of sampled top-k");
-        if (gfx906_topk_window_fits17(steps, (int) gridDim.x)) return;
-    }
+__device__ __forceinline__ void wide_scan_body(const float* __restrict__ scores,
+        const int32_t* __restrict__ steps, int64_t max_blocks, int64_t cap, int32_t* __restrict__ ids) {
     __shared__ int hist[TK_T / 32][256];
     __shared__ int s_gt[TK_T / 32], s_eq[TK_T / 32];
     __shared__ int s_digit, s_above;
@@ -1423,6 +1415,19 @@ __global__ void __launch_bounds__(TK_T) block_topk_wide_scan_kernel(const float*
     }
 }
 
+
+// Default-off wide digit-search experiment; all streaming and emission code stays unchanged.
+template <bool ONLY_FAILED = false, bool FIT17_FALLBACK = false>
+__global__ void __launch_bounds__(TK_T) block_topk_wide_scan_kernel(const float* __restrict__ scores,
+                                                               const int32_t* __restrict__ steps, int64_t max_blocks,
+                                                               int64_t cap, int32_t* __restrict__ ids) {
+    if (ONLY_FAILED && !g_tk_fail[blockIdx.x]) return;
+    if constexpr (FIT17_FALLBACK) {
+        static_assert(!ONLY_FAILED, "FIT17 fallback is independent of sampled top-k");
+        if (gfx906_topk_window_fits17(steps, (int) gridDim.x)) return;
+    }
+    wide_scan_body(scores, steps, max_blocks, cap, ids);
+}
 
 // Block scores with every key block read ONCE for all of a call's queries (block_scores_kernel's grid is
 // (max_blocks / 8) x nq: ~24,600 mostly-idle blocks per layer at a decode window, each key re-read per query).  A fixed
@@ -1850,17 +1855,22 @@ bool scores_halve_on() {
 
 #if defined(STRATA_HIP_GFX906) && defined(__HIPCC__)
 bool qsa_screen_prefill(const float* pooled, const float* dead, const float* query, const int32_t* steps,
-                        int64_t active, float* scores, void* scratch, size_t bytes, void* stream) {
+                        int64_t active, float* scores, int32_t* ids, void* scratch, size_t bytes, void* stream) {
     using namespace screen906;
-    if (active < 12288 || active > 87501 || scores_thread_arch() != 3) return false;
+    if (active < 16386 || active > 87501 || scores_thread_arch() != 3) return false;
     constexpr int stride = 87502;
     const int pitch = (int(active)-1+127)/128*128;
     const size_t pairs = size_t(pitch + 4*N) * 64;
-    if (!scratch || uintptr_t(scratch)%16 || bytes < pairs*sizeof(Pair) + sizeof(Metadata) + N*sizeof(Cut)) return false;
+    const int groups=(int(active)-2+1024)/1024, words=groups*32;
+    const size_t need = pairs*sizeof(Pair) + sizeof(Metadata) + N*(sizeof(Cut) + sizeof(int)*(words+Slots+1));
+    if (!scratch || uintptr_t(scratch)%16 || bytes < need) return false;
     auto* key = static_cast<Pair*>(scratch);
     auto* q = key + pitch*64;
     auto* m = reinterpret_cast<Metadata*>(key + pairs);
     auto* cuts = reinterpret_cast<Cut*>(m+1);
+    auto* bits = reinterpret_cast<unsigned*>(cuts+N);
+    auto* map = reinterpret_cast<int*>(bits+N*words);
+    int* counts = map+N*Slots;
     auto cs = static_cast<cudaStream_t>(stream);
     // Repack only the accessible complete prefix. No derived keys survive
     // this call; a changed frontier or checkpoint cannot reuse stale rows.
@@ -1871,8 +1881,12 @@ bool qsa_screen_prefill(const float* pooled, const float* dead, const float* que
     pack<true><<<4*N/32,256,0,cs>>>((const float4*)query, 4*N, 4*N, q, m);
     screen<<<dim3(pitch/128,N/32),256,0,cs>>>(key,pitch,q,steps,scores,stride);
     threshold<<<N,256,0,cs>>>(scores,stride,steps,m,cuts);
-    refine<<<dim3((active-2+Chunk)/Chunk,N),256,0,cs>>>((const float4*)pooled,(const float4*)query,steps,cuts,scores,stride);
+    masks<<<dim3(groups,N),256,0,cs>>>(scores,stride,steps,cuts,bits,words);
+    gather<<<N,TK_T,0,cs>>>(bits,words,steps,map,counts);
+    refine<<<dim3(32,N),256,0,cs>>>((const float4*)pooled,(const float4*)query,steps,map,counts,scores,stride);
     block_scores_tail_kernel<<<N,32,0,cs>>>(dead,query,steps,stride,scores);
+    compact_select<<<N,TK_T,0,cs>>>(scores,stride,steps,map,counts,ids);
+    dense_select<<<N,TK_T,0,cs>>>(scores,stride,steps,counts,ids);
     const auto rc = cudaGetLastError();
     if (rc != cudaSuccess) { std::fprintf(stderr, "QSA screen: %s\n", cudaGetErrorString(rc)); std::exit(1); }
     return true;
