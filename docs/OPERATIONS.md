@@ -4,6 +4,12 @@ Installed control plane on amude: `/home/radneon/strata/stratactl`. Source main 
 
 ## Current production
 
+**2026-12-13: Swift R23 long prefill**, same release and ELF below. Only `STRATA_GFX906_SCORES_LONG=1` added. Selected JSON `~/strata/configs/swift-qwen4-35b-a3b-q4km-pp4-dflash-live-17ef87b9-cache6-20261213-long.json`, SHA256 `017a54cb1e1ab77f61b2300a32c28efa9784889c841c76783a88c134be2602b1`. Compose `9a67f888e01c234dd0fbc08f446ac67032677ff5d423772cb88f4847c7aafb1e`. [Receipt](goals/2026-12-13-r23-long.json). Cold 349K ~138.3 s. Check live status independently after any lab.
+
+## Rollback to original R23
+
+Check traffic, leases and GPU holders. In `~/strata` use `./stratactl rollback compose.yaml.before-long23-17ef87b9-20261213`, then verify Compose with the required env file, health, live ELF and authenticated warm reuse. Original files retained:
+
 **2026-12-13 10:26 UTC+3: Swift R23** `17ef87b913254b3512f107ce7c7e1a654d4aceaf` (`archive/swift23-release`). Same four-pass decode, config bytes, weights and cache policy as R22. Rolling prefill uses four pinned slabs and owner-zero PLE read-ahead. Do not change the storage split or the pinned HIP scheduler.
 
 - `~/strata/releases/gfx906-qwen4-pp4-live-17ef87b9-20261213-v1/strata`, SHA256 `1e7bc8ce9bde788d7d107fcf1da9ea9f2855fdb06e585d7730f1ea7d0e8fd43f`.

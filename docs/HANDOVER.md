@@ -13,7 +13,7 @@
 
 ## Working production
 
-[Installed release and rollback](OPERATIONS.md): **Swift R23**, `17ef87b9`, ELF `1e7bc8ce…`, JSON `bb135761…`, original IQ4_NL Engram, Dymoo attn_mix FFN Q4, compact HEAD4 with resident fallback, cache6/16384/parking0. Check real status. **Prioritize AgentOps English reasoning and code**; Russian is rare, report separately. [Live](goals/2026-12-13-swift23-live.json): basic 8/8 at 254.68 t/s, advanced 8192/low 2/4 each at 200.55, 199.88 and 200.61 on successes (pooled 200.35). [State, 350K, replay, V8](goals/2026-12-13-swift23-gates.json). Keep independent tiers and budgets. Rolling prefill reduced 349K from 192 to 172 s. The advanced mean clears 200, but one repeat and prefix-arena individually fall short. Improve compulsory T6 service without losing yield.
+[Installed release and rollback](OPERATIONS.md): **Swift R23**, `17ef87b9`, ELF `1e7bc8ce…`, JSON `017a54cb…`, original IQ4_NL Engram, Dymoo attn_mix FFN Q4, compact HEAD4 with resident fallback, cache6/16384/parking0. Check real status. **Prioritize AgentOps English reasoning and code**; Russian is rare, report separately. [Live](goals/2026-12-13-swift23-live.json): basic 8/8 at 254.68 t/s, advanced 8192/low 2/4 each at 200.55, 199.88 and 200.61 on successes (pooled 200.35). [State, 350K, replay, V8](goals/2026-12-13-swift23-gates.json). Keep independent tiers and budgets. Rolling prefill reduced 349K from 192 to 172 s. The advanced mean clears 200, but one repeat and prefix-arena individually fall short. Decode is paused. [Long prefill](goals/2026-12-13-r23-long.json) now takes 138.3 s with the same binary. Use this baseline for QSA work.
 
 ## Critical path and architectural freedom
 
