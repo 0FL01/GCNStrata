@@ -1040,13 +1040,18 @@ __device__ __forceinline__ void topk_short_row(const float* sc, int cells, int w
         prefix|=uint32_t(digit)<<shift;mask|=255u<<shift;prior=above;
         if(stop)break;
     }
-    // Each half of the sum is <=16384. No carry between fields, including
-    // all-equal scores. Exclusive counts give stable lowest-index ties.
+    // Scan blocks for longer rows. Only the very last block can be partial,
+    // so every *preceding* block of any live key has exactly four cells.
+    // The radix pass and the actual emission still use cell weights. Keep
+    // both fields below 32768 even when all live keys tie.
+    static_assert(PER <= 16);
+    constexpr int unit = PER > 4 ? 4 : 1;
     int pair=0;
 #pragma unroll
     for(int j=0;j<PER;++j){
         const uint32_t k=keys[j]&mask;
-        pair+=k>prefix?weights[j]:k==prefix?weights[j]<<16:0;
+        const int weight = unit == 1 ? weights[j] : int(weights[j] != 0);
+        pair+=k>prefix?weight:k==prefix?weight<<16:0;
     }
     const int inclusive=topk_scan32(pair,lane);
     if(lane==31)sums[warp]=inclusive;
@@ -1055,7 +1060,7 @@ __device__ __forceinline__ void topk_short_row(const float* sc, int cells, int w
     __syncthreads();
     const int preceding=sums[warp]+inclusive-pair;
     const int budget=width-prior;
-    int tied=preceding>>16, base=(preceding&65535)+min(tied,budget);
+    int tied=unit*(preceding>>16), base=unit*(preceding&65535)+min(tied,budget);
 #pragma unroll
     for(int j=0;j<PER;++j){
         const uint32_t k=keys[j]&mask;
@@ -1068,7 +1073,7 @@ __device__ __forceinline__ void topk_short_row(const float* sc, int cells, int w
 }
 
 
-template <bool ONLY_FAILED = false, bool FIT17_FALLBACK = false, bool SHORT_ROW = false>
+template <bool ONLY_FAILED = false, bool FIT17_FALLBACK = false, bool SHORT_ROW = false, bool MID_ROW = false>
 __global__ void __launch_bounds__(TK_T) block_topk_wide_kernel(const float* __restrict__ scores,
                                                                const int32_t* __restrict__ steps, int64_t max_blocks,
                                                                int64_t cap, int32_t* __restrict__ ids) {
@@ -1091,6 +1096,10 @@ __global__ void __launch_bounds__(TK_T) block_topk_wide_kernel(const float* __re
     }
     const float* sc = scores + qi * max_blocks;
     if constexpr(SHORT_ROW) {
+        if (MID_ROW && n_kv > 16384 && n_kv <= 65536 && n_bid == n_kv / 4 && width > 0) {
+            topk_short_row<16>(sc, int(n_kv), int(width), out);
+            return;
+        }
         if(n_kv<=16384 && n_bid==n_kv/4 && width>0){
             if(n_kv<=4096)topk_short_row<1>(sc,int(n_kv),int(width),out);
             else topk_short_row<4>(sc,int(n_kv),int(width),out);
@@ -2021,7 +2030,12 @@ void qsa_block_topk(const float* scores, const int32_t* steps, int64_t nq, int64
         return v && std::strcmp(v,"1")==0;
     }();
     if (short_rows && !counted && nq <= 8 && reach > fit && topk_current_device_is_gfx906()) {
-        block_topk_wide_kernel<false,false,true><<<(unsigned)nq,TK_T,0,(cudaStream_t)stream>>>(scores,steps,max_blocks,cap,ids);
+        static const bool mid = [] {
+            const char* v = std::getenv("STRATA_SWIFT_TOPK_MID");
+            return v && std::strcmp(v, "1") == 0;
+        }();
+        if (mid) block_topk_wide_kernel<false,false,true,true><<<(unsigned)nq,TK_T,0,(cudaStream_t)stream>>>(scores,steps,max_blocks,cap,ids);
+        else block_topk_wide_kernel<false,false,true><<<(unsigned)nq,TK_T,0,(cudaStream_t)stream>>>(scores,steps,max_blocks,cap,ids);
     } else
     if (reach > fit || (turing_wide && counted && reach > 22528)) {   // past the register kernel's reach, or Turing's band
         block_topk_wide_kernel<false><<<(unsigned) nq, TK_T, 0, (cudaStream_t) stream>>>(scores, steps, max_blocks, cap, ids);
