@@ -52,6 +52,19 @@ struct FusedGrArgs {
     const float* s_up = nullptr;
 };
 
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+// [Down+Inject codes][scales][Up codes][scales], then per-owner plane scratch.
+constexpr int kPairDownGroups = 260 * 256, kPairUpGroups = 8192 * 8;
+// SoA: original signed Q8 codes/scales followed by packed W4 and its half scale.
+constexpr int kPairGroupBytes = 32 + 2 + 16 + 2;
+constexpr int kPairWeightBytes = (kPairDownGroups + kPairUpGroups) * kPairGroupBytes;
+constexpr int kPairScratchBytes = 4 * 8192 + 8 * sizeof(float);
+int hc_pair_resident(int device);
+bool hc_pair_read(const FusedGrArgs* a, int n, float* xn, unsigned* sync, const uint8_t* bank,
+                  uint8_t* scratch, uint32_t* invalid, void* stream);
+#endif
+
+
 bool fused_gr_supported(int64_t n_embd, int64_t hc, int64_t hc_lr);
 /// STRATA_HC_Q8: n int8 codes with one fp32 scale per 32 -> bf16 (the prompt path's GEMMs take bf16).
 void hc_q8_to_bf16(const void* codes, const float* scales, uint16_t* out, long long n, void* stream);

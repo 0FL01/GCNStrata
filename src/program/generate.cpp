@@ -5227,6 +5227,14 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "strata generate: STRATA_DFLASH2_QWEN_HEAD_TP4 must be 0 or 1\n"); return 2;
     }
     const bool exact_on=down5_on || tail56_on;
+    const char* hc_env = std::getenv("STRATA_Q4_HC_PAIR");
+    const bool hc_pair = hc_env && std::strcmp(hc_env, "0");
+    if (hc_pair && (std::strcmp(hc_env, "1") || !down5_on || !tail56_on || !df2_head4 ||
+                    o.native_dense_gguf.empty() || o.native_shards.empty() ||
+                    o.native_dense_gguf.front() != o.native_shards.front())) {
+        std::fprintf(stderr, "HC_PAIR_REJECT requires 1, exact PP4 HEAD4 and common native/dense trunk\n");
+        return 2;
+    }
     std::unique_ptr<std::FILE,decltype(&std::fclose)> exact_replay(nullptr,&std::fclose);
     if (exact_on) {
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
@@ -10237,6 +10245,17 @@ int main(int argc, char** argv) {
                     return 1;
                 }
             }
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+            if (hc_pair) {
+                for (int d = 0; d < 4; ++d) {
+                    if (!stage_ver(d).prepare_hc_pair(o.native_dense_gguf.front(), err)) {
+                        std::fprintf(stderr, "HC_PAIR_REJECT dev=%d %s\n", d, err.c_str());
+                        return 1;
+                    }
+                }
+                std::fprintf(stderr, "HC_PAIR_ACTIVE owners=4 body=comp_high8 T1=native prefill=original head=original unqualified=1\n");
+            }
+#endif
             // what is left once everything is allocated: under WDDM a GPU filled to the brim does not fail, it pages -
             // and a page-in while the verify graph spins on a host flag stalls the request for good
             size_t free_b = 0, total_b = 0;
