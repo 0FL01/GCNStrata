@@ -551,7 +551,19 @@ bool try_qwen4_bucket(const Qwen4BucketRequest& r, void* stream,
         q8_bytes(r.tokens*8,2048) != detail::qwen4_bucket_q8(r.tokens*8,2048) ||
         q8_bytes(r.tokens*8,512) != detail::qwen4_bucket_q8(r.tokens*8,512)) return false;
     const auto& d = ggml_cuda_info().devices[ggml_cuda_get_device()];
-    auto select = [&](int type, int rows) { return qwen4_bucket_select(type,rows,d.cc,d.smpbo); };
+    // Q8 J16 is the only 256-thread tile. Test two J8 slices vs padding to
+    // J24/J32 without changing absolute offsets, bounds or the MMQ K order.
+    static const int q8_alt = [] {
+        const char* v = std::getenv("STRATA_Q8_BUCKET_J16");
+        if (v && std::strcmp(v,"8")==0) return 8;
+        if (v && std::strcmp(v,"24")==0) return 24;
+        if (v && std::strcmp(v,"32")==0) return 32;
+        return 0;
+    }();
+    auto select = [&](int type, int rows) {
+        if (q8_alt && type == GGML_TYPE_Q8_0 && rows > 8 && rows <= 16) rows=q8_alt;
+        return qwen4_bucket_select(type,rows,d.cc,d.smpbo);
+    };
     Qwen4BucketSet gu, down;
     // No enqueue until both complete plans have passed. In particular, a bad
     // down tile must not leave GU writes before the grouped fallback.

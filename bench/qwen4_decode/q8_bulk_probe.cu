@@ -1,5 +1,5 @@
 // Single-device Swift Q8 full-local prefill component. No serving path changes.
-// STRATA_MMQ_QWEN4_{RESIDENT,BUCKET}=1; argv: Swift Q8 first shard.
+// STRATA_MMQ_QWEN4_{RESIDENT,BUCKET}=1; argv: Swift Q8 first shard [T].
 #include "ep_common.cuh"
 #include "strata/prefill/kernels.hpp"
 #include "strata/prefill/moe_mmq_bucket.hpp"
@@ -131,10 +131,16 @@ void run(int T,const Buffer& bank,M::Context& ctx,cudaStream_t s) {
             M::Qwen4BucketReceipt rec{};
             if(!M::try_qwen4_bucket(q,s,{},&rec)) fail("bucket refused");
             if (audit) {
+                const char* option=std::getenv("STRATA_Q8_BUCKET_J16");
+                const std::string choice=option ? option : "16";
+                if(choice!="8" && choice!="16" && choice!="24" && choice!="32") fail("bad J override");
+                const int alt=std::stoi(choice);
                 printf("T=%d bucket J:",T);
                 for(int i=0;i<11;++i) {
                     auto& g=rec.gu[i]; auto& d=rec.down[i];
-                    if(g.launches!=d.launches || (T==2048 && !g.launches)) fail("missing width");
+                    if(g.launches!=d.launches ||
+                       (T==2048 && bool(g.launches)!=(widths[i]!=16 || alt==16)) ||
+                       (T==512 && bool(g.launches)!=(widths[i]==alt))) fail("wrong bucket dispatch");
                     if(!g.launches) continue;
                     if(g.tile.j!=widths[i] || d.tile.j!=widths[i]) fail("wrong J");
                     printf(" %d",widths[i]);
@@ -212,14 +218,20 @@ void run(int T,const Buffer& bank,M::Context& ctx,cudaStream_t s) {
 }
 } // namespace
 int main(int argc,char** argv) try {
-    if(argc!=2 || !M::qwen4_bucket_requested()) fail("need Swift Q8 shard and RESIDENT=BUCKET=1");
+    if((argc!=2 && argc!=3) || !M::qwen4_bucket_requested()) fail("need Swift Q8 shard and RESIDENT=BUCKET=1");
     Weights w(argv[1],16);
     if(w.layout.gu_type!=8 || w.layout.d_type!=8 || w.layout.up_off!=plane || w.layout.down_off!=2*plane ||
        w.layout.bytes!=3*plane) fail("not physical Swift Q8 gate/up/down");
     Buffer bank; bank.init(0,w.blobs.size()); bank.put(w.blobs);
     cudaStream_t s; ck(cudaStreamCreateWithFlags(&s,cudaStreamNonBlocking),"stream");
     M::Context ctx;
-    for(int t:{32,64,128,256,512,1024,2048,4096}) run(t,bank,ctx,s);
+    bool ran=false;
+    for(int t:{32,64,128,256,512,1024,2048,4096}) {
+        if(argc==3 && std::to_string(t)!=argv[2]) continue;
+        run(t,bank,ctx,s);
+        ran=true;
+    }
+    if(!ran) fail("unsupported T");
     bank.equal(w.blobs.data(),w.blobs.size(),"raw experts");
     ck(cudaStreamDestroy(s),"destroy"); return 0;
 } catch(const std::exception& e) {fprintf(stderr,"FAIL %s\n",e.what()); return 1;}
