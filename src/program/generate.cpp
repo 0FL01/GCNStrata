@@ -2706,6 +2706,8 @@ int main(int argc, char** argv) {
     }
     const int gdn_full_policy = gdn_state_witness::policy(std::getenv("STRATA_STATE_HASH_GDN_FULL"));
     const bool state_hash_gdn_full = gdn_full_policy == 1;
+    // Only the explicit two-layout gate needs QSA layer fingerprints.
+    const bool layer_witness = state_hash_gdn_full && std::getenv("STRATA_SWIFT_CYCLE");
     const char* gdn_full_loop = std::getenv("STRATA_LOOP_LAB");
     if (gdn_full_policy < 0 || (state_hash_gdn_full && !gdn_state_witness::request_scope(
             o.serve, o.prompt_cache, std::getenv("STRATA_STATE_HASH"),
@@ -5357,16 +5359,24 @@ int main(int argc, char** argv) {
     if (gpu_ckpt_env && !gpu_ckpt && std::strcmp(gpu_ckpt_env, "0")) {
         std::fprintf(stderr, "strata generate: STRATA_Q4_GPU_CKPT must be 0 or 1\n"); return 2;
     }
-    if (gpu_ckpt) {
+    // R20's rejection gate replaces only proposal production with a validated
+    // B8 tape. Keep MICRO4, target TP4, exact banks and all warm-cache guards.
+    // T1 has no MICRO4; its reference process must explicitly select CYCLE=0.
+    const auto flag_is = [](const char* name, const char* expected) {
+        const char* value = std::getenv(name);
+        return value && !std::strcmp(value, expected);
+    };
+    const bool cycle_tape = cyclic && exact_replay && state_hash_gdn_full &&
+        !gpu_ckpt && !df2_head4 && !micro4_price && !df2_cost_by_width &&
+        flag_is("STRATA_DFLASH2_T", "8") && flag_is("STRATA_SWIFT_EARLY", "1") &&
+        flag_is("STRATA_PP4_SNAPSHOT_VERIFY", "1") && !std::getenv("STRATA_SNAPSHOT_VERIFY");
+    if (gpu_ckpt || cycle_tape) {
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
-        // Inherit the MICRO4, HEAD4 and adaptive admission checks (including
-        // fixed owners, native pack, single stream, no loans or replay).
-        const auto one = [](const char* name) {
-            const char* v = std::getenv(name);
-            return v && !std::strcmp(v, "1");
-        };
-        const char* why = !df2_head4 || !target_tp || !down5_on || !tail56_on || !df2_tap_cache ||
-            !micro4_price || !one("STRATA_GFX906_QSA_ROW") || !one("STRATA_VERIFY_ALL_RESIDENT") ||
+        // Live GPU checkpoints still require adaptive HEAD4 and no replay.
+        // Both paths inherit the fixed MICRO4 owners and exact-bank checks.
+        const char* why = (!cycle_tape && (!df2_head4 || !micro4_price)) ||
+            !target_tp || !down5_on || !tail56_on || !df2_tap_cache ||
+            !flag_is("STRATA_GFX906_QSA_ROW", "1") || !flag_is("STRATA_VERIFY_ALL_RESIDENT", "1") ||
             o.native_preset.empty() || !o.stream_token || o.kv != "int8" || o.kv_resident || o.peer_device >= 0 || o.batch ||
             o.prefill_auto || o.prefill_chunk < 1 || o.prefill_chunk > 4096 || o.max_context > 350000
             ? "requires native R9 PP4, resident KV, fixed prefill <=4096, context <=350000"
@@ -5379,7 +5389,7 @@ int main(int argc, char** argv) {
 #else
         const char* why = "requires gfx906 q4_lite";
 #endif
-        if (why) { std::fprintf(stderr, "strata generate: STRATA_Q4_GPU_CKPT: %s\n", why); return 2; }
+        if (why) { std::fprintf(stderr, "strata generate: %s: %s\n", cycle_tape ? "SWIFT_CYCLE replay" : "STRATA_Q4_GPU_CKPT", why); return 2; }
     }
     if (micro4_price && (!df2_cost_by_width || !df2_head4)) {
         std::fprintf(stderr, "strata generate: STRATA_DFLASH2_R6_PRIOR requires COST_BY_WIDTH and PP4 MICRO4 HEAD_TP4\n");
@@ -5407,8 +5417,8 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "STRATA_SWIFT_EARLY must be 0 or 1; requires live PP4 Swift with GPU checkpoints and materialized final HC\n");
         return 2;
     }
-    if (cyclic && (!gpu_ckpt || early != strata::core::swift::Admission::on)) {
-        std::fprintf(stderr, "STRATA_SWIFT_CYCLE requires live Swift EARLY with GPU checkpoints\n"); return 2;
+    if (cyclic && !cycle_tape && (!gpu_ckpt || early != strata::core::swift::Admission::on)) {
+        std::fprintf(stderr, "STRATA_SWIFT_CYCLE requires live Swift EARLY with GPU checkpoints or full-state B8 rejection tape\n"); return 2;
     }
     const char* shortlist = std::getenv("STRATA_SWIFT_HEAD4_IDS");
     if (shortlist) {
@@ -13820,7 +13830,7 @@ int main(int argc, char** argv) {
                     const strata::kernels::QsaShapes qs = strata::core::qsa_shapes(g);
                     bool hash_ok = true;
                     std::array<uint8_t, 65536> hash_buffer;
-                    auto hash_dev = [&](const void* p, size_t bytes, uint64_t h) {
+                    auto hash_dev = [&](const void* p, size_t bytes, uint64_t h, uint64_t* layer = nullptr) {
                         for (size_t offset = 0; hash_ok && offset < bytes;) {
                             const size_t n = std::min(hash_buffer.size(), bytes - offset);
                             // VRAM or a streamed host copy, with fixed diagnostic workspace.
@@ -13829,18 +13839,19 @@ int main(int argc, char** argv) {
                                 break;
                             }
                             h = fnv1a(hash_buffer.data(), n, h);
+                            if (layer) *layer = fnv1a(hash_buffer.data(), n, *layer);
                             offset += n;
                         }
                         return h;
                     };
                     // the cells [c0, c1) of one int8 K or V pool ([page][kv_head][page_size][head_dim]), bytes per value `w`
-                    auto hash_cells = [&](const void* pool, int64_t per_cell, int64_t c0, int64_t c1, uint64_t h) {
+                    auto hash_cells = [&](const void* pool, int64_t per_cell, int64_t c0, int64_t c1, uint64_t h, uint64_t* layer = nullptr) {
                         const int64_t ps = qs.page_size;
                         for (int64_t pg = c0 / ps; pg * ps < c1; ++pg)
                             for (int64_t hd = 0; hd < qs.n_head_kv; ++hd) {
                                 const int64_t a = std::max(c0, pg * ps) - pg * ps, e = std::min(c1, (pg + 1) * ps) - pg * ps;
                                 const size_t off = (size_t) (((pg * qs.n_head_kv + hd) * ps + a) * per_cell);
-                                h = hash_dev((const uint8_t*) pool + off, (size_t) ((e - a) * per_cell), h);
+                                h = hash_dev((const uint8_t*) pool + off, (size_t) ((e - a) * per_cell), h, layer);
                             }
                         return h;
                     };
@@ -13905,16 +13916,32 @@ int main(int argc, char** argv) {
                     };
                     const int64_t end_cell = std::min<int64_t>(((L + qs.page_size - 1) / qs.page_size) * qs.page_size,
                                                                hash_ss.max_cells);   // = the primary state's max_cells
+                    // Preserve raw owner aggregates. Hash the identical committed spans
+                    // independently by physical layer in the same bounded D2H pass.
+                    struct QsaHash {
+                        uint64_t tail = 1469598103934665603ull, dead = tail, pooled = tail, kv = tail;
+                        int layer = -1;
+                    };
+                    std::array<QsaHash, 10> qsa_hashes{};
                     for (int64_t j = 0; j < hash_ss.qsa_alloc; ++j) {   // this session's owned QSA ordinals only
+                        QsaHash* row = nullptr;
+                        if (layer_witness) {
+                            row = &qsa_hashes.at(size_t(j));
+                            for (int l = 3; l < 40; l += 4) {
+                                if ((cyclic ? cycle::owner(l) : l / 10) == hash_device &&
+                                    (cyclic ? cycle::qidx(l) : l / 4) == hash_ss.qsa_ord0 + j) row->layer = l;
+                            }
+                            if (row->layer < 0) { std::printf("ERR canonical QSA owner binding changed\n"); return 1; }
+                        }
                         const strata::core::QsaState& st = hash_ss.qsa_states[hash_ss.qsa_ord0 + j];
-                        h_tail = hash_dev(st.idx_tail, z.tail, h_tail);
-                        h_dead = hash_dev(st.idx_dead, z.dead, h_dead);
-                        h_pool = hash_dev(st.idx_pooled, (size_t) (L / qs.idx_block) * qs.idx_dim * 4, h_pool);
+                        h_tail = hash_dev(st.idx_tail, z.tail, h_tail, row ? &row->tail : nullptr);
+                        h_dead = hash_dev(st.idx_dead, z.dead, h_dead, row ? &row->dead : nullptr);
+                        h_pool = hash_dev(st.idx_pooled, (size_t) (L / qs.idx_block) * qs.idx_dim * 4, h_pool, row ? &row->pooled : nullptr);
                         h_pool_full = hash_dev(st.idx_pooled, (size_t) (L > 0 ? L / qs.idx_block + 1 : 0) * qs.idx_dim * 4,
                                                h_pool_full);
                         // KV streaming: the host copy is the identity layout and holds every cell
                         for (const auto& [pool, w] : kv_arrays(st)) {
-                            h_kv = hash_cells(pool, w, 0, L, h_kv);
+                            h_kv = hash_cells(pool, w, 0, L, h_kv, row ? &row->kv : nullptr);
                             h_stale = hash_cells(pool, w, L, end_cell, h_stale);
                         }
                     }
@@ -13945,6 +13972,14 @@ int main(int argc, char** argv) {
                                  (unsigned long long) h_stale, (unsigned long long) h_dead,
                                  (unsigned long long) h_pool_full, hash_ss.ple_prev[0], hash_ss.ple_prev[1]);
                     if (state_hash_gdn_full) {
+                        if (layer_witness) for (int64_t j = 0; j < hash_ss.qsa_alloc; ++j) {
+                            const auto& row = qsa_hashes[size_t(j)];
+                            std::fprintf(stderr, "strata serve: STATE_HASH_QSA_LAYER version=1 cycle=%d owner=%zu device=%d "
+                                                 "layer=%d storage=%lld L=%lld tail=%016llx dead=%016llx pooled=%016llx kv=%016llx\n",
+                                         int(cyclic), hash_owner, hash_device, row.layer, (long long)(hash_ss.qsa_ord0 + j),
+                                         (long long)L, (unsigned long long)row.tail, (unsigned long long)row.dead,
+                                         (unsigned long long)row.pooled, (unsigned long long)row.kv);
+                        }
                         const auto& plan = gdn_full_plan->owners[hash_owner];
                         for (size_t i = 0; i < gdn_full_hashes.count; ++i)
                             std::fprintf(stderr, "strata serve: STATE_HASH_GDN_LAYER version=1 owner=%zu device=%d "
