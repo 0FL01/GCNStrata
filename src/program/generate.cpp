@@ -10281,7 +10281,7 @@ int main(int argc, char** argv) {
             // Validate all peer masks and immutable slot maps even for tail-only replay.
             for (int d=0;d<4;++d) {
                 const int mib=d && o.vram_reserve_later_mib>=0 ? o.vram_reserve_later_mib : o.vram_reserve_mib;
-                const int floor=tail56_on && d==3 ? 2048 : down5_on ? 768 : 0;
+                const int floor=tail56_on && (cyclic || d==3) ? 2048 : down5_on ? 768 : 0;
                 const auto& owner=d ? stages[d-1]->cache : xcache;
                 if (!stage_ver(d).prepare_exact(down5_on,tail56_on,owner.bytes(),size_t(std::max(floor,mib))<<20,err)) {
                     std::fprintf(stderr,"strata serve: %s\n",err.c_str()); return 1;
@@ -10303,7 +10303,7 @@ int main(int argc, char** argv) {
             if (gpu_ckpt) for (int d = 0; d < 4; ++d) {
                 const strata::core::OnDevice on(d);
                 const int mib = d && o.vram_reserve_later_mib >= 0 ? o.vram_reserve_later_mib : o.vram_reserve_mib;
-                const size_t floor = size_t(std::max(d == 3 ? 2048 : 768, mib)) << 20;
+                const size_t floor = size_t(std::max((cyclic || d == 3) ? 2048 : 768, mib)) << 20;
                 if (!banks[d].init(d, d ? stages[d - 1]->ss : ss, g, floor)) {
                     std::fprintf(stderr, "PP4_GPU_CKPT admission failed owner=%d reserve=%zu\n", d, floor);
                     return 1;
