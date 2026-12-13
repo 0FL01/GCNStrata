@@ -4797,7 +4797,7 @@ class Service:
                     before = getattr(self.engine, "last", None)
                     last_print = time.time()
                     prompt, thought = ids, 0            # thought: the reasoning tokens so far (the budget's count)
-                    # Lab opt-in: a serial native LOOP budget ends at a natural DONE, so its
+                    # Opt-in: a serial native budget ends at a natural DONE, so its
                     # committed live prefix survives the HTTP wrap-up. Sampled requests keep
                     # the old path: an extra GEN would otherwise choose another default seed.
                     budget_env = os.environ
@@ -4807,7 +4807,10 @@ class Service:
                                    and budget_env.get("STRATA_HTTP_BUDGET_NATURAL_DONE") == "1"
                                    and not par and not emb
                                    and "--native" in self.engine.spawn[1]
-                                   and "--loop-adapter" in self.engine.spawn[1]
+                                   and ("--loop-adapter" in self.engine.spawn[1]
+                                        or (budget_env.get("STRATA_SWIFT_CYCLE") == "1"
+                                            and budget_env.get("STRATA_DFLASH2")
+                                            and (sampling or {}).get("temperature") is not None))
                                    and float((sampling or {}).get("temperature") or 0) <= 0)
                     budget_tail_steps = 0
                     for ev in opening:
