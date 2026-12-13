@@ -2280,7 +2280,15 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         }();
         const bool adapted = loop && loop->lora;
         const bool sh_fork = !adapted && sh_stream_on() && !prof_on_ && sh_cs_ != nullptr && ev_fork_ != nullptr && ev_join_ != nullptr;
-        const bool sh_fork_late = sh_fork && sh_fork_late_env && !ar_on();
+        // Try scheduling the shared fork after the resident router; it then
+        // overlaps GU rather than competing with the top-8 reduction.
+        static const bool after_router = [] {
+            const char* e = std::getenv("STRATA_SWIFT_ROUTER_FIRST");
+            return e && e[0] == '1' && e[1] == 0;
+        }();
+        const bool late_resident = sh_fork && after_router && ar_on() && direct512(l,n) && n == 2 &&
+                                   !ep4 && !ep_helper_.enabled() && !loop_steps_ && !batch_rec_;
+        const bool sh_fork_late = sh_fork && ((sh_fork_late_env && !ar_on()) || late_resident);
         cudaStream_t sh_stream = sh_fork ? sh_cs_ : cs;
         if (sh_fork && !sh_fork_late) {
             cudaEventRecord(ev_fork_, cs);
@@ -2391,6 +2399,15 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             if (sh_fork_late) {
                 cudaEventRecord(ev_fork_, cs);
                 cudaStreamWaitEvent(sh_cs_, ev_fork_, 0);
+            }
+        }
+        if (late_resident) {
+            cudaEventRecord(ev_fork_, cs);
+            cudaStreamWaitEvent(sh_cs_, ev_fork_, 0);
+            static thread_local int reported = 0;
+            if (!(reported & (1 << device_))) {
+                std::fprintf(stderr,"SWIFT_ROUTER_FIRST gpu=%d T=%d n=%d\n",device_,T,n);
+                reported |= 1 << device_;
             }
         }
         stamp(l, 17, grp);
