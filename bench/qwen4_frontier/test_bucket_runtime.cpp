@@ -33,7 +33,8 @@ struct Fixture {
             r.weights[e] = address<uint8_t>(0x100000000ULL + size_t(e)*stride); r.room[e] = stride;
         }
         for (int t = 0; t < tokens; ++t) for (int k = 0; k < 8; ++k) {
-            const int e = distribution && t < tokens*3/4 ? k : (t*7+k)%experts;
+            const int e = distribution == 2 ? (t*8+k)%experts :
+                          distribution && t < tokens*3/4 ? k : (t*7+k)%experts;
             ++counts[e];
         }
         for (int e = 0; e < 256; ++e) if (counts[e]) order[r.order_count++] = e;
@@ -204,6 +205,31 @@ static void admission() {
     reject([](auto&,auto& f) {f.counts[0] = -1;});
 }
 
+// 32 experts with identical counts: one CTA column each even on padded tiles.
+static void q8_width_edges() {
+    for (int rows : {8,9,15,16,17,24,25}) {
+        Fixture f(4*rows,8,8,32,2);
+        const int expected = rows == 8 ? 8 : rows <= 24 ? 24 : 32;
+        for (bool down : {false,true}) {
+            plan::Qwen4BucketSet set;
+            check(plan::qwen4_bucket_plan(f.r,down,select_reference,set),"Q8 edge plan");
+            int experts = 0;
+            for (const auto& v : set.launch) if (v.experts) {
+                check(v.tile.j == expected && v.tile.threads == 512,"Q8 width boundary");
+                experts += int(v.experts);
+            }
+            check(experts == 32,"Q8 edge coverage");
+            auto invalid = [](int type,int n) {
+                auto tile = select_reference(type,n);
+                tile.threads = 256;
+                return tile;
+            };
+            plan::Qwen4BucketSet bad;
+            check(!plan::qwen4_bucket_plan(f.r,down,invalid,bad),"Q8 wrong workgroup admitted");
+        }
+    }
+}
+
 static void trace_and_bad_selector() {
     Fixture f(257,12,13,63,1,1);
     for (int fault = 0; fault < 5; ++fault) {
@@ -259,6 +285,7 @@ int main() {
                 Fixture f(t,pair[0],pair[1],experts,distribution,sort);
                 mapping(f,false); mapping(f,true);
             }
+        q8_width_edges();
         trace_and_bad_selector();
         std::cout << "{\"status\":\"pass\",\"invalid_admission_cases\":" << rejected
                   << ",\"mapping_cases\":" << mappings << ",\"useful_tiles_checked\":" << tiles_checked
