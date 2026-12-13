@@ -1,6 +1,6 @@
 # Qwen4 multi-GPU architecture frontier
 
-Architectural execution resumed, **2026-12-11 (UTC+3)**, from clean `16cd0abe` after the reset. The ≥200 t/s goal remains open.
+Architectural execution resumed, **2026-12-11 (UTC+3)**, from clean `16cd0abe` after the reset. Swift R22 meets the ≥200 t/s threshold on both measured tiers, not every task.
 
 ## Active contract — Swift frontier, 2026-12-12
 
@@ -14,11 +14,9 @@ Dedicated lab; owner authorizes four GPUs and production downtime for autonomous
 
 **Baseline evidence:** `amude:~/strata-rd/swift-r12-frontier-1249/` (README, service.json, anchors.patch, price.py, {base,wide,prefix}-price.json, gdn.hip and gdn-results.json). Basic 8/8 **179.03 t/s**, advanced 8192/low 2/4 **153.52 t/s on successes**; 4.034 vs 3.210 generated/window. Need 10.48% / 23.24% less latency. [Swift diagnostics](2026-12-12-swift13.json) separate private all-anchor counterfactuals and measured controls.
 
-**[R20 installed baseline](2026-12-13-swift20-live.json)** `580762ca`: Edge + Furnace, Dymoo FFN Q4, draft-only 98,304 rows with full fallback, tiled B8, paired QSA RoPE, weighted radix selection. Basic ABBA 8/8 **214.34 t/s**, solved advanced BA 8192/low 2/4 **174.59 t/s**. TTCR sums 130.097 / 199.059 s. [Qualification](2026-12-13-swift20-gates.json). No suite TTCR for failed tasks, no filled-context speed claim.
+**[R22 installed](2026-12-13-swift22-live.json)** `898054e5`: cyclic PP4, 16 visits, bounded fused receive, four-slab prefill waves, verified early join and concurrent tap projection. Same Swift target, Engram, Dymoo full draft history and shortlist. [Gates](2026-12-13-swift22-gates.json), [prices](2026-12-13-swift22-prices.json), [decisions](ledger.md#h-swift22-release--four-passes-exact-carry-and-full-length-attention). R20→R22 basic ABBA 8/8 **214.29→254.34 t/s**, TTCR 129.10→122.70 s. Solved advanced BA 8192/low 2/4 **174.54→200.56**, R22 repeat **200.31**; TTCR 197.98→182.93 / 183.32 s. No speed credit for failures.
 
-**Next:** [advanced](2026-12-13-swift20-prices.json) needs **12.71% less time per token** (20.437 s over 28,081 generated). Free asks at unchanged yield model only 193.22 t/s. Prioritize compulsory service and English-code proposal yield together. Focus on prefix-arena (162.98 t/s). [R20 screen](2026-12-13-swift20-screen.json): second-pass conditioning and free sibling leaves do not cover the gap. [Ledger](ledger.md#h-swift20-release--paired-tiles-and-selection).
-
-**Active R22:** [cyclic PP4 screens](ledger.md#h-swift22-live--cyclic-pp4-hardware-four-vega20). Sixteen visits on four owners with 15 mapped edges, bounded prefill waves and guarded overlap of provisional work and canonical commit. Advanced 2/4, **199.62 t/s** on successes before draft attention optimization. Not yet 200 or qualified. Recheck full-context attention, matched basic/advanced and TTCR, physical-layer state vs original T1, forced rollback, STOP, actual 350K continuation and own replay. [R21 screen](2026-12-13-swift21-screen.json) rejects Track B, compensated HC, streamed K and moving the shared fork.
+**Next:** protect the narrow advanced margin and improve prefill. Prefix-arena alone 184.80/184.51 t/s. Cold 349K 144→192 s; reuse 349015 + read1 intact. Test rolling waves without global drains at each checkpoint. Preserve state, order and all gates. No direct peer staging: wrong outputs. [R21 negatives](2026-12-13-swift21-screen.json).
 
 **P1:** [PP0 overlap](2026-12-12-swift13-overlap.json) and [teacher pilot](2026-12-12-swift13-training.json) led to [actual causal reuse](2026-12-12-swift13-causal.json). Isolating the worker and scaling residuals solved readiness and range, **not yield**. Do not retry single-branch offload unchanged. Price trained proposals on full unseen trajectories, including selector time and adaptive widths. P2: dropping two routed ranks fails TTCR despite cheaper synthetic windows. Avoid new fanout profiles without a way to retain quality and shorten actual work. Research refs: `archive/swift13-*`.
 
@@ -34,7 +32,7 @@ Old MMQ bit identity, reduction order, vision, modality rebind, Resident Dual/ho
 
 ## Production and hardware budget
 
-- **Swift R20, 2026-12-13 UTC+3:** JSON `208f7356…`, PP4 `580762ca`, ELF `5a099b22…`, all 10,240 experts resident, 350000 context, INT8 KV, cache **6/16384/parking0**. [Operations and rollback](../OPERATIONS.md).
+- **Swift R22, 2026-12-13 UTC+3:** JSON `bb135761…`, PP4 `898054e5`, ELF `02f9d24b…`, all 10,240 experts resident, 350000 context, INT8 KV, cache **6/16384/parking0**. [Operations and rollback](../OPERATIONS.md).
 - [Engram-only A/B](2026-12-12-engram-r12.json): keep the original IQ4_NL second shard. With Swift trunk fixed, IQ4_NL vs Swift Q8_0 solved **8/16 vs 6/16** in the full ABBA, **102.778 vs 128.106 s** across six paired successes. Advanced-only at 8192/low **2/4 vs 0/4**; at 4096/none both 0/4. Production unchanged.
 - [Live ABBA, expanded suite](2026-12-12-swift-hard-r12.json): 4/8 solved each round by each shard at 4096/low. Swift on the four common successes **180.185 t/s, 141.293 s** vs original 162.817/217.790 summed over two rounds. No suite TTCR; all advanced attempts truncated. [Advanced-only](2026-12-12-swift-extended-r12.json): 8192/low Swift 2/4 vs original 0/4, 4096/none both 0/4. [Swift state and capacity](2026-12-12-swift-gates-r12.json): own replay 25/25 application and usage, adaptive counters varied. Both 349000+16 fills followed by 349015 reuse + read1 passed.
 - Historical [R12](2026-12-12-architectural-frontier-r12.json) on the original first shard: 162.704 t/s, 216.977 s on two rounds of four tasks. The Swift switch changes trajectories; it is not a kernel speedup. Do not substitute its prices for Swift.

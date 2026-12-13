@@ -4,6 +4,16 @@ Installed control plane on amude: `/home/radneon/strata/stratactl`. Source main 
 
 ## Current production
 
+**2026-12-13 08:56 UTC+3: Swift R22** `898054e5d38dab94d10485f0abfb1e4fbaa0ce9b` (`archive/swift22-rc`). R20 plus `STRATA_SWIFT_CYCLE=1`, `STRATA_CYCLE_RX=1`. Keep `--layer-split 10,20,30`: it sizes the four owners, not contiguous layer assignments. The physical visit map lives in `include/strata/core/swift_cycle.hpp`. Do not transfer in-memory state between layouts. No changes to weights, ROCm, memory locks, HIP scheduling, service port or cache6.
+
+- `~/strata/releases/gfx906-qwen4-pp4-live-898054e5-20261213-v1/strata`, SHA256 `02f9d24be6fd148a25147e8ffec0e9263b6c81e77e257071c432bdf4d84e1975`.
+- `~/strata/configs/swift-qwen4-35b-a3b-q4km-pp4-dflash-live-898054e5-cache6-20261213-v1.json`, SHA256 `bb13576144a682bfdb4a765531cc0b3126ff62560f6b646524171c8c7444e1fd`. Compose `a706a594a764890ab9cfcdf918bd90ed9b7a82e77a27403d7b9fa18a907336ac`.
+- [Live](goals/2026-12-13-swift22-live.json), [gates](goals/2026-12-13-swift22-gates.json). Compose -q, health, SHA and authenticated warm continuation passed. Budget ~192 s for a fresh 349K fill vs ~144 s on R20.
+
+## Rollback to Swift R20
+
+Check traffic, leases and holders first. In `~/strata`, run `./stratactl rollback compose.yaml.before-swift22-898054e5-20261213`, then verify live SHA, health, auth and warm reuse.
+
 **2026-12-13 05:46 UTC+3: Swift R20** `580762ca8cd46e09fb1b1d00a5f28e40e88cd90c` (`archive/swift20-compose`, same tree as `6b887992`). R19 with `STRATA_SWIFT_DRAFT_TILES=1`, `STRATA_SWIFT_ROPE2=1`, `STRATA_SWIFT_TOPK_MID=1` and extended HC injection. Same weights, shortlist, HIP scheduling and cache6.
 
 - `~/strata/releases/gfx906-qwen4-pp4-live-580762ca-20261213-v1/strata`, SHA256 `5a099b224a556e388c4a7bab6b947547392b6518b70244991290c312cbfe6465`.

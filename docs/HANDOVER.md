@@ -13,7 +13,7 @@
 
 ## Working production
 
-[Installed release and rollback](OPERATIONS.md): **Swift R20**, `580762ca`, ELF `5a099b22…`, JSON `208f7356…`, original IQ4_NL Engram, Dymoo attn_mix FFN Q4, compact HEAD4 with resident fallback, cache6/16384/parking0. Check real status. **Prioritize AgentOps English reasoning and code**; Russian is rare, report separately. [Live](goals/2026-12-13-swift20-live.json): basic 8/8 at 214.34 t/s, advanced 8192/low 2/4 at 174.59 on successes. [State, 350K, replay, V8](goals/2026-12-13-swift20-gates.json). Keep independent tiers and budgets. Full goal remains open.
+[Installed release and rollback](OPERATIONS.md): **Swift R22**, `898054e5`, ELF `02f9d24b…`, JSON `bb135761…`, original IQ4_NL Engram, Dymoo attn_mix FFN Q4, compact HEAD4 with resident fallback, cache6/16384/parking0. Check real status. **Prioritize AgentOps English reasoning and code**; Russian is rare, report separately. [Live](goals/2026-12-13-swift22-live.json): basic 8/8 at 254.34 t/s, advanced 8192/low 2/4 at 200.56 and 200.31 on successes. [State, 350K, replay, V8](goals/2026-12-13-swift22-gates.json). Keep independent tiers and budgets. Next: reduce cold prefill and raise prefix-arena above 185 t/s without losing the measured tier wins.
 
 ## Critical path and architectural freedom
 
