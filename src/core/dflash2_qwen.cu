@@ -547,6 +547,7 @@ struct Drafter::Impl {
     bool empty = true, int8 = false, packed = false, causal = false;
     int head_mode = 0, layout = 0;
     bool small_tiles = false;
+    int return_tile = 0;
     size_t head_bytes = 0;
     Quant aq{}, aq2{};
     Packed pfc, phead, psel;
@@ -821,6 +822,12 @@ struct Drafter::Impl {
         if (tile_mode != "0" && (tile_mode != "1" || !packed || !causal || !kQ4Lite || layout || kWidth != 2048))
             throw std::invalid_argument("Swift draft tiles require packed causal Q4 Lite and default layout");
         small_tiles = tile_mode == "1";
+        const auto rt = env("STRATA_SWIFT_RETURN_TILE", "0");
+        if (rt != "0") {
+            if (!small_tiles || (rt != "512" && rt != "1024"))
+                throw std::invalid_argument("Swift return tile requires draft tiles and 512 or 1024");
+            return_tile = rt == "512" ? 512 : 1024;
+        }
         cn = param(f, "enc.output_norm.weight", {kWidth});
         fin = param(f, "output_norm.weight", {kWidth});
         if (!borrow.body_only) pred = mat(books, "selector_predecessor.weight", kRank, kVocab);
@@ -844,6 +851,9 @@ struct Drafter::Impl {
                 l.gu = pack({source(f, name("ffn_gate.weight"), kWidth, kFF),
                              source(f, name("ffn_up.weight"), kWidth, kFF)});
                 l.pdown = pack({source(f, name("ffn_down.weight"), kFF, kWidth)});
+                if (return_tile && (l.po.q4 || !l.pdown.q4 || l.po.in != 2048 || l.po.out != 2048 ||
+                                    l.pdown.in != 6144 || l.pdown.out != 2048))
+                    throw std::invalid_argument("Swift return tile requires Q8 attention output and Q4 Down");
                 if (small_tiles && (l.qkv.q4 || !l.gu.q4 || l.qkv.in != 2048 || l.qkv.out != 2560 ||
                                     l.gu.in != 2048 || l.gu.out != 12288))
                     throw std::invalid_argument("Swift draft tiles require Q8 QKV and Q4 Gate/Up");
@@ -875,6 +885,7 @@ struct Drafter::Impl {
         freq = f_gpu;
         x = alloc<float>(kWidth * kContextBatch);
         h = alloc<float>(kWidth * kContextBatch);
+        if (return_tile) std::fprintf(stderr, "SWIFT_RETURN_TILE gpu=%d K=%d B=8 xor=16\n", device, return_tile);
         if (small_tiles) std::fprintf(stderr, "SWIFT_DRAFT_TILES gpu=%d B=8 layers=5 qkv=8 gu=4\n", device);
         prepared = alloc<float>(kWidth * kBlock);
         dyn = alloc<float>(kDyn * kBlock);
@@ -967,6 +978,15 @@ struct Drafter::Impl {
     void dense(Packed w, Quant a, float* y, int n, int hint = 0) {
         packed_product(w, a, {{y, nullptr, nullptr}, {w.out, 0, 0}}, n, layout ? layout : hint, st);
     }
+    template<bool Q4>
+    void return_projection(Packed w, int n) {
+        if (!small_tiles || !return_tile || n != 8) dense(w, aq, projected, n, 2);
+        else if (return_tile == 512) packed_b8_return<Q4, 512>(w, aq, projected, st);
+        else packed_b8_return<Q4, 1024>(w, aq, projected, st);
+#ifdef STRATA_DFLASH2_INSPECT
+        if (probing && n == 8) probe(Q4 ? "down" : "attn_out", projected, n * kWidth);
+#endif
+    }
     void append(const float* taps, int64_t p, int n, bool spare = false) {
         if (packed) {
             quantize(taps, kTapWidth, n, aq);
@@ -1017,7 +1037,7 @@ struct Drafter::Impl {
             else attend3_part_kernel<false><<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc, l.vc, first, visible, n, partial, 0, causal);
             attention_merge<<<dim3(kAttnGroups, n * 4), kH, 0, st>>>(partial, np, n * 4, att);
             quantize(att, kQ, n, aq);
-            dense(l.po, aq, projected, n, 2);
+            return_projection<false>(l.po, n);
             conv_kernel<<<conv_grid, 256, 0, st>>>(projected, dyn, l.abase, 1, x);
             norm_quant(x, l.fn, h, n, aq);
             dense(l.pfp, aq, dyn, n, 2);
@@ -1032,7 +1052,7 @@ struct Drafter::Impl {
             }
 #endif
             swiglu_quantize_kernel<true><<<dim3(kFF / 256, n), 256, 0, st>>>(gate, up, kFF, aq.q, aq.d, aq.sum);
-            dense(l.pdown, aq, projected, n, 2);
+            return_projection<true>(l.pdown, n);
             conv_kernel<<<conv_grid, 256, 0, st>>>(projected, dyn, l.fbase, 1, x);
         }
         if (!borrow.body_only) norm_quant(x, fin, hidden, n, aq2);
@@ -1377,8 +1397,8 @@ void Drafter::begin_tile_probe(bool tiled) {
 
 void Drafter::end_tile_probe() {
     auto& d = *impl_;
-    // Context RMS (no float output), two RMS + Q/K/V + gate/up per layer, final RMS.
-    if (!d.probing || d.probe_index != 3 + kLayers * (2 * 4 + 5) + 4)
+    // Context RMS (no float output), two RMS + Q/K/V + gate/up + output/down per layer, final RMS.
+    if (!d.probing || d.probe_index != 3 + kLayers * (2 * 4 + 7) + 4)
         throw std::logic_error("incomplete B8 tile coverage");
     d.probing = false;
 }

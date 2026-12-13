@@ -192,13 +192,22 @@ __device__ __forceinline__ void local_top16(const float* stage, Candidate* parts
     }
 }
 
-template <int M, int L, int R, bool Q4, bool Fused = false, bool Small = false>
+template <int M, int L, int R, bool Q4, bool Fused = false, bool Small = false, int ReturnTile = 0>
 __global__ void __launch_bounds__(256) planar_kernel(
         const int4* __restrict__ wq, const __half* __restrict__ wd,
         const int8_t* __restrict__ xq, const float* __restrict__ xd, const int32_t* __restrict__ xsum,
         Outs out, Candidate* __restrict__ parts, int k, int n) {
     static_assert(!Small || (!Fused && M == 8 && L == 8 && R == (Q4 ? 2 : 1)));
-    constexpr int Threads = Small ? 128 : 256, Tile = Small ? 512 : kTileK;
+    // Output projections use layout 2: preserve 16 independent lane sums,
+    // not the XOR8 tree used by QKV and Gate/Up. Full tiles only.
+    constexpr bool Return = ReturnTile != 0, Planes = Small || Return;
+    static_assert(!Return || (!Small && !Fused && M == 8 && L == 16 && R == 1 &&
+                              (ReturnTile == 512 || ReturnTile == 1024)));
+    constexpr int Threads = Planes ? 128 : 256, Tile = Return ? ReturnTile : (Small ? 512 : kTileK);
+    if constexpr (Return) {
+        k = Q4 ? 6144 : 2048;
+        n = 2048;
+    }
     constexpr int rows = (Threads / L) * R, kb_tile = Tile / 32;
     static_assert(!Fused || rows <= 64);
     __shared__ int4 xs[M * (Tile / 16)];
@@ -213,11 +222,11 @@ __global__ void __launch_bounds__(256) planar_kernel(
     if constexpr (Q4) xsum += size_t(batch_start) * kb;
     float acc[R][M] = {};
     for (int k0 = 0; k0 < kb; k0 += kb_tile) {
-        const int blks = min(kb_tile, kb - k0), chunks = 2 * blks;
+        const int blks = Return ? kb_tile : min(kb_tile, kb - k0), chunks = 2 * blks;
         __syncthreads();
         for (int i = t; i < M * chunks; i += Threads) {
             const int m = i / chunks, c = i % chunks;
-            xs[m * (Tile / 16) + (Small ? (c % 2) * kb_tile + c / 2 : c)] = reinterpret_cast<const int4*>(xq)[size_t(m) * 2 * kb + 2 * k0 + c];
+            xs[m * (Tile / 16) + (Planes ? (c % 2) * kb_tile + c / 2 : c)] = reinterpret_cast<const int4*>(xq)[size_t(m) * 2 * kb + 2 * k0 + c];
         }
         for (int i = t; i < M * blks; i += Threads) {
             const int m = i / blks, b = i % blks;
@@ -250,8 +259,8 @@ __global__ void __launch_bounds__(256) planar_kernel(
             }
 #pragma unroll
             for (int m = 0; m < M; ++m) {
-                const int base = m * (Tile / 16) + (Small ? b : 2 * b);
-                const int4 x0 = xs[base], x1 = xs[base + (Small ? kb_tile : 1)];
+                const int base = m * (Tile / 16) + (Planes ? b : 2 * b);
+                const int4 x0 = xs[base], x1 = xs[base + (Planes ? kb_tile : 1)];
                 const float xd0 = xds[m * kb_tile + b];
                 const int init = Q4 ? xcs[m * kb_tile + b] : 0;   // -8 * sum(xq) for biased nibbles
 #pragma unroll
@@ -277,7 +286,7 @@ __global__ void __launch_bounds__(256) planar_kernel(
     for (int r = 0; r < R; ++r) {
         if (first + r >= n) break;
         int seg = 0, at = first + r;
-        if constexpr (!Fused) {
+        if constexpr (!Fused && !Return) {
             while (seg < 2 && at >= out.n[seg]) at -= out.n[seg++];
         }
 #pragma unroll
@@ -286,6 +295,7 @@ __global__ void __launch_bounds__(256) planar_kernel(
             for (int o = L / 2; o > 0; o >>= 1) v += __shfl_xor(v, o, L);
             if (lane == 0) {
                 if constexpr (Fused) xds[m * rows + local + r] = v;
+                else if constexpr (Return) out.y[0][m * 2048 + at] = v;
                 else out.y[seg][size_t(batch_start + m) * out.n[seg] + at] = v;
             }
         }
@@ -302,6 +312,15 @@ template<bool Q4>
 void packed_b8_tile(Packed w, Quant a, Outs out, cudaStream_t st) {
     constexpr int R = Q4 ? 2 : 1;
     planar_kernel<8, 8, R, Q4, false, true><<<ceil_div(w.out, 16 * R), 128, 0, st>>>(
+        w.codes, w.scales, a.q, a.d, a.sum, out, nullptr, w.in, w.out);
+}
+
+// Eight output channels per CTA, enough for four CTAs/CU on Vega20.
+// A 512 tile stages one G32 per lane; 1024 halves barrier frequency.
+template<bool Q4, int Tile>
+void packed_b8_return(Packed w, Quant a, float* y, cudaStream_t st) {
+    const Outs out{{y, nullptr, nullptr}, {2048, 0, 0}};
+    planar_kernel<8, 16, 1, Q4, false, false, Tile><<<256, 128, 0, st>>>(
         w.codes, w.scales, a.q, a.d, a.sum, out, nullptr, w.in, w.out);
 }
 

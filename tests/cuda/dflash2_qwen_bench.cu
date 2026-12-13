@@ -204,7 +204,7 @@ void tile_parity(df::Drafter& d, const std::string& stem, int reps) {
             }
         }
         std::cout << "TILE_EXACT pos=" << p << " B=8 asks_per_arm=" << reps
-                  << " snapshots=72 rms=12 qkv=5 gu=5 hidden tokens top_ids unary prob" << std::endl;
+                  << " snapshots=82 rms=12 qkv=5 gu=5 out=5 down=5 hidden tokens top_ids unary prob" << std::endl;
     }
     std::cout << "TILE_PARITY_PASS positions=" << sizeof(positions)/sizeof(*positions) << std::endl;
 }
