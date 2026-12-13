@@ -998,8 +998,11 @@ __device__ __forceinline__ int topk_scan32(int v, int lane) {
     return v;
 }
 
-template<int PER>
-__device__ __forceinline__ void topk_short_row(const float* sc, int cells, int width, int32_t* out) {
+#include "qsa_long_topk.cuh"
+
+template<int PER, bool MAPPED = false>
+__device__ __forceinline__ void topk_short_row(const float* sc, int cells, int width, int32_t* out,
+                                               const int* map = nullptr, int count = 0) {
     constexpr int bins=256;
     __shared__ int hist[4][bins], sums[32], digit, above, stop;
     const int t=threadIdx.x, lane=t&31, warp=t/32, first=t*PER;
@@ -1007,8 +1010,9 @@ __device__ __forceinline__ void topk_short_row(const float* sc, int cells, int w
     int weights[PER];
 #pragma unroll
     for (int j=0;j<PER;++j) {
-        weights[j]=min(4,max(0,cells-4*(first+j)));
-        keys[j]=weights[j]?order_key(sc[first+j]):0u;
+        const int b = MAPPED ? (first+j < count ? map[first+j] : cells) : first+j;
+        weights[j]=min(4,max(0,cells-4*b));
+        keys[j]=weights[j]?order_key(sc[b]):0u;
     }
     uint32_t prefix=0, mask=0;
     int prior=0;
@@ -1066,17 +1070,19 @@ __device__ __forceinline__ void topk_short_row(const float* sc, int cells, int w
         const uint32_t k=keys[j]&mask;
         const int take=k>prefix?weights[j]:k==prefix?min(weights[j],max(0,budget-tied)):0;
         if(k==prefix)tied+=weights[j];
+        const int b = MAPPED ? (first+j < count ? map[first+j] : 0) : first+j;
 #pragma unroll
-        for(int c=0;c<4;++c)if(c<take)out[base+c]=4*(first+j)+c;
+        for(int c=0;c<4;++c)if(c<take)out[base+c]=4*b+c;
         base+=take;
     }
 }
 
 
-template <bool ONLY_FAILED = false, bool FIT17_FALLBACK = false, bool SHORT_ROW = false, bool MID_ROW = false>
+template <bool ONLY_FAILED = false, bool FIT17_FALLBACK = false, bool SHORT_ROW = false, bool MID_ROW = false, bool LONG_ROW = false>
 __global__ void __launch_bounds__(TK_T) block_topk_wide_kernel(const float* __restrict__ scores,
                                                                const int32_t* __restrict__ steps, int64_t max_blocks,
-                                                               int64_t cap, int32_t* __restrict__ ids) {
+                                                               int64_t cap, int32_t* __restrict__ ids,
+                                                               const long_topk::Workspace* work = nullptr) {
     if (ONLY_FAILED && !g_tk_fail[blockIdx.x]) return;
     if constexpr (FIT17_FALLBACK) {
         static_assert(!ONLY_FAILED, "FIT17 fallback is independent of sampled top-k");
@@ -1095,6 +1101,16 @@ __global__ void __launch_bounds__(TK_T) block_topk_wide_kernel(const float* __re
         return;
     }
     const float* sc = scores + qi * max_blocks;
+    if constexpr (LONG_ROW) {
+        if (long_topk::eligible(st)) {
+            __shared__ int map[long_topk::Limit];
+            const int count = long_topk::compact(work[qi], map, s_gt);
+            if (count <= long_topk::Limit) {
+                topk_short_row<2, true>(sc, int(n_kv), int(width), out, map, count);
+                return;
+            }
+        }
+    }
     if constexpr(SHORT_ROW) {
         if (MID_ROW && n_kv > 16384 && n_kv <= 65536 && n_bid == n_kv / 4 && width > 0) {
             topk_short_row<16>(sc, int(n_kv), int(width), out);
@@ -2082,7 +2098,8 @@ bool qsa_block_topk_cluster(const float* scores, const int32_t* steps, int64_t n
 
 
 void qsa_block_topk(const float* scores, const int32_t* steps, int64_t nq, int64_t max_blocks, int64_t cap,
-                    const QsaShapes& s, int32_t* ids, void* stream, int64_t active_blocks) {
+                    const QsaShapes& s, int32_t* ids, void* stream, int64_t active_blocks,
+                    void* workspace, int64_t workspace_words) {
     // keys in registers when every query's blocks fit (contexts up to ~135K cells), else (CUDA) the same threads
     // reading them from memory; the same ids. STRATA_TOPK_OLD=1: the original kernel
     static const bool old = std::getenv("STRATA_TOPK_OLD") != nullptr;
@@ -2159,7 +2176,19 @@ void qsa_block_topk(const float* scores, const int32_t* steps, int64_t nq, int64
             const char* v = std::getenv("STRATA_SWIFT_TOPK_MID");
             return v && std::strcmp(v, "1") == 0;
         }();
-        if (mid && reach <= 0x1fffffff) block_topk_wide_kernel<false,false,true,true><<<(unsigned)nq,TK_T,0,(cudaStream_t)stream>>>(scores,steps,max_blocks,cap,ids);
+        static const bool long_rows = [] {
+            const char* v = std::getenv("STRATA_SWIFT_TOPK_LONG");
+            return v && std::strcmp(v, "1") == 0;
+        }();
+        if (mid && long_rows && reach <= 0x0fffffff && workspace && workspace_words >= nq * kQsaLongTopkWords) {
+            auto* work = static_cast<long_topk::Workspace*>(workspace);
+            const dim3 grid(long_topk::Tiles, unsigned(nq));
+            auto cs = static_cast<cudaStream_t>(stream);
+            long_topk::histogram<<<grid,256,0,cs>>>(scores, steps, int(max_blocks), work);
+            long_topk::screen<<<grid,TK_T,0,cs>>>(scores, steps, int(max_blocks), work);
+            block_topk_wide_kernel<false,false,true,true,true><<<unsigned(nq),TK_T,0,cs>>>(
+                scores, steps, max_blocks, cap, ids, work);
+        } else if (mid && reach <= 0x1fffffff) block_topk_wide_kernel<false,false,true,true><<<(unsigned)nq,TK_T,0,(cudaStream_t)stream>>>(scores,steps,max_blocks,cap,ids);
         else block_topk_wide_kernel<false,false,true><<<(unsigned)nq,TK_T,0,(cudaStream_t)stream>>>(scores,steps,max_blocks,cap,ids);
     } else
     if (reach > fit || (turing_wide && counted && reach > 22528)) {   // past the register kernel's reach, or Turing's band
