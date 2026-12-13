@@ -70,12 +70,11 @@ __global__ void quantize_kernel(const float* __restrict__ x, int n_in, int8_t* q
     const size_t at = (size_t) r * n_in + b * 32 + j;
     quant_block<Sum>(x[at], j, q + at, d, xsum, (size_t) r * (n_in / 32) + b);
 }
-template <bool Sum, int N=0>
+template <bool Sum>
 __global__ void __launch_bounds__(256) rms_norm_quantize_kernel(const float* __restrict__ x, const float* __restrict__ w,
                                                                 float* __restrict__ y_out, int8_t* __restrict__ q,
-                                                                float* __restrict__ d, int32_t* xsum, int dynamic_in,
+                                                                float* __restrict__ d, int32_t* xsum, int n_in,
                                                                 float eps) {
-    const int n_in=N?N:dynamic_in;
     __shared__ float sw[4];
     const int r = int(blockIdx.x), tid = int(threadIdx.x);
     const float* xr = x + (size_t) r * n_in;
@@ -100,21 +99,21 @@ __global__ void __launch_bounds__(256) rms_norm_quantize_kernel(const float* __r
     }
 }
 
-template <bool Sum, int N>
-__global__ void __launch_bounds__(256) rms_unroll20(const float* __restrict__ x, const float* __restrict__ w,
+// The B8 body always normalizes 2048 channels. Issue all eight independent
+// input/weight reads up front and keep the original ordered FP32 sum.
+__global__ void __launch_bounds__(256) rms2048_quantize_kernel(const float* __restrict__ x, const float* __restrict__ w,
                                                                 float* __restrict__ y_out, int8_t* __restrict__ q,
-                                                                float* __restrict__ d, int32_t* xsum, int dynamic_in,
-                                                                float eps) {
-    const int n_in=N?N:dynamic_in;
+                                                                float* __restrict__ d, int32_t* xsum, float eps) {
+    constexpr int n_in = 2048;
     __shared__ float sw[4];
     const int r = int(blockIdx.x), tid = int(threadIdx.x);
     const float* xr = x + (size_t) r * n_in;
     float ss = 0.f;
-    float wreg[8],xreg[8];
+    float wreg[8], xreg[8];
 #pragma unroll
-    for(int j=0;j<8;++j){
-        const float v = xreg[j]=xr[tid+j*256];
-        wreg[j]=w[tid+j*256];
+    for (int j = 0; j < 8; ++j) {
+        const float v = xreg[j] = xr[tid + j * 256];
+        wreg[j] = w[tid + j * 256];
         ss += v * v;
     }
     for (int o = 32; o > 0; o >>= 1) ss += __shfl_xor(ss, o, 64);
@@ -126,12 +125,12 @@ __global__ void __launch_bounds__(256) rms_unroll20(const float* __restrict__ x,
     float* yr = y_out ? y_out + (size_t) r * n_in : nullptr;
     int8_t* qr = q + (size_t) r * n_in;
 #pragma unroll
-    for (int j=0;j<8;++j) {
-        const int b=sub+8*j;
+    for (int j = 0; j < 8; ++j) {
+        const int b = sub + 8 * j;
         const int c = b * 32 + lane;
         const float val = xreg[j] * scale * wreg[j];
         if (yr) yr[c] = val;
-        quant_block<Sum>(val, lane, qr + c, d, xsum, (size_t) r * blocks + b);
+        quant_block<true>(val, lane, qr + c, d, xsum, (size_t) r * blocks + b);
     }
 }
 
@@ -191,11 +190,13 @@ __device__ __forceinline__ void local_top16(const float* stage, Candidate* parts
     }
 }
 
-template <int M, int L, int R, bool Q4, bool Fused = false, int Tile = kTileK, bool Planes = false, int Threads = 256>
+template <int M, int L, int R, bool Q4, bool Fused = false, bool Small = false>
 __global__ void __launch_bounds__(256) planar_kernel(
         const int4* __restrict__ wq, const __half* __restrict__ wd,
         const int8_t* __restrict__ xq, const float* __restrict__ xd, const int32_t* __restrict__ xsum,
         Outs out, Candidate* __restrict__ parts, int k, int n) {
+    static_assert(!Small || (!Fused && M == 8 && L == 8 && R == (Q4 ? 2 : 1)));
+    constexpr int Threads = Small ? 128 : 256, Tile = Small ? 512 : kTileK;
     constexpr int rows = (Threads / L) * R, kb_tile = Tile / 32;
     static_assert(!Fused || rows <= 64);
     __shared__ int4 xs[M * (Tile / 16)];
@@ -214,7 +215,7 @@ __global__ void __launch_bounds__(256) planar_kernel(
         __syncthreads();
         for (int i = t; i < M * chunks; i += Threads) {
             const int m = i / chunks, c = i % chunks;
-            xs[m * (Tile / 16) + (Planes ? (c % 2)*kb_tile + c/2 : c)] = reinterpret_cast<const int4*>(xq)[size_t(m) * 2 * kb + 2 * k0 + c];
+            xs[m * (Tile / 16) + (Small ? (c % 2) * kb_tile + c / 2 : c)] = reinterpret_cast<const int4*>(xq)[size_t(m) * 2 * kb + 2 * k0 + c];
         }
         for (int i = t; i < M * blks; i += Threads) {
             const int m = i / blks, b = i % blks;
@@ -247,8 +248,8 @@ __global__ void __launch_bounds__(256) planar_kernel(
             }
 #pragma unroll
             for (int m = 0; m < M; ++m) {
-                const int base = m * (Tile / 16) + (Planes ? b : 2 * b);
-                const int4 x0 = xs[base], x1 = xs[base + (Planes ? kb_tile : 1)];
+                const int base = m * (Tile / 16) + (Small ? b : 2 * b);
+                const int4 x0 = xs[base], x1 = xs[base + (Small ? kb_tile : 1)];
                 const float xd0 = xds[m * kb_tile + b];
                 const int init = Q4 ? xcs[m * kb_tile + b] : 0;   // -8 * sum(xq) for biased nibbles
 #pragma unroll
@@ -293,10 +294,13 @@ __global__ void __launch_bounds__(256) planar_kernel(
     }
 }
 
-template<int L,int R,int Tile,bool Q4=true,int T=256>
-void swift20_launch(Packed w, Quant a, Outs out, cudaStream_t st) {
-    planar_kernel<8,L,R,Q4,false,Tile,true,T><<<w.out/(T/L*R),T,0,st>>>(
-        w.codes,w.scales,a.q,a.d,a.sum,out,nullptr,w.in,w.out);
+// Same G32 order and XOR8 tree. Split the two 16-byte halves in LDS so
+// the eight lanes read consecutive int4 values, staging only 512 channels.
+template<bool Q4>
+void packed_b8_tile(Packed w, Quant a, Outs out, cudaStream_t st) {
+    constexpr int R = Q4 ? 2 : 1;
+    planar_kernel<8, 8, R, Q4, false, true><<<w.out / (16 * R), 128, 0, st>>>(
+        w.codes, w.scales, a.q, a.d, a.sum, out, nullptr, w.in, w.out);
 }
 
 template<bool Provisional>

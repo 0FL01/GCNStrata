@@ -546,18 +546,7 @@ struct Drafter::Impl {
     int64_t lo = 0, hi = 0;
     bool empty = true, int8 = false, packed = false, causal = false;
     int head_mode = 0, layout = 0;
-    int cache20 = 0;
-    float* ref20=nullptr;
-    int checked20=0;
-    void check20(const float* got, const float* ref, int n) {
-        std::vector<float> a(n),b(n);
-        check(cudaMemcpyAsync(a.data(),got,4*n,cudaMemcpyDeviceToHost,st),"read result");
-        check(cudaMemcpyAsync(b.data(),ref,4*n,cudaMemcpyDeviceToHost,st),"read reference");
-        check(cudaStreamSynchronize(st),"wait reference");
-        if (memcmp(a.data(),b.data(),4*n)) throw std::runtime_error("FFN20 bit mismatch");
-        for (auto v:a) if (!std::isfinite(v)) throw std::runtime_error("FFN20 nonfinite");
-        if (++checked20==15) std::cerr<<"FFN20 checked five B8 layers\n";
-    }
+    bool small_tiles = false;
     size_t head_bytes = 0;
     Quant aq{}, aq2{};
     Packed pfc, phead, psel;
@@ -748,7 +737,6 @@ struct Drafter::Impl {
         else if (hmode == "q8") head_mode = 8;
         else if (hmode == "q6") head_mode = int8 ? 6 : 0;
         else if (hmode != "reference") throw std::invalid_argument("unknown DFlash2 head format");
-        cache20=std::stoi(env("STRATA_CACHE20", "0"));
         const auto ly = env("STRATA_DFLASH2_QWEN_LAYOUT", "default");
         if (ly == "wide") layout = 1;
         else if (ly == "narrow") layout = 2;
@@ -817,6 +805,10 @@ struct Drafter::Impl {
             bulk_fc = expand(fc);
             selector = mat(sensitive, "selector_hidden.weight", kWidth, kRank);
         }
+        const auto tile_mode = env("STRATA_SWIFT_DRAFT_TILES", "0");
+        if (tile_mode != "0" && (tile_mode != "1" || !packed || !causal || !kQ4Lite || layout || kWidth != 2048))
+            throw std::invalid_argument("Swift draft tiles require packed causal Q4 Lite and default layout");
+        small_tiles = tile_mode == "1";
         cn = param(f, "enc.output_norm.weight", {kWidth});
         fin = param(f, "output_norm.weight", {kWidth});
         if (!borrow.body_only) pred = mat(books, "selector_predecessor.weight", kRank, kVocab);
@@ -840,6 +832,9 @@ struct Drafter::Impl {
                 l.gu = pack({source(f, name("ffn_gate.weight"), kWidth, kFF),
                              source(f, name("ffn_up.weight"), kWidth, kFF)});
                 l.pdown = pack({source(f, name("ffn_down.weight"), kFF, kWidth)});
+                if (small_tiles && (l.qkv.q4 || !l.gu.q4 || l.qkv.in != 2048 || l.qkv.out != 2560 ||
+                                    l.gu.in != 2048 || l.gu.out != 12288))
+                    throw std::invalid_argument("Swift draft tiles require Q8 QKV and Q4 Gate/Up");
             } else {
                 l.ap = mat(sensitive, name("attn_conv_proj.weight"), kWidth, kDyn);
                 l.fp = mat(f, name("ffn_conv_proj.weight"), kWidth, kDyn);
@@ -868,6 +863,7 @@ struct Drafter::Impl {
         freq = f_gpu;
         x = alloc<float>(kWidth * kContextBatch);
         h = alloc<float>(kWidth * kContextBatch);
+        if (small_tiles) std::fprintf(stderr, "SWIFT_DRAFT_TILES gpu=%d B=8 layers=5 qkv=8 gu=4\n", device);
         prepared = alloc<float>(kWidth * kBlock);
         dyn = alloc<float>(kDyn * kBlock);
         q = alloc<float>(kQ * kBlock);
@@ -880,7 +876,6 @@ struct Drafter::Impl {
         gate = alloc<float>(kFF * kBlock);
         up = alloc<float>(kFF * kBlock);
         gated = alloc<float>(kFF * kBlock);
-        if (cache20&16) ref20=alloc<float>(2*kFF*kBlock);
         hidden = alloc<float>(kWidth * kBlock);
         if (!borrow.body_only && !head_mode) logits = alloc<float>(kVocab * kSteps);
         if (int8) {
@@ -928,8 +923,11 @@ struct Drafter::Impl {
         quantize_kernel<true><<<dim3(ceil_div(cols, 256), rows), 256, 0, st>>>(in, cols, a.q, a.d, a.sum);
     }
     void norm_quant(const float* in, const float* w, float* out, int n, Quant a) {
-        if (cache20&32) rms_unroll20<true,kWidth><<<n,256,0,st>>>(in,w,out,a.q,a.d,a.sum,kWidth,kEps);
-        else rms_norm_quantize_kernel<true><<<n, 256, 0, st>>>(in, w, out, a.q, a.d, a.sum, kWidth, kEps);
+        if (small_tiles && n == 8) {
+            rms2048_quantize_kernel<<<n, 256, 0, st>>>(in, w, out, a.q, a.d, a.sum, kEps);
+            return;
+        }
+        rms_norm_quantize_kernel<true><<<n, 256, 0, st>>>(in, w, out, a.q, a.d, a.sum, kWidth, kEps);
     }
     const float* activation(const float* in, int cols, int rows) {
         if (!int8) return in;
@@ -973,23 +971,10 @@ struct Drafter::Impl {
         const dim3 conv_grid(kWidth / 256, n);
         for (const auto& l : layers) {
             norm_quant(x, l.an, h, n, aq);
-            auto small20=[&](Packed proj) {
-                const Outs so{{dyn,nullptr,nullptr},{kDyn,0,0}};
-                if (kQ4Lite && !layout && n==8 && (cache20&1024)) {
-                    if (proj.q4) swift20_launch<16,1,512,true,128>(proj,aq,so,st);
-                    else swift20_launch<16,1,512,false,128>(proj,aq,so,st);
-                } else if (kQ4Lite && !layout && n==8 && (cache20&2048)) {
-                    if(proj.q4) swift20_launch<16,1,512,true,64>(proj,aq,so,st);
-                    else swift20_launch<16,1,512,false,64>(proj,aq,so,st);
-                } else dense(proj,aq,dyn,n,2);
-            };
-            small20(l.pap);
+            dense(l.pap, aq, dyn, n, 2);
             conv_quantize_kernel<true><<<conv_grid, 256, 0, st>>>(h, dyn, l.abase, 0, aq.q, aq.d, aq.sum);
-            const bool probe=kQ4Lite && !layout && n==8 && cache20;
-            const Outs qo{{q,k,v},{kQ,kKV,kKV}};
-            if (probe && !l.qkv.q4 && (cache20&192)==64) swift20_launch<8,1,1024,false>(l.qkv,aq,qo,st);
-            else if (probe && !l.qkv.q4 && (cache20&192)==128) swift20_launch<8,1,512,false,128>(l.qkv,aq,qo,st);
-            else if (probe && !l.qkv.q4 && (cache20&192)==192) swift20_launch<8,2,512,false,128>(l.qkv,aq,qo,st);
+            if (small_tiles && n == 8)
+                packed_b8_tile<false>(l.qkv, aq, {{q, k, v}, {kQ, kKV, kKV}}, st);
             else packed_product(l.qkv, aq, {{q, k, v}, {kQ, kKV, kKV}}, n, layout, st);
             norm_rope_kernel<<<dim3(kQHeads, n), 64, 0, st>>>(q, l.qn, freq, qr, p);
             norm_rope_kernel<<<dim3(kKVHeads, n), 64, 0, st>>>(k, l.kn, freq, kr, p);
@@ -997,40 +982,16 @@ struct Drafter::Impl {
             else attend3_part_kernel<false><<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc, l.vc, first, visible, n, partial, 0, causal);
             attention_merge<<<dim3(kAttnGroups, n * 4), kH, 0, st>>>(partial, np, n * 4, att);
             quantize(att, kQ, n, aq);
-            const Outs oo{{projected,nullptr,nullptr},{kWidth,0,0}};
-            if (probe && !l.po.q4 && (cache20&768)==256) swift20_launch<16,1,1024,false>(l.po,aq,oo,st);
-            else if (probe && !l.po.q4 && (cache20&768)==512) swift20_launch<16,1,512,false,128>(l.po,aq,oo,st);
-            else if (probe && !l.po.q4 && (cache20&768)==768) swift20_launch<16,2,512,false,128>(l.po,aq,oo,st);
-            else dense(l.po, aq, projected, n, 2);
+            dense(l.po, aq, projected, n, 2);
             conv_kernel<<<conv_grid, 256, 0, st>>>(projected, dyn, l.abase, 1, x);
             norm_quant(x, l.fn, h, n, aq);
-            small20(l.pfp);
+            dense(l.pfp, aq, dyn, n, 2);
             conv_quantize_kernel<true><<<conv_grid, 256, 0, st>>>(h, dyn, l.fbase, 0, aq.q, aq.d, aq.sum);
-            const bool fast20 = kQ4Lite && cache20 && n==8 && !layout && l.gu.q4 && l.pdown.q4;
-            if (fast20 && (cache20&12288)) {
-                const Outs o{{gate,up,nullptr},{kFF,kFF,0}};
-                if ((cache20&12288)==4096) swift20_launch<8,2,512,true,128>(l.gu,aq,o,st);
-                if ((cache20&12288)==8192) swift20_launch<8,2,1024,true,128>(l.gu,aq,o,st);
-                if ((cache20&12288)==12288) swift20_launch<8,2,2048,true,256>(l.gu,aq,o,st);
-            } else if (fast20 && (cache20&3)) {
-                const Outs o{{gate,up,nullptr},{kFF,kFF,0}};
-                if ((cache20&3)==1) swift20_launch<8,4,2048>(l.gu,aq,o,st);
-                if ((cache20&3)==2) swift20_launch<8,4,1024>(l.gu,aq,o,st);
-                if ((cache20&3)==3) swift20_launch<8,2,1024>(l.gu,aq,o,st);
-            } else packed_product(l.gu, aq, {{gate, up, nullptr}, {kFF, kFF, 0}}, n, layout ? layout : 1, st);
-            if (fast20 && ref20) {
-                packed_product(l.gu,aq,{{ref20,ref20+n*kFF,nullptr},{kFF,kFF,0}},n,1,st);
-                check20(gate,ref20,n*kFF);check20(up,ref20+n*kFF,n*kFF);
-            }
+            if (small_tiles && n == 8)
+                packed_b8_tile<true>(l.gu, aq, {{gate, up, nullptr}, {kFF, kFF, 0}}, st);
+            else packed_product(l.gu, aq, {{gate, up, nullptr}, {kFF, kFF, 0}}, n, layout ? layout : 1, st);
             swiglu_quantize_kernel<true><<<dim3(kFF / 256, n), 256, 0, st>>>(gate, up, kFF, aq.q, aq.d, aq.sum);
-            const Outs dout{{projected,nullptr,nullptr},{kWidth,0,0}};
-            if (fast20 && (cache20&16384)) swift20_launch<16,1,512,true,128>(l.pdown,aq,dout,st);
-            else if (fast20 && (cache20&32768)) swift20_launch<16,1,1024,true,128>(l.pdown,aq,dout,st);
-            else if (fast20 && (cache20&12)==4) swift20_launch<16,1,2048>(l.pdown,aq,dout,st);
-            else if (fast20 && (cache20&12)==8) swift20_launch<16,1,1024>(l.pdown,aq,dout,st);
-            else if (fast20 && (cache20&12)==12) swift20_launch<16,2,1024>(l.pdown,aq,dout,st);
-            else dense(l.pdown, aq, projected, n, 2);
-            if (fast20 && ref20) { dense(l.pdown,aq,ref20,n,2);check20(projected,ref20,n*kWidth); }
+            dense(l.pdown, aq, projected, n, 2);
             conv_kernel<<<conv_grid, 256, 0, st>>>(projected, dyn, l.fbase, 1, x);
         }
         if (!borrow.body_only) norm_quant(x, fin, hidden, n, aq2);
@@ -1154,7 +1115,6 @@ void Drafter::split_head(bool enabled, size_t primary_floor, size_t later_floor,
 #endif
 }
 
-void Drafter::experiment20(int v) { impl_->cache20=v; }
 cudaStream_t Drafter::stream() const { return impl_->st; }
 void Drafter::report_head4() const {
 #ifdef STRATA_GEOMETRY_Q4_LITE

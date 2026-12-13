@@ -88,7 +88,6 @@ public:
     void split_head(bool enabled, size_t primary_floor = 256u << 20, size_t later_floor = 256u << 20,
                     const char* shortlist = nullptr);
     void report_head4() const;
-    void experiment20(int);
 
 #ifdef STRATA_DFLASH2_INSPECT
     // Observe the immediately preceding ask; context/reset invalidate it.
