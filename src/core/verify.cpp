@@ -687,6 +687,10 @@ Verifier::~Verifier() {
         if (kv.second) cudaGraphExecDestroy(kv.second);
     for (auto& kv : commit_bm_)
         if (kv.second) cudaGraphExecDestroy(kv.second);
+    if (q8_sources_) {
+        const OnDevice on(device_);
+        cudaFree(q8_sources_);
+    }
     if (down5_bank_) {
         const OnDevice on(device_);
         cudaFree(down5_bank_);
@@ -1133,7 +1137,8 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
     const bool iq4 = gfx906_opt_in("STRATA_IQ4_DIRECT512");
     const bool q4 = gfx906_opt_in("STRATA_Q4_DIRECT512");
     const bool q5 = gfx906_opt_in("STRATA_Q5_DIRECT512");
-    if (iq4 || q4 || q5) {
+    const bool q8 = gfx906_opt_in("STRATA_Q8_DIRECT512");
+    if (iq4 || q4 || q5 || q8) {
         const auto& layout = strata::kernels::cpu::expert_layout();
         if (device_ok && gfx906_wave64_device(device_) && g.n_layers == 40 && g.n_expert == 256 &&
             g.n_embd == 2048 && g.n_ff == 512 && ss.k == 8 && hits.n_slots > 0 && hits.n_slots <= INT32_MAX &&
@@ -1142,7 +1147,7 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
             for (int i = 0; i < le_ - lb_; ++i) {
                 const int l = expert_layer(device_, lb_, i);
                 const auto& f = layout.fmt[l];
-                const bool selected = l < 8 ? iq4 && f.gu_type == 23 :
+                const bool selected = q8 ? f.gu_type == 8 && f.d_type == 8 : l < 8 ? iq4 && f.gu_type == 23 :
                                       l < 32 ? q4 && f.gu_type == 12 : q5 && f.gu_type == 13;
                 if (selected && strata::kernels::qwen4_direct512_layout(f) && f.bytes == layout.bytes[l] &&
                     (slot_off_d_ || size_t(hits.blob) >= f.bytes)) direct512_layers_ |= uint64_t(1) << l;
@@ -2705,7 +2710,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 } else {
                     native_qwen4_direct512(lay.fmt[l].gu_type, ids_ + tb * K, n, hits_.d_res + l * NE, int(hits_.n_slots),
                         hits_.cache_base, slot_off_d_, hits_.blob, nat_xq_ + (size_t)tb * (N / 32) * 36,
-                        hit_scratch_, parts_out, m_plan_err_, cs);
+                        hit_scratch_, parts_out, m_plan_err_, cs,
+                        q8_sources_ ? q8_sources_ + 256 * (cycle::enabled() ? i : int(l-lb_)) : nullptr);
                 }
 #endif
             } else grouped(p_ptr, p_start, p_counts, 0, parts_out);
@@ -3363,7 +3369,7 @@ bool Verifier::ep_window_eligible() const {
 }
 
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
-bool Verifier::prepare_exact(bool down, bool tail, size_t arena_bytes, size_t reserve, std::string& err) {
+bool Verifier::prepare_exact(bool down, bool tail, bool q8, size_t arena_bytes, size_t reserve, std::string& err) {
     using namespace strata::kernels;
     const OnDevice on(device_);
     const auto reject = [&](const char* reason) {
@@ -3371,9 +3377,10 @@ bool Verifier::prepare_exact(bool down, bool tail, size_t arena_bytes, size_t re
         return false;
     };
     int current = -1;
+    const bool reference = q8 && !cycle::enabled() && max_t_ >= 1 && max_t_ <= 2;
     if (cudaGetDevice(&current) != cudaSuccess || current != device_ || device_ < 0 || device_ > 3 ||
-        lb_ != 10*device_ || le_ != lb_+10 || max_t_ != 8 || qwen4_micro_pipeline_setting() != 4 ||
-        !ar_on() || (!down && !tail) || !exact_slots_.empty() || down5_bank_ || tail56_bank_ || !hits_.cache_base || !h_res_ || !hits_.d_res || !hits_.slot_off ||
+        lb_ != 10*device_ || le_ != lb_+10 || (!reference && (max_t_ != 8 || qwen4_micro_pipeline_setting() != 4)) ||
+        !ar_on() || (q8 == (down || tail)) || q8_sources_ || !exact_slots_.empty() || down5_bank_ || tail56_bank_ || !hits_.cache_base || !h_res_ || !hits_.d_res || !hits_.slot_off ||
         hits_.n_slots != 2560 || !slot_off_d_ || !m_plan_err_ || !cs_ || !hit_scratch_ || !nat_xq_ ||
         native_expert_scratch_bytes(max_t_*8,512) < size_t(max_t_)*8*(3*512*sizeof(float)+16*36))
         return reject("requires fresh MICRO4 resident original owner");
@@ -3397,8 +3404,8 @@ bool Verifier::prepare_exact(bool down, bool tail, size_t arena_bytes, size_t re
             !std::equal(row,row+256,h_res_+l*256)) return reject("resident map mismatch");
         const auto& f=layout.fmt[l];
         if (!(direct512_layers_ & (uint64_t(1)<<l)) || !qwen4_direct512_layout(f) ||
-            f.gu_type!=(l<8?23:l<32?12:13) || f.d_type!=(l<32?13:14) || f.bytes!=layout.bytes[l])
-            return reject("requires all three original R7 DIRECT512 layouts");
+            f.gu_type!=(q8 ? 8 : l<8?23:l<32?12:13) || f.d_type!=(q8 ? 8 : l<32?13:14) || f.bytes!=layout.bytes[l])
+            return reject("DIRECT512 format disagrees with selected bank");
         for (int e=0;e<256;e++) {
             int slot=row[e];
             if (unsigned(slot)>=2560 || seen[slot]) return reject("missing or duplicate slot");
@@ -3409,6 +3416,20 @@ bool Verifier::prepare_exact(bool down, bool tail, size_t arena_bytes, size_t re
         }
     }
     exact_reserve_=reserve;
+    if (q8) {
+        // Never rebuild a second weight bank. Resolve source identity from the
+        // validated immutable map before capture, not from mutable route IDs.
+        std::array<const uint8_t*,2560> sources;
+        for (size_t j=0; j<sources.size(); ++j) sources[j]=hits_.cache_base+offsets[slots[j]];
+        size_t free=0, total=0;
+        if (cudaMemGetInfo(&free,&total)!=cudaSuccess || free<reserve || free-reserve<sizeof sources ||
+            cudaMalloc((void**)&q8_sources_,sizeof sources)!=cudaSuccess ||
+            cudaMemcpyAsync(q8_sources_,sources.data(),sizeof sources,cudaMemcpyHostToDevice,cs_)!=cudaSuccess ||
+            cudaStreamSynchronize(cs_)!=cudaSuccess || cudaMemGetInfo(&free,&total)!=cudaSuccess || free<reserve)
+            return reject("Q8 source map upload or owner reserve failed");
+        std::fprintf(stderr,"Q8_DIRECT512 owner=%d slots=2560 mask=%010llx arena=%zu metadata=%zu free=%zu floor=%zu\n",
+                     device_,(unsigned long long)direct512_layers_,arena_bytes,sizeof sources,free,reserve);
+    }
     if (down) {
         down5_first_=cycle::enabled() ? 0 : int(lb_);
         const int limit=cycle::enabled() ? 8 : std::min(32,int(le_));

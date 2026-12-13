@@ -4,7 +4,7 @@
 
 namespace strata::prefill::mmq {
 constexpr int kQwen4BucketExperts = 256;
-constexpr int kQwen4BucketWidths = 7;
+constexpr int kQwen4BucketWidths = 11;
 
 enum Qwen4BucketExclusion : uint32_t {
     kBucketBorrow = 1u << 0, kBucketLoop = 1u << 1,

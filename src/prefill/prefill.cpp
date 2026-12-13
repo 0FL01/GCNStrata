@@ -1227,7 +1227,7 @@ const MmqPlan& mmq_plan() {
             for (int64_t l = 0; l < layers; ++l) {
                 const auto& f = lay.fmt[(size_t) l];
                 const int gt = f.gu_type, dt = f.d_type;
-                const bool pair = (gt == 12 && dt == 13) || (gt == 23 && dt == 13) || (gt == 13 && dt == 14);
+                const bool pair = (gt == 8 && dt == 8) || (gt == 12 && dt == 13) || (gt == 23 && dt == 13) || (gt == 13 && dt == 14);
                 if (!p.layer[(size_t) l] || !pair || f.n_embd != N || f.n_ff != kFF || f.tail_off ||
                     !mmq::qwen4_tab_fits(gt, kFF2, N) || !mmq::qwen4_tab_fits(dt, N, kFF) ||
                     f.up_off != mmq::matrix_bytes(gt, kFF2, N) / 2 || f.down_off != 2 * f.up_off ||
@@ -1264,7 +1264,7 @@ const MmqPlan& mmq_plan() {
             for (int64_t l = 0; l < layers; ++l) {
                 const auto& f = lay.fmt[(size_t) l];
                 const int gt = f.gu_type, dt = f.d_type;
-                const bool pair = (gt == 12 && dt == 13) || (gt == 23 && dt == 13) || (gt == 13 && dt == 14);
+                const bool pair = (gt == 8 && dt == 8) || (gt == 12 && dt == 13) || (gt == 23 && dt == 13) || (gt == 13 && dt == 14);
                 if (!p.layer[(size_t)l] || !pair || f.n_embd != N || f.n_ff != kFF || f.tail_off ||
                     !mmq::qwen4_group_sort_fits(gt, kFF2, N) || !mmq::qwen4_group_sort_fits(dt, N, kFF)) continue;
                 p.qwen4_sort[(size_t)l] = 1;
@@ -1382,6 +1382,48 @@ bool Prefill::init(const core::WeightTable& wt, const core::ModelGeometry& g, co
                    ss.gdn_alloc != core::cycle::gbase(owner+1) - ss.gdn_ord0)) {
         err = "prefill: Swift cycle requires four original ten-layer Qwen4 session budgets";
         return false;
+    }
+    if (cyclic) {
+        const auto& layout = strata::kernels::cpu::expert_layout();
+        const bool q8 = std::any_of(layout.fmt.begin(), layout.fmt.end(),
+            [](const auto& f) { return f.gu_type == 8 || f.d_type == 8; });
+        if (q8) {
+            // Validate physical layers, not the ten contiguous session ordinals.
+            // A mixed trunk or a gathered/FP16 fallback is not Swift Q8.
+            constexpr size_t matrix = 2048 * 512 / 32 * 34;
+            const auto& plan = mmq_plan();
+            if (!layout.native || layout.fmt.size() != 40 || g.n_expert != 256 ||
+                g.n_embd != 2048 || g.n_ff != 512 || K != 8 || m.device != owner ||
+                borrow || borrow_spill || m.pp || m.help_pp || helper_ || cpu_share_on() ||
+                !cache || !cache->valid() || !host_res || cache->slots() != 2560 ||
+                cache->resident() != 2560 || !cache->slot_offsets() || plan.fallback ||
+                plan.qwen4_resident.size() != 40) {
+                err = "prefill: Swift Q8 requires native resident MMQ and 2560 owned slots per GPU";
+                return false;
+            }
+            bool seen[2560] = {};
+            for (int i = 0; i < 10; ++i) {
+                const int l = core::cycle::layer(owner, i);
+                const auto& f = layout.fmt[l];
+                if (!plan.qwen4_resident[l] || f.gu_type != 8 || f.d_type != 8 ||
+                    f.up_off != matrix || f.down_off != 2 * matrix || f.bytes != 3 * matrix || f.tail_off) {
+                    err = "prefill: Swift Q8 requires raw Q8_0 GU/down resident MMQ at layer " + std::to_string(l);
+                    return false;
+                }
+                for (int e = 0; e < 256; ++e) {
+                    const int slot = host_res[l * 256 + e];
+                    if (slot < 0 || slot >= 2560 || seen[slot] || cache->slot_of(l, e) != slot ||
+                        cache->slot_room(slot) < f.bytes || !cache->device_slot(slot) ||
+                        uintptr_t(cache->device_slot(slot)) % 16) {
+                        err = "prefill: Swift Q8 physical bank mismatch at layer " + std::to_string(l);
+                        return false;
+                    }
+                    seen[slot] = true;
+                }
+            }
+            std::fprintf(stderr, "strata prefill: Swift Q8 GPU%d resident W8A8 layers=10 slots=2560 payload=%zu\n",
+                         owner, 3 * matrix);
+        }
     }
     if (core::qwen4_affine_gu::config().error) {
         err = core::qwen4_affine_gu::config().error; return false;

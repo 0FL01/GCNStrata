@@ -5493,11 +5493,12 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
 namespace {
 static_assert(sizeof(block_iq4_xs) == 136 && sizeof(block_q4_K) == 144 && sizeof(block_q5_K) == 176 &&
-              sizeof(block_q6_K) == 210 && sizeof(block_q8_1) == 36);
+              sizeof(block_q6_K) == 210 && sizeof(block_q8_0) == 34 && sizeof(block_q8_1) == 36);
 // IQ4_XS mode 7 DotG<23,1> calls the same vec_dot_iq4_xs_q8_1 as
 // Fmt<23>: k=lane,lane+32 then warp_sum. It is not a Q4_K nibble dot.
 // Q5_K GU and Q6_K Down each retain their own native Fmt::ipb and step.
-template<int TG> constexpr int direct_gu_bytes = TG == 23 ? 8 * sizeof(block_iq4_xs) :
+template<int TG> constexpr int direct_gu_bytes = TG == 8 ? 64 * sizeof(block_q8_0) :
+    TG == 23 ? 8 * sizeof(block_iq4_xs) :
     TG == 12 ? 8 * sizeof(block_q4_K) : 8 * sizeof(block_q5_K);
 
 // These exact sidecars launch full 256-thread CTAs with CTA-uniform route
@@ -5573,10 +5574,10 @@ __global__ void __launch_bounds__(256) direct512_gu(const int32_t* ids, const in
     const int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
     const int entry = blockIdx.y, first = blockIdx.x * 32;
     const int id = ids[entry], slot = unsigned(id) < 256 ? resident[id] : -1;
-    const auto* blob = unsigned(slot) < unsigned(slots) ? cache + (offsets ? offsets[slot] : slot * stride) : nullptr;
+    const auto* blob = slot >= 0 && slot < slots ? cache + (offsets ? offsets[slot] : slot * stride) : nullptr;
     // A valid but permuted slot can belong to a smaller GU layout. Reject
     // before dereferencing even the first tile, not just at Down dispatch.
-    if constexpr (CheckSource) if (blob && blob != sources[id]) blob = nullptr;
+    if constexpr (CheckSource) if (blob && (!sources || blob != sources[id])) blob = nullptr;
     if (!first && !tid) {
         resolved[entry] = blob;
         if (!blob) { *error = 1; __threadfence_system(); }
@@ -5586,11 +5587,14 @@ __global__ void __launch_bounds__(256) direct512_gu(const int32_t* ids, const in
     for (int i = tid; i < 64 * 9; i += 256) staged[i] = words[i];
     __syncthreads();
     const auto* activation = reinterpret_cast<const block_q8_1*>(staged);
+    // Keep native Fmt<8>'s four lanes per raw block, two signed DOT4s per
+    // lane and the same lane-strided accumulation and warp_sum as grouped.
+    constexpr int blocks = 2048 / Fmt<TG>::qk;
 #pragma unroll
     for (int j = warp; j < warp + 32; j += 8) {
         const auto* row = blob + (first + j) * direct_gu_bytes<TG>;
-        const float g = expert_writer_sum<Dpp,32>(row_partial32<TG>(row, activation, 8, lane));
-        const float u = expert_writer_sum<Dpp,32>(row_partial32<TG>(row + 512 * direct_gu_bytes<TG>, activation, 8, lane));
+        const float g = expert_writer_sum<Dpp,32>(row_partial32<TG>(row, activation, blocks, lane));
+        const float u = expert_writer_sum<Dpp,32>(row_partial32<TG>(row + 512 * direct_gu_bytes<TG>, activation, blocks, lane));
         if (!lane) { gate[j] = g; up[j] = u; }
     }
     __syncthreads();
@@ -5609,10 +5613,12 @@ __global__ void __launch_bounds__(256) direct512_down(const uint8_t* const* reso
     const int row = blockIdx.x * 8 + (threadIdx.x >> 5);
     const auto* blob = resolved[entry];
     if (!blob) return;
-    constexpr int TD = TG == 13 ? 14 : 13;
-    constexpr int bytes = 2 * (TD == 14 ? sizeof(block_q6_K) : sizeof(block_q5_K));
+    constexpr int TD = TG == 8 ? 8 : TG == 13 ? 14 : 13;
+    constexpr int blocks = 512 / Fmt<TD>::qk;
+    constexpr int bytes = blocks * (TD == 8 ? sizeof(block_q8_0) :
+                                    TD == 14 ? sizeof(block_q6_K) : sizeof(block_q5_K));
     const auto* w = blob + 1024 * direct_gu_bytes<TG> + row * bytes;
-    const float s = row_dot<TD>(w, hq + entry * 16, 2, lane);
+    const float s = row_dot<TD>(w, hq + entry * 16, blocks, lane);
     if (!lane) parts[entry * 2048 + row] = s;
 }
 } // namespace
@@ -5622,15 +5628,16 @@ __global__ void __launch_bounds__(256) direct512_down(const uint8_t* const* reso
 
 void native_qwen4_direct512(int gu_type, const int32_t* ids, int tokens, const int32_t* resident, int slots,
                             const uint8_t* cache, const unsigned long long* offsets, size_t stride,
-                            const void* xq, void* scratch, float* parts, uint32_t* error, void* stream) {
+                            const void* xq, void* scratch, float* parts, uint32_t* error, void* stream,
+                            const uint8_t* const* sources) {
     const int entries = tokens * 8;
     auto s = static_cast<cudaStream_t>(stream);
     auto resolved = static_cast<const uint8_t**>(scratch);
     auto hq = reinterpret_cast<block_q8_1*>(static_cast<float*>(scratch) + 3 * entries * 512);
     auto launch = [&](auto type) {
         constexpr int TG = decltype(type)::value;
-        direct512_gu<TG><<<dim3(16, entries), 256, 0, s>>>(ids, resident, slots, cache, offsets, stride,
-            static_cast<const block_q8_1*>(xq), resolved, hq, error, nullptr);
+        direct512_gu<TG, TG == 8><<<dim3(16, entries), 256, 0, s>>>(ids, resident, slots, cache, offsets, stride,
+            static_cast<const block_q8_1*>(xq), resolved, hq, error, sources);
         check("direct512/gu_hq");
         qwen4_phase_trace_expert_mark(Q4Phase::RoutedGuDone, stream);
         qwen4_phase_trace_expert_mark(Q4Phase::RoutedHqDone, stream);
@@ -5638,6 +5645,7 @@ void native_qwen4_direct512(int gu_type, const int32_t* ids, int tokens, const i
         check("direct512/down");
     };
     switch (gu_type) {
+        case 8: launch(std::integral_constant<int,8>{}); break;
         case 23: launch(std::integral_constant<int,23>{}); break;
         case 12: launch(std::integral_constant<int,12>{}); break;
 #ifdef STRATA_Q6K_EXPERTS
