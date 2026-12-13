@@ -33,8 +33,6 @@ __global__ void pack_kernel(const uint8_t* __restrict__ src, uint8_t* q, __half*
     q[b * 32 + j] = blk[2 + j];
     if (j == 0) d[b] = *reinterpret_cast<const __half*>(blk);
 }
-#include "dflash2_qwen_cache.cuh"
-
 template <typename Scale>
 __global__ void pack4_kernel(const uint8_t* __restrict__ src, uint8_t* q, Scale* d, size_t total) {
     const size_t b = (size_t) blockIdx.x * 16 + threadIdx.x / 16;
@@ -157,14 +155,14 @@ __device__ __forceinline__ void local_top16(const float* stage, Candidate* parts
     }
 }
 
-template <int M, int L, int R, bool Q4, bool Fused = false>
+template <int M, int L, int R, bool Q4, bool Fused = false, int Tile = kTileK, bool Planes = false>
 __global__ void __launch_bounds__(256) planar_kernel(
         const int4* __restrict__ wq, const __half* __restrict__ wd,
         const int8_t* __restrict__ xq, const float* __restrict__ xd, const int32_t* __restrict__ xsum,
         Outs out, Candidate* __restrict__ parts, int k, int n) {
-    constexpr int rows = (256 / L) * R, kb_tile = kTileK / 32;
+    constexpr int rows = (256 / L) * R, kb_tile = Tile / 32;
     static_assert(!Fused || rows <= 64);
-    __shared__ int4 xs[M * (kTileK / 16)];
+    __shared__ int4 xs[M * (Tile / 16)];
     __shared__ float xds[M * kb_tile];
     __shared__ int xcs[Q4 ? M * kb_tile : 1];
     static_assert(!Fused || rows <= kb_tile);
@@ -180,7 +178,7 @@ __global__ void __launch_bounds__(256) planar_kernel(
         __syncthreads();
         for (int i = t; i < M * chunks; i += 256) {
             const int m = i / chunks, c = i % chunks;
-            xs[m * (kTileK / 16) + c] = reinterpret_cast<const int4*>(xq)[size_t(m) * 2 * kb + 2 * k0 + c];
+            xs[m * (Tile / 16) + (Planes ? (c % 2)*kb_tile + c/2 : c)] = reinterpret_cast<const int4*>(xq)[size_t(m) * 2 * kb + 2 * k0 + c];
         }
         for (int i = t; i < M * blks; i += 256) {
             const int m = i / blks, b = i % blks;
@@ -213,7 +211,8 @@ __global__ void __launch_bounds__(256) planar_kernel(
             }
 #pragma unroll
             for (int m = 0; m < M; ++m) {
-                const int4 x0 = xs[m * (kTileK / 16) + 2 * b], x1 = xs[m * (kTileK / 16) + 2 * b + 1];
+                const int base = m * (Tile / 16) + (Planes ? b : 2 * b);
+                const int4 x0 = xs[base], x1 = xs[base + (Planes ? kb_tile : 1)];
                 const float xd0 = xds[m * kb_tile + b];
                 const int init = Q4 ? xcs[m * kb_tile + b] : 0;   // -8 * sum(xq) for biased nibbles
 #pragma unroll
@@ -256,6 +255,12 @@ __global__ void __launch_bounds__(256) planar_kernel(
         __syncthreads();
         local_top16<M, rows>(xds, parts, n);
     }
+}
+
+template<int L,int R,int Tile,bool Planes=true>
+void swift20_launch(Packed w, Quant a, Outs out, cudaStream_t st) {
+    planar_kernel<8,L,R,true,false,Tile,Planes><<<w.out/(256/L*R),256,0,st>>>(
+        w.codes,w.scales,a.q,a.d,a.sum,out,nullptr,w.in,w.out);
 }
 
 template<bool Provisional>

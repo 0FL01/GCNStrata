@@ -988,20 +988,20 @@ struct Drafter::Impl {
             conv_quantize_kernel<true><<<conv_grid, 256, 0, st>>>(h, dyn, l.fbase, 0, aq.q, aq.d, aq.sum);
             const bool fast20 = kQ4Lite && cache20 && n==8 && !layout && l.gu.q4 && l.pdown.q4;
             if (fast20 && (cache20&3)) {
-                for (int r=0;r<2;++r) {
-                    const Packed w=l.gu.slice(r*kFF,kFF);
-                    if ((cache20&3)==1) swift20_launch<8,1,64>(w,aq,r?up:gate,st);
-                    if ((cache20&3)==2) swift20_launch<8,2,64>(w,aq,r?up:gate,st);
-                    if ((cache20&3)==3) swift20_launch<8,4,64>(w,aq,r?up:gate,st);
-                }
+                const Outs o{{gate,up,nullptr},{kFF,kFF,0}};
+                if ((cache20&3)==1) swift20_launch<8,4,2048>(l.gu,aq,o,st);
+                if ((cache20&3)==2) swift20_launch<8,4,1024>(l.gu,aq,o,st);
+                if ((cache20&3)==3) swift20_launch<8,2,1024>(l.gu,aq,o,st);
             } else packed_product(l.gu, aq, {{gate, up, nullptr}, {kFF, kFF, 0}}, n, layout ? layout : 1, st);
             if (fast20 && ref20) {
                 packed_product(l.gu,aq,{{ref20,ref20+n*kFF,nullptr},{kFF,kFF,0}},n,1,st);
                 check20(gate,ref20,n*kFF);check20(up,ref20+n*kFF,n*kFF);
             }
             swiglu_quantize_kernel<true><<<dim3(kFF / 256, n), 256, 0, st>>>(gate, up, kFF, aq.q, aq.d, aq.sum);
-            if (fast20 && (cache20&4)) swift20_launch<16,1,192>(l.pdown,aq,projected,st);
-            else if (fast20 && (cache20&8)) swift20_launch<16,2,192>(l.pdown,aq,projected,st);
+            const Outs dout{{projected,nullptr,nullptr},{kWidth,0,0}};
+            if (fast20 && (cache20&12)==4) swift20_launch<16,1,2048>(l.pdown,aq,dout,st);
+            else if (fast20 && (cache20&12)==8) swift20_launch<16,1,1024>(l.pdown,aq,dout,st);
+            else if (fast20 && (cache20&12)==12) swift20_launch<16,2,1024>(l.pdown,aq,dout,st);
             else dense(l.pdown, aq, projected, n, 2);
             if (fast20 && ref20) { dense(l.pdown,aq,ref20,n,2);check20(projected,ref20,n*kWidth); }
             conv_kernel<<<conv_grid, 256, 0, st>>>(projected, dyn, l.fbase, 1, x);
