@@ -1104,7 +1104,60 @@ int2* split_scratch(void* stream, size_t entries) {
     return ptr;
 }
 
+constexpr int kQuarter = 248320 / 4;
+constexpr int kQuarterBlocks = (kQuarter + kSplitBlockSpan - 1) / kSplitBlockSpan;
+
+// A global winner cannot rank below 20 in its own shard. Stage mapped
+// candidates through LDS: never chase a list across PCIe one entry at a time.
+template<bool Final>
+__global__ void sample20_merge(const int2* parts, Sample20Mailbox* box, int shard,
+                               SamplerParams p, int* out, bool audit) {
+    constexpr int lists = Final ? 4 : kQuarterBlocks;
+    constexpr int vocab = Final ? 4 * kQuarter : kQuarter;
+    __shared__ int2 data[lists * 20];
+    __shared__ int ids[20];
+    __shared__ float scores[20];
+    __shared__ double ex[20];
+    const int t = blockIdx.x, lane = threadIdx.x;
+    for (int i = lane; i < lists * 20; i += 32) {
+        if constexpr (Final) {
+            const auto c = box->shards[t][i / 20][i % 20];
+            data[i] = make_int2(c.id, __float_as_int(c.score));
+        } else data[i] = parts[t * lists * 20 + i];
+    }
+    __syncwarp();
+    warp_merge_lists(data, lists, 20, 20, vocab, [&](int i, float v, int id) {
+        if (lane == 0) {
+            ids[i] = id == vocab ? 248320 : id + shard * kQuarter;
+            scores[i] = v;
+        }
+    });
+    __syncwarp();
+    if constexpr (Final) {
+        if (audit && lane < 20) box->audit[t][lane] = {ids[lane], scores[lane]};
+        sampled_tail_warp(ids, scores, 20, p, t, out, ex);
+    } else if (lane < 20) box->shards[t][shard][lane] = {ids[lane], scores[lane]};
+}
+
 }  // namespace
+
+size_t sample20_scratch_bytes() { return 8 * kQuarterBlocks * 20 * sizeof(int2); }
+
+bool sample20_shard(const float* logits, int rows, int shard, void* scratch, Sample20Mailbox* box, void* stream) {
+    auto* parts = static_cast<int2*>(scratch);
+    sampler_split_part_kernel<<<dim3(kQuarterBlocks, rows), kSplitWarps * 32, 0, (cudaStream_t) stream>>>(
+        logits, kQuarter, nullptr, 0, SamplerParams{}, 20, kQuarterBlocks, parts);
+    if (cudaGetLastError() != cudaSuccess) return false;
+    sample20_merge<false><<<rows, 32, 0, (cudaStream_t) stream>>>(parts, box, shard, SamplerParams{}, nullptr, false);
+    return cudaGetLastError() == cudaSuccess;
+}
+
+bool sample20_finish(Sample20Mailbox* box, int rows, const SamplerParams& params, int* out, bool audit, void* stream) {
+    SamplerParams p = params;
+    p.gumbel = p.gumbel || gumbel_env();
+    sample20_merge<true><<<rows, 32, 0, (cudaStream_t) stream>>>(nullptr, box, 0, p, out, audit);
+    return cudaGetLastError() == cudaSuccess;
+}
 
 bool sample_greedy_cluster(const float* logits, int n_tokens, int n_vocab, int* out, void* stream) {
     (void) logits; (void) n_tokens; (void) n_vocab; (void) out; (void) stream;

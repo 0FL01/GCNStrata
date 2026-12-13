@@ -644,6 +644,15 @@ private:
     void* top_bank_[3] = {};
     void* top_results_ = nullptr;
     void* top_local_ = nullptr;
+    // PP3 alone selects the sampled graph. No Swift taps, drafts or RNG
+    // parameters are captured. Shard zero belongs to PP3; 1..3 to PP0..2.
+    bool sample_enabled_ = false, sample_audit_ = false;
+    cudaGraphExec_t sample_exec_[9] = {}, sample_peer_[3][9] = {};
+    void* sample_scratch_[4] = {};
+    strata::kernels::Sample20Mailbox *sample_host_ = nullptr, *sample_local_ = nullptr;
+    uint32_t sample_windows_ = 0;
+    bool sample_active(int T) const;
+    bool sample_finish(int T, uint64_t position, std::string& err);
     uint32_t top_seq_ = 0;
     // Single outstanding window, private PP3 producer and PP0 reader.
     SwiftEarly* swift_early_ = nullptr;
@@ -671,7 +680,10 @@ private:
     bool run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool, void* user, int32_t* out, std::string& err);
     bool top_launch(int T, std::string& err);
     bool top_finish(int T, std::string& err);
-    cudaGraphExec_t& window_exec(int T) { return (top_active(T) || tap_graph(T)) ? top_exec_[T] : (ar_off_ ? exec_nr_[T] : exec_[T]); }
+    cudaGraphExec_t& window_exec(int T) {
+        if (sample_active(T)) return sample_exec_[T];
+        return (top_active(T) || tap_graph(T)) ? top_exec_[T] : (ar_off_ ? exec_nr_[T] : exec_[T]);
+    }
     int hs_n_ = 0;                       ///< candidates; 0: the head is not split here
     int hs_m_ = 0;                       ///< slots
     HeadSplitPeer hs_[3];
