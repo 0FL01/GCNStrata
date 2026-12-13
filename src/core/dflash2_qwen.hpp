@@ -62,7 +62,7 @@ public:
     Drafter& operator=(const Drafter&) = delete;
 
     cudaStream_t stream() const;
-    void reset();
+    void reset(bool new_request = true, bool eligible = false);
 
     // Taps are contiguous device float32 [rows,5,kWidth] after each *committed* token,
     // at absolute positions first_pos .. first_pos+rows-1. The first append after
@@ -85,7 +85,9 @@ public:
 
     // Quiescent setup only. Caller verifies PP4 ownership before enabling.
     // Floors are free bytes required AFTER allocating all resident shards.
-    void split_head(bool enabled, size_t primary_floor = 256u << 20, size_t later_floor = 256u << 20);
+    void split_head(bool enabled, size_t primary_floor = 256u << 20, size_t later_floor = 256u << 20,
+                    const char* shortlist = nullptr);
+    void report_head4() const;
 
 #ifdef STRATA_DFLASH2_INSPECT
     // Observe the immediately preceding ask; context/reset invalidate it.
