@@ -4,6 +4,7 @@
 #include "strata/kernels/dflash_qwen.hpp"
 #include "strata/kernels/gfx_arch.hpp"
 #include "strata/core/verify.hpp"
+#include "strata/core/swift_cycle.hpp"
 #include "swift_early.hpp"
 #include "strata/kernels/qwen4_phase_trace.hpp"
 #include "strata/core/loop_plan.hpp"
@@ -71,6 +72,15 @@
 
 namespace strata::core {
 namespace {
+
+// Only exact snapshots and packed sidecars use local ordinals. Resident
+// tables, DIRECT512 masks and kernel dispatch always use physical layers.
+inline int expert_layer(int device, int lb, int i) {
+    return cycle::enabled() ? cycle::layer(device, i) : lb + i;
+}
+inline uint64_t exact_owner_mask(int device, int lb) {
+    return cycle::enabled() ? cycle::mask(device) : uint64_t(0x3ff) << lb;
+}
 
 constexpr float EPS = 1e-6f;
 using Clock = std::chrono::steady_clock;
@@ -974,7 +984,11 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
             if (!okb) { cudaGetLastError(); df_branch_ = false; }
         }
     }
-    // Check whether 100% of experts across [lb_, le_) are resident in this stage's VRAM cache.
+    if (cycle::enabled() && (g.n_layers != 40 || device_ < 0 || device_ > 3 || lb_ != 10*device_ || le_ != lb_+10)) {
+        err = "verify: cyclic expert residency requires four ten-slot owners";
+        return false;
+    }
+    // Check whether 100% of this owner's experts are resident in its VRAM cache.
     // When true, every layer plans on device and writes directly into parts_ without any CPU doorbells,
     // wait_flag_ge spins, PCIe empty launches, or moe_hit_add copies.
     all_resident_ = false;
@@ -985,7 +999,8 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         const char* v_ar = std::getenv("STRATA_VERIFY_ALL_RESIDENT");
         if (v_ar == nullptr || std::atoi(v_ar) != 0) {
             bool all_ok = true;
-            for (int64_t l = lb_; l < le_ && all_ok; ++l) {
+            for (int i = 0; i < le_ - lb_ && all_ok; ++i) {
+                const int l = expert_layer(device_, lb_, i);
                 for (int64_t e = 0; e < g.n_expert; ++e) {
                     if (hits.h_res[l * g.n_expert + e] < 0) {
                         all_ok = false;
@@ -1044,7 +1059,8 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
             g.n_embd == 2048 && g.n_ff == 512 && ss.k == 8 && hits.n_slots > 0 && hits.n_slots <= INT32_MAX &&
             layout.native && layout.fmt.size() == 40 && layout.bytes.size() == 40 &&
             (!hits.slot_off || slot_off_d_) && !qwen4_affine_gu::requested() && !gfx906_opt_in("STRATA_Q4_KQUANT_REUSE")) {
-            for (int l = int(lb_); l < le_; ++l) {
+            for (int i = 0; i < le_ - lb_; ++i) {
+                const int l = expert_layer(device_, lb_, i);
                 const auto& f = layout.fmt[l];
                 const bool selected = l < 8 ? iq4 && f.gu_type == 23 :
                                       l < 32 ? q4 && f.gu_type == 12 : q5 && f.gu_type == 13;
@@ -1052,7 +1068,7 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
                     (slot_off_d_ || size_t(hits.blob) >= f.bytes)) direct512_layers_ |= uint64_t(1) << l;
             }
         }
-        std::fprintf(stderr, "strata: direct512 dev=%d layers=[%lld,%lld) slots=%lld offsets=%d init_resident=%d eligible=0x%010llx\n",
+        std::fprintf(stderr, "strata: direct512 dev=%d storage=[%lld,%lld) slots=%lld offsets=%d init_resident=%d eligible=0x%010llx\n",
             device_, (long long)lb_, (long long)le_, (long long)hits.n_slots, !!slot_off_d_, all_resident_,
             (unsigned long long)direct512_layers_);
     }
@@ -1255,7 +1271,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     // Require the selected exact path on a width change (including T1).
     if (!exact_slots_.empty()) {
         for (int group=0; group<G; ++group)
-            if (!direct512(lb_,te_[group]-tb_[group]) || direct512_layers_!=(uint64_t(0x3ff)<<lb_)) {
+            if (!direct512(expert_layer(device_,lb_,0),te_[group]-tb_[group]) ||
+                direct512_layers_!=exact_owner_mask(device_,lb_)) {
                 err="verify: exact owner lost its direct resident schedule";
                 return false;
             }
@@ -2585,15 +2602,19 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
             } else if (direct512(l, n)) {
                 Q4PhaseExpertScope phase_scope(phase_width, T, int(l), step_ + kStepPos, cs);
-                if (down5_layer(l)) {
+                // Keep physical l for Furnace/Edge and source guards; only the bank is compact.
+                const int i = cycle::enabled() ? cycle::slot(int(l)) : int(l);
+                if (cycle::enabled() ? down5_bank_ && i < 8 : down5_layer(l)) {
+                    const size_t first = size_t(i-down5_first_)*256;
                     native_qwen4_down5(int(l),lay.fmt[l].gu_type,ids_+tb*K,n,hits_.d_res+l*NE,hits_.cache_base,
-                        slot_off_d_,down5_bank_+size_t(l-down5_first_)*256*kDown5Bytes,
-                        down5_sources_+size_t(l-down5_first_)*256,nat_xq_+size_t(tb)*(N/32)*36,
+                        slot_off_d_,down5_bank_+first*kDown5Bytes,
+                        down5_sources_+first,nat_xq_+size_t(tb)*(N/32)*36,
                         hit_scratch_,parts_out,m_plan_err_,cs);
-                } else if (tail56_layer(l)) {
+                } else if (cycle::enabled() ? tail56_bank_ && i >= 8 : tail56_layer(l)) {
+                    const size_t first = size_t(i-tail56_first_)*256;
                     native_qwen4_tail56(lay.fmt[l].gu_type,ids_+tb*K,n,hits_.d_res+l*NE,hits_.cache_base,
-                        slot_off_d_,tail56_bank_+size_t(l-tail56_first_)*256*kTail56Bytes,
-                        tail56_sources_+size_t(l-tail56_first_)*256,nat_xq_+size_t(tb)*(N/32)*36,
+                        slot_off_d_,tail56_bank_+first*kTail56Bytes,
+                        tail56_sources_+first,nat_xq_+size_t(tb)*(N/32)*36,
                         hit_scratch_,parts_out,m_plan_err_,cs);
                 } else {
                     native_qwen4_direct512(lay.fmt[l].gu_type, ids_ + tb * K, n, hits_.d_res + l * NE, int(hits_.n_slots),
@@ -3004,16 +3025,18 @@ std::string Verifier::profile_report() {
     return out;
 }
 
-// #871: is the zero-doorbell graph right for the next window?  Only while every expert of [lb_, le_) is in VRAM now
+// #871: is the zero-doorbell graph right for the next window?  Only while every owned expert is in VRAM now
 // (the host table is the one the device copy was uploaded from; a loan, a VRAM shrink or a swap in flight has
 // marked some -1).  Not: the doorbell graph, which asks the pool for what the device does not hold.
 void Verifier::refresh_ar() {
     if (!all_resident_ || h_res_ == nullptr || g_ == nullptr) return;
     const int64_t ne = g_->n_expert;
-    const int32_t* r = h_res_ + lb_ * ne;
-    const int64_t n = (le_ < 0 ? g_->n_layers : le_) * ne - lb_ * ne;
+    const int64_t count = (le_ < 0 ? g_->n_layers : le_) - lb_;
     int32_t lo = 0;
-    for (int64_t i = 0; i < n; ++i) lo = std::min(lo, r[i]);
+    for (int i = 0; i < count; ++i) {
+        const int32_t* r = h_res_ + expert_layer(device_, lb_, i) * ne;
+        for (int64_t e = 0; e < ne; ++e) lo = std::min(lo, r[e]);
+    }
     const bool off = lo < 0;
     if (off != ar_off_) {
         ar_off_ = off;
@@ -3261,22 +3284,24 @@ bool Verifier::prepare_exact(bool down, bool tail, size_t arena_bytes, size_t re
     if (!layout.native || layout.fmt.size()!=40 || layout.bytes.size()!=40 ||
         hits_.slot_off[0] || hits_.slot_off[2560]!=arena_bytes)
         return reject("inconsistent native bank extents");
-    if (direct512_layers_ != (uint64_t(0x3ff) << lb_)) return reject("incomplete DIRECT512 mask");
+    if (direct512_layers_ != exact_owner_mask(device_,lb_)) return reject("incomplete DIRECT512 mask");
     std::array<unsigned long long,2560> offsets;
     if (cudaMemcpy(offsets.data(),slot_off_d_,sizeof offsets,cudaMemcpyDeviceToHost)!=cudaSuccess ||
         !std::equal(offsets.begin(),offsets.end(),hits_.slot_off)) return reject("slot offsets mismatch");
     auto& slots=exact_slots_;
     slots.resize(2560);
-    if (cudaMemcpy(slots.data(), hits_.d_res + lb_*256, slots.size()*sizeof(int32_t), cudaMemcpyDeviceToHost)!=cudaSuccess ||
-        !std::equal(slots.begin(),slots.end(),h_res_ + lb_*256)) return reject("resident map mismatch");
     std::array<bool,2560> seen{};
-    for (int l=int(lb_); l<le_; l++) {
+    for (int i=0; i<10; i++) {
+        const int l=expert_layer(device_,lb_,i);
+        auto* row=slots.data()+i*256;
+        if (cudaMemcpy(row,hits_.d_res+l*256,256*sizeof(int32_t),cudaMemcpyDeviceToHost)!=cudaSuccess ||
+            !std::equal(row,row+256,h_res_+l*256)) return reject("resident map mismatch");
         const auto& f=layout.fmt[l];
         if (!(direct512_layers_ & (uint64_t(1)<<l)) || !qwen4_direct512_layout(f) ||
             f.gu_type!=(l<8?23:l<32?12:13) || f.d_type!=(l<32?13:14) || f.bytes!=layout.bytes[l])
             return reject("requires all three original R7 DIRECT512 layouts");
         for (int e=0;e<256;e++) {
-            int slot=slots[(l-lb_)*256+e];
+            int slot=row[e];
             if (unsigned(slot)>=2560 || seen[slot]) return reject("missing or duplicate slot");
             seen[slot]=true;
             const auto begin=hits_.slot_off[slot], end=hits_.slot_off[slot+1];
@@ -3286,8 +3311,8 @@ bool Verifier::prepare_exact(bool down, bool tail, size_t arena_bytes, size_t re
     }
     exact_reserve_=reserve;
     if (down) {
-        down5_first_=int(lb_);
-        const int limit=std::min(32,int(le_));
+        down5_first_=cycle::enabled() ? 0 : int(lb_);
+        const int limit=cycle::enabled() ? 8 : std::min(32,int(le_));
         const size_t bank_bytes=size_t(limit-down5_first_)*256*kDown5Bytes;
         const size_t map_bytes=size_t(limit-down5_first_)*256*sizeof(const uint8_t*);
         const size_t bytes=bank_bytes+map_bytes+sizeof(uint32_t);
@@ -3303,8 +3328,9 @@ bool Verifier::prepare_exact(bool down, bool tail, size_t arena_bytes, size_t re
         down5_sources_=reinterpret_cast<const uint8_t**>(down5_bank_+bank_bytes);
         auto* status=reinterpret_cast<uint32_t*>(down5_bank_+bank_bytes+map_bytes);
         if (cudaMemsetAsync(status,0,sizeof *status,cs_)!=cudaSuccess) return reject("pack status init");
-        for (int l=down5_first_;l<limit;l++) {
-            const size_t first=size_t(l-down5_first_)*256;
+        for (int i=down5_first_;i<limit;i++) {
+            const int l=cycle::enabled() ? cycle::layer(device_,i) : i;
+            const size_t first=size_t(i-down5_first_)*256;
             if (!qwen4_down5_pack(hits_.d_res+l*256,hits_.cache_base,slot_off_d_,layout.fmt[l].down_off,
                                   down5_bank_+first*kDown5Bytes,down5_sources_+first,status,cs_))
                 return reject("pack launch");
@@ -3314,13 +3340,13 @@ bool Verifier::prepare_exact(bool down, bool tail, size_t arena_bytes, size_t re
             cudaMemcpy(&failed,status,sizeof failed,cudaMemcpyDeviceToHost)!=cudaSuccess || failed)
             return reject("pack failed or invalid slot");
         if (cudaMemGetInfo(&after,&total)!=cudaSuccess || after<floor) return reject("post-pack reserve");
-        std::fprintf(stderr,"DOWN5_EXACT_READY dev=%d layers=[%d,%d) down_bytes=%zu metadata=%zu free_before=%zu "
+        std::fprintf(stderr,"DOWN5_EXACT_READY dev=%d %s=[%d,%d) down_bytes=%zu metadata=%zu free_before=%zu "
                             "free_after=%zu startup_floor=%zu gu=original schedule=MICRO4-PW0\n",
-                     device_,down5_first_,limit,bank_bytes,bytes-bank_bytes,before,after,floor);
+                     device_,cycle::enabled()?"slots":"layers",down5_first_,limit,bank_bytes,bytes-bank_bytes,before,after,floor);
     }
-    if (tail && device_==3) {
-        tail56_first_=32;
-        const int limit=40;
+    if (tail && (cycle::enabled() || device_==3)) {
+        tail56_first_=cycle::enabled() ? 8 : 32;
+        const int limit=cycle::enabled() ? 10 : 40;
         const size_t bank_bytes=size_t(limit-tail56_first_)*256*kTail56Bytes;
         const size_t map_bytes=size_t(limit-tail56_first_)*256*sizeof(const uint8_t*);
         const size_t bytes=bank_bytes+map_bytes+sizeof(uint32_t);
@@ -3336,8 +3362,9 @@ bool Verifier::prepare_exact(bool down, bool tail, size_t arena_bytes, size_t re
         tail56_sources_=reinterpret_cast<const uint8_t**>(tail56_bank_+bank_bytes);
         auto* status=reinterpret_cast<uint32_t*>(tail56_bank_+bank_bytes+map_bytes);
         if (cudaMemsetAsync(status,0,sizeof *status,cs_)!=cudaSuccess) return reject("pack status init");
-        for (int l=tail56_first_;l<limit;l++) {
-            const size_t first=size_t(l-tail56_first_)*256;
+        for (int i=tail56_first_;i<limit;i++) {
+            const int l=cycle::enabled() ? cycle::layer(device_,i) : i;
+            const size_t first=size_t(i-tail56_first_)*256;
             if (!qwen4_tail56_pack(hits_.d_res+l*256,hits_.cache_base,slot_off_d_,
                                   tail56_bank_+first*kTail56Bytes,tail56_sources_+first,status,cs_))
                 return reject("pack launch");
@@ -3347,9 +3374,9 @@ bool Verifier::prepare_exact(bool down, bool tail, size_t arena_bytes, size_t re
             cudaMemcpy(&failed,status,sizeof failed,cudaMemcpyDeviceToHost)!=cudaSuccess || failed)
             return reject("pack failed or invalid slot");
         if (cudaMemGetInfo(&after,&total)!=cudaSuccess || after<floor) return reject("post-pack reserve");
-        std::fprintf(stderr,"TAIL56_EXACT_READY dev=%d layers=[%d,%d) tail_bytes=%zu metadata=%zu free_before=%zu "
+        std::fprintf(stderr,"TAIL56_EXACT_READY dev=%d %s=[%d,%d) tail_bytes=%zu metadata=%zu free_before=%zu "
                             "free_after=%zu startup_floor=%zu schedule=MICRO4-PW0\n",
-                     device_,tail56_first_,limit,bank_bytes,bytes-bank_bytes,before,after,floor);
+                     device_,cycle::enabled()?"slots":"layers",tail56_first_,limit,bank_bytes,bytes-bank_bytes,before,after,floor);
     }
     return true;
 }
@@ -3893,10 +3920,16 @@ bool Verifier::run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiF
             const OnDevice on_stage(stage->device_);
             stage->refresh_ar();
             // Even a permutation with no -1 entries invalidates the immutable sidecar.
-            if (!exact_slots_.empty() && (stage->exact_slots_.size()!=2560 || !stage->h_res_ ||
-                std::memcmp(stage->h_res_+stage->lb_*256,stage->exact_slots_.data(),2560*sizeof(int32_t)))) {
-                err="verify: exact DIRECT512 resident mapping changed";
-                return false;
+            if (!exact_slots_.empty()) {
+                bool same = stage->exact_slots_.size()==2560 && stage->h_res_;
+                for (int i=0; same && i<10; ++i) {
+                    const int l=expert_layer(stage->device_,stage->lb_,i);
+                    same = !std::memcmp(stage->h_res_+l*256,stage->exact_slots_.data()+i*256,256*sizeof(int32_t));
+                }
+                if (!same) {
+                    err="verify: exact DIRECT512 resident mapping changed";
+                    return false;
+                }
             }
             if (qwen4_micro_pipeline_requested() && (!stage->ar_on() || stage->released_.load() ||
                 stage->primary_commit_live_ || (stage->next_ && !stage->chain_overlap()))) {
