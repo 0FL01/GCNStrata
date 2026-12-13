@@ -2,6 +2,7 @@
 #include "strata/core/swift_cycle.hpp"
 
 #undef NDEBUG
+#include <barrier>
 #include <cassert>
 #include <chrono>
 #include <stdexcept>
@@ -50,7 +51,47 @@ static void replay(int yield_after) {
     for (auto x : state) assert(x == delivered);
 }
 
+// Race an owner-zero STOP against a still-running successor. Its error or
+// exception must not be discarded. Cleanup must see joined workers and
+// attempt every owner even when the first drain fails.
+static void cleanup(int width, int fault, bool unsafe) {
+    using strata::prefill::detail::CycleResult;
+    using strata::prefill::detail::owned_cycle;
+    std::barrier meet(2);
+    std::string err;
+    int64_t stopped = -1;
+    int checks = 0, drains = 0;
+    bool finished = false;
+    auto run = [&](auto guarded) {
+        return cycle_chunks(width, 0, 1, [](int64_t) { return false; }, [] { return false; }, guarded, stopped, err);
+    };
+    auto cancel = [&](int d) {
+        if (d != 0 || ++checks != 2) return false;
+        if (width > 1) meet.arrive_and_wait();
+        return true;
+    };
+    auto visit = [&](int v, int, int64_t, int64_t, std::string& e) {
+        if (v != 1) return true;
+        if (width > 1) meet.arrive_and_wait();
+        finished = true;
+        if (fault == 2) throw std::runtime_error("checkpoint");
+        if (fault == 1) { e = "cancelled"; return false; } // not should_stop!
+        return true;
+    };
+    auto drain = [&](int d) {
+        assert(finished && d == drains++);
+        return !unsafe || d != 0;
+    };
+    const auto result = owned_cycle(run, cancel, visit, drain, err);
+    assert(drains == 4 && stopped == -1);
+    assert(result == (unsafe ? CycleResult::unsafe : fault ? CycleResult::failed : CycleResult::cancelled));
+    assert((err == "cancelled") == (!fault && !unsafe));
+}
+
 int main() {
+    for (int width = 1; width <= 4; ++width)
+        for (int fault = 0; fault <= 2; ++fault)
+            for (bool unsafe : {false, true}) cleanup(width, fault, unsafe);
     for (int i = 0; i < 12; ++i) replay(i);
     std::string err;
     auto go = [](int) { return false; };
