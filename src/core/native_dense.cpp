@@ -1,4 +1,5 @@
 #include "strata/core/native_dense.hpp"
+#include "strata/core/swift_cycle.hpp"
 #include <cstdlib>
 #include "strata/core/weights.hpp"
 #include "strata/core/qwen4_dense_w4_profile.hpp"
@@ -38,10 +39,15 @@ uint64_t alloc_bytes(uint64_t bytes) {
     return bytes < kSmallAlloc ? bytes : (bytes + kAllocGranule - 1) / kAllocGranule * kAllocGranule;
 }
 int g_layer_lb = -1, g_layer_le = -1;   // set_layer_range; -1: every layer
+bool owns_layer(int64_t l, int64_t lb, int64_t le) {
+    if (!cycle::enabled()) return l >= lb && l < le;
+    return lb >= 0 && lb % 10 == 0 && le == lb + 10 && le <= 40 &&
+           l >= 0 && l < 40 && cycle::owner((int) l) == lb / 10;
+}
 bool in_range(const std::string& name) {
     if (g_layer_lb < 0 || name.rfind("blk.", 0) != 0) return true;
     const int l = std::atoi(name.c_str() + 4);
-    return l >= g_layer_lb && l < g_layer_le;
+    return owns_layer(l, g_layer_lb, g_layer_le);
 }
 // S23 experiment (STRATA_HC_Q8=1): the hyper-connection projections' Q8_0 bytes for the verify read
 bool hc_q8_env() {
@@ -204,7 +210,7 @@ bool NativeDense::weight_bytes_for(const std::vector<std::string>& shards, Weigh
                 if (!eligible(tensor, include_ple_key)) continue;
                 if (tensor.name.rfind("blk.", 0) == 0) {
                     const long l = std::strtol(tensor.name.c_str() + 4, nullptr, 10);
-                    if (l < lb || l >= le) continue;
+                    if (!owns_layer(l, lb, le)) continue;
                 }
                 const auto w4_shape=qwen4_dense_w4::shape(tensor.name,dense_config);
                 if (!seen.insert(tensor.name).second) {
@@ -280,7 +286,7 @@ bool NativeDense::load(const std::vector<std::string>& shards, WeightTable& tabl
     auto outside = [&](const std::string& name) {   // a blk.<l>. tensor of another stage's layers
         if (layer_hi < 0 || name.rfind("blk.", 0) != 0) return false;
         const long l = std::strtol(name.c_str() + 4, nullptr, 10);
-        return l < layer_lo || l >= layer_hi;
+        return !owns_layer(l, layer_lo, layer_hi);
     };
     if(qwen4_dense_w4::config().error){err=qwen4_dense_w4::config().error;return false;}
     const auto& dense_config=qwen4_dense_w4::config();
