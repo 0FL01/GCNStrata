@@ -588,3 +588,7 @@ Direct J24 `777e72e0`, package-lock, xhigh. Neither failed attempt called `check
 ## 2026-12-14 — Q8 field target dataflow
 
 [Profile and receipts](2026-12-14-q8-field.md). 122 long native requests, 133.70 t/s, 86.74% verification through emit. Current paired route overlap 18.34%; hardware GU reads already close to the distinct-weight volume. Reject explicit Down pairing (97.68→100.17 µs GU+Down, also loses with ≥4 matches). Advance the `4a8d68ab` long selector to further checks: same-ELF ABBA 134.10→139.16 t/s on one public code review; no primary task result. Keep sampled TP4 unchanged. Independent offline fixture qualification before blind evaluation.
+
+## 2026-12-14 — Q8 field target phase attribution
+
+[Fixed controls, marker distortion and exploratory limit](2026-12-14-q8-field.md#target-critical-path-and-the-context-crossover). V9 T1 65.66 t/s unmarked, 58.61 marked. QSA score+select accounts for ~6.26 ms of ~51.68 ms summed owner-local T6 layer work on 104K, not 6.26 ms recoverable wall. The development solver reached only 58,804 context: benchmark short and long dispatch separately. No production change.
