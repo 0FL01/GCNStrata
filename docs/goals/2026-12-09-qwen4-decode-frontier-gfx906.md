@@ -14,6 +14,10 @@ Original rollback: first shard at revision `660ec6cb76afef682697c24d03c331ee2d9c
 
 **Original [sampled TP4](2026-12-13-q8-tp4.md)** `6e3f21de`, ELF `28126ceb…`, JSON `bc53b376…`. Same 7/12 solved as J24 including two independent tasks; common TTCR 393.09→380.33 s, pooled 159.09→167.24 t/s, p10 142.64→150.55. Failed wall increased. [Selective BF16](2026-12-14-q8-restore.md): 48 additional live attempts. All variants passed 65K retrieval but lost dispatch 3141. HC shortened common solutions but lowered p10. Keep TP4, no restoration in production.
 
+## Incident priority — premature termination, 2026-12-14 UTC
+
+Owner paused field pricing. Reproduce the unexpected early stop on deployed D, discriminate target EOS from parser, caller, budget and engine failure, and fix and verify the actual failure without overriding valid stops, tools or explicit limits. Keep metadata only. Verify authenticated streaming, prefix continuation and CPU Vision after release. Do not retry the interrupted blind attempt (`ninthlease`, invalid receipt, no grading). [Evidence](ledger.md#h-q8-premature-stop--native-eos-before-the-budget).
+
 ## Current work — full Q8 target, 2026-12-14
 
 **Installed: [Orca v3 (D)](2026-12-14-q8-orca.md)**, Q8 Direct J24 sampled TP4 `28126ceb…`, JSON `ba14b881…`, own pack. Only routed Down banks 20–39 differ from original Swift A. Development: 1/2 each, common TTCR 188.073→99.151 s. Single blind issue: A failed 89/90; D solved 90/90 in 299.481 s despite slower decode. Small sample; no inference of general speedup. [Own capacity, deployment and rollback](../OPERATIONS.md#current-production). Both frozen field arms use D; do not combine this model decision with a runtime change.

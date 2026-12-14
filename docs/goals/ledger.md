@@ -612,3 +612,7 @@ Direct J24 `777e72e0`, package-lock, xhigh. Neither failed attempt called `check
 ### H-field-window-count — fixed-width slow blocks need more calls
 
 Partial, [original Q8 104K development review](2026-12-14-q8-field.md#fixed-width-tail-attribution-on-original-swift). T6 combined selector/scorer: +1.980 ms/token at 128-token p10 vs mean, +2.100 from extra windows at constant price. Removing ask alone models 158.59 t/s. Reduce compulsory service and remeasure progress separately on calibrated D; not a task result.
+
+### H-q8-premature-stop — native EOS before the budget
+
+Open, D / `28126ceb…` / `ba14b881…`. Local-to-host log snapshots in `stop24`, SHA-256 `6fa2b85b…` and `881c8e96…`. 22:09:27 UTC: 14,263 prompt, 13,708 reused, 34,516 generated, last progress thinking at 34,366, stop without cancellation. 14,062 windows + 20,455 accepted − 34,516 = 1 draft/bonus clipped, live end 48,778 as expected. Below both 48K reasoning budget and 64K output limit. Native EOS consistent with target-confirmed draft; the progress line alone cannot tell what the parser delivered in the last 150 tokens. No restart, OOM or nonfinite diagnostic. Reproduce before choosing a remedy.
