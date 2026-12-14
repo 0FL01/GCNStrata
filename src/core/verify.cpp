@@ -2716,6 +2716,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                         q8_sources_ ? q8_sources_ + 256 * (cycle::enabled() ? i : int(l-lb_)) : nullptr);
                     if (q8_sources_ && std::getenv("STRATA_FIELD_ROUTES"))
                         field_count_routes(hit_scratch_, int(l), T, grp, n, cs);
+                    if (q8_sources_ && l==16 && n==2 && std::getenv("STRATA_OFFLINE_PAIR"))
+                        field_pair(ids_+tb*K, nat_xq_+size_t(tb)*(N/32)*36, cs);
                 }
 #endif
             } else grouped(p_ptr, p_start, p_counts, 0, parts_out);

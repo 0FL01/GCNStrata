@@ -26,10 +26,10 @@ def read(log):
     return batches
 
 
-def reconcile(batch):
+def reconcile(batch, expected_greedy=1):
     (pos, greedy, n, generated, accepted, offered, elapsed), spans = batch
     require(n == len(spans) and n > 0, 'dropped or truncated window trace')
-    require(greedy == 1, 'not a greedy AgentOps run')
+    require(greedy == expected_greedy, 'unexpected sampling policy')
     rows = []
     prev = last = 0
     for i, (t, a, end, stop, verify, commit, draft) in enumerate(spans):
