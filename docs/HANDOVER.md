@@ -6,6 +6,8 @@
 
 **PP4 is the production baseline, not an architectural requirement.** Execution architecture, ownership, scheduling, memory layout, speculative verification and arithmetic may be replaced. Architectural R&D is active; use the goal for the latest measured decisions.
 
+**Current priority:** [field Q8 target service](goals/2026-12-14-q8-field.md), no more sampled-head work. Keep holdout sealed. Known AgentOps and synthetic cases are not primary performance evidence.
+
 ## Access and source
 
 - Canonical checkout: `/home/opencode/ai/strata-mi50-lain/GCNStrata`, branch `main`, origin `https://github.com/0FL01/GCNStrata.git`.
@@ -13,7 +15,7 @@
 - nc-lab account `opencode`; amude account `radneon`; installed production `/home/radneon/strata`.
 - Read [AGENTS](../AGENTS.md), [the architecture goal](goals/2026-12-09-qwen4-decode-frontier-gfx906.md), and affected source. [EVIDENCE](EVIDENCE.md) indexes exact historical code/results; do not reread the entire campaign.
 
-## Last qualified production selection
+## Previous J24 rollback (not the current TP4 selection)
 
 [Installed release and rollback](OPERATIONS.md): **full Q8 Direct J24** `777e72e0`, ELF `4c54f487…`, JSON v2 `080e90a4…`. First sampled xhigh baseline 6/8, 162.79 t/s on successes, p10 142.64, 238.64 s TTCR sum. Both package-lock attempts failed. Improve correctness and slow long answers before chasing isolated kernel wins. [State, 350K, Vision, replay and counter differences](goals/2026-12-13-q8-direct.md). Do not invoke the old maintenance wrapper pinned to Q4.
 

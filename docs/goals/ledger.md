@@ -584,3 +584,7 @@ Direct J24 `777e72e0`, package-lock, xhigh. Neither failed attempt called `check
 ## 2026-12-14 — original BF16 restoration fails Long Horizon promotion
 
 [Experiment, identities and outcomes](2026-12-14-q8-restore.md). Same Q8 sampled TP4 executable, replaced only BF16 extents. Exact requantization and 65K retrieval passed. HC 7/12 trades dispatch for rebill, fewer tokens and −23.2% TTCR across six common successes but p10 down. GDN 6/12, PLE Value 5/12, all 6/12. Do not deploy or repeat unchanged; preserve TP4. No inference of QSA or GDN Z sensitivity from local matrix errors. Reproduction branch `research/q8-bf16` at `825aa327`.
+
+## 2026-12-14 — Q8 field target dataflow
+
+[Profile and receipts](2026-12-14-q8-field.md). 122 long native requests, 133.70 t/s, 86.74% verification through emit. Current paired route overlap 18.34%; hardware GU reads already close to the distinct-weight volume. Reject explicit Down pairing (97.68→100.17 µs GU+Down, also loses with ≥4 matches). Advance the `4a8d68ab` long selector to further checks: same-ELF ABBA 134.10→139.16 t/s on one public code review; no primary task result. Keep sampled TP4 unchanged. Independent offline fixture qualification before blind evaluation.
