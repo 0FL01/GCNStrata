@@ -584,3 +584,62 @@ Direct J24 `777e72e0`, package-lock, xhigh. Neither failed attempt called `check
 ## 2026-12-14 — original BF16 restoration fails Long Horizon promotion
 
 [Experiment, identities and outcomes](2026-12-14-q8-restore.md). Same Q8 sampled TP4 executable, replaced only BF16 extents. Exact requantization and 65K retrieval passed. HC 7/12 trades dispatch for rebill, fewer tokens and −23.2% TTCR across six common successes but p10 down. GDN 6/12, PLE Value 5/12, all 6/12. Do not deploy or repeat unchanged; preserve TP4. No inference of QSA or GDN Z sensitivity from local matrix errors. Reproduction branch `research/q8-bf16` at `825aa327`.
+
+### Field24 — octet QSA decode scorer (research, CPU evidence only)
+
+`4a8d68ab` Q8 cyclic long graph, gfx906. The retained `ttcr25-score`
+control/candidate logs are builds; `abba.sh` is a recipe, not timing or
+parity evidence. No retained run result found there. Unlike `c617514d`
+(P2 only), permute query heads once by lane octet, so XOR16 and XOR8
+combine fixed register slots. Preserve even-x/odd-y rounded products,
+z/w FMAs, XOR tree, ReLU and sequential head sum from the original multi
+ISA. Group even T into pairs; odd T uses singleton groups. This trades
+extra pooled reads above T2 for bounded registers; measure each width.
+Only the existing verifier long graph opts in. Native single-capacity T1,
+slots, prefill, sampler and short graphs unchanged.
+
+`~/models-nvme/field24-score` on amude: `sh build.sh` (nice -j2), Release
+strata, strata-poly, qsa_topk_parity and qsa_select_bench linked. `control`
+= 4a8d68ab + dump/guard bench only. Whole control HSACO differs from
+field24-long but multi disassembly matches, also unchanged in candidate.
+Candidate HSACO present in both bench and strata; 34/56 VGPR, no spills.
+Host simulation: 8192 random FP32 rows bit-exact; T1..8 coverage at seven
+contexts × seven strides including clipped rows, dead and inactive tails.
+No device execution, performance result or deployment.
+
+Pending authorized GPU window, synthetic parity and ABBA from that directory:
+
+```bash
+set -eu
+export QSA_BENCH_DECODE=1 STRATA_SCORES_MULTI=1 STRATA_SCORES_HALVE=0 STRATA_QSA_ROWS=0
+unset QSA_BENCH_TOPK_GRAPH
+d=$(mktemp -d)
+run() {
+    exe=./control
+    if [ "$1" = B ]; then exe=./build/qsa_select_bench; fi
+    STRATA_QSA_OCTET=1 QSA_BENCH_SCORE_DUMP="$d/$1" "$exe" "$ctx" "$t" "$2" "$cap" >"$d/log" 2>&1
+    cat "$d/log"
+    if [ "$1" = B ] && [ "$ctx" -gt 65536 ]; then
+        grep -q "^QSA_OCTET dispatch nq=$t " "$d/log"
+    else
+        if grep -q '^QSA_OCTET' "$d/log"; then exit 1; fi
+    fi
+    test "$(wc -c <"$d/$1")" -eq "$((4*t*(cap/4+2)))"
+}
+for t in 1 2 3 4 5 6 7 8; do
+    for ctx in 65536 65537 349999 350000 350001 350002; do
+        for cap in 360000 $((ctx-8)); do
+            run A 3; run B 3; cmp "$d/A" "$d/B"
+        done
+    done
+    ctx=350000; cap=360000
+    run A 500; run B 500; cmp "$d/A" "$d/B"
+    run B 500; run A 500; cmp "$d/A" "$d/B"
+done
+```
+
+For matched Q8 runs use fresh processes, cycle + AR, `STRATA_Q4_TOPK_SHORT=1
+STRATA_SWIFT_TOPK_MID=1 STRATA_SWIFT_TOPK_LONG=1`, `STRATA_TOPK_OLD` unset,
+multi on, vary only `STRATA_QSA_OCTET=0/1`. Require `QSA_LONG capture`
+(end >65536) and candidate `QSA_OCTET dispatch` for actual widths; confirm
+`block_scores_octet_kernel` in replay trace. Capture alone isn't execution.

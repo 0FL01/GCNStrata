@@ -72,7 +72,8 @@ int main(int argc, char** argv) {
     ck(cudaMalloc(&ids_new, (size_t) (nq * cap) * 4), "malloc");
     const int64_t active = steps[(size_t) ((nq - 1) * k::kStepCount + k::kStepNBid)] + 1;
     if (std::getenv("QSA_BENCH_DECODE")) {   // a decode window's call: no block count (block_scores_multi_kernel)
-        auto run_dec = [&] { k::qsa_block_scores(d_pooled, d_dead, d_q, d_steps, nq, max_blocks, s, sc_old, nullptr, -1); };
+        auto run_dec = [&] { k::qsa_block_scores(d_pooled, d_dead, d_q, d_steps, nq, max_blocks, s, sc_old, nullptr, -1, ctx > 65536); };
+        ck(cudaMemset(sc_old, 0xff, nq * max_blocks * sizeof(float)), "poison");
         run_dec();
         ck(cudaDeviceSynchronize(), "sync");
         cudaEvent_t a0, a1;
@@ -86,9 +87,21 @@ int main(int argc, char** argv) {
         unsigned long long x = 1469598103934665603ull;
         for (int64_t i = 0; i < nq; ++i) {
             const int64_t nbid = steps[(size_t) (i * k::kStepCount + k::kStepNBid)];
-            for (int64_t j = 0; j <= nbid; ++j) { uint32_t u; std::memcpy(&u, &h[(size_t) (i * max_blocks + j)], 4); x = (x ^ u) * 1099511628211ull; }
+            const int64_t count = std::min(max_blocks, nbid + 1);
+            for (int64_t j = count; j < max_blocks; ++j) {
+                uint32_t bits;
+                std::memcpy(&bits, &h[i * max_blocks + j], 4);
+                if (bits != 0xffffffffu) { std::fprintf(stderr, "inactive score overwritten\n"); return 2; }
+            }
+            for (int64_t j = 0; j < count; ++j) { uint32_t u; std::memcpy(&u, &h[(size_t) (i * max_blocks + j)], 4); x = (x ^ u) * 1099511628211ull; }
         }
-        const double gb = (double) active * 512.0 / 1e9;
+        if (const char* path = std::getenv("QSA_BENCH_SCORE_DUMP")) {
+            // Include poisoned inactive tails: compare full strides to an independent control build.
+            auto* file = std::fopen(path, "wb");
+            if (!file || std::fwrite(h.data(), sizeof(float), h.size(), file) != h.size() || std::fclose(file)) return 2;
+        }
+        if (active > max_blocks && std::getenv("QSA_BENCH_TOPK_GRAPH")) return 2;
+        const double gb = (double) std::min(active, max_blocks) * 512.0 / 1e9;
         std::printf("decode scores ctx %lld, %lld queries: %.1f us (%.0f GB/s of pooled keys), hash %016llx\n", (long long) ctx,
                     (long long) nq, 1e3 * ms / reps, gb / (ms / reps / 1e3), x);
         if (std::getenv("QSA_BENCH_TOPK_GRAPH")) {
