@@ -1544,7 +1544,25 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             PleWeights pw = ss.ple.w;
             const bool nkey = pw.key_native_data != nullptr && pw.key_bf16 == nullptr;
             const bool batched = !ple_batch_kv && ple_batch && n > 1 && (pw.key_bf16 != nullptr || nkey) && ple_native_bf16_enabled();
-            if (ple_batch_kv) {
+            // The Engram input is already complete at this fence. Reuse its
+            // projections across visits without advancing history past the group.
+            const bool window_ple = gfx906_opt_in("STRATA_FIELD_PLE") && cyclic && ar_on() &&
+                dec_batch && T > 1 && T <= 8 && !batch_rec_ && !loop && !keep_rows &&
+                N == 2048 && HC == 4 && nkey && pw.key_native_type == 8 && pw.key_native_q8_1 &&
+                pw.value_bf16 && ple_native_bf16_enabled() && ple_native_postops_enabled();
+            if (window_ple) {
+                if (grp == 0) {
+                    std::fprintf(stderr, "FIELD_PLE dev=%d T=%d groups=%d\n", device_, T, G);
+                    try {
+                        native_quantize_q8_1(ple_, xq_, int(N), T, cs);
+                        native_mmvq(pw.key_native_type, pw.key_native_data, xq_, ple_key_, int(N), NG_HC_DIM, T, cs);
+                        bf16_gemv_fp32_mmvf_multi(ple_, N, pw.value_bf16, ple_val_, N, N, N, T, cs);
+                    } catch (const std::exception& e) {
+                        err = std::string("verify PLE window projections: ") + e.what();
+                        return false;
+                    }
+                }
+            } else if (ple_batch_kv) {
                 try {
                     bf16_gemv_fp32_mmvf_multi(ple_ + (size_t) tb * N, N, ss.ple.w.key_bf16,
                                               xn_ + (size_t) tb * HC * N, HC * N, N, HC * N, n, cs);
@@ -1578,7 +1596,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 const char* e = std::getenv("STRATA_DF_PLE");
                 return e != nullptr && std::atoi(e) != 0;
             }();
-            const bool ple_post = ple_batch_kv && ple_post_env && !batch_rec_;
+            const bool ple_post = window_ple || (ple_batch_kv && ple_post_env && !batch_rec_);
             // #783 PR-g (stuchapin909): the window's residual writes in one launch (STRATA_NO_MULTI_GR=1: per token)
             const bool multi_write = !ple_post && dec_batch && !g_no_multi_gr && n > 1;
             if (multi_write) gr_write_multi(Rt(tb), bo_ + tb * N, inj2_ + tb * HC, gs, Rt(tb), n, cs);
@@ -1592,7 +1610,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                                              N, HC, cs);
                     else
                         for (int t = tb; t < te; ++t) gr_write(Rt(t), bo_ + t * N, inj2_ + t * HC, gs, Rt(t), cs);
-                    native_ple_postops_batch_snap(xn_ + (size_t) tb * HC * N, Rt(tb), z_ + (size_t) tb * N, ss.ple.hist,
+                    native_ple_postops_batch_snap((window_ple ? ple_key_ : xn_) + (size_t) tb * HC * N, Rt(tb),
+                                                  (window_ple ? ple_val_ : z_) + (size_t) tb * N, ss.ple.hist,
                                                   ss.ple.w, qn, gated, pgate, n, hist_snap_ + (size_t) tb * HS, cs);
                 } catch (const std::exception& e) {
                     err = std::string("verify PLE (window): ") + e.what();
