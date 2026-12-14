@@ -596,3 +596,7 @@ Direct J24 `777e72e0`, package-lock, xhigh. Neither failed attempt called `check
 ## 2026-12-14 — Q8 field QSA and bank layout
 
 [Controlled 104K review](2026-12-14-q8-field.md#long-score-and-selection-then-repricing-the-verifier): `19352d60` long selector + octet scores 134.48→145.06 adaptive; `e8a7a554` T1 65.35→71.17, same full state and ordered progress. Reprice the remaining GU/HC/GDN work rather than counting concurrent work as latency. Separated scales/codes regressed. 1024-thread GU+DPP saves 4.1 µs on average but loses with ≥4 route matches. No primary task claims or release yet.
+
+## 2026-12-14 — Swift Q8 model-only decision
+
+[Calibration, isolated issues and own gates](2026-12-14-q8-orca.md). Reject v1 (common TTCR 115.58→218.54 s) and v2 (Vision tool). Deploy v3 with its own pack and unchanged sampled TP4. Development: 1/2 each, 188.073→99.151 s on the common solve. Single primary: 89/90 failed vs 90/90 passed; D wall +26.338 s, 147.88→144.67 native t/s. No general throughput claim. Two actual 349K fills, recovery and installed CPU Vision passed; original Swift rollback retained. Freeze both field arms on D before scoring the reserved cases.

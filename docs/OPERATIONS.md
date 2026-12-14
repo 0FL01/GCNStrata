@@ -4,6 +4,15 @@ Installed control plane on amude: `/home/radneon/strata/stratactl`. Source main 
 
 ## Current production
 
+**2026-12-14 16:40 UTC — [Swift Q8 Orca v3, model-only](goals/2026-12-14-q8-orca.md#promotion--2026-12-14-1640-utc)**. Same sampled TP4 `6e3f21de` ELF `28126ceb4043bd2fc266ef0b5c50a1601a15e31571aefb39ec20c1513ce9e7ff`, client name, IQ4_NL, Dymoo, resident CPU Vision, 350K and cache6/16384. Model identity is **not** the client name or ELF alone.
+
+- Compose `69bcfd84006479d99c231697ff571e23eacb362e6a2420e8d0db48aa185a96a3`, `configs/swift-qwen4-35b-a3b-q8-orca3-vision-cache6-20261214-v1.json` SHA-256 `ba14b88113300cd9ae3a7fef158f21dd88b512cf72016fa533821736b0a0dc78`. Check `./stratactl status` and actual Docker/KFD owners.
+- `~/models-nvme/swift-qwen4-35b-a3b/abliterated-orca-v3/`: `Swift-Qwen4-35B-A3B-Q8_0-trunk40-v2-abl-orca3.gguf` (`fd2a4072…`) and **its own** `pack-q8-trunk40-v2-abl-orca3`. Check `sha256sum -c SHA256SUMS` there. Do not mix packs or reuse sessions across weights.
+- With exclusive locks on FDs 9 and 8: `python3 -IB ~/models-nvme/orca24-v3-vision/trial.py post swift-qwen4-35b-a3b-q8-orca3-vision-cache6-20261214-v1.json`. Do not use the A-pinned `q8restore/lab` for D.
+- Idle rollback to original Swift A in `~/strata`: `./stratactl rollback compose.yaml.before-orca3-20261214` (backup SHA `6967775a…`), then verify the pins below, Compose `config -q`, loaded health and `bash ~/models-nvme/q8sample20/gate2 prod` under both locks.
+
+### Previous sampled TP4 — original Swift A
+
 **2026-12-13 23:24 UTC — [Q8 Direct J24 sampled TP4](goals/2026-12-13-q8-tp4.md)** `6e3f21de`. No weight or tokenizer changes. Adds `STRATA_Q4_SAMPLE_TP4=1` (historical flag name, full Q8 model). Verify live status, not just files.
 
 - `~/strata/releases/gfx906-swift-q8-sample-6e3f21de-vision-20261213-v1/strata` SHA256 `28126ceb4043bd2fc266ef0b5c50a1601a15e31571aefb39ec20c1513ce9e7ff`.
