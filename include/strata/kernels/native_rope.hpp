@@ -34,6 +34,6 @@ bool native_norm_rope_usable(int head_dim, int n_rot);
 bool native_front_rope2(const float* qfull, float* q, float* k, float* i,
                         const float* gq, const float* gk, const float* gi,
                         const int* pq, const int* pk, const int* pi, float epsilon,
-                        const RopeScaling& scaling, void* stream);
+                        const RopeScaling& scaling, void* stream, void* index_stream = nullptr);
 #endif
 }

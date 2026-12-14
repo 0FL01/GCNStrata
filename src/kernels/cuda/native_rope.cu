@@ -256,7 +256,9 @@ __global__ void front_rope2(const float* qfull, float* q, float* k, float* i,
                             const float* gq, const float* gk, const float* gi,
                             const int* pq, const int* pk, const int* pi, float epsilon,
                             float theta_scale, RopeKernelArgs args, const int32_t* mtab, FrontRopeCheck* reserved) {
-    const int block = blockIdx.x, t = threadIdx.x;
+    // Only the index branch launches four CTAs. A split launch never
+    // reads or writes its sibling's activations.
+    const int block = blockIdx.x + (gridDim.x == 4 ? 18 : 0), t = threadIdx.x;
     const bool query = block < 16, index = block >= 18;
     const int row = 2 * (query ? block : index ? block - 18 : block - 16);
     const int width = index ? 128 : 256, stride = query ? 512 : width;
@@ -308,13 +310,17 @@ __global__ void front_rope2(const float* qfull, float* q, float* k, float* i,
 bool native_front_rope2(const float* qfull, float* q, float* k, float* i,
                         const float* gq, const float* gk, const float* gi,
                         const int* pq, const int* pk, const int* pi, float epsilon,
-                        const RopeScaling& scaling, void* stream) {
+                        const RopeScaling& scaling, void* stream, void* index_stream) {
     if (rope_table_for(scaling).cos || rope_scaling_invalid(scaling)) return false;
     auto cs = static_cast<cudaStream_t>(stream);
-    front_rope2<<<22, 256, 0, cs>>>(qfull, q, k, i, gq, gk, gi, pq, pk, pi, epsilon,
-                                    powf((float) scaling.freq_base, -2.0f / 64), scaling.kernel_args(64), mrope_table(), nullptr);
-    const auto error = cudaGetLastError();
-    if (error != cudaSuccess) throw std::runtime_error(cudaGetErrorString(error));
+    const auto launch = [&](int count, cudaStream_t dst) {
+        front_rope2<<<count, 256, 0, dst>>>(qfull, q, k, i, gq, gk, gi, pq, pk, pi, epsilon,
+                                            powf((float) scaling.freq_base, -2.0f / 64), scaling.kernel_args(64), mrope_table(), nullptr);
+        const auto error = cudaGetLastError();
+        if (error != cudaSuccess) throw std::runtime_error(cudaGetErrorString(error));
+    };
+    if (index_stream) launch(4, static_cast<cudaStream_t>(index_stream));
+    launch(index_stream ? 18 : 22, cs);
     return true;
 }
 #endif

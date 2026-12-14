@@ -2023,7 +2023,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     }
                     norm_rope_on(data, norm, rows, cols, pos, ns);
                 };
-                bool fused_front = false, fused_rope = false;
+                bool fused_front = false, fused_rope = false, index_fork = false;
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
                 auto q8_matrix = [](const WeightRef* w, int in, int out) {
                     return w->native_type == 8 && w->native_data && w->ne0 == in && w->ne1 == out;
@@ -2032,11 +2032,20 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 if (qsa_pairs && qb && n == 2 && q8_matrix(wq, 2048, 8192) && q8_matrix(wk, 2048, 512) &&
                     q8_matrix(wv, 2048, 512) && q8_matrix(wo, 4096, 2048) && wiq->data && wik->data &&
                     wiq->ne0 == N && wik->ne0 == N && wiq->ne1 == 512 && wik->ne1 == 128) {
+                    // On full Q8, the indexer's BF16 GEMV, RoPE, append and
+                    // radix selector do not consume QKV. Borrow the shared
+                    // stream between its previous join and the next FFN fork.
+                    static const bool fork_qsa = gfx906_opt_in("STRATA_QSA_FORK");
+                    index_fork = fork_qsa && cyclic && ar_on() && sh_stream_on() && sh_cs_ && ev_fork_ && ev_join_ &&
+                        !prof_on_ && !trace_m_ && !remote_opt_ && !g_no_batch_kv && st.kv_int8 && !st.kv_rot &&
+                        !st.kv_hybrid && !st.kv_q4 && !st.host.present() && !fuse_nr && rope2 && s.n_rot == 64 &&
+                        g.qsa_interval == 4 && !sidem && !side_proj && !qbr;
+                    if (index_fork && !branch(ev_fork_, cs, sh_cs_, "fork paired QSA")) return false;
                     fused_front = native_qsa_front2(wq->native_data, wk->native_data, wv->native_data, xq_,
                                                     qfull_ + tb * 8192, kcur_ + tb * 512, vcur_ + tb * 512, cs);
                     if (fused_front) {
                         bf16_qsa_index2(mixed_ + tb * N, (const uint16_t*) wiq->data, (const uint16_t*) wik->data,
-                                        qidx_ + tb * 512, idx_raw + tb * 128, cs);
+                                        qidx_ + tb * 512, idx_raw + tb * 128, index_fork ? sh_cs_ : cs);
                         // Both projections actually issued on cs. qsa_pairs excludes LoRA loops,
                         // batch slots and odd windows; stage_inputs repeats positions across heads.
                         auto gamma = [](const WeightRef* w, int width) {
@@ -2048,13 +2057,17 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                             fused_rope = native_front_rope2(qfull_ + tb * 8192, qcur_ + tb * 4096,
                                 kcur_ + tb * 512, qidx_ + tb * 512, (const float*) wqn->data, (const float*) wkn->data,
                                 (const float*) wiqn->data, pos_ + tb * NH, pos_k + tb * NKV, pos_i + tb * IQ,
-                                EPS, rope_scaling(), cs);
+                                EPS, rope_scaling(), cs, index_fork ? sh_cs_ : nullptr);
                             if (fused_rope && ++rope_pairs == 1)
                                 std::fprintf(stderr, "SWIFT_ROPE2 capture dev=%d T=%d groups=%d\n", device_, T, G);
                         }
                     }
                 }
 #endif
+                if (index_fork && !fused_rope) {
+                    err = "verify: paired QSA branch requires fused projections and RoPE";
+                    return false;
+                }
                 auto idx_key = [&](cudaStream_t ns) {
                     if (qb) bf16_gemv_fp32_mmvf_multi(mixed_ + tb * N, N, (const uint16_t*) wik->data, idx_raw + tb * ID, ID, N, ID, n, ns);
                     else for (int t = tb; t < te; ++t)
@@ -2156,6 +2169,17 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     phase_stamp(Q4Phase::QsaQueryDone, int(l));
                     return true;
                 };
+                if (index_fork) {
+                    idx_snap(sh_cs_);
+                    idx_append(sh_cs_);
+                    idx_select(sh_cs_);
+                    if (cudaEventRecord(ev_join_, sh_cs_) != cudaSuccess) {
+                        err = "verify: paired QSA index branch record";
+                        return false;
+                    }
+                    if (grp == 0)
+                        std::fprintf(stderr, "QSA_FORK dev=%d T=%d groups=%d\n", device_, T, G);
+                }
                 if (sidem) {
                     if (!branch(mfork_, cs, side_, "fork")) return false;
                     idx_key(side_);
@@ -2192,7 +2216,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 }
                 stamp(l, 8, grp);
                 phase_stamp(Q4Phase::QsaKvDone, int(l));
-                if (!sidem) idx_snap(cs);
+                if (!sidem && !index_fork) idx_snap(cs);
                 // #783 PR-d (stuchapin909): the window's K/V cells in one launch per pool instead of one per token (a
                 // batch's rows each have their own K/V, so that case keeps the loop)
                 if (dec_batch && !g_no_batch_kv && !batch_rec_) {
@@ -2240,14 +2264,14 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                         kv_append_step(st.k_pool, st.v_pool, st.page_table, step_t, kcur_ + t * NKV * HD,
                                        vcur_ + t * NKV * HD, s, cs, &st.host);
                 }
-                if (!sidem) idx_append(cs);
+                if (!sidem && !index_fork) idx_append(cs);
                 phase_stamp(Q4Phase::QsaStateDone, int(l));
                 stamp(l, 9, grp);
                 if (qbr) {
                     join(1);   // the indexer query, for the block scores
                 } else {
                     if (!side_proj && !q_chain(cs)) return false;
-                    if (!sidem) idx_query(cs);
+                    if (!sidem && !index_fork) idx_query(cs);
                 }
                 stamp(l, 10, grp);
                 bool streamed = false;   // a streamed KV cache keeps the per-row resolve-then-attend order
@@ -2329,8 +2353,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                                               attn_ + t * NH * HD, 1, cs);
                     }
                 } else {
-                if (!sidem) idx_select(cs);
-                else if (cudaStreamWaitEvent(cs, mjoin_, 0) != cudaSuccess) {
+                if (!sidem && !index_fork) idx_select(cs);
+                else if (cudaStreamWaitEvent(cs, index_fork ? ev_join_ : mjoin_, 0) != cudaSuccess) {
                     err = "verify: the indexer's branch could not join";
                     return false;
                 }
