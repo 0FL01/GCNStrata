@@ -5621,6 +5621,46 @@ __global__ void __launch_bounds__(256) direct512_down(const uint8_t* const* reso
     const float s = row_dot<TD>(w, hq + entry * 16, blocks, lane);
     if (!lane) parts[entry * 2048 + row] = s;
 }
+
+// Q8 only. Resolved sources come from GU after slot and address checks.
+// Tile both rows' entries over a narrow output band to shorten L2 reuse
+// distance, or explicitly evaluate the two matching dots together.
+template<bool Pair, bool Dpp>
+__global__ void __launch_bounds__(256) direct512_down_field(const uint8_t* const* resolved,
+        const block_q8_1* hq, float* parts) {
+    const int entry = blockIdx.y, lane = threadIdx.x & 31;
+    const int row = (blockIdx.z * gridDim.x + blockIdx.x) * 8 + (threadIdx.x >> 5);
+    const auto* blob = resolved[entry];
+    if (!blob) return;
+    const auto* w = blob + 1024 * direct_gu_bytes<8> + row * 16 * sizeof(block_q8_0);
+    const auto* a = hq + entry * 16;
+    if constexpr (Pair) {
+        const int base = entry < 8 ? 8 : 0;
+        // Router top-8 is distinct within each row. Block-uniform test.
+        const unsigned matches = __ballot_sync(0xffffffffu, lane < 8 && resolved[base+(lane&7)] == blob);
+        if (matches) {
+            if (entry >= 8) return;
+            const int other = 8 + __ffs(matches) - 1;
+            const auto* b = hq + other * 16;
+            float av = 0, bv = 0;
+#pragma unroll
+            for (int k = lane; k < 64; k += 32) {
+                const int ix = k / 4, part = 2 * (k % 4);
+                av += Fmt<8>::dot(w, a + ix, ix, part);
+                bv += Fmt<8>::dot(w, b + ix, ix, part);
+            }
+            av = expert_writer_sum<Dpp,32>(av);
+            bv = expert_writer_sum<Dpp,32>(bv);
+            if (!lane) {
+                parts[entry * 2048 + row] = av;
+                parts[other * 2048 + row] = bv;
+            }
+            return;
+        }
+    }
+    const float v = expert_writer_sum<Dpp,32>(row_partial32<8>(w, a, 16, lane));
+    if (!lane) parts[entry * 2048 + row] = v;
+}
 } // namespace
 
 #include "qwen4_down5.cuh"
@@ -5641,6 +5681,24 @@ void native_qwen4_direct512(int gu_type, const int32_t* ids, int tokens, const i
         check("direct512/gu_hq");
         qwen4_phase_trace_expert_mark(Q4Phase::RoutedGuDone, stream);
         qwen4_phase_trace_expert_mark(Q4Phase::RoutedHqDone, stream);
+        if constexpr (TG == 8) {
+            static const int mode = [] {
+                const auto* v = std::getenv("STRATA_Q8_DOWN_BAND");
+                if (!v) return 0;
+                if (*v<'0'||*v>'6'||v[1]) std::abort();
+                return *v-'0';
+            }();
+            if (mode && (tokens == 2 || (tokens == 1 && mode == 6))) {
+                const int band = mode==1 ? 8 : mode==2 ? 32 : mode==6 ? 256 : 16;
+                const dim3 grid(band, entries, 256/band);
+                if (mode == 3) direct512_down_field<true,false><<<grid,256,0,s>>>(resolved,hq,parts);
+                else if (mode == 4) direct512_down_field<true,true><<<grid,256,0,s>>>(resolved,hq,parts);
+                else if (mode >= 5) direct512_down_field<false,true><<<grid,256,0,s>>>(resolved,hq,parts);
+                else direct512_down_field<false,false><<<grid,256,0,s>>>(resolved,hq,parts);
+                check("Q8 down band");
+                return;
+            }
+        }
         direct512_down<TG><<<dim3(256, entries), 256, 0, s>>>(resolved, hq, parts);
         check("direct512/down");
     };
