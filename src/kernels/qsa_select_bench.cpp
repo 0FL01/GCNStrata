@@ -1,4 +1,3 @@
-#include <cstring>
 // src/kernels/qsa_select_bench.cpp - the prompt path's QSA selection (qsa_select.hpp) timed per stage, block scores
 // (the warp kernel and the fast one: tensor cores, or the FP32 tiled kernel on CUDA below sm_80) and top-k, for a batch of consecutive queries at a given context, and
 // the two scorers compared: score difference and how many selections differ (GPU, synthetic, no model).
@@ -93,7 +92,19 @@ int main(int argc, char** argv) {
                 std::memcpy(&bits, &h[i * max_blocks + j], 4);
                 if (bits != 0xffffffffu) { std::fprintf(stderr, "inactive score overwritten\n"); return 2; }
             }
-            for (int64_t j = 0; j < count; ++j) { uint32_t u; std::memcpy(&u, &h[(size_t) (i * max_blocks + j)], 4); x = (x ^ u) * 1099511628211ull; }
+            for (int64_t j = 0; j < count; ++j) {
+                const float score = h[i * max_blocks + j];
+                // Inputs here are finite and small; poison surviving in both
+                // implementations must not make a byte comparison pass.
+                if (!std::isfinite(score)) {
+                    std::fprintf(stderr, "nonfinite active score: query=%lld block=%lld\n",
+                                 (long long)i, (long long)j);
+                    return 2;
+                }
+                uint32_t bits;
+                std::memcpy(&bits, &score, sizeof(bits));
+                x = (x ^ bits) * 1099511628211ull;
+            }
         }
         if (const char* path = std::getenv("QSA_BENCH_SCORE_DUMP")) {
             // Include poisoned inactive tails: compare full strides to an independent control build.
