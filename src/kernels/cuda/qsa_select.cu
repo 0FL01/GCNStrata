@@ -2007,7 +2007,7 @@ bool qsa_screen_prefill(const float* pooled, const float* dead, const float* que
 #endif
 
 void qsa_block_scores(const float* pooled, const float* dead, const float* q_idx, const int32_t* steps, int64_t nq,
-                      int64_t max_blocks, const QsaShapes& s, float* scores, void* stream, int64_t active_blocks, bool long_select) {
+                      int64_t max_blocks, const QsaShapes& s, float* scores, void* stream, int64_t active_blocks, bool octet_eligible) {
     if (nq <= 0) return;
     if (s.idx_dim != IDX_DIM || s.idx_n_head != IDX_HEADS || s.idx_block != R || nq > 65535) {
         std::fprintf(stderr, "qsa_block_scores: unsupported indexer geometry\n");
@@ -2020,7 +2020,7 @@ void qsa_block_scores(const float* pooled, const float* dead, const float* q_idx
             const char* v = std::getenv("STRATA_QSA_OCTET");
             return v && std::strcmp(v, "1") == 0;
         }();
-        if (long_select && octet && scores_thread_arch() == 3) {
+        if (octet_eligible && octet && scores_thread_arch() == 3) {
             static thread_local unsigned seen = 0;
             if (!(seen & (1u << nq))) {
                 seen |= 1u << nq;

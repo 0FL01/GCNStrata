@@ -72,7 +72,7 @@ int main(int argc, char** argv) {
     ck(cudaMalloc(&ids_new, (size_t) (nq * cap) * 4), "malloc");
     const int64_t active = steps[(size_t) ((nq - 1) * k::kStepCount + k::kStepNBid)] + 1;
     if (std::getenv("QSA_BENCH_DECODE")) {   // a decode window's call: no block count (block_scores_multi_kernel)
-        auto run_dec = [&] { k::qsa_block_scores(d_pooled, d_dead, d_q, d_steps, nq, max_blocks, s, sc_old, nullptr, -1, ctx > 65536); };
+        auto run_dec = [&] { k::qsa_block_scores(d_pooled, d_dead, d_q, d_steps, nq, max_blocks, s, sc_old, nullptr, -1, true); };
         ck(cudaMemset(sc_old, 0xff, nq * max_blocks * sizeof(float)), "poison");
         run_dec();
         ck(cudaDeviceSynchronize(), "sync");
