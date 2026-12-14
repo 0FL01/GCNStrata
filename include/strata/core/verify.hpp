@@ -681,9 +681,14 @@ private:
     bool run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool, void* user, int32_t* out, std::string& err);
     bool top_launch(int T, std::string& err);
     bool top_finish(int T, std::string& err);
+    // The resident cyclic graph owns the selector nodes, not the head helpers.
+    bool long_select_ = false;
+    cudaGraphExec_t long_exec_[3][9] = {};
     cudaGraphExec_t& window_exec(int T) {
-        if (sample_active(T)) return sample_exec_[T];
-        return (top_active(T) || tap_graph(T)) ? top_exec_[T] : (ar_off_ ? exec_nr_[T] : exec_[T]);
+        if (sample_active(T)) return long_select_ ? long_exec_[2][T] : sample_exec_[T];
+        const bool compact = top_active(T) || tap_graph(T);
+        if (long_select_) return long_exec_[compact][T];
+        return compact ? top_exec_[T] : (ar_off_ ? exec_nr_[T] : exec_[T]);
     }
     int hs_n_ = 0;                       ///< candidates; 0: the head is not split here
     int hs_m_ = 0;                       ///< slots
