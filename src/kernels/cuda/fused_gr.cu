@@ -1417,7 +1417,7 @@ __device__ __forceinline__ float xor8(float v) {
 __device__ __forceinline__ void one_wait(unsigned* w, unsigned target);
 // k0, TT (the one-kernel read): the tokens k0 .. k0 + TT - 1 of the read (TT 0: all m.T of them, k0 0); each token's
 // outputs are computed exactly as when the block runs every token (the weights are only re-read)
-template <bool ONE, int TT = 0, int TilePass = 0, bool Forward = false>
+template <bool ONE, int TT = 0, int TilePass = 0, bool Forward = false, bool StageX = false>
 __device__ __forceinline__ void up_fast_body(const GrMulti& m, const int bx, float* lo_s, float* g_s, unsigned* sync_w,
                                              const unsigned sync_n, const int k0 = 0) {
     float (*lo)[LR] = reinterpret_cast<float (*)[LR]>(lo_s);
@@ -1450,6 +1450,21 @@ __device__ __forceinline__ void up_fast_body(const GrMulti& m, const int bx, flo
         for (int p = 0; p < 2; ++p)
             if (!Forward && j < T) rsc[p] = m.a[k0 + j].rs[(grp + 32 * p) / UPM_COLS];
     }
+    if constexpr (StageX) {
+        static_assert(Forward && TT == 1 && (TilePass == 1 || TilePass == 2));
+        // Down acquired norm and published it transitively. Fetch both XN
+        // stripes here, not as eight sparse loads after the dot products.
+        // The existing lo barrier guards g, then each winner replaces only
+        // its own element. Pass 2 receives the second half of this buffer.
+        if constexpr (TilePass == 1) {
+            if (t < 2 * HC * UPM_COLS) {
+                const int stripe = t / (HC * UPM_COLS);
+                const int c = t / UPM_COLS % HC;
+                const int i = c * N + d0 + stripe * UPM_COLS + t % UPM_COLS;
+                g_s[t] = m.xn[size_t(k0) * D + i];
+            }
+        }
+    }
     if constexpr (TilePass != 2)
         for (int i = t; i < T * LR; i += THREADS) lo[i / LR][i % LR] = m.a[k0 + i / LR].lo[i % LR];
     __syncthreads();
@@ -1472,7 +1487,8 @@ __device__ __forceinline__ void up_fast_body(const GrMulti& m, const int bx, flo
         if (j < T) {
             if constexpr (Forward) {
                 // Both passes follow the Down acquire and its transitive norm fence.
-                g[j][c][dd] = m.xn[(size_t) (k0 + j) * D + i] * sigmoidf_(mine);
+                const float xn = StageX ? g[j][c][dd] : m.xn[(size_t) (k0 + j) * D + i];
+                g[j][c][dd] = xn * sigmoidf_(mine);
                 continue;
             }
             float x0 = rv[p];
@@ -1562,7 +1578,7 @@ __device__ __forceinline__ void one_quant32(const FusedGrArgs& a, int group, flo
     if (!lane) out.ds = q8_1_ds(scale, sum);
 }
 
-template <int T, bool UP, int UPT, bool UCOL = true, bool Tile32 = false, bool Forward = false>
+template <int T, bool UP, int UPT, bool UCOL = true, bool Tile32 = false, bool Forward = false, bool StageX = false>
 __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMulti m) {
     extern __shared__ __align__(16) float4 hbuf[];   // down: 2 x [2][160] float4 (one token); up: lo [UPT][LR], g [UPT][HC][16]
     static_assert(T % UPT == 0, "whole up token groups");
@@ -1626,8 +1642,8 @@ __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMu
             // prefetch just the first 64 rows. Second pass reuses immutable lo.
             static_assert(LR + 2 * HC * UPM_COLS <= 2 * H_TILE);
             float* g = sm + LR;
-            up_fast_body<true, 1, 1, Forward>(m, 2 * bx, sm, g, sy + 16 + k0, ONE_ND, k0);
-            up_fast_body<true, 1, 2, Forward>(m, 2 * bx + 1, sm, g + HC * UPM_COLS, nullptr, 0, k0);
+            up_fast_body<true, 1, 1, Forward, StageX>(m, 2 * bx, sm, g, sy + 16 + k0, ONE_ND, k0);
+            up_fast_body<true, 1, 2, Forward, StageX>(m, 2 * bx + 1, sm, g + HC * UPM_COLS, nullptr, 0, k0);
             __syncthreads();
             if (threadIdx.x < 32) {
                 const int lane = threadIdx.x;
@@ -1658,7 +1674,14 @@ void launch_tile32(const GrMulti& m, cudaStream_t st) {
         return true;
     }();
     constexpr size_t smem = 2 * H_TILE * sizeof(float);
-    if (direct) gr_one_kernel<2,true,1,true,true,true><<<blocks, THREADS, smem, st>>>(m);
+    static const bool stage_x = [] {
+        const char* e = std::getenv("STRATA_FIELD_HC_STAGE_X");
+        if (!e || std::strcmp(e, "1")) return false;
+        std::fprintf(stderr, "Tile32 staged XN requested\n");
+        return true;
+    }();
+    if (direct && stage_x) gr_one_kernel<2,true,1,true,true,true,true><<<blocks, THREADS, smem, st>>>(m);
+    else if (direct) gr_one_kernel<2,true,1,true,true,true><<<blocks, THREADS, smem, st>>>(m);
     else gr_one_kernel<2,true,1,true,true><<<blocks, THREADS, smem, st>>>(m);
 }
 #endif
