@@ -16,12 +16,12 @@ Original rollback: first shard at revision `660ec6cb76afef682697c24d03c331ee2d9c
 
 ## Current work — full Q8 target, 2026-12-14
 
-**Installed: [Orca v3 (D)](2026-12-14-q8-orca.md)**, Q8 Direct J24 sampled TP4 `28126ceb…`, JSON `ba14b881…`, own pack. Only routed Down banks 20–39 differ from original Swift A. Development: 1/2 each, common TTCR 188.073→99.151 s. Single blind issue: A failed 89/90; D solved 90/90 in 299.481 s despite slower decode. Small sample; no inference of general speedup. [Own capacity, deployment and rollback](../OPERATIONS.md#current-production). Rebind both field arms to D; do not combine this model decision with a runtime change.
+**Installed: [Orca v3 (D)](2026-12-14-q8-orca.md)**, Q8 Direct J24 sampled TP4 `28126ceb…`, JSON `ba14b881…`, own pack. Only routed Down banks 20–39 differ from original Swift A. Development: 1/2 each, common TTCR 188.073→99.151 s. Single blind issue: A failed 89/90; D solved 90/90 in 299.481 s despite slower decode. Small sample; no inference of general speedup. [Own capacity, deployment and rollback](../OPERATIONS.md#current-production). Both frozen field arms use D; do not combine this model decision with a runtime change.
 
 [Field profile and decisions](2026-12-14-q8-field.md). **Do not optimize the sampled head.** Use production telemetry and independently selected real repositories, not known AgentOps or synthetic rates. Separate no-proposal T1 from adaptive streaming decode; measure complete 128/256-token block p10, success, TTCR and correct results per hour including every attempt. Keep the evaluator's blind split sealed until candidate freeze. Existing benchmarks are regression checks only.
 
 1. Reduce compulsory service across sampling modes. 122 long requests: 133.70 t/s; 86.74% verify-through-emit. On a 104K-token development review, T1 65.19 vs ordinary 134.36 t/s. Explicit Down pairing lost despite redundant reads; GU already sees reuse. Do not add a resident bank.
-2. Long QSA selector + octet scores: 134.48→145.06 adaptive, T1 65.35→71.17 on one 104K review. Verify short contexts and graph transitions. Reprice GU/HC/GDN on the remaining path. No release without restored state/STOP, filled 350K, Vision and blind task evidence.
+2. Long QSA selector + octet scores: original Swift T1 65.35→71.17 on a 104K review. [D engineering gates](2026-12-14-q8-field.md#d-engineering-gates--before-blind-solver-2026-12-14-utc): adaptive 125.70→136.27 t/s, transitions, state/STOP, two fills and CPU Vision passed. Require frozen blind pairs before release. Reprice T1, GU/HC/GDN on D separately.
 
 ### Historical context, not active task scores
 

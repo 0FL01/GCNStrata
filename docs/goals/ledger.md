@@ -604,3 +604,7 @@ Direct J24 `777e72e0`, package-lock, xhigh. Neither failed attempt called `check
 ## 2026-12-14 — field trial frozen on D
 
 [Immutable arms, eligibility and limits](2026-12-14-q8-field.md#d-conditioned-engine-comparison--pre-score-freeze-2026-12-14-utc). Four independently eligible issues, eight scheduled attempts. Runtime contrast only; do not score frozen-out fixtures, transfer prior model gates, or merge the independent HC probes into either arm.
+
+## 2026-12-14 — QSA engineering gates on calibrated Swift
+
+[ABBA and capacity](2026-12-14-q8-field.md#d-engineering-gates--before-blind-solver-2026-12-14-utc). `cbaf7712` on D, 125.70→136.27 t/s on one development review, both block p10s up. Own state/recovery, transitions, Vision, two 349K fills passed. Keep `28126ceb…` installed until independent scoring. No extrapolation to task success or TTCR.
