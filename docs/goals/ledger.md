@@ -608,3 +608,7 @@ Direct J24 `777e72e0`, package-lock, xhigh. Neither failed attempt called `check
 ## 2026-12-14 — QSA engineering gates on calibrated Swift
 
 [ABBA and capacity](2026-12-14-q8-field.md#d-engineering-gates--before-blind-solver-2026-12-14-utc). `cbaf7712` on D, 125.70→136.27 t/s on one development review, both block p10s up. Own state/recovery, transitions, Vision, two 349K fills passed. Keep `28126ceb…` installed until independent scoring. No extrapolation to task success or TTCR.
+
+### H-field-window-count — fixed-width slow blocks need more calls
+
+Partial, [original Q8 104K development review](2026-12-14-q8-field.md#fixed-width-tail-attribution-on-original-swift). T6 combined selector/scorer: +1.980 ms/token at 128-token p10 vs mean, +2.100 from extra windows at constant price. Removing ask alone models 158.59 t/s. Reduce compulsory service and remeasure progress separately on calibrated D; not a task result.
