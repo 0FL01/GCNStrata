@@ -17,6 +17,18 @@
 namespace strata::kernels {
 namespace {
 
+// Host dispatch witness at graph capture, not per replay. Require both the
+// score and workspace-backed selector paths on all four owners at n=1,2.
+static void field_dispatch(int kind, int nq) {
+    if (nq < 1 || nq > 2 || !std::getenv("STRATA_FIELD_1468")) return;
+    int device = -1;
+    if (cudaGetDevice(&device) != cudaSuccess || unsigned(device) >= 4) std::exit(1);
+    static std::atomic<unsigned> seen{0};
+    const unsigned bit = 1u << (kind * 8 + device * 2 + nq - 1);
+    if (!(seen.fetch_or(bit, std::memory_order_relaxed) & bit))
+        std::fprintf(stderr, "FIELD_DISPATCH op=%s owner=%d n=%d\n", kind ? "long" : "octet", device, nq);
+}
+
 constexpr int IDX_DIM = 128, IDX_HEADS = 4, R = 4;
 static_assert(IDX_DIM == strata::core::kCompiledGeometry.idx_key_dim && IDX_HEADS == strata::core::kCompiledGeometry.idx_q_heads && R == strata::core::kCompiledGeometry.idx_block,
               "qsa_select is compiled for core/geometry.hpp");
@@ -2021,6 +2033,7 @@ void qsa_block_scores(const float* pooled, const float* dead, const float* q_idx
             return v && std::strcmp(v, "1") == 0;
         }();
         if (long_select && octet && scores_thread_arch() == 3) {
+            field_dispatch(0, int(nq));
             static thread_local unsigned seen = 0;
             if (!(seen & (1u << nq))) {
                 seen |= 1u << nq;
@@ -2310,6 +2323,7 @@ void qsa_block_topk(const float* scores, const int32_t* steps, int64_t nq, int64
             return v && std::strcmp(v, "1") == 0;
         }();
         if (qsa_long_topk_requested() && reach <= 0x0fffffff && workspace && workspace_words >= nq * kQsaLongTopkWords) {
+            field_dispatch(1, int(nq));
             auto* work = static_cast<long_topk::Workspace*>(workspace);
             const dim3 grid(long_topk::Tiles, unsigned(nq));
             auto cs = static_cast<cudaStream_t>(stream);
