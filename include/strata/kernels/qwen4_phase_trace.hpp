@@ -6,7 +6,7 @@ namespace strata::kernels {
 // Diagnostic host launch markers only. Native arithmetic kernel bodies, shapes,
 // dispatch and shared-stream policy are not changed by this observer.
 enum class Q4Phase : int {
-    StageEntry = 0, WaitDone, PayloadDone, HandoffBegin, HandoffDone, StageDone,
+    StageEntry = 0, WaitDone, PayloadDone, HandoffBegin, HandoffDone, StageDone, GroupEntry, CycleEntry, CycleRxEntry,
     LayerBegin = 10, Hc0Begin, Hc0Done, MixerBegin, GdnRecBegin, GdnRecDone,
     QsaAttnBegin, QsaAttnDone, MixerDone, Hc1Begin, Hc1Done, RouterDone,
     SharedBegin, SharedDone, RoutedBegin, RoutedGuDone, RoutedHqDone,
@@ -17,6 +17,14 @@ enum class Q4Phase : int {
     QsaQueryDone, QsaIndexProjectionDone, QsaIndexQueryDone, QsaSelectDone,
     QsaGateDone, QsaOutputInputDone
 };
+// Separate owner-local RX scratch. One producer on the verifier stream;
+// each receive CTA writes a disjoint slot before the next group is started.
+struct Q4CycleRx {
+    static constexpr unsigned Capacity = 4 * (1+2+3+4) * 24;
+    struct Cta { unsigned long long entered, acquired; } sample[Capacity][30];
+    unsigned slot, count;
+};
+Q4CycleRx* qwen4_phase_trace_rx(int device);
 bool qwen4_phase_trace_requested() noexcept;
 bool qwen4_phase_trace_prepare(int device, bool shared_fork, std::string& error);
 // Request boundaries are enqueued on the owner's verifier stream, outside
