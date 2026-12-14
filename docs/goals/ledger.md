@@ -580,3 +580,7 @@ Direct J24 `777e72e0`, package-lock, xhigh. Neither failed attempt called `check
 ## 2026-12-13 — sampled k20 TP4 installed
 
 [Qualification and limitations](2026-12-13-q8-tp4.md). On Q8 Direct J24, all seven common successes faster, unchanged pass set, −3.24% summed TTCR, +5.13% pooled t/s. No all-attempt wall gain. Frozen replay differences only in adaptive counters. Keep full path for unsupported policies. Candidate passed state, poison recovery, 350K and live CPU Vision; J24 is rollback. Next change only BF16 source bytes in isolated packs.
+
+## 2026-12-14 — original BF16 restoration fails Long Horizon promotion
+
+[Experiment, identities and outcomes](2026-12-14-q8-restore.md). Same Q8 sampled TP4 executable, replaced only BF16 extents. Exact requantization and 65K retrieval passed. HC 7/12 trades dispatch for rebill, fewer tokens and −23.2% TTCR across six common successes but p10 down. GDN 6/12, PLE Value 5/12, all 6/12. Do not deploy or repeat unchanged; preserve TP4. No inference of QSA or GDN Z sensitivity from local matrix errors. Reproduction branch `research/q8-bf16` at `825aa327`.
