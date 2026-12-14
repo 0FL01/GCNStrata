@@ -13375,7 +13375,16 @@ int main(int argc, char** argv) {
                 int width, accepted;
                 int64_t produced, end_us, verify_us, commit_us, draft_us;
             };
-            const bool field_t1 = df2 && std::getenv("STRATA_FIELD_T1");
+            // One cold seed, then four real warm requests in one process. Keep the
+            // full ask, selector and sampler; constrain only the prefix verified.
+            static unsigned field_request = 0;
+            static constexpr int field_widths[] = {1, 1, 4, 6, 8};
+            const bool field = std::getenv("STRATA_FIELD_1468") != nullptr;
+            if (field && (!df2 || field_request >= 5 || (resume > 0) != (field_request > 0))) {
+                std::printf("ERR expected cold seed and warm field requests\n"); return 1;
+            }
+            const int field_width = field ? field_widths[field_request++] : 0;
+            const bool field_t1 = df2 && (field_width == 1 || std::getenv("STRATA_FIELD_T1"));
             const bool trace_windows = df2 && std::getenv("STRATA_NUMERIC_WINDOWS");
             std::vector<NumericSpan> spans;
             if (trace_windows) spans.reserve(std::min<int64_t>(max_new, 65536));
@@ -13773,6 +13782,7 @@ int main(int argc, char** argv) {
                         if (df2_T == 0 && df2_k > 0) {
                             const int steps = df2_k;
                             df2_k = df2_pol.choose(df2_margin, steps, df2_fresh_price);
+                            if (field) df2_k = std::min(steps, field_width - 1);
                             df2_k_sum += df2_k;
                             ++df2_k_n;
                         }

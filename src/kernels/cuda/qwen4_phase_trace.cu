@@ -1,4 +1,5 @@
 #include "strata/kernels/qwen4_phase_trace.hpp"
+#include "strata/core/swift_cycle.hpp"
 #include <cuda_runtime.h>
 #include <algorithm>
 #include <array>
@@ -16,16 +17,17 @@
 namespace strata::kernels::phase_trace_detail {
 thread_local Q4PhaseExpertContext expert_context;
 #if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_Q4_PHASE_TRACE_BUILD) && STRATA_Q4_PHASE_TRACE_BUILD
-constexpr unsigned Capacity = 32768, SamplesPerWidth = 48, CalibrationSamples = 32;
+constexpr unsigned Capacity = 131072, SamplesPerWidth = 24, CalibrationSamples = 32;
 struct Record {
     unsigned long long tick;
-    int window, position, width, phase, layer;
-    int route_ids[24];
+    int window, position, width, phase, layer, row, local;
 };
+static_assert(Q4CycleRx::Capacity >= 4 * (1+2+3+4) * SamplesPerWidth);
 struct Control {
     Record* records;
+    Q4CycleRx* rx;
     unsigned count, dropped, window, active;
-    int position, width;
+    int position, width, row, local;
     unsigned decode, warm, warm_only;
     unsigned seen[9], eligible[9], sampled[9];
 };
@@ -40,33 +42,39 @@ __global__ void marker_kernel(Control* c, int phase, int width, int layer, const
         c->active = 0;
         if (!c->decode) return;
         ++c->window;
-        c->width = width;
+        c->width = width; c->row = 0; c->local = width;
         c->position = *pos;
         if (width >= 1 && width <= 8) {
             ++c->seen[width];
             if (!c->warm_only || c->warm) {
                 ++c->eligible[width];
-                if ((width == 2 || width == 3) && c->sampled[width] < SamplesPerWidth) {
+                if ((width == 1 || width == 4 || width == 6 || width == 8) && c->sampled[width] < SamplesPerWidth) {
                     ++c->sampled[width];
                     c->active = 1;
                 }
             }
         }
     }
+    if (phase == int(Q4Phase::CycleRxEntry)) {
+        c->rx->slot = c->active ? c->rx->count++ : Q4CycleRx::Capacity;
+        if (c->active && c->rx->slot >= Q4CycleRx::Capacity) atomicAdd(&c->dropped, 1u);
+    }
     if (!c->active) return;
+    // Only the main stream changes group identity, after the previous
+    // shared stream joined. Head and footer belong to the entire parent.
+    if (phase == int(Q4Phase::GroupEntry)) {
+        c->row = layer; c->local = width;
+    } else if (phase == int(Q4Phase::CycleEntry) || phase == int(Q4Phase::CycleRxEntry)) {
+        c->row = layer % 8; c->local = width; layer /= 8;
+    } else if (phase == int(Q4Phase::HeadBegin) || phase == int(Q4Phase::StageDone)) {
+        c->row = 0; c->local = c->width;
+    }
     const auto tick = static_cast<unsigned long long>(wall_clock64());
     const unsigned i = atomicAdd(&c->count, 1u);
     if (i >= Capacity) { atomicAdd(&c->dropped, 1u); return; }
     Record& r = c->records[i];
     r.tick=tick; r.window=int(c->window); r.position=c->position;
-    r.width=width; r.phase=phase; r.layer=layer;
-    if (phase == int(Q4Phase::RouterDone)) {
-        // Snapshot only. Distinct-route census belongs on the CPU after the
-        // streams drain: quadratic global reads here materially perturb T2/T3.
-        if (route_ids && width>=2 && width<=3)
-            for (int j=0;j<width*8;++j) r.route_ids[j]=route_ids[j];
-        else r.route_ids[0]=-1; // reader must refuse, never infer balance
-    }
+    r.width=c->width; r.row=c->row; r.local=c->local; r.phase=phase; r.layer=layer;
 }
 
 // Same bounded host-bracketed wall-clock protocol qualified by the 12f observer.
@@ -100,6 +108,7 @@ void check(cudaError_t code, const char* operation) {
     if (code != cudaSuccess) throw std::runtime_error(std::string(operation) + ": " + cudaGetErrorString(code));
 }
 struct Owner {
+    Q4CycleRx* rx = nullptr;
     Control* control = nullptr;
     Record* records = nullptr;
     Mailbox* host = nullptr;
@@ -112,6 +121,7 @@ struct Owner {
     ~Owner() {
         if (stream) (void)cudaStreamDestroy(stream);
         if (control) (void)cudaFree(control);
+        if (rx) (void)cudaFree(rx);
         if (records) (void)cudaFree(records);
         if (host) (void)cudaFreeHost(host);
     }
@@ -169,7 +179,11 @@ bool qwen4_phase_trace_prepare(int device, bool shared_fork, std::string& error)
         o->warm_only = warm && !std::strcmp(warm,"1");
         check(cudaMalloc(reinterpret_cast<void**>(&o->records), Capacity * sizeof(Record)), "trace records");
         check(cudaMalloc(reinterpret_cast<void**>(&o->control), sizeof(Control)), "trace control");
-        Control control{}; control.records = o->records; control.warm_only = o->warm_only;
+        if (strata::core::cycle::enabled()) {
+            check(cudaMalloc(reinterpret_cast<void**>(&o->rx), sizeof(Q4CycleRx)), "cycle RX records");
+            check(cudaMemset(o->rx, 0, sizeof(Q4CycleRx)), "cycle RX init");
+        }
+        Control control{}; control.records = o->records; control.warm_only = o->warm_only; control.rx = o->rx;
         check(cudaMemcpy(o->control, &control, sizeof(control), cudaMemcpyHostToDevice), "trace control init");
         check(cudaHostAlloc(reinterpret_cast<void**>(&o->host), sizeof(Mailbox), cudaHostAllocMapped), "clock mailbox");
         check(cudaHostGetDevicePointer(reinterpret_cast<void**>(&o->mapped), o->host, 0), "clock mailbox map");
@@ -207,6 +221,16 @@ bool qwen4_phase_trace_request(bool decode, bool warm, void* stream, std::string
 #else
     (void)decode; (void)warm; (void)stream;
     error = "phase trace is not compiled"; return false;
+#endif
+}
+Q4CycleRx* qwen4_phase_trace_rx(int device) {
+#if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_Q4_PHASE_TRACE_BUILD) && STRATA_Q4_PHASE_TRACE_BUILD
+    using namespace phase_trace_detail;
+    if (device < 0 || device > 3 || !owners[device] || !owners[device]->rx)
+        throw std::runtime_error("cycle RX observer not prepared");
+    return owners[device]->rx;
+#else
+    (void)device; return nullptr;
 #endif
 }
 void qwen4_phase_trace_mark(Q4Phase phase, int width, int layer, const int32_t* position, void* stream,
@@ -248,37 +272,42 @@ void qwen4_phase_trace_finish(int device) noexcept {
         check(cudaMemcpy(&c, o.control, sizeof(c), cudaMemcpyDeviceToHost), "read phase control");
         std::vector<Record> records(std::min(c.count, Capacity));
         if (!records.empty()) check(cudaMemcpy(records.data(), o.records, records.size() * sizeof(Record), cudaMemcpyDeviceToHost), "read phase records");
-        std::fprintf(stderr, "Q4PHASE meta gpu=%d version=6 nominal_khz=%d resolution_ns=%llu capacity=%u limit=%u windows=%u count=%u dropped=%u shared_fork=%d warm_only=%d\n",
+        std::fprintf(stderr, "Q4PHASE meta gpu=%d version=9 nominal_khz=%d resolution_ns=%llu capacity=%u limit=%u windows=%u count=%u dropped=%u shared_fork=%d warm_only=%d\n",
                      device, o.nominal_khz, o.resolution_ns, Capacity, SamplesPerWidth, c.window, c.count, c.dropped, int(o.shared_fork), int(o.warm_only));
         for (int t = 1; t <= 8; ++t)
             std::fprintf(stderr, "Q4PHASE width gpu=%d T=%d seen=%u eligible=%u sampled=%u\n", device, t, c.seen[t], c.eligible[t], c.sampled[t]);
         for (const auto& b : o.brackets)
             std::fprintf(stderr, "Q4PHASE cal gpu=%d side=%d ordinal=%d before=%llu tick=%llu after=%llu\n",
                          device, b.side, b.ordinal, b.before, b.tick, b.after);
+        std::unique_ptr<Q4CycleRx> rx;
+        unsigned rx_index = 0;
+        if (o.rx) {
+            rx = std::make_unique<Q4CycleRx>();
+            check(cudaMemcpy(rx.get(), o.rx, sizeof(Q4CycleRx), cudaMemcpyDeviceToHost), "read cycle RX");
+            if (rx->count > Q4CycleRx::Capacity) throw std::runtime_error("cycle RX overflow");
+        }
         for (const auto& r : records) {
-            std::fprintf(stderr, "Q4PHASE sample gpu=%d tick=%llu window=%d pos=%d T=%d phase=%d layer=%d\n",
-                         device, r.tick, r.window, r.position, r.width, r.phase, r.layer);
-            if (r.phase == int(Q4Phase::RouterDone)) {
-                int count[4]{}, distinct[4]{};
-                bool invalid=r.width<2 || r.width>3;
-                for (int j=0;!invalid && j<r.width*8;++j) {
-                    const int id=r.route_ids[j];
-                    if (id<0 || id>=256) {invalid=true;break;}
-                    ++count[id%4];
-                    bool first=true;
-                    for (int k=0;k<j;++k) if (r.route_ids[k]==id) {first=false;break;}
-                    if (first) ++distinct[id%4];
+            std::fprintf(stderr, "Q4PHASE sample gpu=%d tick=%llu window=%d pos=%d T=%d row=%d n=%d phase=%d layer=%d\n",
+                         device, r.tick, r.window, r.position, r.width, r.row, r.local, r.phase, r.layer);
+            if (r.phase == int(Q4Phase::CycleRxEntry)) {
+                if (!rx || rx_index >= rx->count || r.local < 1 || r.local > 3)
+                    throw std::runtime_error("cycle RX group inventory");
+                const auto* cta = rx->sample[rx_index++];
+                unsigned long long entered=~0ull, first=~0ull, last=0, longest=0;
+                for (int j=0; j<10*r.local; ++j) {
+                    const auto& x = cta[j];
+                    if (x.entered < r.tick || x.acquired < x.entered)
+                        throw std::runtime_error("cycle RX missing or reversed CTA stamps");
+                    entered = std::min(entered,x.entered);
+                    first = std::min(first,x.acquired);
+                    last = std::max(last,x.acquired);
+                    longest = std::max(longest,x.acquired-x.entered);
                 }
-                if (invalid) count[0]=-1;
-                std::fprintf(stderr, "Q4PHASE route gpu=%d window=%d pos=%d T=%d layer=%d c0=%d c1=%d c2=%d c3=%d d0=%d d1=%d d2=%d d3=%d\n",
-                             device,r.window,r.position,r.width,r.layer,
-                             count[0],count[1],count[2],count[3],distinct[0],distinct[1],distinct[2],distinct[3]);
-                std::fprintf(stderr, "Q4PHASE ids gpu=%d window=%d pos=%d T=%d layer=%d", device,r.window,r.position,r.width,r.layer);
-                for (int j=0;j<24;++j)
-                    std::fprintf(stderr," i%d=%d",j,!invalid && j<r.width*8 ? r.route_ids[j] : -1);
-                std::fprintf(stderr,"\n");
+                std::fprintf(stderr, "Q4PHASE rx gpu=%d window=%d pos=%d T=%d visit=%d row=%d n=%d ctas=%d entered=%llu first=%llu last=%llu longest=%llu\n",
+                             device,r.window,r.position,r.width,r.layer,r.row,r.local,10*r.local,entered,first,last,longest);
             }
         }
+        if (rx && rx->count != rx_index) throw std::runtime_error("cycle RX trailing records");
         std::fprintf(stderr, "Q4PHASE complete gpu=%d count=%u dropped=%u\n", device, c.count, c.dropped);
         owners[device].reset();
         check(cudaSetDevice(previous), "restore finish device");
