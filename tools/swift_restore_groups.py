@@ -21,13 +21,13 @@ FICLONE = 0x40049409
 FICLONERANGE = 0x4020940D
 
 
-def groups():
+def groups(split_routed=False):
     g = {'token_embd.weight': 'input', 'blk.1.ple_value.weight': 'input'}
     for i in range(40):
         out = 'attn_output' if i % 4 == 3 else 'ssm_out'
         g[f'blk.{i}.{out}.weight'] = 'mixer'
         g[f'blk.{i}.ffn_down_shexp.weight'] = 'shared'
-        g[f'blk.{i}.ffn_down_exps.weight'] = 'routed'
+        g[f'blk.{i}.ffn_down_exps.weight'] = f'routed{i // 10}' if split_routed else 'routed'
     return g
 
 
@@ -55,8 +55,8 @@ def restore(src, dst, start, count):
     return count - (right - left)
 
 
-def build(swift, orca, dest, recipes):
-    roles = groups()
+def build(swift, orca, dest, recipes, split_routed=False):
+    roles = groups(split_routed)
     names = set(roles.values())
     for recipe in recipes:
         parts = recipe.split('+')
@@ -97,5 +97,7 @@ if __name__ == '__main__':
     p.add_argument('swift', type=Path)
     p.add_argument('orca', type=Path)
     p.add_argument('dest', type=Path)
+    p.add_argument('--split-routed', action='store_true',
+                   help='replace routed with routed0..routed3 (ten consecutive layers per band)')
     p.add_argument('recipes', nargs='+', help='input, mixer, shared, routed, or a + combination')
     build(**vars(p.parse_args()))
