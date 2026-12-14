@@ -16,11 +16,11 @@ Original rollback: first shard at revision `660ec6cb76afef682697c24d03c331ee2d9c
 
 ## Incident priority — premature termination, 2026-12-14 UTC
 
-Owner paused field pricing. Reproduce the unexpected early stop on deployed D, discriminate target EOS from parser, caller, budget and engine failure, and fix and verify the actual failure without overriding valid stops, tools or explicit limits. Keep metadata only. Verify authenticated streaming, prefix continuation and CPU Vision after release. Do not retry the interrupted blind attempt (`ninthlease`, invalid receipt, no grading). [Evidence](ledger.md#h-q8-premature-stop--native-eos-before-the-budget).
+[Reproduced and guarded in production](2026-12-14-q8-eos.md): D emitted target EOS 248046 inside unclosed reasoning, including full-logit audit. `b10d7c4f` + opt-in JSON `f71e1479…` closes once at a clean boundary. Live JSON and SSE returned content, warm reuse 431/434, CPU Vision and tools passed. Historical 34,516-token stop was native EOS; last parser state unknown. Field pricing paused; do not retry `ninthlease` (invalid receipt, no grading).
 
 ## Current work — full Q8 target, 2026-12-14
 
-**Installed: [Orca v3 (D)](2026-12-14-q8-orca.md)**, Q8 Direct J24 sampled TP4 `28126ceb…`, JSON `ba14b881…`, own pack. Only routed Down banks 20–39 differ from original Swift A. Development: 1/2 each, common TTCR 188.073→99.151 s. Single blind issue: A failed 89/90; D solved 90/90 in 299.481 s despite slower decode. Small sample; no inference of general speedup. [Own capacity, deployment and rollback](../OPERATIONS.md#current-production). Both frozen field arms use D; do not combine this model decision with a runtime change.
+**Installed: [Orca v3 (D)](2026-12-14-q8-orca.md)**, Q8 Direct J24 sampled TP4 `28126ceb…`, JSON `f71e1479…`, own pack. Only routed Down banks 20–39 differ from original Swift A. Development: 1/2 each, common TTCR 188.073→99.151 s. Single blind issue: A failed 89/90; D solved 90/90 in 299.481 s despite slower decode. Small sample; no inference of general speedup. [Own capacity, deployment and rollback](../OPERATIONS.md#current-production). Both frozen field arms use D; do not combine this model decision with a runtime change.
 
 [Field profile and decisions](2026-12-14-q8-field.md). **Do not optimize the sampled head.** Use production telemetry and independently selected real repositories, not known AgentOps or synthetic rates. Separate no-proposal T1 from adaptive streaming decode; measure complete 128/256-token block p10, success, TTCR and correct results per hour including every attempt. Keep the evaluator's blind split sealed until candidate freeze. Existing benchmarks are regression checks only.
 

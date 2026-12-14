@@ -1,12 +1,12 @@
 # Next architecture-agent handover
 
-**Owner priority:** [Calibrated Swift Orca v3](goals/2026-12-14-q8-orca.md) is installed on the same Q8_0 Direct J24 sampled TP4 engine. Use the D-bound Vision gate and pack; original Swift is the immediate rollback. Measure time to correct English reasoning/code results under sampled xhigh, not Q4 token agreement. Keep G32 separate. Q8 is installed. Preserve Q4 R23 for rollback only. The capacity receipt was recovered; do not repeat it. The amude network can drop and self-heals. Lost SSH state does not establish process exit. On reconnect reconcile both leases, Docker, KFD holders, logs, exit receipts and actual service health before resuming; never launch a duplicate. TTCR24 is [archived](goals/2026-12-13-ttcr24.json).
+**Owner priority:** [Calibrated Swift Orca v3](goals/2026-12-14-q8-orca.md) is installed on the same Q8_0 Direct J24 sampled TP4 engine. Use the [EOS-guarded D gate](OPERATIONS.md#current-production) and own pack; immediate rollback is D before the guard, then original Swift. Measure time to correct English reasoning/code results under sampled xhigh, not Q4 token agreement. Keep G32 separate. Q8 is installed. Preserve Q4 R23 for rollback only. The capacity receipt was recovered; do not repeat it. The amude network can drop and self-heals. Lost SSH state does not establish process exit. On reconnect reconcile both leases, Docker, KFD holders, logs, exit receipts and actual service health before resuming; never launch a duplicate. TTCR24 is [archived](goals/2026-12-13-ttcr24.json).
 
 **Long-term objective:** a substantially more efficient multi-GPU inference architecture capable of ≥200 generated tokens/s, single stream, on correctly completed real AgentOps tasks. Improve TTCR and prefill; retain actual 350K continuation, deterministic own state and working warm prefix reuse.
 
 **PP4 is the production baseline, not an architectural requirement.** Execution architecture, ownership, scheduling, memory layout, speculative verification and arithmetic may be replaced. Architectural R&D is active; use the goal for the latest measured decisions.
 
-**Current priority:** [field Q8 target service](goals/2026-12-14-q8-field.md), no more sampled-head work. Keep holdout sealed. Known AgentOps and synthetic cases are not primary performance evidence.
+**Paused for the [EOS incident](goals/2026-12-14-q8-eos.md), do not retry the invalid blind attempt:** [field Q8 target service](goals/2026-12-14-q8-field.md), no more sampled-head work. Keep holdout sealed. Known AgentOps and synthetic cases are not primary performance evidence.
 
 ## Access and source
 

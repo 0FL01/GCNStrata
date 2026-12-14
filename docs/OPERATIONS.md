@@ -4,6 +4,14 @@ Installed control plane on amude: `/home/radneon/strata/stratactl`. Source main 
 
 ## Current production
 
+**2026-12-14 23:06 UTC — [Orca v3 + guarded reasoning EOS](goals/2026-12-14-q8-eos.md)**. Identical ELF, pack, model, CPU Vision and cache policy to D below. The only JSON delta is `reasoning_close_retry: true`. `serve/server.py` from `b10d7c4f` is separately mounted read-only over the existing `/src/serve` mount. Do not edit the deployment checkout's unmounted server.
+
+- Compose `197ffc59190950e8606ed80ca493319ee99d6a4998a2ec12c746253b2e90dee5`, JSON `configs/swift-qwen4-35b-a3b-q8-orca3-vision-cache6-20261214-eos-v2.json` `f71e147997bdbae6f48a83e21264b4d1dc9d7902bff973b857e81ef13b7725c3`, `releases/serve-eos-49516399/server.py` `49516399d90e4ae6c2ab67edf63ccdb98ed1ea06366443ea9b8d693429ff027d`.
+- From `~/strata`: `sha256sum -c ../models-nvme/stop24/installed`, `./stratactl status`, `docker exec strata-api sha256sum /src/serve/server.py`. Under both exclusive locks (9/8), idle: `python3 -IB ~/models-nvme/stop24/post.py post swift-qwen4-35b-a3b-q8-orca3-vision-cache6-20261214-eos-v2.json`. Old `field24/leaseD` is pinned to pre-guard D, not this selection.
+- Idle rollback under locks: `./stratactl rollback compose.yaml.before-eos-49516399`, verify D pins below, Compose `config -q`, loaded health and D's own authenticated gate. This removes the overlay and selects the untouched old JSON.
+
+### Previous Orca v3 — D without EOS recovery
+
 **2026-12-14 16:40 UTC — [Swift Q8 Orca v3, model-only](goals/2026-12-14-q8-orca.md#promotion--2026-12-14-1640-utc)**. Same sampled TP4 `6e3f21de` ELF `28126ceb4043bd2fc266ef0b5c50a1601a15e31571aefb39ec20c1513ce9e7ff`, client name, IQ4_NL, Dymoo, resident CPU Vision, 350K and cache6/16384. Model identity is **not** the client name or ELF alone.
 
 - Compose `69bcfd84006479d99c231697ff571e23eacb362e6a2420e8d0db48aa185a96a3`, `configs/swift-qwen4-35b-a3b-q8-orca3-vision-cache6-20261214-v1.json` SHA-256 `ba14b88113300cd9ae3a7fef158f21dd88b512cf72016fa533821736b0a0dc78`. Check `./stratactl status` and actual Docker/KFD owners.
