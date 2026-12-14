@@ -1487,13 +1487,18 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
     static const bool front_on = gfx906_opt_in("STRATA_QSA_FRONT") && gfx906_opt_in("STRATA_Q4_Q8_POLICY") &&
                                  gfx906_opt_in("STRATA_Q4_INDEX512");
-    // Reject the whole odd window, including any trailing pairs in T5/T7.
-    const bool qsa_pairs = front_on && qwen4_micro_pipeline_setting() == 4 && T >= 2 && T <= 8 && T == 2 * G &&
+    // T1 means the complete cyclic window, never a singleton group in a wider window.
+    static const bool t1_on = gfx906_opt_in("STRATA_QSA_T1");
+    const bool qsa_window = qwen4_micro_pipeline_setting() == 4 &&
         !loop_steps_ && !batch_rec_ && !side_mixer && !df_branch_ && !dense_config.requested && !dense_peers_.enabled() &&
         !ep4 && !ep_helper_.enabled() && !phase_trace && !micro_trace && g.n_layers == 40 && N == 2048 &&
         NH == 16 && HD == 256 && NKV == 2 && IQ == 4 && ID == 128;
+    const bool qsa_pairs = front_on && qsa_window && T >= 2 && T <= 8 && T == 2 * G;
+    const bool qsa_one = t1_on && qsa_window && cyclic && ar_on() && T == 1 && G == 1 && !remote_opt_;
     static const bool rope2 = gfx906_opt_in("STRATA_SWIFT_ROPE2");
     int front_pairs = 0, rope_pairs = 0;
+#else
+    constexpr bool qsa_one = false;
 #endif
     // ---------------------------------------------------------------- pre(l, group): up to the ring
     auto pre = [&](int64_t l, int grp) -> bool {
@@ -2029,16 +2034,19 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     return w->native_type == 8 && w->native_data && w->ne0 == in && w->ne1 == out;
                 };
                 // Admit all three fusions together before skipping any original projection.
-                if (qsa_pairs && qb && n == 2 && q8_matrix(wq, 2048, 8192) && q8_matrix(wk, 2048, 512) &&
+                const bool single = qsa_one && front_on && n == 1 && dec_batch && native_qsa_enabled() &&
+                                    native_rope_enabled() && !st.kv_q4 && !sidem && !side_proj;
+                if (((qsa_pairs && qb && n == 2) || single) &&
+                    q8_matrix(wq, 2048, 8192) && q8_matrix(wk, 2048, 512) &&
                     q8_matrix(wv, 2048, 512) && q8_matrix(wo, 4096, 2048) && wiq->data && wik->data &&
                     wiq->ne0 == N && wik->ne0 == N && wiq->ne1 == 512 && wik->ne1 == 128) {
                     fused_front = native_qsa_front2(wq->native_data, wk->native_data, wv->native_data, xq_,
-                                                    qfull_ + tb * 8192, kcur_ + tb * 512, vcur_ + tb * 512, cs);
+                                                    qfull_ + tb * 8192, kcur_ + tb * 512, vcur_ + tb * 512, cs, single);
                     if (fused_front) {
                         bf16_qsa_index2(mixed_ + tb * N, (const uint16_t*) wiq->data, (const uint16_t*) wik->data,
-                                        qidx_ + tb * 512, idx_raw + tb * 128, cs);
-                        // Both projections actually issued on cs. qsa_pairs excludes LoRA loops,
-                        // batch slots and odd windows; stage_inputs repeats positions across heads.
+                                        qidx_ + tb * 512, idx_raw + tb * 128, cs, single);
+                        // Both projections actually issued on cs. qsa_window excludes LoRA loops,
+                        // batch slots and mixed windows; stage_inputs repeats positions across heads.
                         auto gamma = [](const WeightRef* w, int width) {
                             return w->data && w->kind == WeightKind::F32 && w->elements == width &&
                                    w->bytes == sizeof(float) * width;
@@ -2048,7 +2056,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                             fused_rope = native_front_rope2(qfull_ + tb * 8192, qcur_ + tb * 4096,
                                 kcur_ + tb * 512, qidx_ + tb * 512, (const float*) wqn->data, (const float*) wkn->data,
                                 (const float*) wiqn->data, pos_ + tb * NH, pos_k + tb * NKV, pos_i + tb * IQ,
-                                EPS, rope_scaling(), cs);
+                                EPS, rope_scaling(), cs, single);
                             if (fused_rope && ++rope_pairs == 1)
                                 std::fprintf(stderr, "SWIFT_ROPE2 capture dev=%d T=%d groups=%d\n", device_, T, G);
                         }
@@ -2086,7 +2094,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     }
                 };
                 auto idx_query = [&](cudaStream_t ns) {
-                    if (qb) {
+                    if (qb || fused_front) {
                         if (!fused_front)
                             bf16_gemv_fp32_mmvf_multi(mixed_ + tb * N, N, (const uint16_t*) wiq->data, qidx_ + tb * IQ * ID,
                                                       IQ * ID, N, IQ * ID, n, ns);
@@ -2125,7 +2133,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                                      (int) (NH * 2 * HD), n, ns);
                     if (!lora(LoopTarget::QsaQ,xm,N,qfull_+tb*NH*2*HD,NH*2*HD)) return false;
                     phase_stamp(Q4Phase::QsaQueryProjectionDone, int(l));
-                    if (qb) {
+                    if (qb || fused_front) {
                         if (fused_rope) { /* qcur_ ready; keep optional rotation below */ }
                         else if (fuse_nr) {   // the q/gate split reads q straight out of the q|gate rows (stride 2 * HD)
                             native_qsa_rms_norm_rope(qfull_ + tb * NH * 2 * HD, (int) (2 * HD), (const float*) wqn->data,
@@ -2346,14 +2354,14 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 if (qbr) join(0);   // the query, for attention
                 const QsaAttnPools pools = qsa_attn_pools(st);
                 qsa_decode_attn_batch(qcur_ + tb * NH * HD, pools, sel_ + (size_t) tb * cap_, step_ + tb * kStepCount, cap_,
-                                      s, attn_scratch_ + (size_t) tb * attn_scratch_floats_, attn_ + tb * NH * HD, n, cs);
+                                      s, attn_scratch_ + (size_t) tb * attn_scratch_floats_, attn_ + tb * NH * HD, n, cs, qsa_one);
                 }
                 stamp(l, 13, grp);
                 phase_stamp(Q4Phase::QsaAttnDone, int(l));
                 if (st.kv_rot || st.kv_hybrid) fwht256_inplace_cuda(attn_ + tb * NH * HD, (int64_t) n * NH, cs);   // back: H^-1 = H
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
                 if (fused_front) {
-                    native_qsa_gate_q8_2(attn_ + tb * 4096, qfull_ + tb * 8192, xq_, cs);
+                    native_qsa_gate_q8_2(attn_ + tb * 4096, qfull_ + tb * 8192, xq_, cs, n == 1);
                     il_ready = false;
                     if (++front_pairs == 1)
                         std::fprintf(stderr, "QSA_FRONT capture dev=%d T=%d groups=%d qkv=1 index=1 gate=1\n", device_, T, G);

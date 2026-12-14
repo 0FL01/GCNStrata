@@ -2,11 +2,15 @@
 // Adapted from the cell-probability probe; input generation and full-byte dump are unchanged.
 // Build/link in the project with strata_kernels + hip::host (or its HIP runtime target).
 // Usage: gfx906_qsa_query_swizzle_probe [nq=32] [ctx=65536] [reps=20] [output.bin] [--masked-pages]
-// G8 n2: --fixed-cap uses stride 2051 and writes output.bin.scratch for cross-process cmp.
+// G8 n1/n2: --fixed-cap uses stride 2051 and writes output.bin.scratch for cross-process cmp.
 // Optional --first-ctx N (0 for an empty row) and --shuffle-ids stress asymmetric and non-sorted rows.
 // Output path may instead be supplied by STRATA_QSA_PROBE_OUT. It is required.
 // Run candidate environment settings in SEPARATE processes: the dispatcher caches them.
 // No prompt-attention entry point, architecture skip, model loading, or repository writes.
+#include "strata/kernels/bf16_gemv.hpp"
+#include "strata/kernels/native_mmvq.hpp"
+#include "strata/kernels/native_qsa.hpp"
+#include "strata/kernels/native_rope.hpp"
 #include "strata/kernels/qsa.hpp"
 #include "strata/kernels/qsa_decode_attn.hpp"
 
@@ -109,18 +113,19 @@ std::vector<float> read_checked(const Device<float>& storage, size_t count) {
     return std::vector<float>(host.begin() + kGuard, host.begin() + kGuard + count);
 }
 
-// Include inactive chunks, both 64-float row pads and both allocation guards.
+// Include inactive chunks, all 64-float row pads and both allocation guards.
 // The chunk pass initializes m/l even for empty chunks but leaves their acc untouched.
 std::vector<uint32_t> read_scratch(const Device<float>& buf, size_t stride,
                                    const std::vector<int32_t>& steps, int chunks) {
     constexpr int heads = 16, hd = 256;
     const size_t slots = size_t(chunks) * heads;
     if (stride != slots * (hd + 2) + kGuard) fail("G8 scratch stride");
-    std::vector<uint32_t> words(2 * stride + 2 * kGuard);
+    const size_t span = (steps.size() / k::kStepCount) * stride;
+    std::vector<uint32_t> words(span + 2 * kGuard);
     HIP_CHECK(hipMemcpy(words.data(), buf.p, words.size() * sizeof(uint32_t), hipMemcpyDeviceToHost));
     for (size_t i = 0; i < words.size(); ++i) {
         bool written = false;
-        if (i >= kGuard && i < kGuard + 2 * stride) {
+        if (i >= kGuard && i < kGuard + span) {
             const size_t row = (i - kGuard) / stride, offset = (i - kGuard) % stride;
             if (offset < slots * hd) {
                 const int chunk = int(offset / (hd * 8) % chunks);
@@ -136,6 +141,87 @@ std::vector<uint32_t> read_scratch(const Device<float>& buf, size_t stride,
     return words;
 }
 
+#if defined(STRATA_GEOMETRY_Q4_LITE)
+// Standalone --front-t1: compare each boundary with the unbatched verifier,
+// including the FP16 sum in each gate Q8_1 block. No model or prompt required.
+int front_t1() {
+    Rng rng;
+    auto floats = [&](int n) {
+        std::vector<float> x(n);
+        for (auto& f : x) f = (int(rng.below(8192)) - 4096) / 4096.f;
+        return x;
+    };
+    auto bf = [&](int rows) {
+        std::vector<uint16_t> w(rows * 2048);
+        for (auto& v : w) v = (rng.next() & 0x8000) | (0x3980 + rng.below(1024));
+        return w;
+    };
+    auto q8 = [&](int rows) {
+        std::vector<uint16_t> w(rows * 64 * 17);
+        for (size_t j = 0; j < w.size(); ++j) w[j] = j % 17 ? rng.next() : 0x0800 + rng.below(2048);
+        return w;
+    };
+    hipStream_t cs;
+    HIP_CHECK(hipStreamCreate(&cs));
+    auto equal = [&](const char* name, const void* ref, const void* got, size_t bytes) {
+        HIP_CHECK(hipStreamSynchronize(cs));
+        std::vector<unsigned char> a(bytes), b(bytes);
+        HIP_CHECK(hipMemcpy(a.data(), ref, bytes, hipMemcpyDeviceToHost));
+        HIP_CHECK(hipMemcpy(b.data(), got, bytes, hipMemcpyDeviceToHost));
+        const auto diff = std::mismatch(a.begin(), a.end(), b.begin());
+        if (diff.first != a.end()) {
+            std::fprintf(stderr, "%s byte %zu ref=%02x got=%02x\n", name, size_t(diff.first - a.begin()), *diff.first, *diff.second);
+            fail("T1 front parity");
+        }
+    };
+    k::native_mmvq_set_multi_exact(true);
+    Device<float> x(floats(2048)), attn(floats(4096)), gamma(floats(256)), gi(floats(128));
+    Device<uint16_t> wq(q8(8192)), wk(q8(512)), wv(q8(512)), wi(bf(512)), wj(bf(128));
+    Device<unsigned char> xq(k::native_q8_1_bytes(2048));
+    Device<float> q(8192), qr(8192), key(512), kr(512), v(512), vr(512), i(512), ir(512), j(128), jr(128);
+    k::native_quantize_q8_1(x.p, xq.p, 2048, 1, cs);
+    k::native_mmvq(8, wq.p, xq.p, qr.p, 2048, 8192, 1, cs);
+    k::native_mmvq(8, wk.p, xq.p, kr.p, 2048, 512, 1, cs);
+    k::native_mmvq(8, wv.p, xq.p, vr.p, 2048, 512, 1, cs);
+    if (!k::native_qsa_front2(wq.p, wk.p, wv.p, xq.p, q.p, key.p, v.p, cs, true)) fail("T1 front declined");
+    equal("Q", qr.p, q.p, 8192 * sizeof(float));
+    equal("K", kr.p, key.p, 512 * sizeof(float));
+    equal("V", vr.p, v.p, 512 * sizeof(float));
+    k::bf16_gemv_fp32_mmvf(x.p, wi.p, ir.p, 2048, 512, cs);
+    k::bf16_gemv_fp32_mmvf(x.p, wj.p, jr.p, 2048, 128, cs);
+    k::bf16_qsa_index2(x.p, wi.p, wj.p, i.p, j.p, cs, true);
+    equal("index Q", ir.p, i.p, 512 * sizeof(float));
+    equal("index K", jr.p, j.p, 128 * sizeof(float));
+    Device<float> out(4096), ref(4096);
+    Device<int> pos(std::vector<int>(16, 349999));
+    constexpr float eps = 1e-6f;
+    const k::RopeScaling scaling{};
+    auto norm = [&](float* a, float* g, int rows, int width) {
+        k::native_qsa_rms_norm_weighted(a, g, a, width, rows, eps, cs);
+        k::native_rope_apply(a, a, rows, width, 64, scaling, pos.p, cs);
+    };
+    HIP_CHECK(hipMemcpy2DAsync(ref.p, 256 * sizeof(float), qr.p, 512 * sizeof(float), 256 * sizeof(float), 16,
+                              hipMemcpyDeviceToDevice, cs));
+    norm(ref.p, gamma.p, 16, 256);
+    norm(kr.p, gamma.p, 2, 256);
+    norm(ir.p, gi.p, 4, 128);
+    if (!k::native_front_rope2(q.p, out.p, key.p, i.p, gamma.p, gamma.p, gi.p, pos.p, pos.p, pos.p,
+                               eps, scaling, cs, true)) fail("T1 RoPE declined");
+    equal("RoPE Q", ref.p, out.p, 4096 * sizeof(float));
+    equal("RoPE K", kr.p, key.p, 512 * sizeof(float));
+    equal("RoPE index", ir.p, i.p, 512 * sizeof(float));
+    const size_t bytes = k::native_q8_1_bytes(4096);
+    Device<unsigned char> gate(bytes), gr(bytes);
+    k::native_qsa_gate_apply(attn.p, qr.p, ref.p, 16, 256, cs);
+    k::native_quantize_q8_1(ref.p, gr.p, 4096, 1, cs);
+    k::native_qsa_gate_q8_2(attn.p, q.p, gate.p, cs, true);
+    equal("gate Q8_1", gr.p, gate.p, bytes);
+    HIP_CHECK(hipStreamDestroy(cs));
+    std::puts("T1 QKV, index Q/K, RoPE Q/K/index and gate Q8_1 byte parity PASS");
+    return 0;
+}
+#endif
+
 int run(int64_t nq, int64_t ctx, int reps, const char* output, bool masked,
         bool fixed, int64_t first_ctx, bool shuffle) {
     if (ctx < nq) fail("ctx must be >= nq (query positions are ctx-nq through ctx-1)");
@@ -149,8 +235,8 @@ int run(int64_t nq, int64_t ctx, int reps, const char* output, bool masked,
         fail("unexpected model geometry");
     const int64_t hd = s.head_dim, nh = s.n_head, nkvh = s.n_head_kv, ps = s.page_size;
     const int64_t pages = (ctx + ps - 1) / ps, rows = pages * nkvh * ps;
-    const bool check = nh == 16 && nq == 2;
-    if ((fixed || shuffle || first_ctx >= 0) && !check) fail("row options require G8 and nq=2");
+    const bool check = nh == 16 && (nq == 1 || nq == 2);
+    if ((fixed || shuffle || first_ctx >= 0) && !check) fail("row options require G8 and nq=1 or 2");
     if (first_ctx > ctx) fail("first context exceeds allocated pool");
     const int64_t cap = fixed ? 2051 : k::qsa_selection_width(ctx, s);
     const size_t count = size_t(nq) * size_t(nh * hd);
@@ -182,6 +268,7 @@ int run(int64_t nq, int64_t ctx, int reps, const char* output, bool masked,
         const int64_t nkv = (i == 0 && first_ctx >= 0) ? first_ctx : ctx - nq + i + 1;
         if (!nkv) continue;  // all-zero step record, all chunks empty
         const int64_t width = k::qsa_selection_width(nkv, s);
+        if (width > cap) fail("selection exceeds probe capacity");
         k::qsa_step_fill(steps.data() + i * k::kStepCount, nkv - 1, s);
         int32_t* sel = ids.data() + i * cap;
         if (width == nkv) {
@@ -251,7 +338,7 @@ int run(int64_t nq, int64_t ctx, int reps, const char* output, bool masked,
         for (int64_t t = 0; t < nq; t += kBatch)
             k::qsa_decode_attn_batch(dq.p + t * nh * hd, pools, dids.p + t * cap,
                 dsteps.p + t * k::kStepCount, cap, s, scratch.p + kGuard, dout.p + kGuard + t * nh * hd,
-                std::min(kBatch, nq - t), nullptr);
+                std::min(kBatch, nq - t), nullptr, nq == 1);
         HIP_CHECK(hipGetLastError());
     };
     launch();
@@ -302,7 +389,8 @@ int run(int64_t nq, int64_t ctx, int reps, const char* output, bool masked,
             if (std::fclose(f) || n != actual.size()) fail("cannot write scratch output");
         }
         std::printf("PASS G8 scalar output, acc/m/l, pads and guards; QSA_ROW=%s widths=%d,%d shuffled=%d\n",
-                    env("STRATA_GFX906_QSA_ROW"), steps[k::kStepWidth], steps[k::kStepCount + k::kStepWidth], int(shuffle));
+                    env("STRATA_GFX906_QSA_ROW"), steps[k::kStepWidth],
+                    nq == 2 ? steps[k::kStepCount + k::kStepWidth] : -1, int(shuffle));
     }
     const uint64_t output_hash = hash_bytes(14695981039346656037ull, result.data(), count * sizeof(float));
     std::FILE* file = std::fopen(output, "wb");
@@ -333,6 +421,9 @@ int run(int64_t nq, int64_t ctx, int reps, const char* output, bool masked,
 
 int main(int argc, char** argv) {
     try {
+#if defined(STRATA_GEOMETRY_Q4_LITE)
+        if (argc == 2 && std::strcmp(argv[1], "--front-t1") == 0) return front_t1();
+#endif
         std::vector<const char*> args;
         bool masked = false, fixed = false, shuffle = false;
         int64_t first_ctx = -1;

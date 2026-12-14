@@ -8,6 +8,10 @@ Full Swift Q8_0 Direct is the model baseline. Q4_K_M R23 is a historical control
 
 Cache6 is required. See [operations](../OPERATIONS.md) for active identity and rollback.
 
+## Research pending — cyclic Q8 T1 QSA (field24-one)
+
+Parent field24-phase2 first QSA: T1/T2 front 164/90 µs and attention 98/59 µs. Test whether removing the singleton fallback helps T1 on gfx906, not whether T2 timings predict T1. `STRATA_QSA_T1=1` admits only a full T=G=1 cyclic resident window with the existing QSA_FRONT, Q4_Q8_POLICY, Q4_INDEX512, SWIFT_ROPE2 and GFX906_QSA_ROW switches. No change to wider dispatch, sampling or head. Require byte parity (`gfx906_qsa_query_swizzle_probe --front-t1` and G8 nq=1 scalar checks, including partials/guards), then actual cyclic replay and matched timing before any promotion. No GPU result or deployment on this branch.
+
 ## Preserve under a changed architecture
 
 - Full40 head-sharded EP4 source 6499676c and QSA WIP 9469558c: replacement expert banks, 80 exchanges and useful ownership/state proof. Faster than its prior EP4; not fully qualified or faster against production.

@@ -252,13 +252,14 @@ __device__ __forceinline__ float front_sum(float v) {
 // Two adjacent heads per CTA. Their angle is identical, so only lanes 0..31
 // evaluate it, once for both heads. Keep norm<256>'s two XOR trees, including
 // four zero subgroups for the indexer. No reassociation across the two heads.
+template<int C>
 __global__ void front_rope2(const float* qfull, float* q, float* k, float* i,
                             const float* gq, const float* gk, const float* gi,
                             const int* pq, const int* pk, const int* pi, float epsilon,
                             float theta_scale, RopeKernelArgs args, const int32_t* mtab, FrontRopeCheck* reserved) {
     const int block = blockIdx.x, t = threadIdx.x;
-    const bool query = block < 16, index = block >= 18;
-    const int row = 2 * (query ? block : index ? block - 18 : block - 16);
+    const bool query = block < 8 * C, index = block >= 9 * C;
+    const int row = 2 * (query ? block : index ? block - 9 * C : block - 8 * C);
     const int width = index ? 128 : 256, stride = query ? 512 : width;
     const float* x = (query ? qfull : index ? i : k) + row * stride;
     float* out = (query ? q : index ? i : k) + row * width;
@@ -308,10 +309,12 @@ __global__ void front_rope2(const float* qfull, float* q, float* k, float* i,
 bool native_front_rope2(const float* qfull, float* q, float* k, float* i,
                         const float* gq, const float* gk, const float* gi,
                         const int* pq, const int* pk, const int* pi, float epsilon,
-                        const RopeScaling& scaling, void* stream) {
+                        const RopeScaling& scaling, void* stream, bool one) {
     if (rope_table_for(scaling).cos || rope_scaling_invalid(scaling)) return false;
     auto cs = static_cast<cudaStream_t>(stream);
-    front_rope2<<<22, 256, 0, cs>>>(qfull, q, k, i, gq, gk, gi, pq, pk, pi, epsilon,
+    if (one) front_rope2<1><<<11, 256, 0, cs>>>(qfull, q, k, i, gq, gk, gi, pq, pk, pi, epsilon,
+                                    powf((float) scaling.freq_base, -2.0f / 64), scaling.kernel_args(64), mrope_table(), nullptr);
+    else front_rope2<2><<<22, 256, 0, cs>>>(qfull, q, k, i, gq, gk, gi, pq, pk, pi, epsilon,
                                     powf((float) scaling.freq_base, -2.0f / 64), scaling.kernel_args(64), mrope_table(), nullptr);
     const auto error = cudaGetLastError();
     if (error != cudaSuccess) throw std::runtime_error(cudaGetErrorString(error));

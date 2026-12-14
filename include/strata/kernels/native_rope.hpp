@@ -29,11 +29,11 @@ void native_qsa_rms_norm_rope(const float* x, int in_stride, const float* gamma,
 /// (rope_parity check 6) and only STRATA_NORM_ROPE=1 turns it on.
 bool native_norm_rope_usable(int head_dim, int n_rot);
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
-// Verifier only: two tokens, 16 Q|gate and 2 K heads of width 256, 4 index heads
+// Verifier only: one or two tokens, 16 Q|gate and 2 K heads of width 256, 4 index heads
 // of width 128. Positions repeat per token. K and index Q are updated in place.
 bool native_front_rope2(const float* qfull, float* q, float* k, float* i,
                         const float* gq, const float* gk, const float* gi,
                         const int* pq, const int* pk, const int* pi, float epsilon,
-                        const RopeScaling& scaling, void* stream);
+                        const RopeScaling& scaling, void* stream, bool one = false);
 #endif
 }

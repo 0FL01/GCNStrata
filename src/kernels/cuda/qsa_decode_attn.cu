@@ -212,6 +212,7 @@ __device__ __forceinline__ void fold_row(const RowTile& tile, float* pa, int n) 
             make_float4(acc[h][0], acc[h][1], acc[h][2], acc[h][3]);
 }
 
+template<int C>
 __global__ void __launch_bounds__(256, 3) attn_g8_row(const float* __restrict__ q, QsaAttnPools p,
         const int32_t* __restrict__ ids, const int32_t* __restrict__ steps, int cap, int page_size,
         float* __restrict__ pa, float* __restrict__ pm, float* __restrict__ pl, long long stride) {
@@ -219,9 +220,9 @@ __global__ void __launch_bounds__(256, 3) attn_g8_row(const float* __restrict__ 
     const int t = threadIdx.x, warp = t / 32, lane = t & 31;
     // Adjacent CTAs use the same chunk and KV head across queries, allowing
     // cache reuse without relying on equality of any selected IDs.
-    const int r = blockIdx.x & 1, kv = blockIdx.y, chunk = blockIdx.x / 2;
+    const int r = blockIdx.x % C, kv = blockIdx.y, chunk = blockIdx.x / C;
     const int c0 = chunk * CHUNK, n = min(CHUNK, min(cap, steps[r * kStepCount + kStepWidth]) - c0);
-    const int slot = (kv * (gridDim.x / 2) + chunk) * 8;
+    const int slot = (kv * (gridDim.x / C) + chunk) * 8;
     pm += r * stride + slot;
     pl += r * stride + slot;
     pa += r * stride + slot * HD;
@@ -1042,7 +1043,7 @@ void launch_merge(int v2, const float* part_acc, const float* part_m, const floa
 // environment's choice (lane cell, gfx906 swizzle, STRATA_ATTN_DAILY / PR #540); 0 is attn_chunk_kernel and 1 PR #540's
 // kernel where it is built (the parity harness: never the environment).
 void launch_chunks_batch(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps,
-                         int64_t cap, const QsaShapes& s, float* scratch, int64_t n_q, cudaStream_t st, int kernel) {
+                         int64_t cap, const QsaShapes& s, float* scratch, int64_t n_q, cudaStream_t st, int kernel, bool one = false) {
     const int kv_mode = pools.k_q4 != nullptr ? 2 : (pools.k_q != nullptr && pools.v_q4 != nullptr ? 3
                         : (pools.k_q != nullptr ? 1 : 0));
     const int n_chunks = (int) ((cap + CHUNK - 1) / CHUNK);
@@ -1064,17 +1065,20 @@ void launch_chunks_batch(const float* q, const QsaAttnPools& pools, const int32_
         return e && std::strcmp(e, "1") == 0;
     }();
     int device = -1;
-    if (row && kernel == -1 && !lane_cell && n_q == 2 && s.n_head == 16 && s.n_head_kv == 2 &&
+    if (row && kernel == -1 && !lane_cell && (n_q == 2 || (one && n_q == 1)) && s.n_head == 16 && s.n_head_kv == 2 &&
         kv_mode == 1 && pools.v_q && pools.k_scale && pools.v_scale && cap > 0 && cap <= 2112 &&
         query_swizzle_gfx906_device(&device) && device >= 0 && device < 64) {
-        attn_g8_row<<<dim3(2 * n_chunks, 2), 256, 0, st>>>(q, pools, ids, steps, (int) cap,
+        if (n_q == 1) attn_g8_row<1><<<dim3(n_chunks, 2), 256, 0, st>>>(q, pools, ids, steps, (int) cap,
             (int) s.page_size, part_acc, part_m, part_l, stride);
-        static std::atomic<unsigned long long> reported{0};
+        else attn_g8_row<2><<<dim3(2 * n_chunks, 2), 256, 0, st>>>(q, pools, ids, steps, (int) cap,
+            (int) s.page_size, part_acc, part_m, part_l, stride);
+        static std::atomic<unsigned long long> seen[2]{};
+        auto& reported = seen[n_q - 1];
         const auto bit = 1ull << device;
         if (!(reported.load(std::memory_order_relaxed) & bit) && hipPeekAtLastError() == hipSuccess &&
             !(reported.fetch_or(bit, std::memory_order_relaxed) & bit))
-            std::fprintf(stderr, "strata qsa: STRATA_GFX906_QSA_ROW=1 active on device%d G8 INT8 nq=2 cap=%lld chunks=%d\n",
-                         device, (long long) cap, n_chunks);
+            std::fprintf(stderr, "strata qsa: STRATA_GFX906_QSA_ROW=1 active on device%d G8 INT8 nq=%d cap=%lld chunks=%d\n",
+                         device, (int) n_q, (long long) cap, n_chunks);
         return;
     }
 #endif
@@ -1186,7 +1190,7 @@ int decode_merge_variant(int64_t n_q) {
 }  // namespace
 
 static void attn_batch_impl(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps,
-                           int64_t cap, const QsaShapes& s, float* scratch, float* attn, int64_t n_q, void* stream, bool prompt) {
+                           int64_t cap, const QsaShapes& s, float* scratch, float* attn, int64_t n_q, void* stream, bool prompt, bool one = false) {
     if (n_q <= 0) return;
     if (s.head_dim != HD || s.n_head != (int64_t) G * s.n_head_kv || cap <= 0 || !scratch || !ids || !steps ||
         !pools.page_table || n_q > 65535) {
@@ -1194,7 +1198,7 @@ static void attn_batch_impl(const float* q, const QsaAttnPools& pools, const int
         std::exit(1);
     }
     cudaStream_t st = (cudaStream_t) stream;
-    launch_chunks_batch(q, pools, ids, steps, cap, s, scratch, n_q, st, prompt ? -2 : -1);
+    launch_chunks_batch(q, pools, ids, steps, cap, s, scratch, n_q, st, prompt ? -2 : -1, one);
     // gfx906 STRATA_GFX906_MERGE_V2_DECODE (default on; 0: STRATA_ATTN_MERGE_V2 decides): decode-sized calls (the verify
     // window's QSA rows, the drafter's dense window) merge with attn_merge_v2_kernel - bitwise attn_merge_kernel (same
     // fmaf's in the same chunk order: qsa_merge_daily_parity), bounded by the width and with batched loads.  MI50,
@@ -1209,8 +1213,8 @@ static void attn_batch_impl(const float* q, const QsaAttnPools& pools, const int
 }
 
 void qsa_decode_attn_batch(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps,
-                           int64_t cap, const QsaShapes& s, float* scratch, float* attn, int64_t n_q, void* stream) {
-    attn_batch_impl(q, pools, ids, steps, cap, s, scratch, attn, n_q, stream, false);
+                           int64_t cap, const QsaShapes& s, float* scratch, float* attn, int64_t n_q, void* stream, bool one) {
+    attn_batch_impl(q, pools, ids, steps, cap, s, scratch, attn, n_q, stream, false, one);
 }
 void qsa_prompt_fallback_batch(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps,
                            int64_t cap, const QsaShapes& s, float* scratch, float* attn, int64_t n_q, void* stream) {

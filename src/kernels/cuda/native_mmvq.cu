@@ -3746,9 +3746,23 @@ bool qwen4_wave64_device() {
     return eligible;
 }
 
+__device__ __forceinline__ float lane0_dpp_sum(float v) {
+    // Only lane zero stores. After XOR32/16 and row-rotate-8,
+    // it needs lanes 0..7. For lanes 0..3, i+4 equals i^4;
+    // the final two quad permutations retain the XOR tree.
+    v += __shfl_xor(v, 32, 64);
+    v += __int_as_float(__builtin_amdgcn_ds_swizzle(__float_as_int(v), (16 << 10) | 31));
+    v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0x128, 15, 15, false));
+    v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0x104, 15, 15, false));
+    v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0x04e, 15, 15, false));
+    v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0x0b1, 15, 15, false));
+    return v;
+}
+
 #if defined(STRATA_GEOMETRY_Q4_LITE)
 // 1024 Q CTAs and 64 K + 64 V. Each wave owns adjacent rows in
 // one matrix. The same 16 blocks/step, lane dot and XOR64 as wave_launch.
+template<int C>
 __global__ __launch_bounds__(256) void qsa_front2_wave(
         const Q80Block* wq, const Q80Block* wk, const Q80Block* wv,
         const Q81Block* __restrict__ x, float* q, float* k, float* v) {
@@ -3760,7 +3774,7 @@ __global__ __launch_bounds__(256) void qsa_front2_wave(
     const auto* w = block < 1024 ? wq : block < 1088 ? wk : wv;
     auto* out = block < 1024 ? q : block < 1088 ? k : v;
     const int qs = F::kqs(lane);
-    float acc[2][2] = {};
+    float acc[C][2] = {};
 #pragma unroll
     for (int step = 0; step < 4; ++step) {
         const int b = step * 16 + lane / 4;
@@ -3768,16 +3782,19 @@ __global__ __launch_bounds__(256) void qsa_front2_wave(
         for (int r = 0; r < 2; ++r) {
             const auto a = F::load(w + (row + r) * 64 + b, qs);
 #pragma unroll
-            for (int t = 0; t < 2; ++t) acc[t][r] += F::apply(a, x + t * 64 + b, qs);
+            for (int t = 0; t < C; ++t) acc[t][r] += F::apply(a, x + t * 64 + b, qs);
         }
     }
 #pragma unroll
-    for (int t = 0; t < 2; ++t)
+    for (int t = 0; t < C; ++t)
 #pragma unroll
         for (int r = 0; r < 2; ++r) {
             float z = acc[t][r];
+            if constexpr (C == 1) z = lane0_dpp_sum(z);
+            else {
 #pragma unroll
-            for (int d = 32; d; d >>= 1) z += __shfl_xor(z, d, 64);
+                for (int d = 32; d; d >>= 1) z += __shfl_xor(z, d, 64);
+            }
             if (!lane) out[t * stride + row + r] = z;
         }
 }
@@ -3829,15 +3846,7 @@ __global__ __launch_bounds__(256) void gdn_front_wave(
         for (int t = 0; t < C; ++t) {
             float v = acc[r][t];
             if constexpr (Dpp) {
-                // Only lane zero stores. After XOR32/16 and row-rotate-8,
-                // it needs lanes 0..7. For lanes 0..3, i+4 equals i^4;
-                // the final two quad permutations retain the XOR tree.
-                v += __shfl_xor(v, 32, 64);
-                v += __int_as_float(__builtin_amdgcn_ds_swizzle(__float_as_int(v), (16 << 10) | 31));
-                v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0x128, 15, 15, false));
-                v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0x104, 15, 15, false));
-                v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0x04e, 15, 15, false));
-                v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0x0b1, 15, 15, false));
+                v = lane0_dpp_sum(v);
             } else {
 #pragma unroll
                 for (int d = 32; d; d >>= 1) v += __shfl_xor(v, d, 64);
@@ -3854,17 +3863,19 @@ __global__ __launch_bounds__(256) void gdn_front_wave(
 
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
 bool native_qsa_front2(const void* wq, const void* wk, const void* wv, const void* xq,
-                       float* q, float* k, float* v, void* stream) {
+                       float* q, float* k, float* v, void* stream, bool one) {
     if (g_wave_off || g_wave_lds || !g_multi_exact || native_q8_0_packed_enabled() || !qwen4_wave64_device()) return false;
-    qsa_front2_wave<<<1152, 256, 0, (cudaStream_t) stream>>>((const Q80Block*) wq, (const Q80Block*) wk,
+    if (one) qsa_front2_wave<1><<<1152, 256, 0, (cudaStream_t) stream>>>((const Q80Block*) wq, (const Q80Block*) wk,
+        (const Q80Block*) wv, (const Q81Block*) xq, q, k, v);
+    else qsa_front2_wave<2><<<1152, 256, 0, (cudaStream_t) stream>>>((const Q80Block*) wq, (const Q80Block*) wk,
         (const Q80Block*) wv, (const Q81Block*) xq, q, k, v);
     launch_check();
     return true;
 }
 
-void native_qsa_gate_q8_2(const float* attn, const float* qfull, void* xq, void* stream) {
-    static_assert(8192 % QUANT_THREADS == 0);
-    qsa_gate_q8_2<<<8192 / QUANT_THREADS, QUANT_THREADS, 0, (cudaStream_t) stream>>>(attn, qfull, (Q81Block*) xq);
+void native_qsa_gate_q8_2(const float* attn, const float* qfull, void* xq, void* stream, bool one) {
+    static_assert(4096 % QUANT_THREADS == 0);
+    qsa_gate_q8_2<<<(one ? 4096 : 8192) / QUANT_THREADS, QUANT_THREADS, 0, (cudaStream_t) stream>>>(attn, qfull, (Q81Block*) xq);
     launch_check();
 }
 #endif

@@ -460,8 +460,9 @@ bool bf16_gemv_fp32_mmvf_multi_aux(const float* x, int64_t ldx, const uint16_t* 
 }
 
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
-void bf16_qsa_index2(const float* x, const uint16_t* wq, const uint16_t* wk, float* q, float* k, void* stream) {
-    mmvf_index512<2, true><<<640, 256, 0, (cudaStream_t) stream>>>(x, wq, q, wk, k);
+void bf16_qsa_index2(const float* x, const uint16_t* wq, const uint16_t* wk, float* q, float* k, void* stream, bool one) {
+    if (one) mmvf_index512<1, true><<<640, 256, 0, (cudaStream_t) stream>>>(x, wq, q, wk, k);
+    else mmvf_index512<2, true><<<640, 256, 0, (cudaStream_t) stream>>>(x, wq, q, wk, k);
     const auto e = cudaGetLastError();
     if (e != cudaSuccess) throw std::runtime_error(std::string("QSA index2 launch: ") + cudaGetErrorString(e));
 }

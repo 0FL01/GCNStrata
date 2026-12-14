@@ -53,8 +53,8 @@ void bf16_gemv_fp32_mmvf_cols(const float* x, const uint16_t* w, float* y, int64
 void bf16_gemv_fp32_mmvf_multi(const float* x, int64_t ldx, const uint16_t* w, float* y, int64_t ldy,
                                int64_t n_in, int64_t n_out, int n_tok, void* stream);
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
-// Q4 Lite indexer: two columns of 2048 -> 512 + 128, same accumulation as INDEX512.
-void bf16_qsa_index2(const float* x, const uint16_t* wq, const uint16_t* wk, float* q, float* k, void* stream);
+// Q4 Lite indexer: one or two columns of 2048 -> 512 + 128, same accumulation as INDEX512.
+void bf16_qsa_index2(const float* x, const uint16_t* wq, const uint16_t* wk, float* q, float* k, void* stream, bool one = false);
 #endif
 /// S26 STRATA_LFUSE: bf16_gemv_fp32_mmvf_multi(x, ldx, w, y, ldy, n_in, n_out, n_tok) plus the 1-row
 /// bf16_gemv_fp32_mmvf_multi(x, ldx, w_aux, y_aux, ldy_aux, n_in, 1, n_tok) in ONE launch, every output bitwise the
