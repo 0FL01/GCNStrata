@@ -5565,7 +5565,7 @@ void expert_launch(bool dpp, Launch launch) {
 
 // One CTA owns exactly one hidden Q8 block. Resolve the actual resident slot
 // once per tile and publish one pointer per entry for the much wider Down.
-template<int TG, bool CheckSource=false, bool Dpp=false, int Threads=256>
+template<int TG, bool CheckSource=false, bool Dpp=false, int Threads=256, int Ilp=0>
 __global__ void __launch_bounds__(Threads) direct512_gu(const int32_t* ids, const int32_t* resident, int slots,
         const uint8_t* cache, const unsigned long long* offsets, size_t stride, const block_q8_1* x,
         const uint8_t** resolved, block_q8_1* hq, volatile uint32_t* error, const uint8_t* const* sources) {
@@ -5593,8 +5593,25 @@ __global__ void __launch_bounds__(Threads) direct512_gu(const int32_t* ids, cons
 #pragma unroll
     for (int j = warp; j < warp + 32; j += Threads / 32) {
         const auto* row = blob + (first + j) * direct_gu_bytes<TG>;
-        const float g = expert_writer_sum<Dpp,32>(row_partial32<TG>(row, activation, blocks, lane));
-        const float u = expert_writer_sum<Dpp,32>(row_partial32<TG>(row + 512 * direct_gu_bytes<TG>, activation, blocks, lane));
+        float g = 0, u = 0;
+        if constexpr (Ilp) {
+            static_assert(TG == 8 && Fmt<TG>::ipb == 4 && Fmt<TG>::step == 2);
+            // Pair independent HBM requests before waiting on either projection.
+            // Preserve all eight steps per partial, including the scale order.
+            const int q = 2 * (lane & 3);
+            const auto* ur = row + 512 * direct_gu_bytes<TG>;
+#pragma unroll Ilp
+            for (int i = 0; i < 8; ++i) {
+                const int b = i * 8 + lane / 4;
+                g += Fmt<TG>::dot(row, activation + b, b, q);
+                u += Fmt<TG>::dot(ur, activation + b, b, q);
+            }
+            g = expert_writer_sum<Dpp,32>(g);
+            u = expert_writer_sum<Dpp,32>(u);
+        } else {
+            g = expert_writer_sum<Dpp,32>(row_partial32<TG>(row, activation, blocks, lane));
+            u = expert_writer_sum<Dpp,32>(row_partial32<TG>(row + 512 * direct_gu_bytes<TG>, activation, blocks, lane));
+        }
         if (!lane) { gate[j] = g; up[j] = u; }
     }
     __syncthreads();
@@ -5634,8 +5651,8 @@ void native_qwen4_direct512(int gu_type, const int32_t* ids, int tokens, const i
     auto s = static_cast<cudaStream_t>(stream);
     auto resolved = static_cast<const uint8_t**>(scratch);
     auto hq = reinterpret_cast<block_q8_1*>(static_cast<float*>(scratch) + 3 * entries * 512);
-    auto launch = [&]<int TG, int Threads = 256, bool Dpp = false>() {
-        direct512_gu<TG, TG == 8, Dpp, Threads><<<dim3(16, entries), Threads, 0, s>>>(ids, resident, slots, cache, offsets, stride,
+    auto launch = [&]<int TG, int Threads = 256, bool Dpp = false, int Ilp = 0>() {
+        direct512_gu<TG, TG == 8, Dpp, Threads, Ilp><<<dim3(16, entries), Threads, 0, s>>>(ids, resident, slots, cache, offsets, stride,
             static_cast<const block_q8_1*>(xq), resolved, hq, error, sources);
         check("direct512/gu_hq");
         qwen4_phase_trace_expert_mark(Q4Phase::RoutedGuDone, stream);
@@ -5656,6 +5673,26 @@ void native_qwen4_direct512(int gu_type, const int32_t* ids, int tokens, const i
                 std::exit(1);
             }();
             static const bool writer = expert_opt_in("STRATA_Q8_GU_WRITER");
+            static const int ilp = [] {
+                const char* v = std::getenv("STRATA_Q8_GU_ILP");
+                if (!v || !std::strcmp(v, "0")) return 0;
+                if (!std::strcmp(v, "2")) return 2;
+                if (!std::strcmp(v, "4")) return 4;
+                if (!std::strcmp(v, "8")) return 8;
+                std::exit(1);
+            }();
+            if (ilp) {
+                if (!writer) std::exit(1);
+                auto go = [&]<int N>() {
+                    if (ilp == 2) launch.template operator()<8,N,true,2>();
+                    else if (ilp == 4) launch.template operator()<8,N,true,4>();
+                    else launch.template operator()<8,N,true,8>();
+                };
+                if (threads == 1024) go.template operator()<1024>();
+                else if (threads == 512) go.template operator()<512>();
+                else go.template operator()<256>();
+                break;
+            }
             expert_launch(writer, [&](auto flag) {
                 constexpr bool dpp = decltype(flag)::value;
                 if (threads == 1024) launch.template operator()<8,1024,dpp>();
