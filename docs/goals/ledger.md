@@ -592,3 +592,7 @@ Direct J24 `777e72e0`, package-lock, xhigh. Neither failed attempt called `check
 ## 2026-12-14 — Q8 field target phase attribution
 
 [Fixed controls, marker distortion and exploratory limit](2026-12-14-q8-field.md#target-critical-path-and-the-context-crossover). V9 T1 65.66 t/s unmarked, 58.61 marked. QSA score+select accounts for ~6.26 ms of ~51.68 ms summed owner-local T6 layer work on 104K, not 6.26 ms recoverable wall. The development solver reached only 58,804 context: benchmark short and long dispatch separately. No production change.
+
+## 2026-12-14 — Q8 field QSA and bank layout
+
+[Controlled 104K review](2026-12-14-q8-field.md#long-score-and-selection-then-repricing-the-verifier): `19352d60` long selector + octet scores 134.48→145.06 adaptive; `e8a7a554` T1 65.35→71.17, same full state and ordered progress. Reprice the remaining GU/HC/GDN work rather than counting concurrent work as latency. Separated scales/codes regressed. 1024-thread GU+DPP saves 4.1 µs on average but loses with ≥4 route matches. No primary task claims or release yet.

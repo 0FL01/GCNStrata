@@ -19,7 +19,7 @@ Use the first shard at revision `660ec6cb76afef682697c24d03c331ee2d9c0d05`, Btrf
 [Field profile and decisions](2026-12-14-q8-field.md). **Do not optimize the sampled head.** Use production telemetry and independently selected real repositories, not known AgentOps or synthetic rates. Separate no-proposal T1 from adaptive streaming decode; measure complete 128/256-token block p10, success, TTCR and correct results per hour including every attempt. Keep the evaluator's blind split sealed until candidate freeze. Existing benchmarks are regression checks only.
 
 1. Reduce compulsory service across sampling modes. 122 long requests: 133.70 t/s; 86.74% verify-through-emit. On a 104K-token development review, T1 65.19 vs ordinary 134.36 t/s. Explicit Down pairing lost despite redundant reads; GU already sees reuse. Do not add a resident bank.
-2. Long QSA selector +3.78% in a single matched review. Test end-to-end attention, T1 and real cyclic graph transitions, identify remaining stage costs. No release without restored state/STOP, filled 350K, Vision and blind task evidence.
+2. Long QSA selector + octet scores: 134.48→145.06 adaptive, T1 65.35→71.17 on one 104K review. Verify short contexts and graph transitions. Reprice GU/HC/GDN on the remaining path. No release without restored state/STOP, filled 350K, Vision and blind task evidence.
 
 ### Historical context, not active task scores
 
