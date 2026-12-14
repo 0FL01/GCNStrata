@@ -4171,6 +4171,42 @@ class ReasoningCloseRetry(unittest.TestCase):
         self.assertIn("two plus two is four", c["message"]["reasoning_content"])
         self.assertEqual(c["finish_reason"], "stop")
 
+    def test_pending_reasoning_call_is_delivered_once_without_a_second_generation(self):
+        from serve.test_reasoning_rescue import CALL, SCHEMA
+        self.svc.reasoning_close_retry = True
+        self.engine.THOUGHT = "Ready.\n" + CALL + "\n"
+        events = list(self.svc.run(self.tok.encode("hi"), True, SCHEMA, 300, {}, threading.Event()))
+        self.assertEqual(len(self.engine.prompts), 1)
+        self.assertEqual([ev.call.name for k, ev in events if k == "event" and ev.kind == "tool_call"], ["write"])
+        self.assertFalse(any(k == "event" and ev.kind == "content" for k, ev in events))
+
+    def test_no_retry_across_partial_marker_or_when_budget_exhausted(self):
+        self.svc.reasoning_close_retry = True
+        for text, cap in [("ok</thi", 300), ("ok", 4)]:
+            self.engine.prompts.clear()
+            self.engine.THOUGHT = text
+            events = list(self.svc.run(self.tok.encode("hi"), True, None, cap, {}, threading.Event()))
+            self.assertEqual(len(self.engine.prompts), 1)
+            self.assertLessEqual(events[-1][1]["completion_tokens"], cap)
+
+    def test_forced_calls_do_not_leak_synthetic_openings(self):
+        from serve.frontend import forced_call
+        from serve.test_reasoning_rescue import SCHEMA
+        self.svc.reasoning_close_retry = True
+        for tools in (SCHEMA, SCHEMA + [{"name": "read"}]):
+            self.engine.prompts.clear()
+            force = forced_call("required", tools)
+            events = list(self.svc.run(self.tok.encode("hi"), True, tools, 300, {}, threading.Event(), force))
+            self.assertEqual(len(self.engine.prompts), 1)
+            self.assertTrue(all(ev.kind == "reasoning" for k, ev in events if k == "event"))
+
+    def test_second_eos_is_final_and_cannot_loop(self):
+        self.svc.reasoning_close_retry = True
+        self.engine.ANSWER = ""
+        c = self.chat()
+        self.assertEqual(len(self.engine.prompts), 2)
+        self.assertEqual(c["finish_reason"], "stop")
+
     def test_a_reply_that_answered_is_not_touched(self):
         self.svc.reasoning_close_retry = True
         self.engine.THOUGHT = "ok</think>" + chr(10) + chr(10) + "Fine."

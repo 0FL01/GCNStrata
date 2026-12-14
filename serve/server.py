@@ -4699,7 +4699,14 @@ class Service:
         if force and not thinking:                      # the parser reads it as if the model had written it
             opening, force = parser.feed(force), None
         tail = ""                                       # the last characters written (the newlines before a call)
-        answered, close_retried = False, False          # #1053: content or a call came out; the thinking was closed
+        answer_events = set()                          # kinds only; no text or tool arguments in EOS diagnostics
+        close_retried = False
+
+        def note_answer(ev):
+            if ev.kind in ("tool_start", "tool_call") or (ev.kind == "content" and (ev.text or "").strip()):
+                answer_events.add(ev.kind)
+
+        eos_id = None
         nf_retried = False                              # #879: the request was sent again after non-finite logits
         timings, before = None, None                    # this request's timings; the engine's `last` before it
         recovery_count, reasoning_text, repeat_coverage = 0, "", 0.0
@@ -4811,6 +4818,7 @@ class Service:
                                    and float((sampling or {}).get("temperature") or 0) <= 0)
                     budget_tail_steps = 0
                     for ev in opening:
+                        note_answer(ev)
                         yield "event", ev
                     while True:
                         segment_before = getattr(self.engine, "last", None)
@@ -4830,6 +4838,7 @@ class Service:
                             segment_limit = min(segment_limit, max(1, budget - thought))
                         gen = self.engine.generate(prompt, segment_limit, sampling, cancel, embeddings=emb) if emb \
                             else self.engine.generate(prompt, segment_limit, sampling, cancel)
+                        eos_id = None
                         natural_end = False
                         recover_prompt = None
                         seg, wrap, leaving = [], False, False   # this pass's tokens; the budget is reached; closed
@@ -4857,6 +4866,7 @@ class Service:
                                     if force and parser.state == "reasoning" and parser.buf == parser.think_end:
                                         opens = True    # #537: the held </think> was the end: the call opens there
                                         break
+                                    eos_id = t
                                     finish = "stop"
                                     raw_ids.append(t)
                                     break
@@ -4876,8 +4886,7 @@ class Service:
                                 for ev in evs:
                                     if self.reasoning_loop_recovery and ev.kind == "reasoning":
                                         reasoning_text += ev.text or ""
-                                    if ev.kind in ("content", "tool_start", "tool_call"):
-                                        answered = True
+                                    note_answer(ev)
                                     yield "event", ev
                                 if evs:
                                     last_out = time.perf_counter()
@@ -4991,15 +5000,20 @@ class Service:
                                   "instruction (reasoning_loop_recovery)", flush=True)
                             continue
                         if (self.reasoning_close_retry and thinking and finish == "stop" and not close_retried
-                                and not answered and not wrap and not opens and parser.state == "reasoning"
-                                and parser.buf != parser.think_end  # #537: not after a held </think>, the end
+                                and not answer_events and not wrap and not opens and parser.state == "reasoning"
+                                and eos_id is not None and not detok.pending()
+                                and not force  # never synthesize an incomplete forced call on a second EOS
+                                # finish() owns held tags (#537) and declared reasoning calls (#1058).
+                                # Feeding a synthetic close could execute a pending call and then repeat it.
+                                and not parser.buf and not parser.pending
                                 and (stops is None or stops.hit is None) and not cancel.is_set()):
                             # #1053: the model wrote its reasoning and stopped before </think>: the client would get
                             # an empty answer.  Close the thinking once and let it answer.
-                            close_retried = True
-                            extra = self.tok.encode(closed_with(REASONING_CLOSE, parser.think_end), parse_special=True)
+                            text = closed_with(REASONING_CLOSE, parser.think_end)
+                            extra = self.tok.encode(text, parse_special=True)
                             if max_new - n - len(extra) >= 1:
-                                print("[strata] the reply ended inside its thinking with no answer: closing the "
+                                close_retried = True
+                                print(f"[strata] EOS {eos_id} at {n} inside thinking with no answer: closing the "
                                       "thinking once and continuing (reasoning_close_retry)", flush=True)
                                 for t in extra:
                                     n += 1
@@ -5008,6 +5022,7 @@ class Service:
                                     evs = cut(parser.feed(detok.push(t)))
                                     self._note(n, evs, st, rate)
                                     for ev in evs:
+                                        note_answer(ev)
                                         yield "event", ev
                                 prompt = prompt + seg + extra
                                 finish = "length"
@@ -5047,6 +5062,7 @@ class Service:
                             evs = cut(parser.feed(detok.push(t)))
                             self._note(n, evs, st, rate)
                             for ev in evs:
+                                note_answer(ev)
                                 yield "event", ev
                         if stops is not None and stops.hit is not None:
                             finish = "stop"
@@ -5151,14 +5167,22 @@ class Service:
         finally:
             if emb:
                 Path(emb).unlink(missing_ok=True)
+        end_state = parser.state
         for ev in cut(parser.finish(finish)):
+            note_answer(ev)
             yield "event", ev
         if parser.rescued or parser.refused:
             self.totals["tool_calls_from_reasoning"] = self.totals.get("tool_calls_from_reasoning", 0) + parser.rescued
             print(f"[strata] tool calls inside the thinking: {parser.rescued} read as calls, {parser.refused} kept as "
                   f"reasoning (quoted, or the turn did not end on a stop)", flush=True)
         if stops is not None and stops.hit is None and stops.held:
-            yield "event", Event("content", stops.flush())     # the held tail was not a stop string after all
+            ev = Event("content", stops.flush())     # the held tail was not a stop string after all
+            note_answer(ev)
+            yield "event", ev
+        if eos_id is not None and thinking:
+            # Progress is sampled before the final tokens; report the parser outcome, never the text.
+            print(f"[strata] EOS {eos_id} at {n}: thinking_tokens={thinking_n} parser={end_state}->{parser.state} "
+                  f"events={','.join(sorted(answer_events)) or 'none'} close_retry={close_retried}", flush=True)
         done = {"finish": finish, "completion_tokens": n, "reused": (timings or {}).get("cache_n", 0),
                 "timings": timings, "reasoning_tokens": thinking_n,
                 "reasoning_recoveries": recovery_count}
