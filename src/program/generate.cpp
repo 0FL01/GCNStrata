@@ -13375,6 +13375,7 @@ int main(int argc, char** argv) {
                 int width, accepted;
                 int64_t produced, end_us, verify_us, commit_us, draft_us;
             };
+            const bool field_t1 = df2 && std::getenv("STRATA_FIELD_T1");
             const bool trace_windows = df2 && std::getenv("STRATA_NUMERIC_WINDOWS");
             std::vector<NumericSpan> spans;
             if (trace_windows) spans.reserve(std::min<int64_t>(max_new, 65536));
@@ -13690,7 +13691,7 @@ int main(int argc, char** argv) {
                     if (df2_cost_by_width) df2_pol.observe_cost(T, ms);
                 }
                 df2_k = 0;
-                if (df2 && !eos && produced_n < max_new && !stop_req.load()) {
+                if (df2 && !field_t1 && !eos && produced_n < max_new && !stop_req.load()) {
                     // the kept rows' taps are in the ring (every stage's commit); the next window's anchor is pending
                     const int64_t np = p + kept_rows;
                     const int B = (int) std::min<int64_t>({(int64_t) (df2_T > 0 ? df2_T : 8), (int64_t) S, o.max_context - np});
@@ -13842,6 +13843,9 @@ int main(int argc, char** argv) {
                 if (!banks[d].post_graph(dec_windows)) banks[d].fatal("post_graph");
             }
 
+            #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+            if (df2 && std::getenv("STRATA_FIELD_ROUTES")) strata::kernels::field_report();
+#endif
             if (swift_early) swift_early->report();
             if (shortlist) df2->report_head4();
             if (df2 && dec_windows > 0) {
