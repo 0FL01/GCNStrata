@@ -24,8 +24,12 @@ bool Verifier::top_active(int T) const {
 }
 
 bool Verifier::sample_active(int T) const {
+    return picks_only_ && T >= 2 && T <= 8 && !(T & 1) && sample_law();
+}
+
+bool Verifier::sample_law() const {
     const auto& p = sampling_;
-    return sample_enabled_ && nan_guard_on() && top_ready_ && picks_only_ && T >= 2 && T <= 8 && !(T & 1) &&
+    return sample_enabled_ && nan_guard_on() && top_ready_ &&
            !batch_rec_ && !ar_off_ && head_sampling_ && !p.greedy && p.temperature > 0 && p.top_k == 20 &&
            !hist_d_ && !hist_len_ && !spec_q_ && !p.logit_bias && !p.penalty_last_n &&
            p.penalty_repeat == 1 && p.penalty_freq == 0 && p.penalty_present == 0;
@@ -79,6 +83,8 @@ bool Verifier::prepare_target_tp4(size_t primary_floor, size_t later_floor, bool
     const char* mode = std::getenv("STRATA_Q4_SAMPLE_TP4");
     for (auto* owner : owners) {
         owner->swift_early_ = early;
+        const char* m = std::getenv("STRATA_SAMPLE_EARLY");
+        if (early && cycle::enabled() && m) owner->early_mode_ = !std::strcmp(m,"pair") ? 2 : !std::strcmp(m,"feed") ? 1 : 0;
         owner->sample_audit_ = mode && !std::strcmp(mode, "audit");
         owner->sample_enabled_ = owner->sample_audit_ || (mode && !std::strcmp(mode, "1"));
     }
@@ -192,16 +198,17 @@ bool Verifier::top_setup(std::string& err) {
 bool Verifier::top_launch(int T, std::string& err) {
     // GPU3 publishes after consuming the last MICRO group. Also drain each
     // upstream stage explicitly: even a failed handoff cannot race a helper.
-    const bool early = verdict_.enabled && top_active(T) && T >= 4;
+    const bool early = verdict_.enabled && pair_active(T) && T >= 4;
     if (early && !verdict_launch(err)) return false;
+    const bool sampled = sample_active(T);
     bool dispatched = false;
     ++top_seq_;
     unsigned polls = 0;
     while (*(volatile uint32_t*)hs_seq_h_ != top_seq_) {
-        if (early && !dispatched && __atomic_load_n(verdict_.host+16,__ATOMIC_ACQUIRE)==verdict_.seq) {
+        if (early && !dispatched && __atomic_load_n(verdict_.host+(sampled?17:16),__ATOMIC_ACQUIRE)==(sampled?verdict_.sample_seq:verdict_.seq)) {
             dispatched = true;
             try {
-                swift_early_->launch(verdict_.host+32);
+                swift_early_->launch(verdict_.host+32, sampled ? verdict_.host+40 : nullptr);
             } catch (const std::exception& e) {
                 err=std::string("Swift early body launch: ")+e.what(); return false;
             }

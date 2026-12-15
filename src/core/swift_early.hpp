@@ -24,7 +24,7 @@ class SwiftEarly {
     uint32_t *host = nullptr, *dev[4]{}, *counter[4]{};
     int64_t lo = -1, hi = -1;
     int next[2]{};
-    bool active = false;
+    bool active = false, feed_only = false;
     bool pre_ready = false;
     int pending_reject = -1;
     float* staging = nullptr;
@@ -102,7 +102,8 @@ public:
     void gap() {
         draft->reset(); lo=hi=-1; lease.invalidate();
     }
-    void reset(bool enabled) {
+    void reset(bool enabled, bool feed=false) {
+        feed_only = feed;
         gap(); appended=0; active=enabled && !streams.lost; stats={};
     }
     // Queued behind the canonical append. The ordinary context sync completes
@@ -110,7 +111,7 @@ public:
     void publish_context(int64_t p, int n) {
         if (!active) return;
         if (hi>=0 && hi!=p) throw std::logic_error("Swift early: context discontinuity");
-        canonical->export_kv(dev[3]+kv,p,n);
+        if (!feed_only) canonical->export_kv(dev[3]+kv,p,n);
         hi=p+n;
         lo=std::max(lo<0 ? p : lo,hi-dflash2_qwen::kWindow);
     }
@@ -158,7 +159,7 @@ public:
         next[0]=tokens[1]; next[1]=tokens[2];
         for (int i=0;i<6;++i) __atomic_store_n(host+16*i,0u,__ATOMIC_RELEASE);
     }
-    void launch(const uint32_t* picks) {
+    void launch(const uint32_t* picks, const uint32_t* sampled=nullptr) {
         if (!active || hi!=lease.position || lo<0 || lo>=hi) return;
         kernels::HeadPick pair[2];
         std::memcpy(pair,picks,sizeof pair);
@@ -167,7 +168,11 @@ public:
         if (!first || !second) { ++stats.bad; return; }
         for (int tap=0;tap<5;++tap)
             if (!__atomic_load_n(host+16*tap,__ATOMIC_ACQUIRE)) return;
-        const int ids[2] = {pair[0].id,pair[1].id};
+        int ids[2] = {pair[0].id,pair[1].id};
+        if (sampled) {
+            std::memcpy(ids,sampled,sizeof ids);
+            for (int id : ids) if (id<0 || id>=dflash2_qwen::kVocab) { ++stats.bad; return; }
+        }
         if (!lease.offer(next,ids)) return;
         ++stats.launches;
         draft->provisional(reinterpret_cast<const float*>(dev[0]+taps),dev[0]+kv,lo,hi,lease.rows,lease.correction,

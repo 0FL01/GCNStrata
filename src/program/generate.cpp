@@ -13399,7 +13399,11 @@ int main(int argc, char** argv) {
             if (df2) {
                 const bool eligible = swift_early && ver.swift_eligible();
                 df2->reset(true, eligible);
-                if (swift_early) swift_early->reset(eligible);
+                if (swift_early) {
+                    const bool sample = ver.sampled_early();
+                    const char* m = std::getenv("STRATA_SAMPLE_EARLY");
+                    swift_early->reset(eligible || sample, sample && m && !std::strcmp(m,"feed"));
+                }
                 const strata::core::OnDevice on(df2_dev);
                 if (cudaMalloc(&df2_buf, (size_t) 128 * 5 * (size_t) g.n_embd * sizeof(float)) != cudaSuccess) {
                     std::printf("ERR STRATA_DFLASH2: the context staging buffer failed\n");

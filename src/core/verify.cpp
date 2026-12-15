@@ -2845,7 +2845,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         std::fprintf(stderr, "strata hc: device%d HC5 tile32 record T%d groups=%d attn=%d ffn=%d n2_groups=%d layers=%d\n",
                      device_, T, G, tile_reads[0], tile_reads[1], pairs, int(le_ - lb_));
     };
-    const bool early_pair = verdict_.enabled && top_active(T) && T >= 4;
+    const bool early_pair = verdict_.enabled && pair_active(T) && T >= 4;
     if (early_pair && (!micro || G*2 != T || te_[0] != 2 || fuse_head_gr)) {
         err = "Swift early requires materialized paired final residuals"; return false;
     }
@@ -4449,6 +4449,7 @@ bool Verifier::run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiF
     const bool sampled = !sampling_.greedy && sampling_.temperature > 0.0f;
     if (sample_active(T)) {
         if (!sample_finish(T, (uint64_t) pos0, err)) return false;
+        if (verdict_.enabled && T >= 4 && pair_active(T) && !verdict_check(T,tokens,err)) return false;
     } else if (head_sampling_ && (sampled || hist_d_ != nullptr || sampling_.logit_bias != nullptr)) {
         SamplerParams sp = sampling_;
         sp.counter = (uint64_t) pos0;

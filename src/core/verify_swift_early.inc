@@ -105,6 +105,18 @@ bool Verifier::verdict_launch(std::string& err) {
     if (!SwiftEarly::selected(0) || cudaStreamSynchronize(top_owner_[0])!=cudaSuccess || cudaGraphLaunch(v.graph,hs_[0].s)!=cudaSuccess) {
         err="Swift early: PP0 drain/launch"; return false;
     }
+    if (early_mode_==2 && sample_law()) {
+        // Request parameters must never be embedded in the reusable graph.
+        // The PP0 stream still owns these logits. Words 40..43 of the
+        // mailbox carry the provisional ids; 17 is their separate epoch.
+        ++v.sample_seq;
+        auto sp=sampling_;
+        sp.counter=uint64_t(last_pos0_);
+        auto* logits=reinterpret_cast<float*>(v.scratch0+64+kEarlyInput/4);
+        auto* ids=reinterpret_cast<int*>(v.scratch0+40);
+        strata::kernels::sample_tokens(logits,2,kEarlyRows,nullptr,0,sp,ids,hs_[0].s);
+        strata::kernels::head_split_publish(ids,16,v.reader+40,v.reader+17,v.scratch0+17,hs_[0].s);
+    }
     return true;
 }
 
@@ -116,6 +128,19 @@ bool Verifier::verdict_check(int T, const int32_t* tokens, std::string& err) {
     }
     if (std::memcmp(v.host+48,hs_in_h_,kEarlyInput)) {
         err="Swift early: packed input mismatch T="+std::to_string(T); return false;
+    }
+    if (sample_active(T)) {
+        if (__atomic_load_n(v.host+17,__ATOMIC_ACQUIRE)!=v.sample_seq) {
+            err="Swift sampled early: completion epoch mismatch"; return false;
+        }
+        for (int i=0;i<T*kNonfiniteBlocks;++i)
+            if (h_nf_[i]) return swift_early_->finish(0);
+        if (std::memcmp(v.host+40,h_out_,2*sizeof(int))) {
+            err="Swift sampled early: TP4 draw mismatch"; return false;
+        }
+        const int depth=h_out_[0]!=tokens[1] ? 1 : h_out_[1]!=tokens[2] ? 2 : 0;
+        if (!swift_early_->finish(depth)) { err="Swift sampled early: drain failed"; return false; }
+        return true;
     }
     HeadPick result[2];
     std::memcpy(result,v.host+32,sizeof result);
