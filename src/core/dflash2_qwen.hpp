@@ -16,6 +16,7 @@ inline constexpr int kBlock = 8, kWindow = 2048, kTop = 16, kVocab = 248320, kMa
 
 struct Result {
     int steps = 0;
+    std::array<float, kBlock - 1> edge_gap{};
     std::array<int32_t, kBlock - 1> tokens{};
     std::array<float, kBlock - 1> prob{};  // realized q of the selected token (1 in greedy mode)
     std::array<int32_t, (kBlock - 1) * kTop> top_ids{};
@@ -81,7 +82,7 @@ public:
     // of the committed prefix (or an empty prefix). Does not mutate the cache.
     // Synchronous result; optional host_hidden has room for B*kWidth floats.
     Result ask(int32_t anchor_id, int64_t p, int B, Timing* timing = nullptr, float* host_hidden = nullptr,
-               const float* verdict_residual = nullptr);
+               const float* verdict_residual = nullptr, uint64_t seed = 0, float noise = 0);
 
     // Quiescent setup only. Caller verifies PP4 ownership before enabling.
     // Floors are free bytes required AFTER allocating all resident shards.

@@ -367,6 +367,7 @@ struct DeviceResult {
     float prob[kSteps];
     int32_t ids[kSteps * kTop];
     float unary[kSteps * kTop];
+    float edge_gap[kSteps];
 };
 
 __global__ void top_merge(const Candidate* part, DeviceResult* out) {
@@ -402,7 +403,7 @@ __device__ __forceinline__ float code_at(Matrix w, int id, int c) {
 }
 
 __global__ void edges_kernel(const DeviceResult* raw, const float* projected, Matrix pred, Matrix succ,
-                             int anchor, float* edges) {
+                             int anchor, float* edges, uint64_t seed, uint64_t pos, float noise) {
     __shared__ float ps[kTop][kRank + 1], ss[kTop][kRank + 1];
     const int s = blockIdx.x, tid = threadIdx.x;
     const int pred_rows = s == 0 ? 1 : kTop;
@@ -417,7 +418,20 @@ __global__ void edges_kernel(const DeviceResult* raw, const float* projected, Ma
     if (a < pred_rows) {
         float dot = 0.f;
         for (int c = 0; c < kRank; ++c) dot = fmaf(ps[a][c], ss[b][c], dot);
-        edges[s * kTop * kTop + tid] = raw->unary[s * kTop + b] + dot;
+        // Mirror sampler.cu::gumbel_exp on absolute target rows. Only the
+        // proposal changes. Walk later edges from the perturbed predecessor.
+        float score = raw->unary[s * kTop + b] + dot;
+        if (noise > 0) {
+            uint64_t z = seed ^ ((pos + s) * 0x9E3779B97F4A7C15ull)
+                            ^ (uint64_t(raw->ids[s * kTop + b]) * 0xD1B54A32D192ED03ull);
+            z += 0x9E3779B97F4A7C15ull;
+            z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+            z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+            z ^= z >> 31;
+            const double u = (double(z >> 11) + 0.5) * (1.0 / 9007199254740992.0);
+            score -= noise * float(log(-log(fmin(u, 0x1.fffffffffffffp-1))));
+        }
+        edges[s * kTop * kTop + tid] = score;
     }
 }
 
@@ -427,6 +441,9 @@ __global__ void walk_kernel(DeviceResult* out, const float* edges, int steps) {
         const float* e = edges + (s * kTop + prev) * kTop;
         int best = 0;
         for (int b = 1; b < kTop; ++b) if (e[b] > e[best]) best = b;
+        float other = -INFINITY;
+        for (int b = 0; b < kTop; ++b) if (b != best) other = fmaxf(other, e[b]);
+        out->edge_gap[s] = e[best] - other;
         out->tokens[s] = out->ids[s * kTop + best];
         out->prob[s] = 1.f;  // reference's T=0 is a one-hot proposal law
         prev = best;
@@ -1093,7 +1110,7 @@ struct Drafter::Impl {
             default: throw std::logic_error("invalid DFlash2 steps");
         }
     }
-    void select(int steps, int anchor) {
+    void select(int steps, int anchor, uint64_t seed, uint64_t pos, float noise) {
         if (packed) dense(psel, aq2.slice(kWidth, 1), sel, steps, 2);
         else linear(selector, activation(hidden + kWidth, kWidth, steps), sel, steps);
 #ifdef STRATA_DFLASH2_INSPECT
@@ -1103,7 +1120,7 @@ struct Drafter::Impl {
             return;
         }
 #endif
-        edges_kernel<<<steps, 256, 0, st>>>(result, sel, pred, succ, anchor, edges);
+        edges_kernel<<<steps, 256, 0, st>>>(result, sel, pred, succ, anchor, edges, seed, pos, noise);
         walk_kernel<<<1, 1, 0, st>>>(result, edges, steps);
     }
 #ifdef STRATA_DFLASH2_INSPECT
@@ -1287,7 +1304,7 @@ void Drafter::provisional(const float* taps, const void* kv, int64_t lo, int64_t
 }
 
 Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* host_hidden,
-                    const float* verdict_residual) {
+                    const float* verdict_residual, uint64_t seed, float noise) {
     auto& d = *impl_;
     if (d.borrow.body_only) throw std::logic_error("private body cannot ask");
     if (anchor < 0 || anchor >= kVocab || n < 2 || n > kBlock || p < 0 || p > INT64_MAX - n || (!d.empty && p != d.hi))
@@ -1332,7 +1349,7 @@ Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* hos
     mark(1);
     d.run_head(steps);
     mark(2);
-    d.select(steps, anchor);
+    d.select(steps, anchor, seed, p, noise);
     mark(3);
     check(cudaGetLastError(), "launch DFlash2 ask");
     check(cudaMemcpyAsync(d.readback, d.result, sizeof(DeviceResult), cudaMemcpyDeviceToHost, d.st), "read DFlash2 candidates");
@@ -1352,6 +1369,7 @@ Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* hos
     }
     Result r;
     r.steps = steps;
+    std::copy_n(d.readback->edge_gap, steps, r.edge_gap.begin());
     std::copy_n(d.readback->tokens, steps, r.tokens.begin());
     std::copy_n(d.readback->prob, steps, r.prob.begin());
     std::copy_n(d.readback->ids, steps * kTop, r.top_ids.begin());

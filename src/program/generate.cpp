@@ -13118,6 +13118,9 @@ int main(int argc, char** argv) {
             req_sp.penalty_freq = req_penalty_freq;
             req_sp.penalty_present = req_penalty_present;
             req_sp.counter = 0;
+            const bool coupled = !req_sp.greedy && req_sp.top_k == 20 && req_bias.empty() &&
+                flag_is("STRATA_COUPLE_EDGES", "1") && flag_is("STRATA_SPEC_GUMBEL", "1");
+            const float edge_noise = coupled ? .70f * req_sp.temperature : 0.f;
             if (!(ver.set_logit_bias(req_bias, err))) {
                 std::printf("ERR %s\n", err.c_str());
                 return 1;
@@ -13718,13 +13721,13 @@ int main(int argc, char** argv) {
                                 const float* residual = swift_early ? swift_early->take(
                                     p, kept_rows, a, anchor, B, merged || !timed_round || stop_req.load()) : nullptr;
                                 reused_body = residual != nullptr;
-                                auto r = df2->ask(anchor, np, B, nullptr, nullptr, residual);
+                                auto r = df2->ask(anchor, np, B, nullptr, nullptr, residual, req_sp.seed, edge_noise);
                                 if (reused_body && !swift_early->valid_proposal(r)) {
                                     // Numerical rejection after a fully drained ask is recoverable;
                                     // submission or synchronization errors are not.
                                     reused_body = false;
                                     retried = true;
-                                    r = df2->ask(anchor, np, B);
+                                    r = df2->ask(anchor, np, B, nullptr, nullptr, nullptr, req_sp.seed, edge_noise);
                                 }
                                 for (int i = 0; i < r.steps; ++i) drafts[(size_t) i] = r.tokens[(size_t) i];
                                 df2_k = r.steps;
@@ -13735,7 +13738,7 @@ int main(int argc, char** argv) {
                                     float mine = -INFINITY, other = -INFINITY;
                                     for (int j = 0; j < strata::core::dflash2_qwen::kTop; ++j)
                                         (id[j] == r.tokens[(size_t) i] ? mine : other) = std::max(id[j] == r.tokens[(size_t) i] ? mine : other, u[j]);
-                                    df2_margin[i] = mine - other;
+                                    df2_margin[i] = coupled ? r.edge_gap[i] : mine - other;
                                 }
                                 if (rec != nullptr) {
                                     const int64_t key[3] = {np, anchor, B};
