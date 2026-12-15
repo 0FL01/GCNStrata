@@ -55,6 +55,7 @@ struct Trial {
     Scratch* o;
     hipStream_t p, c;
     hipEvent_t begin, ready0, ready1, done, end;
+    hipGraphExec_t exec[4]{};
     Trial() {
         HIP(hipMalloc((void**)&i, sizeof(Inputs)));
         HIP(hipMalloc((void**)&o, sizeof(Scratch)));
@@ -65,12 +66,24 @@ struct Trial {
         for (auto e : {&ready0,&ready1,&done}) HIP(hipEventCreateWithFlags(e, hipEventDisableTiming));
         HIP(hipEventCreate(&begin)); HIP(hipEventCreate(&end));
     }
+    void capture() {
+        for (int k=0;k<4;++k) {
+            hipGraph_t graph;
+            HIP(hipStreamBeginCapture(p,hipStreamCaptureModeGlobal));
+            run(Arm(k));
+            HIP(hipStreamEndCapture(p,&graph));
+            HIP(hipGraphInstantiate(&exec[k],graph,nullptr,nullptr,0));
+            HIP(hipGraphDestroy(graph));
+        }
+    }
     ~Trial() {
+        for (auto g:exec) if(g) HIP(hipGraphExecDestroy(g));
         for (auto e : {begin,ready0,ready1,done,end}) HIP(hipEventDestroy(e));
         HIP(hipStreamDestroy(p)); HIP(hipStreamDestroy(c));
         HIP(hipFree(i)); HIP(hipFree(o));
     }
     void run(Arm arm) {
+        if(exec[arm]) { HIP(hipGraphLaunch(exec[arm],p)); return; }
         constexpr float eps = 1.e-6f;
         auto front = [&](int base, int blocks) {
             ordered_front<2><<<blocks,256,0,p>>>(base,i->w,i->wz,i->xq,o->qkv,o->z);
@@ -103,13 +116,13 @@ struct Trial {
             o->z,i->gamma,eps,o->y,32,2,nullptr,0,o->out);
         HIP(hipGetLastError());
     }
-    void verify(Arm arm, Scratch& ref) {
+    void verify(Arm arm, Scratch& ref, bool init=false) {
         Scratch got;
         HIP(hipMemsetAsync(o,0xff,sizeof(got),p));
         run(arm);
         HIP(hipStreamSynchronize(p));
         HIP(hipMemcpy(&got,o,sizeof(got),hipMemcpyDeviceToHost));
-        if (arm == Raw) ref = got;
+        if (init) ref = got;
         auto check = [&](const char* field, const auto& a, const auto& b) {
             if (memcmp(a,b,sizeof(a))) {
                 fprintf(stderr,"%s mismatch: %s\n",names[arm],field); exit(2);
@@ -137,6 +150,8 @@ struct Trial {
 int main() {
     Trial trial;
     Scratch ref;
+    trial.verify(Raw,ref,true);
+    if (getenv("GROUP45_GRAPH")) trial.capture();
     for (int j=0; j<16; ++j) trial.verify(Arm(j%4),ref);
     puts("bitwise parity passed: QKV Z H gate beta tape Y Q8_1");
     std::vector<float> us[4];

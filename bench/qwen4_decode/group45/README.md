@@ -41,3 +41,20 @@ host enqueue gaps and repeated hot inputs. Compare overlap to split-control to
 isolate early publication, then to ordered and raw for net cost. A dependency
 change permits but does not demonstrate physical concurrency; check a device
 trace separately. No end-to-end inference or production dispatch claim.
+
+`GROUP45_GRAPH=1` captures each arm, including the event fork/join. On amude
+GPU0 with `DEBUG_HIP_GRAPH_SEGMENT_SCHEDULING=2`, eager/graph/graph/eager,
+400 samples per arm per process; all four processes passed bitwise checks.
+Median µs (raw / ordered / split-control / overlap):
+
+```
+76.16 75.84 127.36 113.28
+78.56 78.40 102.24  97.44
+78.56 78.40 102.24  97.44
+76.16 75.84 127.52 113.28
+```
+
+Early publication saves 4.80 µs within the graph split but the split costs
+23.84 µs against ordered. Reject this launch geometry. Do not spend a full
+runtime trial on row order alone. Revisit only with materially cheaper
+publication and no loss of full-grid parallelism.
