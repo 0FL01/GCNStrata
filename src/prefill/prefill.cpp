@@ -3773,6 +3773,13 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
             }
             // Cold prefill sensor only. The driver holds this file constant across all visits
             // of a request, never reuses a prefix, and only scores the dumped residuals.
+            // One cold request at a time. This mailbox is deliberately synchronous:
+            // a single 512-row chunk on four cyclic owners, no performance claim.
+            static std::mutex seam_lock;
+            static std::vector<float> seam;
+            static int next_seam = -1;
+            int stagger = 0;
+            unsigned long long seams = 0;
             int omit41 = -1;
             if (const char* path = std::getenv("STRATA_OMIT41")) {
                 auto* file = std::fopen(path, "r");
@@ -3780,8 +3787,14 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 unsigned long long mask = 0;
                 const bool valid = file && std::fscanf(file, "%d %llx", &mode, &mask) == 2;
                 if (file) std::fclose(file);
-                if (!valid || mode < 0 || mode > 7 || (mask >> 40) || l < 0 || l >= 40) {
+                if (!valid || mode < 0 || mode > 14 || (mask >> 40) || l < 0 || l >= 40) {
                     err = "omit41: invalid intervention"; return false;
+                }
+                if (mode >= 8) {
+                    if (T != 512 || p0 || gr_unfused() || (mask & 1) || (mask >> 39)) {
+                        err = "stagger52: invalid chunk or PLE/end seam"; return false;
+                    }
+                    stagger = mode; seams = mask;
                 }
                 if ((mask >> l) & 1) {
                     omit41 = mode;
@@ -3994,6 +4007,15 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                              m.mixed_bf_lo);
                 }
 
+                // HC0 has consumed the proxy, but HC1 must see the real FFN
+                // residual plus the new mixer, in physical write order.
+                if (!half && l && ((seams >> (l-1)) & 1)) {
+                    std::lock_guard<std::mutex> guard(seam_lock);
+                    if (next_seam != l || seam.size() != size_t(T)*D ||
+                        cudaMemcpyAsync(m.R,seam.data(),seam.size()*4,cudaMemcpyHostToDevice,m.cs)!=cudaSuccess ||
+                        cudaStreamSynchronize(m.cs)!=cudaSuccess) { err="stagger52: receive"; return false; }
+                    next_seam = -1;
+                }
                 // HC1 including its inject vector has now read the pre-mixer residual.
                 // Restore ordered accumulation before FFN write, taps and next visit.
                 if (half && omit41 == 4) gr_write(m.R, m.pending_mixer, m.pending_inj, HC, T, m.cs);
@@ -5832,6 +5854,36 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     else
                         moe_combine(m.Dm, m.slot_dev, m.w, m.shared, m.sg, m.bo, T, m.cs,
                                     use_mmq && lay.native && lay.fmt[(size_t) l].tail_off ? m.row_sd : nullptr);
+                    if (stagger && ((seams >> l) & 1)) {
+                        // gated is dead after HC1. Form the true post-FFN residual
+                        // here, even when the next layer is on a different owner.
+                        std::lock_guard<std::mutex> guard(seam_lock);
+                        if (next_seam != -1 || peer_now || !m.gated ||
+                            cudaMemcpyAsync(m.gated,m.R,size_t(T)*D*4,cudaMemcpyDeviceToDevice,m.cs)!=cudaSuccess) {
+                            err="stagger52: prepare"; return false;
+                        }
+                        gr_write(m.gated,m.bo,m.inj,HC,T,m.cs);
+                        seam.resize(size_t(T)*D);
+                        if (cudaMemcpyAsync(seam.data(),m.gated,seam.size()*4,cudaMemcpyDeviceToHost,m.cs)!=cudaSuccess ||
+                            cudaStreamSynchronize(m.cs)!=cudaSuccess) { err="stagger52: publish"; return false; }
+                        next_seam = int(l)+1;
+                        if (stagger == 9) {
+                            if (cudaMemsetAsync(m.bo,0,size_t(T)*N*4,m.cs)!=cudaSuccess) { err="stagger52: stale"; return false; }
+                        } else if (stagger == 10) {
+                            if (cudaMemsetAsync(m.w,0,size_t(T)*K*4,m.cs)!=cudaSuccess) { err="stagger52: weights"; return false; }
+                            moe_combine(m.Dm,m.slot_dev,m.w,m.shared,m.sg,m.bo,T,m.cs,
+                                use_mmq && lay.native && lay.fmt[(size_t) l].tail_off ? m.row_sd : nullptr);
+                        } else if (stagger > 10) {
+                            // Direction oracle, not a causal predictor.
+                            const float scale[] = {0.5f,0.75f,0.9f,0.95f};
+                            std::vector<float> y(size_t(T)*N);
+                            if (cudaMemcpyAsync(y.data(),m.bo,y.size()*4,cudaMemcpyDeviceToHost,m.cs)!=cudaSuccess ||
+                                cudaStreamSynchronize(m.cs)!=cudaSuccess) { err="stagger52: read"; return false; }
+                            for (float& x:y) x*=scale[stagger-11];
+                            if (cudaMemcpyAsync(m.bo,y.data(),y.size()*4,cudaMemcpyHostToDevice,m.cs)!=cudaSuccess ||
+                                cudaStreamSynchronize(m.cs)!=cudaSuccess) { err="stagger52: scale"; return false; }
+                        }
+                    }
                     // debug: STRATA_DBG_NAN=1 reports the first layer of a chunk whose MoE produced non-finite values
                     if (static const bool dbg = std::getenv("STRATA_DBG_NAN") != nullptr; dbg) {
                         if (!wait_compute()) return false;
@@ -5861,7 +5913,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 }
                 // 4: parallel branches. 5: exact split-write control. Both use the same
                 // zero-write fused norm, preserving the stream reduction at HC1.
-                if (!half && omit41 >= 4) {
+                if (!half && omit41 >= 4 && omit41 <= 7) {
                     if (T != 512 || gr_unfused() || !m.pending_mixer || !m.pending_inj ||
                         cudaMemcpyAsync(m.pending_mixer, m.bo, size_t(T)*N*sizeof(float), cudaMemcpyDeviceToDevice, m.cs) != cudaSuccess ||
                         cudaMemcpyAsync(m.pending_inj, m.inj, size_t(T)*HC*sizeof(float), cudaMemcpyDeviceToDevice, m.cs) != cudaSuccess ||
