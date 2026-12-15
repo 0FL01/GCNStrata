@@ -4,7 +4,9 @@ Architectural execution resumed, **2026-12-11 (UTC+3)**, from clean `16cd0abe` a
 
 ## Qwen4 Decode Frontier — 2026-12-15
 
-**[Read29](2026-12-15-read29.md)**: channel readout reduces loss but not verifier calls on either transfer; directly maximizing shared draws does not rescue it. [Cal28 and GDN28](2026-12-15-cal28.md): reranking and prefix replay also insufficient. Next: separate sampled context overlap from exact PP0 early correction, measure mandatory drain and verify draws against TP4.
+[Early31](2026-12-15-early31.md): sampled PP0 overlap on D + QSA, adaptive short +0.53%, fixed T6 warm 104K 133.34→139.53 t/s. No gain from truncating the provisional head. Recycle32 and Support33: weak returns from rejected suffix and expanded support. Test actual cost per next ask by eligible width; separate Q8 activation reuse screen. No qualification or deployment.
+
+**[Read29](2026-12-15-read29.md)**: channel readout reduces loss but not verifier calls on either transfer; directly maximizing shared draws does not rescue it. [Cal28 and GDN28](2026-12-15-cal28.md): reranking and prefix replay also insufficient.
 
 **[Field30](2026-12-15-field30.md)**: prospective QSA-only A/B preregistered and publication confirmed before cutoff. No discovery before 2026-12-16 03:00 UTC. Field26 quarantined (historical exposure unresolved). Do not reopen v2.
 

@@ -8,6 +8,8 @@ Full Swift Q8_0 Direct is the model baseline. Q4_K_M R23 is a historical control
 
 Cache6 is required. See [operations](../OPERATIONS.md) for active identity and rollback.
 
+[Early31](2026-12-15-early31.md): sampled PP0 overlap on D + QSA, adaptive short +0.53%, fixed T6 warm 104K 133.34→139.53 t/s. No gain from truncating the provisional head. Recycle32 and Support33: weak returns from rejected suffix and expanded support. Test actual cost per next ask by eligible width; separate Q8 activation reuse screen. No qualification or deployment.
+
 [Read29](2026-12-15-read29.md): reject the Dymoo hidden/previous embedding diagonal adapter. Even optimizing exact one-row shared race agreement did not reduce T6 calls on either transfer. No serving changes.
 
 [Field30](2026-12-15-field30.md): Field26 had zero detected overlaps but incomplete historical exclusion coverage, attestation `9961a416bee9bbd3e92870774f971a788464b67e7fb6fd8a8dbd41ab758040a3`. Quarantined. Prospective contract `21db202e388393aeacba910ffa82fbd0fbdfef89` on main: evaluator ceased at 11:51:49 UTC; remote immutable GitHub file, Google and Cloudflare all timestamped 2026-12-15 11:52:27 UTC. Byte-equal, SHA-256 `ec4cd36b1105c72d6a25349aa06103bef420a75a08c5d17313b1986d510430c2`. Delegated coordinator confirmation 11:52:55 UTC, nc-lab `field30-public/confirmation` SHA-256 `c0e8384571cae96a8918271b35ac2787f16607beebc1215ef7a6e84ec9f5da1c`. No discovery or attempts. Preserve the frozen window and indexing delay.
