@@ -206,6 +206,13 @@ __global__ void __launch_bounds__(THREADS) gr_up_kernel(FusedGrArgs a) {
 }
 
 // ================================ plan v0.3 P6: T tokens, one weight read ================================
+#ifdef STRATA_HCPROF
+// Floor60 P1 diagnostic only: per-block realtime stamps of the one-kernel HC read (never in a release build)
+__device__ unsigned long long g_hcprof[512 * 5];
+#define HCP(s) do { if (threadIdx.x == 0) g_hcprof[blockIdx.x * 5 + (s)] = __builtin_amdgcn_s_memrealtime(); } while (0)
+#else
+#define HCP(s) do {} while (0)
+#endif
 struct GrMulti {
     FusedGrArgs a[kFusedGrMaxT];
     float* xn;
@@ -1446,6 +1453,7 @@ __device__ __forceinline__ void up_fast_body(const GrMulti& m, const int bx, flo
     }
     if (ONE && TilePass != 2) {
         one_wait(sync_w, sync_n);
+        HCP(2);
 #pragma unroll
         for (int p = 0; p < 2; ++p)
             if (!Forward && j < T) rsc[p] = m.a[k0 + j].rs[(grp + 32 * p) / UPM_COLS];
@@ -1562,18 +1570,141 @@ __device__ __forceinline__ void one_quant32(const FusedGrArgs& a, int group, flo
     if (!lane) out.ds = q8_1_ds(scale, sum);
 }
 
-template <int T, bool UP, int UPT, bool UCOL = true, bool Tile32 = false, bool Forward = false>
+// Floor60 down body (STRATA_HC_PRE): down block `bx` for tokens tok0 .. tok0 + TT - 1 with one weight read.  Every lane
+// keeps the Forward / staged arithmetic exactly: lane j sums chunks j + 32 q in ascending q (dot8u order) and one
+// 32-lane xor tree per (row, token).  What changes is only when bytes move: the first two batches of weight chunks are
+// in flight before the norm barrier (norm blocks: right after their norm), the weights are double-buffered in
+// registers, and x comes from shared memory in 2 TT stages (16 KB) instead of 8 tile round trips.
+#ifdef STRATA_HC_PAD_PROBE
+constexpr size_t kPreWStride = D + 128;   // probe: padded w_down / w_inject rows (+256 B) against HBM channel camping
+#else
+constexpr size_t kPreWStride = D;
+#endif
+template <int TT, bool Forward>
+__device__ __forceinline__ void pre_down_body(const GrMulti& m, const int bx, const int tok0, const bool norm_block,
+                                              const int norm_tok, const int norm_c, float4* xs, unsigned* sy,
+                                              const unsigned norm_n) {
+    constexpr int PR_B = 4, PR_NB = D / 8 / 32 / PR_B;        // 8 batches of 4 chunks per lane
+    constexpr int STAGES = 2 * TT, BPS = PR_NB / STAGES;      // x stages and batches per stage
+    constexpr int SF4 = D / STAGES / 4;                        // float4 of one token's stage
+    static_assert(PR_NB == 8 && PR_NB % STAGES == 0 && SF4 % THREADS == 0, "the unrolled schedule below");
+    const int t = threadIdx.x, lane = t & 31, warp = t >> 5;
+    const bool inj = bx == DOWN_BLOCKS;
+    const int row = inj ? warp : bx * WARPS + warp;
+    const bool active = !inj || (m.a[0].w_inject && warp < HC);
+    // inactive warps (the inject block's spare ones) stream w_down row 0 too: unconditional loads keep every register
+    // defined on one path (a guarded load forces partially defined values through exec branches and spills)
+    const auto* w = reinterpret_cast<const uint4*>(active ? (inj ? m.a[0].w_inject : m.a[0].w_down) + (size_t) row * kPreWStride
+                                                          : m.a[0].w_down) + lane;
+    uint4 wa[PR_B], wb[PR_B];
+    float acc[TT];
+#pragma unroll
+    for (int k = 0; k < TT; ++k) acc[k] = 0.f;
+    // volatile: the loads stay where the schedule puts them (a read-only __ldg is hoisted wholesale and spills)
+#define PRE_LD(r, k) do { if ((k) < PR_NB) { _Pragma("unroll") for (int i = 0; i < PR_B; ++i) { \
+        const volatile uint4* p_ = w + 32 * ((k) * PR_B + i); r[i] = make_uint4(p_->x, p_->y, p_->z, p_->w); } } } while (0)
+#define PRE_STAGE(h) do { _Pragma("unroll") for (int k = 0; k < TT; ++k) { _Pragma("unroll") for (int i = 0; i < SF4 / THREADS; ++i) \
+        xs[k * SF4 + t + THREADS * i] = reinterpret_cast<const float4*>(m.xn + (size_t) (tok0 + k) * D)[(h) * SF4 + t + THREADS * i]; } } while (0)
+#define PRE_DOT(r, kb) do { { _Pragma("unroll") for (int i = 0; i < PR_B; ++i) { \
+        const int jl = lane + 32 * ((((kb) % BPS) * PR_B) + i); const Bf16x8 wv = unpack8(r[i]); \
+        _Pragma("unroll") for (int k = 0; k < TT; ++k) acc[k] += dot8u(wv, xs[k * SF4 + 2 * jl], xs[k * SF4 + 2 * jl + 1]); } } } while (0)
+#define PRE_STEP(r, kb) do { if ((kb) % BPS == 0) { if (kb) __syncthreads(); PRE_STAGE((kb) / BPS); __syncthreads(); } \
+        PRE_DOT(r, kb); PRE_LD(r, (kb) + 2); } while (0)
+    if (!norm_block) { PRE_LD(wa, 0); PRE_LD(wb, 1); }
+#ifndef FLOOR2_NO_NORM
+    if (norm_block) {
+        norm_split_fast_body<Forward>(m, norm_tok, norm_c);
+        one_signal(sy);
+        HCP(1);
+        PRE_LD(wa, 0); PRE_LD(wb, 1);
+    }
+#endif
+    one_wait(sy, norm_n);
+    HCP(2);
+    PRE_STEP(wa, 0); PRE_STEP(wb, 1); PRE_STEP(wa, 2); PRE_STEP(wb, 3);
+    PRE_STEP(wa, 4); PRE_STEP(wb, 5); PRE_STEP(wa, 6); PRE_STEP(wb, 7);
+#undef PRE_LD
+#undef PRE_STAGE
+#undef PRE_DOT
+#undef PRE_STEP
+    if (!active) return;
+#pragma unroll
+    for (int k = 0; k < TT; ++k) {
+        const float v = warp_sum(acc[k]);
+        if (lane) continue;
+        if (inj) m.a[tok0 + k].inject_out[row] = v;
+        else {
+            const float z = v / (float) HC;
+            m.a[tok0 + k].lo[row] = z / (1.f + __expf(-z));
+        }
+    }
+}
+// Floor60 T2 (STRATA_HC_PRE with Tile32 forward/direct): 33 down blocks serve both tokens with one weight read, then
+// the Tile32 up blocks of both tokens (64 each): 161 blocks, all resident at 3 waves per SIMD (Tile32 has 194).
+template <int Pre>
+__global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_floor2_kernel(GrMulti m) {
+    extern __shared__ __align__(16) float4 hbuf[];
+    constexpr int T = 2;
+    unsigned* sy = m.sync;
+    const int b = blockIdx.x;
+    HCP(0);
+    if (b < ONE_ND) {
+        pre_down_body<2, true>(m, b, 0, b < HC * T, b / HC, b % HC, hbuf, sy, HC * T);
+        HCP(3);
+        one_signal(sy + 16);
+        if (threadIdx.x == 0) __hip_atomic_fetch_add(sy + 17, 1u, __ATOMIC_RELEASE, __HIP_MEMORY_SCOPE_AGENT);
+        HCP(4);
+        return;
+    }
+#ifdef FLOOR2_NO_UP
+    return;
+#endif
+    const int u = b - ONE_ND;
+    const int k0 = u % 2, bx = u / 2;
+    if constexpr (Pre == 2) one_wait(sy, HC * T);
+    float* sm = reinterpret_cast<float*>(hbuf);
+    float* g = sm + LR;
+    up_fast_body<true, 1, 1, true>(m, 2 * bx, sm, g, sy + 16 + k0, ONE_ND, k0);
+    up_fast_body<true, 1, 2, true>(m, 2 * bx + 1, sm, g + HC * UPM_COLS, nullptr, 0, k0);
+    __syncthreads();
+    if (threadIdx.x < 32) {
+        const int lane = threadIdx.x;
+        const float* col = g + (lane / 16) * HC * UPM_COLS + lane % 16;
+        float sum = 0.f;
+#pragma unroll
+        for (int c = 0; c < HC; ++c) sum += col[c * UPM_COLS];
+        const float x = sum / (float) HC;
+        m.a[k0].mixed[32 * bx + lane] = x;
+        one_quant32(m.a[k0], bx, x);
+    }
+    HCP(3);
+    if (threadIdx.x == 0 && __hip_atomic_fetch_add(sy + 32, 1u, __ATOMIC_ACQ_REL, __HIP_MEMORY_SCOPE_AGENT) ==
+                                (unsigned) (UPM_BLOCKS / 2 * T - 1))
+        one_reset(sy);
+    HCP(4);
+}
+
+// Floor60 STRATA_HC_PRE=1: a down block issues the first PRE_Q of its 32 weight chunks per lane before it waits for
+// the norm, so the weight stream overlaps the norm and its barrier instead of starting after them; then it finishes
+// exactly as the Forward body: lane j sums chunks j + 32 q in ascending q, dot8u order, one 32-lane xor tree.
+template <int T, bool UP, int UPT, bool UCOL = true, bool Tile32 = false, bool Forward = false, int Pre = 0>
 __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMulti m) {
     extern __shared__ __align__(16) float4 hbuf[];   // down: 2 x [2][160] float4 (one token); up: lo [UPT][LR], g [UPT][HC][16]
     static_assert(T % UPT == 0, "whole up token groups");
     unsigned* sy = m.sync;
     const int b = blockIdx.x;
+    HCP(0);
     if (b < ONE_ND * T) {
+        if constexpr (Pre != 0) {
+            pre_down_body<1, Forward>(m, b % ONE_ND, b / ONE_ND, b < HC * T, b / HC, b % HC, hbuf, sy, HC * T);
+        } else {
         if (b < HC * T) {
             norm_split_fast_body<Forward>(m, b / HC, b % HC);
             one_signal(sy);
+            HCP(1);
         }
         one_wait(sy, HC * T);
+        HCP(2);
         static_assert(!Forward || Tile32);
         if constexpr (Forward) {
             // Single-token Down: trade replicated cache reads for all LDS tile barriers.
@@ -1599,8 +1730,11 @@ __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMu
             }
         } else if constexpr (T == 1) down_staged_body<1, true>(m, hbuf, b, 0);   // (constant token: no register spilled)
         else down_staged_body<1, true>(m, hbuf, b % ONE_ND, b / ONE_ND);
+        }
+        HCP(3);
         if (UP) {
             one_signal(sy + 16 + b / ONE_ND);
+            HCP(4);
         } else {
             __threadfence();
             __syncthreads();
@@ -1619,6 +1753,7 @@ __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMu
         float* sm = reinterpret_cast<float*>(hbuf);
         // the up body waits for the down blocks of its first token; the others (UPT > 1) here first
         for (int k = 1; k < UPT; ++k) one_wait(sy + 16 + k0 + k, ONE_ND);
+        if constexpr (Pre == 2) one_wait(sy, HC * T);   // Floor60: the norm's loads go first
         static_assert(!Tile32 || (T == 2 && UP && UPT == 1 && UCOL && UPM_COLS == 16));
         constexpr int tiles = Tile32 ? 2 : 1;
         if constexpr (Tile32) {
@@ -1642,11 +1777,24 @@ __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMu
         } else {
             up_fast_body<true, UPT>(m, bx, sm, sm + UPT * LR, sy + 16 + k0, ONE_ND, k0);
         }
+        HCP(3);
         if (threadIdx.x == 0 && __hip_atomic_fetch_add(sy + 32, 1u, __ATOMIC_ACQ_REL, __HIP_MEMORY_SCOPE_AGENT) ==
                                     (unsigned) (UPM_BLOCKS / tiles * (T / UPT) - 1))
             one_reset(sy);   // every block has passed its waits: the words are free for the next read
+        HCP(4);
     }
 }
+// Floor60: STRATA_HC_PRE=1 deep down prefetch, =2 also delays the up prefetch until the norm is published
+int hc_pre_env() { const char* e = std::getenv("STRATA_HC_PRE"); return e && (e[0] == '1' || e[0] == '2') && !e[1] ? e[0] - '0' : 0; }
+int hc_pre() {
+#ifdef STRATA_HC_PAD_PROBE
+    return hc_pre_env();   // the probe bench switches it on after the parity check
+#else
+    static const int v = hc_pre_env();
+    return v;
+#endif
+}
+constexpr size_t kPreSmem = (size_t) D / 2 * sizeof(float);
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
 void launch_tile32(const GrMulti& m, cudaStream_t st) {
     static_assert(N == 2048 && LR == 256 && HC == 4 && sizeof(GrQ81) == 36);
@@ -1658,7 +1806,9 @@ void launch_tile32(const GrMulti& m, cudaStream_t st) {
         return true;
     }();
     constexpr size_t smem = 2 * H_TILE * sizeof(float);
-    if (direct) gr_one_kernel<2,true,1,true,true,true><<<blocks, THREADS, smem, st>>>(m);
+    if (direct && hc_pre() == 1) gr_floor2_kernel<1><<<ONE_ND + UPM_BLOCKS, THREADS, kPreSmem, st>>>(m);
+    else if (direct && hc_pre() == 2) gr_floor2_kernel<2><<<ONE_ND + UPM_BLOCKS, THREADS, kPreSmem, st>>>(m);
+    else if (direct) gr_one_kernel<2,true,1,true,true,true><<<blocks, THREADS, smem, st>>>(m);
     else gr_one_kernel<2,true,1,true,true><<<blocks, THREADS, smem, st>>>(m);
 }
 #endif
@@ -1673,6 +1823,10 @@ void launch_one_t(const GrMulti& m, bool up, cudaStream_t st) {
     const size_t smem = (size_t) 2 * H_TILE * sizeof(float);
     if (!up) { gr_one_kernel<T, false, T><<<ONE_ND * T, THREADS, smem, st>>>(m); return; }
     static const bool ucol = [] { const char* e = std::getenv("STRATA_HC_ONE_UCOL"); return e == nullptr || std::atoi(e) != 0; }();
+    if constexpr (T == 1) {
+        if (hc_pre() == 1) { gr_one_kernel<1, true, 1, true, false, false, 1><<<ONE_ND + UPM_BLOCKS, THREADS, kPreSmem, st>>>(m); return; }
+        if (hc_pre() == 2) { gr_one_kernel<1, true, 1, true, false, false, 2><<<ONE_ND + UPM_BLOCKS, THREADS, kPreSmem, st>>>(m); return; }
+    }
     if (T > 1 && one_upt() == 1) {
         if (ucol) gr_one_kernel<T, true, 1, true><<<(ONE_ND + UPM_BLOCKS) * T, THREADS, smem, st>>>(m);
         else gr_one_kernel<T, true, 1, false><<<(ONE_ND + UPM_BLOCKS) * T, THREADS, smem, st>>>(m);
@@ -3334,4 +3488,9 @@ void fused_gr_persist_init() {}
 bool fused_gr_read_persist(const FusedGrArgs*, int, void*) { return false; }
 #endif
 
+#ifdef STRATA_HCPROF
+void fused_gr_hcprof_read(unsigned long long* host, int n) {
+    cudaMemcpyFromSymbol(host, g_hcprof, (size_t) n * sizeof(unsigned long long));
+}
+#endif
 }  // namespace strata::kernels
