@@ -3,7 +3,7 @@
 #include "strata/kernels/native_mmvq.hpp"
 
 namespace strata::kernels {
-void ready54(int,const int*,const int*,const uint8_t*,const unsigned long long*,const void*,void*,float*,unsigned*,void*,const uint8_t* const*,unsigned long long*);
+void ready54(int,const int*,const int*,const uint8_t*,const unsigned long long*,const void*,void*,float*,unsigned*,void*,const uint8_t* const*,unsigned long long*,unsigned*,const void*);
 }
 namespace {
 using namespace qwen4_ep_bench;
@@ -134,17 +134,20 @@ int main(int argc,char** argv) try {
         std::memcpy(ref.data()+i*stride+off,u.data()+off,9216);
     }
 
+    Buffer late,snap;
+    late.init(0,count*16*4);snap.init(0,count*stride);snap.put(ref);
     auto invoke=[&](int i,int mode){
         auto q=hqa.data+i*stride;
         auto ids=a.ids.as<int>()+16*i;
         auto x=a.xq.data+i*4608;
         auto parts=a.parts.as<float>()+i*16*N;
         if(mode) K::ready54(mode,ids,a.res.as<int>(),bank.raw.data,a.off.as<unsigned long long>(),x,q,parts,
-            a.error.as<unsigned>(),s,bank.sources.as<const uint8_t*>(),state.as<unsigned long long>()+16*i);
+            a.error.as<unsigned>(),s,bank.sources.as<const uint8_t*>(),state.as<unsigned long long>()+16*i,late.as<unsigned>()+16*i,snap.data+i*stride+off);
         else K::native_qwen4_direct512(8,ids,2,a.res.as<int>(),256,bank.raw.data,a.off.as<unsigned long long>(),
             bank.layout.bytes,x,q,parts,a.error.as<unsigned>(),s,bank.sources.as<const uint8_t*>());
     };
     auto reset=[&]{
+        ck(cudaMemsetAsync(late.data,0,late.bytes,s),"late");
         a.clear();a.poison();
         ck(cudaMemsetAsync(hqa.data,0xff,hqa.bytes,s),"poison");
         ck(cudaMemsetAsync(state.data,0,state.bytes,s),"clear");a.join();
@@ -154,8 +157,8 @@ int main(int argc,char** argv) try {
     reset();invoke(0,1);a.join();if(!a.error.get()[0])fail("wrong slot accepted");
     int good=255-a.routes[0];ck(cudaMemcpy(a.res.as<int>()+a.routes[0],&good,4,cudaMemcpyHostToDevice),"restore");
     hipEvent_t events[2];for(auto& e:events)ck(hipEventCreate(&e),"event");
-    for(int rep=-1;rep<4;rep++)for(int k=0;k<6;k++) {
-        int mode=rep<0?0:(rep%2?5-k:k);
+    for(int rep=-1;rep<4;rep++)for(int k=0;k<10;k++) {
+        int mode=rep<0?0:(rep%2?9-k:k);
         reset();Graph go;go.make(0,s,[&]{for(int i=0;i<count;i++)invoke(i,mode);});
         ck(hipEventRecord(events[0],s),"begin");ck(cudaGraphLaunch(go.exec,s),"owner");ck(hipEventRecord(events[1],s),"end");a.join();
         float ms;ck(hipEventElapsedTime(&ms,events[0],events[1]),"timing");
@@ -165,12 +168,17 @@ int main(int argc,char** argv) try {
         auto b=state.get();
         for(int i=0;i<count*16;++i){
             unsigned long long v;std::memcpy(&v,b.data()+8*i,8);
-            if(v!=(mode==0?0ull:mode<=3?0xffffffff00000010ull:0xffff00000010ull))fail("state");
+            if(v!=(mode==0?0ull:(mode<=3||mode>=6)?0xffffffff00000010ull:0xffff00000010ull))fail("state");
         }
-        printf("CHAIN mode=%d rep=%d us=%.4f\n",mode,rep,1000*ms/count);fflush(stdout);
+        auto masks=late.get();int missing=0,all=0;
+        for(int i=0;i<count*16;++i){
+            unsigned bits;std::memcpy(&bits,masks.data()+4*i,4);
+            missing+=__builtin_popcount(bits);all+=bits==0xffffffffu;
+        }
+        printf("CHAIN mode=%d rep=%d us=%.4f late=%d full=%d\n",mode,rep,1000*ms/count,missing,all);fflush(stdout);
         if(rep<0)break;
     }
-    for(auto b:{&a.bank.raw,&a.bank.sources,&a.ids,&a.xq,&a.res,&a.off,&a.plan,&a.scratch,&a.parts,&a.error,&hqa,&state})b->check();
+    for(auto b:{&a.bank.raw,&a.bank.sources,&a.ids,&a.xq,&a.res,&a.off,&a.plan,&a.scratch,&a.parts,&a.error,&hqa,&state,&late,&snap})b->check();
     for(auto e:events) ck(hipEventDestroy(e),"destroy event");
     ck(cudaStreamDestroy(s),"destroy"); puts("SEQUENCE PASS"); return 0;
 } catch(const std::exception& e){puts(e.what());return 1;}

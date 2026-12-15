@@ -5636,10 +5636,10 @@ __global__ void __launch_bounds__(256) direct512_down(const uint8_t* const* reso
 // Research only. A 64-bit rendezvous per expert. Low 32 bits count GU tiles;
 // each Down bundle has one high bit. A premature consumer transfers its work
 // to the last producer instead of spinning. State is single-use per capture.
-template<int Lead, int Bundles>
+template<int Lead, int Bundles, int Policy>
 __global__ void __launch_bounds__(256) ready54_kernel(const int* ids,const int* resident,const uint8_t* cache,
         const unsigned long long* offsets,const block_q8_1* x,const uint8_t** resolved,block_q8_1* hq,
-        float* parts,unsigned* error,const uint8_t* const* sources,unsigned long long* state) {
+        float* parts,unsigned* error,const uint8_t* const* sources,unsigned long long* state, unsigned* late, const block_q8_1* snapshot) {
     constexpr int batch = 16*Lead;
     int i = blockIdx.x;
     // GU experts [0,Lead), then remaining GU groups interleaved with
@@ -5663,18 +5663,22 @@ __global__ void __launch_bounds__(256) ready54_kernel(const int* ids,const int* 
         __syncthreads();
         if(!threadIdx.x) {
             auto old=__hip_atomic_fetch_add(state+entry,1ull,__ATOMIC_ACQ_REL,__HIP_MEMORY_SCOPE_AGENT);
-            work=unsigned(old)==15 ? unsigned(old>>32) : 0;
+            work=0;
+            if(unsigned(old)==15) {
+                late[entry]=unsigned(old>>32);
+                if constexpr (Policy==0) work=unsigned(old>>32);
+            }
         }
     } else if(!threadIdx.x) {
         unsigned bit=1u<<tile;
         auto old=__hip_atomic_fetch_or(state+entry,static_cast<unsigned long long>(bit)<<32,
                                       __ATOMIC_ACQ_REL,__HIP_MEMORY_SCOPE_AGENT);
-        work=unsigned(old)==16 ? bit : 0;
+        work=Policy==2 || unsigned(old)==16 ? bit : 0;
     }
     __syncthreads();
     unsigned todo=work;
     if(!todo) return;
-    auto* blob=resolved[entry];
+    auto* blob=Policy==2?sources[ids[entry]]:resolved[entry];
     if(!blob) return;
     int lane=threadIdx.x&31;
     while(todo) {
@@ -5683,26 +5687,44 @@ __global__ void __launch_bounds__(256) ready54_kernel(const int* ids,const int* 
         for(int p=0;p<256/Bundles;p++) {
             int row=(bundle*(256/Bundles)+p)*8+(threadIdx.x>>5);
             auto* w=blob+1024*direct_gu_bytes<8>+row*16*sizeof(block_q8_0);
-            float v=row_dot<8>(w,hq+entry*16,16,lane);
+            float v=row_dot<8>(w,(Policy==2?snapshot:hq)+entry*16,16,lane);
             if(!lane) parts[entry*2048+row]=v;
         }
     }
 }
+// Second kernel only handles late bundles; keep the original Down geometry.
+__global__ void __launch_bounds__(256) repair54(const uint8_t* const* resolved,const block_q8_1* hq,
+                                                float* parts,const unsigned* late,int blocks) {
+    int entry=blockIdx.y;
+    if(!(late[entry] & (1u<<(blockIdx.x/blocks)))) return;
+    auto* blob=resolved[entry];
+    if(!blob) return;
+    int row=blockIdx.x*8+(threadIdx.x>>5),lane=threadIdx.x&31;
+    auto* w=blob+1024*direct_gu_bytes<8>+row*16*sizeof(block_q8_0);
+    float v=row_dot<8>(w,hq+entry*16,16,lane);
+    if(!lane) parts[entry*2048+row]=v;
+}
 void ready54(int mode,const int* ids,const int* resident,const uint8_t* cache,const unsigned long long* offsets,
              const void* x,void* scratch,float* parts,unsigned* error,void* stream,const uint8_t* const* sources,
-             unsigned long long* state) {
+             unsigned long long* state,unsigned* late,const void* snapshot) {
     auto s=static_cast<cudaStream_t>(stream);
     auto res=static_cast<const uint8_t**>(scratch);
     auto hq=reinterpret_cast<block_q8_1*>(static_cast<float*>(scratch)+3*16*512);
-    auto launch=[&]<int Lead,int B>() {
-        ready54_kernel<Lead,B><<<16*(16+B),256,0,s>>>(ids,resident,cache,offsets,static_cast<const block_q8_1*>(x),
-                                                     res,hq,parts,error,sources,state);
+    auto launch=[&]<int Lead,int B,int Policy=0>() {
+        ready54_kernel<Lead,B,Policy><<<16*(16+B),256,0,s>>>(ids,resident,cache,offsets,static_cast<const block_q8_1*>(x),
+                                                     res,hq,parts,error,sources,state,late,static_cast<const block_q8_1*>(snapshot));
+        if constexpr (Policy==1) repair54<<<dim3(256,16),256,0,s>>>(res,hq,parts,late,256/B);
     };
     if(mode==1) launch.operator()<16,32>();
     else if(mode==2) launch.operator()<12,32>();
     else if(mode==3) launch.operator()<8,32>();
     else if(mode==4) launch.operator()<16,16>();
-    else launch.operator()<12,16>();
+    else if(mode==5) launch.operator()<12,16>();
+    else if(mode==6) launch.operator()<16,32,1>();
+    else if(mode==7) launch.operator()<8,32,1>();
+    // Oracle: consume a distinct copy of known-good HQ even before publication.
+    else if(mode==8) launch.operator()<16,32,2>();
+    else launch.operator()<8,32,2>();
     check("ready54");
 }
 
