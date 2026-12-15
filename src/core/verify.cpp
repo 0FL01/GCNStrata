@@ -3182,6 +3182,7 @@ void Verifier::hs_free() {
                 continue;
             }
             if (k == 0) {
+                if (verdict_.preview) cudaGraphExecDestroy(verdict_.preview);
                 if (verdict_.graph) cudaGraphExecDestroy(verdict_.graph);
                 if (verdict_.scratch0) cudaFree(verdict_.scratch0);
                 if (verdict_.bank) cudaFree(verdict_.bank);

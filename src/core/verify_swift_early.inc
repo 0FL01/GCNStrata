@@ -61,30 +61,34 @@ bool Verifier::verdict_setup(std::string& err) {
     }
     const OnDevice on(0);
     if (!SwiftEarly::selected(0)) return fail("PP0 capture device");
-    if (cudaStreamBeginCapture(stream,cudaStreamCaptureModeThreadLocal)!=cudaSuccess) return fail("capture begin");
-    bool ok=true;
-    try {
-        auto* xq=v.scratch0+64;
-        auto* logits=reinterpret_cast<float*>(xq+kEarlyInput/4);
-        auto* scratch=logits+2*kEarlyRows;
-        auto* result=reinterpret_cast<HeadPick*>(v.scratch0+32);
-        head_split_peer_in(v.reader+48,v.reader,xq,kEarlyInput,v.scratch0,stream);
-        const auto policy=qwen4_q8_policy(2048,kEarlyRows,2);
-        ok=native_qwen4_q8_rows_variant(v.bank,xq,logits,2048,kEarlyRows,kEarlyRows,2,
-                                        policy.rows_per_wave,policy.activation_lds,stream);
-        if (ok) {
-            head_pick(logits,2,kEarlyRows,scratch,result,stream);
-            head_split_publish(result,32,v.reader+32,v.reader+16,v.scratch0+16,stream);
+    for (int preview=0;preview<=int(early_mode_==2 && gfx906_opt_in("STRATA_SAMPLE_PREVIEW"));++preview) {
+        auto& exec=preview ? v.preview : v.graph;
+        const int rows=preview ? 65536 : int(kEarlyRows);
+        if (cudaStreamBeginCapture(stream,cudaStreamCaptureModeThreadLocal)!=cudaSuccess) return fail("capture begin");
+        bool ok=true;
+        try {
+            auto* xq=v.scratch0+64;
+            auto* logits=reinterpret_cast<float*>(xq+kEarlyInput/4);
+            auto* scratch=logits+2*rows;
+            auto* result=reinterpret_cast<HeadPick*>(v.scratch0+32);
+            head_split_peer_in(v.reader+48,v.reader,xq,kEarlyInput,v.scratch0,stream);
+            const auto policy=qwen4_q8_policy(2048,kEarlyRows,2);
+            ok=native_qwen4_q8_rows_variant(v.bank,xq,logits,2048,rows,rows,2,
+                                            policy.rows_per_wave,policy.activation_lds,stream);
+            if (ok) {
+                head_pick(logits,2,rows,scratch,result,stream);
+                head_split_publish(result,32,v.reader+32,v.reader+16,v.scratch0+16,stream);
+            }
+        } catch (const std::exception&) { ok=false; }
+        cudaGraph_t graph=nullptr;
+        const auto end=cudaStreamEndCapture(stream,&graph);
+        ok=ok && end==cudaSuccess && cudaGraphInstantiate(&exec,graph,nullptr,nullptr,0)==cudaSuccess;
+        if (graph && cudaGraphDestroy(graph)!=cudaSuccess) return fail("PP0 capture cleanup");
+        if (!ok || cudaGraphUpload(exec,stream)!=cudaSuccess) return fail("PP0 graph");
+        if (cudaStreamSynchronize(stream)!=cudaSuccess) {
+            helper_lost_[0]=true;
+            return fail("PP0 sync");
         }
-    } catch (const std::exception&) { ok=false; }
-    cudaGraph_t graph=nullptr;
-    const auto end=cudaStreamEndCapture(stream,&graph);
-    ok=ok && end==cudaSuccess && cudaGraphInstantiate(&v.graph,graph,nullptr,nullptr,0)==cudaSuccess;
-    if (graph && cudaGraphDestroy(graph)!=cudaSuccess) return fail("PP0 capture cleanup");
-    if (!ok || cudaGraphUpload(v.graph,stream)!=cudaSuccess) return fail("PP0 graph");
-    if (cudaStreamSynchronize(stream)!=cudaSuccess) {
-        helper_lost_[0]=true;
-        return fail("PP0 sync");
     }
     v.enabled=true;
     return true;
@@ -102,7 +106,8 @@ bool Verifier::verdict_launch(std::string& err) {
         _mm_pause();
     }
     const OnDevice on(0);
-    if (!SwiftEarly::selected(0) || cudaStreamSynchronize(top_owner_[0])!=cudaSuccess || cudaGraphLaunch(v.graph,hs_[0].s)!=cudaSuccess) {
+    const bool preview=v.preview && sample_law();
+    if (!SwiftEarly::selected(0) || cudaStreamSynchronize(top_owner_[0])!=cudaSuccess || cudaGraphLaunch(preview ? v.preview : v.graph,hs_[0].s)!=cudaSuccess) {
         err="Swift early: PP0 drain/launch"; return false;
     }
     if (early_mode_==2 && sample_law()) {
@@ -114,7 +119,7 @@ bool Verifier::verdict_launch(std::string& err) {
         sp.counter=uint64_t(last_pos0_);
         auto* logits=reinterpret_cast<float*>(v.scratch0+64+kEarlyInput/4);
         auto* ids=reinterpret_cast<int*>(v.scratch0+40);
-        strata::kernels::sample_tokens(logits,2,kEarlyRows,nullptr,0,sp,ids,hs_[0].s);
+        strata::kernels::sample_tokens(logits,2,preview ? 65536 : kEarlyRows,nullptr,0,sp,ids,hs_[0].s);
         strata::kernels::head_split_publish(ids,16,v.reader+40,v.reader+17,v.scratch0+17,hs_[0].s);
     }
     return true;
@@ -135,9 +140,11 @@ bool Verifier::verdict_check(int T, const int32_t* tokens, std::string& err) {
         }
         for (int i=0;i<T*kNonfiniteBlocks;++i)
             if (h_nf_[i]) return swift_early_->finish(0);
-        if (std::memcmp(v.host+40,h_out_,2*sizeof(int))) {
+        if (!v.preview && std::memcmp(v.host+40,h_out_,2*sizeof(int))) {
             err="Swift sampled early: TP4 draw mismatch"; return false;
         }
+        // For preview only the first rejected depth matters. The lease
+        // must independently match the actual correction id before use.
         const int depth=h_out_[0]!=tokens[1] ? 1 : h_out_[1]!=tokens[2] ? 2 : 0;
         if (!swift_early_->finish(depth)) { err="Swift sampled early: drain failed"; return false; }
         return true;

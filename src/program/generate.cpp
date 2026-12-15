@@ -13767,7 +13767,8 @@ int main(int argc, char** argv) {
                         ++df2_asks;
                         if (df2_T == 0 && df2_k > 0) {
                             const int steps = df2_k;
-                            df2_k = df2_pol.choose(df2_margin, steps, df2_fresh_price);
+                            static const int fixed = std::getenv("DRAW_WIDTH") ? std::clamp(std::atoi(std::getenv("DRAW_WIDTH")), 1, 7) : 0;
+                            df2_k = fixed ? std::min(fixed, steps) : df2_pol.choose(df2_margin, steps, df2_fresh_price);
                             df2_k_sum += df2_k;
                             ++df2_k_n;
                         }

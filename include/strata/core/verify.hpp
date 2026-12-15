@@ -669,6 +669,7 @@ private:
         cudaGraphExec_t graph = nullptr;
         uint32_t seq = 0;
         uint32_t sample_seq = 0;
+        cudaGraphExec_t preview = nullptr;
     } verdict_;
     bool verdict_setup(std::string& err);
     bool verdict_launch(std::string& err);
