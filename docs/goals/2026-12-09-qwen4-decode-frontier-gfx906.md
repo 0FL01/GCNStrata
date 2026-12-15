@@ -4,7 +4,9 @@ Architectural execution resumed, **2026-12-11 (UTC+3)**, from clean `16cd0abe` a
 
 ## Qwen4 Decode Frontier — 2026-12-15
 
-**[Cal28 and GDN28](2026-12-15-cal28.md)**: score reranking fails to transfer consistently. Prefix delta reuse gives +0.75% at fixed T6, too small. Read29: try a channel-wise conditional readout on actual Dymoo hidden rows, validate first on independent complete engineering trajectories. Field26: 24 source/image bindings verified by evaluator, six preliminary static passes, no exposure signoff or qualified fixtures.
+**[Read29](2026-12-15-read29.md)**: channel readout reduces loss but not verifier calls on either transfer; directly maximizing shared draws does not rescue it. [Cal28 and GDN28](2026-12-15-cal28.md): reranking and prefix replay also insufficient. Next: separate sampled context overlap from exact PP0 early correction, measure mandatory drain and verify draws against TP4.
+
+**[Field30](2026-12-15-field30.md)**: prospective QSA-only A/B preregistered and publication confirmed before cutoff. No discovery before 2026-12-16 03:00 UTC. Field26 quarantined (historical exposure unresolved). Do not reopen v2.
 
 **[Draw27](2026-12-15-draw27.md)** follows [Draw26](2026-12-15-draw26.md). Edge coupling helps independently of width. A cheap one-fork verifier barely helps even in replay. Avoid unsafe HC fold66; ordered fold33 + field QSA takes a warm 104K review from 127.22 to 135.94 t/s in Philox, .70 coupling from 139.63 to 145.86 within Gumbel. Neither is AgentOps qualification. Next: change proposal information rather than tune scores. No deployment from replay or a changed sampler's shorter outputs. Keep holdout sealed.
 

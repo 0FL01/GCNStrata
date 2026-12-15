@@ -8,6 +8,10 @@ Full Swift Q8_0 Direct is the model baseline. Q4_K_M R23 is a historical control
 
 Cache6 is required. See [operations](../OPERATIONS.md) for active identity and rollback.
 
+[Read29](2026-12-15-read29.md): reject the Dymoo hidden/previous embedding diagonal adapter. Even optimizing exact one-row shared race agreement did not reduce T6 calls on either transfer. No serving changes.
+
+[Field30](2026-12-15-field30.md): Field26 had zero detected overlaps but incomplete historical exclusion coverage, attestation `9961a416bee9bbd3e92870774f971a788464b67e7fb6fd8a8dbd41ab758040a3`. Quarantined. Prospective contract `21db202e388393aeacba910ffa82fbd0fbdfef89` on main: evaluator ceased at 11:51:49 UTC; remote immutable GitHub file, Google and Cloudflare all timestamped 2026-12-15 11:52:27 UTC. Byte-equal, SHA-256 `ec4cd36b1105c72d6a25349aa06103bef420a75a08c5d17313b1986d510430c2`. Delegated coordinator confirmation 11:52:55 UTC, nc-lab `field30-public/confirmation` SHA-256 `c0e8384571cae96a8918271b35ac2787f16607beebc1215ef7a6e84ec9f5da1c`. No discovery or attempts. Preserve the frozen window and indexing delay.
+
 [Cal28/GDN28](2026-12-15-cal28.md): no reliable transfer from within-lattice calibration. GDN prefix delta tape T6 D 104K warm 133.44→134.44 t/s, insufficient. Neither deployed.
 
 [Draw27](2026-12-15-draw27.md): two-seed all-anchor replay rejects cheap pair forks; full trees need a lower tax. Reject HC fold66 on dependency order. Joint27 104K warm ABBA: Philox D→QSA+fold33 127.22→135.94 t/s at nearly fixed progress; Gumbel uncoupled→coupled 139.63→145.86 at higher window cost but fewer windows. No cross-sampler attribution or promotion.
