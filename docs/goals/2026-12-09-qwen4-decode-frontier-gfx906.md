@@ -2,6 +2,76 @@
 
 Architectural execution resumed, **2026-12-11 (UTC+3)**, from clean `16cd0abe` after the reset. Prior Q4 R23 rates are historical, not the current Q8 baseline.
 
+## Qwen4 Decode Frontier — 2026-12-15
+
+**Initial plan.** (1) Isolate proposal vs width at T6, split first/later interventions and reprice adaptive widths. Reconcile native asks, committed prefixes and output hashes. (2) Record conditional lattices on development requests only. Price Philox inverse-CDF proposals separately from shared Gumbel, test support and depth calibration before spending a GPU cycle on learned ranking. (3) Attack compulsory target service in parallel: time the pending Direct GU load interleaving and twin HC hypotheses on Vega20; compare with the long QSA branch, never sum isolated gains. (4) Freeze useful candidates and test paired independent tasks against installed D including failures, streaming tails, warm reuse, CPU Vision and state/STOP gates. Update priorities from measured cost per committed token. No release on a different sampler's shorter answers alone.
+
+<details><summary>Owner prompt (2026-12-15)</summary>
+
+# Goal — Qwen4 Decode Frontier
+
+Цель — существенно ускорить реальный single-stream decode на четырёх gfx906 16 GB. Ориентир ≥200 generated t/s на корректно решённых AgentOps-задачах.
+
+Приоритет — English reasoning, code generation, работа с инструментами и длинными контекстами. Русский и проза второстепенны. Никакого бенчмаксинга.
+
+Ускорять можно как базовый decode, так и speculative decoding. Архитектурных ограничений нет.
+
+## Контекст
+
+Изучи AGENTS.md, последние коммиты и документацию:
+
+- https://github.com/0FL01/GCNStrata/blob/main/docs/goals/ledger.md
+- https://github.com/0FL01/GCNStrata/blob/main/docs/goals/2026-12-09-qwen4-decode-frontier-gfx906.md
+- https://github.com/0FL01/GCNStrata/blob/main/docs/goals/2026-12-14-q8-field.md
+
+Особенно важно последнее исследование Draw25, которое отсутствует в GitHub main.
+
+Локальный worktree:
+`~/ai/strata-mi50-lain/draw25/`
+
+- research/draw25
+- 625c8c26 — экспериментальная реализация.
+- bb150f30 — документация и измерения.
+- docs/goals/2026-12-15-draw25.md
+- docs/goals/2026-12-15-draw25.json
+- docs/goals/2026-12-15-draw25-agentops.json
+
+На amude сохранены экспериментальный ELF, исходники, скрипты воспроизведения, профили и реальные AgentOps runs:
+
+`~/models-nvme/draw25/`
+
+## Неочевидные результаты
+
+Shared Gumbel coupling между target sampler и conditional edge walk DFlash2 дал +4.68% на идентичных AgentOps-траекториях и +7.23% на диагностических задачах.
+
+Основной наблюдаемый выигрыш сосредоточен на первой позиции драфта. Одновременно изменилась adaptive width policy, причинность ещё предстоит разделить.
+
+На успешных задачах достигнуто 3.546 tokens/window при 19.597 ms/window. Для 200 t/s требуется 3.92 tokens/window либо 17.73 ms/window при прочих равных.
+
+Преимущество над установленным Philox production пока не доказано. Draw25 — перспективный прототип, не production baseline.
+
+## Execution
+
+Начни с продолжения Draw25, дальше самостоятельно определяй наиболее перспективные направления.
+
+План — GPS, а не рельсы. Мни его как глину.
+
+Во время планирования активно профилируй железо и runtime, пиши временные микробенчмарки и прототипы, исследуй потери непосредственно на уровне GPU-ядер. Используй внешние исследования и реализации, когда полезно.
+
+Работай автономными длинными циклами. Проверяй гипотезы экспериментально, анализируй причины неудач, свободно меняй приоритеты. Не ограничивайся существующей архитектурой и моими подсказками.
+
+Подтверждённые end-to-end улучшения интегрируй в main, коммить, пушь, собирай и устанавливай production binary. Закрепляй результат как новый baseline и продолжай исследование.
+
+Прод можно останавливать на время экспериментов, это лабораторный стенд.
+
+Сохрани этот промпт и первоначальный план в документе цели. Обновляй его по ходу исследований, фиксируя открытия, измерения, удачи и неудачи.
+
+Продолжай работу, пока остаются перспективные проверяемые гипотезы. Не останавливайся на составлении плана или первом локальном выигрыше.
+
+Приступай.
+
+</details>
+
 ## Active contract — Swift frontier, 2026-12-12
 
 **Owner workload priority (2026-12-13 UTC+3): AgentOps. Optimize single-stream decode for English reasoning and code**, including real tool calls and continuations. Russian is a small minority: retain functional support and report its coverage and regressions separately, not as an equal-weight objective. No invented percentages or language mix, no fitting on evaluation labels. Keep basic and advanced gates independent.
@@ -14,9 +84,9 @@ Original rollback: first shard at revision `660ec6cb76afef682697c24d03c331ee2d9c
 
 **Original [sampled TP4](2026-12-13-q8-tp4.md)** `6e3f21de`, ELF `28126ceb…`, JSON `bc53b376…`. Same 7/12 solved as J24 including two independent tasks; common TTCR 393.09→380.33 s, pooled 159.09→167.24 t/s, p10 142.64→150.55. Failed wall increased. [Selective BF16](2026-12-14-q8-restore.md): 48 additional live attempts. All variants passed 65K retrieval but lost dispatch 3141. HC shortened common solutions but lowered p10. Keep TP4, no restoration in production.
 
-## Incident priority — premature termination, 2026-12-14 UTC
+## Closed incident — premature termination, 2026-12-14 UTC
 
-[Reproduced and guarded in production](2026-12-14-q8-eos.md): D emitted target EOS 248046 inside unclosed reasoning, including full-logit audit. `b10d7c4f` + opt-in JSON `f71e1479…` closes once at a clean boundary. Live JSON and SSE returned content, warm reuse 431/434, CPU Vision and tools passed. Historical 34,516-token stop was native EOS; last parser state unknown. Field pricing paused; do not retry `ninthlease` (invalid receipt, no grading).
+[Reproduced and guarded in production](2026-12-14-q8-eos.md): D emitted target EOS 248046 inside unclosed reasoning, including full-logit audit. `b10d7c4f` + opt-in JSON `f71e1479…` closes once at a clean boundary. Live JSON and SSE returned content, warm reuse 431/434, CPU Vision and tools passed. Historical 34,516-token stop was native EOS; last parser state unknown. Incident pause lifted; do not retry `ninthlease` (invalid receipt, no grading).
 
 ## Current work — full Q8 target, 2026-12-14
 
