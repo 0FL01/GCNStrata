@@ -5674,6 +5674,41 @@ void opposite40(int tiles, bool suffix, const int32_t* ids, const int32_t* resid
     check("opposite40");
 }
 
+
+// Only the two half-neuron panels of one logical expert are ever read per
+// pair. Return a reduced vector rather than HQ or unreduced expert rows.
+template<int Side>
+__global__ void panel_down50(const uint8_t* const* resolved, const block_q8_1* hq,
+                             const float* gates, float* out) {
+    const int row = blockIdx.x, t = blockIdx.y, j = threadIdx.x / 32, e = 8*t+j;
+    constexpr int start = Side == 1 ? 8 : 0, blocks = Side < 0 ? 16 : 8;
+    const auto* blob = resolved[e];
+    const int lane = threadIdx.x % 32;
+    float val = 0;
+    if (blob) {
+        const auto* w = blob + 1024 * direct_gu_bytes<8> + (row * 16 + start)*sizeof(block_q8_0);
+        val = row_dot<8>(w, hq + e*16 + start, blocks, lane);
+    }
+    __shared__ float dots[8];
+    if (!lane) dots[j] = val;
+    __syncthreads();
+    if (!threadIdx.x) {
+        float sum = 0;
+        for (int k = 0; k < 8; ++k) sum = fmaf(dots[k], gates[t*8+k], sum);
+        out[t*2048+row] = sum;
+    }
+}
+void stripe50(int side, void* scratch, const float* gates, float* out, void* stream) {
+    auto s = static_cast<cudaStream_t>(stream);
+    auto res = static_cast<const uint8_t**>(scratch);
+    auto h = reinterpret_cast<block_q8_1*>(static_cast<float*>(scratch) + 3 * 16 * 512);
+    auto call = [&]<int Side>() { panel_down50<Side><<<dim3(2048,2),256,0,s>>>(res,h,gates,out); };
+    if (side < 0) call.operator()<-1>();
+    else if (side) call.operator()<1>();
+    else call.operator()<0>();
+    check("stripe50");
+}
+
 void native_qwen4_direct512(int gu_type, const int32_t* ids, int tokens, const int32_t* resident, int slots,
                             const uint8_t* cache, const unsigned long long* offsets, size_t stride,
                             const void* xq, void* scratch, float* parts, uint32_t* error, void* stream,
