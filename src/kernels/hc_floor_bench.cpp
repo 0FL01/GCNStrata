@@ -172,6 +172,7 @@ int main(int argc, char** argv) {
             K::fused_gr_hcprof_read(st.data(), 512 * 5);
             // the launch geometry: Tile32 (ONE_ND + 64) x 2 at T2, (ONE_ND + 128) x T otherwise
             nb = T == 2 ? (ONE_ND + N / 32) * 2 : (ONE_ND + N / 16) * T;
+            if (T == 2 && std::getenv("FLOOR_NB2")) nb = std::atoi(std::getenv("FLOOR_NB2"));
             unsigned long long t0 = ~0ull, tmax = 0;
             for (int b = 0; b < nb; ++b) t0 = std::min(t0, st[b * 5]);
             const double tick = 1e3 / wall;   // us per tick
@@ -180,7 +181,8 @@ int main(int argc, char** argv) {
             for (int b = 0; b < nb; ++b) {
                 const unsigned long long* p = &st[b * 5];
                 d0 = std::max(d0, (p[0] - t0) * tick);
-                if (b < ONE_ND * T) {
+                const int down_blocks = (T == 2 && std::getenv("FLOOR_NB2")) ? ONE_ND : ONE_ND * T;
+                if (b < down_blocks) {
                     if (b % ONE_ND < HC && b < HC * T) n1 = std::max(n1, (p[1] - t0) * tick);
                     dws.push_back((p[2] - t0) * tick);
                     de = std::max(de, (p[3] - t0) * tick);
