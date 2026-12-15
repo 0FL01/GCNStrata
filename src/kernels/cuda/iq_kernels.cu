@@ -5659,6 +5659,10 @@ __global__ void __launch_bounds__(256) direct512_down(const uint8_t* const* reso
 #include "qwen4_down5.cuh"
 #include "qwen4_tail56.cuh"
 
+extern "C" void packet44_down(const uint8_t** resolved, const void* hq, float* parts, cudaStream_t stream) {
+    down32_rows<4,false><<<dim3(64,16),256,0,stream>>>(resolved,static_cast<const block_q8_1*>(hq),parts);
+}
+
 void native_qwen4_direct512(int gu_type, const int32_t* ids, int tokens, const int32_t* resident, int slots,
                             const uint8_t* cache, const unsigned long long* offsets, size_t stride,
                             const void* xq, void* scratch, float* parts, uint32_t* error, void* stream,
