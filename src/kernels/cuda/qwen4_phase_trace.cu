@@ -290,7 +290,7 @@ void qwen4_phase_trace_finish(int device) noexcept {
             std::fprintf(stderr, "Q4PHASE sample gpu=%d tick=%llu window=%d pos=%d T=%d row=%d n=%d phase=%d layer=%d\n",
                          device, r.tick, r.window, r.position, r.width, r.row, r.local, r.phase, r.layer);
             if (r.phase == int(Q4Phase::CycleRxEntry)) {
-                if (!rx || rx_index >= rx->count || r.local < 1 || r.local > 3)
+                if (!rx || rx_index >= rx->count || r.local < 1 || r.local > 8)
                     throw std::runtime_error("cycle RX group inventory");
                 const auto* cta = rx->sample[rx_index++];
                 unsigned long long entered=~0ull, first=~0ull, last=0, longest=0;

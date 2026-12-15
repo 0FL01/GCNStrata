@@ -1363,7 +1363,7 @@ __global__ void cycle_receive_kernel(float4* r, float4* bo, float4* inj, const f
             // before the write, without another wait, barrier or host poll.
             const auto acquired = static_cast<unsigned long long>(wall_clock64());
             const unsigned slot = trace->slot;
-            if (slot < Q4CycleRx::Capacity && blockIdx.x < 30)
+            if (slot < Q4CycleRx::Capacity && blockIdx.x < 80)
                 trace->sample[slot][blockIdx.x] = {entered, acquired};
         }
     }

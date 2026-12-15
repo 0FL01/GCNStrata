@@ -79,7 +79,7 @@ def reduce_log(path):
                 require(expected[w] == (t, r['pos']), 'position or window mismatch')
                 if kind == 'sample' and (r['phase'] in (0, 5) or 40 <= r['phase'] <= 44):
                     continue
-                require(r['n'] == min(t, 2) and 0 <= row < t and not row % 2, 'group geometry')
+                require(r['n'] == t and row == 0, 'group geometry')
                 if kind == 'rx':
                     insert(rx, (w, row, r['visit']), r)
                 elif r['phase'] != 1:
@@ -87,7 +87,7 @@ def reduce_log(path):
         by_width = defaultdict(lambda: defaultdict(list))
         for w, (t, _) in expected.items():
             totals = Counter()
-            for row in range(0, t, 2):
+            for row in range(0, t, t):
                 for layer, owner in enumerate(OWNER):
                     if owner != gpu:
                         continue
@@ -102,7 +102,7 @@ def reduce_log(path):
                         done = events[w, row, visit, 2]
                         require(start <= x['entered'] <= x['first'] <= x['last'] <= done and
                                 0 <= x['longest'] <= x['last'] - x['entered'] and
-                                x['ctas'] == min(t, 2)*10, 'invalid receive bracket')
+                                x['ctas'] == t*10, 'invalid receive bracket')
                         totals['rx_longest_cta_wait'] += x['longest']
                         totals['rx_including_copy'] += done - start
                     if visit < 15:

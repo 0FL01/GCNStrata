@@ -18,13 +18,13 @@ namespace strata::kernels {
 namespace {
 
 // Host dispatch witness at graph capture, not per replay. Require both the
-// score and workspace-backed selector paths on all four owners at n=1,2.
+// score and workspace-backed selector paths on all four owners at all captured widths.
 static void field_dispatch(int kind, int nq) {
-    if (nq < 1 || nq > 2 || !std::getenv("STRATA_FIELD_1468")) return;
+    if (nq < 1 || nq > 8 || !std::getenv("STRATA_FIELD_1468")) return;
     int device = -1;
     if (cudaGetDevice(&device) != cudaSuccess || unsigned(device) >= 4) std::exit(1);
-    static std::atomic<unsigned> seen{0};
-    const unsigned bit = 1u << (kind * 8 + device * 2 + nq - 1);
+    static std::atomic<unsigned long long> seen{0};
+    const auto bit = 1ull << (kind * 32 + device * 8 + nq - 1);
     if (!(seen.fetch_or(bit, std::memory_order_relaxed) & bit))
         std::fprintf(stderr, "FIELD_DISPATCH op=%s owner=%d n=%d\n", kind ? "long" : "octet", device, nq);
 }

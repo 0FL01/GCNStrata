@@ -67,9 +67,9 @@ def activation(path, mode):
     if mode == 'control':
         require(not (captures or octet or dispatch), 'candidate path in control')
     else:
-        require({(d, t) for d in range(4) for t in WIDTHS} <= captures, 'long graph coverage')
-        require({(1, 1), (2, 2)} <= octet, 'missing octet geometry')
-        require(dispatch == {(op, d, n) for op in ('long', 'octet') for d in range(4) for n in (1, 2)},
+        require({(d, t) for d in range(4) for t in (*WIDTHS, 3)} <= captures, 'long graph coverage')
+        require({(1, 1), (3, 1), (4, 2), (6, 2), (8, 2)} <= octet, 'missing octet geometry')
+        require(dispatch == {(op, d, n) for op in ('long', 'octet') for d in range(4) for n in (1, 3, 4, 6, 8)},
                 'missing long or octet dispatch')
     return dict(graph_captures=sorted(captures), dispatch=sorted(dispatch), octet=sorted(octet), marked=marked)
 

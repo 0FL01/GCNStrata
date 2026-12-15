@@ -1263,7 +1263,11 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     const bool ple_on = ss.ple.ready() && ple_stage();
     auto Rt = [&](int t) { return R_ + (size_t) t * HC * N; };
     const bool micro_requested = qwen4_micro_pipeline_requested();
-    const int G = micro_requested ? qwen4_micro_pipeline_groups(T, qwen4_micro_pipeline_setting()) :
+    // Service curve only. Force one fused-width visit per owner and window.
+    // Keep the original MICRO handoff and commit path even for G=1.
+    const bool full_grain = cycle::enabled() && micro_requested &&
+        std::getenv("STRATA_GRAIN57") && !std::strcmp(std::getenv("STRATA_GRAIN57"),"1");
+    const int G = full_grain ? 1 : micro_requested ? qwen4_micro_pipeline_groups(T, qwen4_micro_pipeline_setting()) :
                                    (split_ && T >= 2 && !batch_rec_) ? 2 : 1;
     const bool cyclic=cycle::enabled();
     if(cyclic && (!cycle_box_ || !micro_requested || g_split_wait_ns==0)) {err="cycle: missing bounded edges";return false;}
@@ -1357,7 +1361,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     auto direct512 = [&](int64_t l, int n) {
         // Only ordinary run() drains and validates the mapped route error.
         return !batch_rec_ && direct512_layers_ && (direct512_layers_ & (uint64_t(1) << l)) &&
-               ar_on() && !ep4 && !ep_helper_.enabled() && n >= 1 && n <= 4;
+               ar_on() && !ep4 && !ep_helper_.enabled() && n >= 1 &&
+               (n <= 4 || (full_grain && q8_sources_ && n <= 8 && n <= max_t_ &&
+                           strata::kernels::native_expert_scratch_bytes(n * 8, 512) >=
+                               size_t(n) * 8 * (3 * 512 * sizeof(float) + 16 * 36)));
     };
     // Require the selected exact path on a width change (including T1).
     if (!exact_slots_.empty()) {

@@ -21,7 +21,7 @@ enum class Q4Phase : int {
 // each receive CTA writes a disjoint slot before the next group is started.
 struct Q4CycleRx {
     static constexpr unsigned Capacity = 4 * (1+2+3+4) * 24;
-    struct Cta { unsigned long long entered, acquired; } sample[Capacity][30];
+    struct Cta { unsigned long long entered, acquired; } sample[Capacity][80];
     unsigned slot, count;
 };
 Q4CycleRx* qwen4_phase_trace_rx(int device);
