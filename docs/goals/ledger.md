@@ -8,9 +8,7 @@ Full Swift Q8_0 Direct is the model baseline. Q4_K_M R23 is a historical control
 
 Cache6 is required. See [operations](../OPERATIONS.md) for active identity and rollback.
 
-[Resid53 / Ready54](2026-12-15-seams.md): 835 first-pair nodes, 1.59–2.15 ms stripped dispatch across four owners, not exposed savings. All Down consumers beat GU publication: 90.69→466.31 µs final-producer drain, 92.00 µs repair. No persistent-grid rewrite for dispatch alone. Test removing depth with learned causal residual corrections, not another queue.
-
-[Rank51 / Stagger52](2026-12-15-seams.md): reject HC width 128 (19/128 projected top choices change on transfer) and staggered FFN→next mixer (36/128 stale, 33/128 shared-only). Even free lockstep joins lose at T8. Keep calibrated D. Seek a different way to reduce total target work as well as serial depth.
+[Target seams 51–56](2026-12-15-seams.md): HC rank cuts and stale FFN stagger distort D. Stripped dispatch 1.59–2.15 ms, not exposed savings. All Down consumers beat GU publication: 90.69→466.31 µs final-producer drain, 92.00 µs repair. A learned two-GDN correction still flips 34–53/256 projected choices at just one segment. TP2 mixer + routed halves lose T8 even with free joins. Require lower total work per row as well as a shorter first pair. Guarded D unchanged.
 
 [Wave48](2026-12-15-wave48.md): integrate exact long QSA + octet **opt-in only**. D 104K diagnostic T1 65.55→71.04, T6 124.87→135.32 t/s. First pair 15.88 of 18.52 ms marked T6; free second row saves only .26 ms and ideal Down→HC0 overlap .94 ms. Parallel49 stale HC1 flips 117/128 projected top choices across all layers; reject without compensation. Stripe50 full two-owner MoE 93.02→92.84 µs even on idle helper. Change the communication boundary. No release change.
 
