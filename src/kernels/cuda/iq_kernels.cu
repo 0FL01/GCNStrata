@@ -5566,13 +5566,12 @@ void expert_launch(bool dpp, Launch launch) {
 // One CTA owns exactly one hidden Q8 block. Resolve the actual resident slot
 // once per tile and publish one pointer per entry for the much wider Down.
 template<int TG, bool CheckSource=false, bool Dpp=false>
-__global__ void __launch_bounds__(256) direct512_gu(const int32_t* ids, const int32_t* resident, int slots,
+__device__ __forceinline__ void direct_tile(int entry, int first, const int32_t* ids, const int32_t* resident, int slots,
         const uint8_t* cache, const unsigned long long* offsets, size_t stride, const block_q8_1* x,
         const uint8_t** resolved, block_q8_1* hq, volatile uint32_t* error, const uint8_t* const* sources) {
     __shared__ uint32_t staged[64 * 9];
     __shared__ float gate[32], up[32];
     const int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
-    const int entry = blockIdx.y, first = blockIdx.x * 32;
     const int id = ids[entry], slot = unsigned(id) < 256 ? resident[id] : -1;
     const auto* blob = slot >= 0 && slot < slots ? cache + (offsets ? offsets[slot] : slot * stride) : nullptr;
     // A valid but permuted slot can belong to a smaller GU layout. Reject
@@ -5606,6 +5605,13 @@ __global__ void __launch_bounds__(256) direct512_gu(const int32_t* ids, const in
     }
 }
 
+template<int TG, bool CheckSource=false, bool Dpp=false>
+__global__ void __launch_bounds__(256) direct512_gu(const int32_t* ids, const int32_t* resident, int slots,
+        const uint8_t* cache, const unsigned long long* offsets, size_t stride, const block_q8_1* x,
+        const uint8_t** resolved, block_q8_1* hq, volatile uint32_t* error, const uint8_t* const* sources) {
+    direct_tile<TG,CheckSource,Dpp>(blockIdx.y,blockIdx.x*32,ids,resident,slots,cache,offsets,stride,x,resolved,hq,error,sources);
+}
+
 template<int TG>
 __global__ void __launch_bounds__(256) direct512_down(const uint8_t* const* resolved,
                                                        const block_q8_1* hq, float* parts) {
@@ -5625,6 +5631,80 @@ __global__ void __launch_bounds__(256) direct512_down(const uint8_t* const* reso
 
 #include "qwen4_down5.cuh"
 #include "qwen4_tail56.cuh"
+
+
+// Research only. A 64-bit rendezvous per expert. Low 32 bits count GU tiles;
+// each Down bundle has one high bit. A premature consumer transfers its work
+// to the last producer instead of spinning. State is single-use per capture.
+template<int Lead, int Bundles>
+__global__ void __launch_bounds__(256) ready54_kernel(const int* ids,const int* resident,const uint8_t* cache,
+        const unsigned long long* offsets,const block_q8_1* x,const uint8_t** resolved,block_q8_1* hq,
+        float* parts,unsigned* error,const uint8_t* const* sources,unsigned long long* state) {
+    constexpr int batch = 16*Lead;
+    int i = blockIdx.x;
+    // GU experts [0,Lead), then remaining GU groups interleaved with
+    // earlier experts' Down, then trailing Down. No grid-order requirement.
+    int entry, tile;
+    bool gu;
+    if (i < batch) { gu=true;entry=i/16;tile=i%16; }
+    else {
+        i -= batch;
+        constexpr int rounds = 16-Lead;
+        if(i < rounds*(16+Bundles)) {
+            int r=i/(16+Bundles), b=i%(16+Bundles);
+            gu=b<16;entry=r+(gu?Lead:0);tile=gu?b:b-16;
+        } else {
+            i-=rounds*(16+Bundles);gu=false;entry=rounds+i/Bundles;tile=i%Bundles;
+        }
+    }
+    __shared__ unsigned work;
+    if (gu) {
+        direct_tile<8,true>(entry,32*tile,ids,resident,256,cache,offsets,0,x,resolved,hq,error,sources);
+        __syncthreads();
+        if(!threadIdx.x) {
+            auto old=__hip_atomic_fetch_add(state+entry,1ull,__ATOMIC_ACQ_REL,__HIP_MEMORY_SCOPE_AGENT);
+            work=unsigned(old)==15 ? unsigned(old>>32) : 0;
+        }
+    } else if(!threadIdx.x) {
+        unsigned bit=1u<<tile;
+        auto old=__hip_atomic_fetch_or(state+entry,static_cast<unsigned long long>(bit)<<32,
+                                      __ATOMIC_ACQ_REL,__HIP_MEMORY_SCOPE_AGENT);
+        work=unsigned(old)==16 ? bit : 0;
+    }
+    __syncthreads();
+    unsigned todo=work;
+    if(!todo) return;
+    auto* blob=resolved[entry];
+    if(!blob) return;
+    int lane=threadIdx.x&31;
+    while(todo) {
+        int bundle=__ffs(todo)-1;
+        todo&=todo-1;
+        for(int p=0;p<256/Bundles;p++) {
+            int row=(bundle*(256/Bundles)+p)*8+(threadIdx.x>>5);
+            auto* w=blob+1024*direct_gu_bytes<8>+row*16*sizeof(block_q8_0);
+            float v=row_dot<8>(w,hq+entry*16,16,lane);
+            if(!lane) parts[entry*2048+row]=v;
+        }
+    }
+}
+void ready54(int mode,const int* ids,const int* resident,const uint8_t* cache,const unsigned long long* offsets,
+             const void* x,void* scratch,float* parts,unsigned* error,void* stream,const uint8_t* const* sources,
+             unsigned long long* state) {
+    auto s=static_cast<cudaStream_t>(stream);
+    auto res=static_cast<const uint8_t**>(scratch);
+    auto hq=reinterpret_cast<block_q8_1*>(static_cast<float*>(scratch)+3*16*512);
+    auto launch=[&]<int Lead,int B>() {
+        ready54_kernel<Lead,B><<<16*(16+B),256,0,s>>>(ids,resident,cache,offsets,static_cast<const block_q8_1*>(x),
+                                                     res,hq,parts,error,sources,state);
+    };
+    if(mode==1) launch.operator()<16,32>();
+    else if(mode==2) launch.operator()<12,32>();
+    else if(mode==3) launch.operator()<8,32>();
+    else if(mode==4) launch.operator()<16,16>();
+    else launch.operator()<12,16>();
+    check("ready54");
+}
 
 void native_qwen4_direct512(int gu_type, const int32_t* ids, int tokens, const int32_t* resident, int slots,
                             const uint8_t* cache, const unsigned long long* offsets, size_t stride,
