@@ -13686,6 +13686,25 @@ int main(int argc, char** argv) {
                     // The initial/merged prompt window is outside this timing model.
                     if (df2_cost_by_width) df2_pol.observe_cost(T, ms);
                 }
+                // Diagnostic only. Interior asks see committed context strictly
+                // before their anchor. Never feed unexposed rows at a capped tail.
+                if (df2 && timed_round && flag_is("DRAW_CENSUS", "1")) {
+                    if ((swift_early && ver.swift_eligible()) || edge_noise != 0 || !std::getenv("DRAW_TRACE") ||
+                        df2_hi != p || df2_T || S < 8 || merged) {
+                        std::printf("ERR unsupported census frontier\n"); return 1;
+                    }
+                    try {
+                        const int emitted = kept_rows;  // already clipped by serve_stop_bound
+                        for (int i = 0; i + 1 < emitted; ++i) {
+                            const auto frontier = p + i + 1;
+                            if (df2_hi != frontier - 1 || !df2_feed(frontier) || df2_hi != frontier)
+                                throw std::runtime_error("incomplete committed tap frontier");
+                            (void)df2->ask(outv[(size_t)i], frontier, 8);
+                        }
+                    } catch (const std::exception& e) {
+                        std::printf("ERR census: %s\n", e.what()); return 1;
+                    }
+                }
                 df2_k = 0;
                 if (df2 && !eos && produced_n < max_new && !stop_req.load()) {
                     // the kept rows' taps are in the ring (every stage's commit); the next window's anchor is pending
