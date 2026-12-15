@@ -3780,7 +3780,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 unsigned long long mask = 0;
                 const bool valid = file && std::fscanf(file, "%d %llx", &mode, &mask) == 2;
                 if (file) std::fclose(file);
-                if (!valid || mode < 0 || mode > 7 || (mask >> 40) || l < 0 || l >= 40) {
+                if (!valid || mode < 0 || mode > 20 || (mask >> 40) || l < 0 || l >= 40) {
                     err = "omit41: invalid intervention"; return false;
                 }
                 if ((mask >> l) & 1) {
@@ -3880,6 +3880,47 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 gr_silu(m.lo, m.lo16, T, m.cs, m.lo16_lo);
                 if (core::kQ4Lite && l == 0 && !capture_q4_hc_input(m.lo16, half, true, m.device,
                     T, LR, p0, !m.f16_io && !m.lo16_lo, m.cs, err)) return false;
+                // Cold-only sensitivity: reconstruct hidden channels, not a timing path.
+                if (omit41 >= 8) {
+                    if (T != 512 || LR != 256 || p0 || m.f16_io || m.lo16_lo) {
+                        err = "rank51: expected unextended BF16"; return false;
+                    }
+                    std::vector<uint16_t> h(size_t(T)*LR);
+                    size_t bytes = h.size()*2;
+                    if (cudaMemcpyAsync(h.data(),m.lo16,bytes,cudaMemcpyDeviceToHost,m.cs) != cudaSuccess ||
+                        cudaStreamSynchronize(m.cs) != cudaSuccess) { err = "rank51 read"; return false; }
+                    auto path = std::string(std::getenv("STRATA_OMIT41")) + "." +
+                        std::to_string(omit41) + "." + std::to_string(2*l+half);
+                    if (omit41 == 8) {
+                        auto* f = std::fopen(path.c_str(), "ab");
+                        bool ok = f && std::fwrite(h.data(),1,bytes,f)==bytes;
+                        if (!f || std::fclose(f) || !ok) { err = "rank51 capture"; return false; }
+                    } else {
+                        // First row intercept; only retained channels have nonzero input rows.
+                        std::vector<float> map((LR+1)*LR);
+                        auto* f = std::fopen(path.c_str(), "rb");
+                        bool ok = f && std::fread(map.data(),sizeof(float),map.size(),f)==map.size() &&
+                            std::fgetc(f)==EOF && !std::ferror(f);
+                        if (!f || std::fclose(f) || !ok) { err = "rank51 map"; return false; }
+                        std::vector<int> active;
+                        for (int j=0; j<LR; ++j) for (int k=0; k<LR; ++k)
+                            if (map[(1+j)*LR+k]!=0) { active.push_back(j); break; }
+                        for (int t=0; t<T; ++t) {
+                            float y[256]; std::memcpy(y,map.data(),sizeof(y));
+                            for (int j:active) {
+                                float x; uint32_t bits = uint32_t(h[t*LR+j])<<16;
+                                std::memcpy(&x,&bits,4);
+                                for (int k=0; k<256; ++k) y[k]+=x*map[(1+j)*LR+k];
+                            }
+                            for (int k=0; k<256; ++k) {
+                                uint32_t u; std::memcpy(&u,&y[k],4);
+                                h[t*LR+k]=(u+0x7fff+((u>>16)&1))>>16;
+                            }
+                        }
+                        if (cudaMemcpyAsync(m.lo16,h.data(),bytes,cudaMemcpyHostToDevice,m.cs)!=cudaSuccess ||
+                            cudaStreamSynchronize(m.cs)!=cudaSuccess) { err="rank51 replace"; return false; }
+                    }
+                }
                 // Mode 6: only the nonlinear HC gate depends on the old residual.
                 // The old Down result is live in lo16; Inject and the mixed
                 // value must read the true post-mixer norm, including padding.
@@ -5861,7 +5902,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 }
                 // 4: parallel branches. 5: exact split-write control. Both use the same
                 // zero-write fused norm, preserving the stream reduction at HC1.
-                if (!half && omit41 >= 4) {
+                if (!half && omit41 >= 4 && omit41 <= 7) {
                     if (T != 512 || gr_unfused() || !m.pending_mixer || !m.pending_inj ||
                         cudaMemcpyAsync(m.pending_mixer, m.bo, size_t(T)*N*sizeof(float), cudaMemcpyDeviceToDevice, m.cs) != cudaSuccess ||
                         cudaMemcpyAsync(m.pending_inj, m.inj, size_t(T)*HC*sizeof(float), cudaMemcpyDeviceToDevice, m.cs) != cudaSuccess ||
