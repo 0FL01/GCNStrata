@@ -13118,6 +13118,11 @@ int main(int argc, char** argv) {
             req_sp.penalty_freq = req_penalty_freq;
             req_sp.penalty_present = req_penalty_present;
             req_sp.counter = 0;
+            const bool draw25 = !req_sp.greedy && req_sp.top_k == 20 && req_bias.empty() &&
+                flag_is("STRATA_DRAW25", "1") && flag_is("STRATA_SPEC_GUMBEL", "1");
+            const float edge_noise = draw25 ? 0.85f * req_sp.temperature : 0.f;
+            const bool price25 = !req_sp.greedy && req_sp.top_k == 20 && req_bias.empty() &&
+                flag_is("STRATA_PRICE25", "1") && !std::getenv("STRATA_SPEC_GUMBEL");
             if (!(ver.set_logit_bias(req_bias, err))) {
                 std::printf("ERR %s\n", err.c_str());
                 return 1;
@@ -13718,13 +13723,13 @@ int main(int argc, char** argv) {
                                 const float* residual = swift_early ? swift_early->take(
                                     p, kept_rows, a, anchor, B, merged || !timed_round || stop_req.load()) : nullptr;
                                 reused_body = residual != nullptr;
-                                auto r = df2->ask(anchor, np, B, nullptr, nullptr, residual);
+                                auto r = df2->ask(anchor, np, B, nullptr, nullptr, residual, req_sp.seed, edge_noise);
                                 if (reused_body && !swift_early->valid_proposal(r)) {
                                     // Numerical rejection after a fully drained ask is recoverable;
                                     // submission or synchronization errors are not.
                                     reused_body = false;
                                     retried = true;
-                                    r = df2->ask(anchor, np, B);
+                                    r = df2->ask(anchor, np, B, nullptr, nullptr, nullptr, req_sp.seed, edge_noise);
                                 }
                                 for (int i = 0; i < r.steps; ++i) drafts[(size_t) i] = r.tokens[(size_t) i];
                                 df2_k = r.steps;
@@ -13735,7 +13740,20 @@ int main(int argc, char** argv) {
                                     float mine = -INFINITY, other = -INFINITY;
                                     for (int j = 0; j < strata::core::dflash2_qwen::kTop; ++j)
                                         (id[j] == r.tokens[(size_t) i] ? mine : other) = std::max(id[j] == r.tokens[(size_t) i] ? mine : other, u[j]);
-                                    df2_margin[i] = mine - other;
+                                    df2_margin[i] = draw25 ? r.edge_gap[i] : mine - other;
+                                    if (price25) {
+                                        // CPU counterpart of sampler.cu Philox. A large
+                                        // draw is less likely to follow a close argmax.
+                                        uint32_t x = uint32_t(np+i), y = uint32_t(uint64_t(np+i)>>32);
+                                        uint32_t z = uint32_t(req_sp.seed), w = uint32_t(req_sp.seed>>32);
+                                        for (uint32_t j = 0; j < 10; ++j) {
+                                            const uint64_t a = 0x9E3779B9ull*x, b = 0xBB67AE85ull*z;
+                                            x = uint32_t(b>>32) ^ y ^ j; y = uint32_t(b);
+                                            z = uint32_t(a>>32) ^ w; w = uint32_t(a);
+                                        }
+                                        const float u = float(x >> 8) / 16777216.f;
+                                        df2_margin[i] -= req_sp.temperature * std::log((u+.05f)/(1.05f-u));
+                                    }
                                 }
                                 if (rec != nullptr) {
                                     const int64_t key[3] = {np, anchor, B};
