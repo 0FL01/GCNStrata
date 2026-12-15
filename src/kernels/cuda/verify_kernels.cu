@@ -418,17 +418,33 @@ __device__ __forceinline__ float micro2_sum(float a, int c) {
     return __shfl(a, c, 64) + __shfl(a, c + 16, 64) + __shfl(a, c + 32, 64) + __shfl(a, c + 48, 64);
 }
 
+template<bool TAPE>
 __global__ void __launch_bounds__(64) gdn_micro2_wave_kernel(
     const float* __restrict__ state, const float* __restrict__ h, const float* __restrict__ gate,
-    const float* __restrict__ beta, float* __restrict__ y, int first) {
+    const float* __restrict__ beta, float* __restrict__ y, int first, float* __restrict__ tape) {
     __shared__ float sk[S], sq[S];
     const int head = blockIdx.x, lane = threadIdx.x, c = lane % 16, rg = lane / 16;
     const int col = blockIdx.y * 16 + c, v = head * S + col;
     float s[RPG];
 #pragma unroll
     for (int r = 0; r < RPG; ++r) s[r] = state[(rg * RPG + r) * 4096 + v];
-    // Replay the prefix from untouched state, but no Q traffic/dot for it.
-    for (int t = 0; t < first + 2; ++t) {
+    // Earlier pairs in this layer already computed each rank-one update.
+    // Reconstruct from the untouched committed state in original token order.
+    if constexpr (TAPE) {
+        for (int t = 0; t < first; ++t) {
+            const float* k = h + t * 8192 + 2048 + (head % 16) * S;
+            const float g = __expf(gate[t * 32 + head]);
+            const float d = tape[t * 4096 + v];
+            __syncthreads();
+#pragma unroll
+            for (int i = lane; i < S; i += 64) sk[i] = k[i];
+            __syncthreads();
+#pragma unroll
+            for (int r = 0; r < RPG; ++r)
+                s[r] = fmaf(g, s[r], sk[rg * RPG + r] * d);
+        }
+    }
+    for (int t = TAPE ? first : 0; t < first + 2; ++t) {
         const float* ht = h + t * 8192;
         const float* q = ht + (head % 16) * S;
         const float g = __expf(gate[t * 32 + head]);
@@ -444,6 +460,9 @@ __global__ void __launch_bounds__(64) gdn_micro2_wave_kernel(
 #pragma unroll
         for (int r = 0; r < RPG; ++r) kv = fmaf(s[r], sk[rg * RPG + r], kv);
         const float delta = (val - g * micro2_sum(kv, c)) * b;
+        if constexpr (TAPE) {
+            if (rg == 0) tape[t * 4096 + v] = delta;
+        }
         float o = 0;
 #pragma unroll
         for (int r = 0; r < RPG; ++r) {
@@ -1180,7 +1199,7 @@ void gdn_step_norm_groups(const GdnGroups& groups, const float* h, int conv_chan
 
 void gdn_step_norm_multi(float* state, const float* h, int conv_channels, const float* gate, const float* beta,
                          const float* z, const float* gamma, float eps, float* y, int h_k, int h_v, int n_tok,
-                         const int32_t* n_keep, void* stream, int t_out_begin, void* xq_out, bool wave2) {
+                         const int32_t* n_keep, void* stream, int t_out_begin, void* xq_out, bool wave2, float* micro_delta) {
     GdnQ81* const xq = static_cast<GdnQ81*>(xq_out);   // S26: non-null = also the outputs' q8_1 (STRATA_QFUSE)
     if (!state || !h || !gate || !beta || !z || !gamma || !y || h_k <= 0 || h_v % h_k || n_tok < 1 ||
         n_tok > kVerifyMaxT) {
@@ -1191,7 +1210,13 @@ void gdn_step_norm_multi(float* state, const float* h, int conv_channels, const 
     if (wave2 && !n_keep && xq && t_out_begin >= 0 && n_tok - t_out_begin == 2 &&
         conv_channels == 8192 && h_k == 16 && h_v == 32) {
         auto st = (cudaStream_t) stream;
-        gdn_micro2_wave_kernel<<<dim3(32, 8), 64, 0, st>>>(state, h, gate, beta, y, t_out_begin);
+        if (micro_delta) {
+            static thread_local bool reported = false;
+            if (!reported) { std::fprintf(stderr, "GDN_TAPE active\n"); reported = true; }
+            gdn_micro2_wave_kernel<true><<<dim3(32, 8), 64, 0, st>>>(state, h, gate, beta, y, t_out_begin, micro_delta);
+        } else {
+            gdn_micro2_wave_kernel<false><<<dim3(32, 8), 64, 0, st>>>(state, h, gate, beta, y, t_out_begin, nullptr);
+        }
         check("gdn_micro2_wave");
         gdn_out_norm_kernel<true><<<dim3(32, 2), dim3(S, RG), 0, st>>>(
             z, gamma, eps, y, h_v, n_tok, nullptr, t_out_begin, xq);

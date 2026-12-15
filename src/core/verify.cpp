@@ -943,6 +943,8 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         sh_xq_ = b.take<uint8_t>(strata::kernels::native_q8_1_bytes(max_in, (int) T));
         xil_ = b.take<uint8_t>(strata::kernels::native_q8_1_il_bytes(max_in, 4));
         qkv_L_ = b.take<float>(nG * T * C); h_L_ = b.take<float>(nG * T * C);
+        static const bool tape = env_on("STRATA_GDN_TAPE");
+        delta_L_ = tape ? b.take<float>(nG * T * ZV) : nullptr;
         gate_L_ = b.take<float>(nG * T * HV); beta_L_ = b.take<float>(nG * T * HV);
         z_ = b.take<float>(T * ZV); y_ = b.take<float>(T * ZV); y_dummy_ = b.take<float>(T * ZV);
         qfull_ = b.take<float>(T * NH * 2 * HD); qcur_ = b.take<float>(T * NH * HD);
@@ -1350,6 +1352,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         tb_[group] = qwen4_micro_pipeline_begin(T, G, group);
         te_[group] = qwen4_micro_pipeline_begin(T, G, group + 1);
     }
+    // A prior singleton or a non-MICRO group cannot have produced this tape.
+    bool taped = delta_L_ && micro && G > 1 && micro_gdn == 2 && gdn_front;
+    for (int group = 0; group < G; ++group)
+        taped = taped && tb_[group] == group * 2 && te_[group] == group * 2 + 2;
     // Each microbatch consumes its resident plan before the next layer/group.
     auto plan_slot = [&](int group) { return micro ? 0 : group; };
     // One predicate for both plan suppression and consumption. MICRO uses
@@ -1928,7 +1934,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 } else
                 gdn_step_norm_multi(state, hb, (int) C, gate, beta, z_, (const float*) wnm->data, EPS, y_, (int) HK,
                                     (int) HV, te, self_commit ? one_ : nullptr, cs, tb, (m2 || g_qfuse()) ? (void*) xq_ : nullptr,
-                                    m2 && micro_gdn == 2);
+                                    m2 && micro_gdn == 2,
+                                    taped && m2 ? delta_L_ + (size_t)(gi - gdn_history_ord0_) * MT * ZV : nullptr);
                 stamp(l, 6, grp);
                 phase_stamp(Q4Phase::GdnRecDone, int(l));
                 // STRATA_QFUSE: done above by gdn_step_norm_multi - but a batch's per-slot recurrence passes it no q8_1
