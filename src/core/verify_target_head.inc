@@ -300,9 +300,19 @@ bool Verifier::sample_finish(int T, uint64_t position, std::string& err) {
         err = "sample TP4: sampler sync failed";
         return false;
     };
-    const bool submitted = sample20_finish(sample_local_, T, sp, m_out_, sample_audit_, cs_);
+    static std::FILE* teacher = std::getenv("DRAW_TRACE") ? std::fopen("/field/target.bin", "wb") : nullptr;
+    const bool submitted = sample20_finish(sample_local_, T, sp, m_out_, sample_audit_ || teacher, cs_);
     if (!sync()) return false;
     if (!submitted) { err = "sample TP4: merge launch failed"; return false; }
+    if (teacher) {
+        const uint64_t key[] = {position, uint64_t(T)};
+        if (std::fwrite(key, sizeof(key), 1, teacher) != 1 ||
+            std::fwrite(sample_host_->audit, sizeof(sample_host_->audit[0]), T, teacher) != size_t(T) ||
+            std::fwrite(h_out_, sizeof(int), T, teacher) != size_t(T)) {
+            err = "sample TP4: teacher receipt failed";
+            return false;
+        }
+    }
     if (sample_audit_) {
         int picks[8];
         std::copy_n(h_out_, T, picks);
