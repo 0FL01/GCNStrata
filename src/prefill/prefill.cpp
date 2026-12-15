@@ -5810,6 +5810,31 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                         }
                     }
                 }
+                // Cold prefill only. Capture and replace the residual of one segment.
+                // No next request can use this recurrent state. Only the final dump is scored.
+                if (half==1) if (const char* path = std::getenv("STRATA_DEPTH55")) {
+                    int mode=-1, seq=-1, layer=-1;
+                    auto* file=std::fopen(path,"r");
+                    bool ok=file && std::fscanf(file,"%d %d %d",&mode,&seq,&layer)==3;
+                    if(file) std::fclose(file);
+                    if(!ok || mode<0 || mode>8 || seq<0 || seq>=32 || layer<0 || layer>=40 ||
+                       p0 || T!=512 || D!=8192) { err="depth55: invalid control";return false; }
+                    if(mode>1 && layer==l) {
+                        std::vector<float> r(size_t(T)*D);
+                        auto name=std::string(path)+"."+std::to_string(mode)+"."+std::to_string(seq)+"."+std::to_string(l);
+                        auto bytes=r.size()*sizeof(float);
+                        file=std::fopen(name.c_str(),"rb");
+                        ok=file && std::fread(r.data(),1,bytes,file)==bytes && std::fgetc(file)==EOF && !std::ferror(file);
+                        if(!file || std::fclose(file) || !ok) {err="depth55: file";return false;}
+                        // Replay the original fused or split write with a zero update. A
+                        // standalone normalization need not preserve the reduction tree.
+                        if(cudaMemcpyAsync(m.R,r.data(),bytes,cudaMemcpyHostToDevice,m.cs)!=cudaSuccess ||
+                           cudaMemsetAsync(m.bo,0,size_t(T)*N*sizeof(float),m.cs)!=cudaSuccess ||
+                           cudaMemsetAsync(m.inj,0,size_t(T)*HC*sizeof(float),m.cs)!=cudaSuccess ||
+                           cudaStreamSynchronize(m.cs)!=cudaSuccess) {err="depth55: replace";return false;}
+                        std::fprintf(stderr,"DEPTH55 layer=%d mode=%d seq=%d\n",int(l),mode,seq);
+                    }
+                }
                 // ---- the hyper-connection write of this half; F-2: fused with the next half's norm when nothing else
                 // touches R in between (not the stage's last half, not before the PLE block of layer 1, not under a
                 // control vector)
@@ -5876,37 +5901,6 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 }
                 if (steered && !cv_fused)   // --control-vector-scaled
                     strata::kernels::cvec_apply(m.R, l, T, D, nullptr, 0, nullptr, 0, false, m.cs);
-            }
-            // Cold prefill only. Capture and replace the residual of one segment.
-            // No next request can use this recurrent state. Only the final dump is scored.
-            if (const char* path = std::getenv("STRATA_DEPTH55")) {
-                int mode=-1, seq=-1, layer=-1;
-                auto* file=std::fopen(path,"r");
-                bool ok=file && std::fscanf(file,"%d %d %d",&mode,&seq,&layer)==3;
-                if(file) std::fclose(file);
-                if(!ok || mode<0 || mode>8 || seq<0 || seq>=32 || layer<0 || layer>=40 ||
-                   p0 || T!=512 || D!=8192) { err="depth55: invalid control";return false; }
-                if((mode==1 && l>=4 && l%2==0) || (mode>1 && layer==l)) {
-                    std::vector<float> r(size_t(T)*D);
-                    auto name=std::string(path)+"."+std::to_string(mode)+"."+std::to_string(seq)+"."+std::to_string(l);
-                    auto bytes=r.size()*sizeof(float);
-                    if(mode==1) {
-                        if(cudaMemcpyAsync(r.data(),m.R,bytes,cudaMemcpyDeviceToHost,m.cs)!=cudaSuccess ||
-                           cudaStreamSynchronize(m.cs)!=cudaSuccess) {err="depth55: read";return false;}
-                        file=std::fopen(name.c_str(),"wb");
-                        ok=file && std::fwrite(r.data(),1,bytes,file)==bytes;
-                    } else {
-                        file=std::fopen(name.c_str(),"rb");
-                        ok=file && std::fread(r.data(),1,bytes,file)==bytes && std::fgetc(file)==EOF && !std::ferror(file);
-                    }
-                    if(!file || std::fclose(file) || !ok) {err="depth55: file";return false;}
-                    if(mode>1) {
-                        if(cudaMemcpyAsync(m.R,r.data(),bytes,cudaMemcpyHostToDevice,m.cs)!=cudaSuccess ||
-                           cudaStreamSynchronize(m.cs)!=cudaSuccess) {err="depth55: replace";return false;}
-                        normed=false; // invalidate the fused normalization of the teacher result
-                    }
-                    std::fprintf(stderr,"DEPTH55 layer=%d mode=%d seq=%d\n",int(l),mode,seq);
-                }
             }
             if (stp && stp->save_message_after &&
                 !adapter([&] { return m.loop_rows->after(*stp,m.R,(int)T); },"save core message")) return false;
