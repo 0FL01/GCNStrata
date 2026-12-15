@@ -50,6 +50,10 @@ struct FusedGrArgs {
     /// 32 contiguous values here ([row][col / 32]).  w_inject stays bf16.
     const float* s_down = nullptr;
     const float* s_up = nullptr;
+    /// Floor60 STRATA_HC_PAD: the same bf16 w_down / w_inject rows at a stride of hc * n_embd + 128 elements, or null.
+    /// Only the STRATA_HC_PRE down projection reads them; every other path keeps w_down / w_inject.
+    const uint16_t* w_down_pad = nullptr;
+    const uint16_t* w_inject_pad = nullptr;
 };
 
 bool fused_gr_supported(int64_t n_embd, int64_t hc, int64_t hc_lr);

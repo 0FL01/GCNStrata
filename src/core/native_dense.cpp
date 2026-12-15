@@ -587,6 +587,35 @@ bool NativeDense::load(const std::vector<std::string>& shards, WeightTable& tabl
             std::fprintf(stderr, "native dense: STRATA_Q8_PACKED=1 packed %zu Q8_0 matrices for decode (+%.1f MiB)\n",
                          packed_count, packed_bytes / 1048576.0);
         scratch_ = scratch.release();
+        {   // Floor60 STRATA_HC_PAD=1: padded copies of the owned layers' bf16 hc down / inject rows (see WeightRef::hc_pad)
+            static const bool pad_on = [] { const char* v = std::getenv("STRATA_HC_PAD"); return v && v[0] == '1' && !v[1]; }();
+            uint64_t made = 0, pad_bytes = 0;
+            for (auto& [name, ref] : table.table_) {
+                if (!pad_on || ref.hc_pad != nullptr || ref.data == nullptr || name.rfind("blk.", 0) != 0 || !in_range(name) ||
+                    !(name.ends_with(".hc_attn_down.weight") || name.ends_with(".hc_ffn_down.weight") ||
+                      name.ends_with(".hc_attn_inject.weight") || name.ends_with(".hc_ffn_inject.weight"))) continue;
+                if (ref.ne0 != 8192 || ref.elements != ref.ne0 * ref.ne1 || ref.bytes != (uint64_t) ref.elements * 2) {
+                    err = "native dense (STRATA_HC_PAD): " + name + " is not a bf16 [rows][8192] matrix"; return false;
+                }
+                const size_t row = (size_t) ref.ne0 * 2, pitch = row + 256, bytes = pitch * (size_t) ref.ne1;
+                void* p = nullptr;
+                if (cudaMalloc(&p, bytes) != cudaSuccess || cudaMemset(p, 0, bytes) != cudaSuccess ||
+                    cudaMemcpy2D(p, pitch, ref.data, row, row, (size_t) ref.ne1, cudaMemcpyDeviceToDevice) != cudaSuccess) {
+                    err = "native dense (STRATA_HC_PAD) copy " + name; return false;
+                }
+                ref.hc_pad = p;
+                weights_.push_back(p);
+                pad_bytes += bytes;
+                allocated += alloc_bytes(bytes);
+                ++made;
+            }
+            if (made) {
+                if (cudaDeviceSynchronize() != cudaSuccess) { err = "native dense (STRATA_HC_PAD): copies failed"; return false; }
+                std::fprintf(stderr, "strata: STRATA_HC_PAD %llu padded hc down/inject rows, %.1f MiB\n",
+                             (unsigned long long) made, (double) pad_bytes / 1048576.0);
+            }
+            hc_q8_bytes += pad_bytes;
+        }
         bytes_ = total + hc_q8_bytes;
         allocated_ = allocated;
         if(dense_requested)std::fprintf(stderr,
