@@ -13120,7 +13120,10 @@ int main(int argc, char** argv) {
             req_sp.counter = 0;
             const bool draw25 = !req_sp.greedy && req_sp.top_k == 20 && req_bias.empty() &&
                 flag_is("STRATA_DRAW25", "1") && flag_is("STRATA_SPEC_GUMBEL", "1");
-            const float edge_noise = draw25 ? 0.85f * req_sp.temperature : 0.f;
+            const float scale26 = std::getenv("DRAW_SCALE") ? std::atof(std::getenv("DRAW_SCALE")) : 0.85f;
+            const float edge_noise = draw25 ? scale26 * req_sp.temperature : 0.f;
+            const int width26 = std::getenv("DRAW_WIDTH") ? std::clamp(std::atoi(std::getenv("DRAW_WIDTH")), 1, 7) : 0;
+            const bool edge26 = std::getenv("DRAW_GAP") ? flag_is("DRAW_GAP", "1") : draw25;
             const bool price25 = !req_sp.greedy && req_sp.top_k == 20 && req_bias.empty() &&
                 flag_is("STRATA_PRICE25", "1") && !std::getenv("STRATA_SPEC_GUMBEL");
             if (!(ver.set_logit_bias(req_bias, err))) {
@@ -13740,7 +13743,7 @@ int main(int argc, char** argv) {
                                     float mine = -INFINITY, other = -INFINITY;
                                     for (int j = 0; j < strata::core::dflash2_qwen::kTop; ++j)
                                         (id[j] == r.tokens[(size_t) i] ? mine : other) = std::max(id[j] == r.tokens[(size_t) i] ? mine : other, u[j]);
-                                    df2_margin[i] = draw25 ? r.edge_gap[i] : mine - other;
+                                    df2_margin[i] = edge26 ? r.edge_gap[i] : mine - other;
                                     if (price25) {
                                         // CPU counterpart of sampler.cu Philox. A large
                                         // draw is less likely to follow a close argmax.
@@ -13778,7 +13781,7 @@ int main(int argc, char** argv) {
                         ++df2_asks;
                         if (df2_T == 0 && df2_k > 0) {
                             const int steps = df2_k;
-                            df2_k = df2_pol.choose(df2_margin, steps, df2_fresh_price);
+                            df2_k = width26 ? std::min(width26, steps) : df2_pol.choose(df2_margin, steps, df2_fresh_price);
                             df2_k_sum += df2_k;
                             ++df2_k_n;
                         }

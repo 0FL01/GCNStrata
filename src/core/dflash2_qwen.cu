@@ -403,7 +403,7 @@ __device__ __forceinline__ float code_at(Matrix w, int id, int c) {
 }
 
 __global__ void edges_kernel(const DeviceResult* raw, const float* projected, Matrix pred, Matrix succ,
-                             int anchor, float* edges, uint64_t seed, uint64_t pos, float noise) {
+                             int anchor, float* edges, uint64_t seed, uint64_t pos, float noise, int mask) {
     __shared__ float ps[kTop][kRank + 1], ss[kTop][kRank + 1];
     const int s = blockIdx.x, tid = threadIdx.x;
     const int pred_rows = s == 0 ? 1 : kTop;
@@ -421,7 +421,7 @@ __global__ void edges_kernel(const DeviceResult* raw, const float* projected, Ma
         // Mirror sampler.cu::gumbel_exp on absolute target rows. Only the
         // proposal changes. Walk later edges from the perturbed predecessor.
         float score = raw->unary[s * kTop + b] + dot;
-        if (noise > 0) {
+        if (noise > 0 && (mask & (1 << s))) {
             uint64_t z = seed ^ ((pos + s) * 0x9E3779B97F4A7C15ull)
                             ^ (uint64_t(raw->ids[s * kTop + b]) * 0xD1B54A32D192ED03ull);
             z += 0x9E3779B97F4A7C15ull;
@@ -1120,7 +1120,8 @@ struct Drafter::Impl {
             return;
         }
 #endif
-        edges_kernel<<<steps, 256, 0, st>>>(result, sel, pred, succ, anchor, edges, seed, pos, noise);
+        static const int mask = std::getenv("DRAW_MASK") ? std::atoi(std::getenv("DRAW_MASK")) : 127;
+        edges_kernel<<<steps, 256, 0, st>>>(result, sel, pred, succ, anchor, edges, seed, pos, noise, mask);
         walk_kernel<<<1, 1, 0, st>>>(result, edges, steps);
     }
 #ifdef STRATA_DFLASH2_INSPECT
@@ -1369,7 +1370,16 @@ Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* hos
     }
     Result r;
     r.steps = steps;
-    if (noise > 0) std::copy_n(d.readback->edge_gap, steps, r.edge_gap.begin());
+    static std::FILE* trace = std::getenv("DRAW_TRACE") ? std::fopen("/field/edges.bin", "wb") : nullptr;
+    if (trace) {
+        float host[kSteps * kTop * kTop];
+        check(cudaMemcpy(host, d.edges, sizeof(host), cudaMemcpyDeviceToHost), "edge diagnostic");
+        const int64_t key[] = {p, anchor, steps};
+        if (steps != kSteps || noise != 0 || std::fwrite(key, sizeof(key), 1, trace) != 1 ||
+            std::fwrite(d.readback->ids, sizeof(d.readback->ids), 1, trace) != 1 ||
+            std::fwrite(host, sizeof(host), 1, trace) != 1) throw std::runtime_error("edge trace failed");
+    }
+    std::copy_n(d.readback->edge_gap, steps, r.edge_gap.begin());
     std::copy_n(d.readback->tokens, steps, r.tokens.begin());
     std::copy_n(d.readback->prob, steps, r.prob.begin());
     std::copy_n(d.readback->ids, steps * kTop, r.top_ids.begin());
