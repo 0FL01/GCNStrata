@@ -4,6 +4,13 @@ Installed control plane on amude: `/home/radneon/strata/stratactl`. Source main 
 
 ## Current production
 
+**2026-12-16 ~01:00 UTC — [Floor60 placement padding](goals/2026-12-15-floor60.md)**. Same model, pack, sampler, CPU Vision, cache policy and EOS guard as below. ELF `77f56c4c1f022b7fa57961d322989bffbb4c64a47f36c7a8e62c3d38e2463eb9` = installed source `6e3f21de` + the Floor60 opt-in commits (branch `release/floor60-6e3f21de`); the same recipe without them reproduces `28126ceb…` byte for byte. The JSON differs from eos-v2 only by `STRATA_EXPERT_SLOT_PAD=256 STRATA_HC_PRE=2 STRATA_HC_PAD=1`. Outputs are bitwise those of the previous ELF (warm 104K review, 15/15 equal); decode 11999 → 11637 ms per 1536 tokens (−3.0%, 128.0 → 132.0 t/s). Expert arena per owner 8556380160 → 8557035520 bytes; padded hc rows ~86 MiB per owner.
+
+- `~/strata/releases/gfx906-swift-q8-floor60-77f56c4c-20261216-v1/strata`, `configs/swift-qwen4-35b-a3b-q8-orca3-vision-cache6-20261216-floor60-v1.json` `d54aa17f7244c9c9a1b297d434cee20731715d50c2a4951b2bb78e97ac055026`, Compose `4b125fdb1edc1a8328a430c115856d9ed94d41f62e906c04b57a66a565a09be9`. Pins `~/models-nvme/floor60rel/installed`; gate `python3 -IB ~/models-nvme/floor60rel/post.py post swift-qwen4-35b-a3b-q8-orca3-vision-cache6-20261216-floor60-v1.json` and `bash ~/models-nvme/floor60rel/liveprobe` under both locks (9/8), idle.
+- Idle rollback under locks: `./stratactl rollback compose.yaml.before-floor60-77f56c4c`, then `sha256sum -c ../models-nvme/stop24/installed` and the eos-v2 gate below.
+
+### Previous — Orca v3 + guarded reasoning EOS
+
 **2026-12-14 23:06 UTC — [Orca v3 + guarded reasoning EOS](goals/2026-12-14-q8-eos.md)**. Identical ELF, pack, model, CPU Vision and cache policy to D below. The only JSON delta is `reasoning_close_retry: true`. `serve/server.py` from `b10d7c4f` is separately mounted read-only over the existing `/src/serve` mount. Do not edit the deployment checkout's unmounted server.
 
 - Compose `197ffc59190950e8606ed80ca493319ee99d6a4998a2ec12c746253b2e90dee5`, JSON `configs/swift-qwen4-35b-a3b-q8-orca3-vision-cache6-20261214-eos-v2.json` `f71e147997bdbae6f48a83e21264b4d1dc9d7902bff973b857e81ef13b7725c3`, `releases/serve-eos-49516399/server.py` `49516399d90e4ae6c2ab67edf63ccdb98ed1ea06366443ea9b8d693429ff027d`.
