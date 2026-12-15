@@ -4,7 +4,7 @@ Architectural execution resumed, **2026-12-11 (UTC+3)**, from clean `16cd0abe` a
 
 ## Qwen4 Decode Frontier — 2026-12-15
 
-[Early31](2026-12-15-early31.md): sampled PP0 overlap on D + QSA, adaptive short +0.53%, fixed T6 warm 104K 133.34→139.53 t/s. No gain from truncating the provisional head. Recycle32 and Support33: weak returns from rejected suffix and expanded support. Test actual cost per next ask by eligible width; separate Q8 activation reuse screen. No qualification or deployment.
+[Credit34 and Down36](2026-12-15-credit34.md): the [Early31](2026-12-15-early31.md) sampled PP0 gain at fixed T6 does not transfer to adaptive 104K. T4 stalls, T6 rarely sampled. Test a measured T6 price before extrapolation. Q8 Down rows4 +0.90% at fixed T6. Recurrent residual fails transfer; optimistic second body cannot pay a fresh ask. No deployment.
 
 **[Read29](2026-12-15-read29.md)**: channel readout reduces loss but not verifier calls on either transfer; directly maximizing shared draws does not rescue it. [Cal28 and GDN28](2026-12-15-cal28.md): reranking and prefix replay also insufficient.
 

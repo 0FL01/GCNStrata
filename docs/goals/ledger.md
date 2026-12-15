@@ -8,7 +8,7 @@ Full Swift Q8_0 Direct is the model baseline. Q4_K_M R23 is a historical control
 
 Cache6 is required. See [operations](../OPERATIONS.md) for active identity and rollback.
 
-[Early31](2026-12-15-early31.md): sampled PP0 overlap on D + QSA, adaptive short +0.53%, fixed T6 warm 104K 133.34→139.53 t/s. No gain from truncating the provisional head. Recycle32 and Support33: weak returns from rejected suffix and expanded support. Test actual cost per next ask by eligible width; separate Q8 activation reuse screen. No qualification or deployment.
+[Credit34 and Down36](2026-12-15-credit34.md): the [Early31](2026-12-15-early31.md) sampled PP0 gain at fixed T6 does not transfer to adaptive 104K. T4 stalls, T6 rarely sampled. Test a measured T6 price before extrapolation. Q8 Down rows4 +0.90% at fixed T6. Recurrent residual fails transfer; optimistic second body cannot pay a fresh ask. No deployment.
 
 [Read29](2026-12-15-read29.md): reject the Dymoo hidden/previous embedding diagonal adapter. Even optimizing exact one-row shared race agreement did not reduce T6 calls on either transfer. No serving changes.
 
