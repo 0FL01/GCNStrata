@@ -183,6 +183,9 @@ public:
                             SwiftEarly* early = nullptr);
     bool swift_eligible() const { return next_ ? next_->swift_eligible() : top_eligible(); }
     bool sampled_early() const { return next_ ? next_->sampled_early() : early_mode_ && sample_law(); }
+    int sampled_pair_min() const {
+        return next_ ? next_->sampled_pair_min() : (early_mode_==2 && sample_law() ? pair_min_ : 0);
+    }
     // Freeze PP2's tap graph key before capture/prelaunch, not when the first
     // request happens to set its sampler. PP3 already keys on top_active(T).
     void picks_only(bool on) {
@@ -653,10 +656,10 @@ private:
     void* sample_scratch_[4] = {};
     strata::kernels::Sample20Mailbox *sample_host_ = nullptr, *sample_local_ = nullptr;
     uint32_t sample_windows_ = 0;
-    int early_mode_ = 0;
+    int early_mode_ = 0, pair_min_ = 4;
     bool sample_law() const;
     bool sample_active(int T) const;
-    bool pair_active(int T) const { return top_active(T) || (early_mode_==2 && sample_active(T)); }
+    bool pair_active(int T) const { return top_active(T) || (early_mode_==2 && T >= pair_min_ && sample_active(T)); }
     bool sample_finish(int T, uint64_t position, std::string& err);
     uint32_t top_seq_ = 0;
     // Single outstanding window, private PP3 producer and PP0 reader.
@@ -679,7 +682,7 @@ private:
     bool early_taps_ = false, owner_lost_ = false, helper_lost_[3] = {};
     bool tap_graph(int T) const {
         return swift_early_ && T >= 4 && T <= 8 && !(T & 1) &&
-               (device_ == 3 ? pair_active(T) : early_taps_);
+               (device_ == 3 ? pair_active(T) : early_taps_ && (T >= pair_min_ || next_->swift_eligible()));
     }
     bool top_setup(std::string& err);
     bool top_capacity(bool pending, std::string& err) const;

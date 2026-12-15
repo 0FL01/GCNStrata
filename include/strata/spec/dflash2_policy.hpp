@@ -101,14 +101,19 @@ public:
         }
     }
     /// the number of proposals (0..n) to verify; margins[i] for i < n
-    int choose(const float* margins, int n, double ask_ms) const {
+    int choose(const float* margins, int n, double ask_ms, int pair_min = 0) const {
         n = std::min(n, kSteps);
         double e = 1.0, surv = 1.0, best = e / (cost(1) + ask_ms);
         int k = 0;
+        double credit = 0;
         for (int j = 1; j <= n; ++j) {
             surv *= p(j - 1, margins[j - 1]);
             e += surv;
-            const double s = e / (cost(1 + j) + ask_ms);
+            // Only a rejection in the first two positions can reuse PP0.
+            // Price the next ask, never the discount realized on this ask.
+            if (j == 2) credit = std::clamp(ask_ms, 0.0, 1.6) * (1.0 - surv);
+            const bool pair = pair_min && j+1 >= pair_min && (j & 1);
+            const double s = e / (cost(1 + j) + ask_ms - (pair ? credit : 0.0));
             if (s > best) { best = s; k = j; }
         }
         return k;

@@ -84,7 +84,14 @@ bool Verifier::prepare_target_tp4(size_t primary_floor, size_t later_floor, bool
     for (auto* owner : owners) {
         owner->swift_early_ = early;
         const char* m = std::getenv("STRATA_SAMPLE_EARLY");
-        if (early && cycle::enabled() && m) owner->early_mode_ = !std::strcmp(m,"pair") ? 2 : !std::strcmp(m,"feed") ? 1 : 0;
+        if (m) {
+            if (!early || !cycle::enabled() || (std::strcmp(m,"pair6") && std::strcmp(m,"pair") && std::strcmp(m,"feed"))) {
+                err="Swift sampled early: expected feed, pair or pair6 on cyclic early";
+                return false;
+            }
+            owner->early_mode_ = !std::strcmp(m,"feed") ? 1 : 2;
+            owner->pair_min_ = !std::strcmp(m,"pair6") ? 6 : 4;
+        }
         owner->sample_audit_ = mode && !std::strcmp(mode, "audit");
         owner->sample_enabled_ = owner->sample_audit_ || (mode && !std::strcmp(mode, "1"));
     }
