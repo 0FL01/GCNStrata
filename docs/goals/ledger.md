@@ -8,6 +8,8 @@ Full Swift Q8_0 Direct is the model baseline. Q4_K_M R23 is a historical control
 
 Cache6 is required. See [operations](../OPERATIONS.md) for active identity and rollback.
 
+[Omit41](2026-12-15-omit41.md): 272 cold D development prefixes on four Vega20. Suppressing both residual writes at eight low-sensitivity layers flipped 58/128 argmaxes on transfer; routed only 20/128 for much less potential saving. Reject uncompensated static cuts. Not a throughput measurement.
+
 [Prime39 and Opposite40](2026-12-15-credit34.md): forcing T6 measurement fixes starvation, not cost (136.09→136.00 t/s; +[overlap](2026-12-15-early31.md) 137.10, worse 256 p10). Q8 Direct Down rows4 +0.90% at fixed T6. Opposite-owner GU loses even with idle helper: 90.76→97.13 µs including mapped return. No deployment.
 
 [Read29](2026-12-15-read29.md): reject the Dymoo hidden/previous embedding diagonal adapter. Even optimizing exact one-row shared race agreement did not reduce T6 calls on either transfer. No serving changes.
