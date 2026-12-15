@@ -5565,20 +5565,20 @@ void expert_launch(bool dpp, Launch launch) {
 
 // One CTA owns exactly one hidden Q8 block. Resolve the actual resident slot
 // once per tile and publish one pointer per entry for the much wider Down.
-template<int TG, bool CheckSource=false, bool Dpp=false>
+template<int TG, bool CheckSource=false, bool Dpp=false, bool Suffix=false>
 __global__ void __launch_bounds__(256) direct512_gu(const int32_t* ids, const int32_t* resident, int slots,
         const uint8_t* cache, const unsigned long long* offsets, size_t stride, const block_q8_1* x,
         const uint8_t** resolved, block_q8_1* hq, volatile uint32_t* error, const uint8_t* const* sources) {
     __shared__ uint32_t staged[64 * 9];
     __shared__ float gate[32], up[32];
     const int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
-    const int entry = blockIdx.y, first = blockIdx.x * 32;
+    const int entry = blockIdx.y, first = (blockIdx.x + (Suffix ? 16 - gridDim.x : 0)) * 32;
     const int id = ids[entry], slot = unsigned(id) < 256 ? resident[id] : -1;
     const auto* blob = slot >= 0 && slot < slots ? cache + (offsets ? offsets[slot] : slot * stride) : nullptr;
     // A valid but permuted slot can belong to a smaller GU layout. Reject
     // before dereferencing even the first tile, not just at Down dispatch.
     if constexpr (CheckSource) if (blob && (!sources || blob != sources[id])) blob = nullptr;
-    if (!first && !tid) {
+    if (!blockIdx.x && !tid) {
         resolved[entry] = blob;
         if (!blob) { *error = 1; __threadfence_system(); }
     }
@@ -5658,6 +5658,21 @@ __global__ void __launch_bounds__(256) direct512_down(const uint8_t* const* reso
 
 #include "qwen4_down5.cuh"
 #include "qwen4_tail56.cuh"
+
+// Two-owner replay only; use the unmodified Direct512 GU/HQ tiles and Down.
+void opposite40(int tiles, bool suffix, const int32_t* ids, const int32_t* resident,
+        const uint8_t* cache, const unsigned long long* off, const void* x, void* scratch,
+        float* out, uint32_t* err, void* stream, const uint8_t* const* sources) {
+    auto s = static_cast<cudaStream_t>(stream);
+    auto res = static_cast<const uint8_t**>(scratch);
+    auto h = reinterpret_cast<block_q8_1*>(static_cast<float*>(scratch) + 3 * 16 * 512);
+    if (out) direct512_down<8><<<dim3(256,16),256,0,s>>>(res,h,out);
+    else if (suffix) direct512_gu<8,true,false,true><<<dim3(tiles,16),256,0,s>>>(
+        ids,resident,256,cache,off,0,static_cast<const block_q8_1*>(x),res,h,err,sources);
+    else direct512_gu<8,true><<<dim3(tiles,16),256,0,s>>>(
+        ids,resident,256,cache,off,0,static_cast<const block_q8_1*>(x),res,h,err,sources);
+    check("opposite40");
+}
 
 void native_qwen4_direct512(int gu_type, const int32_t* ids, int tokens, const int32_t* resident, int slots,
                             const uint8_t* cache, const unsigned long long* offsets, size_t stride,
