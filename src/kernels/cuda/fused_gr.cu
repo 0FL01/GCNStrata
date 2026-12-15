@@ -1592,33 +1592,26 @@ __device__ __forceinline__ void pre_down_body(const GrMulti& m, const int bx, co
     const bool inj = bx == DOWN_BLOCKS;
     const int row = inj ? warp : bx * WARPS + warp;
     const bool active = !inj || (m.a[0].w_inject && warp < HC);
-    // inactive warps (the inject block's spare ones) stream w_down row 0 too: unconditional loads keep every register
-    // defined on one path (a guarded load forces partially defined values through exec branches and spills)
-    const auto* w = reinterpret_cast<const uint4*>(active ? (inj ? m.a[0].w_inject : m.a[0].w_down) + (size_t) row * kPreWStride
-                                                          : m.a[0].w_down) + lane;
+    const auto* w = reinterpret_cast<const uint4*>((inj ? m.a[0].w_inject : m.a[0].w_down) + (size_t) (active ? row : 0) * kPreWStride) + lane;
     uint4 wa[PR_B], wb[PR_B];
     float acc[TT];
 #pragma unroll
     for (int k = 0; k < TT; ++k) acc[k] = 0.f;
-    // volatile: the loads stay where the schedule puts them (a read-only __ldg is hoisted wholesale and spills)
-#define PRE_LD(r, k) do { if ((k) < PR_NB) { _Pragma("unroll") for (int i = 0; i < PR_B; ++i) { \
-        const volatile uint4* p_ = w + 32 * ((k) * PR_B + i); r[i] = make_uint4(p_->x, p_->y, p_->z, p_->w); } } } while (0)
+#define PRE_LD(r, k) do { if (active && (k) < PR_NB) { _Pragma("unroll") for (int i = 0; i < PR_B; ++i) r[i] = __ldg(w + 32 * ((k) * PR_B + i)); } } while (0)
 #define PRE_STAGE(h) do { _Pragma("unroll") for (int k = 0; k < TT; ++k) { _Pragma("unroll") for (int i = 0; i < SF4 / THREADS; ++i) \
         xs[k * SF4 + t + THREADS * i] = reinterpret_cast<const float4*>(m.xn + (size_t) (tok0 + k) * D)[(h) * SF4 + t + THREADS * i]; } } while (0)
-#define PRE_DOT(r, kb) do { { _Pragma("unroll") for (int i = 0; i < PR_B; ++i) { \
+#define PRE_DOT(r, kb) do { if (active) { _Pragma("unroll") for (int i = 0; i < PR_B; ++i) { \
         const int jl = lane + 32 * ((((kb) % BPS) * PR_B) + i); const Bf16x8 wv = unpack8(r[i]); \
         _Pragma("unroll") for (int k = 0; k < TT; ++k) acc[k] += dot8u(wv, xs[k * SF4 + 2 * jl], xs[k * SF4 + 2 * jl + 1]); } } } while (0)
 #define PRE_STEP(r, kb) do { if ((kb) % BPS == 0) { if (kb) __syncthreads(); PRE_STAGE((kb) / BPS); __syncthreads(); } \
         PRE_DOT(r, kb); PRE_LD(r, (kb) + 2); } while (0)
     if (!norm_block) { PRE_LD(wa, 0); PRE_LD(wb, 1); }
-#ifndef FLOOR2_NO_NORM
     if (norm_block) {
         norm_split_fast_body<Forward>(m, norm_tok, norm_c);
         one_signal(sy);
         HCP(1);
         PRE_LD(wa, 0); PRE_LD(wb, 1);
     }
-#endif
     one_wait(sy, norm_n);
     HCP(2);
     PRE_STEP(wa, 0); PRE_STEP(wb, 1); PRE_STEP(wa, 2); PRE_STEP(wb, 3);
@@ -1639,54 +1632,22 @@ __device__ __forceinline__ void pre_down_body(const GrMulti& m, const int bx, co
         }
     }
 }
-// Floor60 T2 (STRATA_HC_PRE with Tile32 forward/direct): 33 down blocks serve both tokens with one weight read, then
-// the Tile32 up blocks of both tokens (64 each): 161 blocks, all resident at 3 waves per SIMD (Tile32 has 194).
-template <int Pre>
-__global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_floor2_kernel(GrMulti m) {
-    extern __shared__ __align__(16) float4 hbuf[];
-    constexpr int T = 2;
-    unsigned* sy = m.sync;
-    const int b = blockIdx.x;
-    HCP(0);
-    if (b < ONE_ND) {
-        pre_down_body<2, true>(m, b, 0, b < HC * T, b / HC, b % HC, hbuf, sy, HC * T);
-        HCP(3);
-        one_signal(sy + 16);
-        if (threadIdx.x == 0) __hip_atomic_fetch_add(sy + 17, 1u, __ATOMIC_RELEASE, __HIP_MEMORY_SCOPE_AGENT);
-        HCP(4);
-        return;
-    }
-#ifdef FLOOR2_NO_UP
-    return;
-#endif
-    const int u = b - ONE_ND;
-    const int k0 = u % 2, bx = u / 2;
-    if constexpr (Pre == 2) one_wait(sy, HC * T);
-    float* sm = reinterpret_cast<float*>(hbuf);
-    float* g = sm + LR;
-    up_fast_body<true, 1, 1, true>(m, 2 * bx, sm, g, sy + 16 + k0, ONE_ND, k0);
-    up_fast_body<true, 1, 2, true>(m, 2 * bx + 1, sm, g + HC * UPM_COLS, nullptr, 0, k0);
-    __syncthreads();
-    if (threadIdx.x < 32) {
-        const int lane = threadIdx.x;
-        const float* col = g + (lane / 16) * HC * UPM_COLS + lane % 16;
-        float sum = 0.f;
-#pragma unroll
-        for (int c = 0; c < HC; ++c) sum += col[c * UPM_COLS];
-        const float x = sum / (float) HC;
-        m.a[k0].mixed[32 * bx + lane] = x;
-        one_quant32(m.a[k0], bx, x);
-    }
-    HCP(3);
-    if (threadIdx.x == 0 && __hip_atomic_fetch_add(sy + 32, 1u, __ATOMIC_ACQ_REL, __HIP_MEMORY_SCOPE_AGENT) ==
-                                (unsigned) (UPM_BLOCKS / 2 * T - 1))
-        one_reset(sy);
-    HCP(4);
-}
-
 // Floor60 STRATA_HC_PRE=1: a down block issues the first PRE_Q of its 32 weight chunks per lane before it waits for
 // the norm, so the weight stream overlaps the norm and its barrier instead of starting after them; then it finishes
 // exactly as the Forward body: lane j sums chunks j + 32 q in ascending q, dot8u order, one 32-lane xor tree.
+// one_quant32 for lanes 32..63 too: `lane` = the 32-lane group's lane
+__device__ __forceinline__ void one_quant32l(const FusedGrArgs& a, int group, float x, int lane) {
+    float peak = fabsf(x), sum = x;
+#pragma unroll
+    for (int d = 16; d; d >>= 1) {
+        peak = fmaxf(peak, __shfl_xor(peak, d, 32));
+        sum += __shfl_xor(sum, d, 32);
+    }
+    const float scale = q8_1_finite(peak / 127.f);
+    GrQ81& out = reinterpret_cast<GrQ81*>(a.q8_mixed)[group];
+    out.qs[lane] = q8_1_quant(x, scale, peak);
+    if (!lane) out.ds = q8_1_ds(scale, sum);
+}
 template <int T, bool UP, int UPT, bool UCOL = true, bool Tile32 = false, bool Forward = false, int Pre = 0>
 __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMulti m) {
     extern __shared__ __align__(16) float4 hbuf[];   // down: 2 x [2][160] float4 (one token); up: lo [UPT][LR], g [UPT][HC][16]
@@ -1742,6 +1703,36 @@ __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMu
                 __hip_atomic_fetch_add(sy + 32, 1u, __ATOMIC_ACQ_REL, __HIP_MEMORY_SCOPE_AGENT) == ONE_ND * T - 1)
                 one_reset(sy);   // every down block has passed its wait
         }
+        return;
+    }
+    if constexpr (UP && Pre != 0 && Tile32) {
+        // Floor60 T2: each of the 64 up blocks owns 32 columns of BOTH tokens (one w_up read; lane j of a row group
+        // finishes token j exactly as before): 66 + 64 = 130 blocks, all resident from the start
+        static_assert(T == 2 && UCOL && UPM_COLS == 16);
+        const int bx = b - ONE_ND * T;
+        float* sm = reinterpret_cast<float*>(hbuf);
+        float* g0 = sm + 2 * LR;
+        float* g1 = g0 + 2 * HC * UPM_COLS;
+        if constexpr (Pre == 2) one_wait(sy, HC * T);
+        one_wait(sy + 17, ONE_ND);
+        up_fast_body<true, 2, 1, Forward>(m, 2 * bx, sm, g0, sy + 16, ONE_ND, 0);
+        up_fast_body<true, 2, 2, Forward>(m, 2 * bx + 1, sm, g1, nullptr, 0, 0);
+        __syncthreads();
+        if (threadIdx.x < 64) {
+            const int tok = threadIdx.x >> 5, lane = threadIdx.x & 31;
+            const float* col = (lane < 16 ? g0 : g1) + tok * HC * UPM_COLS + (lane & 15);
+            float sum = 0.f;
+#pragma unroll
+            for (int c = 0; c < HC; ++c) sum += col[c * UPM_COLS];
+            const float x = sum / (float) HC;
+            m.a[tok].mixed[32 * bx + lane] = x;
+            one_quant32l(m.a[tok], bx, x, lane);
+        }
+        HCP(3);
+        if (threadIdx.x == 0 &&
+            __hip_atomic_fetch_add(sy + 32, 1u, __ATOMIC_ACQ_REL, __HIP_MEMORY_SCOPE_AGENT) == (unsigned) (UPM_BLOCKS / 2 - 1))
+            one_reset(sy);
+        HCP(4);
         return;
     }
     if constexpr (UP) {
@@ -1806,8 +1797,9 @@ void launch_tile32(const GrMulti& m, cudaStream_t st) {
         return true;
     }();
     constexpr size_t smem = 2 * H_TILE * sizeof(float);
-    if (direct && hc_pre() == 1) gr_floor2_kernel<1><<<ONE_ND + UPM_BLOCKS, THREADS, kPreSmem, st>>>(m);
-    else if (direct && hc_pre() == 2) gr_floor2_kernel<2><<<ONE_ND + UPM_BLOCKS, THREADS, kPreSmem, st>>>(m);
+    constexpr int pre_blocks = ONE_ND * 2 + UPM_BLOCKS / 2;   // 130
+    if (direct && hc_pre() == 1) gr_one_kernel<2,true,1,true,true,true,1><<<pre_blocks, THREADS, kPreSmem, st>>>(m);
+    else if (direct && hc_pre() == 2) gr_one_kernel<2,true,1,true,true,true,2><<<pre_blocks, THREADS, kPreSmem, st>>>(m);
     else if (direct) gr_one_kernel<2,true,1,true,true,true><<<blocks, THREADS, smem, st>>>(m);
     else gr_one_kernel<2,true,1,true,true><<<blocks, THREADS, smem, st>>>(m);
 }
