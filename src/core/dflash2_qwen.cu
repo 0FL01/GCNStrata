@@ -1372,6 +1372,17 @@ Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* hos
     r.steps = steps;
     static std::FILE* trace = std::getenv("DRAW_TRACE") ? std::fopen("/field/edges.bin", "wb") : nullptr;
     if (trace) {
+        // Post-final-RMS rows before the drafter's Q8_1 head. Include
+        // the anchor and keep the same record key as the edge trace.
+        static std::FILE* states = std::fopen("/field/hidden.bin", "wb");
+        const int64_t key29[] = {p, anchor, steps};
+        float rows[kBlock * kWidth];
+        if (!states || n != kBlock || steps != kSteps)
+            throw std::runtime_error("invalid read29 trace");
+        check(cudaMemcpy(rows, d.hidden, sizeof(rows), cudaMemcpyDeviceToHost), "draft hidden diagnostic");
+        if (std::fwrite(key29, sizeof(key29), 1, states) != 1 ||
+            std::fwrite(rows, sizeof(rows), 1, states) != 1)
+            throw std::runtime_error("read29 trace failed");
         float host[kSteps * kTop * kTop];
         check(cudaMemcpy(host, d.edges, sizeof(host), cudaMemcpyDeviceToHost), "edge diagnostic");
         const int64_t key[] = {p, anchor, steps};
