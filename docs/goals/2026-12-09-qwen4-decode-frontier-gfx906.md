@@ -4,6 +4,8 @@ Architectural execution resumed, **2026-12-11 (UTC+3)**, from clean `16cd0abe` a
 
 ## Qwen4 Decode Frontier — 2026-12-15
 
+[Rank51 / Stagger52](2026-12-15-seams.md): reject HC width 128 (19/128 projected top choices change on transfer) and staggered FFN→next mixer (36/128 stale, 33/128 shared-only). Even free lockstep joins lose at T8. Keep calibrated D. Seek a different way to reduce total target work as well as serial depth.
+
 [Wave48](2026-12-15-wave48.md): integrate exact long QSA + octet **opt-in only**. D 104K diagnostic T1 65.55→71.04, T6 124.87→135.32 t/s. First pair 15.88 of 18.52 ms marked T6; free second row saves only .26 ms and ideal Down→HC0 overlap .94 ms. Parallel49 stale HC1 flips 117/128 projected top choices across all layers; reject without compensation. Stripe50 full two-owner MoE 93.02→92.84 µs even on idle helper. Change the communication boundary. No release change.
 
 [Packet44–47 / Group45](2026-12-15-packet46.md): reject split GDN (grid loss) and joint packet/HC/Down on QSA: +0.49% decode but 182.454→184.400 s TTCR on four matched development successes. Return only with cheaper prefill or materially different dataflow. Keep long QSA separate (+7.79% adaptive warm 104K, no independent task win yet). Guarded D unchanged. Required verify→emit at unchanged progress: 16.361→13.562 ms on three common successes, 18.326→10.750 ms on 104K. Preserve quality on EN reasoning, code/tools and long continuation.
