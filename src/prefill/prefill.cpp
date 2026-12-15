@@ -909,6 +909,7 @@ struct Prefill::Impl {
     bool hc_n4_chain = false;  // owned scratch or active T1 short mode in this chain
 #endif
     // chunk buffers
+    float *pending_mixer = nullptr, *pending_inj = nullptr;
     float *emb = nullptr, *R = nullptr, *xn = nullptr, *lo = nullptr, *gated = nullptr, *inj = nullptr;
     float* grs = nullptr;                    // F-1: the hyper-connection read's row scales (T x 4)
     uint16_t *xn16 = nullptr, *lo16 = nullptr;
@@ -1831,6 +1832,10 @@ bool Prefill::carve(size_t T, void* alloc) {
     const core::ModelGeometry& g = *m.g;
     core::SessionState& ss = *m.ss;
     bool ok = true;
+    if (std::getenv("STRATA_OMIT41")) {
+        m.pending_mixer = o.take<float>(T * N, ok);
+        m.pending_inj = o.take<float>(T * HC, ok);
+    }
     m.emb = o.take<float>(T * N, ok); m.R = o.take<float>(T * D, ok);
     m.xn = gr_unfused() ? o.take<float>(T * D, ok) : nullptr;   // F-1: not needed (gr_mix_r reads R)
     m.grs = o.take<float>(T * HC, ok);
@@ -2752,6 +2757,7 @@ uint64_t Prefill::bytes_needed_impl(const core::ModelGeometry& g, const core::Se
     o.take<uint16_t>((size_t) GEMM_SCRATCH, ok);
     o.take<uint8_t>(GEMM_WS, ok);
     auto f = [&](size_t n) { o.take<float>(n, ok); };
+    if (std::getenv("STRATA_OMIT41")) { f(T * N); f(T * HC); }
     // `carve`'s order, buffer for buffer: emb, R, xn, grs, xn16, lo, lo16, gated, inj, mixed, mixed_bf, mixed_h,
     // bo aliases emb. This counted `xn` unconditionally (carve takes it only under STRATA_GR_UNFUSED) and never counted
     // `grs`.  Net over-count T*(D-HC)*4 bytes: 42 MB at a 1024-token chunk, 252 MB (48 Q8_0 slots) at 6144 - the
@@ -3774,7 +3780,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 unsigned long long mask = 0;
                 const bool valid = file && std::fscanf(file, "%d %llx", &mode, &mask) == 2;
                 if (file) std::fclose(file);
-                if (!valid || mode < 0 || mode > 3 || (mask >> 40) || l < 0 || l >= 40) {
+                if (!valid || mode < 0 || mode > 7 || (mask >> 40) || l < 0 || l >= 40) {
                     err = "omit41: invalid intervention"; return false;
                 }
                 if ((mask >> l) & 1) {
@@ -3874,6 +3880,17 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 gr_silu(m.lo, m.lo16, T, m.cs, m.lo16_lo);
                 if (core::kQ4Lite && l == 0 && !capture_q4_hc_input(m.lo16, half, true, m.device,
                     T, LR, p0, !m.f16_io && !m.lo16_lo, m.cs, err)) return false;
+                // Mode 6: only the nonlinear HC gate depends on the old residual.
+                // The old Down result is live in lo16; Inject and the mixed
+                // value must read the true post-mixer norm, including padding.
+                auto refresh_hc1 = [&] {
+                    gr_write_norm_rs(m.R, m.pending_mixer, m.pending_inj, HC,
+                        (const float*)wn->data, EPS, m.grs, m.xn16, T, m.cs, m.xn16_lo, ldx, xf16);
+                };
+                if (half && omit41 == 6) {
+                    if (q4_hc_route == 2) { err = "parallel49: early injection"; return false; }
+                    refresh_hc1();
+                }
                 HcUpF16Rows gated16;
                 bool upmixed = false;
                 if (wu->q8_scale == nullptr && hc_upmix() && T >= std::max(pf_switch_min_t(), hc_upmix_min_t()) && !gr_unfused() && !m.lo16_lo && !m.mixed_bf_lo &&
@@ -3961,6 +3978,12 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 if (!bf16_proj(m.gemm, wi, m.xn16, m.inj, T, si, err, 0, m.xn16_lo, ldx != D ? ldx : 0, m.cs, xf16)) return false;
 #endif
                 }
+                // Mode 7: stale gates AND stale injection; only the direct
+                // normalized residual is fresh. Up must not have mixed early.
+                if (half && omit41 == 7) {
+                    if (upmixed) { err = "parallel49: early upmix"; return false; }
+                    refresh_hc1();
+                }
                 if (upmixed) {
                 } else if (gated16.data) {
                     gr_mix_r_f16(m.R, m.grs, (const float*) wn->data, gated16, m.mixed, m.mixed_bf, T, m.cs, m.mixed_h);
@@ -3971,6 +3994,9 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                              m.mixed_bf_lo);
                 }
 
+                // HC1 including its inject vector has now read the pre-mixer residual.
+                // Restore ordered accumulation before FFN write, taps and next visit.
+                if (half && omit41 == 4) gr_write(m.R, m.pending_mixer, m.pending_inj, HC, T, m.cs);
                 if constexpr (strata::kernels::dflash_qwen::kBlockInput) {
                     if (half == 0) {
                         const int tk = strata::kernels::dflash_qwen::tap_of_layer(l - 1);
@@ -5832,6 +5858,17 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                          (long long) T);
                         }
                     }
+                }
+                // 4: parallel branches. 5: exact split-write control. Both use the same
+                // zero-write fused norm, preserving the stream reduction at HC1.
+                if (!half && omit41 >= 4) {
+                    if (T != 512 || gr_unfused() || !m.pending_mixer || !m.pending_inj ||
+                        cudaMemcpyAsync(m.pending_mixer, m.bo, size_t(T)*N*sizeof(float), cudaMemcpyDeviceToDevice, m.cs) != cudaSuccess ||
+                        cudaMemcpyAsync(m.pending_inj, m.inj, size_t(T)*HC*sizeof(float), cudaMemcpyDeviceToDevice, m.cs) != cudaSuccess ||
+                        cudaMemsetAsync(m.bo, 0, size_t(T)*N*sizeof(float), m.cs) != cudaSuccess) {
+                        err = "parallel49: failed to stage mixer"; return false;
+                    }
+                    if (omit41 == 5) gr_write(m.R, m.pending_mixer, m.pending_inj, HC, T, m.cs);
                 }
                 // Suppress mixer (0), FFN (1) or both (3) before the fused write/norm.
                 if ((omit41 == half || omit41 == 3) &&
