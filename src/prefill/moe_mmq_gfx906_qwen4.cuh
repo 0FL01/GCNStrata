@@ -7,19 +7,32 @@ bool packet46_gu(ggml_type type, int rows, int bpr) {
     return enabled && type == GGML_TYPE_Q8_0 && rows == 1024 && bpr == 64;
 }
 
+// Keep packet VGPR requirements out of the ordinary GGML kernels.
+template<ggml_type T, class Submit>
+void packet47_dispatch(bool paired, Submit submit) {
+    if constexpr (T == GGML_TYPE_Q8_0) {
+        if (paired) return submit.template operator()<true>();
+    }
+    submit.template operator()<false>();
+}
+
 // Adapted from ggml-cuda/mmq.cuh and mmq-load-tiles.cuh, MIT license
 // Copyright (c) 2023-2026 The ggml authors (see third_party/ggml/LICENSE).
-// Same gfx906 DP4A shared tiles, K order, dot and writeback. Each 128-row
-// CTA is wholly Gate or Up; each 16-byte packet contains 8 bytes of each.
+#include "moe_mmq_packet47.cuh"
+
+// Same gfx906 DP4A shared tiles, K order and dot; each CTA owns 64 pairs.
 template<int J>
-__device__ __forceinline__ void packet46_tile(const void* weights, int row, const int* y,
+__device__ __forceinline__ void packet47_tile(const void* weights, int first, const int* y,
         const int* ids, float* dst, int total, int ld, int left) {
     constexpr auto T = GGML_TYPE_Q8_0;
     constexpr int I = ggml_cuda_mmq_get_I(T, J, false);
     constexpr int nth = ggml_cuda_mmq_get_nthreads(T, J, false);
     constexpr auto txs = mmq_get_dp4a_tile_x_sizes(T, I);
     constexpr auto dot = ggml_cuda_mmq_get_vec_dot<T, J, false>();
-    constexpr auto write = ggml_cuda_mmq_get_write_back<T, J, false>();
+#if defined(__HIP_DEVICE_COMPILE__)
+    static_assert(ggml_cuda_get_physical_warp_size() == 64);
+#endif
+    static_assert(sizeof(int4) == 16 && alignof(int4) >= 16);
     constexpr int sz = sizeof(block_q8_1_mmq) / sizeof(int);
     static_assert(I == 128 && MMQ_TILE_NE_K == 32 && QI8_0 == 8 && QK8_1_MMQ == 128);
     extern __shared__ int data_mul_mat_q[];
@@ -27,25 +40,11 @@ __device__ __forceinline__ void packet46_tile(const void* weights, int row, cons
     int* tx = ty + GGML_PAD(J * MMQ_TILE_Y_K, nth);
     auto* df = reinterpret_cast<float*>(tx + txs.qs);
     const int tid = threadIdx.y * 64 + threadIdx.x;
-    const int up = row / 512;
-    const int base = (row % 512) * 64;
-    const auto* qs = static_cast<const int2*>(weights);
-    const auto* scales = reinterpret_cast<const half*>(static_cast<const char*>(weights) + 512 * 64 * 64);
+    const auto* qs = static_cast<const int4*>(weights);
+    const auto* scales = reinterpret_cast<const half2*>(qs + 512 * 64 * 4);
     float sum[J * I / nth] = {};
     for (int k = 0; k < 64; k += 8) {
-#pragma unroll
-        for (int t = tid; t < I * 32; t += nth) {
-            const int i = t / 32, lane = t % 32;
-            const int p = base + i * 64 + k + lane / 4;
-            const int2 v = qs[p * 8 + (lane % 4) * 2 + up];
-            tx[i * 65 + 2 * lane] = v.x;
-            tx[i * 65 + 2 * lane + 1] = v.y;
-        }
-#pragma unroll
-        for (int t = tid; t < I * 8; t += nth) {
-            const int i = t / 8, p = base + i * 64 + k + t % 8;
-            df[t + i / 4] = scales[2 * p + up];
-        }
+        packet47_load<nth>(qs, scales, tx, df, tid, first, k);
 #pragma unroll
         for (int h = 0; h < 2; ++h) {
             const int* by = y + total * (k / 4 + h) * sz;
@@ -56,7 +55,7 @@ __device__ __forceinline__ void packet46_tile(const void* weights, int row, cons
             __syncthreads();
         }
     }
-    write(sum, ids, dst, nullptr, ld, 1024 - row - 1, left - 1);
+    packet47_write<J, nth / 64>(sum, ids, dst, ld, left, first, threadIdx.x, threadIdx.y);
 }
 
 // Native Qwen4 resident pointer tables. The numerical tile body and its J
@@ -67,11 +66,11 @@ struct Qwen4TilePlan {
     int n = 0;
     bool compact = false;
 };
-template<ggml_type T, int J>
+template<ggml_type T, int J, bool Packet>
 __launch_bounds__(ggml_cuda_mmq_get_nthreads(T, J, false), ggml_cuda_mmq_get_occupancy(T, J, false))
 __global__ void gfx906_qwen4_tab(WeightTab tab, Qwen4TilePlan plan, const int* xq, const int32_t* bounds,
                                const int32_t* ids, float* dst, int bpr,
-                               int total, int rows, int ld, bool packet46) {
+                               int total, int rows, int ld) {
     constexpr int I = ggml_cuda_mmq_get_I(T, J, false);
     static_assert(I == 64 || I == 128);
     static_assert(ggml_cuda_mmq_get_K_vram(T, J, false) == 256);
@@ -94,9 +93,10 @@ __global__ void gfx906_qwen4_tab(WeightTab tab, Qwen4TilePlan plan, const int* x
     const int lane = threadIdx.y * 64 + threadIdx.x;
     if (lane < J) out_ids[lane] = lane < left ? ids[start + lane] : 0;
     __syncthreads();
-    if constexpr (T == GGML_TYPE_Q8_0) {
-        if (packet46) return packet46_tile<J>(tab.p[z], i, xq + start * (sizeof(block_q8_1_mmq) / sizeof(int)),
-                                               out_ids, dst + i, total, ld, left);
+    if constexpr (Packet) {
+        static_assert(T == GGML_TYPE_Q8_0);
+        return packet47_tile<J>(tab.p[z], i / 2, xq + start * (sizeof(block_q8_1_mmq) / sizeof(int)),
+                                out_ids, dst, total, ld, left);
     }
     mul_mat_q_process_tile<T, J, false, false>((const char*)tab.p[z], i * bpr,
         xq + start * (sizeof(block_q8_1_mmq) / sizeof(int)), out_ids, dst + i,
@@ -168,9 +168,11 @@ void run_qwen4_tab(const mmq_args& a, const WeightTab& tab, const int32_t* host_
             plan.compact ? plan.prefix[plan.n] : (a.ncols_max + J - 1) / J,
             plan.compact ? 1 : a.nchannels_y);
         const dim3 threads(64, c.nthreads / 64);
-        gfx906_qwen4_tab<T, J><<<grid, threads, shared, s>>>(tab, plan, a.y, a.expert_bounds,
-            a.ids_dst, a.dst, a.stride_row_x, a.ncols_y, a.nrows_x, a.nrows_dst,
-            packet46_gu(T, a.nrows_x, a.stride_row_x));
+        auto submit = [&]<bool Packet>() {
+            gfx906_qwen4_tab<T, J, Packet><<<grid, threads, shared, s>>>(tab, plan, a.y, a.expert_bounds,
+                a.ids_dst, a.dst, a.stride_row_x, a.ncols_y, a.nrows_x, a.nrows_dst);
+        };
+        packet47_dispatch<T>(packet46_gu(T, a.nrows_x, a.stride_row_x), submit);
         if (receipt) {
             // Read only the caller's host mirror. No diagnostic GPU work or
             // synchronization; aggregate these after each owner chunk.
