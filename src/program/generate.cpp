@@ -13770,6 +13770,10 @@ int main(int argc, char** argv) {
                             static const int fixed = std::getenv("DRAW_WIDTH") ? std::clamp(std::atoi(std::getenv("DRAW_WIDTH")), 1, 7) : 0;
                             df2_k = fixed ? std::min(fixed, steps) : df2_pol.choose(df2_margin, steps, df2_fresh_price,
                                 std::getenv("CREDIT34") ? ver.sampled_pair_min() : 0);
+                            // Sample T6 before extrapolating its price from a non-cyclic MICRO prior.
+                            if (!fixed && micro4_price && !req_sp.greedy && steps >= 5 &&
+                                std::getenv("PRIME39") && !df2_pol.measured_width(6))
+                                df2_k = 5;
                             df2_k_sum += df2_k;
                             ++df2_k_n;
                         }
