@@ -418,6 +418,57 @@ __device__ __forceinline__ float micro2_sum(float a, int c) {
     return __shfl(a, c, 64) + __shfl(a, c + 16, 64) + __shfl(a, c + 32, 64) + __shfl(a, c + 48, 64);
 }
 
+// MICRO pairs arrive in order, never prefetch a future pair. Load the
+// completed keys and both live queries before the first serial state update.
+// A single CTA barrier replaces the LDS producer/consumer loop.
+__global__ void __launch_bounds__(64) gdn_burst_kernel(
+    const float* __restrict__ state, const float* __restrict__ h, const float* __restrict__ gate,
+    const float* __restrict__ beta, float* __restrict__ y, int first, float* __restrict__ tape) {
+    __shared__ float keys[8][S], queries[2][S];
+    const int head = blockIdx.x, lane = threadIdx.x, c = lane % 16, rg = lane / 16;
+    const int v = head * S + blockIdx.y * 16 + c;
+    float s[RPG];
+#pragma unroll
+    for (int r = 0; r < RPG; ++r) s[r] = state[(rg * RPG + r) * 4096 + v];
+#pragma unroll
+    for (int t = 0; t < 8; ++t) {
+        if (t >= first + 2) continue;
+        const float* k = h + t * 8192 + (head % 16) * S + 2048;
+        keys[t][lane] = k[lane];
+        keys[t][lane + 64] = k[lane + 64];
+    }
+#pragma unroll
+    for (int j = 0; j < 2; ++j) {
+        const float* q = h + (first + j) * 8192 + (head % 16) * S;
+        queries[j][lane] = q[lane];
+        queries[j][lane + 64] = q[lane + 64];
+    }
+    __syncthreads();
+    for (int t = 0; t < first; ++t) {
+        const float g = __expf(gate[t * 32 + head]), d = tape[t * 4096 + v];
+#pragma unroll
+        for (int r = 0; r < RPG; ++r) s[r] = fmaf(g, s[r], keys[t][rg * RPG + r] * d);
+    }
+#pragma unroll 1
+    for (int j = 0; j < 2; ++j) {
+        const int t = first + j;
+        const float g = __expf(gate[t * 32 + head]), b = beta[t * 32 + head], val = h[t * 8192 + 4096 + v];
+        float kv = 0;
+#pragma unroll
+        for (int r = 0; r < RPG; ++r) kv = fmaf(s[r], keys[t][rg * RPG + r], kv);
+        const float d = (val - g * micro2_sum(kv, c)) * b;
+        if (rg == 0) tape[t * 4096 + v] = d;
+        float o = 0;
+#pragma unroll
+        for (int r = 0; r < RPG; ++r) {
+            s[r] = fmaf(g, s[r], keys[t][rg * RPG + r] * d);
+            o = fmaf(s[r], queries[j][rg * RPG + r], o);
+        }
+        const float oc = micro2_sum(o, c) * rsqrtf((float) S);
+        if (rg == 0) y[t * 4096 + v] = oc;
+    }
+}
+
 template<bool TAPE>
 __global__ void __launch_bounds__(64) gdn_micro2_wave_kernel(
     const float* __restrict__ state, const float* __restrict__ h, const float* __restrict__ gate,
@@ -1213,7 +1264,8 @@ void gdn_step_norm_multi(float* state, const float* h, int conv_channels, const 
         if (micro_delta) {
             static thread_local bool reported = false;
             if (!reported) { std::fprintf(stderr, "GDN_TAPE active\n"); reported = true; }
-            gdn_micro2_wave_kernel<true><<<dim3(32, 8), 64, 0, st>>>(state, h, gate, beta, y, t_out_begin, micro_delta);
+            if (n_tok <= 8) gdn_burst_kernel<<<dim3(32, 8), 64, 0, st>>>(state, h, gate, beta, y, t_out_begin, micro_delta);
+            else gdn_micro2_wave_kernel<true><<<dim3(32, 8), 64, 0, st>>>(state, h, gate, beta, y, t_out_begin, micro_delta);
         } else {
             gdn_micro2_wave_kernel<false><<<dim3(32, 8), 64, 0, st>>>(state, h, gate, beta, y, t_out_begin, nullptr);
         }
