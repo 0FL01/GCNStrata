@@ -74,8 +74,10 @@ __device__ __forceinline__ double gumbel_exp(uint64_t seed, uint64_t counter, ui
     z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
     z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
     z ^= z >> 31;
-    const double u = ((double) (z >> 11) + 0.5) * (1.0 / 9007199254740992.0);   // (0, 1), never 0 or 1
-    return -log(u);
+    const double u = ((double) (z >> 11) + 0.5) * (1.0 / 9007199254740992.0);
+    // The highest 53-bit midpoint rounds to 1 in binary64. Keep the
+    // exponential strictly positive, including for probability / -log(u).
+    return -log(fmin(u, 0x1.fffffffffffffp-1));
 }
 
 // `count_in_history` and the penalty application, transcribed from `llama_sampler_penalties_apply`.

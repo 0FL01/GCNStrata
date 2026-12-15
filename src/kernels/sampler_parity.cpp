@@ -166,7 +166,7 @@ double host_gumbel_exp(uint64_t seed, uint64_t counter, uint32_t token) {
     z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
     z ^= z >> 31;
     const double u = ((double) (z >> 11) + 0.5) * (1.0 / 9007199254740992.0);
-    return -std::log(u);
+    return -std::log(std::min(u, std::nextafter(1.0, 0.0)));
 }
 
 // The full SAMPLED chain, host side - the kernel's `sampler_kernel` in serial form, in llama.cpp's order:
@@ -1385,6 +1385,21 @@ int main(int argc, char** argv) {
         std::printf("  %-34s %s (%d of %d draws differ)\n", "gumbel: kernel vs reference", wrong ? "*** WRONG ***" : "matches",
                     wrong, draws);
         bad += wrong;
+
+        // This tuple hashes to UINT64_MAX: its midpoint rounds to exactly 1.
+        // Token 42 must win the race, not lose to a negative-zero divisor.
+        {
+            strata::kernels::SamplerParams p;
+            p.top_k = 2; p.top_p = 1.f; p.gumbel = true;
+            p.seed = 0x9b772ad5a023abe1ULL; p.counter = 100;
+            std::vector<float> logits(512, -10.f);
+            logits[41] = logits[42] = 0.f;
+            DeviceRows pair(logits, 1, {}, 0);
+            const int got = pair.sample(p, nullptr)[0];
+            const bool ok = host_gumbel_exp(p.seed, p.counter, 42) > 0 && got == 42;
+            std::printf("  %-34s %s (got %d)\n", "gumbel: open endpoint", ok ? "matches" : "*** WRONG ***", got);
+            bad += !ok;
+        }
 
         // (b) frequencies: one 12-logit row, every row of a launch the same logits at its own counter
         const int nv2 = 12, R = 64, launches = 160;          // 10,240 draws
