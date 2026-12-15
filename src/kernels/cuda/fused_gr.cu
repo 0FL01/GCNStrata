@@ -1570,6 +1570,19 @@ __device__ __forceinline__ void one_quant32(const FusedGrArgs& a, int group, flo
     if (!lane) out.ds = q8_1_ds(scale, sum);
 }
 
+// one_quant32 for lanes 32..63 too: `lane` = the 32-lane group's lane
+__device__ __forceinline__ void one_quant32l(const FusedGrArgs& a, int group, float x, int lane) {
+    float peak = fabsf(x), sum = x;
+#pragma unroll
+    for (int d = 16; d; d >>= 1) {
+        peak = fmaxf(peak, __shfl_xor(peak, d, 32));
+        sum += __shfl_xor(sum, d, 32);
+    }
+    const float scale = q8_1_finite(peak / 127.f);
+    GrQ81& out = reinterpret_cast<GrQ81*>(a.q8_mixed)[group];
+    out.qs[lane] = q8_1_quant(x, scale, peak);
+    if (!lane) out.ds = q8_1_ds(scale, sum);
+}
 // Floor60 down body (STRATA_HC_PRE): down block `bx` for tokens tok0 .. tok0 + TT - 1 with one weight read.  Every lane
 // keeps the Forward / staged arithmetic exactly: lane j sums chunks j + 32 q in ascending q (dot8u order) and one
 // 32-lane xor tree per (row, token).  What changes is only when bytes move: the first two batches of weight chunks are
@@ -1600,9 +1613,13 @@ __device__ __forceinline__ void pre_down_body(const GrMulti& m, const int bx, co
 #define PRE_LD(r, k) do { if (active && (k) < PR_NB) { _Pragma("unroll") for (int i = 0; i < PR_B; ++i) r[i] = __ldg(w + 32 * ((k) * PR_B + i)); } } while (0)
 #define PRE_STAGE(h) do { _Pragma("unroll") for (int k = 0; k < TT; ++k) { _Pragma("unroll") for (int i = 0; i < SF4 / THREADS; ++i) \
         xs[k * SF4 + t + THREADS * i] = reinterpret_cast<const float4*>(m.xn + (size_t) (tok0 + k) * D)[(h) * SF4 + t + THREADS * i]; } } while (0)
+    // TT > 1: chain each chunk's shared-memory address to the accumulator of the chunk before the previous one (a zero
+    // through an opaque asm), so the scheduler keeps at most two chunks of x in flight instead of a whole stage
+    int chain = 0;
 #define PRE_DOT(r, kb) do { if (active) { _Pragma("unroll") for (int i = 0; i < PR_B; ++i) { \
-        const int jl = lane + 32 * ((((kb) % BPS) * PR_B) + i); const Bf16x8 wv = unpack8(r[i]); \
-        _Pragma("unroll") for (int k = 0; k < TT; ++k) acc[k] += dot8u(wv, xs[k * SF4 + 2 * jl], xs[k * SF4 + 2 * jl + 1]); } } } while (0)
+        const int jl = lane + 32 * ((((kb) % BPS) * PR_B) + i) + (TT > 1 ? chain : 0); const Bf16x8 wv = unpack8(r[i]); \
+        _Pragma("unroll") for (int k = 0; k < TT; ++k) acc[k] += dot8u(wv, xs[k * SF4 + 2 * jl], xs[k * SF4 + 2 * jl + 1]); \
+        if constexpr (TT > 1) { int z_ = 0; asm volatile("" : "+v"(z_) : "v"(acc[0])); chain = z_; } } } } while (0)
 #define PRE_STEP(r, kb) do { if ((kb) % BPS == 0) { if (kb) __syncthreads(); PRE_STAGE((kb) / BPS); __syncthreads(); } \
         PRE_DOT(r, kb); PRE_LD(r, (kb) + 2); } while (0)
     if (!norm_block) { PRE_LD(wa, 0); PRE_LD(wb, 1); }
@@ -1632,22 +1649,88 @@ __device__ __forceinline__ void pre_down_body(const GrMulti& m, const int bx, co
         }
     }
 }
+// Floor60 T2 (STRATA_HC_PRE with Tile32 forward/direct): 2 waves per SIMD (128 VGPRs) and 97 blocks, all resident:
+// 33 down blocks serve both tokens with one weight read (pre_down_body<2>), 64 up blocks own 32 columns of both tokens
+// and prefetch all 128 of their w_up rows before the wait (Tile32 loads its second pass after it).  Each value is the
+// Tile32 forward arithmetic: a row's dot is lane j's chunks j + 8 q, dot8 order, xor8 tree; g = xn * sigmoid(dot);
+// mixed = sum over the 4 streams in order / 4, quantized as one_quant32.
+template <int Pre>
+__global__ void __launch_bounds__(THREADS, 2) gr_floor2_kernel(GrMulti m) {
+    extern __shared__ __align__(16) float4 hbuf[];
+    constexpr int T = 2, UC = 32;   // up columns per block
+    unsigned* sy = m.sync;
+    const int b = blockIdx.x;
+    HCP(0);
+    if (b < ONE_ND) {
+#ifdef FLOOR2_NO_DOWN
+        return;   // probe: the up role's register budget alone
+#endif
+        pre_down_body<2, true>(m, b, 0, b < HC * T, b / HC, b % HC, hbuf, sy, HC * T);
+        HCP(3);
+        one_signal(sy + 16);
+        HCP(4);
+        return;
+    }
+#ifdef FLOOR2_NO_UP
+    return;   // probe: the down role's register budget alone
+#endif
+    const int bx = b - ONE_ND, t = threadIdx.x, j = t & 7, grp = t >> 3, d0 = bx * UC;
+    float* lo = reinterpret_cast<float*>(hbuf);   // [T][LR]
+    float* g = lo + T * LR;                        // [T][HC][UC]
+    static_assert(LR == 256 && HC * UC == 128 && THREADS == 256, "geometry");
+    if constexpr (Pre == 2) one_wait(sy, HC * T);
+    uint4 w[4][4];
+#pragma unroll
+    for (int p = 0; p < 4; ++p) {
+        const int r = grp + 32 * p, c = r / UC, dd = r - c * UC, i = c * N + d0 + dd;
+        const uint4* w4 = reinterpret_cast<const uint4*>(m.a[0].w_up + (size_t) i * LR);
+#pragma unroll
+        for (int q = 0; q < 4; ++q) w[p][q] = __ldg(w4 + j + 8 * q);
+    }
+    one_wait(sy + 16, ONE_ND);
+    HCP(2);
+    // salt: a zero the compiler cannot see through, so the row addresses below are computed after the wait instead of
+    // being hoisted above it and kept live (spilled) across it; only the prefetched weights cross the wait
+    int salt = 0;
+    asm volatile("" : "+v"(salt));
+    for (int i = t; i < T * LR; i += THREADS) lo[i] = m.a[i / LR].lo[i % LR];
+    __syncthreads();
+#pragma unroll
+    for (int p = 0; p < 4; ++p) {
+        const int r = grp + 32 * p + salt, c = r / UC, dd = r - c * UC, i = c * N + d0 + dd;
+        float mine = 0.0f;
+#pragma unroll
+        for (int k = 0; k < T; ++k) {
+            const float* l = lo + k * LR + salt;   // salt: chained below, bounds the shared-memory lookahead
+            const float p0 = dot8(w[p][0], l + j * 8);
+            const float p1 = dot8(w[p][1], l + (j + 8) * 8);
+            const float p2 = dot8(w[p][2], l + (j + 16) * 8);
+            const float p3 = dot8(w[p][3], l + (j + 24) * 8);
+            const float s = xor8((p0 + p2) + (p1 + p3));
+            if (j == k) mine = s;
+            asm volatile("" : "+v"(salt) : "v"(s));
+        }
+        if (j < T) g[(j * HC + c) * UC + dd] = m.xn[(size_t) j * D + i] * sigmoidf_(mine);
+    }
+    __syncthreads();
+    if (t < T * 32) {
+        const int tok = t >> 5, lane = t & 31;
+        float sum = 0.f;
+#pragma unroll
+        for (int c = 0; c < HC; ++c) sum += g[(tok * HC + c) * UC + lane];
+        const float x = sum / (float) HC;
+        m.a[tok].mixed[d0 + lane] = x;
+        one_quant32l(m.a[tok], bx, x, lane);
+    }
+    HCP(3);
+    if (t == 0 && __hip_atomic_fetch_add(sy + 32, 1u, __ATOMIC_ACQ_REL, __HIP_MEMORY_SCOPE_AGENT) == (unsigned) (N / UC - 1))
+        one_reset(sy);
+    HCP(4);
+}
+
 // Floor60 STRATA_HC_PRE=1: a down block issues the first PRE_Q of its 32 weight chunks per lane before it waits for
 // the norm, so the weight stream overlaps the norm and its barrier instead of starting after them; then it finishes
 // exactly as the Forward body: lane j sums chunks j + 32 q in ascending q, dot8u order, one 32-lane xor tree.
-// one_quant32 for lanes 32..63 too: `lane` = the 32-lane group's lane
-__device__ __forceinline__ void one_quant32l(const FusedGrArgs& a, int group, float x, int lane) {
-    float peak = fabsf(x), sum = x;
-#pragma unroll
-    for (int d = 16; d; d >>= 1) {
-        peak = fmaxf(peak, __shfl_xor(peak, d, 32));
-        sum += __shfl_xor(sum, d, 32);
-    }
-    const float scale = q8_1_finite(peak / 127.f);
-    GrQ81& out = reinterpret_cast<GrQ81*>(a.q8_mixed)[group];
-    out.qs[lane] = q8_1_quant(x, scale, peak);
-    if (!lane) out.ds = q8_1_ds(scale, sum);
-}
 template <int T, bool UP, int UPT, bool UCOL = true, bool Tile32 = false, bool Forward = false, int Pre = 0>
 __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMulti m) {
     extern __shared__ __align__(16) float4 hbuf[];   // down: 2 x [2][160] float4 (one token); up: lo [UPT][LR], g [UPT][HC][16]
@@ -1797,9 +1880,8 @@ void launch_tile32(const GrMulti& m, cudaStream_t st) {
         return true;
     }();
     constexpr size_t smem = 2 * H_TILE * sizeof(float);
-    constexpr int pre_blocks = ONE_ND * 2 + UPM_BLOCKS / 2;   // 130
-    if (direct && hc_pre() == 1) gr_one_kernel<2,true,1,true,true,true,1><<<pre_blocks, THREADS, kPreSmem, st>>>(m);
-    else if (direct && hc_pre() == 2) gr_one_kernel<2,true,1,true,true,true,2><<<pre_blocks, THREADS, kPreSmem, st>>>(m);
+    if (direct && hc_pre() == 1) gr_floor2_kernel<1><<<ONE_ND + N / 32, THREADS, kPreSmem, st>>>(m);
+    else if (direct && hc_pre() == 2) gr_floor2_kernel<2><<<ONE_ND + N / 32, THREADS, kPreSmem, st>>>(m);
     else if (direct) gr_one_kernel<2,true,1,true,true,true><<<blocks, THREADS, smem, st>>>(m);
     else gr_one_kernel<2,true,1,true,true><<<blocks, THREADS, smem, st>>>(m);
 }
