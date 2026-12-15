@@ -93,6 +93,9 @@ struct WeightRef {
     /// S23 experiment (STRATA_HC_Q8=1): a hyper-connection projection's Q8_0 bytes as the GGUF stores them, owned by
     /// NativeDense, for the verify window's read (every other path keeps the pack's BF16 `data`)
     const void* hc_q8 = nullptr;
+    /// Floor60 STRATA_HC_PAD: a BF16 hc down / inject matrix with rows at ne0 + 128 elements (+256 B against HBM
+    /// channel camping of the 16 KB rows), read by the opt-in STRATA_HC_PRE down projection; null = not made
+    const void* hc_pad = nullptr;
     /// Plan v0.3 P1: false when the loader SKIPPED this tensor's canonical bytes because another form serves it
     /// (native GGUF projections, the native head).  The metadata above stays valid; `data` is null.
     bool resident = true;

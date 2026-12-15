@@ -37,9 +37,6 @@ int main(int argc, char** argv) {
         unsetenv("STRATA_HC_SPLIT");
     }
     K::fused_gr_check();
-#ifdef STRATA_HC_PAD_PROBE
-    if (const char* f = std::getenv("FLOOR_PRE")) setenv("STRATA_HC_PRE", f, 1);
-#endif
     const int N = strata::core::kCompiledGeometry.n_embd, HC = strata::core::kCompiledGeometry.hc;
     const int D = N * HC, LR = strata::core::kCompiledGeometry.hc_lr, TM = K::kFusedGrMaxT;
     std::printf("geometry N=%d HC=%d LR=%d cold=%d calls=%d\n", N, HC, LR, cold, calls);
@@ -71,7 +68,8 @@ int main(int argc, char** argv) {
     ck(cudaMemcpy(dR, R.data(), R.size() * 4, cudaMemcpyHostToDevice), "copy");
     ck(cudaMemcpy(dbo, bo.data(), bo.size() * 4, cudaMemcpyHostToDevice), "copy");
     ck(cudaMemcpy(dinj, inj.data(), inj.size() * 4, cudaMemcpyHostToDevice), "copy");
-    std::vector<uint16_t*> cwd(cold), cwu(cold), cwi(cold);
+    std::vector<uint16_t*> cwd(cold), cwu(cold), cwi(cold), cpd(cold, nullptr), cpi(cold, nullptr);
+    const bool pad = std::getenv("FLOOR_PAD") && std::getenv("FLOOR_PAD")[0] == '1';
     std::vector<float*> cwn(cold);
     for (int c = 0; c < cold; ++c) {
         ck(cudaMalloc((void**) &cwd[c], wd.size() * 2), "malloc");
@@ -80,20 +78,14 @@ int main(int argc, char** argv) {
         ck(cudaMalloc((void**) &cwn[c], wn.size() * 4), "malloc");
         ck(cudaMemcpy(cwu[c], wu.data(), wu.size() * 2, cudaMemcpyHostToDevice), "copy");
         ck(cudaMemcpy(cwn[c], wn.data(), wn.size() * 4, cudaMemcpyHostToDevice), "copy");
-#ifdef STRATA_HC_PAD_PROBE
-        {   // padded rows (D + 128) for w_down; w_inject likewise (only the Pre path reads them, PRE must be set)
-            std::vector<uint16_t> pd((size_t) LR * (D + 128), 0), pi((size_t) HC * (D + 128), 0);
-            for (int r = 0; r < LR; ++r) std::memcpy(&pd[(size_t) r * (D + 128)], &wd[(size_t) r * D], (size_t) D * 2);
-            for (int r = 0; r < HC; ++r) std::memcpy(&pi[(size_t) r * (D + 128)], &wi[(size_t) r * D], (size_t) D * 2);
-            cudaFree(cwd[c]); cudaFree(cwi[c]);
-            ck(cudaMalloc((void**) &cwd[c], pd.size() * 2), "malloc"); ck(cudaMalloc((void**) &cwi[c], pi.size() * 2), "malloc");
-            ck(cudaMemcpy(cwd[c], pd.data(), pd.size() * 2, cudaMemcpyHostToDevice), "copy");
-            ck(cudaMemcpy(cwi[c], pi.data(), pi.size() * 2, cudaMemcpyHostToDevice), "copy");
-            continue;
-        }
-#endif
         ck(cudaMemcpy(cwd[c], wd.data(), wd.size() * 2, cudaMemcpyHostToDevice), "copy");
         ck(cudaMemcpy(cwi[c], wi.data(), wi.size() * 2, cudaMemcpyHostToDevice), "copy");
+        if (pad) {   // the STRATA_HC_PAD layout: rows at D + 128 elements
+            ck(cudaMalloc((void**) &cpd[c], (size_t) LR * (D + 128) * 2), "malloc");
+            ck(cudaMalloc((void**) &cpi[c], (size_t) HC * (D + 128) * 2), "malloc");
+            ck(cudaMemcpy2D(cpd[c], (D + 128) * 2, cwd[c], D * 2, D * 2, LR, cudaMemcpyDeviceToDevice), "copy2d");
+            ck(cudaMemcpy2D(cpi[c], (D + 128) * 2, cwi[c], D * 2, D * 2, HC, cudaMemcpyDeviceToDevice), "copy2d");
+        }
     }
     int wall = 0;
     hipDeviceGetAttribute(&wall, hipDeviceAttributeWallClockRate, 0);
@@ -113,6 +105,7 @@ int main(int argc, char** argv) {
                 a.R = dR + (size_t) t * D; a.R_out = dR + (size_t) t * D; a.apply = true;
                 a.bo_prev = dbo + (size_t) t * N; a.inj_prev = dinj + (size_t) t * HC;
                 a.w_norm = cwn[c]; a.w_down = cwd[c]; a.w_up = cwu[c]; a.w_inject = cwi[c];
+                a.w_down_pad = cpd[c]; a.w_inject_pad = cpi[c];
                 a.lo = dlo + (size_t) t * LR; a.rs = drs + (size_t) t * HC;
                 a.inject_out = dio + (size_t) t * HC; a.mixed = dmix + (size_t) t * N;
                 if (q8) a.q8_mixed = dqm + (size_t) t * (N / 32) * 36;

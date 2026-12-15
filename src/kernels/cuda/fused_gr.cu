@@ -1588,11 +1588,7 @@ __device__ __forceinline__ void one_quant32l(const FusedGrArgs& a, int group, fl
 // 32-lane xor tree per (row, token).  What changes is only when bytes move: the first two batches of weight chunks are
 // in flight before the norm barrier (norm blocks: right after their norm), the weights are double-buffered in
 // registers, and x comes from shared memory in 2 TT stages (16 KB) instead of 8 tile round trips.
-#ifdef STRATA_HC_PAD_PROBE
-constexpr size_t kPreWStride = D + 128;   // probe: padded w_down / w_inject rows (+256 B) against HBM channel camping
-#else
-constexpr size_t kPreWStride = D;
-#endif
+constexpr size_t kPadStride = D + 128;   // STRATA_HC_PAD rows: +256 B against HBM channel camping of 16 KB rows
 template <int TT, bool Forward>
 __device__ __forceinline__ void pre_down_body(const GrMulti& m, const int bx, const int tok0, const bool norm_block,
                                               const int norm_tok, const int norm_c, float4* xs, unsigned* sy,
@@ -1605,7 +1601,9 @@ __device__ __forceinline__ void pre_down_body(const GrMulti& m, const int bx, co
     const bool inj = bx == DOWN_BLOCKS;
     const int row = inj ? warp : bx * WARPS + warp;
     const bool active = !inj || (m.a[0].w_inject && warp < HC);
-    const auto* w = reinterpret_cast<const uint4*>((inj ? m.a[0].w_inject : m.a[0].w_down) + (size_t) (active ? row : 0) * kPreWStride) + lane;
+    const uint16_t* pad = inj ? m.a[0].w_inject_pad : m.a[0].w_down_pad;   // uniform: one branch per block
+    const uint16_t* base = pad ? pad : inj ? m.a[0].w_inject : m.a[0].w_down;
+    const auto* w = reinterpret_cast<const uint4*>(base + (size_t) (active ? row : 0) * (pad ? kPadStride : (size_t) D)) + lane;
     uint4 wa[PR_B], wb[PR_B];
     float acc[TT];
 #pragma unroll
@@ -1861,12 +1859,8 @@ __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMu
 // Floor60: STRATA_HC_PRE=1 deep down prefetch, =2 also delays the up prefetch until the norm is published
 int hc_pre_env() { const char* e = std::getenv("STRATA_HC_PRE"); return e && (e[0] == '1' || e[0] == '2') && !e[1] ? e[0] - '0' : 0; }
 int hc_pre() {
-#ifdef STRATA_HC_PAD_PROBE
-    return hc_pre_env();   // the probe bench switches it on after the parity check
-#else
     static const int v = hc_pre_env();
     return v;
-#endif
 }
 constexpr size_t kPreSmem = (size_t) D / 2 * sizeof(float);
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
