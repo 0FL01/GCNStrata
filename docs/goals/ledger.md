@@ -8,7 +8,7 @@ Full Swift Q8_0 Direct is the model baseline. Q4_K_M R23 is a historical control
 
 Cache6 is required. See [operations](../OPERATIONS.md) for active identity and rollback.
 
-[Credit34 and Down36](2026-12-15-credit34.md): the [Early31](2026-12-15-early31.md) sampled PP0 gain at fixed T6 does not transfer to adaptive 104K. T4 stalls, T6 rarely sampled. Test a measured T6 price before extrapolation. Q8 Down rows4 +0.90% at fixed T6. Recurrent residual fails transfer; optimistic second body cannot pay a fresh ask. No deployment.
+[Prime39 and Opposite40](2026-12-15-credit34.md): forcing T6 measurement fixes starvation, not cost (136.09→136.00 t/s; +[overlap](2026-12-15-early31.md) 137.10, worse 256 p10). Q8 Direct Down rows4 +0.90% at fixed T6. Opposite-owner GU loses even with idle helper: 90.76→97.13 µs including mapped return. No deployment.
 
 [Read29](2026-12-15-read29.md): reject the Dymoo hidden/previous embedding diagonal adapter. Even optimizing exact one-row shared race agreement did not reduce T6 calls on either transfer. No serving changes.
 
