@@ -5563,10 +5563,52 @@ void expert_launch(bool dpp, Launch launch) {
     else launch(std::false_type{});
 }
 
+__device__ __forceinline__ float2 packet46_row(const uint8_t* blob,int row,const block_q8_1* x,int lane) {
+    auto codes=reinterpret_cast<const uint4*>(blob);
+    auto scales=reinterpret_cast<const half2*>(blob+32*2*512*64);
+    float sg=0,su=0;
+#pragma unroll
+    for(int i=0;i<64;i+=8) {
+        const int b=i+lane/4,j=2*(lane%4),p=row*64+b;
+        const uint4 w=codes[4*p+(lane&3)];
+        const half2 d=scales[p];
+        const int a=get_int_b4(x[b].qs,j),c=get_int_b4(x[b].qs,j+1);
+        const int g=ggml_cuda_dp4a(int(w.y),c,ggml_cuda_dp4a(int(w.x),a,0));
+        const int u=ggml_cuda_dp4a(int(w.w),c,ggml_cuda_dp4a(int(w.z),a,0));
+        const float ax=__low2float(x[b].ds);
+        sg+=__low2float(d)*ax*float(g);
+        su+=__high2float(d)*ax*float(u);
+    }
+    return make_float2(expert_writer_sum<true,32>(sg),expert_writer_sum<true,32>(su));
+}
+
+
+// Each packet is 8 original Gate bytes and 8 Up bytes for a single DOT4 lane.
+// Keep the scale plane bit-identical (including signed zeros). Down never moves.
+constexpr int packet_blocks = 512*64;
+constexpr size_t packet_bytes = packet_blocks*68;
+__global__ void packet46_pack(const uint8_t* const* src, uint8_t* scratch) {
+    const int p = blockIdx.x * blockDim.x + threadIdx.x;
+    auto* out = scratch + blockIdx.y * packet_bytes;
+    const auto* raw = reinterpret_cast<const block_q8_0*>(src[blockIdx.y]);
+    const auto& g = raw[p];
+    const auto& u = raw[p + packet_blocks];
+#pragma unroll
+    for (int j=0; j<4; ++j)
+        reinterpret_cast<uint4*>(out)[4*p+j] = make_uint4(get_int_b2(g.qs,2*j), get_int_b2(g.qs,2*j+1),
+            get_int_b2(u.qs,2*j), get_int_b2(u.qs,2*j+1));
+    reinterpret_cast<half2*>(out + packet_blocks*64)[p] = __halves2half2(g.d,u.d);
+}
+__global__ void packet46_install(const uint8_t* const* dst, const uint8_t* scratch) {
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    auto* out = const_cast<uint8_t*>(dst[blockIdx.y]);
+    reinterpret_cast<uint4*>(out)[i] = reinterpret_cast<const uint4*>(scratch + blockIdx.y * packet_bytes)[i];
+}
+
 // One CTA owns exactly one hidden Q8 block. Resolve the actual resident slot
 // once per tile and publish one pointer per entry for the much wider Down.
-template<int TG, bool CheckSource=false, bool Dpp=false>
-__global__ void __launch_bounds__(256) direct512_gu(const int32_t* ids, const int32_t* resident, int slots,
+template<int TG, bool CheckSource=false, bool Dpp=false, bool Packet=false>
+__global__ void __launch_bounds__(Packet ? 512 : 256) direct512_gu(const int32_t* ids, const int32_t* resident, int slots,
         const uint8_t* cache, const unsigned long long* offsets, size_t stride, const block_q8_1* x,
         const uint8_t** resolved, block_q8_1* hq, volatile uint32_t* error, const uint8_t* const* sources) {
     __shared__ uint32_t staged[64 * 9];
@@ -5584,18 +5626,24 @@ __global__ void __launch_bounds__(256) direct512_gu(const int32_t* ids, const in
     }
     if (!blob) return;
     const auto* words = reinterpret_cast<const uint32_t*>(x + (entry / 8) * 64);
-    for (int i = tid; i < 64 * 9; i += 256) staged[i] = words[i];
+    for (int i = tid; i < 64 * 9; i += (Packet ? 512 : 256)) staged[i] = words[i];
     __syncthreads();
     const auto* activation = reinterpret_cast<const block_q8_1*>(staged);
     // Keep native Fmt<8>'s four lanes per raw block, two signed DOT4s per
     // lane and the same lane-strided accumulation and warp_sum as grouped.
     constexpr int blocks = 2048 / Fmt<TG>::qk;
 #pragma unroll
-    for (int j = warp; j < warp + 32; j += 8) {
+    for (int j = warp; j < warp + 32; j += (Packet ? 16 : 8)) {
+        if constexpr (Packet) {
+            static_assert(TG == 8 && CheckSource);
+            const float2 v = packet46_row(blob, first+j, activation, lane);
+            if (!lane) { gate[j]=v.x; up[j]=v.y; }
+        } else {
         const auto* row = blob + (first + j) * direct_gu_bytes<TG>;
         const float g = expert_writer_sum<Dpp,32>(row_partial32<TG>(row, activation, blocks, lane));
         const float u = expert_writer_sum<Dpp,32>(row_partial32<TG>(row + 512 * direct_gu_bytes<TG>, activation, blocks, lane));
         if (!lane) { gate[j] = g; up[j] = u; }
+        }
     }
     __syncthreads();
     if (tid < 32) {
@@ -5659,6 +5707,26 @@ __global__ void __launch_bounds__(256) direct512_down(const uint8_t* const* reso
 #include "qwen4_down5.cuh"
 #include "qwen4_tail56.cuh"
 
+bool qwen4_packet46_pack(const uint8_t* const* src, size_t reserve, void* stream) {
+    constexpr int batch = 8;
+    constexpr size_t bytes = packet_bytes*batch;
+    auto s = static_cast<cudaStream_t>(stream);
+    uint8_t* temp = nullptr;
+    size_t free=0, total=0;
+    if (cudaMemGetInfo(&free,&total)!=cudaSuccess || free<reserve || free-reserve<bytes ||
+        cudaMalloc((void**)&temp,bytes)!=cudaSuccess) return false;
+    bool ok = cudaMemGetInfo(&free,&total)==cudaSuccess && free>=reserve;
+    static_assert(packet_bytes % (256*16) == 0 && 2560 % batch == 0);
+    for (int i=0; ok && i<2560; i+=batch) {
+        packet46_pack<<<dim3(packet_blocks/256,batch),256,0,s>>>(src+i,temp);
+        if (cudaGetLastError()!=cudaSuccess) { ok=false; break; }
+        packet46_install<<<dim3(packet_bytes/(256*16),batch),256,0,s>>>(src+i,temp);
+        ok = cudaGetLastError()==cudaSuccess;
+    }
+    const bool joined = cudaStreamSynchronize(s)==cudaSuccess;
+    return cudaFree(temp)==cudaSuccess && joined && ok;
+}
+
 void native_qwen4_direct512(int gu_type, const int32_t* ids, int tokens, const int32_t* resident, int slots,
                             const uint8_t* cache, const unsigned long long* offsets, size_t stride,
                             const void* xq, void* scratch, float* parts, uint32_t* error, void* stream,
@@ -5669,7 +5737,11 @@ void native_qwen4_direct512(int gu_type, const int32_t* ids, int tokens, const i
     auto hq = reinterpret_cast<block_q8_1*>(static_cast<float*>(scratch) + 3 * entries * 512);
     auto launch = [&](auto type) {
         constexpr int TG = decltype(type)::value;
-        direct512_gu<TG, TG == 8><<<dim3(16, entries), 256, 0, s>>>(ids, resident, slots, cache, offsets, stride,
+        static const bool packet = TG == 8 && expert_opt_in("STRATA_PACKET46");
+        if (packet)
+            direct512_gu<8,true,true,true><<<dim3(16, entries), 512, 0, s>>>(ids, resident, slots, cache, offsets, stride,
+                static_cast<const block_q8_1*>(xq), resolved, hq, error, sources);
+        else direct512_gu<TG, TG == 8><<<dim3(16, entries), 256, 0, s>>>(ids, resident, slots, cache, offsets, stride,
             static_cast<const block_q8_1*>(xq), resolved, hq, error, sources);
         check("direct512/gu_hq");
         qwen4_phase_trace_expert_mark(Q4Phase::RoutedGuDone, stream);

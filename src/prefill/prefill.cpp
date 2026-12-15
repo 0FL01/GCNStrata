@@ -5305,6 +5305,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                                       ? m.cache->slot_tail(cslot, f.bytes, mmq_plan().d_over[(size_t) l])
                                                       : nullptr;
                                     const bool q4_local = qwen4_resident && cslot >= 0 && ((uintptr_t)blob_dev | (uintptr_t)f.down_off) % 16 == 0;
+                                    if (swift_q8 && !q4_local) { err = "prefill: expected aligned resident Q8"; return false; }
                                     if (gp || hold || q4_local) { // local native Qwen4 matrices have no K over-read
                                         tgu.p[q] = blob_dev;
                                         td.p[q] = blob_dev + f.down_off;
@@ -5406,6 +5407,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                     gu.tile_hint = T == 8192 ? 32 : nr <= 24 * ngx ? 16 : nr <= 52 * ngx ? 24 : nr <= 112 * ngx ? 32 : 48;
                                 gu.y_scale = mmq::fp4_activations(mmq_gt) ? m.Xscale : nullptr;
                                 if (table) gu.tab = &tgu;
+                                if (swift_q8 && !table) { err = "prefill: Swift Q8 needs pointer table"; return false; }
                                 gu.qwen4_resident = table && qwen4_resident;
                                 if (gu.qwen4_resident) gu.host_bounds = m.bounds_host.data() + j0;
                                 if (gu.qwen4_resident && trace.begin) gu.launch_receipt = &trace.launch_receipt;

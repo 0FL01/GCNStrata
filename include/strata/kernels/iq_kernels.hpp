@@ -77,6 +77,9 @@ template<class Layout> bool qwen4_direct512_layout(const Layout& f) {
            f.down_off == 1024 * gu && f.bytes == f.down_off + 2048 * down;
 }
 
+// One-time in-place layout transition after all owner map checks. Failure is fatal.
+bool qwen4_packet46_pack(const uint8_t* const* src, size_t reserve, void* stream);
+
 /// Qwen4 resident-only, validated GU type above, K=8, T=1..4. Uses
 /// native expert scratch; both hidden blocks and output are in route order.
 /// Q8 requires sources[256] on device: immutable, extent-validated blob

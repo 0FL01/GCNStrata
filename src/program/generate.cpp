@@ -5308,6 +5308,11 @@ int main(int argc, char** argv) {
 #endif
     // The text-only T1 witness uses the same routed kernels with ordinary
     // contiguous owners, without DFlash, MICRO or an early target helper.
+    const char* packet46 = std::getenv("STRATA_PACKET46");
+    if (packet46 && std::strcmp(packet46,"0") &&
+        (std::strcmp(packet46,"1") || !q8_on || !cyclic || !df2_head4)) {
+        std::fprintf(stderr,"STRATA_PACKET46 requires 0 or 1 and cyclic Q8 HEAD4\n"); return 2;
+    }
     const bool q8_reference = q8_on && !cyclic && !std::getenv("STRATA_DFLASH2") &&
         !df2_head4 && o.spec <= 2 && state_hash_gdn_full;
     if (q8_on && (down5_on || tail56_on || (!cyclic && !q8_reference) || !native_pack ||

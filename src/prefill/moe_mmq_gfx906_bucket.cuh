@@ -12,7 +12,7 @@ static_assert(sizeof(block_iq4_xs) == 136);
 template<ggml_type T, int J>
 __launch_bounds__(ggml_cuda_mmq_get_nthreads(T,J,false),ggml_cuda_mmq_get_occupancy(T,J,false))
 __global__ void gfx906_qwen4_bucket(Qwen4BucketPlan plan, const int* xq, const int32_t* bounds,
-                                   const int32_t* ids, float* dst, int bpr, int total, int rows, int ld) {
+                                   const int32_t* ids, float* dst, int bpr, int total, int rows, int ld, bool packet46) {
     constexpr int I = ggml_cuda_mmq_get_I(T,J,false);
     static_assert(I == 64 || I == 128);
     static_assert(ggml_cuda_mmq_get_K_vram(T,J,false) == 256);
@@ -32,6 +32,10 @@ __global__ void gfx906_qwen4_bucket(Qwen4BucketPlan plan, const int* xq, const i
     const int lane = threadIdx.y * 64 + threadIdx.x;
     if (lane < J) out_ids[lane] = lane < left ? ids[start + lane] : 0;
     __syncthreads();
+    if constexpr (T == GGML_TYPE_Q8_0) {
+        if (packet46) return packet46_tile<J>(plan.weights[lo], i, xq + start * (sizeof(block_q8_1_mmq) / sizeof(int)),
+                                               out_ids, dst + i, total, ld, left);
+    }
     mul_mat_q_process_tile<T,J,false,false>((const char*)plan.weights[lo],i*bpr,
         xq + start * (sizeof(block_q8_1_mmq)/sizeof(int)),out_ids,dst+i,
         nullptr,nullptr,bpr,total,ld,rows-i-1,left-1,0,bpr);
@@ -65,7 +69,8 @@ void launch_qwen4_bucket(const Qwen4BucketRequest& r, bool down, const Qwen4Buck
     const dim3 grid(p.w_rows/I,plan.prefix[plan.n],1), threads(64,nth/64);
     gfx906_qwen4_bucket<T,J><<<grid,threads,receipt.tile.shared_bytes,stream>>>(
         plan,(const int*)p.xq,p.bounds,p.ids,p.dst,
-        p.w_cols/ggml_blck_size(T),p.total_rows,p.w_rows,p.ld_dst);
+        p.w_cols/ggml_blck_size(T),p.total_rows,p.w_rows,p.ld_dst,
+        !down && packet46_gu(T, p.w_rows, p.w_cols / ggml_blck_size(T)));
     ck(cudaGetLastError(), "Qwen4 bucket launch");
     // Filled only after this exact launch was submitted successfully.
     receipt.launches = 1;

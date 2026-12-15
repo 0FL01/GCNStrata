@@ -3453,6 +3453,12 @@ bool Verifier::prepare_exact(bool down, bool tail, bool q8, size_t arena_bytes, 
             cudaMemcpyAsync(q8_sources_,sources.data(),sizeof sources,cudaMemcpyHostToDevice,cs_)!=cudaSuccess ||
             cudaStreamSynchronize(cs_)!=cudaSuccess || cudaMemGetInfo(&free,&total)!=cudaSuccess || free<reserve)
             return reject("Q8 source map upload or owner reserve failed");
+        if (gfx906_opt_in("STRATA_PACKET46")) {
+            for (auto ptr : sources) if (uintptr_t(ptr)%16) return reject("unaligned packet slot");
+            if (!cycle::enabled() || !qwen4_packet46_pack(q8_sources_,reserve,cs_) ||
+                cudaMemGetInfo(&free,&total)!=cudaSuccess || free<reserve) return reject("packet pack failed");
+            std::fprintf(stderr,"PACKET46 owner=%d slots=2560 free=%zu\n",device_,free);
+        }
         std::fprintf(stderr,"Q8_DIRECT512 owner=%d slots=2560 mask=%010llx arena=%zu metadata=%zu free=%zu floor=%zu\n",
                      device_,(unsigned long long)direct512_layers_,arena_bytes,sizeof sources,free,reserve);
     }
