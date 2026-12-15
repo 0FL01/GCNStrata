@@ -258,6 +258,7 @@ int main(int argc, char** argv) {
         }
     }
     if (cold_sets > 1) {
+        const bool tile = std::getenv("STRATA_BENCH_TILE32") != nullptr;
         // the engine reads a different layer's weights every time: rotate over `cold_sets` copies (13 MB each)
         std::vector<uint16_t*> cwd(cold_sets), cwu(cold_sets), cwi(cold_sets);
         const std::vector<uint8_t> qd = q8_0_of_bf16(wd, D), qu = q8_0_of_bf16(wu, LR);
@@ -280,6 +281,7 @@ int main(int argc, char** argv) {
         std::vector<unsigned long long> hst((size_t) iters * 4);
         std::vector<K::FusedGrArgs> as((size_t) cold_sets * 8);
         for (int T = t_lo; T <= t_hi; ++T) for (int f = 0; f < 3; ++f) {
+            if (tile && (T != 2 || f != 1)) continue;
             K::fused_gr_set_fast(f == 1);
             for (int c = 0; c < cold_sets; ++c)
                 for (int t = 0; t < T; ++t) {
@@ -288,11 +290,25 @@ int main(int argc, char** argv) {
                     a.R = dR + (size_t) t * D; a.R_out = dR + (size_t) t * D; a.apply = 1;
                     a.bo_prev = dbo + (size_t) t * N; a.inj_prev = dinj + (size_t) t * HC;
                     a.w_norm = cwn[c]; a.w_down = cwd[c]; a.w_up = cwu[c]; a.w_inject = cwi[c];
-                    if (with_q) { a.q8_mixed = dqm + (size_t) t * (N / 32) * 36; a.q8_cnt = dcnt; }
+                    if (with_q || tile) { a.q8_mixed = dqm + (size_t) t * (N / 32) * 36; a.q8_cnt = tile ? nullptr : dcnt; }
                     if (f == 2) { a.q8_down = cqd[c]; a.q8_up = cqu[c]; }
                     a.lo = dlo + (size_t) t * LR; a.rs = drs + (size_t) t * HC;
                     a.inject_out = dio + (size_t) t * HC; a.mixed = dmix + (size_t) t * N;
                 }
+            if (tile) {
+                for (int rep = 0; rep < 6; ++rep) {
+                    gpu_check(cudaMemcpyAsync(dR, R.data(), R.size() * sizeof(float), cudaMemcpyHostToDevice, s), "reset");
+                    gpu_check(cudaEventRecord(e0, s), "start");
+                    for (int i = 0; i < iters; ++i)
+                        if (!K::fused_gr_read_multi(&as[(size_t) (i % cold_sets) * 8], T, dxn, s, nullptr, 0, dsy)) return 3;
+                    gpu_check(cudaEventRecord(e1, s), "end");
+                    gpu_check(cudaEventSynchronize(e1), "sync");
+                    float ms = 0;
+                    gpu_check(cudaEventElapsedTime(&ms, e0, e1), "time");
+                    std::printf("tile32 %d %.4f us\n", rep, 1e3 * ms / iters);
+                }
+                continue;
+            }
             for (int rep = 0; rep < 2; ++rep) {
                 for (int i = 0; i < iters; ++i) {
                     K::gpu_stamp(dst, i * 4, s);

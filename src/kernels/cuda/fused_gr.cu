@@ -1562,12 +1562,16 @@ __device__ __forceinline__ void one_quant32(const FusedGrArgs& a, int group, flo
     if (!lane) out.ds = q8_1_ds(scale, sum);
 }
 
-template <int T, bool UP, int UPT, bool UCOL = true, bool Tile32 = false, bool Forward = false>
+template <int T, bool UP, int UPT, bool UCOL = true, bool Tile32 = false, bool Forward = false, bool Fold = false>
 __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMulti m) {
     extern __shared__ __align__(16) float4 hbuf[];   // down: 2 x [2][160] float4 (one token); up: lo [UPT][LR], g [UPT][HC][16]
     static_assert(T % UPT == 0, "whole up token groups");
     unsigned* sy = m.sync;
     const int b = blockIdx.x;
+    // The final 128 CTAs own the 128 Up tiles. Reuse an overlapping
+    // suffix of Down CTAs only after each has published its own result.
+    static_assert(!Fold || (Forward && Tile32 && UP && T == 2));
+    const int up_start = Fold ? int(gridDim.x) - UPM_BLOCKS : ONE_ND * T;
     if (b < ONE_ND * T) {
         if (b < HC * T) {
             norm_split_fast_body<Forward>(m, b / HC, b % HC);
@@ -1608,13 +1612,13 @@ __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMu
                 __hip_atomic_fetch_add(sy + 32, 1u, __ATOMIC_ACQ_REL, __HIP_MEMORY_SCOPE_AGENT) == ONE_ND * T - 1)
                 one_reset(sy);   // every down block has passed its wait
         }
-        return;
+        if (b < up_start) return;
     }
     if constexpr (UP) {
         // column-major: the token groups of one up column block are neighbours, so the later ones read its w_up rows
         // from L2 (STRATA_HC_ONE_UCOL=0: token-major)
         constexpr int U = T / UPT;
-        const int u = b - ONE_ND * T;
+        const int u = b - up_start;
         const int k0 = (UCOL ? u % U : u / UPM_BLOCKS) * UPT, bx = UCOL ? u / U : u % UPM_BLOCKS;
         float* sm = reinterpret_cast<float*>(hbuf);
         // the up body waits for the down blocks of its first token; the others (UPT > 1) here first
@@ -1658,7 +1662,13 @@ void launch_tile32(const GrMulti& m, cudaStream_t st) {
         return true;
     }();
     constexpr size_t smem = 2 * H_TILE * sizeof(float);
-    if (direct) gr_one_kernel<2,true,1,true,true,true><<<blocks, THREADS, smem, st>>>(m);
+    static const int fold = [] {
+        const char* text = std::getenv("STRATA_HC_FOLD");
+        return text ? std::atoi(text) : -1;
+    }();
+    if (direct && fold >= 0 && fold <= ONE_ND * 2)
+        gr_one_kernel<2,true,1,true,true,true,true><<<blocks - fold, THREADS, smem, st>>>(m);
+    else if (direct) gr_one_kernel<2,true,1,true,true,true><<<blocks, THREADS, smem, st>>>(m);
     else gr_one_kernel<2,true,1,true,true><<<blocks, THREADS, smem, st>>>(m);
 }
 #endif
