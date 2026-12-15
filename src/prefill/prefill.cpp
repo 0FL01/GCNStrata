@@ -3765,6 +3765,24 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 }
                 stats_.ms_ple += ms_since(tp);
             }
+            // Cold prefill sensor only. The driver holds this file constant across all visits
+            // of a request, never reuses a prefix, and only scores the dumped residuals.
+            int omit41 = -1;
+            if (const char* path = std::getenv("STRATA_OMIT41")) {
+                auto* file = std::fopen(path, "r");
+                int mode = -1;
+                unsigned long long mask = 0;
+                const bool valid = file && std::fscanf(file, "%d %llx", &mode, &mask) == 2;
+                if (file) std::fclose(file);
+                if (!valid || mode < 0 || mode > 3 || (mask >> 40) || l < 0 || l >= 40) {
+                    err = "omit41: invalid intervention"; return false;
+                }
+                if ((mask >> l) & 1) {
+                    omit41 = mode;
+                    std::fprintf(stderr, "OMIT41 layer=%d mode=%d p=%lld t=%lld\n", int(l), mode,
+                                 (long long)p0, (long long)T);
+                }
+            }
             for (int half = 0; half < 2; ++half) {
                 // ---- the hyper-connection read of this half
                 const char* pre = half == 0 ? "hc_attn_" : "hc_ffn_";
@@ -5776,6 +5794,11 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                         if (!m.pp->p2p && !m.pp->sums)
                             copy_f32_wide(m.Dm + (size_t) m.pp->back_at * N, m.pp->host_rows, m.pp->back_rows * N, m.cs);
                     }
+                    // Remove the routed contribution, not the shared gate.
+                    if (omit41 == 2 && (peer_now ||
+                        cudaMemsetAsync(m.w, 0, size_t(T)*K*sizeof(float), m.cs) != cudaSuccess)) {
+                        err = "omit41: routed mask failed"; return false;
+                    }
                     if (peer_now && m.pp->sums && m.pp->f16)
                         moe_combine_peer16(m.Dm, m.slot_dev, m.w, m.shared, m.sg, m.pp->host_sum16, m.pp->back_at, m.bo, T, m.cs);
                     else if (peer_now && m.pp->sums)
@@ -5809,6 +5832,11 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                          (long long) T);
                         }
                     }
+                }
+                // Suppress mixer (0), FFN (1) or both (3) before the fused write/norm.
+                if ((omit41 == half || omit41 == 3) &&
+                    cudaMemsetAsync(m.bo, 0, size_t(T)*N*sizeof(float), m.cs) != cudaSuccess) {
+                    err = "omit41: residual mask failed"; return false;
                 }
                 // ---- the hyper-connection write of this half; F-2: fused with the next half's norm when nothing else
                 // touches R in between (not the stage's last half, not before the PLE block of layer 1, not under a
