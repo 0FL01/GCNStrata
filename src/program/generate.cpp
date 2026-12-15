@@ -3405,7 +3405,23 @@ int main(int argc, char** argv) {
     const bool native_pack = strata::kernels::cpu::expert_layout().native;
     // STRATA_MMQ_DIRECT: the room each sized expert slot keeps after its blob (0 unless it is on: the slot costs and
     // the arena are then today's, byte for byte)
-    const int64_t slot_guard = native_pack ? (int64_t) strata::prefill::Prefill::slot_guard_bytes() : 0;
+    // Floor60 STRATA_EXPERT_SLOT_PAD=<bytes> (multiple of 256, at most 4096; opt-in): extra room after every sized
+    // slot.  3342336-byte Qwen4 Q8 slots are 51 x 64 KiB, so experts read in lockstep at equal row offsets share HBM
+    // channels; a 256-byte shift per slot spreads them (lockstep GU read 55.7 -> 48.4 us for 16 entries).  Placement
+    // only: every slot is addressed through the offsets table, the arithmetic is unchanged.
+    static const int64_t slot_pad = [] {
+        const char* e = std::getenv("STRATA_EXPERT_SLOT_PAD");
+        if (!e || !*e) return (int64_t) 0;
+        char* end = nullptr;
+        const long long v = std::strtoll(e, &end, 10);
+        if (!end || *end || v < 0 || v > 4096 || v % 256) {
+            std::fprintf(stderr, "strata generate: STRATA_EXPERT_SLOT_PAD must be 0..4096 in steps of 256\n");
+            std::exit(2);
+        }
+        if (v) std::fprintf(stderr, "strata generate: expert slot pad %lld bytes\n", v);
+        return (int64_t) v;
+    }();
+    const int64_t slot_guard = native_pack ? (int64_t) strata::prefill::Prefill::slot_guard_bytes() + slot_pad : 0;
     // STRATA_PRIMARY_DEVICE: switch the engine's own thread to the chosen card BEFORE any GPU
     // context or allocation exists below (the helper preflights, the PCIe probe, the weights and the
     // arena all follow it).  Every other device switch in the engine saves and restores the current
