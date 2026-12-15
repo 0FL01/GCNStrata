@@ -4,7 +4,9 @@ Architectural execution resumed, **2026-12-11 (UTC+3)**, from clean `16cd0abe` a
 
 ## Qwen4 Decode Frontier — 2026-12-15
 
-[Packet44–47 / Group45](2026-12-15-packet46.md): reject split GDN (grid loss) and joint packet/HC/Down on QSA: +0.49% decode but 182.454→184.400 s TTCR on four matched development successes. Return only with cheaper prefill or materially different dataflow. Keep long QSA separate (+7.79% adaptive warm 104K, no independent task win yet). Guarded D unchanged. Required verify→emit at unchanged progress: 16.361→13.562 ms on three common successes, 18.326→10.750 ms on 104K. Reprice 40-layer first-pair dependencies on D; preserve quality, prioritize EN reasoning, code/tools and long continuation.
+[Wave48](2026-12-15-wave48.md): integrate exact long QSA + octet **opt-in only**. D 104K diagnostic T1 65.55→71.04, T6 124.87→135.32 t/s. First pair 15.88 of 18.52 ms marked T6; free second row saves only .26 ms and ideal Down→HC0 overlap .94 ms. Test parallel branches rather than serialize rows. No release change.
+
+[Packet44–47 / Group45](2026-12-15-packet46.md): reject split GDN (grid loss) and joint packet/HC/Down on QSA: +0.49% decode but 182.454→184.400 s TTCR on four matched development successes. Return only with cheaper prefill or materially different dataflow. Keep long QSA separate (+7.79% adaptive warm 104K, no independent task win yet). Guarded D unchanged. Required verify→emit at unchanged progress: 16.361→13.562 ms on three common successes, 18.326→10.750 ms on 104K. Preserve quality on EN reasoning, code/tools and long continuation.
 
 [Ancestor42 and Burst43](2026-12-15-ancestor42.md): split-grid ancestor replay with prefetched LDS passes per-path recurrence checks; T6 50.96→38.42 µs isolated. At 104K free trees save only 0.74 / 2.00 ms per nonlinear call in replay. Linear Burst +0.82% warm T6 vs QSA, no deployment. Prioritize compulsory first-pair service over further tape tuning.
 

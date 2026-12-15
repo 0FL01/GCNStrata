@@ -72,7 +72,8 @@ int main(int argc, char** argv) {
     ck(cudaMalloc(&ids_new, (size_t) (nq * cap) * 4), "malloc");
     const int64_t active = steps[(size_t) ((nq - 1) * k::kStepCount + k::kStepNBid)] + 1;
     if (std::getenv("QSA_BENCH_DECODE")) {   // a decode window's call: no block count (block_scores_multi_kernel)
-        auto run_dec = [&] { k::qsa_block_scores(d_pooled, d_dead, d_q, d_steps, nq, max_blocks, s, sc_old, nullptr, -1); };
+        auto run_dec = [&] { k::qsa_block_scores(d_pooled, d_dead, d_q, d_steps, nq, max_blocks, s, sc_old, nullptr, -1, true); };
+        ck(cudaMemset(sc_old, 0xff, nq * max_blocks * sizeof(float)), "poison");
         run_dec();
         ck(cudaDeviceSynchronize(), "sync");
         cudaEvent_t a0, a1;
@@ -86,11 +87,61 @@ int main(int argc, char** argv) {
         unsigned long long x = 1469598103934665603ull;
         for (int64_t i = 0; i < nq; ++i) {
             const int64_t nbid = steps[(size_t) (i * k::kStepCount + k::kStepNBid)];
-            for (int64_t j = 0; j <= nbid; ++j) { uint32_t u; std::memcpy(&u, &h[(size_t) (i * max_blocks + j)], 4); x = (x ^ u) * 1099511628211ull; }
+            const int64_t count = std::min(max_blocks, nbid + 1);
+            for (int64_t j = count; j < max_blocks; ++j) {
+                uint32_t bits;
+                std::memcpy(&bits, &h[i * max_blocks + j], 4);
+                if (bits != 0xffffffffu) { std::fprintf(stderr, "inactive score overwritten\n"); return 2; }
+            }
+            for (int64_t j = 0; j < count; ++j) { uint32_t u; std::memcpy(&u, &h[(size_t) (i * max_blocks + j)], 4); x = (x ^ u) * 1099511628211ull; }
         }
-        const double gb = (double) active * 512.0 / 1e9;
+        if (const char* path = std::getenv("QSA_BENCH_SCORE_DUMP")) {
+            // Include poisoned inactive tails: compare full strides to an independent control build.
+            auto* file = std::fopen(path, "wb");
+            if (!file || std::fwrite(h.data(), sizeof(float), h.size(), file) != h.size() || std::fclose(file)) return 2;
+        }
+        if (active > max_blocks && std::getenv("QSA_BENCH_TOPK_GRAPH")) return 2;
+        const double gb = (double) std::min(active, max_blocks) * 512.0 / 1e9;
         std::printf("decode scores ctx %lld, %lld queries: %.1f us (%.0f GB/s of pooled keys), hash %016llx\n", (long long) ctx,
                     (long long) nq, 1e3 * ms / reps, gb / (ms / reps / 1e3), x);
+        if (std::getenv("QSA_BENCH_TOPK_GRAPH")) {
+            // Same uncounted selection as verify, using the scorer's rows.
+            const int64_t words = nq * k::kQsaLongTopkWords;
+            int32_t* work = nullptr;
+            ck(cudaMalloc(&work, words * sizeof(int32_t)), "workspace");
+            cudaStream_t stream;
+            ck(cudaStreamCreate(&stream), "stream");
+            auto select = [&] {
+                k::qsa_block_topk(sc_old, d_steps, nq, max_blocks, cap, s, ids_new, stream, -1, work, words);
+            };
+            ck(cudaMemsetAsync(ids_old, 0xff, nq * cap * sizeof(int32_t), stream), "clear reference");
+            k::qsa_block_topk_ref(sc_old, d_steps, nq, max_blocks, cap, s, ids_old, stream);
+            select();
+            ck(cudaStreamSynchronize(stream), "warmup");
+            cudaGraph_t graph;
+            cudaGraphExec_t exec;
+            ck(cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal), "capture");
+            select();
+            ck(cudaStreamEndCapture(stream, &graph), "end capture");
+            ck(cudaGraphInstantiate(&exec, graph, nullptr, nullptr, 0), "instantiate");
+            ck(cudaMemsetAsync(ids_new, 0xff, nq * cap * sizeof(int32_t), stream), "clear");
+            ck(cudaGraphLaunch(exec, stream), "warm replay");
+            ck(cudaEventRecord(a0, stream), "start");
+            for (int r = 0; r < reps; ++r) ck(cudaGraphLaunch(exec, stream), "replay");
+            ck(cudaEventRecord(a1, stream), "stop");
+            ck(cudaEventSynchronize(a1), "sync");
+            ck(cudaEventElapsedTime(&ms, a0, a1), "time");
+            std::vector<int32_t> ref(nq * cap), got(nq * cap);
+            ck(cudaMemcpy(ref.data(), ids_old, ref.size()*4, cudaMemcpyDeviceToHost), "ref");
+            ck(cudaMemcpy(got.data(), ids_new, got.size()*4, cudaMemcpyDeviceToHost), "got");
+            ck(cudaGraphExecDestroy(exec), "exec destroy");
+            ck(cudaGraphDestroy(graph), "graph destroy");
+            ck(cudaStreamDestroy(stream), "stream destroy");
+            ck(cudaFree(work), "free workspace");
+            std::printf("%s decode topk graph ctx %lld, %lld queries: %.2f us\n",
+                        ref == got ? "PASS" : "FAIL", (long long)ctx, (long long)nq, 1e3 * ms / reps);
+            if (ref != got) return 1;
+        }
         return 0;
     }
     auto run_old = [&] { k::qsa_block_scores(d_pooled, d_dead, d_q, d_steps, nq, max_blocks, s, sc_old, nullptr, active); };

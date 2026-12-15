@@ -682,6 +682,8 @@ Verifier::~Verifier() {
         if (e) cudaGraphExecDestroy(e);
     for (auto& e : top_exec_)
         if (e) cudaGraphExecDestroy(e);
+    for (auto& group : long_exec_)
+        for (auto& e : group) if (e) cudaGraphExecDestroy(e);
     for (auto& e : exec_nr_)
         if (e) cudaGraphExecDestroy(e);
     if (commit_exec_) cudaGraphExecDestroy(commit_exec_);
@@ -2101,9 +2103,12 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 };
                 auto idx_select = [&](cudaStream_t ns) {
                     qsa_block_scores(st.idx_pooled, st.idx_dead, qidx_ + tb * IQ * ID, step_ + tb * kStepCount, n, max_blocks_,
-                                     s, scores_ + (size_t) tb * max_blocks_, ns);
+                                     s, scores_ + (size_t) tb * max_blocks_, ns, -1,
+                                     cycle::enabled() && ar_on());
                     qsa_block_topk(scores_ + (size_t) tb * max_blocks_, step_ + tb * kStepCount, n, max_blocks_, cap_, s,
-                                   sel_ + (size_t) tb * cap_, ns);
+                                   sel_ + (size_t) tb * cap_, ns, -1,
+                                   long_select_ ? attn_scratch_ + (size_t) tb * attn_scratch_floats_ : nullptr,
+                                   n * attn_scratch_floats_);
                     phase_stamp(Q4Phase::QsaSelectDone, int(l));
                 };
                 // the attention's queries: the projection (mm on cs, which may read F4's interleaved copy; on a branch
@@ -4101,6 +4106,13 @@ bool Verifier::run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiF
                 err = "verify: EP window owner eligibility changed";
                 return false;
             }
+            // Choose before prelaunch, including on restore. The device checks
+            // individual row lengths when the window crosses the boundary.
+            stage->long_select_ = cycle::enabled() && stage->ar_on() && pos0 + T > 65536 &&
+                strata::kernels::qsa_long_topk_requested();
+            if (stage->long_select_ && !stage->window_exec(T))
+                std::fprintf(stderr, "QSA_LONG capture owner=%d T=%d scratch=%lld\n",
+                             stage->device_, T, (long long)stage->attn_scratch_floats_);
             captured = captured || stage->window_exec(T) == nullptr ||
                        stage->commit_exec_ == nullptr;
             if (!stage->capture(T, err) || !stage->capture_commit(err)) return false;
