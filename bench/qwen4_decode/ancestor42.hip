@@ -61,6 +61,57 @@ __global__ void __launch_bounds__(64) ancestors(const float* __restrict__ state,
         if(emit){float oc=micro2_sum(o,c)*rsqrtf(float(S));if(rg==0)y[t*V+v]=oc;}
     }
 }
+// Prefetch this pair and all prior keys in a single burst. Only completed
+// rows may be read. The first pair always has a direct dependency.
+template<bool Root>
+__global__ void __launch_bounds__(64) burst(const float* __restrict__ state,
+    const float* __restrict__ h, const float* __restrict__ gate, const float* __restrict__ beta,
+    float* __restrict__ y, int first, float* __restrict__ tape, const unsigned* paths) {
+    __shared__ float keys[Root?2:8][S], queries[2][S];
+    const int head=blockIdx.x, lane=threadIdx.x, c=lane%16, rg=lane/16;
+    const int v=head*S + blockIdx.y*16+c;
+    if constexpr(Root) first=0;
+    float s[RPG];
+#pragma unroll
+    for(int r=0;r<RPG;r++) s[r]=state[(rg*RPG+r)*V+v];
+#pragma unroll
+    for(int t=0;t<(Root?2:8);t++)if(t<first+2){
+        const float* k=h+t*8192+(head%16)*S+2048;
+        keys[t][lane]=k[lane];keys[t][lane+64]=k[lane+64];
+    }
+#pragma unroll
+    for(int j=0;j<2;j++){
+        const float* q=h+(first+j)*8192+(head%16)*S;
+        queries[j][lane]=q[lane];queries[j][lane+64]=q[lane+64];
+    }
+    __syncthreads();
+    bool pair=Root || ((paths[first+1]>>first)&1);
+    if(!pair || !blockIdx.z) {
+        unsigned ancestors = Root?0:(paths[first+blockIdx.z] & ((1u<<first)-1));
+        while(ancestors){
+            int t=__ffs(ancestors)-1; ancestors&=ancestors-1;
+            const float g=__expf(gate[t*32+head]), d=tape[t*V+v];
+#pragma unroll
+            for(int r=0;r<RPG;r++)s[r]=fmaf(g,s[r],keys[t][rg*RPG+r]*d);
+        }
+        for(int j=blockIdx.z;j<(pair?2:int(blockIdx.z)+1);j++){
+            int t=first+j;
+            const float g=__expf(gate[t*32+head]), b=beta[t*32+head], val=h[t*8192+4096+v];
+            float kv=0;
+#pragma unroll
+            for(int r=0;r<RPG;r++)kv=fmaf(s[r],keys[t][rg*RPG+r],kv);
+            float d=(val-g*micro2_sum(kv,c))*b;
+            if(!rg)tape[t*V+v]=d;
+            float o=0;
+#pragma unroll
+            for(int r=0;r<RPG;r++){
+                s[r]=fmaf(g,s[r],keys[t][rg*RPG+r]*d);
+                o=fmaf(s[r],queries[j][rg*RPG+r],o);
+            }
+            float oc=micro2_sum(o,c)*rsqrtf(float(S));if(!rg)y[t*V+v]=oc;
+        }
+    }
+}
 #define HIP(x) do{auto e=(x);if(e!=hipSuccess){fprintf(stderr,"%d: %s\n",__LINE__,hipGetErrorString(e));exit(2);}}while(0)
 template<class T>T* device(size_t n){T* p;HIP(hipMalloc(&p,n*sizeof(T)));return p;}
 float* rnd(size_t n,float lo,float hi){static std::mt19937 gen(42);std::uniform_real_distribution<float> d(lo,hi);std::vector<float>x(n);for(auto&f:x)f=d(gen);float*p=device<float>(n);HIP(hipMemcpy(p,x.data(),4*n,hipMemcpyHostToDevice));return p;}
@@ -69,6 +120,10 @@ struct Bank{float *s,*h,*g,*b,*y,*t;};
 void launch(int mode,Bank x,int i,const unsigned*p){
     if(mode==0)gdn_micro2_wave_kernel<<<dim3(32,8),64>>>(x.s,x.h,x.g,x.b,x.y,i);
     if(mode==1)ancestors<1><<<dim3(32,8,2),64>>>(x.s,x.h,x.g,x.b,x.y,i,x.t,p);
+    if(mode==3){
+        if(i==0)burst<true><<<dim3(32,8),64>>>(x.s,x.h,x.g,x.b,x.y,i,x.t,p);
+        else burst<false><<<dim3(32,8,2),64>>>(x.s,x.h,x.g,x.b,x.y,i,x.t,p);
+    }
     if(mode==2)ancestors<2><<<dim3(32,8,2),64>>>(x.s,x.h,x.g,x.b,x.y,i,x.t,p);
 }
 __global__ void gather(float* dst,const float*src,int width,unsigned mask){
@@ -101,7 +156,7 @@ int main(){
             launch(0,ref,std::max(0,n-2),nullptr);
             HIP(hipMemcpy(gold.data()+i*V,ref.y+(n-1)*V,V*4,hipMemcpyDeviceToHost));
         }
-        for(int mode:{1,2}){
+        for(int mode:{1,3}){
             HIP(hipMemset(x.y,255,8*V*4));HIP(hipMemset(x.t,255,8*V*4));
             for(int i=0;i<8;i+=2)launch(mode,x,i,fixture);
             HIP(hipMemcpy(out.data(),x.y,8*V*4,hipMemcpyDeviceToHost));
@@ -112,7 +167,7 @@ int main(){
     // Use original unsorted plans on device. Compare on rotating banks.
     hipEvent_t a,b;HIP(hipEventCreate(&a));HIP(hipEventCreate(&b));
     for(int rep=-1;rep<6;rep++)for(int width:{4,6,8})for(int j=0;j<3;j++){
-        int mode=rep%2?2-j:j;
+        int mode=rep%2?2-j:j;if(mode==2)mode=3;
         HIP(hipEventRecord(a));
         for(size_t w=0;w<plans.size();w++)for(int i=0;i<width;i+=2)launch(mode,banks[w%Layers],i,paths+8*w);
         HIP(hipGetLastError());HIP(hipEventRecord(b));HIP(hipEventSynchronize(b));float ms;HIP(hipEventElapsedTime(&ms,a,b));
