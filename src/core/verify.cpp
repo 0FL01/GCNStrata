@@ -69,6 +69,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include "strata/kernels/bits59.hpp"
 #include <immintrin.h>
 
 namespace strata::core {
@@ -3454,6 +3455,9 @@ bool Verifier::prepare_exact(bool down, bool tail, bool q8, size_t arena_bytes, 
             return reject("Q8 source map upload or owner reserve failed");
         std::fprintf(stderr,"Q8_DIRECT512 owner=%d slots=2560 mask=%010llx arena=%zu metadata=%zu free=%zu floor=%zu\n",
                      device_,(unsigned long long)direct512_layers_,arena_bytes,sizeof sources,free,reserve);
+#if defined(STRATA_HIP_GFX906)
+        strata::kernels::bits59_digest("verify",device_,sources.data(),int(sources.size()));
+#endif
     }
     if (down) {
         down5_first_=cycle::enabled() ? 0 : int(lb_);

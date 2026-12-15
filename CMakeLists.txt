@@ -443,6 +443,7 @@ if(STRATA_HIP_GFX906)
                           src/kernels/cuda/verify_kernels.cu
                           src/kernels/cuda/iq_kernels.cu
                           src/kernels/cuda/qwen4_phase_trace.cu
+                          src/kernels/cuda/bits59.cu
                           src/kernels/ngram.cpp
                           src/ngram/ple_reader.cpp
                           src/platform/direct_file.cpp)

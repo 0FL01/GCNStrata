@@ -84,6 +84,9 @@
 #include <thread>
 #include <utility>
 #include <vector>
+#if defined(STRATA_HIP_GFX906)
+#include "strata/kernels/bits59.hpp"
+#endif
 
 #ifndef STRATA_PREFILL_MMQ
 // A build without the llama.cpp sources (no STRATA_NATIVE_EXPERTS): no MMQ, the FP16 expert path everywhere.
@@ -885,6 +888,7 @@ struct Prefill::Impl {
     // Immutable Swift Q8 owner-local rows, indexed by session ordinal, not physical layer.
     std::vector<int32_t> q8_slots;
     std::vector<const uint8_t*> q8_sources;
+    bool bits59_done = false;  // laboratory requant screen, applied once per owner
     int64_t T = 0, T_max = 0;
     bool borrowed = false, borrow_spill = false;
     cudaStream_t cs = nullptr, copy = nullptr;
@@ -1441,6 +1445,9 @@ bool Prefill::init(const core::WeightTable& wt, const core::ModelGeometry& g, co
             }
             std::fprintf(stderr, "strata prefill: Swift Q8 GPU%d resident W8A8 layers=10 slots=2560 payload=%zu\n",
                          owner, 3 * matrix);
+#if defined(STRATA_HIP_GFX906)
+            strata::kernels::bits59_digest("prefill", owner, m.q8_sources.data(), int(m.q8_sources.size()));
+#endif
         }
     }
     if (core::qwen4_affine_gu::config().error) {
@@ -3086,6 +3093,13 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
             return false;
         }
     }
+#if defined(STRATA_HIP_GFX906)
+    // Laboratory only: rewrite this owner's routed bank once before its first prefill.
+    if (swift_q8 && !m.bits59_done) {
+        if (!strata::kernels::bits59_apply(owner, m.q8_sources, (void*) m.cs, err)) return false;
+        m.bits59_done = true;
+    }
+#endif
 #if defined(STRATA_QWEN4_HC_BUILT)
     const auto q4_hc_mode = core::kQ4Lite ? qwen4_hc::requested_mode() : qwen4_hc::Mode::off;
     uint64_t q4_hc_counts[4] = {}; // separate down, separate injection, fused, declined
