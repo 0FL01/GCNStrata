@@ -8,6 +8,8 @@ Full Swift Q8_0 Direct is the model baseline. Q4_K_M R23 is a historical control
 
 Cache6 is required. See [operations](../OPERATIONS.md) for active identity and rollback.
 
+[Draw27](2026-12-15-draw27.md): two-seed all-anchor replay rejects cheap pair forks; full trees need a lower tax. Reject HC fold66 on dependency order. Joint27 104K warm ABBA: Philox D→QSA+fold33 127.22→135.94 t/s at nearly fixed progress; Gumbel uncoupled→coupled 139.63→145.86 at higher window cost but fewer windows. No cross-sampler attribution or promotion.
+
 [Draw26](2026-12-15-draw26.md): proposal perturbation works independently of width; little coupling-only headroom at fixed law. Reject 1024 ILP2 GU and twin HC. One live task diverged at a tool result, one matched failure. Do not promote. Optional Gumbel endpoint fixed separately in `9778a9a2`; installed Philox unaffected.
 
 ## Preserve under a changed architecture
