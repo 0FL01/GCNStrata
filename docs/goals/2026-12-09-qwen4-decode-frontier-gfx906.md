@@ -4,6 +4,8 @@ Architectural execution resumed, **2026-12-11 (UTC+3)**, from clean `16cd0abe` a
 
 ## Qwen4 Decode Frontier — 2026-12-15
 
+[Packet44, Group45, Packet46](2026-12-15-packet46.md): first-pair GU→Down 94.3→83.9 µs isolated; real D warm T6 +1.37% but cold prefill +3.42% time. Reject split GDN: early consumers cannot repay lost grid parallelism. Close joint QSA/HC/Down/packet live gates before a new front. Then reprice the first pair through all 40 layers including local MoE→HC readiness, preserving calibrated D quality. No release from replay.
+
 [Ancestor42 and Burst43](2026-12-15-ancestor42.md): split-grid ancestor replay with prefetched LDS passes per-path recurrence checks; T6 50.96→38.42 µs isolated. At 104K free trees save only 0.74 / 2.00 ms per nonlinear call in replay. Linear Burst +0.82% warm T6 vs QSA, no deployment. Prioritize compulsory first-pair service over further tape tuning.
 
 [Omit41](2026-12-15-omit41.md): 272 cold D development prefixes on four Vega20. Suppressing both residual writes at eight low-sensitivity layers flipped 58/128 argmaxes on transfer; routed only 20/128 for much less potential saving. Reject uncompensated static cuts. Not a throughput measurement.
