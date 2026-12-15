@@ -45,7 +45,7 @@ void qsa_block_scores_rows(const QsaScoreRows& rows, const float* q_idx, const i
                            int64_t max_blocks, const QsaShapes& s, float* scores, void* stream);
 void qsa_block_scores(const float* pooled, const float* dead, const float* q_idx, const int32_t* steps, int64_t nq,
                       int64_t max_blocks, const QsaShapes& s, float* scores, void* stream,
-                      int64_t active_blocks = -1);   ///< perf-review C-1: > 0 launches only this many blocks (the
+                      int64_t active_blocks = -1, bool octet_eligible = false);   ///< perf-review C-1: > 0 launches only this many blocks (the
                                                      ///< batch's largest n_bid + 1; not for a captured graph)
 
 /// qsa_block_scores for `nq` queries of different slots, query i scoring its own slot's keys (pooled[i], dead[i]; host
@@ -68,10 +68,16 @@ bool qsa_block_scores_rows(const float* pooled, const float* dead, const float* 
 bool qsa_block_scores_tc(const float* pooled, const float* dead, const float* q_idx, const int32_t* steps, int64_t nq,
                          int64_t max_blocks, const QsaShapes& s, float* scores, void* stream, int64_t active_blocks);
 
+/// Optional per-query workspace (in 32-bit words) for graph decode only.
+/// May alias the following attention's scratch after the selector stream joins.
+inline constexpr int kQsaLongTopkWords = 9216;
+bool qsa_long_topk_requested();
+
 /// ids [nq, cap] (cells, ascending); `cap` >= the largest selection width.
 void qsa_block_topk(const float* scores, const int32_t* steps, int64_t nq, int64_t max_blocks, int64_t cap,
                     const QsaShapes& s, int32_t* ids, void* stream,
-                    int64_t active_blocks = -1);   ///< > 0: no query of the call has more than this many blocks (n_bid + 1;
+                    int64_t active_blocks = -1, void* workspace = nullptr,
+                    int64_t workspace_words = 0); ///< active_blocks > 0: no query has more blocks (n_bid + 1;
                                                    ///< the same contract as qsa_block_scores's). The register kernel is
                                                    ///< chosen by this, not by the capacity max_blocks (a long
                                                    ///< --max-context otherwise sends every short prompt to the slow one).

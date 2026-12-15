@@ -5565,8 +5565,8 @@ void expert_launch(bool dpp, Launch launch) {
 
 // One CTA owns exactly one hidden Q8 block. Resolve the actual resident slot
 // once per tile and publish one pointer per entry for the much wider Down.
-template<int TG, bool CheckSource=false, bool Dpp=false>
-__global__ void __launch_bounds__(256) direct512_gu(const int32_t* ids, const int32_t* resident, int slots,
+template<int TG, bool CheckSource=false, bool Dpp=false, int Threads=256, int Ilp=0>
+__global__ void __launch_bounds__(Threads) direct512_gu(const int32_t* ids, const int32_t* resident, int slots,
         const uint8_t* cache, const unsigned long long* offsets, size_t stride, const block_q8_1* x,
         const uint8_t** resolved, block_q8_1* hq, volatile uint32_t* error, const uint8_t* const* sources) {
     __shared__ uint32_t staged[64 * 9];
@@ -5584,17 +5584,34 @@ __global__ void __launch_bounds__(256) direct512_gu(const int32_t* ids, const in
     }
     if (!blob) return;
     const auto* words = reinterpret_cast<const uint32_t*>(x + (entry / 8) * 64);
-    for (int i = tid; i < 64 * 9; i += 256) staged[i] = words[i];
+    for (int i = tid; i < 64 * 9; i += Threads) staged[i] = words[i];
     __syncthreads();
     const auto* activation = reinterpret_cast<const block_q8_1*>(staged);
     // Keep native Fmt<8>'s four lanes per raw block, two signed DOT4s per
     // lane and the same lane-strided accumulation and warp_sum as grouped.
     constexpr int blocks = 2048 / Fmt<TG>::qk;
 #pragma unroll
-    for (int j = warp; j < warp + 32; j += 8) {
+    for (int j = warp; j < warp + 32; j += Threads / 32) {
         const auto* row = blob + (first + j) * direct_gu_bytes<TG>;
-        const float g = expert_writer_sum<Dpp,32>(row_partial32<TG>(row, activation, blocks, lane));
-        const float u = expert_writer_sum<Dpp,32>(row_partial32<TG>(row + 512 * direct_gu_bytes<TG>, activation, blocks, lane));
+        float g = 0, u = 0;
+        if constexpr (Ilp) {
+            static_assert(TG == 8 && Fmt<TG>::ipb == 4 && Fmt<TG>::step == 2);
+            // Pair independent HBM requests before waiting on either projection.
+            // Preserve all eight steps per partial, including the scale order.
+            const int q = 2 * (lane & 3);
+            const auto* ur = row + 512 * direct_gu_bytes<TG>;
+#pragma unroll Ilp
+            for (int i = 0; i < 8; ++i) {
+                const int b = i * 8 + lane / 4;
+                g += Fmt<TG>::dot(row, activation + b, b, q);
+                u += Fmt<TG>::dot(ur, activation + b, b, q);
+            }
+            g = expert_writer_sum<Dpp,32>(g);
+            u = expert_writer_sum<Dpp,32>(u);
+        } else {
+            g = expert_writer_sum<Dpp,32>(row_partial32<TG>(row, activation, blocks, lane));
+            u = expert_writer_sum<Dpp,32>(row_partial32<TG>(row + 512 * direct_gu_bytes<TG>, activation, blocks, lane));
+        }
         if (!lane) { gate[j] = g; up[j] = u; }
     }
     __syncthreads();
@@ -5634,9 +5651,8 @@ void native_qwen4_direct512(int gu_type, const int32_t* ids, int tokens, const i
     auto s = static_cast<cudaStream_t>(stream);
     auto resolved = static_cast<const uint8_t**>(scratch);
     auto hq = reinterpret_cast<block_q8_1*>(static_cast<float*>(scratch) + 3 * entries * 512);
-    auto launch = [&](auto type) {
-        constexpr int TG = decltype(type)::value;
-        direct512_gu<TG, TG == 8><<<dim3(16, entries), 256, 0, s>>>(ids, resident, slots, cache, offsets, stride,
+    auto launch = [&]<int TG, int Threads = 256, bool Dpp = false, int Ilp = 0>() {
+        direct512_gu<TG, TG == 8, Dpp, Threads, Ilp><<<dim3(16, entries), Threads, 0, s>>>(ids, resident, slots, cache, offsets, stride,
             static_cast<const block_q8_1*>(xq), resolved, hq, error, sources);
         check("direct512/gu_hq");
         qwen4_phase_trace_expert_mark(Q4Phase::RoutedGuDone, stream);
@@ -5645,11 +5661,16 @@ void native_qwen4_direct512(int gu_type, const int32_t* ids, int tokens, const i
         check("direct512/down");
     };
     switch (gu_type) {
-        case 8: launch(std::integral_constant<int,8>{}); break;
-        case 23: launch(std::integral_constant<int,23>{}); break;
-        case 12: launch(std::integral_constant<int,12>{}); break;
+        case 8: {
+            static const bool wave = expert_opt_in("STRATA_Q8_GU_WIDE");
+            if (wave) launch.template operator()<8,1024,true,2>();
+            else launch.template operator()<8>();
+            break;
+        }
+        case 23: launch.template operator()<23>(); break;
+        case 12: launch.template operator()<12>(); break;
 #ifdef STRATA_Q6K_EXPERTS
-        case 13: launch(std::integral_constant<int,13>{}); break;
+        case 13: launch.template operator()<13>(); break;
 #endif
         default: std::fprintf(stderr, "direct512: unsupported GU %d\n", gu_type); std::exit(1);
     }

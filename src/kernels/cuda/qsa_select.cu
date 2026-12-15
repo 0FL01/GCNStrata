@@ -1,4 +1,5 @@
 // src/kernels/cuda/qsa_select.cu - see include/strata/kernels/qsa_select.hpp.
+#include <type_traits>
 #include "strata/core/geometry.hpp"
 #include <cstdlib>
 #include <cstring>
@@ -998,8 +999,11 @@ __device__ __forceinline__ int topk_scan32(int v, int lane) {
     return v;
 }
 
-template<int PER>
-__device__ __forceinline__ void topk_short_row(const float* sc, int cells, int width, int32_t* out) {
+#include "qsa_long_topk.cuh"
+
+template<int PER, bool MAPPED = false>
+__device__ __forceinline__ void topk_short_row(const float* sc, int cells, int width, int32_t* out,
+                                               const int* map = nullptr, int count = 0) {
     constexpr int bins=256;
     __shared__ int hist[4][bins], sums[32], digit, above, stop;
     const int t=threadIdx.x, lane=t&31, warp=t/32, first=t*PER;
@@ -1007,8 +1011,9 @@ __device__ __forceinline__ void topk_short_row(const float* sc, int cells, int w
     int weights[PER];
 #pragma unroll
     for (int j=0;j<PER;++j) {
-        weights[j]=min(4,max(0,cells-4*(first+j)));
-        keys[j]=weights[j]?order_key(sc[first+j]):0u;
+        const int b = MAPPED ? (first+j < count ? map[first+j] : cells) : first+j;
+        weights[j]=min(4,max(0,cells-4*b));
+        keys[j]=weights[j]?order_key(sc[b]):0u;
     }
     uint32_t prefix=0, mask=0;
     int prior=0;
@@ -1066,17 +1071,19 @@ __device__ __forceinline__ void topk_short_row(const float* sc, int cells, int w
         const uint32_t k=keys[j]&mask;
         const int take=k>prefix?weights[j]:k==prefix?min(weights[j],max(0,budget-tied)):0;
         if(k==prefix)tied+=weights[j];
+        const int b = MAPPED ? (first+j < count ? map[first+j] : 0) : first+j;
 #pragma unroll
-        for(int c=0;c<4;++c)if(c<take)out[base+c]=4*(first+j)+c;
+        for(int c=0;c<4;++c)if(c<take)out[base+c]=4*b+c;
         base+=take;
     }
 }
 
 
-template <bool ONLY_FAILED = false, bool FIT17_FALLBACK = false, bool SHORT_ROW = false, bool MID_ROW = false>
+template <bool ONLY_FAILED = false, bool FIT17_FALLBACK = false, bool SHORT_ROW = false, bool MID_ROW = false, bool LONG_ROW = false>
 __global__ void __launch_bounds__(TK_T) block_topk_wide_kernel(const float* __restrict__ scores,
                                                                const int32_t* __restrict__ steps, int64_t max_blocks,
-                                                               int64_t cap, int32_t* __restrict__ ids) {
+                                                               int64_t cap, int32_t* __restrict__ ids,
+                                                               const long_topk::Workspace* work = nullptr) {
     if (ONLY_FAILED && !g_tk_fail[blockIdx.x]) return;
     if constexpr (FIT17_FALLBACK) {
         static_assert(!ONLY_FAILED, "FIT17 fallback is independent of sampled top-k");
@@ -1095,6 +1102,16 @@ __global__ void __launch_bounds__(TK_T) block_topk_wide_kernel(const float* __re
         return;
     }
     const float* sc = scores + qi * max_blocks;
+    if constexpr (LONG_ROW) {
+        if (long_topk::eligible(st)) {
+            __shared__ int map[long_topk::Limit];
+            const int count = long_topk::compact(work[qi], map, s_gt);
+            if (count <= long_topk::Limit) {
+                topk_short_row<2, true>(sc, int(n_kv), int(width), out, map, count);
+                return;
+            }
+        }
+    }
     if constexpr(SHORT_ROW) {
         if (MID_ROW && n_kv > 16384 && n_kv <= 65536 && n_bid == n_kv / 4 && width > 0) {
             topk_short_row<16>(sc, int(n_kv), int(width), out);
@@ -1523,6 +1540,102 @@ __global__ void __launch_bounds__(SCORE_WARPS * 32) block_scores_slots_kernel(Sc
                             QsaScoreRows{});
 }
 
+#if defined(STRATA_HIP_GFX906)
+#if defined(__gfx906__)
+// Two independent 32-lane key rows per wave. Keep the XOR tree inside
+// each half; row_shl:4 only needs to be correct for lanes 0..3 of each octet.
+template<int X>
+__device__ __forceinline__ float score_peer(float x) {
+    const int v = __float_as_int(x);
+    if constexpr (X >= 16) return __int_as_float(__builtin_amdgcn_ds_swizzle(v, (X << 10) | 31));
+    constexpr int op = X == 8 ? 0x128 : X == 4 ? 0x104 : X == 2 ? 0x4e : 0xb1;
+    return __int_as_float(__builtin_amdgcn_mov_dpp(v, op, 15, 15, false));
+}
+
+__device__ __forceinline__ float score_wave_row(float4 k, const float4* q, int lane) {
+    // The logical head in slot h is h XOR (lane / 8). Its low bit
+    // determines which product rounds first in the 4a8d68ab multi ISA.
+    const float x = lane & 8 ? k.y : k.x;
+    const float y = lane & 8 ? k.x : k.y;
+    float d[4];
+#pragma unroll
+    for (int h = 0; h < 4; ++h) {
+        const float xy = fmaf(h & 1 ? x : y, q[h].y, __fmul_rn(h & 1 ? y : x, q[h].x));
+        d[h] = fmaf(k.w, q[h].w, fmaf(k.z, q[h].z, xy));
+    }
+    // Peers at distance 16 have slots 0/2 and 1/3 exchanged; at
+    // distance 8 they have 0/1 exchanged. No per-head lane selects.
+    const float a = d[0] + score_peer<16>(d[2]);
+    const float b = d[1] + score_peer<16>(d[3]);
+    float r = a + score_peer<8>(b);
+    r += score_peer<4>(r);
+    r += score_peer<2>(r);
+    r += score_peer<1>(r);
+    r = r > 0.f ? r : 0.f;
+    return ((r + score_peer<8>(r)) + score_peer<16>(r)) + score_peer<24>(r);
+}
+#endif
+
+// Bound the query register footprint even on T4/6/8 graphs. Each y
+// group owns one pair of score rows (one row on odd-width windows).
+template<int N>
+__global__ void __launch_bounds__(128) block_scores_octet_kernel(
+    const float4* __restrict__ pooled, const float4* __restrict__ dead, const float4* __restrict__ query,
+    const int32_t* __restrict__ steps, int64_t stride, float* __restrict__ out) {
+#if defined(__gfx906__)
+    const int lane = threadIdx.x & 31;
+    int64_t b = blockIdx.x * 4 + (threadIdx.x >> 5);
+    const int delta = gridDim.x * 4;
+    const int first = blockIdx.y * N;
+    steps += first * kStepCount;
+    out += first * stride;
+    int n[N];
+    int common = steps[kStepNBid], top = common;
+#pragma unroll
+    for (int i = 0; i < N; ++i) {
+        n[i] = steps[i * kStepCount + kStepNBid];
+        if (n[i] < common) common = n[i];
+        if (n[i] > top) top = n[i];
+    }
+    if (b > top || b >= stride) return;
+    float4 q[N][4];
+#pragma unroll
+    for (int i = 0; i < N * 4; ++i) {
+        const int head = i ^ (lane >> 3);
+        const float4 v = query[(first * 4 + head) * 32 + lane];
+        q[i/4][i%4] = head & 1 ? make_float4(v.y, v.x, v.z, v.w) : v;
+    }
+    // Pipeline pairs of grid strides. Both loads issue before the first
+    // reduction; the second remains outstanding while the first executes.
+    // Leave an unpaired row for the bounded cleanup below.
+    for (; b + delta < common && b + delta < stride; b += 2 * delta) {
+        const float4 key[2] = {pooled[b * 32 + lane], pooled[(b + delta) * 32 + lane]};
+#pragma unroll
+        for (int j = 0; j < 2; ++j) {
+#pragma unroll
+            for (int i = 0; i < N; ++i) {
+                const float score = score_wave_row(key[j], q[i], lane);
+                if (!lane) out[i * stride + b + j * delta] = score;
+            }
+        }
+    }
+    // Crossing a block boundary: the same index can be dead for one query
+    // and pooled for the other. Branches are uniform within each half-wave.
+    for (; b <= top && b < stride; b += delta) {
+#pragma unroll
+        for (int i = 0; i < N; ++i) {
+            if (b > n[i]) continue;
+            float score = score_wave_row(b == n[i] ? dead[lane] : pooled[b * 32 + lane], q[i], lane);
+            if (!lane) {
+                if (b == n[i] && steps[i * kStepCount + kStepNKv] % R != 0) score += 1e9f;
+                out[i * stride + b] = score;
+            }
+        }
+    }
+#endif
+}
+#endif
+
 // QSAROWS (docs/QSAROWS.md, STRATA_QSA_ROWS=1): block_scores_multi_kernel's work for NQ <= 4 queries with less issue
 // pressure per (block, query).  nsys of a 131k decode window (RTX 2080 Ti + RTX 3060): the multi kernel costs ~20 us more a
 // call for every row of the window on both cards - per (block, query) it reads the four query slices from shared memory
@@ -1894,7 +2007,7 @@ bool qsa_screen_prefill(const float* pooled, const float* dead, const float* que
 #endif
 
 void qsa_block_scores(const float* pooled, const float* dead, const float* q_idx, const int32_t* steps, int64_t nq,
-                      int64_t max_blocks, const QsaShapes& s, float* scores, void* stream, int64_t active_blocks) {
+                      int64_t max_blocks, const QsaShapes& s, float* scores, void* stream, int64_t active_blocks, bool octet_eligible) {
     if (nq <= 0) return;
     if (s.idx_dim != IDX_DIM || s.idx_n_head != IDX_HEADS || s.idx_block != R || nq > 65535) {
         std::fprintf(stderr, "qsa_block_scores: unsupported indexer geometry\n");
@@ -1902,6 +2015,30 @@ void qsa_block_scores(const float* pooled, const float* dead, const float* q_idx
     }
     // a block past a query's n_bid returns at once: the grid need only reach the batch's largest n_bid (C-1)
     if (scores_multi_on() && nq <= MQ && active_blocks <= 0) {   // no active count: decode (captured or not) and prefill's pooled16
+#if defined(STRATA_HIP_GFX906)
+        static const bool octet = [] {
+            const char* v = std::getenv("STRATA_QSA_OCTET");
+            return v && std::strcmp(v, "1") == 0;
+        }();
+        if (octet_eligible && octet && scores_thread_arch() == 3) {
+            static thread_local unsigned seen = 0;
+            if (!(seen & (1u << nq))) {
+                seen |= 1u << nq;
+                std::fprintf(stderr, "QSA_OCTET dispatch nq=%d group=%d\n", int(nq), nq % 2 ? 1 : 2);
+            }
+            const auto launch = [&](auto width) {
+                constexpr int N = decltype(width)::value;
+                block_scores_octet_kernel<N><<<dim3(512, nq / N), 128, 0, (cudaStream_t) stream>>>(
+                    reinterpret_cast<const float4*>(pooled), reinterpret_cast<const float4*>(dead),
+                    reinterpret_cast<const float4*>(q_idx), steps, max_blocks, scores);
+            };
+            if (nq % 2) launch(std::integral_constant<int, 1>{});
+            else launch(std::integral_constant<int, 2>{});
+            const auto e = cudaGetLastError();
+            if (e != cudaSuccess) { std::fprintf(stderr, "qsa_block_scores octet: %s\n", cudaGetErrorString(e)); std::exit(1); }
+            return;
+        }
+#endif
         // QSAROWS: STRATA_QSA_ROWS=1 (exactly) takes block_scores_rows_kernel for calls of up to 4 queries - the same bits
         static const bool rows_env = [] { const char* v = std::getenv("STRATA_QSA_ROWS"); return v != nullptr && v[0] == '1' && v[1] == '\0'; }();
         if (rows_env && qsa_block_scores_rows(pooled, dead, q_idx, steps, nq, max_blocks, s, scores, stream)) return;
@@ -2081,8 +2218,21 @@ bool qsa_block_topk_cluster(const float* scores, const int32_t* steps, int64_t n
 
 
 
+bool qsa_long_topk_requested() {
+    static const bool enabled = [] {
+        const auto on = [](const char* key) {
+            const char* v = std::getenv(key);
+            return v && std::strcmp(v, "1") == 0;
+        };
+        return on("STRATA_Q4_TOPK_SHORT") && on("STRATA_SWIFT_TOPK_MID") &&
+               on("STRATA_SWIFT_TOPK_LONG") && !std::getenv("STRATA_TOPK_OLD");
+    }();
+    return enabled;
+}
+
 void qsa_block_topk(const float* scores, const int32_t* steps, int64_t nq, int64_t max_blocks, int64_t cap,
-                    const QsaShapes& s, int32_t* ids, void* stream, int64_t active_blocks) {
+                    const QsaShapes& s, int32_t* ids, void* stream, int64_t active_blocks,
+                    void* workspace, int64_t workspace_words) {
     // keys in registers when every query's blocks fit (contexts up to ~135K cells), else (CUDA) the same threads
     // reading them from memory; the same ids. STRATA_TOPK_OLD=1: the original kernel
     static const bool old = std::getenv("STRATA_TOPK_OLD") != nullptr;
@@ -2159,7 +2309,15 @@ void qsa_block_topk(const float* scores, const int32_t* steps, int64_t nq, int64
             const char* v = std::getenv("STRATA_SWIFT_TOPK_MID");
             return v && std::strcmp(v, "1") == 0;
         }();
-        if (mid && reach <= 0x1fffffff) block_topk_wide_kernel<false,false,true,true><<<(unsigned)nq,TK_T,0,(cudaStream_t)stream>>>(scores,steps,max_blocks,cap,ids);
+        if (qsa_long_topk_requested() && reach <= 0x0fffffff && workspace && workspace_words >= nq * kQsaLongTopkWords) {
+            auto* work = static_cast<long_topk::Workspace*>(workspace);
+            const dim3 grid(long_topk::Tiles, unsigned(nq));
+            auto cs = static_cast<cudaStream_t>(stream);
+            long_topk::histogram<<<grid,256,0,cs>>>(scores, steps, int(max_blocks), work);
+            long_topk::screen<<<grid,TK_T,0,cs>>>(scores, steps, int(max_blocks), work);
+            block_topk_wide_kernel<false,false,true,true,true><<<unsigned(nq),TK_T,0,cs>>>(
+                scores, steps, max_blocks, cap, ids, work);
+        } else if (mid && reach <= 0x1fffffff) block_topk_wide_kernel<false,false,true,true><<<(unsigned)nq,TK_T,0,(cudaStream_t)stream>>>(scores,steps,max_blocks,cap,ids);
         else block_topk_wide_kernel<false,false,true><<<(unsigned)nq,TK_T,0,(cudaStream_t)stream>>>(scores,steps,max_blocks,cap,ids);
     } else
     if (reach > fit || (turing_wide && counted && reach > 22528)) {   // past the register kernel's reach, or Turing's band

@@ -55,6 +55,9 @@ bool run_case(int64_t ctx, int64_t nq, int reps, int64_t capacity, bool counted)
             tied[(size_t) (i * max_blocks + b)] = row[b] > 1e8f ? row[b] : std::floor(row[b] * 8.0f) / 8.0f;   // ~64 levels
     }
     int32_t *d_steps = nullptr, *ids_ref = nullptr, *ids_new = nullptr;
+    const int64_t words = nq <= 8 && !counted ? nq * k::kQsaLongTopkWords : 0;
+    int32_t* work = nullptr;
+    if (words) ck(cudaMalloc(&work, words * sizeof(int32_t)), "workspace");
     float* d_scores = nullptr;
     ck(cudaMalloc(&d_steps, steps.size() * 4), "malloc");
     ck(cudaMalloc(&d_scores, scores.size() * 4), "malloc");
@@ -68,7 +71,7 @@ bool run_case(int64_t ctx, int64_t nq, int reps, int64_t capacity, bool counted)
         ck(cudaMemset(ids_ref, 0xff, a.size() * 4), "memset");
         ck(cudaMemset(ids_new, 0xff, a.size() * 4), "memset");
         k::qsa_block_topk_ref(d_scores, d_steps, nq, max_blocks, cap, s, ids_ref, nullptr);
-        k::qsa_block_topk(d_scores, d_steps, nq, max_blocks, cap, s, ids_new, nullptr, active);
+        k::qsa_block_topk(d_scores, d_steps, nq, max_blocks, cap, s, ids_new, nullptr, active, work, words);
         ck(cudaDeviceSynchronize(), "sync");
         ck(cudaMemcpy(a.data(), ids_ref, a.size() * 4, cudaMemcpyDeviceToHost), "down");
         ck(cudaMemcpy(b.data(), ids_new, b.size() * 4, cudaMemcpyDeviceToHost), "down");
@@ -95,6 +98,20 @@ bool run_case(int64_t ctx, int64_t nq, int reps, int64_t capacity, bool counted)
             std::fill(equal.begin(), equal.end(), fill);
             if (same(equal) != nq) { std::fprintf(stderr, "tied mismatch at %lld\n", (long long)ctx); return false; }
         }
+        // Force compact-limit and overflow rows. A partial tail above the
+        // cutoff changes how many cells fit from the final tied full block.
+        if (ctx - nq >= 65536) for (int retained : {2048, 2049}) {
+            std::fill(equal.begin(), equal.end(), -inf);
+            for (int64_t i = 0; i < nq; ++i) {
+                float* row = equal.data() + i * max_blocks;
+                const int blocks = steps[i*k::kStepCount + k::kStepNBid];
+                const bool tail = steps[i*k::kStepCount + k::kStepNKv] % 4;
+                for (int j = 0; j < retained - int(tail); ++j)
+                    row[j * 7] = j < 512 ? std::nextafter(1.f, inf) : 1.f;
+                row[blocks] = inf;
+            }
+            if (same(equal) != nq) { std::fprintf(stderr, "compact limit mismatch at %lld\n", (long long)ctx); return false; }
+        }
         for (float tail : {-1.f, 0.f, 1.f}) {
             std::fill(equal.begin(), equal.end(), 0.f);
             for (int64_t i = 0; i < nq; ++i)
@@ -116,8 +133,9 @@ bool run_case(int64_t ctx, int64_t nq, int reps, int64_t capacity, bool counted)
         return ms / (float) reps;
     };
     const float t_ref = timed([&] { k::qsa_block_topk_ref(d_scores, d_steps, nq, max_blocks, cap, s, ids_ref, nullptr); });
-    const float t_new = timed([&] { k::qsa_block_topk(d_scores, d_steps, nq, max_blocks, cap, s, ids_new, nullptr, active); });
+    const float t_new = timed([&] { k::qsa_block_topk(d_scores, d_steps, nq, max_blocks, cap, s, ids_new, nullptr, active, work, words); });
     cudaEventDestroy(e0); cudaEventDestroy(e1);
+    if (work) cudaFree(work);
     cudaFree(d_steps); cudaFree(d_scores); cudaFree(ids_ref); cudaFree(ids_new);
     const bool ok = same_cont == nq && same_tied == nq && same_equal == nq && same_edges == nq;
     std::printf("%s context %lld under a capacity of %lld (%lld blocks), %lld queries %s: reference %.6f ms, "
@@ -133,7 +151,11 @@ bool run_case(int64_t ctx, int64_t nq, int reps, int64_t capacity, bool counted)
 // n_bid deliberately moves away from the last row to exercise FIT17's whole-window guard.
 bool guarded_graph_case(int64_t nq) {
     const auto s = k::qsa_real_shapes();
-    const int64_t max_blocks = 262144 / s.idx_block + 2;
+    const bool long_rows = std::getenv("STRATA_SWIFT_TOPK_LONG") != nullptr;
+    const int64_t max_blocks = (long_rows ? 350000 : 262144) / s.idx_block + 2;
+    const int64_t words = nq * k::kQsaLongTopkWords;
+    int32_t* work = nullptr;
+    ck(cudaMalloc(&work, words * sizeof(int32_t)), "workspace");
     const int64_t cap = k::qsa_selection_width(k::kTopkMaxCells, s);
     std::vector<int32_t> steps(nq * k::kStepCount), ref(nq * cap), got(nq * cap);
     std::vector<float> scores(nq * max_blocks);
@@ -158,17 +180,17 @@ bool guarded_graph_case(int64_t nq) {
     };
     update(24576,false);
     // Warm host-side device caches and option parsing before capture.
-    k::qsa_block_topk(ds,dt,nq,max_blocks,cap,s,dg,stream,-1);
+    k::qsa_block_topk(ds,dt,nq,max_blocks,cap,s,dg,stream,-1,work,words);
     ck(cudaStreamSynchronize(stream), "warmup");
     cudaGraph_t graph; cudaGraphExec_t exec;
     ck(cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal), "capture begin");
-    k::qsa_block_topk(ds,dt,nq,max_blocks,cap,s,dg,stream,-1);
+    k::qsa_block_topk(ds,dt,nq,max_blocks,cap,s,dg,stream,-1,work,words);
     ck(cudaStreamEndCapture(stream,&graph), "capture end");
     ck(cudaGraphInstantiate(&exec,graph,nullptr,nullptr,0), "instantiate");
     bool ok = true;
     // Short/long boundary, exact 17-key capacity (n_bid+1=17408), overflow,
     // long route, and restores crossing both boundaries in the same graph.
-    for (int64_t ctx : {2051,2052,2053,2055,2056,3072,4095,4096,4097,16383,16384,16385,24575,24576,24577,32767,32768,32769,44116,65533,65534,65535,65536,65537,69627,69628,69631,69632,69633,200000,262144,69628,24576,4096,24577}) {
+    for (int64_t ctx : {2051,2052,2053,2055,2056,3072,4095,4096,4097,16383,16384,16385,24575,24576,24577,32767,32768,32769,44116,65533,65534,65535,65536,65537,69627,69628,69631,69632,69633,200000,262144,long_rows ? 349999 : 69628,69628,24576,4096,24577}) {
         for (bool reverse : {false,true}) {
             update(ctx,reverse);
             ck(cudaMemsetAsync(dr,0xff,ref.size()*sizeof(int32_t),stream), "clear reference");
@@ -184,6 +206,7 @@ bool guarded_graph_case(int64_t nq) {
     }
     ck(cudaGraphExecDestroy(exec), "exec destroy"); ck(cudaGraphDestroy(graph), "graph destroy");
     ck(cudaStreamDestroy(stream), "stream destroy");
+    cudaFree(work);
     cudaFree(ds); cudaFree(dt); cudaFree(dr); cudaFree(dg);
     return ok;
 }
@@ -192,7 +215,7 @@ bool guarded_graph_case(int64_t nq) {
 int main(int argc, char** argv) {
     if (argc == 2 && std::strcmp(argv[1], "--short-rows") == 0) {
         bool ok=true;
-        for (int n : {1, 2, 3, 8}) for (int ctx : {2051,2052,2056,2667,3500,4096,4097,8192,16384,16385,16957,32767,32768,32769,44116,65533,65534,65535,65536,65537,65538,65539,131072,349001,349002,349003,350000})
+        for (int n : {1, 2, 3, 6, 8}) for (int ctx : {2051,2052,2056,2667,3500,4096,4097,8192,16384,16385,16957,32767,32768,32769,44116,65533,65534,65535,65536,65537,65538,65539,131072,349001,349002,349003,350000})
             ok=run_case(ctx,n,64,350000,false) && ok;
         return ok ? 0 : 1;
     }
