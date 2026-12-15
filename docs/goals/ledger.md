@@ -8,7 +8,7 @@ Full Swift Q8_0 Direct is the model baseline. Q4_K_M R23 is a historical control
 
 Cache6 is required. See [operations](../OPERATIONS.md) for active identity and rollback.
 
-[Packet44, Group45, Packet46](2026-12-15-packet46.md): first-pair GU→Down 94.3→83.9 µs isolated; real D warm T6 +1.37% but cold prefill +3.42% time. Reject split GDN: early consumers cannot repay lost grid parallelism. Close joint QSA/HC/Down/packet live gates before a new front. Then reprice the first pair through all 40 layers including local MoE→HC readiness, preserving calibrated D quality. No release from replay.
+[Packet44–47 / Group45](2026-12-15-packet46.md): reject split GDN (grid loss) and joint packet/HC/Down on QSA: +0.49% decode but 182.454→184.400 s TTCR on four matched development successes. Return only with cheaper prefill or materially different dataflow. Keep long QSA separate (+7.79% adaptive warm 104K, no independent task win yet). Guarded D unchanged. Required verify→emit at unchanged progress: 16.361→13.562 ms on three common successes, 18.326→10.750 ms on 104K. Reprice 40-layer first-pair dependencies on D; preserve quality, prioritize EN reasoning, code/tools and long continuation.
 
 [Ancestor42 and Burst43](2026-12-15-ancestor42.md): split-grid ancestor replay with prefetched LDS passes per-path recurrence checks; T6 50.96→38.42 µs isolated. At 104K free trees save only 0.74 / 2.00 ms per nonlinear call in replay. Linear Burst +0.82% warm T6 vs QSA, no deployment. Prioritize compulsory first-pair service over further tape tuning.
 
