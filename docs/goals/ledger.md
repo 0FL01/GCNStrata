@@ -8,6 +8,8 @@ Full Swift Q8_0 Direct is the model baseline. Q4_K_M R23 is a historical control
 
 Cache6 is required. See [operations](../OPERATIONS.md) for active identity and rollback.
 
+[Draw26](2026-12-15-draw26.md): proposal perturbation works independently of width; little coupling-only headroom at fixed law. Reject 1024 ILP2 GU and twin HC. One live task diverged at a tool result, one matched failure. Do not promote. Optional Gumbel endpoint fixed separately in `9778a9a2`; installed Philox unaffected.
+
 ## Preserve under a changed architecture
 
 - Full40 head-sharded EP4 source 6499676c and QSA WIP 9469558c: replacement expert banks, 80 exchanges and useful ownership/state proof. Faster than its prior EP4; not fully qualified or faster against production.

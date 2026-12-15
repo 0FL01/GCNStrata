@@ -4,6 +4,8 @@ Architectural execution resumed, **2026-12-11 (UTC+3)**, from clean `16cd0abe` a
 
 ## Qwen4 Decode Frontier — 2026-12-15
 
+**[Draw26](2026-12-15-draw26.md).** Fixed T6 at identical outputs: first-only and later-only edge perturbation both help. Adaptive Gumbel 136.412 → 145.257 t/s on capped dev inputs; changing confidence alone was flat. Neither wide GU nor twin HC transferred. Live paired trajectories split after a tool result, one success at 178.642 t/s, no promotion. Next: reduce HC compulsory CTAs, test uncertainty-aware winner prediction on fixed development anchors. Do not equate Gumbel controls with installed Philox D. Keep independent evaluation sealed.
+
 **Initial plan.** (1) Isolate proposal vs width at T6, split first/later interventions and reprice adaptive widths. Reconcile native asks, committed prefixes and output hashes. (2) Record conditional lattices on development requests only. Price Philox inverse-CDF proposals separately from shared Gumbel, test support and depth calibration before spending a GPU cycle on learned ranking. (3) Attack compulsory target service in parallel: time the pending Direct GU load interleaving and twin HC hypotheses on Vega20; compare with the long QSA branch, never sum isolated gains. (4) Freeze useful candidates and test paired independent tasks against installed D including failures, streaming tails, warm reuse, CPU Vision and state/STOP gates. Update priorities from measured cost per committed token. No release on a different sampler's shorter answers alone.
 
 <details><summary>Owner prompt (2026-12-15)</summary>

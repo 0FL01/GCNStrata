@@ -6,7 +6,7 @@
 
 **PP4 is the production baseline, not an architectural requirement.** Execution architecture, ownership, scheduling, memory layout, speculative verification and arithmetic may be replaced. Architectural R&D is active; use the goal for the latest measured decisions.
 
-**Resume with [Draw25](goals/2026-12-15-draw25.md) after the [EOS incident](goals/2026-12-14-q8-eos.md). Do not retry the invalid blind attempt.** [field Q8 target service](goals/2026-12-14-q8-field.md), no more sampled-head work. Keep holdout sealed. Known AgentOps and synthetic cases are not primary performance evidence.
+**Resume with [Draw26](goals/2026-12-15-draw26.md) after the [EOS incident](goals/2026-12-14-q8-eos.md). Do not retry the invalid blind attempt.** [field Q8 target service](goals/2026-12-14-q8-field.md), no more sampled-head work. Keep holdout sealed. Known AgentOps and synthetic cases are not primary performance evidence.
 
 ## Access and source
 
