@@ -3801,13 +3801,18 @@ __global__ void qsa_gate_q8_2(const float* attn, const float* qfull, Q81Block* y
 
 // Four waves per block. Each wave reuses the same activation lanes for two
 // QKV rows and one Z row. Keep native Q8's 16-block stride and XOR64 sum.
-template<int C, bool Dpp = false>
+// Floor60 MAP (STRATA_FLOOR_FRONT_MAP, probe): 0 = 4 waves per block (installed), 1 = 2 waves per block (2048 blocks),
+// 2 = 1 wave per block (4096 blocks), 3 = 4 waves per block with the block order swizzled (b * 7 mod 1024). Every
+// row is still one wave's sum in the same order: only which rows are in flight together changes.
+template<int C, bool Dpp = false, int MAP = 0>
 __global__ __launch_bounds__(256) void gdn_front_wave(
         const Q80Block* __restrict__ w, const Q80Block* __restrict__ wz,
         const Q81Block* __restrict__ x, float* __restrict__ y, float* __restrict__ z) {
     using F = SmallTraits<Q80Block, 8>;
     constexpr int NB = 2048 / 32;
-    const int lane = threadIdx.x & 63, row = blockIdx.x * 4 + (threadIdx.x >> 6);
+    constexpr int WPB = MAP == 1 ? 2 : MAP == 2 ? 1 : 4;
+    const int bid = MAP == 3 ? (int) ((blockIdx.x * 7u) & 1023u) : (int) blockIdx.x;
+    const int lane = threadIdx.x & 63, row = bid * WPB + (threadIdx.x >> 6);
     const int q = F::kqs(lane);
     float acc[3][C] = {};
 #pragma unroll
@@ -3895,7 +3900,17 @@ bool native_gdn_front(const void* qkv_weights, const void* z_weights, const void
                 reported |= bit;
             }
         }
-        if (cols == 1) gdn_front_wave<1, true><<<1024, 256, 0, s>>>(w, wz, x, qkv, z);
+        static const int map = [] { const char* e = std::getenv("STRATA_FLOOR_FRONT_MAP"); return e ? std::atoi(e) : 0; }();
+        if (map == 1) {
+            if (cols == 1) gdn_front_wave<1, true, 1><<<2048, 128, 0, s>>>(w, wz, x, qkv, z);
+            else gdn_front_wave<2, true, 1><<<2048, 128, 0, s>>>(w, wz, x, qkv, z);
+        } else if (map == 2) {
+            if (cols == 1) gdn_front_wave<1, true, 2><<<4096, 64, 0, s>>>(w, wz, x, qkv, z);
+            else gdn_front_wave<2, true, 2><<<4096, 64, 0, s>>>(w, wz, x, qkv, z);
+        } else if (map == 3) {
+            if (cols == 1) gdn_front_wave<1, true, 3><<<1024, 256, 0, s>>>(w, wz, x, qkv, z);
+            else gdn_front_wave<2, true, 3><<<1024, 256, 0, s>>>(w, wz, x, qkv, z);
+        } else if (cols == 1) gdn_front_wave<1, true><<<1024, 256, 0, s>>>(w, wz, x, qkv, z);
         else gdn_front_wave<2, true><<<1024, 256, 0, s>>>(w, wz, x, qkv, z);
     } else if (cols == 1) gdn_front_wave<1><<<1024, 256, 0, s>>>(w, wz, x, qkv, z);
     else gdn_front_wave<2><<<1024, 256, 0, s>>>(w, wz, x, qkv, z);
