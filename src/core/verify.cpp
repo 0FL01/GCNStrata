@@ -3600,12 +3600,43 @@ bool Verifier::capture(int T, std::string& err) {
         if (graph) cudaGraphDestroy(graph);
         return false;
     }
-#if defined(STRATA_USE_HIP)   // 143-amdk: the same listing on HIP (kernel names by hipKernelNameRefByPtr); STRATA_VERIFY_NODES=2 also lists the first nodes in graph order
+#if defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)   // 143-amdk: the same listing on HIP (kernel names by hipKernelNameRefByPtr); STRATA_VERIFY_NODES=2 also lists the first nodes in graph order
     if (std::getenv("STRATA_VERIFY_NODES") != nullptr) {
         size_t nn = 0;
         hipGraphGetNodes(graph, nullptr, &nn);
         std::vector<hipGraphNode_t> nodes(nn);
         hipGraphGetNodes(graph, nodes.data(), &nn);
+        // A shape-only export: no data, argument values, pointers or timestamps.
+        if (std::atoi(std::getenv("STRATA_VERIFY_NODES")) == 53) {
+            std::map<hipGraphNode_t, size_t> index;
+            for (size_t j=0; j<nn; ++j) index.emplace(nodes[j], j);
+            for (size_t j=0; j<nn; ++j) {
+                auto nd = nodes[j];
+                hipGraphNodeType ty{};
+                size_t n = 0;
+                hipKernelNodeParams kp{};
+                hipFuncAttributes a{};
+                auto require = [](hipError_t e) {
+                    if (e != hipSuccess) throw std::runtime_error(hipGetErrorString(e));
+                };
+                require(hipGraphNodeGetType(nd, &ty));
+                require(hipGraphNodeGetDependencies(nd, nullptr, &n));
+                std::vector<hipGraphNode_t> deps(n);
+                if (n) require(hipGraphNodeGetDependencies(nd, deps.data(), &n));
+                const char* name = "other";
+                if (ty == hipGraphNodeTypeKernel) {
+                    require(hipGraphKernelNodeGetParams(nd, &kp));
+                    name = hipKernelNameRefByPtr(kp.func, nullptr);
+                    require(hipFuncGetAttributes(&a, kp.func));
+                }
+                std::string parents;
+                for (auto d : deps) parents += " " + std::to_string(index.at(d));
+                std::fprintf(stderr, "DAG53 %d %d %zu %zu %d %u %u %u %u %u %u %d %zu %zu %zu%s %s\n",
+                    device_, T, j, nn, int(ty), kp.gridDim.x, kp.gridDim.y, kp.gridDim.z,
+                    kp.blockDim.x, kp.blockDim.y, kp.blockDim.z, a.numRegs, a.sharedSizeBytes+kp.sharedMemBytes,
+                    a.localSizeBytes, n, parents.c_str(), name ? name : "unknown");
+            }
+        }
         std::map<std::string, int> kinds;
         std::string seq;
         size_t shown = 0;
@@ -3632,7 +3663,7 @@ bool Verifier::capture(int T, std::string& err) {
         std::fprintf(stderr, "\n%s\n", seq.c_str());
     }
 #endif
-#if !defined(STRATA_USE_HIP) && !defined(STRATA_GPU_METAL)   // a CUDA debug listing (node types, kernel names)
+#if !defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906) && !defined(STRATA_GPU_METAL)   // a CUDA debug listing (node types, kernel names)
     if (std::getenv("STRATA_VERIFY_NODES") != nullptr) {   // what the window graph holds
         size_t nn = 0;
         cudaGraphGetNodes(graph, nullptr, &nn);
