@@ -4,6 +4,8 @@ Architectural execution resumed, **2026-12-11 (UTC+3)**, from clean `16cd0abe` a
 
 ## Qwen4 Decode Frontier — 2026-12-15
 
+[Ancestor42 and Burst43](2026-12-15-ancestor42.md): split-grid ancestor replay with prefetched LDS passes per-path recurrence checks; T6 50.96→38.42 µs isolated. At 104K free trees save only 0.74 / 2.00 ms per nonlinear call in replay. Linear Burst +0.82% warm T6 vs QSA, no deployment. Prioritize compulsory first-pair service over further tape tuning.
+
 [Omit41](2026-12-15-omit41.md): 272 cold D development prefixes on four Vega20. Suppressing both residual writes at eight low-sensitivity layers flipped 58/128 argmaxes on transfer; routed only 20/128 for much less potential saving. Reject uncompensated static cuts. Not a throughput measurement.
 
 [Prime39 and Opposite40](2026-12-15-credit34.md): forcing T6 measurement fixes starvation, not cost (136.09→136.00 t/s; +[overlap](2026-12-15-early31.md) 137.10, worse 256 p10). Q8 Direct Down rows4 +0.90% at fixed T6. Opposite-owner GU loses even with idle helper: 90.76→97.13 µs including mapped return. No deployment.
