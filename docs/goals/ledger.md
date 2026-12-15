@@ -616,3 +616,7 @@ Partial, [original Q8 104K development review](2026-12-14-q8-field.md#fixed-widt
 ### H-q8-premature-stop — native EOS before the budget
 
 [Guard deployed](2026-12-14-q8-eos.md), 23:06 UTC. Old D stopped at 34,516 with one output clipped by native EOS; no evidence of final parser state. Reproduced a target-confirmed EOS **inside** reasoning at 362 on D, including TP4 audit, not on A. Disabled recovery let an empty turn escape. No weight or ELF change. `b10d7c4f` + JSON `f71e1479…`: at most one clean continuation, live JSON and SSE 368 with content, seven controls no retry. Keep normal EOS and tool semantics; no inference of model-wide regression.
+
+### 2026-12-15 — Conditional DFlash2 edges with a shared Gumbel draw
+
+[Development evidence](2026-12-15-draw25.md), prototype `625c8c26`. Reject Philox confidence only. With the same Gumbel target, four capped engineering prefixes +7.23%, three complete native turns +5.03% but no strict solves. Live sampled AgentOps regression 2/2 each, 13 matched rendered inputs, 5589 generated, 172.87→180.96 t/s, TTCR 55.268→53.709 s. Installed Philox 2/2 at 176.58 t/s on different trajectories. No general uplift established. Isolate later edges and confidence before combining with long QSA. No promotion.
