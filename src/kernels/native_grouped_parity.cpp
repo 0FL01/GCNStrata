@@ -221,6 +221,57 @@ struct Setup {
     }
 };
 
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+// Same route order on both paths. Compare all 32768 Down floats against
+// grouped Q8, including repeated blobs fed by different token rows.
+bool direct_q8_pair(cudaStream_t stream) {
+    constexpr int entries = 16, experts = 8;
+    std::mt19937 rng(906);
+    Setup a(8, 8, 2048, 512, 2, 8, experts, rng, stream);
+    int32_t ids[entries], tokens[entries], starts[entries+1], slots[256]{};
+    unsigned long long ptr[entries];
+    const uint8_t* sources[256]{};
+    for (int i = 0; i < experts; ++i) {
+        slots[i] = experts - 1 - i;
+        sources[i] = a.blobs + a.slot * slots[i];
+    }
+    for (int i = 0; i < entries; ++i) {
+        ids[i] = (5 * i + i / experts) % experts;
+        tokens[i] = i / experts;
+        starts[i] = i;
+        ptr[i] = reinterpret_cast<unsigned long long>(sources[ids[i]]);
+    }
+    starts[entries] = entries;
+    auto upload = [](void* dst, const void* src, size_t bytes) {
+        ck(cudaMemcpy(dst, src, bytes, cudaMemcpyHostToDevice), "direct q8 fixture");
+    };
+    upload(a.n, &entries, sizeof(entries));
+    upload(a.start, starts, sizeof(starts));
+    upload(a.dst, starts, sizeof(ids));
+    upload(a.tok, tokens, sizeof(tokens));
+    upload(a.ptr, ptr, sizeof(ptr));
+    const auto ref = a.result(false, 0, 0xff, stream);
+    auto* map = dalloc<int32_t>(256);
+    auto* bank = dalloc<const uint8_t*>(256);
+    auto* error = dalloc<uint32_t>(1);
+    upload(map, slots, sizeof(slots));
+    upload(bank, sources, sizeof(sources));
+    upload(a.dst, ids, sizeof(ids));
+    ck(cudaMemset(a.out, 0xff, a.out_floats * sizeof(float)), "poison Down");
+    ck(cudaMemset(a.scr, 0xa5, a.scr_bytes), "poison scratch");
+    k::native_qwen4_direct512(8, a.dst, 2, map, experts, a.blobs, nullptr, a.slot,
+                              a.xq, a.scr, a.out, error, stream, bank);
+    ck(cudaStreamSynchronize(stream), "direct q8 pair");
+    std::vector<float> got(a.out_floats);
+    uint32_t fault = 0;
+    ck(cudaMemcpy(&fault, error, sizeof(fault), cudaMemcpyDeviceToHost), "route fault");
+    ck(cudaMemcpy(got.data(), a.out, got.size() * sizeof(float), cudaMemcpyDeviceToHost), "Down");
+    cudaFree(map); cudaFree(bank); cudaFree(error);
+    return !fault && std::all_of(got.begin(), got.end(), [](float x) { return std::isfinite(x); }) &&
+           !std::memcmp(ref.data(), got.data(), got.size() * sizeof(float));
+}
+#endif
+
 // Numerical metrics cover only planned output rows. Untouched NaN sentinels and hq bytes still take the
 // original bitwise comparison; an active NaN, even one matching the sentinel, is a failure.
 struct OutputError {
@@ -452,6 +503,16 @@ void bench(cudaStream_t s, std::mt19937& rng) {
 }  // namespace
 
 int main(int argc, char** argv) {
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+    if (argc == 2 && std::string(argv[1]) == "--direct-q8") {
+        cudaStream_t s; ck(cudaStreamCreate(&s), "stream");
+        k::native_expert_set_mode(7, 0);
+        const bool ok = direct_q8_pair(s);
+        ck(cudaStreamDestroy(s), "stream destroy");
+        std::puts(ok ? "PASS Direct Q8 pair" : "FAIL Direct Q8 pair");
+        return ok ? 0 : 1;
+    }
+#endif
     if (argc == 2 && std::string(argv[1]) == "--q5_0") {
         cudaStream_t s; ck(cudaStreamCreate(&s), "stream");
         std::mt19937 rng(316);
