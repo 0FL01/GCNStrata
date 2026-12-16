@@ -1,0 +1,6 @@
+[
+  {"request":{"weights":[4,10,6,3,2],"blocked":[1],"top_k":2,"p_percent":60},"expected":{"ids":[2],"mass":6}},
+  {"request":{"weights":[3,0,3,6,3],"blocked":[],"top_k":0,"p_percent":61},"expected":{"ids":[3,0,2],"mass":12}},
+  {"request":{"weights":[0,8,2],"blocked":[2,2,1],"top_k":5,"p_percent":100},"expected":{"ids":[],"mass":0}},
+  {"request":{"weights":[7,5,7,9],"blocked":[],"top_k":2,"p_percent":100},"expected":{"ids":[3,0],"mass":16}}
+]

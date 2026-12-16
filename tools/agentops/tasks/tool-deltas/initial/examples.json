@@ -1,0 +1,20 @@
+[
+  {"request":{"deltas":[
+    {"choice":1,"index":0,"id":"b","name":"lookup","arguments":"["},
+    {"choice":0,"index":0,"id":"a","name":"ping","arguments":"{}"},
+    {"choice":1,"index":0,"arguments":"1]"}
+  ]},"expected":[
+    {"choice":0,"index":0,"id":"a","name":"ping","arguments":"{}"},
+    {"choice":1,"index":0,"id":"b","name":"lookup","arguments":"[1]"}
+  ]},
+  {"request":{"deltas":[
+    {"choice":2,"index":9,"name":"get_","arguments":"{\"x\": "},
+    {"choice":2,"index":3,"id":"c","name":"reset"},
+    {"choice":2,"index":9,"id":"d","name":"info","arguments":"2"},
+    {"choice":2,"index":9,"id":"d","arguments":"}"}
+  ]},"expected":[
+    {"choice":2,"index":3,"id":"c","name":"reset","arguments":""},
+    {"choice":2,"index":9,"id":"d","name":"get_info","arguments":"{\"x\": 2}"}
+  ]},
+  {"request":{"deltas":[]},"expected":[]}
+]

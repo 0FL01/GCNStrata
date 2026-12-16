@@ -1,0 +1,1 @@
+{"schema": 1, "id": "tool-deltas", "category": "bugfix", "allowed_write": ["app.py"]}

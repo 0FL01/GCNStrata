@@ -20,6 +20,8 @@ import oracle_stop_buffer
 import oracle_window_limit
 import oracle_adapter_cache
 import oracle_latency_report
+import oracle_sampling_preview
+import oracle_tool_deltas
 import oracle_batch_plan
 import oracle_prefix_arena
 import oracle_spec_journal
@@ -41,6 +43,8 @@ ADVANCED = {
     'window-limit': oracle_window_limit,
     'adapter-cache': oracle_adapter_cache,
     'latency-report': oracle_latency_report,
+    'sampling-preview': oracle_sampling_preview,
+    'tool-deltas': oracle_tool_deltas,
 }
 TASK_IDS = ('stream-usage', 'admission', 'cache-audit', 'retry-debug', *ADVANCED)
 
