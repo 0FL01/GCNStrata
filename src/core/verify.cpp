@@ -484,20 +484,33 @@ struct Verifier::CycleBox {
         alignas(64) uint32_t error[80];
         alignas(64) float rows[8*(5*2048+4)];
     };
+    // A reply cannot alias the request or the next edge. Each QSA has one
+    // immutable request/response pair for the first two rows only.
+    static constexpr int wires = cycle::edges + 20;
+    static constexpr int request(int l) { return cycle::edges + (l/4)*2; }
+    void* replica[10]{};
+    bool borrow = false;
     Wire* host = nullptr;
     Wire* dev[4] = {};
     std::atomic<bool> lost{false};
-    ~CycleBox() { if (host && !lost.load()) cudaFreeHost(host); }
+    ~CycleBox() {
+        if (lost.load()) return;
+        for (int i=0; i<10; ++i) if (replica[i]) {
+            const OnDevice on((cycle::owner(i*4+3)+1)%4);
+            cudaFree(replica[i]);
+        }
+        if (host) cudaFreeHost(host);
+    }
     void release() {
         lost.store(true);
-        for (int i=0;i<cycle::edges;++i) __atomic_store_n(&host[i].ready,UINT32_MAX,__ATOMIC_RELEASE);
+        for (int i=0;i<wires;++i) __atomic_store_n(&host[i].ready,UINT32_MAX,__ATOMIC_RELEASE);
     }
 };
 
 bool Verifier::cycle_prepare(std::string& err) {
     if (!cycle_box_) {
         auto box=std::make_shared<CycleBox>();
-        constexpr size_t bytes=cycle::edges*sizeof(CycleBox::Wire);
+        constexpr size_t bytes=CycleBox::wires*sizeof(CycleBox::Wire);
         if (cudaHostAlloc((void**)&box->host,bytes,cudaHostAllocMapped|cudaHostAllocPortable)!=cudaSuccess) {
             err="cycle: host allocation";return false;
         }
@@ -512,6 +525,31 @@ bool Verifier::cycle_prepare(std::string& err) {
             }
         }
         if(k!=4) {err="cycle: incomplete chain";return false;}
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+        box->borrow = gfx906_opt_in("STRATA_QSA_LEND");
+        if (box->borrow) {
+            constexpr int stride = 64*34;
+            for (auto v=this; v; v=v->next_) for (int l=3;l<40;l+=4) {
+                if (cycle::owner(l)!=v->device_) continue;
+                const int helper=(v->device_+1)%4;
+                const OnDevice on(helper);
+                auto& bank=box->replica[l/4];
+                if (cudaMalloc(&bank,9216*stride)!=cudaSuccess) { err="lend: replica allocation";return false; }
+                const LayerView layer(*v->wt_,l);
+                int off=0;
+                for (auto name : {"attn_q.weight","attn_k.weight","attn_v.weight"}) {
+                    const auto* w=layer.get(name);
+                    const int rows=off?512:8192;
+                    if (!w || w->native_type!=8 || !w->native_data || w->ne0!=2048 || w->ne1!=rows ||
+                        cudaMemcpyPeer(static_cast<char*>(bank)+off*stride,helper,w->native_data,v->device_,rows*stride)!=cudaSuccess) {
+                        err="lend: Q8 replica";return false;
+                    }
+                    off+=rows;
+                }
+            }
+            std::fprintf(stderr,"QSA_LEND replicated 10 QKV fronts\n");
+        }
+#endif
         for (auto v=this; v; v=v->next_) {
             v->cycle_box_ = box;
             v->cycle_cancel_.store(box.get(), std::memory_order_release);
@@ -519,7 +557,7 @@ bool Verifier::cycle_prepare(std::string& err) {
         std::fprintf(stderr,"SWIFT_CYCLE visits=%d edges=%d groups=4 rx=1\n",cycle::visits,cycle::edges);
     }
     if(cycle_box_->lost.load() || released_) {err="cycle: previous window failed";return false;}
-    for(int i=0;i<cycle::edges;i++) {
+    for(int i=0;i<(cycle_box_->borrow?CycleBox::wires:cycle::edges);i++) {
         auto& e=cycle_box_->host[i];
         std::memset(e.error,0,sizeof(e.error));
         __atomic_store_n(&e.ready,0u,__ATOMIC_RELEASE);
@@ -1495,6 +1533,28 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     static const bool rope2 = gfx906_opt_in("STRATA_SWIFT_ROPE2");
     int front_pairs = 0, rope_pairs = 0;
 #endif
+    const bool lend=cyclic && cycle_box_->borrow && T>=2 && T==2*G;
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+    if (lend && !qsa_pairs) { err="lend: requires paired QSA path"; return false; }
+    // Run before waiting for our first group, never in another queue. No
+    // recurrence, positions, accepted rows or KV are borrowed. xq and the
+    // front temporaries are overwritten by the next local layer.
+    auto help_front=[&](int previous) {
+        if (!lend || previous<0) return true;
+        for(int l=cycle::cuts[previous];l<cycle::cuts[previous+1];l++) if(l%4==3) {
+            auto* req=cycle_box_->dev[device_]+CycleBox::request(l);
+            auto* reply=req+1;
+            wait_handoff(&req->ready,1,req->error,g_split_wait_ns,cs);
+            copy_from_mapped(reinterpret_cast<float*>(xq_),req->rows,1152,cs);
+            auto* w=static_cast<char*>(cycle_box_->replica[l/4]);
+            if(!native_qsa_front2(w,w+8192*2176,w+8704*2176,xq_,qfull_,kcur_,vcur_,cs)) {
+                err="lend: helper refused QSA";return false;
+            }
+            handoff_publish(reply->rows,qfull_,16384,kcur_,1024,vcur_,1024,hcount_d_,&reply->ready,cs);
+        }
+        return true;
+    };
+#endif
     // ---------------------------------------------------------------- pre(l, group): up to the ring
     auto pre = [&](int64_t l, int grp) -> bool {
         const int tb = tb_[grp], te = te_[grp], n = te - tb;
@@ -2024,6 +2084,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     }
                     norm_rope_on(data, norm, rows, cols, pos, ns);
                 };
+                const bool lent = lend && grp==0;
                 bool fused_front = false, fused_rope = false;
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
                 auto q8_matrix = [](const WeightRef* w, int in, int out) {
@@ -2033,7 +2094,12 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 if (qsa_pairs && qb && n == 2 && q8_matrix(wq, 2048, 8192) && q8_matrix(wk, 2048, 512) &&
                     q8_matrix(wv, 2048, 512) && q8_matrix(wo, 4096, 2048) && wiq->data && wik->data &&
                     wiq->ne0 == N && wik->ne0 == N && wiq->ne1 == 512 && wik->ne1 == 128) {
-                    fused_front = native_qsa_front2(wq->native_data, wk->native_data, wv->native_data, xq_,
+                    if (lent) {
+                        auto& req=cycle_box_->dev[device_][CycleBox::request(l)];
+                        handoff_publish(req.rows,reinterpret_cast<const float*>(xq_),1152,nullptr,0,nullptr,0,
+                                        hcount_d_,&req.ready,cs);
+                        fused_front=true;
+                    } else fused_front = native_qsa_front2(wq->native_data, wk->native_data, wv->native_data, xq_,
                                                     qfull_ + tb * 8192, kcur_ + tb * 512, vcur_ + tb * 512, cs);
                     if (fused_front) {
                         bf16_qsa_index2(mixed_ + tb * N, (const uint16_t*) wiq->data, (const uint16_t*) wik->data,
@@ -2044,7 +2110,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                             return w->data && w->kind == WeightKind::F32 && w->elements == width &&
                                    w->bytes == sizeof(float) * width;
                         };
-                        if (rope2 && !fuse_nr && s.n_rot == 64 && g.qsa_interval == 4 && !remote_opt_ &&
+                        if (!lent && rope2 && !fuse_nr && s.n_rot == 64 && g.qsa_interval == 4 && !remote_opt_ &&
                             !sidem && !side_proj && !qbr && gamma(wqn, HD) && gamma(wkn, HD) && gamma(wiqn, ID)) {
                             fused_rope = native_front_rope2(qfull_ + tb * 8192, qcur_ + tb * 4096,
                                 kcur_ + tb * 512, qidx_ + tb * 512, (const float*) wqn->data, (const float*) wkn->data,
@@ -2157,6 +2223,14 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     phase_stamp(Q4Phase::QsaQueryDone, int(l));
                     return true;
                 };
+                if (lent) {
+                    if (!fused_front) {err="lend: expected fused projections";return false;}
+                    idx_snap(cs); idx_append(cs); idx_query(cs); idx_select(cs);
+                    auto& reply=cycle_box_->dev[device_][CycleBox::request(l)+1];
+                    wait_handoff(&reply.ready,1,reply.error,g_split_wait_ns,cs);
+                    MappedCopy parts[]={{qfull_,reply.rows,16384},{kcur_,reply.rows+16384,1024},{vcur_,reply.rows+17408,1024}};
+                    copy_from_mapped_multi(parts,3,cs);
+                }
                 if (sidem) {
                     if (!branch(mfork_, cs, side_, "fork")) return false;
                     idx_key(side_);
@@ -2193,7 +2267,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 }
                 stamp(l, 8, grp);
                 phase_stamp(Q4Phase::QsaKvDone, int(l));
-                if (!sidem) idx_snap(cs);
+                if (!sidem && !lent) idx_snap(cs);
                 // #783 PR-d (stuchapin909): the window's K/V cells in one launch per pool instead of one per token (a
                 // batch's rows each have their own K/V, so that case keeps the loop)
                 if (dec_batch && !g_no_batch_kv && !batch_rec_) {
@@ -2241,14 +2315,14 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                         kv_append_step(st.k_pool, st.v_pool, st.page_table, step_t, kcur_ + t * NKV * HD,
                                        vcur_ + t * NKV * HD, s, cs, &st.host);
                 }
-                if (!sidem) idx_append(cs);
+                if (!sidem && !lent) idx_append(cs);
                 phase_stamp(Q4Phase::QsaStateDone, int(l));
                 stamp(l, 9, grp);
                 if (qbr) {
                     join(1);   // the indexer query, for the block scores
                 } else {
                     if (!side_proj && !q_chain(cs)) return false;
-                    if (!sidem) idx_query(cs);
+                    if (!sidem && !lent) idx_query(cs);
                 }
                 stamp(l, 10, grp);
                 bool streamed = false;   // a streamed KV cache keeps the per-row resolve-then-attend order
@@ -2330,7 +2404,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                                               attn_ + t * NH * HD, 1, cs);
                     }
                 } else {
-                if (!sidem) idx_select(cs);
+                if (!sidem) { if (!lent) idx_select(cs); }
                 else if (cudaStreamWaitEvent(cs, mjoin_, 0) != cudaSuccess) {
                     err = "verify: the indexer's branch could not join";
                     return false;
@@ -2859,6 +2933,9 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             const auto limit=cyclic?cycle::end(device_,pass):le_;
             auto edges=cyclic?cycle_box_->dev[device_]:nullptr;
             const int tb = tb_[grp], n = te_[grp] - tb;
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+            if (grp==0 && !help_front(visit-1)) return false;
+#endif
             micro_stamp(MicroTracePhase::GroupEntry, grp);
             if (first > 0 && cyclic) {
                 cycle_receive(Rt(tb),bo_+tb*N,inj2_+tb*HC,edges[visit-1].rows,tb,n,T,
@@ -2938,6 +3015,9 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             }
             micro_stamp(MicroTracePhase::PublishDone, grp);
         }
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+        if (device_==0 && !help_front(cycle::visits-1)) return false;
+#endif
         if (le_ < g.n_layers) {
             report_tile();
             micro_stamp(MicroTracePhase::StageDone);
@@ -3957,6 +4037,8 @@ bool Verifier::adapt_gate_wait(int32_t layer, std::string& err) {
 
 bool Verifier::handoff_failed(std::string& err) const {
     if (cycle_box_) {
+        if (cycle_box_->borrow) for (int i=cycle::edges;i<CycleBox::wires;i++)
+            if (cycle_box_->host[i].error[0]) {err="lend: timeout";return true;}
         // Cancellation raises ready without producing data or a timeout bit.
         if (cycle_box_->lost.load() || released_) { err="cycle: released window"; return true; }
         for (int i=(device_+3)%4;i<cycle::edges;i+=4) for (auto fault : cycle_box_->host[i].error) if (fault) {
