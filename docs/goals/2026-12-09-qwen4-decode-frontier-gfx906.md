@@ -2,6 +2,10 @@
 
 Architectural execution resumed, **2026-12-11 (UTC+3)**, from clean `16cd0abe` after the reset. Prior Q4 R23 rates are historical, not the current Q8 baseline.
 
+## Qwen4 Decode Frontier — 2026-12-16
+
+[Flow61](2026-12-16-flow61.md): Floor60 → Horizon61, two matched live pairs 4/4 in 89.141 → 87.557 s. Overall 187.77 t/s; still need 1.107 ms/window at that progress. Do not equate receiver p10, code-only throughput, replay and live time to a correct workspace. The Horizon61 112K control still needs 5.14 ms/window less at the measured progress. [Ledger](ledger.md) records rejected successor placement and proposal contracts; [operations](../OPERATIONS.md) records release identities.
+
 ## Qwen4 Decode Frontier — 2026-12-15
 
 [Target seams 51–59](2026-12-15-seams.md): HC rank cuts and stale FFN stagger distort D. Stripped dispatch 1.59–2.15 ms, not exposed savings. All Down consumers beat GU publication: 90.69→466.31 µs final-producer drain, 92.00 µs repair. A learned two-GDN correction still flips 34–53/256 projected choices at just one segment. TP2 mixer + routed halves lose T8 even with free joins. Grain57 single full-width visit passes 15/15 but T6 135.32→71.96 t/s (lost overlap). Plane58 signed W4 planes halve the local L16 expert chain 90.73→44.11 µs. Bits59 lab HBM screen of routed weights only: W8 row at the requant floor (KL .0167 vs .0154), W4 row 4.7× floor (KL .0718, 140/1152 flips); do not port W4 row. Require lower total work per row as well as a shorter first pair. Guarded D unchanged.
