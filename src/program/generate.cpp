@@ -71,6 +71,7 @@
 #include "strata/kernels/dflash_qwen.hpp"
 #include "strata/kernels/native_mmvq.hpp"
 #include "strata/spec/dflash2_policy.hpp"
+#include "strata/spec/dflash2_horizon.hpp"
 #include "strata/prefill/prefill.hpp"
 #if defined(STRATA_PREFILL_MMQ)
 #include "strata/prefill/moe_mmq.hpp"
@@ -5480,6 +5481,23 @@ int main(int argc, char** argv) {
             : std::getenv("STRATA_DFLASH2_REPLAY") ? "requires real drafter margins, not replay"
             : nullptr;
         if (why) { std::fprintf(stderr, "strata generate: STRATA_DFLASH2_COST_BY_WIDTH: %s\n", why); return 2; }
+    }
+    using Horizon = strata::spec::Dflash2Horizon;
+    static_assert(Horizon::steps + 1 == strata::core::dflash2_qwen::kBlock && Horizon::top == strata::core::dflash2_qwen::kTop);
+    std::unique_ptr<Horizon> horizon;
+    if (const char* path = std::getenv("STRATA_DFLASH2_HORIZON"); path && *path) {
+        const char* gumbel = std::getenv("STRATA_SPEC_GUMBEL");
+        std::error_code ec;
+        if (!cyclic || !micro4_price || exact_replay || (gumbel && *gumbel && std::strcmp(gumbel, "0")) ||
+            !std::filesystem::is_regular_file(path, ec)) {
+            std::fprintf(stderr, "STRATA_DFLASH2_HORIZON requires live cyclic MICRO4 adaptive Philox and a calibration file\n");
+            return 2;
+        }
+        try {
+            horizon = std::make_unique<Horizon>(path);
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "STRATA_DFLASH2_HORIZON: %s\n", e.what()); return 2;
+        }
     }
     // Existing target/HEAD4 and GPU checkpoint admission above validates the
     // immutable four owners, resident experts, context, cache and live policy.
@@ -13398,6 +13416,9 @@ int main(int argc, char** argv) {
             static strata::spec::Dflash2Policy df2_pols[2] = {
                 strata::spec::Dflash2Policy(df2_cost_by_width, micro4_price), strata::spec::Dflash2Policy(df2_cost_by_width, micro4_price)};
             strata::spec::Dflash2Policy& df2_pol = df2_pols[req_sp.greedy ? 0 : 1];
+            const bool price_prefix = horizon && req_bias.empty() && Horizon::supports(req_sp);
+            double stream_rate = .17;  // generated tokens/ms, reset per request
+            int64_t priced_prefixes = 0;
             float df2_margin[8] = {};
             double df2_ask_last = 3.5;
             double df2_fresh_price = 3.5;
@@ -13693,6 +13714,9 @@ int main(int argc, char** argv) {
                     // Opt-in mode sees the completed round before pricing the next prefix.
                     // The initial/merged prompt window is outside this timing model.
                     if (df2_cost_by_width) df2_pol.observe_cost(T, ms);
+                    // Exclude capture stalls. Allow for context append outside the ask timer.
+                    if (price_prefix && ms > 0. && ms < 35.)
+                        stream_rate += ((1. + a) / (ms + df2_fresh_price + .3) - stream_rate) / 64.;
                 }
                 df2_k = 0;
                 if (df2 && !eos && produced_n < max_new && !stop_req.load()) {
@@ -13707,6 +13731,7 @@ int main(int argc, char** argv) {
                         std::printf("ERR STRATA_DFLASH2: the drafter's context failed\n"); return 1;
                     }
                     if (B >= 2 && df2_hi == np && (!swift_early || !stop_req.load())) {
+                        int priced = 0;
                         bool reused_body = false, retried = false;
                         const Clock::time_point k0 = Clock::now();
                         try {
@@ -13734,16 +13759,22 @@ int main(int argc, char** argv) {
                                 const float* residual = swift_early ? swift_early->take(
                                     p, kept_rows, a, anchor, B, merged || !timed_round || stop_req.load()) : nullptr;
                                 reused_body = residual != nullptr;
-                                auto r = df2->ask(anchor, np, B, nullptr, nullptr, residual);
+                                const float* lattice = nullptr;
+                                auto edges = price_prefix && B == Horizon::steps + 1 ? &lattice : nullptr;
+                                auto r = df2->ask(anchor, np, B, nullptr, nullptr, residual, edges);
                                 if (reused_body && !swift_early->valid_proposal(r)) {
                                     // Numerical rejection after a fully drained ask is recoverable;
                                     // submission or synchronization errors are not.
                                     reused_body = false;
                                     retried = true;
-                                    r = df2->ask(anchor, np, B);
+                                    r = df2->ask(anchor, np, B, nullptr, nullptr, nullptr, edges);
                                 }
                                 for (int i = 0; i < r.steps; ++i) drafts[(size_t) i] = r.tokens[(size_t) i];
                                 df2_k = r.steps;
+                                if (lattice && r.steps == Horizon::steps) {
+                                    priced = horizon->choose(lattice, req_sp.seed, np, df2_pol, stream_rate);
+                                    if (priced) ++priced_prefixes;
+                                }
                                 // the proposal's unary margin: its target-head logit minus the best other candidate's
                                 for (int i = 0; i < r.steps; ++i) {
                                     const float* u = r.unary.data() + (size_t) i * strata::core::dflash2_qwen::kTop;
@@ -13776,7 +13807,7 @@ int main(int argc, char** argv) {
                         ++df2_asks;
                         if (df2_T == 0 && df2_k > 0) {
                             const int steps = df2_k;
-                            df2_k = df2_pol.choose(df2_margin, steps, df2_fresh_price);
+                            df2_k = priced ? priced : df2_pol.choose(df2_margin, steps, df2_fresh_price);
                             df2_k_sum += df2_k;
                             ++df2_k_n;
                         }
@@ -13853,6 +13884,7 @@ int main(int argc, char** argv) {
                              micro4_price ? "micro4-median" : df2_cost_by_width ? "width-median" : "affine", widths.c_str(), measured.c_str(), samples.c_str());
                 char ptab[512];
                 df2_pol.table(ptab, sizeof ptab);
+                if (price_prefix) std::fprintf(stderr, "strata horizon: v1 priced=%lld\n", (long long) priced_prefixes);
                 std::fprintf(stderr, "strata dflash2: policy %s, mean k %.2f, W(T)%s ms; p(depth|margin bucket)%s\n",
                              req_sp.greedy ? "greedy" : "sampled", df2_k_n ? (double) df2_k_sum / (double) df2_k_n : 0.0, wt.c_str(), ptab);
                 std::fprintf(stderr, "strata dflash2: %lld windows, %lld tokens, T %d, %lld asks %.2f ms, context %lld rows %.2f ms "
