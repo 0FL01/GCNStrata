@@ -3783,6 +3783,51 @@ __global__ __launch_bounds__(256) void qsa_front2_wave(
         }
 }
 
+__global__ __launch_bounds__(256) void gdn_post_wave(
+        const Q80Block* w,
+        const Q81Block* __restrict__ x, float* out, float* mail, uint32_t* ready) {
+    using F = SmallTraits<Q80Block, 8>;
+    if (!blockIdx.x) {
+        const auto* src = reinterpret_cast<const uint32_t*>(x);
+        auto* dst = reinterpret_cast<volatile uint32_t*>(mail);
+        for (int i = threadIdx.x; i < 1152; i+=256) dst[i] = src[i];
+        __threadfence_system();
+        __syncthreads();
+        if (!threadIdx.x) {
+            *reinterpret_cast<volatile uint32_t*>(ready) = 1u;
+            __threadfence_system();
+        }
+        return;
+    }
+    const int row = (blockIdx.x-1)*8 + (threadIdx.x>>6)*2, lane = threadIdx.x&63;
+    constexpr int stride = 8192;
+    const int qs = F::kqs(lane);
+    float acc[2][2] = {};
+#pragma unroll
+    for (int step = 0; step < 4; ++step) {
+        const int b = step * 16 + lane / 4;
+#pragma unroll
+        for (int r = 0; r < 2; ++r) {
+            const auto a = F::load(w + (row + r) * 64 + b, qs);
+#pragma unroll
+            for (int t = 0; t < 2; ++t) acc[t][r] += F::apply(a, x + t * 64 + b, qs);
+        }
+    }
+#pragma unroll
+    for (int t = 0; t < 2; ++t)
+#pragma unroll
+        for (int r = 0; r < 2; ++r) {
+            float z = acc[t][r];
+            z += __shfl_xor(z, 32, 64);
+            z += __int_as_float(__builtin_amdgcn_ds_swizzle(__float_as_int(z), (16 << 10) | 31));
+            z += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(z), 0x128, 15, 15, false));
+            z += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(z), 0x104, 15, 15, false));
+            z += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(z), 0x04e, 15, 15, false));
+            z += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(z), 0x0b1, 15, 15, false));
+            if (!lane) out[t * stride + row + r] = z;
+        }
+}
+
 __global__ void qsa_gate_q8_2(const float* attn, const float* qfull, Q81Block* y) {
     const int i = blockIdx.x * QUANT_THREADS + threadIdx.x;
     const float raw = qfull[(i / 256) * 512 + 256 + i % 256];
@@ -3859,6 +3904,10 @@ __global__ __launch_bounds__(256) void gdn_front_wave(
 #endif
 
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+void native_split_gdn_post(const void* weights, const void* x, float* dst, float* mail, uint32_t* ready, void* stream) {
+    gdn_post_wave<<<1025,256,0,static_cast<cudaStream_t>(stream)>>>((const Q80Block*)weights,(const Q81Block*)x,dst,mail,ready);
+    launch_check();
+}
 void native_split_gdn_pair(const void* weights, const void* x, float* dst, bool gate, void* stream) {
     auto s=static_cast<cudaStream_t>(stream);
     if(gate) qsa_front2_wave<4096><<<512,256,0,s>>>((const Q80Block*)weights,nullptr,nullptr,

@@ -645,11 +645,12 @@ __global__ void __launch_bounds__(GS_COLS * RG) gdn_state_replay_kernel(float* _
 }
 // y = oc * rsqrt(mean(oc^2) + eps) * gamma * sigmoid(z) per head and token: gdn_step_norm_multi_kernel's tail with its
 // code shape (S x RG threads; rg 0 holds oc, the other row groups contribute 0 to wsum), reading oc from y
-template<bool Q>
+template<bool Q, bool Borrow=false>
 __global__ void __launch_bounds__(S * RG) gdn_out_norm_kernel(const float* __restrict__ z, const float* __restrict__ gamma,
                                                              float eps, float* __restrict__ y, int h_v, int T,
                                                              const int32_t* __restrict__ n_keep, int t_out_begin,
-                                                             GdnQ81* __restrict__ xq) {
+                                                             GdnQ81* __restrict__ xq, const volatile uint32_t* ready=nullptr,
+                                                             uint32_t* error=nullptr, unsigned long long timeout_ns=0) {
     __shared__ float wsum[S * RG / 32];
     const int head = blockIdx.x, t = blockIdx.y + t_out_begin, col = threadIdx.x, rg = threadIdx.y;
     const int tid = rg * S + col;
@@ -657,6 +658,24 @@ __global__ void __launch_bounds__(S * RG) gdn_out_norm_kernel(const float* __res
     if (t >= n) return;
     const int value_dim = S * h_v;
     float oc = 0.0f, sq_part = 0.0f;
+#if defined(STRATA_HIP_GFX906)
+    __shared__ int valid;
+    if constexpr (Borrow) {
+        if (!tid) {
+            const auto start = wall_clock64();
+            valid = 1;
+            while (*ready < 1u) {
+                strata_spin_pause();
+                if ((wall_clock64()-start)*40ull > timeout_ns) {
+                    reinterpret_cast<volatile uint32_t*>(error)[t*32 + head] = 1;
+                    valid = 0;
+                    break;
+                }
+            }
+            __threadfence_system();
+        }
+    }
+#endif
     if (rg == 0) {
         oc = y[(size_t) t * value_dim + head * S + col];
         sq_part = oc * oc;
@@ -664,6 +683,9 @@ __global__ void __launch_bounds__(S * RG) gdn_out_norm_kernel(const float* __res
     for (int o2 = 16; o2 > 0; o2 >>= 1) sq_part += __shfl_xor_sync(0xffffffffu, sq_part, o2);
     if ((tid & 31) == 0) wsum[tid >> 5] = sq_part;
     __syncthreads();
+#if defined(STRATA_HIP_GFX906)
+    if constexpr (Borrow) if (!valid) return;
+#endif
     if (rg == 0) {
         const float ss = wsum[0] + wsum[1] + wsum[2] + wsum[3];
         const float scale = rsqrtf(ss / (float) S + eps);
@@ -1228,7 +1250,8 @@ void gdn_step_norm_groups(const GdnGroups& groups, const float* h, int conv_chan
 
 void gdn_step_norm_multi(float* state, const float* h, int conv_channels, const float* gate, const float* beta,
                          const float* z, const float* gamma, float eps, float* y, int h_k, int h_v, int n_tok,
-                         const int32_t* n_keep, void* stream, int t_out_begin, void* xq_out, bool wave2) {
+                         const int32_t* n_keep, void* stream, int t_out_begin, void* xq_out, bool wave2,
+                         const uint32_t* ready, uint32_t* error, unsigned long long timeout_ns) {
     GdnQ81* const xq = static_cast<GdnQ81*>(xq_out);   // S26: non-null = also the outputs' q8_1 (STRATA_QFUSE)
     if (!state || !h || !gate || !beta || !z || !gamma || !y || h_k <= 0 || h_v % h_k || n_tok < 1 ||
         n_tok > kVerifyMaxT) {
@@ -1253,7 +1276,9 @@ void gdn_step_norm_multi(float* state, const float* h, int conv_channels, const 
             default: gdn_micro2_wave_kernel<<<dim3(32, 8), 64, 0, st>>>(state, h, gate, beta, y, t_out_begin); break;
         }
         check("gdn_micro2_wave");
-        gdn_out_norm_kernel<true><<<dim3(32, 2), dim3(S, RG), 0, st>>>(
+        if (ready) gdn_out_norm_kernel<true,true><<<dim3(32,2),dim3(S,RG),0,st>>>(
+            z,gamma,eps,y,h_v,n_tok,nullptr,t_out_begin,xq,ready,error,timeout_ns);
+        else gdn_out_norm_kernel<true><<<dim3(32, 2), dim3(S, RG), 0, st>>>(
             z, gamma, eps, y, h_v, n_tok, nullptr, t_out_begin, xq);
         check("gdn_micro2_norm_q8");
         return;

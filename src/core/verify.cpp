@@ -489,6 +489,7 @@ struct Verifier::CycleBox {
     static constexpr int wires = cycle::edges + 80;
     static constexpr int request(int l) { return cycle::edges + l*2; }
     void* replica[40]{};
+    bool post=false;
     bool gates=false;
     bool borrow = false;
     Wire* host = nullptr;
@@ -528,6 +529,7 @@ bool Verifier::cycle_prepare(std::string& err) {
         if(k!=4) {err="cycle: incomplete chain";return false;}
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
         box->borrow = gfx906_opt_in("STRATA_QSA_LEND");
+        box->post=gfx906_opt_in("STRATA_GDN_POST");
         box->gates = gfx906_opt_in("STRATA_GDN_LEND");
         if (box->borrow || box->gates) {
             constexpr int stride = 64*34;
@@ -1899,9 +1901,16 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
                 if (remote_z) {
                     auto* req=cycle_box_->dev[device_]+CycleBox::request(l);
-                    handoff_publish(req->rows,reinterpret_cast<const float*>(xq_),1152,nullptr,0,nullptr,0,
-                                    hcount_d_,&req->ready,cs);
-                    native_split_gdn_pair(wqkv->native_data,xq_,qkv,false,cs);
+                    if (cycle_box_->post) {
+                        if (n!=2 || tb || HK!=16 || HV!=32 || self_commit || !wqkv->native_data || wqkv->native_type!=8) {
+                            err="post: not a Q8 pair";return false;
+                        }
+                        native_split_gdn_post(wqkv->native_data,xq_,qkv,req->rows,&req->ready,cs);
+                    } else {
+                        handoff_publish(req->rows,reinterpret_cast<const float*>(xq_),1152,nullptr,0,nullptr,0,
+                                        hcount_d_,&req->ready,cs);
+                        native_split_gdn_pair(wqkv->native_data,xq_,qkv,false,cs);
+                    }
                     gates_z=req[1].rows;
                 }
 #endif
@@ -1978,7 +1987,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                              n, cs);
                 stamp(l, 4, grp);
                 if (!paired && !side_proj && !dense_peers_.active(n)) gdn_mm(wg, z, (int) N, (int) ZV);
-                if (remote_z) {
+                if (remote_z && !cycle_box_->post) {
                     auto& reply=cycle_box_->dev[device_][CycleBox::request(l)+1];
                     wait_handoff(&reply.ready,1,reply.error,g_split_wait_ns,cs);
                 }
@@ -2001,6 +2010,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     const char* v = std::getenv("STRATA_BATCH_GDN_GROUPS");
                     return v != nullptr && std::atoi(v) != 0;
                 }();
+                auto* late_z=remote_z && cycle_box_->post ? cycle_box_->dev[device_]+CycleBox::request(l)+1 : nullptr;
                 if (batch_rec_ && gdn_groups_on && te - tb <= 8) {
                     strata::kernels::GdnGroups gg;
                     for (int t = tb; t < te;) {
@@ -2029,7 +2039,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 } else
                 gdn_step_norm_multi(state, hb, (int) C, gate, beta, gates_z, (const float*) wnm->data, EPS, y_, (int) HK,
                                     (int) HV, te, self_commit ? one_ : nullptr, cs, tb, (m2 || g_qfuse()) ? (void*) xq_ : nullptr,
-                                    m2 && micro_gdn == 2);
+                                    m2 && micro_gdn == 2,late_z?&late_z->ready:nullptr,
+                                    late_z?late_z->error:nullptr,g_split_wait_ns);
                 stamp(l, 6, grp);
                 phase_stamp(Q4Phase::GdnRecDone, int(l));
                 // STRATA_QFUSE: done above by gdn_step_norm_multi - but a batch's per-slot recurrence passes it no q8_1
@@ -4081,7 +4092,7 @@ bool Verifier::adapt_gate_wait(int32_t layer, std::string& err) {
 bool Verifier::handoff_failed(std::string& err) const {
     if (cycle_box_) {
         if (cycle_box_->borrow || cycle_box_->gates) for (int i=cycle::edges;i<CycleBox::wires;i++)
-            for (int j=0;j<18;++j) if (cycle_box_->host[i].error[j]) {err="lend: timeout";return true;}
+            for (int j=0;j<64;++j) if (cycle_box_->host[i].error[j]) {err="lend: timeout";return true;}
         // Cancellation raises ready without producing data or a timeout bit.
         if (cycle_box_->lost.load() || released_) { err="cycle: released window"; return true; }
         for (int i=(device_+3)%4;i<cycle::edges;i+=4) for (auto fault : cycle_box_->host[i].error) if (fault) {
