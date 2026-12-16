@@ -2227,9 +2227,12 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     if (!fused_front) {err="lend: expected fused projections";return false;}
                     idx_snap(cs); idx_append(cs); idx_query(cs); idx_select(cs);
                     auto& reply=cycle_box_->dev[device_][CycleBox::request(l)+1];
-                    wait_handoff(&reply.ready,1,reply.error,g_split_wait_ns,cs);
-                    MappedCopy parts[]={{qfull_,reply.rows,16384},{kcur_,reply.rows+16384,1024},{vcur_,reply.rows+17408,1024}};
-                    copy_from_mapped_multi(parts,3,cs);
+                    qsa_receive(qfull_,kcur_,vcur_,reply.rows,&reply.ready,reply.error,g_split_wait_ns,cs);
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+                    if (rope2 && !fuse_nr && s.n_rot==64 && g.qsa_interval==4 && !remote_opt_)
+                        fused_rope=native_front_rope2(qfull_,qcur_,kcur_,nullptr,(const float*)wqn->data,
+                            (const float*)wkn->data,nullptr,pos_,pos_k,nullptr,EPS,rope_scaling(),cs);
+#endif
                 }
                 if (sidem) {
                     if (!branch(mfork_, cs, side_, "fork")) return false;
@@ -4038,7 +4041,7 @@ bool Verifier::adapt_gate_wait(int32_t layer, std::string& err) {
 bool Verifier::handoff_failed(std::string& err) const {
     if (cycle_box_) {
         if (cycle_box_->borrow) for (int i=cycle::edges;i<CycleBox::wires;i++)
-            if (cycle_box_->host[i].error[0]) {err="lend: timeout";return true;}
+            for (int j=0;j<18;++j) if (cycle_box_->host[i].error[j]) {err="lend: timeout";return true;}
         // Cancellation raises ready without producing data or a timeout bit.
         if (cycle_box_->lost.load() || released_) { err="cycle: released window"; return true; }
         for (int i=(device_+3)%4;i<cycle::edges;i+=4) for (auto fault : cycle_box_->host[i].error) if (fault) {

@@ -1338,6 +1338,38 @@ __global__ void wait_flag_ge_stamped_kernel(const volatile uint32_t* flag, uint3
 
 // One bounded acquire per CTA. Group slots are immutable after publication.
 // A timeout returns the entire CTA; the host rejects the whole window.
+__global__ void qsa_receive_kernel(float4* r, float4* bo, float4* inj, const float4* src,
+                                      const volatile uint32_t* flag,
+                                      uint32_t* err, unsigned long long timeout_ns) {
+    __shared__ int valid;
+    if (!threadIdx.x) {
+        const auto start = strata_now_ns();
+        valid = 1;
+        while (*flag < 1) {
+            strata_spin_pause();
+            if (strata_now_ns()-start > timeout_ns) {
+                reinterpret_cast<volatile uint32_t*>(err)[blockIdx.x] = 1;
+                valid = 0;
+                break;
+            }
+        }
+        __threadfence_system();
+    }
+    __syncthreads();
+    if (!valid) return;
+    const int j = blockIdx.x * blockDim.x + threadIdx.x;
+    if (j < 4096) r[j] = src[j];
+    else if (j < 4352) bo[j-4096] = src[j];
+    else inj[j-4352] = src[j];
+}
+
+void qsa_receive(float* q, float* k, float* v, const float* src, const uint32_t* flag,
+                 uint32_t* err, unsigned long long timeout_ns, void* stream) {
+    qsa_receive_kernel<<<18,256,0,(cudaStream_t)stream>>>((float4*)q,(float4*)k,(float4*)v,
+        (const float4*)src,flag,err,timeout_ns);
+    check("qsa_receive");
+}
+
 __global__ void cycle_receive_kernel(float4* r, float4* bo, float4* inj, const float4* src,
                                       int tb, int n, int T, const volatile uint32_t* flag, uint32_t value,
                                       uint32_t* err, unsigned long long timeout_ns) {

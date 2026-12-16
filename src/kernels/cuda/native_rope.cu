@@ -311,7 +311,7 @@ bool native_front_rope2(const float* qfull, float* q, float* k, float* i,
                         const RopeScaling& scaling, void* stream) {
     if (rope_table_for(scaling).cos || rope_scaling_invalid(scaling)) return false;
     auto cs = static_cast<cudaStream_t>(stream);
-    front_rope2<<<22, 256, 0, cs>>>(qfull, q, k, i, gq, gk, gi, pq, pk, pi, epsilon,
+    front_rope2<<<i ? 22 : 18, 256, 0, cs>>>(qfull, q, k, i, gq, gk, gi, pq, pk, pi, epsilon,
                                     powf((float) scaling.freq_base, -2.0f / 64), scaling.kernel_args(64), mrope_table(), nullptr);
     const auto error = cudaGetLastError();
     if (error != cudaSuccess) throw std::runtime_error(cudaGetErrorString(error));

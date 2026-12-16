@@ -88,6 +88,8 @@ void handoff_publish(float* dst, const float* a, int64_t na, const float* b, int
 void handoff_publish_parts(float* da, const float* a, int64_t na, float* db, const float* b, int64_t nb,
                            float* dc, const float* c, int64_t nc, uint32_t* counter, uint32_t* flag,
                            uint32_t value, void* stream, const uint32_t* drop = nullptr);
+void qsa_receive(float* q, float* k, float* v, const float* src, const uint32_t* flag,
+                 uint32_t* err, unsigned long long timeout_ns, void* stream);
 void cycle_receive(float* r, float* bo, float* inj, const float* src, int tb, int n, int T,
                    const uint32_t* flag, uint32_t value, uint32_t* err, unsigned long long timeout_ns, void* stream);
 /// The reading stage's hand-off wait, bounded: spin until *flag >= value, or after timeout_ns (0: no bound) set
