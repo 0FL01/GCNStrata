@@ -1,0 +1,6 @@
+[
+  {"request":{"samples_ms":[42,7,90,18],"percentiles":[50,95,25,100]},"expected":[18,90,7,90]},
+  {"request":{"samples_ms":[8,0,8,2,2],"percentiles":[90,1,50,90]},"expected":[8,0,2,8]},
+  {"request":{"samples_ms":[],"percentiles":[50,99]},"expected":[null,null]},
+  {"request":{"samples_ms":[31],"percentiles":[]},"expected":[]}
+]

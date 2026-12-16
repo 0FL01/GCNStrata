@@ -1,0 +1,6 @@
+[
+  {"request":{"slots":2,"requests":["chat","sql","chat","math","chat","sql"]},"expected":["chat","sql","math","sql"]},
+  {"request":{"slots":1,"requests":["en","en","EN","en"]},"expected":["en","EN","en"]},
+  {"request":{"slots":3,"requests":["a","b","a"]},"expected":["a","b"]},
+  {"request":{"slots":2,"requests":[]},"expected":[]}
+]
