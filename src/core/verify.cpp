@@ -484,12 +484,34 @@ struct Verifier::CycleBox {
         alignas(64) uint32_t error[80];
         alignas(64) float rows[8*(5*2048+4)];
     };
+    struct Share {
+        alignas(64) uint32_t start, done, fault_in, fault_out;
+        alignas(64) float in[4096], out[4096];
+    };
+    struct Bank {
+        void* base=nullptr;
+        strata::kernels::NativeSharedWeights weights;
+        const uint16_t* gate=nullptr;
+    } bank[40];
+    bool share=false;
+    Share* sh(int d) const { return reinterpret_cast<Share*>((d<0?host:dev[d])+cycle::edges); }
     Wire* host = nullptr;
     Wire* dev[4] = {};
     std::atomic<bool> lost{false};
-    ~CycleBox() { if (host && !lost.load()) cudaFreeHost(host); }
+    ~CycleBox() {
+        if (lost.load()) return;
+        for (int l=0; l<40; ++l) if (bank[l].base) {
+            const OnDevice on((cycle::owner(l)+1)%4);
+            cudaFree(bank[l].base);
+        }
+        if (host) cudaFreeHost(host);
+    }
     void release() {
         lost.store(true);
+        if (share) for (int i=0;i<40;++i) {
+            __atomic_store_n(&sh(-1)[i].start,UINT32_MAX,__ATOMIC_RELEASE);
+            __atomic_store_n(&sh(-1)[i].done,UINT32_MAX,__ATOMIC_RELEASE);
+        }
         for (int i=0;i<cycle::edges;++i) __atomic_store_n(&host[i].ready,UINT32_MAX,__ATOMIC_RELEASE);
     }
 };
@@ -497,7 +519,8 @@ struct Verifier::CycleBox {
 bool Verifier::cycle_prepare(std::string& err) {
     if (!cycle_box_) {
         auto box=std::make_shared<CycleBox>();
-        constexpr size_t bytes=cycle::edges*sizeof(CycleBox::Wire);
+        box->share=gfx906_opt_in("STRATA_SHARED_LEND");
+        const size_t bytes=cycle::edges*sizeof(CycleBox::Wire)+(box->share?40*sizeof(CycleBox::Share):0);
         if (cudaHostAlloc((void**)&box->host,bytes,cudaHostAllocMapped|cudaHostAllocPortable)!=cudaSuccess) {
             err="cycle: host allocation";return false;
         }
@@ -512,6 +535,36 @@ bool Verifier::cycle_prepare(std::string& err) {
             }
         }
         if(k!=4) {err="cycle: incomplete chain";return false;}
+        if (box->share) {
+            constexpr int matrix=2048*512/32*34;
+            for (auto v=this;v;v=v->next_) for(int l=0;l<40;l++) if(cycle::owner(l)==v->device_) {
+                const int helper=(v->device_+1)%4;
+                const OnDevice on(helper);
+                auto& b=box->bank[l];
+                if (cudaMalloc(&b.base,3*matrix+4096)!=cudaSuccess) {err="share: bank";return false;}
+                const LayerView layer(*v->wt_,l);
+                int offset=0;
+                auto copy=[&](const char* key, const void*& dst, int& type, int in, int out) {
+                    const auto* w=layer.get(key);
+                    if (!w || !w->native_data || w->native_type!=8 || w->ne0!=in || w->ne1!=out) return false;
+                    auto* ptr=static_cast<char*>(b.base)+offset;
+                    dst=ptr; type=8; offset+=matrix;
+                    return cudaMemcpyPeer(ptr,helper,w->native_data,v->device_,matrix)==cudaSuccess;
+                };
+                auto& w=b.weights;
+                auto* gate=layer.get("ffn_gate_inp_shexp.weight");
+                auto* gptr=static_cast<char*>(b.base)+3*matrix;
+                if(!copy("ffn_gate_shexp.weight",w.gate_data,w.gate_type,2048,512) ||
+                   !copy("ffn_up_shexp.weight",w.up_data,w.up_type,2048,512) ||
+                   !copy("ffn_down_shexp.weight",w.down_data,w.down_type,512,2048) ||
+                   !gate || !gate->data || gate->bytes!=4096 || gate->elements!=2048 ||
+                   cudaMemcpyPeer(gptr,helper,gate->data,v->device_,4096)!=cudaSuccess) {
+                    err="share: replica at layer "+std::to_string(l); return false;
+                }
+                b.gate=reinterpret_cast<const uint16_t*>(gptr);
+            }
+            std::fprintf(stderr,"SHARED_LEND 40 shared experts on successors\n");
+        }
         for (auto v=this; v; v=v->next_) {
             v->cycle_box_ = box;
             v->cycle_cancel_.store(box.get(), std::memory_order_release);
@@ -519,6 +572,12 @@ bool Verifier::cycle_prepare(std::string& err) {
         std::fprintf(stderr,"SWIFT_CYCLE visits=%d edges=%d groups=4 rx=1\n",cycle::visits,cycle::edges);
     }
     if(cycle_box_->lost.load() || released_) {err="cycle: previous window failed";return false;}
+    if (cycle_box_->share) for (int i=0;i<40;++i) {
+        auto& m=cycle_box_->sh(-1)[i];
+        m.fault_in=m.fault_out=0;
+        __atomic_store_n(&m.start,0u,__ATOMIC_RELEASE);
+        __atomic_store_n(&m.done,0u,__ATOMIC_RELEASE);
+    }
     for(int i=0;i<cycle::edges;i++) {
         auto& e=cycle_box_->host[i];
         std::memset(e.error,0,sizeof(e.error));
@@ -1495,6 +1554,31 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     static const bool rope2 = gfx906_opt_in("STRATA_SWIFT_ROPE2");
     int front_pairs = 0, rope_pairs = 0;
 #endif
+    const bool lend=cyclic && cycle_box_->share && T>=2 && T==2*G;
+    auto loan = [&](int l, int group) {
+        // The successor still owns the preceding visit's final pair on wide windows.
+        return lend && group==0 && (G<3 || l<cycle::cuts[3]);
+    };
+    if (lend && (g.n_ff!=512 || N!=2048 || K!=8 || !native_moe_combine_enabled() || !dec_batch ||
+        !ar_on() || remote_opt_ || loop_steps_ || phase_trace || micro_trace || prof_on_ || !sh_xq_)) {
+        err="share: requires Direct Q8 decode";return false;
+    }
+    // Ordered on the successor's cyclic stream before its first inbound
+    // handoff. No stream races or accepted state; all scratch is group-local.
+    auto help=[&](int previous) {
+        if (!lend || previous<0) return;
+        for (int l=cycle::cuts[previous];l<cycle::cuts[previous+1];l++) if (loan(l,0)) {
+            auto& req=cycle_box_->sh(device_)[l];
+            auto& b=cycle_box_->bank[l];
+            auto nw=b.weights; nw.q8_1=sh_xq_;
+            wait_handoff(&req.start,1,&req.fault_in,g_split_wait_ns,cs);
+            copy_from_mapped(mixed_,req.in,4096,cs);
+            if(!shared_expert_native_bf16_enabled()) f32_to_bf16_bulk(mixed_,sh_bf16_,4096,cs);
+            shared_expert_multi(2,mixed_,sh_bf16_,nw,b.gate,sh_gate_,sh_up_,sh_g_,shared_,2048,512,cs,
+                                nullptr,lfuse_on(2) && g_lfuse_pair() ? 2 : 0);
+            handoff_publish(req.out,shared_,4096,nullptr,0,nullptr,0,hcount_d_,&req.done,cs);
+        }
+    };
     // ---------------------------------------------------------------- pre(l, group): up to the ring
     auto pre = [&](int64_t l, int grp) -> bool {
         const int tb = tb_[grp], te = te_[grp], n = te - tb;
@@ -2395,7 +2479,12 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             return !e || e[0] != '0';
         }();
         const bool adapted = loop && loop->lora;
-        const bool sh_fork = !adapted && sh_stream_on() && !prof_on_ && sh_cs_ != nullptr && ev_fork_ != nullptr && ev_join_ != nullptr;
+        const bool remote_shared=loan(l,grp);
+        if (remote_shared) {
+            auto& m=cycle_box_->sh(device_)[l];
+            handoff_publish(m.in,xm,4096,nullptr,0,nullptr,0,hcount_d_,&m.start,cs);
+        }
+        const bool sh_fork = !remote_shared && !adapted && sh_stream_on() && !prof_on_ && sh_cs_ != nullptr && ev_fork_ != nullptr && ev_join_ != nullptr;
         const bool sh_fork_late = sh_fork && sh_fork_late_env && !ar_on();
         cudaStream_t sh_stream = sh_fork ? sh_cs_ : cs;
         if (sh_fork && !sh_fork_late) {
@@ -2515,7 +2604,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         // fork they bound only the dispatch gap, never shared arithmetic.
         phase_stamp(Q4Phase::SharedBegin, int(l));
         bool qdedup = false;   // STRATA_VERIFY_QDEDUP took effect: the experts' q8_1 image of xm is already made
-        {
+        if (remote_shared) sg_gated_[grp]=false;
+        else {
             const WeightRef *wgi = need(v, "ffn_gate_inp_shexp.weight", err), *wsg = need(v, "ffn_gate_shexp.weight", err),
                             *wsu = need(v, "ffn_up_shexp.weight", err), *wsd = need(v, "ffn_down_shexp.weight", err);
             if (!wgi || !wsg || !wsu || !wsd) return false;
@@ -2792,7 +2882,12 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         }
         // Same condition as `sh_fork` above, which is per group and out of scope here: wait only when the fork
         // actually ran (a wait on an event never recorded is a no-op, but saying it outright reads better).
-        if (sh_stream_on() && !prof_on_ && sh_cs_ != nullptr && ev_fork_ != nullptr && ev_join_ != nullptr) {
+        const float* shared_row=shared_+tb*N;
+        if (loan(l,grp)) {
+            auto& m=cycle_box_->sh(device_)[l];
+            wait_handoff(&m.done,1,&m.fault_out,g_split_wait_ns,cs);
+            shared_row=m.out;
+        } else if (sh_stream_on() && !prof_on_ && sh_cs_ != nullptr && ev_fork_ != nullptr && ev_join_ != nullptr) {
             cudaStreamWaitEvent(cs, ev_join_, 0);
         }
         phase_stamp(Q4Phase::SharedJoinDone, int(l));
@@ -2809,7 +2904,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         } else
         if (dec_batch && n > 1 && native_moe_combine_enabled()) {   // one launch for the window's rows
             try {
-                native_moe_combine_multi(all_parts + (size_t) tb * K * N, w_ + tb * K, shared_ + tb * N, bo_ + tb * N, N, K, n, cs);
+                native_moe_combine_multi(all_parts + (size_t) tb * K * N, w_ + tb * K, shared_row, bo_ + tb * N, N, K, n, cs);
             } catch (const std::exception& e) { err = "verify combine: " + std::string(e.what()); return false; }
         } else
         for (int t = tb; t < te; ++t) {
@@ -2821,7 +2916,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                               device_plan_ ? skip_ + grp : nullptr, ring, cs);
         if (!moe_capture_.record((int)l, T, tb, n, G, !batch_rec_ && !loop_steps_ && !remote_opt_,
                                  sg_gated_[grp], ar_on(), mixed_ + tb * N, ids_ + tb * K,
-                                 w_ + tb * K, shared_ + tb * N, sh_g_ + tb, bo_ + tb * N, cs, err)) return false;
+                                 w_ + tb * K, shared_row, sh_g_ + tb, bo_ + tb * N, cs, err)) return false;
         stamp(l, 24, grp);
         phase_stamp(Q4Phase::CombineDone, int(l));
         const LoopStep* loop = loop_steps_ ? loop_steps_+(l-lb_) : nullptr;
@@ -2859,6 +2954,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             const auto limit=cyclic?cycle::end(device_,pass):le_;
             auto edges=cyclic?cycle_box_->dev[device_]:nullptr;
             const int tb = tb_[grp], n = te_[grp] - tb;
+            if (grp==0) help(visit-1);
             micro_stamp(MicroTracePhase::GroupEntry, grp);
             if (first > 0 && cyclic) {
                 cycle_receive(Rt(tb),bo_+tb*N,inj2_+tb*HC,edges[visit-1].rows,tb,n,T,
@@ -2938,6 +3034,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             }
             micro_stamp(MicroTracePhase::PublishDone, grp);
         }
+        if (device_==0) help(cycle::visits-1);
         if (le_ < g.n_layers) {
             report_tile();
             micro_stamp(MicroTracePhase::StageDone);
@@ -3957,6 +4054,10 @@ bool Verifier::adapt_gate_wait(int32_t layer, std::string& err) {
 
 bool Verifier::handoff_failed(std::string& err) const {
     if (cycle_box_) {
+        if (cycle_box_->share) for (int l=0;l<40;++l) {
+            auto& m=cycle_box_->sh(-1)[l];
+            if (m.fault_in || m.fault_out) {err="share: timeout";return true;}
+        }
         // Cancellation raises ready without producing data or a timeout bit.
         if (cycle_box_->lost.load() || released_) { err="cycle: released window"; return true; }
         for (int i=(device_+3)%4;i<cycle::edges;i+=4) for (auto fault : cycle_box_->host[i].error) if (fault) {
