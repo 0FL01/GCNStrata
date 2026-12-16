@@ -418,6 +418,54 @@ __device__ __forceinline__ float micro2_sum(float a, int c) {
     return __shfl(a, c, 64) + __shfl(a, c + 16, 64) + __shfl(a, c + 32, 64) + __shfl(a, c + 48, 64);
 }
 
+template<int first>
+__global__ void __launch_bounds__(64) gdn_micro2_fixed_kernel(
+    const float* __restrict__ state, const float* __restrict__ h, const float* __restrict__ gate,
+    const float* __restrict__ beta, float* __restrict__ y) {
+    // Stage the two query rows and all live keys once before replaying the state.
+    __shared__ float sk[first + 2][S], sq[2][S];
+    const int head = blockIdx.x, lane = threadIdx.x, c = lane % 16, rg = lane / 16;
+    const int col = blockIdx.y * 16 + c, v = head * S + col;
+    float s[RPG];
+#pragma unroll
+    for (int r = 0; r < RPG; ++r) s[r] = state[(rg * RPG + r) * 4096 + v];
+    const float* q = h + (head % 16) * S;
+#pragma unroll
+    for (int t = 0; t < 2; ++t) {
+        sq[t][lane] = q[(first + t) * 8192 + lane];
+        sq[t][lane + 64] = q[(first + t) * 8192 + lane + 64];
+    }
+    constexpr int steps = first + 2;
+    float sg[steps], sb[steps], sv[steps];
+#pragma unroll
+    for (int t = 0; t < steps; ++t) {
+        sk[t][lane] = q[t * 8192 + 2048 + lane];
+        sk[t][lane + 64] = q[t * 8192 + 2048 + lane + 64];
+        sv[t] = h[t * 8192 + 4096 + v];
+        sg[t] = __expf(gate[t * 32 + head]);
+        sb[t] = beta[t * 32 + head];
+    }
+    __syncthreads();
+#pragma unroll
+    for (int t = 0; t < steps; ++t) {
+        const float g = sg[t], b = sb[t], val = sv[t];
+
+        float kv = 0;
+#pragma unroll
+        for (int r = 0; r < RPG; ++r) kv = fmaf(s[r], sk[t][rg * RPG + r], kv);
+        const float delta = (val - g * micro2_sum(kv, c)) * b;
+        float o = 0;
+#pragma unroll
+        for (int r = 0; r < RPG; ++r) {
+            s[r] = fmaf(g, s[r], sk[t][rg * RPG + r] * delta);
+            if (t >= first) o = fmaf(s[r], sq[t - first][rg * RPG + r], o);
+        }
+        if (t >= first) {
+            const float oc = micro2_sum(o, c) * rsqrtf((float) S);
+            if (rg == 0) y[t * 4096 + v] = oc;
+        }
+    }
+}
 __global__ void __launch_bounds__(64) gdn_micro2_wave_kernel(
     const float* __restrict__ state, const float* __restrict__ h, const float* __restrict__ gate,
     const float* __restrict__ beta, float* __restrict__ y, int first) {
@@ -1191,7 +1239,19 @@ void gdn_step_norm_multi(float* state, const float* h, int conv_channels, const 
     if (wave2 && !n_keep && xq && t_out_begin >= 0 && n_tok - t_out_begin == 2 &&
         conv_channels == 8192 && h_k == 16 && h_v == 32) {
         auto st = (cudaStream_t) stream;
-        gdn_micro2_wave_kernel<<<dim3(32, 8), 64, 0, st>>>(state, h, gate, beta, y, t_out_begin);
+        static const bool staged = [] {
+            const char* e = std::getenv("STRATA_GDN_STAGE");
+            return e && e[0] == '1' && !e[1];
+        }();
+        switch (staged ? t_out_begin : -1) {
+            case 0: gdn_micro2_fixed_kernel<0><<<dim3(32, 8), 64, 0, st>>>(state, h, gate, beta, y); break;
+            case 2: gdn_micro2_fixed_kernel<2><<<dim3(32, 8), 64, 0, st>>>(state, h, gate, beta, y); break;
+            case 3: gdn_micro2_fixed_kernel<3><<<dim3(32, 8), 64, 0, st>>>(state, h, gate, beta, y); break;
+            case 4: gdn_micro2_fixed_kernel<4><<<dim3(32, 8), 64, 0, st>>>(state, h, gate, beta, y); break;
+            case 5: gdn_micro2_fixed_kernel<5><<<dim3(32, 8), 64, 0, st>>>(state, h, gate, beta, y); break;
+            case 6: gdn_micro2_fixed_kernel<6><<<dim3(32, 8), 64, 0, st>>>(state, h, gate, beta, y); break;
+            default: gdn_micro2_wave_kernel<<<dim3(32, 8), 64, 0, st>>>(state, h, gate, beta, y, t_out_begin); break;
+        }
         check("gdn_micro2_wave");
         gdn_out_norm_kernel<true><<<dim3(32, 2), dim3(S, RG), 0, st>>>(
             z, gamma, eps, y, h_v, n_tok, nullptr, t_out_begin, xq);

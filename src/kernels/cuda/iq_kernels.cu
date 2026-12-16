@@ -5606,6 +5606,39 @@ __global__ void __launch_bounds__(256) direct512_gu(const int32_t* ids, const in
     }
 }
 
+// MICRO2 Direct Q8: amortize the identical HQ slices across output rows.
+// A lane keeps the same two K positions and the reduction sees the same inputs.
+__global__ void __launch_bounds__(256) direct512_q8_down4(const uint8_t* const* __restrict__ resolved,
+        const block_q8_1* __restrict__ hq, float* __restrict__ parts) {
+    constexpr int Rows = 4;
+    static_assert(Fmt<8>::ipb == 4 && Fmt<8>::step == 2);
+    const int entry = blockIdx.y, lane = threadIdx.x & 31;
+    const auto* blob = resolved[entry];
+    if (!blob) return;
+    const int row = blockIdx.x * (8 * Rows) + (threadIdx.x >> 5);
+    const int k = lane / 4, u = 2 * (lane % 4);
+    const auto* w = reinterpret_cast<const block_q8_0*>(blob + 1024 * direct_gu_bytes<8>) + 16 * row;
+    float acc[Rows]{};
+#pragma unroll
+    for (int j = k; j < 16; j += 8) {
+        const auto* x = hq + entry * 16 + j;
+        const int lo = get_int_b4(x->qs, u), hi = get_int_b4(x->qs, u + 1);
+        const float scale = __low2float(x->ds);
+#pragma unroll
+        for (int r = 0; r < Rows; ++r) {
+            const auto* b = w + r * 8 * 16 + j;
+            const int a = ggml_cuda_dp4a(get_int_b2(b->qs, u), lo, 0);
+            const int v = ggml_cuda_dp4a(get_int_b2(b->qs, u + 1), hi, a);
+            acc[r] += __half2float(b->d) * scale * float(v);
+        }
+    }
+#pragma unroll
+    for (int r = 0; r < Rows; ++r) {
+        const float y = expert_writer_sum<false,32>(acc[r]);
+        if (!lane) parts[entry * 2048 + row + 8 * r] = y;
+    }
+}
+
 template<int TG>
 __global__ void __launch_bounds__(256) direct512_down(const uint8_t* const* resolved,
                                                        const block_q8_1* hq, float* parts) {
@@ -5641,6 +5674,14 @@ void native_qwen4_direct512(int gu_type, const int32_t* ids, int tokens, const i
         check("direct512/gu_hq");
         qwen4_phase_trace_expert_mark(Q4Phase::RoutedGuDone, stream);
         qwen4_phase_trace_expert_mark(Q4Phase::RoutedHqDone, stream);
+        if constexpr (TG == 8) {
+            static const bool down4 = expert_opt_in("STRATA_Q8_DOWN4");
+            if (down4 && tokens == 2) {
+                direct512_q8_down4<<<dim3(64, entries), 256, 0, s>>>(resolved, hq, parts);
+                check("direct512/q8_down4");
+                return;
+            }
+        }
         direct512_down<TG><<<dim3(256, entries), 256, 0, s>>>(resolved, hq, parts);
         check("direct512/down");
     };
