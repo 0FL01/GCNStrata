@@ -13398,6 +13398,24 @@ int main(int argc, char** argv) {
             static strata::spec::Dflash2Policy df2_pols[2] = {
                 strata::spec::Dflash2Policy(df2_cost_by_width, micro4_price), strata::spec::Dflash2Policy(df2_cost_by_width, micro4_price)};
             strata::spec::Dflash2Policy& df2_pol = df2_pols[req_sp.greedy ? 0 : 1];
+            // The token with the largest draft logit is not necessarily the
+            // likeliest agreement at a high inverse-CDF quantile. Estimate the
+            // residual margin for *pricing* only, not for proposal selection.
+            const bool quantile_price = df2 && micro4_price && !req_sp.greedy && req_sp.top_k == 20 &&
+                flag_is("STRATA_DF_QUANTILE", "1") && !flag_is("STRATA_SPEC_GUMBEL", "1");
+            auto rank_shift = [](uint64_t seed, uint64_t pos) {
+                uint32_t x = uint32_t(pos), y = uint32_t(pos >> 32);
+                uint32_t z = uint32_t(seed), w = uint32_t(seed >> 32);
+                for (uint32_t j = 0; j < 10; ++j) {
+                    const uint64_t a = 0x9E3779B9ull * x, b = 0xBB67AE85ull * z;
+                    x = uint32_t(b >> 32) ^ y ^ j;
+                    y = uint32_t(b);
+                    z = uint32_t(a >> 32) ^ w;
+                    w = uint32_t(a);
+                }
+                const float u = float(x >> 8) * (1.f / 16777216.f);
+                return std::log((1.01f - u) / (0.01f + u));
+            };
             float df2_margin[8] = {};
             double df2_ask_last = 3.5;
             double df2_fresh_price = 3.5;
@@ -13752,6 +13770,15 @@ int main(int argc, char** argv) {
                                     for (int j = 0; j < strata::core::dflash2_qwen::kTop; ++j)
                                         (id[j] == r.tokens[(size_t) i] ? mine : other) = std::max(id[j] == r.tokens[(size_t) i] ? mine : other, u[j]);
                                     df2_margin[i] = mine - other;
+                                    if (quantile_price) {
+                                        // A unary miss can still win after the conditional edge.
+                                        double mass = 0.;
+                                        for (int j = 0; j < strata::core::dflash2_qwen::kTop; ++j)
+                                            if (id[j] != r.tokens[i]) mass += std::exp(double(u[j] - other));
+                                        const float relative = std::max(-1.f, mine - other) - float(std::log(mass));
+                                        df2_margin[i] = .5f * (std::max(-1.f, mine-other) + relative) +
+                                            std::min(1.5f, rank_shift(req_sp.seed, np+i));
+                                    }
                                 }
                                 if (rec != nullptr) {
                                     const int64_t key[3] = {np, anchor, B};
