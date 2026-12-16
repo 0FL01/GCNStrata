@@ -1652,7 +1652,7 @@ __device__ __forceinline__ void pre_down_body(const GrMulti& m, const int bx, co
 // and prefetch all 128 of their w_up rows before the wait (Tile32 loads its second pass after it).  Each value is the
 // Tile32 forward arithmetic: a row's dot is lane j's chunks j + 8 q, dot8 order, xor8 tree; g = xn * sigmoid(dot);
 // mixed = sum over the 4 streams in order / 4, quantized as one_quant32.
-template <int Pre>
+template <int Pre, int Stripes = 0>
 __global__ void __launch_bounds__(THREADS, 2) gr_floor2_kernel(GrMulti m) {
     extern __shared__ __align__(16) float4 hbuf[];
     constexpr int T = 2, UC = 32;   // up columns per block
@@ -1685,6 +1685,12 @@ __global__ void __launch_bounds__(THREADS, 2) gr_floor2_kernel(GrMulti m) {
 #pragma unroll
         for (int q = 0; q < 4; ++q) w[p][q] = __ldg(w4 + j + 8 * q);
     }
+    auto* stripe = reinterpret_cast<uint4*>(hbuf) + 256;
+    if constexpr (Stripes != 0) {
+        // Put the last 16 KiB in explicitly allocated LDS, not scratch.
+#pragma unroll
+        for (int q = 0; q < 4; ++q) stripe[q * THREADS + t] = w[3][q];
+    }
     one_wait(sy + 16, ONE_ND);
     HCP(2);
     // salt: a zero the compiler cannot see through, so the row addresses below are computed after the wait instead of
@@ -1699,14 +1705,23 @@ __global__ void __launch_bounds__(THREADS, 2) gr_floor2_kernel(GrMulti m) {
         float mine = 0.0f;
 #pragma unroll
         for (int k = 0; k < T; ++k) {
-            const float* l = lo + k * LR + salt;   // salt: chained below, bounds the shared-memory lookahead
-            const float p0 = dot8(w[p][0], l + j * 8);
-            const float p1 = dot8(w[p][1], l + (j + 8) * 8);
-            const float p2 = dot8(w[p][2], l + (j + 16) * 8);
-            const float p3 = dot8(w[p][3], l + (j + 24) * 8);
-            const float s = xor8((p0 + p2) + (p1 + p3));
-            if (j == k) mine = s;
-            asm volatile("" : "+v"(salt) : "v"(s));
+            const float* l = lo + k * LR + salt;
+            const auto part = [&](int q) {
+                return dot8(Stripes && p == 3 ? stripe[q * THREADS + t + salt] : w[p][q], l + (j + q * 8) * 8);
+            };
+            const float p0 = part(0), p1 = part(1), p2 = part(2), p3 = part(3);
+            float v = (p0 + p2) + (p1 + p3);
+            if constexpr (Stripes) {
+                // Only j=0,1 consume the result: rotate 4 within each
+                // 16-lane row then pair-swap inside each quad.
+                v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0x104, 15, 15, false));
+                v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0x04e, 15, 15, false));
+                v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0x0b1, 15, 15, false));
+            } else v = xor8(v);
+            if (j == k) mine = v;
+            if constexpr (Stripes == 2) {
+                if (p % 2 == 1) asm volatile("" : "+v"(salt) : "v"(v));
+            } else asm volatile("" : "+v"(salt) : "v"(v));
         }
         if (j < T) g[(j * HC + c) * UC + dd] = m.xn[(size_t) j * D + i] * sigmoidf_(mine);
     }
@@ -1874,7 +1889,10 @@ void launch_tile32(const GrMulti& m, cudaStream_t st) {
         return true;
     }();
     constexpr size_t smem = 2 * H_TILE * sizeof(float);
-    if (direct && hc_pre() == 1) gr_floor2_kernel<1><<<ONE_ND + N / 32, THREADS, kPreSmem, st>>>(m);
+    static const int stripes = []{const char* e = std::getenv("STRATA_HC_STRIPES");return e ? std::atoi(e) : 0;}();
+    if (direct && hc_pre() == 2 && stripes == 2) gr_floor2_kernel<2,2><<<ONE_ND + N / 32, THREADS, 20480, st>>>(m);
+    else if (direct && hc_pre() == 2 && stripes == 1) gr_floor2_kernel<2,1><<<ONE_ND + N / 32, THREADS, 20480, st>>>(m);
+    else if (direct && hc_pre() == 1) gr_floor2_kernel<1><<<ONE_ND + N / 32, THREADS, kPreSmem, st>>>(m);
     else if (direct && hc_pre() == 2) gr_floor2_kernel<2><<<ONE_ND + N / 32, THREADS, kPreSmem, st>>>(m);
     else if (direct) gr_one_kernel<2,true,1,true,true,true><<<blocks, THREADS, smem, st>>>(m);
     else gr_one_kernel<2,true,1,true,true><<<blocks, THREADS, smem, st>>>(m);
