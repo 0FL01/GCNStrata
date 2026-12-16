@@ -67,6 +67,7 @@
 #include "strata/core/verify.hpp"
 #include "strata/core/qwen4_ep_placement.hpp"
 #include "../core/dflash2_qwen.hpp"
+#include "dflash2_philox.hpp"
 #include "../core/swift_early.hpp"
 #include "strata/kernels/dflash_qwen.hpp"
 #include "strata/kernels/native_mmvq.hpp"
@@ -13398,6 +13399,11 @@ int main(int argc, char** argv) {
             static strata::spec::Dflash2Policy df2_pols[2] = {
                 strata::spec::Dflash2Policy(df2_cost_by_width, micro4_price), strata::spec::Dflash2Policy(df2_cost_by_width, micro4_price)};
             strata::spec::Dflash2Policy& df2_pol = df2_pols[req_sp.greedy ? 0 : 1];
+            const bool direct61 = flag_is("STRATA_DRAFT61", "cdf");
+            const bool draft61 = df2 && (direct61 || flag_is("STRATA_DRAFT61", "1")) &&
+                !req_sp.greedy && req_sp.top_k == 20 && req_bias.empty() &&
+                (!std::getenv("STRATA_SPEC_GUMBEL") || flag_is("STRATA_SPEC_GUMBEL", "0"));
+            int64_t changed61 = 0, first61 = 0, walks61 = 0;
             float df2_margin[8] = {};
             double df2_ask_last = 3.5;
             double df2_fresh_price = 3.5;
@@ -13734,13 +13740,21 @@ int main(int argc, char** argv) {
                                 const float* residual = swift_early ? swift_early->take(
                                     p, kept_rows, a, anchor, B, merged || !timed_round || stop_req.load()) : nullptr;
                                 reused_body = residual != nullptr;
-                                auto r = df2->ask(anchor, np, B, nullptr, nullptr, residual);
+                                const float* lattice = nullptr;
+                                auto r = df2->ask(anchor, np, B, nullptr, nullptr, residual, draft61 ? &lattice : nullptr);
                                 if (reused_body && !swift_early->valid_proposal(r)) {
                                     // Numerical rejection after a fully drained ask is recoverable;
                                     // submission or synchronization errors are not.
                                     reused_body = false;
                                     retried = true;
-                                    r = df2->ask(anchor, np, B);
+                                    r = df2->ask(anchor, np, B, nullptr, nullptr, nullptr, draft61 ? &lattice : nullptr);
+                                }
+                                if (lattice) {
+                                    const int32_t original = r.tokens[0];
+                                    changed61 += strata::draft61::walk(r, lattice, req_sp, np, consumed.data(),
+                                        (int64_t) consumed.size(), anchor, hist_n, direct61);
+                                    first61 += original != r.tokens[0];
+                                    ++walks61;
                                 }
                                 for (int i = 0; i < r.steps; ++i) drafts[(size_t) i] = r.tokens[(size_t) i];
                                 df2_k = r.steps;
@@ -13851,6 +13865,8 @@ int main(int argc, char** argv) {
                 }
                 std::fprintf(stderr, "strata dflash2: widths cost_mode=%s noninitial_counts%s noninitial_mean_ms%s cost_samples%s\n",
                              micro4_price ? "micro4-median" : df2_cost_by_width ? "width-median" : "affine", widths.c_str(), measured.c_str(), samples.c_str());
+                if (draft61) std::fprintf(stderr, "strata draft61: mode=%s walks=%lld first_changed=%lld all_changed=%lld\n",
+                    direct61 ? "cdf" : "vote", (long long) walks61, (long long) first61, (long long) changed61);
                 char ptab[512];
                 df2_pol.table(ptab, sizeof ptab);
                 std::fprintf(stderr, "strata dflash2: policy %s, mean k %.2f, W(T)%s ms; p(depth|margin bucket)%s\n",
