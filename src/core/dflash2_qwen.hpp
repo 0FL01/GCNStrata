@@ -80,8 +80,10 @@ public:
     // Positions p .. p+B-1 belong to [anchor, mask, ...]. Requires p at the end
     // of the committed prefix (or an empty prefix). Does not mutate the cache.
     // Synchronous result; optional host_hidden has room for B*kWidth floats.
+    // Optional conditional scores [step][predecessor][candidate] are borrowed
+    // until the next ask. Only predecessor 0 exists at step 0.
     Result ask(int32_t anchor_id, int64_t p, int B, Timing* timing = nullptr, float* host_hidden = nullptr,
-               const float* verdict_residual = nullptr);
+               const float* verdict_residual = nullptr, const float** conditional = nullptr);
 
     // Quiescent setup only. Caller verifies PP4 ownership before enabling.
     // Floors are free bytes required AFTER allocating all resident shards.

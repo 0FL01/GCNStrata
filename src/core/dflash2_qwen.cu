@@ -369,6 +369,13 @@ struct DeviceResult {
     float unary[kSteps * kTop];
 };
 
+// Keep HEAD4 shard messages small. Only the merged result has a lattice,
+// adjacent so opt-in host selection still uses one DMA and one fence.
+struct AskBuffer {
+    DeviceResult head;
+    float lattice[kSteps * kTop * kTop];
+};
+
 __global__ void top_merge(const Candidate* part, DeviceResult* out) {
     __shared__ Candidate waves[4];
     const int t = threadIdx.x, row = blockIdx.x;
@@ -562,7 +569,8 @@ struct Drafter::Impl {
     float *x, *h, *prepared, *dyn, *q, *qr, *k, *kr, *v, *att, *projected;
     float *gate, *up, *gated, *hidden, *logits, *sel, *edges, *partial;
     Candidate* parts;
-    DeviceResult *result, *readback = nullptr;
+    DeviceResult* result;
+    AskBuffer *packet, *readback = nullptr;
 #ifdef STRATA_GEOMETRY_Q4_LITE
     std::unique_ptr<HeadSplit> split;
 #endif
@@ -904,10 +912,11 @@ struct Drafter::Impl {
             return;
         }
         sel = alloc<float>(kRank * kSteps);
-        edges = alloc<float>(kTop * kTop * kSteps);
+        packet = alloc<AskBuffer>(1);
+        edges = packet->lattice;
         parts = alloc<Candidate>((head_mode ? kHeadLists : kTopParts) * kTop * kSteps);
-        result = alloc<DeviceResult>(1);
-        check(cudaMallocHost(reinterpret_cast<void**>(&readback), sizeof(DeviceResult)), "allocate DFlash2 readback");
+        result = &packet->head;
+        check(cudaMallocHost(reinterpret_cast<void**>(&readback), sizeof(AskBuffer)), "allocate DFlash2 readback");
         check(cudaStreamSynchronize(st), "initialize DFlash2 weights");
         if (int8 || head_mode || profile != "native")
             std::cout << "DRAFFAST int8=" << int8 << " planar=" << packed << " profile=" << profile
@@ -1287,7 +1296,7 @@ void Drafter::provisional(const float* taps, const void* kv, int64_t lo, int64_t
 }
 
 Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* host_hidden,
-                    const float* verdict_residual) {
+                    const float* verdict_residual, const float** conditional) {
     auto& d = *impl_;
     if (d.borrow.body_only) throw std::logic_error("private body cannot ask");
     if (anchor < 0 || anchor >= kVocab || n < 2 || n > kBlock || p < 0 || p > INT64_MAX - n || (!d.empty && p != d.hi))
@@ -1335,14 +1344,15 @@ Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* hos
     d.select(steps, anchor);
     mark(3);
     check(cudaGetLastError(), "launch DFlash2 ask");
-    check(cudaMemcpyAsync(d.readback, d.result, sizeof(DeviceResult), cudaMemcpyDeviceToHost, d.st), "read DFlash2 candidates");
+    const size_t bytes = conditional ? sizeof(AskBuffer) : sizeof(DeviceResult);
+    check(cudaMemcpyAsync(d.readback, d.packet, bytes, cudaMemcpyDeviceToHost, d.st), "read DFlash2 candidates");
     if (host_hidden)
         check(cudaMemcpyAsync(host_hidden, d.hidden, n * kWidth * sizeof(float), cudaMemcpyDeviceToHost, d.st), "read DFlash2 hidden");
     check(cudaStreamSynchronize(d.st), "complete DFlash2 ask");
 #ifdef STRATA_GEOMETRY_Q4_LITE
     pending.split = nullptr;
     if (d.split && d.split->active && d.split->ids)
-        swift::check_head4<kTop>(*d.readback, steps, d.split->member, d.split->policy.sparse, verdict_residual != nullptr);
+        swift::check_head4<kTop>(d.readback->head, steps, d.split->member, d.split->policy.sparse, verdict_residual != nullptr);
 #endif
     if (timing) {
         check(cudaEventElapsedTime(&timing->layers_ms, d.events[0], d.events[1]), "time ask layers");
@@ -1352,10 +1362,11 @@ Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* hos
     }
     Result r;
     r.steps = steps;
-    std::copy_n(d.readback->tokens, steps, r.tokens.begin());
-    std::copy_n(d.readback->prob, steps, r.prob.begin());
-    std::copy_n(d.readback->ids, steps * kTop, r.top_ids.begin());
-    std::copy_n(d.readback->unary, steps * kTop, r.unary.begin());
+    if (conditional) *conditional = d.readback->lattice;
+    std::copy_n(d.readback->head.tokens, steps, r.tokens.begin());
+    std::copy_n(d.readback->head.prob, steps, r.prob.begin());
+    std::copy_n(d.readback->head.ids, steps * kTop, r.top_ids.begin());
+    std::copy_n(d.readback->head.unary, steps * kTop, r.unary.begin());
 #ifdef STRATA_DFLASH2_INSPECT
     d.last_steps = steps;
     d.last_anchor = anchor;
@@ -1431,7 +1442,7 @@ Inspection Drafter::inspect_last(const std::array<int32_t, kBlock>& trajectory, 
             throw std::runtime_error("DFlash2 inspection found invalid full-head logits");
         for (int i = 0; i < kTop; ++i) {
             const int at = s * kInspectTop + i, old = s * kTop + i;
-            if (raw.ids[at] != d.readback->ids[old] || std::abs(raw.unary[at] - d.readback->unary[old]) > 1e-4f)
+            if (raw.ids[at] != d.readback->head.ids[old] || std::abs(raw.unary[at] - d.readback->head.unary[old]) > 1e-4f)
                 throw std::runtime_error("DFlash2 diagnostic head differs from ordinary top16");
         }
     }
