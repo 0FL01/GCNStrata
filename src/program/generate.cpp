@@ -67,7 +67,7 @@
 #include "strata/core/verify.hpp"
 #include "strata/core/qwen4_ep_placement.hpp"
 #include "../core/dflash2_qwen.hpp"
-#include "dflash2_philox.hpp"
+#include "survival61.hpp"
 #include "../core/swift_early.hpp"
 #include "strata/kernels/dflash_qwen.hpp"
 #include "strata/kernels/native_mmvq.hpp"
@@ -13403,6 +13403,14 @@ int main(int argc, char** argv) {
             const bool draft61 = df2 && (direct61 || flag_is("STRATA_DRAFT61", "1")) &&
                 !req_sp.greedy && req_sp.top_k == 20 && req_bias.empty() &&
                 (!std::getenv("STRATA_SPEC_GUMBEL") || flag_is("STRATA_SPEC_GUMBEL", "0"));
+            const char* survival_file=std::getenv("STRATA_SURVIVAL61");
+            std::unique_ptr<strata::draft61::Survival> survival;
+            if(survival_file && df2 && micro4_price && !df2_T && !draft61 && !req_sp.greedy &&
+               req_sp.top_k==20 && req_sp.temperature==1.f && req_sp.top_p==.95f && !req_sp.gumbel && req_bias.empty()) {
+                survival=std::make_unique<strata::draft61::Survival>(survival_file);
+                std::fprintf(stderr,"DFlash survival61: cumulative policy active\n");
+            }
+            double price_rate=.17;
             int64_t changed61 = 0, first61 = 0, walks61 = 0;
             float df2_margin[8] = {};
             double df2_ask_last = 3.5;
@@ -13699,6 +13707,7 @@ int main(int argc, char** argv) {
                     // Opt-in mode sees the completed round before pricing the next prefix.
                     // The initial/merged prompt window is outside this timing model.
                     if (df2_cost_by_width) df2_pol.observe_cost(T, ms);
+                    if (survival && ms>0. && ms<35.) price_rate+=((1+a)/(ms+df2_fresh_price+.3)-price_rate)/64.;
                 }
                 df2_k = 0;
                 if (df2 && !eos && produced_n < max_new && !stop_req.load()) {
@@ -13713,6 +13722,7 @@ int main(int argc, char** argv) {
                         std::printf("ERR STRATA_DFLASH2: the drafter's context failed\n"); return 1;
                     }
                     if (B >= 2 && df2_hi == np && (!swift_early || !stop_req.load())) {
+                        int horizon=0;
                         bool reused_body = false, retried = false;
                         const Clock::time_point k0 = Clock::now();
                         try {
@@ -13741,15 +13751,17 @@ int main(int argc, char** argv) {
                                     p, kept_rows, a, anchor, B, merged || !timed_round || stop_req.load()) : nullptr;
                                 reused_body = residual != nullptr;
                                 const float* lattice = nullptr;
-                                auto r = df2->ask(anchor, np, B, nullptr, nullptr, residual, draft61 ? &lattice : nullptr);
+                                auto r = df2->ask(anchor, np, B, nullptr, nullptr, residual, (draft61 || survival) ? &lattice : nullptr);
                                 if (reused_body && !swift_early->valid_proposal(r)) {
                                     // Numerical rejection after a fully drained ask is recoverable;
                                     // submission or synchronization errors are not.
                                     reused_body = false;
                                     retried = true;
-                                    r = df2->ask(anchor, np, B, nullptr, nullptr, nullptr, draft61 ? &lattice : nullptr);
+                                    r = df2->ask(anchor, np, B, nullptr, nullptr, nullptr, (draft61 || survival) ? &lattice : nullptr);
                                 }
-                                if (lattice) {
+                                if (survival && r.steps==7) {
+                                    horizon=survival->choose(lattice,req_sp.seed,np,df2_pol,price_rate);
+                                } else if (draft61 && lattice) {
                                     const int32_t original = r.tokens[0];
                                     changed61 += strata::draft61::walk(r, lattice, req_sp, np, consumed.data(),
                                         (int64_t) consumed.size(), anchor, hist_n, direct61);
@@ -13790,7 +13802,7 @@ int main(int argc, char** argv) {
                         ++df2_asks;
                         if (df2_T == 0 && df2_k > 0) {
                             const int steps = df2_k;
-                            df2_k = df2_pol.choose(df2_margin, steps, df2_fresh_price);
+                            df2_k = horizon ? horizon : df2_pol.choose(df2_margin, steps, df2_fresh_price);
                             df2_k_sum += df2_k;
                             ++df2_k_n;
                         }
