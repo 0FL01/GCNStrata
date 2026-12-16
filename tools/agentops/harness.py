@@ -25,11 +25,11 @@ TOOLS = [
      'parameters': {'type': 'object', 'properties': {}, 'required': [], 'additionalProperties': False}}},
 ]
 MAX_COMPLETION_TOKENS = 32768  # live and frozen replay share one admission limit
-DEFAULT_LIMITS = dict(max_turns=12, max_tools=24, max_tokens=4096, max_output_tokens=16384,
-                      task_timeout=900.0, request_timeout=240.0, tool_timeout=20.0)
-DEFAULT_SAMPLING = dict(temperature=0.0, top_k=1, top_p=1.0, min_p=0.0,
+DEFAULT_LIMITS = dict(max_turns=12, max_tools=24, max_tokens=32768, max_output_tokens=98304,
+                      task_timeout=1800.0, request_timeout=600.0, tool_timeout=20.0)
+DEFAULT_SAMPLING = dict(temperature=1.0, top_k=20, top_p=0.95, min_p=0.0,
                         repetition_penalty=1.0, frequency_penalty=0.0, presence_penalty=0.0,
-                        seed=1234, reasoning_effort='low')
+                        seed=1234, reasoning_effort='xhigh')
 
 
 def validate_request(body):
@@ -383,7 +383,7 @@ def main():
     live_parser.add_argument('--qualification', type=Path, required=True)
     live_parser.add_argument('--model', required=True)
     live_parser.add_argument('--seed', type=int, default=1234)
-    live_parser.add_argument('--reasoning-effort', choices=('none', 'low', 'medium', 'high', 'xhigh'), default='low')
+    live_parser.add_argument('--reasoning-effort', choices=('none', 'low', 'medium', 'high', 'xhigh'), default='xhigh')
     for name, value in DEFAULT_LIMITS.items():
         live_parser.add_argument('--' + name.replace('_', '-'), type=type(value), default=value)
     commands.choices['replay'].add_argument('--record', type=Path, required=True)

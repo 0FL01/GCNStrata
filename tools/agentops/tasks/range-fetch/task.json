@@ -1,0 +1,1 @@
+{"schema": 1, "id": "range-fetch", "category": "bugfix", "allowed_write": ["app.py"]}

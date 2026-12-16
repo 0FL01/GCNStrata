@@ -1,0 +1,5 @@
+[
+  {"request":{"need":[[12,14],[1,8],[4,9]],"cached":[[3,5]],"fee":2},"expected":{"reads":[[1,9],[12,14]],"cost":14}},
+  {"request":{"need":[[0,12]],"cached":[[0,2],[4,9]],"fee":1},"expected":{"reads":[[2,4],[9,12]],"cost":7}},
+  {"request":{"need":[[2,3]],"cached":[[1,4]],"fee":8},"expected":{"reads":[],"cost":0}}
+]

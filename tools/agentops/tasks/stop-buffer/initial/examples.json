@@ -1,0 +1,5 @@
+[
+  {"request":{"chunks":["Hi <","EN","D>ignored","more"],"stops":["<END>"]},"expected":{"deltas":["Hi ","","",""],"stop":"<END>"}},
+  {"request":{"chunks":["xa","b!a"],"stops":["abc"]},"expected":{"deltas":["x","ab!a"],"stop":null}},
+  {"request":{"chunks":["zabc"],"stops":["abc","b"]},"expected":{"deltas":["za"],"stop":"b"}}
+]

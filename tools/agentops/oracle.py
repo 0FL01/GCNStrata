@@ -13,6 +13,11 @@ import random
 import stat
 import time
 
+import oracle_range_fetch
+import oracle_routing_table
+import oracle_quota_split
+import oracle_stop_buffer
+import oracle_window_limit
 import oracle_batch_plan
 import oracle_prefix_arena
 import oracle_spec_journal
@@ -27,6 +32,11 @@ ADVANCED = {
     'spec-journal': oracle_spec_journal,
     'batch-plan': oracle_batch_plan,
     'trace-rollup': oracle_trace_rollup,
+    'range-fetch': oracle_range_fetch,
+    'routing-table': oracle_routing_table,
+    'quota-split': oracle_quota_split,
+    'stop-buffer': oracle_stop_buffer,
+    'window-limit': oracle_window_limit,
 }
 TASK_IDS = ('stream-usage', 'admission', 'cache-audit', 'retry-debug', *ADVANCED)
 

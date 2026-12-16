@@ -1,0 +1,5 @@
+[
+  {"request":{"slots":4,"teams":[{"id":"z","weight":2,"busy":0,"limit":8},{"id":"a","weight":1,"busy":0,"limit":8}]},"expected":{"grants":{"a":1,"z":3},"unused":0}},
+  {"request":{"slots":5,"teams":[{"id":"hot","weight":3,"busy":9,"limit":9},{"id":"cold","weight":1,"busy":1,"limit":3}]},"expected":{"grants":{"hot":0,"cold":2},"unused":3}},
+  {"request":{"slots":1,"teams":[{"id":"z","weight":2,"busy":1,"limit":8},{"id":"a","weight":1,"busy":0,"limit":8}]},"expected":{"grants":{"z":0,"a":1},"unused":0}}
+]
