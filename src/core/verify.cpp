@@ -486,17 +486,18 @@ struct Verifier::CycleBox {
     };
     // A reply cannot alias the request or the next edge. Each QSA has one
     // immutable request/response pair for the first two rows only.
-    static constexpr int wires = cycle::edges + 20;
-    static constexpr int request(int l) { return cycle::edges + (l/4)*2; }
-    void* replica[10]{};
+    static constexpr int wires = cycle::edges + 80;
+    static constexpr int request(int l) { return cycle::edges + l*2; }
+    void* replica[40]{};
+    bool gates=false;
     bool borrow = false;
     Wire* host = nullptr;
     Wire* dev[4] = {};
     std::atomic<bool> lost{false};
     ~CycleBox() {
         if (lost.load()) return;
-        for (int i=0; i<10; ++i) if (replica[i]) {
-            const OnDevice on((cycle::owner(i*4+3)+1)%4);
+        for (int i=0; i<40; ++i) if (replica[i]) {
+            const OnDevice on((cycle::owner(i)+1)%4);
             cudaFree(replica[i]);
         }
         if (host) cudaFreeHost(host);
@@ -527,13 +528,24 @@ bool Verifier::cycle_prepare(std::string& err) {
         if(k!=4) {err="cycle: incomplete chain";return false;}
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
         box->borrow = gfx906_opt_in("STRATA_QSA_LEND");
-        if (box->borrow) {
+        box->gates = gfx906_opt_in("STRATA_GDN_LEND");
+        if (box->borrow || box->gates) {
             constexpr int stride = 64*34;
-            for (auto v=this; v; v=v->next_) for (int l=3;l<40;l+=4) {
+            for (auto v=this; v; v=v->next_) for (int l=0;l<40;l++) {
+                if (l%4==3 ? !box->borrow : !box->gates) continue;
                 if (cycle::owner(l)!=v->device_) continue;
                 const int helper=(v->device_+1)%4;
                 const OnDevice on(helper);
-                auto& bank=box->replica[l/4];
+                auto& bank=box->replica[l];
+                if (l%4!=3) {
+                    const auto* w=LayerView(*v->wt_,l).get("attn_gate.weight");
+                    if (!w || w->native_type!=8 || !w->native_data || w->ne0!=2048 || w->ne1!=4096 ||
+                        cudaMalloc(&bank,4096*stride)!=cudaSuccess ||
+                        cudaMemcpyPeer(bank,helper,w->native_data,v->device_,4096*stride)!=cudaSuccess) {
+                        err="lend: GDN replica";return false;
+                    }
+                    continue;
+                }
                 if (cudaMalloc(&bank,9216*stride)!=cudaSuccess) { err="lend: replica allocation";return false; }
                 const LayerView layer(*v->wt_,l);
                 int off=0;
@@ -547,7 +559,7 @@ bool Verifier::cycle_prepare(std::string& err) {
                     off+=rows;
                 }
             }
-            std::fprintf(stderr,"QSA_LEND replicated 10 QKV fronts\n");
+            std::fprintf(stderr,"PAIR_LEND qsa=%d z=%d\n",box->borrow,box->gates);
         }
 #endif
         for (auto v=this; v; v=v->next_) {
@@ -557,7 +569,7 @@ bool Verifier::cycle_prepare(std::string& err) {
         std::fprintf(stderr,"SWIFT_CYCLE visits=%d edges=%d groups=4 rx=1\n",cycle::visits,cycle::edges);
     }
     if(cycle_box_->lost.load() || released_) {err="cycle: previous window failed";return false;}
-    for(int i=0;i<(cycle_box_->borrow?CycleBox::wires:cycle::edges);i++) {
+    for(int i=0;i<((cycle_box_->borrow || cycle_box_->gates)?CycleBox::wires:cycle::edges);i++) {
         auto& e=cycle_box_->host[i];
         std::memset(e.error,0,sizeof(e.error));
         __atomic_store_n(&e.ready,0u,__ATOMIC_RELEASE);
@@ -1533,20 +1545,32 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     static const bool rope2 = gfx906_opt_in("STRATA_SWIFT_ROPE2");
     int front_pairs = 0, rope_pairs = 0;
 #endif
-    const bool lend=cyclic && cycle_box_->borrow && T>=2 && T==2*G;
+    const bool lend=cyclic && (cycle_box_->borrow || cycle_box_->gates) && T>=2 && T==2*G;
+    auto loan = [&](int l) {
+        if (!lend || (l%4==3 ? !cycle_box_->borrow : !cycle_box_->gates)) return false;
+        // Previous visit on the next owner is three visits behind. With three
+        // or more groups its final pair can still hold the GPU. Only lend
+        // before the FIFO wraps or when there are strictly fewer groups.
+        return G<3 || l<cycle::cuts[3];
+    };
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
-    if (lend && !qsa_pairs) { err="lend: requires paired QSA path"; return false; }
+    if (lend && (!qsa_pairs || !gdn_front || micro_gdn!=2)) { err="lend: requires paired QSA path"; return false; }
     // Run before waiting for our first group, never in another queue. No
     // recurrence, positions, accepted rows or KV are borrowed. xq and the
     // front temporaries are overwritten by the next local layer.
     auto help_front=[&](int previous) {
         if (!lend || previous<0) return true;
-        for(int l=cycle::cuts[previous];l<cycle::cuts[previous+1];l++) if(l%4==3) {
+        for(int l=cycle::cuts[previous];l<cycle::cuts[previous+1];l++) if(loan(l)) {
             auto* req=cycle_box_->dev[device_]+CycleBox::request(l);
             auto* reply=req+1;
             wait_handoff(&req->ready,1,req->error,g_split_wait_ns,cs);
             copy_from_mapped(reinterpret_cast<float*>(xq_),req->rows,1152,cs);
-            auto* w=static_cast<char*>(cycle_box_->replica[l/4]);
+            auto* w=static_cast<char*>(cycle_box_->replica[l]);
+            if(l%4!=3) {
+                native_split_gdn_pair(w,xq_,z_,true,cs);
+                handoff_publish(reply->rows,z_,8192,nullptr,0,nullptr,0,hcount_d_,&reply->ready,cs);
+                continue;
+            }
             if(!native_qsa_front2(w,w+8192*2176,w+8704*2176,xq_,qfull_,kcur_,vcur_,cs)) {
                 err="lend: helper refused QSA";return false;
             }
@@ -1870,10 +1894,22 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     if (!gdn_seg(wg, z, (int) N, (int) ZV, df_side_[1]))
                         native_mmvq(wg->native_type, wg->native_data, xq_, z, (int) N, (int) ZV, n, df_side_[1]);
                 }
+                const bool remote_z=grp==0 && loan(l);
+                const float* gates_z=z_;
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+                if (remote_z) {
+                    auto* req=cycle_box_->dev[device_]+CycleBox::request(l);
+                    handoff_publish(req->rows,reinterpret_cast<const float*>(xq_),1152,nullptr,0,nullptr,0,
+                                    hcount_d_,&req->ready,cs);
+                    native_split_gdn_pair(wqkv->native_data,xq_,qkv,false,cs);
+                    gates_z=req[1].rows;
+                }
+#endif
                 const bool paired = gdn_front && (n == 1 || n == 2) && N == 2048 && C == 8192 && ZV == 4096 &&
                     wqkv->native_type == 8 && wqkv->ne0 == N && wqkv->ne1 == C &&
                     wg->native_type == 8 && wg->ne0 == N && wg->ne1 == ZV &&
-                    native_gdn_front(wqkv->native_data, wg->native_data, xq_, qkv + size_t(tb)*C, z, n, cs);
+                    (remote_z || native_gdn_front(wqkv->native_data, wg->native_data, xq_, qkv + size_t(tb)*C, z, n, cs));
+                if (remote_z && !paired) {err="lend: invalid GDN pair";return false;}
                 // Admit only after the actual paired launch. Both modes fuse the
                 // two-row gate/conv and produce group-local Q8; 2 also tiles the recurrence.
                 const bool m2 = micro_gdn && paired && n == 2 && HK == 16 && HV == 32;
@@ -1942,6 +1978,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                              n, cs);
                 stamp(l, 4, grp);
                 if (!paired && !side_proj && !dense_peers_.active(n)) gdn_mm(wg, z, (int) N, (int) ZV);
+                if (remote_z) {
+                    auto& reply=cycle_box_->dev[device_][CycleBox::request(l)+1];
+                    wait_handoff(&reply.ready,1,reply.error,g_split_wait_ns,cs);
+                }
                 stamp(l, 5, grp);
                 phase_stamp(Q4Phase::GdnRecBegin, int(l));
                 if (side_proj && cudaStreamWaitEvent(cs, pjoin_, 0) != cudaSuccess) {
@@ -1987,7 +2027,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                                             (int) HK, (int) HV, t - first, keep_rows ? one_ : nullptr, cs, 0);
                     }
                 } else
-                gdn_step_norm_multi(state, hb, (int) C, gate, beta, z_, (const float*) wnm->data, EPS, y_, (int) HK,
+                gdn_step_norm_multi(state, hb, (int) C, gate, beta, gates_z, (const float*) wnm->data, EPS, y_, (int) HK,
                                     (int) HV, te, self_commit ? one_ : nullptr, cs, tb, (m2 || g_qfuse()) ? (void*) xq_ : nullptr,
                                     m2 && micro_gdn == 2);
                 stamp(l, 6, grp);
@@ -2084,7 +2124,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     }
                     norm_rope_on(data, norm, rows, cols, pos, ns);
                 };
-                const bool lent = lend && grp==0;
+                const bool lent = loan(l) && grp==0;
                 bool fused_front = false, fused_rope = false;
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
                 auto q8_matrix = [](const WeightRef* w, int in, int out) {
@@ -4040,7 +4080,7 @@ bool Verifier::adapt_gate_wait(int32_t layer, std::string& err) {
 
 bool Verifier::handoff_failed(std::string& err) const {
     if (cycle_box_) {
-        if (cycle_box_->borrow) for (int i=cycle::edges;i<CycleBox::wires;i++)
+        if (cycle_box_->borrow || cycle_box_->gates) for (int i=cycle::edges;i<CycleBox::wires;i++)
             for (int j=0;j<18;++j) if (cycle_box_->host[i].error[j]) {err="lend: timeout";return true;}
         // Cancellation raises ready without producing data or a timeout bit.
         if (cycle_box_->lost.load() || released_) { err="cycle: released window"; return true; }

@@ -3749,6 +3749,7 @@ bool qwen4_wave64_device() {
 #if defined(STRATA_GEOMETRY_Q4_LITE)
 // 1024 Q CTAs and 64 K + 64 V. Each wave owns adjacent rows in
 // one matrix. The same 16 blocks/step, lane dot and XOR64 as wave_launch.
+template<int Wide = 8192>
 __global__ __launch_bounds__(256) void qsa_front2_wave(
         const Q80Block* wq, const Q80Block* wk, const Q80Block* wv,
         const Q81Block* __restrict__ x, float* q, float* k, float* v) {
@@ -3756,7 +3757,7 @@ __global__ __launch_bounds__(256) void qsa_front2_wave(
     const int block = blockIdx.x, lane = threadIdx.x & 63;
     const int base = block < 1024 ? 0 : block < 1088 ? 1024 : 1088;
     const int row = (block - base) * 8 + (threadIdx.x >> 6) * 2;
-    const int stride = block < 1024 ? 8192 : 512;
+    const int stride = block < 1024 ? Wide : 512;
     const auto* w = block < 1024 ? wq : block < 1088 ? wk : wv;
     auto* out = block < 1024 ? q : block < 1088 ? k : v;
     const int qs = F::kqs(lane);
@@ -3858,10 +3859,19 @@ __global__ __launch_bounds__(256) void gdn_front_wave(
 #endif
 
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+void native_split_gdn_pair(const void* weights, const void* x, float* dst, bool gate, void* stream) {
+    auto s=static_cast<cudaStream_t>(stream);
+    if(gate) qsa_front2_wave<4096><<<512,256,0,s>>>((const Q80Block*)weights,nullptr,nullptr,
+        (const Q81Block*)x,dst,nullptr,nullptr);
+    else qsa_front2_wave<8192><<<1024,256,0,s>>>((const Q80Block*)weights,nullptr,nullptr,
+        (const Q81Block*)x,dst,nullptr,nullptr);
+    launch_check();
+}
+
 bool native_qsa_front2(const void* wq, const void* wk, const void* wv, const void* xq,
                        float* q, float* k, float* v, void* stream) {
     if (g_wave_off || g_wave_lds || !g_multi_exact || native_q8_0_packed_enabled() || !qwen4_wave64_device()) return false;
-    qsa_front2_wave<<<1152, 256, 0, (cudaStream_t) stream>>>((const Q80Block*) wq, (const Q80Block*) wk,
+    qsa_front2_wave<><<<1152, 256, 0, (cudaStream_t) stream>>>((const Q80Block*) wq, (const Q80Block*) wk,
         (const Q80Block*) wv, (const Q81Block*) xq, q, k, v);
     launch_check();
     return true;
