@@ -40,7 +40,12 @@ void check(hipError_t err, const char* op) {
 struct Span { float* ptr; size_t count; };
 const bool planes = !std::getenv("NEMO_RAW_Q8");
 void repack_plane(void*,size_t);
-constexpr int tile_rows = 128;
+constexpr int default_rows = 128, max_rows = 256;
+// Keep the normal allocation footprint, including the independent MoE fork.
+const int tile_rows = [] {
+    const char* mode = std::getenv("NEMO_MICRO");
+    return planes && mode && std::string(mode)=="256" ? max_rows : default_rows;
+}();
 constexpr size_t scratch_words = 32000000;
 struct Layer {
     Model& model;
@@ -192,7 +197,7 @@ struct Fork {
     hipStream_t stream{};
     hipEvent_t ready{}, done{};
     float* dot_buf=nullptr;
-    moe_detail::BatchScratch* batch=nullptr;
+    std::unique_ptr<moe_detail::BatchScratch> batch;
     Fork() {
         HIP_OK(hipStreamCreateWithFlags(&stream,hipStreamNonBlocking));
         HIP_OK(hipEventCreateWithFlags(&ready,hipEventDisableTiming));
@@ -326,8 +331,8 @@ struct Stage {
                 capture_fork->dot_buf=fork->dot_buf;
             }
             // Mixer workspace aliases every layer's default BatchScratch.
-            if (fork_batch) fork->batch=static_cast<moe_detail::BatchScratch*>(
-                global.reserve(sizeof(moe_detail::BatchScratch)));
+            if (fork_batch) fork->batch=std::make_unique<moe_detail::BatchScratch>(
+                global.reserve(moe_detail::BatchScratch::bytes()));
         }
         r=global.alloc(tile_rows*wide);
         scratch=global.alloc(scratch_words);
@@ -471,6 +476,7 @@ struct Stage {
 
 #include "top1.hpp"
 #include "cdf.hpp"
+#include "topk.hpp"
 #include "head.hpp"
 #include "lookahead.hpp"
 
@@ -519,7 +525,7 @@ struct Session {
         if (std::getenv("NEMO_CHUNK")) chunk=std::stoi(std::getenv("NEMO_CHUNK"));
         if (chunk<1 || chunk>batch) throw std::runtime_error("invalid NEMO_CHUNK");
         if (planes && std::getenv("NEMO_MICRO")) micro=std::stoi(std::getenv("NEMO_MICRO"));
-        if (micro<1 || micro>tile_rows) throw std::runtime_error("invalid NEMO_MICRO");
+        if (micro<1 || (micro>default_rows && micro!=tile_rows)) throw std::runtime_error("invalid NEMO_MICRO");
         int n=0;
         HIP_OK(hipGetDeviceCount(&n));
         if (n!=4) throw std::runtime_error("expected four visible GPUs");
@@ -533,12 +539,14 @@ struct Session {
             owner.select();
             if (pipe_kv) draft->mtp.work=draft->layer.alloc(tile_rows*3*width);
         }
-        if (!split && (top_detail::enabled || cdf_detail::enabled)) {
+        if (!split && (top_detail::enabled || cdf_detail::enabled || topk_detail::enabled)) {
             stages[3]->select();
-            top_buffer=static_cast<top_detail::Best*>(stages[3]->global.reserve((vocab/256+1)*sizeof(top_detail::Best)));
+            top_buffer=static_cast<top_detail::Best*>(stages[3]->global.reserve(topk_detail::scratch_bytes(vocab)));
         }
         const size_t words=3*batch*wide+(draft?(batch+1)*width:(state_test?width:0));
-        const size_t extra=cdf_detail::enabled ? cdf_detail::host_bytes : 0;
+        const size_t extra=topk_detail::enabled ? topk_detail::host_bytes :
+                           cdf_detail::enabled ? cdf_detail::host_bytes : 0;
+        static_assert(topk_detail::host_bytes>=cdf_detail::host_bytes);
         HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),words*4+extra,hipHostMallocPortable));
         if (extra) cdf_host=reinterpret_cast<double*>(pinned+words);
         if (draft || state_test) previous=pinned+3*batch*wide;
@@ -850,7 +858,15 @@ struct Session {
             if (!temp || k==1) return device_winner;
             // Restored checkpoints have host scores only. Never read a stale
             // projection, including the shared draft/target SplitHead buffers.
-            if (cdf_host && temp>0 && !k && p==1 && !min_p) {
+            if (topk_detail::enabled && k>=2 && k<=64) {
+                auto* host=reinterpret_cast<top_detail::Best*>(cdf_host);
+                auto& tail=*stages[3];
+                const cdf_detail::Shard shard{tail.device,tail.stream,tail.logits,top_buffer};
+                int id=split ? topk_detail::sample(split->shards(),host,scores,temp,p,k,seed,min_p)
+                             : topk_detail::sample(std::array{shard},host,scores,temp,p,k,seed,min_p);
+                if (id>=0) return id;
+            }
+            if (cdf_detail::enabled && temp>0 && !k && p==1 && !min_p) {
                 int id;
                 if (split) id=split->sample_full(device_winner,cdf_host,temp,seed);
                 else {

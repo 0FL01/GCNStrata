@@ -7,7 +7,7 @@ const bool mx_group = mx_plane && std::getenv("NEMO_MX_GROUP") != nullptr;
 // One CTA for the entire batch. Each nonempty expert gets one contiguous
 // range. Neither range nor scatter order is observable: k is the original
 // pick slot and only mix_norm combines slots, in the original order.
-constexpr int slot_bits = 11;
+constexpr int slot_bits = 12;
 static_assert(batch_capacity * picks <= (1 << slot_bits));
 __global__ void group_picks(const int* ids, int* order, int count) {
     __shared__ int cursor[experts], used;

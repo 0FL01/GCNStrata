@@ -212,7 +212,7 @@ struct GDP {
         output = l.alloc(nv);
         history = l.state(3 * channels);
         matrix = l.state(nv * dk);
-        scratch = l.workspace(128 * (2 * channels + heads + steps * heads + nv));
+        scratch = l.workspace(tile_rows * (2 * channels + heads + steps * heads + nv));
     }
 
     template<int Rows, int Unroll>

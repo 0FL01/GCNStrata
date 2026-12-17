@@ -3,7 +3,7 @@
 // Included inside namespace nemo. Fixed Nano MC-MXFP4-Q8_0 GGUF layout.
 namespace moe_detail {
 constexpr int embed = 3072, dense = 12288, latent = 768, hidden = 4096;
-constexpr int experts = 512, picks = 10, batch_capacity = 128;
+constexpr int experts = 512, picks = 10, batch_capacity = max_rows;
 
 __device__ __forceinline__ float sum_wave(float v) {
 #pragma unroll
@@ -407,7 +407,8 @@ __global__ void add_route(const float* routed, float* y) {
 }
 
 // Structure of arrays: each field starts with n tightly packed token rows.
-struct BatchScratch {
+template<int batch_capacity>
+struct BatchStorage {
     float logits[batch_capacity * experts];
     int ids[batch_capacity * picks];
     float weights[batch_capacity * picks];
@@ -419,7 +420,31 @@ struct BatchScratch {
     alignas(16) Packed packed[batch_capacity * picks * hidden / 32];
 #endif
 };
-static_assert(sizeof(BatchScratch) <= 32 * 1024 * 1024 * sizeof(float));
+static_assert(sizeof(BatchStorage<max_rows>) <= scratch_words * sizeof(float));
+
+// Host view of one device allocation. The main stream borrows stage scratch;
+// the concurrent route stream needs only the configured storage size.
+struct BatchScratch {
+    float *logits, *weights, *z, *h, *rows;
+    int* ids;
+#ifndef NEMO_MOE_FP32
+    int* order;
+    Packed* packed;
+#endif
+    static size_t bytes() {
+        return tile_rows == max_rows ? sizeof(BatchStorage<max_rows>) : sizeof(BatchStorage<default_rows>);
+    }
+    explicit BatchScratch(void* ptr) {
+        auto bind = [this](auto* b) {
+            logits=b->logits; weights=b->weights; z=b->z; h=b->h; rows=b->rows; ids=b->ids;
+#ifndef NEMO_MOE_FP32
+            order=b->order; packed=b->packed;
+#endif
+        };
+        if (tile_rows == max_rows) bind(static_cast<BatchStorage<max_rows>*>(ptr));
+        else bind(static_cast<BatchStorage<default_rows>*>(ptr));
+    }
+};
 
 #ifndef NEMO_MOE_FP32
 #include "mx_batch.hpp"
@@ -432,7 +457,7 @@ struct Dense {
     float *h, *batch_h;
     explicit Dense(Layer& l) : up(l.get("ffn_up.weight")), down(l.get("ffn_down.weight")),
                               h(l.alloc(moe_detail::dense)),
-                              batch_h(l.workspace(moe_detail::batch_capacity * moe_detail::dense)) {}
+                              batch_h(l.workspace(tile_rows * moe_detail::dense)) {}
 
     void batch(const float* x, float* y, int n, hipStream_t s) {
         using namespace moe_detail;
@@ -456,9 +481,9 @@ struct MoE {
     float *logits, *weights, *z, *h, *rows, *routed, *shared_h;
     int* ids;
     moe_detail::Packed* packed = nullptr;
-    moe_detail::BatchScratch* scratch;
+    moe_detail::BatchScratch scratch;
 
-    explicit MoE(Layer& l) {
+    explicit MoE(Layer& l): scratch(l.workspace(moe_detail::BatchScratch::bytes()/sizeof(float))) {
         using namespace moe_detail;
         gate = gate_detail::enabled ? gate_detail::load(l, compact_gate) : l.f32("ffn_gate_inp.weight");
         bias = static_cast<const float*>(l.get("ffn_exp_probs_b"));
@@ -469,7 +494,6 @@ struct MoE {
         down = load_bank(l, "ffn_down_exps.weight");
         shared_up = l.get("ffn_up_shexp.weight");
         shared_down = l.get("ffn_down_shexp.weight");
-        scratch = reinterpret_cast<BatchScratch*>(l.workspace(sizeof(BatchScratch)/sizeof(float)));
         logits = l.alloc(experts);
         ids = reinterpret_cast<int*>(l.alloc(picks));
         weights = l.alloc(picks);
@@ -527,7 +551,7 @@ struct MoE {
         // Always use main-stream scratch. Serial execution also stores the
         // route in its first n*embed elements, so skip those until the add.
         static_assert(embed + hidden <= picks * hidden);
-        float* shared = scratch->h + n*embed;
+        float* shared = scratch.h + n*embed;
         q8_batch(shared_up, normalized_ffn, shared, embed, hidden, n, s);
         activate_rows<<<n*hidden/256, 256, 0, s>>>(shared);
         q8_batch(shared_down, shared, y, hidden, embed, n, s);
@@ -537,8 +561,8 @@ struct MoE {
 
     void batch(const float* normalized_shortcut, const float* normalized_ffn, float* y,
                int n, hipStream_t s) {
-        route_batch(normalized_shortcut, *scratch, n, s);
-        finish_batch(normalized_ffn, y, scratch->h, n, s);
+        route_batch(normalized_shortcut, scratch, n, s);
+        finish_batch(normalized_ffn, y, scratch.h, n, s);
     }
 
     void route(const float* normalized_shortcut, hipStream_t s) {

@@ -28,7 +28,7 @@ struct SplitHead {
             repack_plane(p.w,bytes);
             p.input=pool.alloc(width);
             p.scores=pool.alloc(rows);
-            p.picks=static_cast<top_detail::Best*>(pool.reserve((rows/256+1)*sizeof(*p.picks)));
+            p.picks=static_cast<top_detail::Best*>(pool.reserve(topk_detail::scratch_bytes(rows)));
             HIP_OK(hipStreamCreateWithFlags(&p.stream,hipStreamNonBlocking));
         }
         HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),width*4+4*sizeof(*best),hipHostMallocPortable));
@@ -67,13 +67,16 @@ struct SplitHead {
         }
         return winner*rows+best[winner].id;
     }
-    int sample_full(int winner, double* host, double temp, uint64_t seed) const {
+    std::array<cdf_detail::Shard,4> shards() const {
         std::array<cdf_detail::Shard,4> shards;
         for (int d=0;d<4;++d) {
             const auto& p=part[d];
             shards[d]={d,p.stream,p.scores,p.picks};
         }
-        return cdf_detail::sample(shards,best[winner/rows].score,host,temp,seed);
+        return shards;
+    }
+    int sample_full(int winner, double* host, double temp, uint64_t seed) const {
+        return cdf_detail::sample(shards(),best[winner/rows].score,host,temp,seed);
     }
     void gather(float* scores) {
         for (int d=0;d<4;++d) {

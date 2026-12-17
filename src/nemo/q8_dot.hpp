@@ -156,7 +156,7 @@ __global__ void mmq(const Weight* __restrict__ q,
 void q8_dot(const void* w, const float* x, float* y, int in, int out, int n,
             hipStream_t s, float* tmp) {
     using namespace dot_detail;
-    if (n < 1 || n > 128 || in <= 0 || in%32 || out <= 0 || size_t(n)*(in/32)*17 > 2000000)
+    if (n < 1 || n > tile_rows || in <= 0 || in%32 || out <= 0 || size_t(n)*(in/32)*17 > 2000000)
         throw std::runtime_error("invalid Q8 dot shape or workspace size");
     if (in == width && out == vocab) {
         for (int t = 0; t < n; ++t) q8_plane(w,x+t*in,y+t*out,in,out,s);

@@ -69,19 +69,24 @@ inline int sample_full(const std::vector<float>& scores, double temp, uint64_t s
 
 // Nonempty finite logits and validated Session::sample arguments.
 inline int sample_cpu(const std::vector<float>& scores, double temp, double p, int k,
-                      uint64_t seed, double min_p) {
+                      uint64_t seed, double min_p, std::vector<int> order={},
+                      float omitted_bound=-__builtin_inff()) {
     if (!temp || k==1) return int(std::max_element(scores.begin(),scores.end())-scores.begin());
     if (!k && p==1 && !min_p) return sampling_detail::sample_full(scores,temp,seed);
     const int n=int(scores.size());
     if (!k) k=n;
     auto better=[&](int a,int b){return scores[a]!=scores[b]?scores[a]>scores[b]:a<b;};
-    std::vector<int> order;
     // A relative floor selects a prefix, so it commutes with top-k. For small
     // caps first find the prefix by heap, then test only those k logits.
     if (k<=256 || (!min_p && k<=1024 && n>=65536)) {
-        order.resize(n);
-        std::iota(order.begin(),order.end(),0);
+        if (order.empty()) {
+            order.resize(n);
+            std::iota(order.begin(),order.end(),0);
+        }
         std::partial_sort(order.begin(),order.begin()+k,order.end(),better);
+        // Every omitted score is <= its tile's last returned score. Require
+        // strict separation before filtering or drawing; otherwise retry dense.
+        if (scores[order[k-1]]<=omitted_bound) return -1;
         if (min_p>0) {
             const double peak=scores[order[0]], floor=std::log(min_p);
             while (k>1 && (double(scores[order[k-1]])-peak)/temp<floor) --k;

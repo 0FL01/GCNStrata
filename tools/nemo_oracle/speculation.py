@@ -293,8 +293,8 @@ def main():
         parser.error('increase --ctx or reduce --tokens for the follow-up')
     if args.extended:
         micro = int(os.getenv('NEMO_MICRO', '128'))
-        if args.tokens < 5 or 'NEMO_RAW_Q8' in os.environ or not 2 <= micro <= 128:
-            parser.error('--extended needs >=5 tokens, plane Q8 and 2 <= NEMO_MICRO <= 128')
+        if args.tokens < 5 or 'NEMO_RAW_Q8' in os.environ or not (2 <= micro <= 128 or micro == 256):
+            parser.error('--extended needs >=5 tokens, plane Q8 and NEMO_MICRO in 2..128 or 256')
         if int(os.getenv('NEMO_CHUNK', '1024')) <= 2 * micro:
             parser.error('--extended needs NEMO_CHUNK > 2 * NEMO_MICRO')
         if len(inputs[1]) + args.tokens + 1 + len(inputs[3]) + 2 * micro > args.ctx:

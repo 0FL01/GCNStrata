@@ -64,7 +64,7 @@ struct MTP {
         x = l.alloc(width);
         shortcut = l.alloc(width);
         y = l.alloc(width);
-        work = l.workspace(128*3*width);
+        work = l.workspace(tile_rows*3*width);
     }
 
     void step(const float* hidden, const float* embed, int pos, bool predict, hipStream_t s) {
