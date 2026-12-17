@@ -1,0 +1,132 @@
+--- a/src/nemo/main.hip
++++ b/src/nemo/main.hip
+@@ -169,18 +169,29 @@
+ 
+ // Optional per-position dumps in the format of tools/nemo_oracle.
+ const char* trace = std::getenv("NEMO_TRACE");
+-void dump(int pos, const char* tag, int idx, const float* p, int n, hipStream_t s) {
++void dump(int pos, const char* tag, int idx, const void* p, int n, hipStream_t s, const char* ext="f32") {
+     if (!trace) return;
+     char name[80];
+     if (idx<0) snprintf(name,sizeof name,"/p%03d_%s.f32",pos,tag);
+-    else snprintf(name,sizeof name,"/p%03d_%s%02d.f32",pos,tag,idx);
+-    std::vector<float> v(n);
++    else snprintf(name,sizeof name,"/p%03d_%s%02d.%s",pos,tag,idx,ext);
++    std::vector<unsigned> v(n);
+     HIP_OK(hipStreamSynchronize(s));
+     HIP_OK(hipMemcpy(v.data(),p,n*4,hipMemcpyDeviceToHost));
+     std::ofstream out(std::string(trace)+name,std::ios::binary);
+     out.exceptions(std::ios::failbit|std::ios::badbit);
+     out.write(reinterpret_cast<char*>(v.data()),n*4);
+     out.close();
++}
++
++// Only after a real single-row DSA run. MTP uses logical input p, cache row p-1.
++void attention39(DSA& a,int p,int layer,int row,hipStream_t stream) {
++    dump(p,"mqa",layer,a.o,4096,stream);
++    dump(p,"kv",layer,a.cache+row*256,256,stream,"f16");
++    dump(p,"ik",layer,a.index+row*64,64,stream,"f16");
++    if (row>=2048) {
++        dump(p,"keys",layer,a.keys,row+1,stream,"u32");
++        dump(p,"sel",layer,a.selected,2048,stream,"u32");
++    }
+ }
+ 
+ // The shortcut has no dependency on the current mixer. Its source
+@@ -247,6 +258,15 @@
+             } else if (gdp) gdp->batch(x,y,pos,n,s);
+             else dsa->batch(x,y,pos,n,s);
+             HIP_OK(hipGetLastError());
++            if (trace) {
++                if (n!=1) throw std::runtime_error("unexpected suffix batch");
++                dump(pos,"wo",idx,y,width,s);
++                if (dsa) attention39(*dsa,pos,idx,pos,s);
++                if (gdp && pos==2049) {
++                    dump(pos,"history",idx,gdp->history,3*16896,s);
++                    dump(pos,"matrix",idx,gdp->matrix,24*64*128,s);
++                }
++            }
+             mixer->add(r,y,s,n);
+             if (trace) for (int t=0;t<n;++t) dump(pos+t,"mix",idx,r+t*wide,wide,s);
+         }
+@@ -908,17 +928,71 @@
+ }
+ } // namespace nemo
+ 
++// Disposable diagnostic executable. No server, decode speculation or sampling.
+ int main(int argc,char** argv) try {
+-    if (argc!=3) throw std::runtime_error("usage: strata-nemo MODEL.gguf CONTEXT");
+-    std::string cap=argv[2];
+-    if (cap.find_first_not_of("0123456789")!=std::string::npos) throw std::runtime_error("expected decimal context");
+-    int ctx=std::stoi(cap);
+-    if (ctx<=0 || ctx>350000) throw std::runtime_error("context outside 1..350000");
+-    nemo::Model model(argv[1]);
+-    nemo::Session session(model,ctx);
+-    nemo::serve(session);
++    using namespace nemo;
++    static_assert(sizeof(int)==4 && sizeof(float)==4 && sizeof(dsa_detail::Element)==2);
++    static_assert(dsa_detail::kv_stride==256 && dsa_detail::index_stride==64);
++    static_assert(gdp_detail::channels==16896 && gdp_detail::heads==24 &&
++                  gdp_detail::dk==128 && gdp_detail::dv==64);
++    if (argc!=3 || trace || split_head || !use_mtp || std::getenv("NEMO_PIPE_KV"))
++        throw std::runtime_error("NEMO_MTP=1 bridge39 MODEL.gguf NEW_DIR < prose.ids; unset TRACE/SPLIT_HEAD/PIPE_KV");
++    constexpr int start=2047;
++    Tokens ids(2050);
++    for (auto& id:ids) if (!(std::cin>>id) || id<0 || id>=vocab)
++        throw std::runtime_error("expected 2050 valid IDs");
++    if (::mkdir(argv[2],0700)) throw std::runtime_error("cannot create output directory");
++    Model model(argv[1]);
++    Session session(model,8192);
++    Tokens prefix(ids.begin(),ids.begin()+start);
++    session.begin_prompt(prefix);
++    while (!session.advance(prefix)) {}
++    if (session.tokens!=prefix || session.tentative!=-1) throw std::runtime_error("uncommitted prefix");
++    std::ofstream out(std::string(argv[2])+"/state.bin",std::ios::binary);
++    out.exceptions(std::ios::failbit|std::ios::badbit);
++    auto host=[&](const void* ptr,size_t words) {
++        out.write(static_cast<const char*>(ptr),words*4);
++    };
++    auto device=[&](const void* ptr,size_t words) {
++        std::vector<unsigned> v(words);
++        HIP_OK(hipMemcpy(v.data(),ptr,4*words,hipMemcpyDeviceToHost));
++        host(v.data(),words);
++    };
++    auto cache=[&](DSA& a,int rows) {
++        device(a.cache,rows*256);
++        device(a.index,rows*64);
++    };
++    const int header[]={0x3933424e,1,start,2050,44,start-1};
++    host(header,6);
++    host(ids.data(),ids.size());
++    host(session.previous,width);
++    for (auto& stage:session.stages) {
++        stage->select();
++        HIP_OK(hipStreamSynchronize(stage->stream));
++        for (auto& b:stage->blocks) {
++            int record[]={b->idx,b->gdp?1:b->dsa?2:0};
++            host(record,2);
++            if (b->gdp) {
++                device(b->gdp->history,3*16896);
++                device(b->gdp->matrix,24*64*128);
++            } else if (b->dsa) cache(*b->dsa,start);
++        }
++    }
++    auto& d=*session.draft;
++    d.owner.select();
++    HIP_OK(hipStreamSynchronize(d.stream));
++    cache(d.mtp.dsa,start-1);
++    out.close();
++    // All workers joined; only now enable trace and full MTP prediction.
++    trace=argv[2];
++    for (int p=start;p<2050;++p) {
++        session.forward(&ids[p],1);
++        d.owner.select();
++        attention39(d.mtp.dsa,p,44,p-1,d.stream);
++    }
++    if (session.tokens!=ids) throw std::runtime_error("unexpected trajectory");
+     return 0;
+ } catch (const std::exception& e) {
+-    std::cerr<<"strata-nemo: "<<e.what()<<'\n';
++    std::cerr<<"bridge39: "<<e.what()<<'\n';
+     return 1;
+ }
