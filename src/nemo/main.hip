@@ -235,7 +235,8 @@ struct Block {
             HIP_OK(hipGetLastError());
             HIP_OK(hipEventRecord(fork->ready,s));
             HIP_OK(hipStreamWaitEvent(fork->stream,fork->ready,0));
-            moe->route(shortcut,fork->stream);
+            if (n==1) moe->route(shortcut,fork->stream);
+            else moe->route_batch(shortcut,n,fork->stream);
             HIP_OK(hipGetLastError());
             HIP_OK(hipEventRecord(fork->done,fork->stream));
         }
@@ -257,7 +258,10 @@ struct Block {
                 else if (fork) moe->finish(x,y,s,fork->done);
                 else moe->run(shortcut,x,y,s);
             } else if (dense) dense->batch(x,y,n,s);
-            else moe->batch(shortcut,x,y,n,s);
+            else {
+                if (!fork) moe->route_batch(shortcut,n,s);
+                moe->finish_batch(x,y,n,s,fork?fork->done:nullptr);
+            }
             HIP_OK(hipGetLastError());
             ffn->add(r,y,s,n);
         }
@@ -276,6 +280,7 @@ struct Stage {
     int device;
     hipStream_t stream{};
     Layer global;
+    const bool fork_batch=std::getenv("NEMO_FORK50");
     const bool fork_decode=std::getenv("NEMO_FORK")!=nullptr;
     std::unique_ptr<Fork> fork;
     std::vector<std::unique_ptr<Block>> blocks;
@@ -299,6 +304,11 @@ struct Stage {
         if (!d) ids=static_cast<int*>(global.reserve(tile_rows*sizeof(int)));
         if (!d) table=static_cast<const QBlock*>(global.get("token_embd.weight"));
         for (int i=cuts[d]; i<cuts[d+1]; ++i) blocks.push_back(std::make_unique<Block>(m,i,ctx,scratch,buf));
+        if (fork && fork_batch) {
+            // DSA/GDP own the regular scratch while the expert path runs.
+            auto* alt=static_cast<moe_detail::BatchScratch*>(global.reserve(sizeof(moe_detail::BatchScratch)));
+            for (auto& b : blocks) if (b->moe) b->moe->scratch=alt;
+        }
         if (use_mtp && d<3) {
             for (auto& b:blocks) {
                 auto& states=b->l.states;
@@ -363,7 +373,7 @@ struct Stage {
             embedding<<<dim3(12,n),256,0,s>>>(table,ids,r);
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"embed",-1,r+t*wide,wide,s);
         } else HIP_OK(hipMemcpyAsync(r,input,n*wide*4,hipMemcpyHostToDevice,s));
-        for (auto& b : blocks) b->run(r,pos,n,s,n==1 ? fork.get() : nullptr);
+        for (auto& b : blocks) b->run(r,pos,n,s,(n==1 || fork_batch) ? fork.get() : nullptr);
         if (device!=3) HIP_OK(hipMemcpyAsync(output,r,n*wide*4,hipMemcpyDeviceToHost,s));
         else {
             if (output) {

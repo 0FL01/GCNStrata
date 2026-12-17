@@ -431,8 +431,7 @@ struct MoE {
 #endif
     }
 
-    void batch(const float* normalized_shortcut, const float* normalized_ffn, float* y,
-               int n, hipStream_t s) {
+    void route_batch(const float* normalized_shortcut, int n, hipStream_t s) {
         using namespace moe_detail;
         auto& b = *scratch;
         if (gate_detail::enabled) {
@@ -465,6 +464,12 @@ struct MoE {
 
         // The expert hidden rows are dead; publish the expanded route here.
         q8_batch(expand, b.z, b.h, latent, embed, n, s);
+    }
+    void finish_batch(const float* normalized_ffn, float* y, int n, hipStream_t s, hipEvent_t ready) {
+        using namespace moe_detail;
+        auto& b = *scratch;
+        // Expert temporaries overlap the shared projection destination.
+        if (ready) HIP_OK(hipStreamWaitEvent(s,ready,0));
         // Keep the route in the first n*embed elements until the add.
         static_assert(embed + hidden <= picks * hidden);
         float* shared = b.h + n*embed;
