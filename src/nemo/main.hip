@@ -165,7 +165,6 @@ struct Residual {
 #include "gdp.hpp"
 #include "dsa.hpp"
 #include "moe.hpp"
-#include "mtp.hpp"
 
 // Optional per-position dumps in the format of tools/nemo_oracle.
 const char* trace = std::getenv("NEMO_TRACE");
@@ -201,6 +200,8 @@ struct Fork {
         (void)hipEventDestroy(done);
     }
 };
+
+#include "mtp.hpp"
 
 struct Block {
     int idx;
@@ -440,7 +441,7 @@ struct Session {
         for (int d=0; d<4; ++d) stages[d]=std::make_unique<Stage>(m,d,ctx);
         if (split_head) split=std::make_unique<SplitHead>(m,stages);
         if (use_mtp) {
-            auto& owner=*stages[2];
+            auto& owner=*stages[std::getenv("NEMO_MTP_LEFT") ? 1 : 2];
             owner.select();
             draft=std::make_unique<Lookahead>(m,ctx,owner,*stages[3],split.get());
             // Unsplit Lookahead construction finishes on device 3.

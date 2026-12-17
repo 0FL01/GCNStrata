@@ -44,6 +44,7 @@ __global__ void row_norm(const float* x, const float* gain, float* out, float* r
 } // namespace mtp_detail
 
 struct MTP {
+    std::unique_ptr<Fork> fork_stream;
     DSA dsa;
     MoE moe;
     const void *proj;
@@ -51,6 +52,7 @@ struct MTP {
     float *cat, *r, *x, *shortcut, *y, *work;
 
     explicit MTP(Layer& l) : dsa(l), moe(l) {
+        if (std::getenv("NEMO_MTP_FORK")) fork_stream=std::make_unique<Fork>();
         // hidden is exactly the target LM-head input, after output_norm.
         proj = l.get("eh_proj.weight");
         eg = l.f32("enorm.weight");
@@ -77,9 +79,17 @@ struct MTP {
         // Router and latent experts see the pre-attention shortcut; only the
         // shared expert sees the post-attention FFN input.
         row_norm<<<1,256,0,s>>>(r, sc_gain, shortcut, nullptr);
+        if (fork_stream) {
+            HIP_OK(hipEventRecord(fork_stream->ready,s));
+            HIP_OK(hipStreamWaitEvent(fork_stream->stream,fork_stream->ready,0));
+            moe.route(shortcut,fork_stream->stream);
+            HIP_OK(hipGetLastError());
+            HIP_OK(hipEventRecord(fork_stream->done,fork_stream->stream));
+        }
         dsa.run(x, y, pos, s);
         row_norm<<<1,256,0,s>>>(y, ffn_gain, x, r);
-        moe.run(shortcut, x, y, s);
+        if (fork_stream) moe.finish(x, y, s, fork_stream->done);
+        else moe.run(shortcut, x, y, s);
         row_norm<<<1,256,0,s>>>(y, head_gain, x, r);
     }
 
