@@ -5,12 +5,25 @@
 #include <cstdlib>
 #include <limits>
 
-// Snapshot of the materialized Session::sample path from src/nemo/main.hip.
+// Independent full-vocabulary oracle: materialize every ID's cumulative mass
+// and linearly find the first interval strictly above the seeded draw.
+static int reference_full(const std::vector<float>& scores, double temp, uint64_t seed) {
+    const double peak=*std::max_element(scores.begin(),scores.end());
+    std::vector<double> cdf(scores.size());
+    std::transform(scores.begin(),scores.end(),cdf.begin(),[&](double x){return std::exp((x-peak)/temp);});
+    std::partial_sum(cdf.begin(),cdf.end(),cdf.begin());
+    std::mt19937_64 rng(seed);
+    const double target=std::ldexp(double(rng()>>11),-53)*cdf.back();
+    return int(std::find_if(cdf.begin(),cdf.end(),[&](double x){return x>target;})-cdf.begin());
+}
+
+// Preserve the original materialized Session::sample reference for ranked paths.
 static int reference(const std::vector<float>& scores, double temp, double p, int k,
                      uint64_t seed, double min_p) {
     using Tokens=std::vector<int>;
     const int vocab=int(scores.size());
     if (!temp || k==1) return int(std::max_element(scores.begin(),scores.end())-scores.begin());
+    if (!k && p==1 && !min_p) return reference_full(scores,temp,seed);
     if (!k) k=vocab;
     Tokens order(vocab); std::iota(order.begin(),order.end(),0);
     auto better=[&](int a,int b){return scores[a]!=scores[b]?scores[a]>scores[b]:a<b;};
@@ -52,8 +65,8 @@ static void check(const std::vector<float>& scores, double temp, double p, int k
             std::exit(1);
         }
     }
-    if (repeats>1) std::printf("n=%zu k=%d min_p=%g mean us: reference %.1f sample_cpu %.1f\n",
-                               scores.size(),k,min_p,old_us/repeats,new_us/repeats);
+    if (repeats>1) std::printf("n=%zu p=%g k=%d min_p=%g mean us: reference %.1f sample_cpu %.1f\n",
+                               scores.size(),p,k,min_p,old_us/repeats,new_us/repeats);
 }
 
 int main(int argc, char**) {
@@ -75,10 +88,17 @@ int main(int argc, char**) {
     }
     float max=std::numeric_limits<float>::max();
     check({-max,max,max,0},1e-300,1,0,42,0.1);
+    // Seed 42 draws ~0.755: the higher logit wins in ID order, not rank order.
+    if (nemo::sample_cpu({0,1},1,1,0,42,0)!=1 || nemo::sample_cpu({0,1},1,1,2,42,0)!=0)
+        return 1;
+    std::vector<float> sparse(513,-max);
+    sparse[256]=sparse[512]=max;
+    for (uint64_t seed=0;seed<32;++seed) check(sparse,1e-300,1,0,seed,0);
     std::normal_distribution<float> normal(0,3);
     for (int n:{131072,262144}) {
         std::vector<float> scores(n);
         for (float& x:scores) x=normal(rng);
+        check(scores,0.8,1,0,rng(),0,argc>1?30:1);
         for (int k:{0,40,1024}) for (double floor:{0.0,0.05})
             check(scores,0.8,0.95,k,rng(),floor,argc>1?10:1);
     }

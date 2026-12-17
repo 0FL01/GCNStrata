@@ -18,7 +18,7 @@ inline uint32_t key(float score) {
     return bits & 0x80000000u ? bits : bits ^ 0x7fffffffu;
 }
 
-// Dense, uncapped sampling needs the exact sorted summation order for top-p.
+// Dense nucleus sampling needs the exact sorted summation order for top-p.
 // Four stable byte passes preserve the input's ascending token-ID tie break.
 inline void radix_order(const std::vector<float>& scores, std::vector<int>& order) {
     struct Entry { uint32_t key; int id; };
@@ -35,12 +35,43 @@ inline void radix_order(const std::vector<float>& scores, std::vector<int>& orde
     }
     for (size_t i=0;i<rows.size();++i) order[i]=rows[i].id;
 }
+
+// One draw per call: the high 53 bits of the first mt19937_64(seed) word.
+inline double uniform(uint64_t seed) {
+    return double(std::mt19937_64(seed)()>>11)*0x1.0p-53;
+}
+
+// Only p=1, k=0, min_p=0 uses ascending token-ID intervals. This preserves
+// softmax probabilities but intentionally changes seeded replay vs logit rank.
+// Even explicit k=vocab keeps the ranked mapping, as do all filtered paths.
+inline int sample_full(const std::vector<float>& scores, double temp, uint64_t seed) {
+    const double peak=*std::max_element(scores.begin(),scores.end());
+    auto weight=[&](float x){return std::exp((double(x)-peak)/temp);};
+    // Save only block endpoints (8 KiB for 262144 logits). Replay the selected
+    // block from its exact prefix so rounding matches a serial double CDF.
+    constexpr size_t block=256;
+    std::vector<double> cdf;
+    cdf.reserve((scores.size()+block-1)/block);
+    double mass=0;
+    for (size_t start=0;start<scores.size();start+=block) {
+        const size_t end=std::min(start+block,scores.size());
+        for (size_t i=start;i<end;++i) mass+=weight(scores[i]);
+        cdf.push_back(mass);
+    }
+    const double target=uniform(seed)*mass;
+    const size_t b=std::upper_bound(cdf.begin(),cdf.end(),target)-cdf.begin();
+    double prefix=b ? cdf[b-1] : 0;
+    size_t i=b*block;
+    while (i+1<scores.size() && (prefix+=weight(scores[i]))<=target) ++i;
+    return int(i);
+}
 } // namespace sampling_detail
 
 // Nonempty finite logits and validated Session::sample arguments.
 inline int sample_cpu(const std::vector<float>& scores, double temp, double p, int k,
                       uint64_t seed, double min_p) {
     if (!temp || k==1) return int(std::max_element(scores.begin(),scores.end())-scores.begin());
+    if (!k && p==1 && !min_p) return sampling_detail::sample_full(scores,temp,seed);
     const int n=int(scores.size());
     if (!k) k=n;
     auto better=[&](int a,int b){return scores[a]!=scores[b]?scores[a]>scores[b]:a<b;};
@@ -77,7 +108,7 @@ inline int sample_cpu(const std::vector<float>& scores, double temp, double p, i
     double mass=0;
     for (int i=0;i<k;++i) cdf[i]=mass+=std::exp((double(scores[order[i]])-scores[order[0]])/temp);
     int last=int(std::lower_bound(cdf.begin(),cdf.end(),p*mass)-cdf.begin());
-    double u=double(std::mt19937_64(seed)()>>11)*0x1.0p-53;
+    double u=sampling_detail::uniform(seed);
     return order[std::min(last,int(std::upper_bound(cdf.begin(),cdf.begin()+last+1,u*cdf[last])-cdf.begin()))];
 }
 } // namespace nemo
