@@ -42,6 +42,9 @@ class Engine:
             self.proc.stdout.close()
 
     def _exchange(self, line):
+        # Native counters are relative to P, including manually stepped P/C/X.
+        if line.startswith('P '):
+            self.drafts_offered = self.drafts_accepted = 0
         try:
             self.proc.stdin.write(line + '\n')
             self.proc.stdin.flush()
@@ -75,7 +78,6 @@ class Engine:
             self.lock.release()
 
     def prefill(self, ids, check):
-        self.drafts_offered = self.drafts_accepted = 0
         kind, value = self._exchange('P ' + ' '.join(map(str, ids)))
         while kind == 'MORE':
             # Native is parked waiting for C or X. Drain the reset reply before

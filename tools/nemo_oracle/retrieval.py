@@ -5,12 +5,16 @@ From the repo root (requires regex, as for serve.nemo):
       --model /path/model.gguf --corpus /path/english-book.txt [--ctx 8192]
 
 Supply enough UTF-8 English prose for the context. No cycling or downloads.
+One engine and one fill per invocation. Compare filled.sha256 across runs with
+NEMO_MTP, NEMO_CHAIN, NEMO_BRANCH and NEMO_SPLIT_HEAD set as desired. The
+hash covers all generated IDs, including reasoning, EOS and the capacity tail.
 Timings are synchronous native protocol round trips including IPC, not GPU time.
 """
 
 import argparse
 import hashlib
 import json
+import os
 import sys
 from contextlib import closing
 from itertools import islice
@@ -110,12 +114,16 @@ def prefill(engine, name, ids, reused, cancel=False):
         command = 'C'
 
 
-def decode(engine, tok, name, limit, expected=None, failures=None):
+def token_hash(ids):
+    return hashlib.sha256(json.dumps(ids, separators=(',', ':')).encode('ascii')).hexdigest()
+
+
+def decode(engine, tok, name, limit, expected=None, failures=None, *, seeded=False):
     output = Output(tok, [], allow_tools=False)
     ids, text = [], []
     start = perf_counter_ns()
-    for _ in range(limit):
-        token = engine.sample(0, 1, 1, 0)
+    for i in range(limit):
+        token = engine.sample(0.7, 0.95, 40, 1729 + i, 0.01) if seeded else engine.sample(0, 1, 1, 0)
         ids.append(token)
         text.extend(d.get('content', '') for d in output.feed(token))
         if output.done:
@@ -123,7 +131,7 @@ def decode(engine, tok, name, limit, expected=None, failures=None):
     elapsed = (perf_counter_ns() - start) / 1e9
     text.extend(d.get('content', '') for d in output.finish())
     answer = ''.join(text).strip()
-    report(name, generated=len(ids), seconds=elapsed, tps=round(len(ids) / elapsed, 2),
+    report(name, generated=len(ids), sha256=token_hash(ids), seconds=elapsed, tps=round(len(ids) / elapsed, 2),
            eos=ids[-1] == tok.eos, expected=expected, content=answer[:96])
     if expected is not None and (ids[-1] != tok.eos or answer != expected):
         failures.append(name)
@@ -133,14 +141,29 @@ def decode(engine, tok, name, limit, expected=None, failures=None):
 
 def probe(engine, tok, source, prefix, questions, cursor):
     failures = []
+    segments = []
+
+    def generate(*args, **kwargs):
+        ids = decode(engine, tok, *args, **kwargs)
+        segments.append(ids)
+        return ids
+
     base = prefill(engine, 'cold', prefix, 0)
     for name, index in [('A', 0), ('B', 1), ('replay_A', 0)]:
         suffix, expected = questions[index]
         prompt = prefix + suffix
         prefill(engine, 'branch_' + name, prompt, base)
-        generated = decode(engine, tok, name, 160, expected, failures)
+        generated = generate(name, 160, expected, failures)
         if name == 'A':
             original = generated
+        if name == 'B':
+            # Restore B's scores and hidden, then sample beyond that first row
+            # to exercise device-owned logits (including split-head gather).
+            prefill(engine, 'restore_B', prompt, len(prompt))
+            seeded = generate('seeded_B', 64, seeded=True)
+            check(len(seeded) > 1, 'seeded sibling stopped before device score sampling')
+            prefill(engine, 'restore_seeded_B', prompt, len(prompt))
+            check(generate('repeat_seeded_B', 64, seeded=True) == seeded, 'seeded replay changed tokens')
     check(generated == original, 'rollback changed greedy tokens including reasoning')
 
     # Keep the actual assistant turn (including THINK and EOS). X drops pending
@@ -150,20 +173,24 @@ def probe(engine, tok, source, prefix, questions, cursor):
     turn = [tok.special['[INST]']] + list(tok.encode('Further pages from the book:\n\n'))
     size = engine.ctx - 256 - len(history) - len(turn) - len(suffix)
     prompt = history + turn + passage(tok, source, cursor, size) + suffix
-    committed = prefill(engine, 'cancel', prompt, len(history), cancel=True)
+    # Avoid a one-chunk request without changing the resumed token sequence.
+    exact = len(prompt) - len(history) == int(os.getenv('NEMO_CHUNK', '1024'))
+    committed = prefill(engine, 'cancel', prompt[:-1] if exact else prompt, len(history), cancel=True)
     prefill(engine, 'resume', prompt, committed)
-    history = prompt + decode(engine, tok, 'follow_up', 160, expected, failures)
+    history = prompt + generate('follow_up', 160, expected, failures)
 
     # Capacity is a separate check, not a claim that filler is retrieval. End
     # on a real sampled token, never pad with EOS or count allocated slots.
     task = 'Write a detailed 600-word essay about how archives preserve historical records.'
     prompt = history + [tok.special['[INST]'], *tok.encode(task), tok.special['[/INST]']]
     prefill(engine, 'continue', prompt, len(history))
-    tail = decode(engine, tok, 'capacity', engine.ctx - len(prompt))
+    tail = generate('capacity', engine.ctx - len(prompt))
     check(len(prompt) + len(tail) == engine.ctx, 'early stop before full context')
-    report('filled', prompt=len(prompt), output=len(tail), total=engine.ctx, failed_retrieval=failures)
+    digest = token_hash(segments)
+    report('filled', prompt=len(prompt), output=len(tail), total=engine.ctx, failed_retrieval=failures,
+           sha256=digest, capacity_sha256=token_hash(tail))
     check(not failures, f'retrieval failed: {failures}')
-    report('pass')
+    report('pass', sha256=digest)
 
 
 def main():

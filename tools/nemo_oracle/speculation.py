@@ -1,11 +1,14 @@
-"""Compare native greedy decode with and without MTP (requires regex).
+"""Compare native greedy and seeded decode with and without MTP (requires regex).
 
   python3 -B tools/nemo_oracle/speculation.py --engine ./strata-nemo \
       --model /path/model.gguf [--ctx 4096] [--tokens 128]
 
 Two sequential processes, same arithmetic flags. Decode timings include IPC,
-not model loading, prompt processing or checkpoint creation. The native MTP
-counters cover the whole process, not individual requests.
+not model loading, prompt processing or checkpoint creation. Summary rates
+remain greedy-only; seeded timings are in the individual events. The native MTP
+destructor counters cover the whole process. With NEMO_CHAIN set, require
+adjacent verified hit/hit and hit/miss transitions within requests. Compare
+pass.sha256 across invocations to test split-head and branch settings.
 """
 
 import argparse
@@ -55,10 +58,24 @@ def compare(name, got, expected):
     check(len(got) == len(expected), f'{name}: got {len(got)} ids, expected {len(expected)}')
 
 
+def sample_reply(reply, previous):
+    fields = reply.split()
+    check(len(fields) in (2, 4) and fields[0] == 'T' and all(v.isdigit() for v in fields[1:]),
+          f'invalid sample: {reply}')
+    if len(fields) == 2:
+        check(previous == (0, 0), 'missing draft counters')
+        return int(fields[1]), previous, None
+    offered, accepted = map(int, fields[2:])
+    attempts, hits = offered - previous[0], accepted - previous[1]
+    check(0 <= hits <= attempts <= 1, f'invalid draft counter step: {reply}')
+    return int(fields[1]), (offered, accepted), bool(hits) if attempts else None
+
+
 def exercise(proc, tok, inputs, limit, reference):
     mode = 'off' if reference is None else 'on'
     outputs = {}
     seconds = 0.0
+    transitions = [0, 0]  # hit -> miss, hit -> hit
 
     def exchange(line):
         proc.stdin.write(line + '\n')
@@ -74,7 +91,6 @@ def exercise(proc, tok, inputs, limit, reference):
             pos = int(reply[5:])
             check(cursor < pos < len(ids), f'{name}: invalid progress {reply}')
             if cancel:
-                check(pos == reused + 1024, f'{name}: unexpected committed position {pos}')
                 check(exchange('X') == 'OK 0', 'cancel failed')
                 report(name, mtp=mode, committed=pos, pending=len(ids)-pos)
                 return pos
@@ -83,20 +99,24 @@ def exercise(proc, tok, inputs, limit, reference):
         check(not cancel and reply == f'OK {reused}', f'{name}: {reply}, expected reuse {reused}')
         report(name, mtp=mode, prompt=len(ids), reused=reused)
 
-    def decode(name, count):
+    def decode(name, count, *, seeded=False):
         nonlocal seconds
         ids = []
+        counters, last = (0, 0), None  # Each decode follows a new P.
         start = perf_counter()
-        for _ in range(count):
-            reply = exchange('S 0 1 1 0')
-            check(reply.startswith('T '), f'{name}: {reply}')
-            token = int(reply[2:])
+        for i in range(count):
+            reply = exchange(f'S 0.7 0.95 40 {1729+i} 0.01' if seeded else 'S 0 1 1 0')
+            token, counters, hit = sample_reply(reply, counters)
+            if last and hit is not None:
+                transitions[int(hit)] += 1
+            last = hit
             check(0 <= token < len(tok.raw), f'{name}: invalid token {token}')
             ids.append(token)
             if token == tok.eos:
                 break
         elapsed = perf_counter() - start
-        seconds += elapsed
+        if not seeded:
+            seconds += elapsed
         outputs[name] = ids
         report(name, mtp=mode, generated=len(ids), seconds=elapsed,
                tps=round(len(ids)/elapsed, 2), eos=ids[-1] == tok.eos,
@@ -122,18 +142,34 @@ def exercise(proc, tok, inputs, limit, reference):
 
     history = a + replay
     follow = history + ([] if replay[-1] == tok.eos else [tok.eos]) + turn
-    committed = prompt('cancel', follow, len(history), cancel=True)
+    # Exact chunks have no MORE. Omit the final marker only from the
+    # cancelled request so that the resumed workload is chunk-independent.
+    exact = len(follow) - len(history) == int(os.getenv('NEMO_CHUNK', '1024'))
+    committed = prompt('cancel', follow[:-1] if exact else follow, len(history), cancel=True)
+    # Checkpoint the exact X cursor, overwrite the first pending row, then
+    # rewind to it. The original suffix must match an uninterrupted run.
+    prompt('cancel_cursor', follow[:committed], committed)
+    other = tok.eos if follow[committed] != tok.eos else tok.special['[INST]']
+    prompt('diverge', follow[:committed] + [other], committed)
     prompt('resume', follow, committed)
     continuation = decode('continuation', limit)
     # Restore the prompt-end checkpoint directly, including scores and hidden.
     prompt('restore_follow', follow, len(follow))
     compare('continuation replay', decode('repeat', limit), continuation)
+    prompt('seeded_follow', follow, len(follow))
+    sampled = decode('seeded', limit, seeded=True)
+    prompt('repeat_seeded_follow', follow, len(follow))
+    compare('seeded replay', decode('repeat_seeded', limit, seeded=True), sampled)
     check(exchange('R') == 'OK', 'reset failed')
     prompt('cold_shared', prefix, 0)
     prompt('cold_a', a, len(prefix))
     compare('reset replay', decode('reset', limit), original)
     prompt('uninterrupted', follow, len(history))
     compare('cancel vs uninterrupted', decode('direct', limit), continuation)
+    if reference is not None:
+        report('transitions', hit_miss=transitions[0], hit_hit=transitions[1])
+        if 'NEMO_CHAIN' in os.environ:
+            check(all(transitions), 'need consecutive hit/miss and hit/hit; increase --tokens')
     return outputs, seconds
 
 
@@ -143,6 +179,7 @@ def run(args, tok, inputs, reference=None):
         env.pop(key, None)  # Presence alone enables tracing/MTP, even with value 0.
     if reference is not None:
         env['NEMO_MTP'] = '1'
+        env['NEMO_DRAFT_STATS'] = '1'
     cmd = [args.engine, args.model, str(args.ctx)]
     # serve.nemo.Engine discards stderr; capture the destructor counters without
     # blocking on a full pipe, and require a clean shutdown before the next run.
@@ -190,7 +227,10 @@ def main():
     reference, off = run(args, tok, inputs)
     _, on = run(args, tok, inputs, reference)
     total = sum(map(len, reference.values()))
-    report('pass', identical_ids=total, off_tps=total/off, on_tps=total/on, speedup=off/on)
+    greedy = total - len(reference['seeded']) - len(reference['repeat_seeded'])
+    digest = hashlib.sha256(json.dumps(reference, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    report('pass', sha256=digest, identical_ids=total, greedy_ids=greedy,
+           off_tps=greedy/off, on_tps=greedy/on, speedup=off/on)
 
 
 if __name__ == '__main__':

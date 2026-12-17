@@ -12,8 +12,11 @@ import tempfile
 import threading
 import unittest
 from contextlib import closing
+from io import StringIO
+from itertools import chain, repeat
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from serve.nemo.__main__ import parse_args
 from serve.nemo.chat import Invalid, Output, render
@@ -118,6 +121,58 @@ class TokenizerTests(Fixture):
         with self.assertRaises(Invalid):
             render(self.tok, req, 512)
 
+    def test_nullable_tool_defaults(self):
+        self.assertEqual(render(self.tok, chat(tools=None, tool_choice=None), 512),
+                         render(self.tok, chat(), 512))
+        fn = {'name': 'f', 'description': None, 'parameters': None}
+        request = chat(tools=[{'function': fn}], tool_choice=None)
+        self.assertEqual(render(self.tok, request, 512),
+                         render(self.tok, chat(tools=[{'function': {'name': 'f'}}]), 512))
+        for key in ('parameters', 'description'):
+            with self.assertRaises(Invalid):
+                render(self.tok, chat(tools=[{'function': {**fn, key: False}}]), 512)
+
+    def test_reasoning_aliases(self):
+        req = chat()
+        msg = {'role': 'assistant', 'content': 'answer', 'reasoning': 'x'}
+        req['messages'].append(msg)
+        expected = render(self.tok, req, 512)
+        for alias in (None, 'x'):
+            msg['reasoning_content'] = alias
+            self.assertEqual(render(self.tok, req, 512), expected)
+        for alias in ('', 'y'):
+            msg['reasoning_content'] = alias
+            with self.assertRaises(Invalid):
+                render(self.tok, req, 512)
+
+    def test_tool_separator_whitespace(self):
+        args = ' \n{"x": 1}\t\n'
+        for boundary in ([], [35, *byte_ids('\n  ')]):
+            tokens = [34, *byte_ids('x \ny\n\t'), *boundary, 9, *byte_ids('f'), 32, *byte_ids(args), 2]
+            out = Output(self.tok, [])
+            deltas = [d for t in tokens for d in out.feed(t)]
+            for field in ('reasoning', 'reasoning_content'):
+                self.assertEqual(''.join(d.get(field, '') for d in deltas), 'x \ny')
+            self.assertFalse(any('content' in d for d in deltas))
+            calls = [d['tool_calls'][0] for d in deltas if 'tool_calls' in d]
+            self.assertEqual(''.join(c['function']['arguments'] for c in calls), args)
+
+    def test_whitespace_in_content_and_unfinished_prefixes(self):
+        code = '\n    x = 1  \n\t'
+        for value in (code, ' \n'):
+            for end in ([], [2], byte_ids('STOP')):
+                out = Output(self.tok, ['STOP'])
+                deltas = [d for t in byte_ids(value) + end for d in out.feed(t)]
+                if not end:
+                    deltas.extend(out.finish())
+                self.assertEqual(''.join(d['content'] for d in deltas), value)
+        out = Output(self.tok, [], prompt=[34, *byte_ids('think')])
+        deltas = [d for t in byte_ids(' more\n  ') for d in out.feed(t)] + out.finish()
+        self.assertEqual(''.join(d['reasoning'] for d in deltas), ' more\n  ')
+        out = Output(self.tok, [])
+        deltas = [d for t in [*byte_ids(code), 9] for d in out.feed(t)]
+        self.assertEqual(''.join(d['content'] for d in deltas), code)
+
     def test_first_user_settings_only(self):
         req = chat(tools=[{'function': {'name': 'tool'}}], reasoning_effort='max')
         req['messages'] += [{'role': 'assistant', 'content': 'ok'}, {'role': 'user', 'content': 'hi'}]
@@ -176,6 +231,64 @@ for line in sys.stdin:
 
 
 TOOLS = [{'type': 'function', 'function': {'name': name}} for name in ('f', 'g')]
+
+
+class OracleTests(Fixture):
+    def test_chain_replay_with_nondefault_chunk(self):
+        from tools.nemo_oracle import speculation
+
+        # First proposal is interrupted. Subsequent four-token decodes verify
+        # hit, hit, miss. A skipped verification must break the chain.
+        inputs = ([1], [1, 3], [1, 4], [3] * 2050)
+
+        def run(reference=None, gap=False):
+            stats = ['0 0', '1 1', '2 2', '3 2'] if not gap else ['0 0', '1 1', '1 1', '2 1']
+            tokens = ['T 1097' + (' ' + s if reference else '') for s in stats]
+            replies = ['OK 0', 'OK 1', tokens[0], 'OK 3', *tokens[:3], 'OK 1', *tokens,
+                       'OK 1', *tokens, 'MORE 2054', 'OK 0', 'OK 2054', 'OK 2054', 'OK 2054',
+                       *tokens, *(['OK 2057', *tokens] * 3), 'OK', 'OK 0', 'OK 1', *tokens,
+                       'MORE 2054', 'OK 6', *tokens]
+            proc = SimpleNamespace(stdin=StringIO(), stdout=StringIO('\n'.join(replies)))
+            outputs, _ = speculation.exercise(proc, self.tok, inputs, 4, reference)
+            self.assertEqual(proc.stdout.read(), '')
+            self.assertEqual(proc.stdin.getvalue().count('S 0.7 0.95 40 1729 0.01\n'), 2)
+            return outputs
+
+        with patch.dict(os.environ, NEMO_CHAIN='1', NEMO_CHUNK='2048'), patch.object(speculation, 'report'):
+            baseline = run()
+            self.assertEqual(run(baseline), baseline)
+            with self.assertRaisesRegex(RuntimeError, 'consecutive'):
+                run(baseline, gap=True)
+            with self.assertRaisesRegex(RuntimeError, 'counter step'):
+                speculation.sample_reply('T 12 3 2', (1, 1))
+
+    def test_retrieval_segment_hashes(self):
+        from tools.nemo_oracle import retrieval
+
+        def run(sampled, tail):
+            a, b, follow = [1097, 2], [1098, 2], [1099, 2]
+            segments = [a, b, sampled, sampled, a, follow]
+            stream = chain(chain.from_iterable(segments), repeat(tail))
+            engine = SimpleNamespace(ctx=4096, sample=Mock(side_effect=stream))
+            questions = [([i], answer) for i, answer in enumerate('abc')]
+
+            def prefill(engine, name, ids, reused, cancel=False):
+                return reused + 1024 if cancel else len(ids)
+
+            with patch.object(retrieval, 'prefill', side_effect=prefill) as prompts, \
+                    patch.object(retrieval, 'report') as report:
+                retrieval.probe(engine, self.tok, byte_ids(' word' * 1000), [1] * 2560, questions, 0)
+            self.assertEqual(sum(c.args[1] == 'cold' for c in prompts.call_args_list), 1)
+            seeds = [c.args[3] for c in engine.sample.call_args_list if c.args[0]]
+            self.assertEqual(seeds, [1729, 1730] * 2)
+            filled = report.call_args_list[-2].kwargs
+            self.assertEqual(filled['sha256'], retrieval.token_hash(segments + [[tail] * filled['output']]))
+            return filled['sha256']
+
+        original = run([1097, 2], 1098)
+        self.assertEqual(run([1097, 2], 1098), original)
+        self.assertNotEqual(run([1099, 2], 1098), original)
+        self.assertNotEqual(run([1097, 2], 1099), original)
 
 
 class ServingTests(Fixture):
@@ -334,6 +447,18 @@ class ServingTests(Fixture):
                 self.assertEqual(resp.status, 400)
                 self.assertNotIn(b'private', resp.read())
         self.assertEqual(json.load(self.request(path='/metrics'))['totals']['requests'], 0)
+
+    def test_stepped_prefill_resets_draft_counters(self):
+        engine = self.server.engine
+        prompt = 'P ' + ' '.join(map(str, [1] + [1097] * 512 + [1064, 4]))
+        for _ in range(2):
+            self.assertEqual(engine._exchange(prompt), ('MORE', 10))
+            self.assertEqual((engine.drafts_offered, engine.drafts_accepted), (0, 0))
+            self.assertEqual(engine._exchange('C'), ('MORE', 20))
+            self.assertEqual(engine._exchange('C'), ('OK', 1))
+            for seed in range(4):
+                engine.sample(0, 1, 1, seed)
+            self.assertEqual((engine.drafts_offered, engine.drafts_accepted), (2, 1))
 
     def test_prefill_continue(self):
         data = json.load(self.request(chat('@')))
