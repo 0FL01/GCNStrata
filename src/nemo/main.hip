@@ -247,6 +247,32 @@ struct Block {
             } else if (gdp) gdp->batch(x,y,pos,n,s);
             else dsa->batch(x,y,pos,n,s);
             HIP_OK(hipGetLastError());
+            // Lab only: completed, non-speculative single-row DSA before WR writeback.
+            if (idx==5 && n==1 && ((pos>=2047 && pos<=2049) || pos==4095 || pos==4096)) {
+                if (const char* dir=std::getenv("NEMO_DS36")) {
+                    static_assert(sizeof(dsa_detail::Element)==2, "ds36 requires FP16 cache");
+                    HIP_OK(hipStreamSynchronize(s));
+                    const std::string path=std::string(dir)+"/p"+std::to_string(pos)+".ds36";
+                    auto* file=std::fopen(path.c_str(),"wbx");
+                    if (!file) throw std::runtime_error("cannot create "+path);
+                    const unsigned header[]={0x36335344u,1,5,unsigned(pos)};
+                    if (std::fwrite(header,sizeof header,1,file)!=1) throw std::runtime_error("header "+path);
+                    auto save=[&](const void* ptr,size_t words) {
+                        std::vector<unsigned> data(words);
+                        HIP_OK(hipMemcpy(data.data(),ptr,words*4,hipMemcpyDeviceToHost));
+                        if (std::fwrite(data.data(),4,words,file)!=words) throw std::runtime_error("write "+path);
+                    };
+                    save(x,width); save(dsa->q,4096); save(dsa->kv,512); save(dsa->ik,128);
+                    save(dsa->cache,(pos+1)*dsa_detail::kv_stride);
+                    save(dsa->index,(pos+1)*dsa_detail::index_stride);
+                    if (pos>=2048) {
+                        save(dsa->iq,512); save(dsa->iw,4);
+                        save(dsa->keys,pos+1); save(dsa->selected,2048);
+                    }
+                    save(dsa->o,4096); save(y,width);
+                    if (std::fclose(file)) throw std::runtime_error("close "+path);
+                }
+            }
             mixer->add(r,y,s,n);
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"mix",idx,r+t*wide,wide,s);
         }
