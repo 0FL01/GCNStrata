@@ -285,7 +285,7 @@ struct GDP {
             qkv, decay, beta, gate);
     }
 
-    void run(const float* x, float* y, int /*pos*/, hipStream_t s) {
+    void project_row(const float* x, hipStream_t s) {
         using namespace gdp_detail;
         if (fuse_projection) {
             project_input<2, 2>(x, s);
@@ -297,6 +297,10 @@ struct GDP {
             q8(wb, x, beta, 3072, steps * heads, s);
             q8(wg, x, gate, 3072, nv, s);
         }
+    }
+    void run(const float* x, float* y, int /*pos*/, hipStream_t s, bool projected=false) {
+        using namespace gdp_detail;
+        if (!projected) project_row(x,s);
         if (speculative) {
             prepare<false, true><<<conv_waves + 2, 64, 0, s>>>(
                 qkv, history, cq, ck, cv, decay, beta, a_log, dt_bias, nullptr, next_history);

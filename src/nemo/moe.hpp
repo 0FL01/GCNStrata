@@ -476,7 +476,7 @@ struct MoE {
         HIP_OK(hipGetLastError());
     }
 
-    void route(const float* normalized_shortcut, hipStream_t s) {
+    void route_input(const float* normalized_shortcut, hipStream_t s) {
         using namespace moe_detail;
         if (gate_detail::enabled)
             gate_detail::launch(gate, compact_gate, normalized_shortcut, logits, nullptr, 1, s);
@@ -486,6 +486,10 @@ struct MoE {
         select_experts<<<1, 64, 0, s>>>(logits, bias, ids, weights);
         HIP_OK(hipGetLastError());
         q8(compress, normalized_shortcut, z, embed, latent, s);
+    }
+    void route(const float* normalized_shortcut, hipStream_t s, bool prepared=false) {
+        using namespace moe_detail;
+        if (!prepared) route_input(normalized_shortcut,s);
         auto pair = mx_plane ? project_pair<true> : project_pair<false>;
         pair(up, down, ids, z, packed, h, rows, 1, s);
         mix_norm<<<1, 256, 0, s>>>(rows, weights, norm, z);
