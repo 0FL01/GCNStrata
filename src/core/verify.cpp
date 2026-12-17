@@ -2716,6 +2716,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                         tail56_sources_+first,nat_xq_+size_t(tb)*(N/32)*36,
                         hit_scratch_,parts_out,m_plan_err_,cs);
                 } else {
+                    static const bool fold62 = gfx906_opt_in("STRATA_FOLD62");
+                    if (fold62) qwen4_byte62_x(mixed_ + tb * N, hit_scratch_, n, cs);
                     native_qwen4_direct512(lay.fmt[l].gu_type, ids_ + tb * K, n, hits_.d_res + l * NE, int(hits_.n_slots),
                         hits_.cache_base, slot_off_d_, hits_.blob, nat_xq_ + (size_t)tb * (N / 32) * 36,
                         hit_scratch_, parts_out, m_plan_err_, cs,
@@ -3453,6 +3455,12 @@ bool Verifier::prepare_exact(bool down, bool tail, bool q8, size_t arena_bytes, 
             cudaMemcpyAsync(q8_sources_,sources.data(),sizeof sources,cudaMemcpyHostToDevice,cs_)!=cudaSuccess ||
             cudaStreamSynchronize(cs_)!=cudaSuccess || cudaMemGetInfo(&free,&total)!=cudaSuccess || free<reserve)
             return reject("Q8 source map upload or owner reserve failed");
+        if (gfx906_opt_in("STRATA_BYTE62")) {
+            for (auto ptr : sources) if (uintptr_t(ptr)%16) return reject("unaligned byte62 slot");
+            if (!cycle::enabled() || !qwen4_byte62_pack(q8_sources_,2560,gfx906_opt_in("STRATA_FOLD62"),cs_) ||
+                cudaMemGetInfo(&free,&total)!=cudaSuccess || free<reserve) return reject("byte62 pack failed");
+            std::fprintf(stderr,"BYTE62 owner=%d slots=2560 free=%zu\n",device_,free);
+        }
         std::fprintf(stderr,"Q8_DIRECT512 owner=%d slots=2560 mask=%010llx arena=%zu metadata=%zu free=%zu floor=%zu\n",
                      device_,(unsigned long long)direct512_layers_,arena_bytes,sizeof sources,free,reserve);
     }

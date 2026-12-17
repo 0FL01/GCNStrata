@@ -1,6 +1,9 @@
 // Single-device DIRECT512 component, not a verifier or a PP throughput test.
 // Usage: q8check Swift-Q8_0-first.gguf Swift-Q4_K_M-first.gguf [cycles]
 #include "ep_common.cuh"
+#include <cstdlib>
+#include <cstring>
+#include <stdexcept>
 #include "strata/core/qwen4_micro_pipeline.hpp"
 #include "strata/kernels/native_mmvq.hpp"
 
@@ -130,6 +133,8 @@ struct Arm {
 }
 
 int main(int argc,char** argv) try {
+    if (const char* v = std::getenv("STRATA_BYTE62"); v && std::strcmp(v,"0"))
+        throw std::runtime_error("raw Q8 probe requires STRATA_BYTE62 unset or 0");
     if(argc<3 || argc>4) fail("usage: q8check Q8.gguf Q4.gguf [cycles]");
     int cycles=argc==4?number(argv[3],1,1000):30;
     On device(0); cudaStream_t s; cudaEvent_t start,end;

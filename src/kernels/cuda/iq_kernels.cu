@@ -5658,6 +5658,7 @@ __global__ void __launch_bounds__(256) direct512_down(const uint8_t* const* reso
 
 #include "qwen4_down5.cuh"
 #include "qwen4_tail56.cuh"
+#include "qwen4_byte62.cuh"
 
 void native_qwen4_direct512(int gu_type, const int32_t* ids, int tokens, const int32_t* resident, int slots,
                             const uint8_t* cache, const unsigned long long* offsets, size_t stride,
@@ -5667,6 +5668,20 @@ void native_qwen4_direct512(int gu_type, const int32_t* ids, int tokens, const i
     auto s = static_cast<cudaStream_t>(stream);
     auto resolved = static_cast<const uint8_t**>(scratch);
     auto hq = reinterpret_cast<block_q8_1*>(static_cast<float*>(scratch) + 3 * entries * 512);
+    static const bool byte62 = expert_opt_in("STRATA_BYTE62");
+    if (gu_type == 8 && byte62) {
+        static const bool fold = expert_opt_in("STRATA_FOLD62");
+        if (fold) byte62_gu<true,512><<<dim3(16,entries),512,0,s>>>(ids,resident,slots,cache,offsets,stride,
+            byte62_xbuf(scratch),resolved,hq,error,sources);
+        else byte62_gu<false,512><<<dim3(16,entries),512,0,s>>>(ids,resident,slots,cache,offsets,stride,
+            static_cast<const block_q8_1*>(xq),resolved,hq,error,sources);
+        check("byte62/gu");
+        qwen4_phase_trace_expert_mark(Q4Phase::RoutedGuDone,stream);
+        qwen4_phase_trace_expert_mark(Q4Phase::RoutedHqDone,stream);
+        byte62_down<4><<<dim3(64,entries),256,0,s>>>(resolved,hq,parts);
+        check("byte62/down");
+        return;
+    }
     auto launch = [&](auto type) {
         constexpr int TG = decltype(type)::value;
         direct512_gu<TG, TG == 8><<<dim3(16, entries), 256, 0, s>>>(ids, resident, slots, cache, offsets, stride,

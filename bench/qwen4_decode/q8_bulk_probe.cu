@@ -1,6 +1,9 @@
 // Single-device Swift Q8 full-local prefill component. No serving path changes.
 // STRATA_MMQ_QWEN4_{RESIDENT,BUCKET}=1; argv: Swift Q8 first shard.
 #include "ep_common.cuh"
+#include <cstdlib>
+#include <cstring>
+#include <stdexcept>
 #include "strata/prefill/kernels.hpp"
 #include "strata/prefill/moe_mmq_bucket.hpp"
 #include <hip/hip_fp16.h>
@@ -190,6 +193,8 @@ void run(int T,const Buffer& bank,M::Context& ctx,cudaStream_t s) {
 }
 } // namespace
 int main(int argc,char** argv) try {
+    if (const char* v = std::getenv("STRATA_BYTE62"); v && std::strcmp(v,"0"))
+        throw std::runtime_error("raw Q8 probe requires STRATA_BYTE62 unset or 0");
     if(argc!=2 || !M::qwen4_bucket_requested()) fail("need Swift Q8 shard and RESIDENT=BUCKET=1");
     Weights w(argv[1],16);
     if(w.layout.gu_type!=8 || w.layout.d_type!=8 || w.layout.up_off!=plane || w.layout.down_off!=2*plane ||
