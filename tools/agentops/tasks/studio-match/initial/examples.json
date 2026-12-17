@@ -1,0 +1,9 @@
+[
+  {"request":{"seats":{"ink":1,"clay":1,"wood":1},"students":{"ava":[["ink",4],["wood",1]],"ben":[["clay",3],["ink",5]],"cy":[["clay",6]],"dee":[["wood",0]]}},
+   "expected":{"rosters":{"ink":["ben"],"clay":["cy"],"wood":["ava"]},"unplaced":["dee"]}},
+  {"request":{"seats":{"a":2,"b":1},"students":{"z":[["a",8]],"m":[["a",6]],"j":[["a",6],["b",10]],"d":[]}},
+   "expected":{"rosters":{"a":["z","j"],"b":[]},"unplaced":["d","m"]}},
+  {"request":{"seats":{"a":0,"b":1},"students":{"p":[["a",9],["b",0]],"q":[["a",10]]}},
+   "expected":{"rosters":{"a":[],"b":["p"]},"unplaced":["q"]}},
+  {"request":{"seats":{"a":3},"students":{}},"expected":{"rosters":{"a":[]},"unplaced":[]}}
+]

@@ -1,0 +1,9 @@
+[
+  {"request":{"capacity":5,"events":[["add","N","a",3],["add","S","b",2],["add","N","c",8]]},
+   "expected":[["N",[["a",3],["c",2]]],["N",[["c",5]]],["S",[["b",2]]],["N",[["c",1]]]]},
+  {"request":{"capacity":4,"events":[["add","z","p",1],["add","a","q",2],["add","z","p",2],["depart"],["add","a","r",4],["send","a"]]},
+   "expected":[["z",[["p",1],["p",2]]],["a",[["q",2]]],["a",[["r",4]]]]},
+  {"request":{"capacity":3,"events":[["add","W","x",1],["add","E","y",1],["send","E"],["send","E"],["add","W","z",2]]},
+   "expected":[["E",[["y",1]]],["W",[["x",1],["z",2]]]]},
+  {"request":{"capacity":1,"events":[["depart"],["send","W"]]},"expected":[]}
+]
