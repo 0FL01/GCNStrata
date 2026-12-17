@@ -31,10 +31,15 @@ def function(item):
     return fn
 
 
+def default_if_null(obj, key, default):
+    value = obj.get(key)
+    return default if value is None else value
+
+
 def tools_for(request):
-    choice = request.get('tool_choice', 'auto')
+    choice = default_if_null(request, 'tool_choice', 'auto')
     require(choice in ('auto', 'none'), 'only auto and none tool_choice are supported')
-    tools = request.get('tools', [])
+    tools = default_if_null(request, 'tools', [])
     require(isinstance(tools, list))
     result = []
     names = set()
@@ -42,8 +47,8 @@ def tools_for(request):
         fn = function(tool)
         require(fn['name'] not in names, 'duplicate tool name')
         names.add(fn['name'])
-        description = fn.get('description', '')
-        parameters = fn.get('parameters', {})
+        description = default_if_null(fn, 'description', '')
+        parameters = default_if_null(fn, 'parameters', {})
         require(isinstance(description, str) and isinstance(parameters, dict))
         result.append({'type': 'function', 'function': {
             'name': fn['name'], 'description': description, 'parameters': parameters}})
@@ -57,6 +62,8 @@ def chunks(message, assistant):
     reasoning = message.get('reasoning_content')
     if reasoning is None:
         reasoning = message.get('reasoning')
+    elif message.get('reasoning') is not None:
+        require(reasoning == message['reasoning'], 'conflicting reasoning fields')
     if reasoning:
         require(assistant and isinstance(reasoning, str))
         yield 'thinking', reasoning
@@ -220,6 +227,9 @@ class Output:
         self.name = ''
         self.index = -1
         self.reasoning_tokens = 0
+        self.reasoning_tail = []
+        self.content_prefix = []
+        self.has_content = False
 
     def _emit(self, value, final=False):
         if self.stops:
@@ -240,11 +250,41 @@ class Output:
             return []
         if self.mode == 'args':
             return [{'tool_calls': [{'index': self.index, 'function': {'arguments': value}}]}] if value else []
-        if not value:
-            return []
+        # Match stops before deferring whitespace. Never trim argument
+        # fragments or indentation/trailing newlines in standalone code.
         if self.mode == 'reasoning':
-            return [{'reasoning_content': value, 'reasoning': value}]
-        return [{'content': value}]
+            text = value.rstrip()
+            tail = value[len(text):]
+            if text and self.reasoning_tail:
+                text = ''.join(self.reasoning_tail) + text
+                self.reasoning_tail.clear()
+            if tail:
+                self.reasoning_tail.append(tail)
+            deltas = [{'reasoning_content': text, 'reasoning': text}] if text else []
+        else:
+            if self.allow_tools and not self.has_content and value:
+                if value.isspace():
+                    self.content_prefix.append(value)
+                    value = ''
+                else:
+                    self.has_content = True
+                    value = ''.join(self.content_prefix) + value
+                    self.content_prefix.clear()
+            deltas = [{'content': value}] if value else []
+        if self.stopped:
+            deltas.extend(self._flush_whitespace())
+        return deltas
+
+    def _flush_whitespace(self):
+        deltas = []
+        if self.content_prefix:
+            deltas.append({'content': ''.join(self.content_prefix)})
+            self.content_prefix.clear()
+        if self.reasoning_tail:
+            text = ''.join(self.reasoning_tail)
+            deltas.append({'reasoning_content': text, 'reasoning': text})
+            self.reasoning_tail.clear()
+        return deltas
 
     def _begin_args(self):
         if not self.name.strip():
@@ -256,7 +296,8 @@ class Output:
                                 'function': {'name': self.name.strip(), 'arguments': ''}}]}
 
     def finish(self):
-        return self._emit(self.decoder.decode(b'', final=True), final=True)
+        # Length cutoff: the final text or thinking prefix may be resumed.
+        return [*self._emit(self.decoder.decode(b'', final=True), final=True), *self._flush_whitespace()]
 
     def feed(self, token):
         if not 0 <= token < len(self.tok.raw):
@@ -273,11 +314,15 @@ class Output:
                     return []
                 return [self._begin_args(), *self._emit('{' + args)]
             return self._emit(value)
-        deltas = self.finish()
-        self.decoder.reset()
         special = self.tok.special
+        deltas = self._emit(self.decoder.decode(b'', final=True), final=True)
+        self.decoder.reset()
         if token == self.tok.eos and self.mode == 'name':
             raise EngineError()
+        if token in (self.tok.eos, special['[/THINK]'], special['[TOOL_CALLS]']):
+            self.reasoning_tail.clear()
+        if token == self.tok.eos:
+            deltas.extend(self._flush_whitespace())
         if self.done or token == self.tok.eos:
             self.done = True
         elif token == special['[THINK]'] and self.mode in ('content', 'reasoning'):
@@ -288,6 +333,7 @@ class Output:
             if not self.allow_tools:
                 self.done = self.stopped = True
             else:
+                self.content_prefix.clear()
                 self.mode = 'name'
                 self.name = ''
         elif token == special['[ARGS]'] and self.mode == 'name':
