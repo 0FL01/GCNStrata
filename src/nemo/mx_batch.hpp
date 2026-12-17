@@ -127,6 +127,57 @@ __global__ void mx_project_batch(const void* __restrict__ weights, const unsigne
     }
 }
 
+const bool pair48 = [] {
+    const char* mode = std::getenv("NEMO_PAIR48");
+    return mode && std::string(mode) == "1";
+}();
+
+// Down only: eight waves share one complete K panel (17 KiB for two
+// picks). Each wave still owns two rows with the original 64-lane tree.
+// Four pairs of waves copy the four digit planes, contiguous within a
+// wave. The first two pairs also copy one scale plane each.
+constexpr int pair48_threads = 512;
+template<bool Plane>
+__global__ void __attribute__((amdgpu_flat_work_group_size(1,512)))
+mx_down48(const void* __restrict__ weights, const unsigned* __restrict__ tiles,
+          const Packed* __restrict__ packed, float* __restrict__ y) {
+    constexpr int blocks = hidden/32, rows = 2*(pair48_threads/64);
+    static_assert(blocks == 128 && pair48_threads == 4*blocks && latent % rows == 0);
+    using Panel = ActivationRow<blocks>;
+    __shared__ Panel panel[2];
+    unsigned tile = tiles[blockIdx.y];
+    if (tile == ~0u) return;
+    unsigned pair = tile & ((1u << pair_bits)-1);
+    int slot[2] = {int(pair % pair_radix), int(pair / pair_radix)};
+    bool two = slot[0] != slot[1];
+    auto* x = reinterpret_cast<const Panel*>(packed);
+    int t = threadIdx.x, p = t/blocks, k = t%blocks;
+    panel[0].digit[p][k] = x[slot[0]].digit[p][k];
+    if (two) panel[1].digit[p][k] = x[slot[1]].digit[p][k];
+    if (p == 0 || (two && p == 1))
+        panel[p].scale[k] = x[p ? slot[1] : slot[0]].scale[k];
+    __syncthreads();
+
+    int lane = t%64, row = blockIdx.x*rows + 2*(t/64);
+    int base = (int(tile >> pair_bits)*latent + row)*blocks;
+    const int input[2] = {0, 1};
+    float v[2][2] = {};
+#pragma unroll 1
+    for (int b = lane; b < blocks; b += 64) {
+        if (two) mx_step<blocks, 2, Plane>(weights, base+b, panel, input, b, v);
+        else mx_step<blocks, 1, Plane>(weights, base+b, panel, input, b, v);
+    }
+#pragma unroll
+    for (int i = 0; i < 2; ++i) {
+        if (i && !two) continue;
+#pragma unroll
+        for (int r = 0; r < 2; ++r) {
+            float sum = sum_wave(v[i][r]);
+            if (!lane) y[slot[i]*latent + row+r] = sum;
+        }
+    }
+}
+
 template<bool Plane>
 void mx_batch_pair(const void* up, const void* down, BatchScratch& b, int n, hipStream_t s) {
     int count = n*picks, limit = mx_tile_bound(count);
@@ -140,6 +191,11 @@ void mx_batch_pair(const void* up, const void* down, BatchScratch& b, int n, hip
     HIP_OK(hipGetLastError());
     pack<hidden/32, true><<<count*hidden/64, 64, 0, s>>>(b.h, b.packed);
     HIP_OK(hipGetLastError());
-    mx_project_batch<false, Plane><<<dg, 128, 0, s>>>(down, b.tiles, b.packed, b.rows);
+    if (pair48) {
+        dim3 grid(latent/(2*(pair48_threads/64)), limit);
+        mx_down48<Plane><<<grid, pair48_threads, 0, s>>>(down, b.tiles, b.packed, b.rows);
+    } else {
+        mx_project_batch<false, Plane><<<dg, 128, 0, s>>>(down, b.tiles, b.packed, b.rows);
+    }
     HIP_OK(hipGetLastError());
 }
