@@ -551,7 +551,17 @@ bool try_qwen4_bucket(const Qwen4BucketRequest& r, void* stream,
         q8_bytes(r.tokens*8,2048) != detail::qwen4_bucket_q8(r.tokens*8,2048) ||
         q8_bytes(r.tokens*8,512) != detail::qwen4_bucket_q8(r.tokens*8,512)) return false;
     const auto& d = ggml_cuda_info().devices[ggml_cuda_get_device()];
-    auto select = [&](int type, int rows) { return qwen4_bucket_select(type,rows,d.cc,d.smpbo); };
+    // Dense J24 spills even after the uniform loader. Merge into J32,
+    // including the Direct planner's padded 9..16 groups. Only the tile
+    // selector changes; each expert keeps its absolute bounds and prefix.
+    static const bool wide = [] {
+        const char* v = std::getenv("STRATA_PLANE63_WIDE");
+        return v && !std::strcmp(v, "1") && plane63_mmq_mode() == 1;
+    }();
+    auto select = [&](int type, int rows) {
+        if (wide && type == GGML_TYPE_Q8_0 && rows > 8 && rows <= 24) rows = 32;
+        return qwen4_bucket_select(type,rows,d.cc,d.smpbo);
+    };
     Qwen4BucketSet gu, down;
     // No enqueue until both complete plans have passed. In particular, a bad
     // down tile must not leave GU writes before the grouped fallback.
