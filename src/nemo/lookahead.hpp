@@ -52,6 +52,7 @@ struct Lookahead {
         (void)hipStreamDestroy(stream);
         std::cerr<<"mtp_verified="<<attempts<<" accepted="<<accepted<<'\n';
     }
+    void reset_policy() { window=hits=cooldown=0; }
     void observe(bool hit) {
         ++attempts; accepted+=hit; hits+=hit;
         if (++window==16) {

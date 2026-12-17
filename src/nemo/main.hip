@@ -647,7 +647,13 @@ void serve(Session& session) {
     while (std::getline(std::cin,line)) {
         std::istringstream in(line); std::string cmd; in>>cmd;
         if (cmd=="Q" && end(in)) break;
-        if (cmd=="R" && end(in)) { pending.clear(); session.rewind(0); std::cout<<"OK"<<std::endl; continue; }
+        if (cmd=="R" && end(in)) {
+            pending.clear();
+            session.rewind(0);
+            if (session.draft) session.draft->reset_policy();
+            std::cout<<"OK"<<std::endl;
+            continue;
+        }
         if (cmd=="X" && end(in)) { pending.clear(); std::cout<<"OK 0"<<std::endl; continue; }
         if (cmd=="P") {
             Tokens ids; int id;
