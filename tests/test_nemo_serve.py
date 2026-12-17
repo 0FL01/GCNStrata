@@ -272,7 +272,33 @@ class OracleTests(Fixture):
             with self.assertRaisesRegex(RuntimeError, 'consecutive'):
                 run(baseline, gap=True)
             with self.assertRaisesRegex(RuntimeError, 'counter step'):
-                speculation.sample_reply('T 12 3 2', (1, 1))
+                speculation.sample_reply('T 12 3 2', (1, 1), stats=True, first=False)
+
+    def test_sample_transcripts(self):
+        from tools.nemo_oracle.speculation import sample_reply
+
+        legacy, zero = 'T 12', 'T 12 0 0'
+        for replies, valid in (([legacy, legacy], True),
+                               ([zero, zero, 'T 12 1 1', 'T 12 1 1', 'T 12 2 1'], True),
+                               (['T 12 1 0'], False), (['T 12 1 1'], False),
+                               ([zero, legacy], False), ([legacy, zero], False),
+                               ([zero, 'T 12 2 1'], False), ([zero, 'T 12 0 1'], False)):
+            with self.subTest(replies=replies):
+                engine = Engine.__new__(Engine)
+                engine._round_trip = Mock(side_effect=['OK 0', *replies])
+                engine.prefill([1], lambda: None)
+                counters = (0, 0)
+                stats = replies[0] != legacy
+                for i, reply in enumerate(replies):
+                    if not valid and i == len(replies) - 1:
+                        with self.assertRaises(EngineError):
+                            engine.sample(0, 1, 1, i)
+                        with self.assertRaises(RuntimeError):
+                            sample_reply(reply, counters, stats=stats, first=i == 0)
+                        break
+                    token, counters, _ = sample_reply(reply, counters, stats=stats, first=i == 0)
+                    self.assertEqual(engine.sample(0, 1, 1, i), token)
+                    self.assertEqual((engine.drafts_offered, engine.drafts_accepted), counters)
 
     def test_retrieval_segment_hashes(self):
         from tools.nemo_oracle import retrieval

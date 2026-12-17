@@ -4,19 +4,6 @@ using plane_detail::Inputs;
 using plane_detail::Octet;
 using Quad = float __attribute__((ext_vector_type(4)));
 
-// Four wave64s share a 512-column X panel. In the 8x8 tile each wave
-// reuses two weight octets across eight tokens, and each X octet feeds
-// eight rows. Separate float4 planes keep adjacent LDS accesses contiguous.
-// NEMO_MM: eight waves, one X token per wave, 16 or 32 output rows.
-// Keep the small tile available to trade reuse for VGPR occupancy.
-const int mm_rows = [] {
-    const char* mode = std::getenv("NEMO_MM");
-    if (!planes || !mode) return 0;
-    const std::string tile(mode);
-    if (tile == "16") return 2;
-    return tile == "1" || tile == "32" ? 4 : 0;
-}();
-
 // Bulk prefill: 16 tokens x 16 rows, 32 KiB LDS, 32 accumulators/lane.
 const bool use_reg = [] {
     const char* mode = std::getenv("NEMO_REG");
@@ -28,6 +15,9 @@ const bool use_dpp = [] {
     return mode && std::string(mode) == "1";
 }();
 
+// Four wave64s share a 512-column X panel. In the 8x8 tile each wave
+// reuses two weight octets across eight tokens, and each X octet feeds
+// eight rows. Separate float4 planes keep adjacent LDS accesses contiguous.
 template<bool Dpp, int Rows, int Tokens, bool Full, int Waves = 4>
 __global__ void __launch_bounds__(64 * Waves) project(const Octet* __restrict__ q,
         const __half* __restrict__ d, const Inputs* __restrict__ x,
@@ -52,7 +42,7 @@ __global__ void __launch_bounds__(64 * Waves) project(const Octet* __restrict__ 
         }
         // Issue X loads before waiting for readers of the old panel.
         if constexpr (Waves == 8) {
-            static_assert(Full && (Tokens == 8 || Tokens == 16));
+            static_assert(Full && Tokens == 16);
             // Duplicate the last valid token only for discarded outputs.
             // Two contiguous 1 KiB reads instead of stride-32 float4s.
             // Each pair of loader lanes supplies one compute lane. Swap
@@ -136,15 +126,11 @@ __global__ void __launch_bounds__(64 * Waves) project(const Octet* __restrict__ 
     for (int t = 0; t < Tokens; ++t) {
 #pragma unroll
         for (int r = 0; r < Rows; ++r) {
-            if ((!Full || Waves == 8) && first+t >= n) continue;
+            if (!Full && first+t >= n) continue;
             if (!Full && row+r >= out) continue;
             float sum = acc[t][r];
             if constexpr (Dpp) {
-                // Fold across DPP rows first. Only lanes 0..15 feed lane zero
-                // through the remaining 8,4,2,1 stages of the same tree.
-                sum += __shfl_down(sum, 32, 64);
-                sum += __shfl_down(sum, 16, 64);
-                sum = dot_detail::reduce_first(sum);
+                sum = plane_detail::reduce_first(sum);
             } else {
                 for (int delta = 32; delta; delta >>= 1)
                     sum += __shfl_down(sum, delta, 64);
@@ -162,11 +148,6 @@ void launch(const void* w, const float* x, float* y, int in, int out, int n, hip
     auto* a = reinterpret_cast<const Inputs*>(x);
     if (use_reg && n >= 16 && out >= 128 && cols%64 == 0 && out%16 == 0) {
         project<true,2,16,true,8><<<dim3(out/16,(n+15)/16),512,0,s>>>(q,d,a,y,cols,out,n);
-    } else if (mm_rows && n >= 5 && out >= 128 && cols%64 == 0 && out%32 == 0) {
-        if (mm_rows == 4)
-            project<Dpp,4,8,true,8><<<dim3(out/32,(n+7)/8),512,0,s>>>(q,d,a,y,cols,out,n);
-        else
-            project<Dpp,2,8,true,8><<<dim3(out/16,(n+7)/8),512,0,s>>>(q,d,a,y,cols,out,n);
     } else if (out >= 128 && cols%64 == 0 && out%8 == 0 && n%8 == 0) {
         project<Dpp,2,8,true><<<dim3(out/8,n/8),256,0,s>>>(q,d,a,y,cols,out,n);
     } else {
@@ -176,7 +157,6 @@ void launch(const void* w, const float* x, float* y, int in, int out, int n, hip
 } // namespace batch_detail
 
 void q8_batch(const void* w, const float* x, float* y, int in, int out, int n, hipStream_t s) {
-    if (use_dot) return q8_dot(w,x,y,in,out,n,s,dot_tmp);
     if (n == 1) return q8_plane(w,x,y,in,out,s);
     if (batch_detail::use_dpp) batch_detail::launch<true>(w,x,y,in,out,n,s);
     else batch_detail::launch<false>(w,x,y,in,out,n,s);

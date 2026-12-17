@@ -14,6 +14,7 @@ forces CDF, TOPK and PIPE_KV off for the reference and on for the MTP process.
 --state compares committed target SHA-256 after prompts, cancel and decode
 segments, and draft cache SHA-256 across equivalent boundaries within MTP.
 Requires Linux AF_ALG sha256. Digest work is outside timings.
+--malformed with --state also checks command rejection and unchanged digests.
 NEMO_DECODE_GRAPH=1 enables graph replay only in the MTP process, so the
 reference always executes eager blocks.
 """
@@ -65,20 +66,19 @@ def compare(name, got, expected):
     check(len(got) == len(expected), f'{name}: got {len(got)} ids, expected {len(expected)}')
 
 
-def sample_reply(reply, previous):
+def sample_reply(reply, previous, *, stats, first):
     fields = reply.split()
-    check(len(fields) in (2, 4) and fields[0] == 'T' and all(v.isdigit() for v in fields[1:]),
+    check(len(fields) == (4 if stats else 2) and fields[0] == 'T' and all(v.isdigit() for v in fields[1:]),
           f'invalid sample: {reply}')
-    if len(fields) == 2:
-        check(previous == (0, 0), 'missing draft counters')
+    if not stats:
         return int(fields[1]), previous, None
     offered, accepted = map(int, fields[2:])
     attempts, hits = offered - previous[0], accepted - previous[1]
-    check(0 <= hits <= attempts <= 1, f'invalid draft counter step: {reply}')
+    check(0 <= hits <= attempts <= (0 if first else 1), f'invalid draft counter step: {reply}')
     return int(fields[1]), (offered, accepted), bool(hits) if attempts else None
 
 
-def exercise(proc, tok, inputs, limit, reference, *, extended=False, states=None):
+def exercise(proc, tok, inputs, limit, reference, *, extended=False, states=None, malformed=False):
     mode = 'off' if reference is None else 'on'
     outputs = {}
     seconds = 0.0
@@ -122,6 +122,18 @@ def exercise(proc, tok, inputs, limit, reference, *, extended=False, states=None
                 check(draft_states[prior] == draft, f'{name} vs {prior}: draft cache mismatch')
             draft_states[name] = draft
 
+    def reject_invalid():
+        # Probe both a ready prompt and a live, unverified proposal. Compare
+        # committed state only; the next valid command must still work.
+        commands = ('D', 'J') if reference is not None else ('D',)
+        before = [exchange(cmd) for cmd in commands]
+        for bad in ('S 0 1 1 42.5', 'S 0 1 1 -1', 'S 0 1 1 18446744073709551616',
+                    'S 0+1 1 42', 'S 0 1 1 42 0 extra', 'P 1+2', 'P 1 2x'):
+            proc.stdin.write(bad + '\n')
+            proc.stdin.flush()
+            check(proc.stdout.readline().strip() == 'ERR invalid command or context', f'accepted {bad}')
+            check([exchange(cmd) for cmd in commands] == before, f'state changed after {bad}')
+
     def prompt(name, ids, reused, cancel=False):
         reply = exchange('P ' + ' '.join(map(str, ids)))
         cursor = reused
@@ -154,7 +166,7 @@ def exercise(proc, tok, inputs, limit, reference, *, extended=False, states=None
             else:
                 command = 'S 0 1 1 0'
             reply = exchange(command)
-            token, counters, hit = sample_reply(reply, counters)
+            token, counters, hit = sample_reply(reply, counters, stats=reference is not None, first=i == 0)
             if last and hit is not None:
                 transitions[int(hit)] += 1
             last = hit
@@ -179,9 +191,13 @@ def exercise(proc, tok, inputs, limit, reference, *, extended=False, states=None
     prefix, a, b, turn = inputs
     prompt('shared', prefix, 0)
     prompt('branch_a', a, len(prefix))
+    if malformed:
+        reject_invalid()
     # Interrupt the very first proposal before it can be verified. An exact
     # P must roll back provisional stages even though every visible id matches.
     first = decode('first', 1)
+    if malformed:
+        reject_invalid()
     check(first != [tok.eos], 'need a nonempty completion')
     prompt('checkpoint', a + first, len(a)+1)
     original = first + decode('tail', limit-1)
@@ -263,7 +279,7 @@ def run(args, tok, inputs, reference=None, *, states=None):
         try:
             check(proc.stdout.readline() == 'READY\n', 'engine not ready')
             outputs, elapsed = exercise(proc, tok, inputs, args.tokens, reference,
-                                        extended=args.extended, states=states)
+                                        extended=args.extended, states=states, malformed=args.malformed)
             proc.communicate('Q\n', timeout=60)
             check(proc.returncode == 0, f'engine exit {proc.returncode}')
         finally:
@@ -293,7 +309,10 @@ def main():
     parser.add_argument('--tokens', type=int, default=128)
     parser.add_argument('--extended', action='store_true', help='check mixed CDF replay and PIPE_KV overwrite')
     parser.add_argument('--state', action='store_true', help='compare target state and MTP cache digests')
+    parser.add_argument('--malformed', action='store_true', help='test invalid commands (requires --state)')
     args = parser.parse_args()
+    if args.malformed and not args.state:
+        parser.error('--malformed requires --state')
     if args.tokens < 2 or not 2048 < args.ctx <= 350000:
         parser.error('need tokens >= 2 and 2048 < ctx <= 350000')
     tok = Tekken(args.model)
@@ -308,7 +327,7 @@ def main():
             parser.error('--extended needs NEMO_CHUNK > 2 * NEMO_MICRO')
         if len(inputs[1]) + args.tokens + 1 + len(inputs[3]) + 2 * micro > args.ctx:
             parser.error('increase --ctx for the multi-tile sibling')
-    report('input', **{k: v for k, v in vars(args).items() if k not in ('extended', 'state') or v})
+    report('input', **{k: v for k, v in vars(args).items() if k not in ('extended', 'state', 'malformed') or v})
     states = {} if args.state else None
     reference, off = run(args, tok, inputs, states=states)
     _, on = run(args, tok, inputs, reference, states=states)

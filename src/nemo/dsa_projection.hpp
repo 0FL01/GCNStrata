@@ -1,7 +1,7 @@
 #pragma once
 
-// Included inside nemo::dsa_detail. Raw Q8 and activation DOT keep their own paths.
-const bool fuse_projection = planes && !use_dot && [] {
+// Included inside nemo::dsa_detail. Raw Q8 keeps its own path.
+const bool fuse_projection = planes && [] {
     const char* value = std::getenv("NEMO_DSA_FUSE");
     return value && value[0] == '1' && !value[1];
 }();

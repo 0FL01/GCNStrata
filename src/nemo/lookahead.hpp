@@ -21,7 +21,7 @@ struct Lookahead {
     static constexpr int blocks=width/32;
     std::vector<QBlock> rows;
     QBlock* encoded;
-    float *h,*e,*logits,*dot_buf=nullptr;
+    float *h,*e,*logits;
     std::vector<float> scores;
     hipStream_t stream{};
     uint64_t attempts=0,accepted=0;
@@ -35,7 +35,6 @@ struct Lookahead {
         // Model mapping outlives all streams and munmap releases the lock.
         if (std::getenv("NEMO_LOCK_EMBED") && ::mlock(table,model.bytes("token_embd.weight")))
             throw std::runtime_error("Nemo: cannot lock MTP embedding table");
-        if (use_dot) dot_buf=layer.alloc(2000000);
         encoded=static_cast<QBlock*>(layer.reserve(rows.size()*sizeof(QBlock)));
         h=layer.alloc(tile_rows*width); e=layer.alloc(tile_rows*width);
         HIP_OK(hipStreamCreateWithFlags(&stream,hipStreamNonBlocking));
@@ -72,7 +71,6 @@ struct Lookahead {
     }
     void prepare(const float* hidden,const int* ids,int n) {
         owner.select();
-        dot_tmp=dot_buf;
         for (int i=0;i<n;++i) std::copy_n(table+size_t(ids[i])*blocks,blocks,rows.data()+i*blocks);
         HIP_OK(hipMemcpyAsync(encoded,rows.data(),n*blocks*sizeof(QBlock),hipMemcpyHostToDevice,stream));
         HIP_OK(hipMemcpyAsync(h,hidden,n*width*4,hipMemcpyHostToDevice,stream));
@@ -82,7 +80,7 @@ struct Lookahead {
         HIP_OK(hipGetLastError());
         if (split) {
             winner=split->project(mtp.x,stream);
-            owner.select(); dot_tmp=dot_buf;
+            owner.select();
             return;
         }
         HIP_OK(hipMemcpyAsync(handoff.data(),mtp.x,width*4,hipMemcpyDeviceToHost,stream));
@@ -96,7 +94,6 @@ struct Lookahead {
         else HIP_OK(hipMemcpyAsync(scores.data(),logits,vocab*4,hipMemcpyDeviceToHost,projection));
         HIP_OK(hipStreamSynchronize(projection));
         owner.select();
-        dot_tmp=dot_buf;
     }
     void append(const float* hidden,const int* ids,int pos,int n) {
         prepare(hidden,ids,n);

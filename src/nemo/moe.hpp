@@ -282,24 +282,19 @@ __device__ __forceinline__ float block_dot(const void* weights, int wi, const fl
     return scale * (0.5f * dot);
 }
 
-#include "mx_group.hpp"
-
 // Up: 8 lanes x 3 blocks. Down: 64 lanes x 2 blocks. Each grid.y slice
 // processes one chosen expert, grid.z indexes tokens. The up projection
 // shares one latent input across all picks; down reads one input per pick.
-template<bool up, bool plane, bool grouped = false>
+template<bool up, bool plane>
 __global__ void project(const void* weights, const int* ids, const float* x,
                         const Packed* packed, float* y) {
     constexpr int rows = up ? hidden : latent, blocks = (up ? latent : hidden) / 32;
     constexpr int lanes = up ? 8 : 64;
-    int index = grouped ? blockIdx.y : blockIdx.z * picks + blockIdx.y;
-    Pick pick = resolve_pick<grouped>(ids, index);
-    int k = pick.slot;
-    int input = up ? (grouped ? k / picks : int(blockIdx.z)) : k;
-    int block = grouped ? GroupGrid<up>::block() : blockIdx.x;
+    int k = blockIdx.z * picks + blockIdx.y;
+    int input = up ? int(blockIdx.z) : k;
     int lane = threadIdx.x % lanes;
-    int row = (block * 128 + threadIdx.x) / lanes;
-    int base = (pick.expert * rows + row) * blocks;
+    int row = (blockIdx.x * 128 + threadIdx.x) / lanes;
+    int base = (ids[k] * rows + row) * blocks;
     float v = 0.f;
 #pragma unroll
     for (int j = 0; j < blocks / lanes; ++j) {
@@ -311,69 +306,21 @@ __global__ void project(const void* weights, const int* ids, const float* x,
     if (lane == 0) y[k*rows + row] = up ? activate(v) : v;
 }
 
-#ifndef NEMO_MOE_FP32
-// Down has no intra-wave activation broadcast: one 64-lane wave per row
-// reads 8.5 KiB of digits/scales for just 2.125 KiB of MX. Unroll rows
-// within a half-input so the identical packed loads can stay in registers.
-// This does not require any overlap between tokens' selected expert sets.
-const int down_rows = [] {
-    const char* mode = std::getenv("NEMO_MX_DOWN_ROWS");
-    if (!mx_plane || !mode) return 1;
-    return std::string(mode) == "4" ? 4 : std::string(mode) == "2" ? 2 : 1;
-}();
-
-template<int Rows, bool grouped = false>
-__global__ void project_down_rows(const void* weights, const int* ids,
-                                  const Packed* __restrict__ packed, float* __restrict__ y) {
-    constexpr int blocks = hidden / 32;
-    static_assert(latent % (2*Rows) == 0 && blocks == 128);
-    Pick pick = resolve_pick<grouped>(ids, blockIdx.y);
-    int k = pick.slot, lane = threadIdx.x & 63;
-    int block = grouped ? GroupGrid<false, Rows>::block() : blockIdx.x;
-    int row = (block * 2 + threadIdx.x / 64) * Rows;
-    int base = (pick.expert * latent + row) * blocks;
-    float v[Rows] = {};
-#pragma unroll 1
-    for (int j = 0; j < blocks / 64; ++j) {
-        int b = lane + j * 64;
-#pragma unroll
-        for (int r = 0; r < Rows; ++r)
-            v[r] += block_dot<blocks, true>(weights, base+r*blocks+b, nullptr, packed, k, b);
-    }
-#pragma unroll
-    for (int r = 0; r < Rows; ++r) {
-        float sum = sum_wave(v[r]);
-        if (!lane) y[k*latent + row+r] = sum;
-    }
-}
-#endif
-
-template<bool plane, bool grouped = false>
+template<bool plane>
 void project_pair(const void* up, const void* down, const int* ids, const float* z,
                   Packed* p, float* h, float* rows, int n, hipStream_t s) {
 #ifndef NEMO_MOE_FP32
     pack<latent/32, plane><<<n*latent/64, 64, 0, s>>>(z, p);
+    HIP_OK(hipGetLastError());
 #endif
-    dim3 ug = grouped ? GroupGrid<true>::grid(n) : dim3(hidden/16, picks, n);
-    project<true, plane, grouped><<<ug, 128, 0, s>>>(up, ids, z, p, h);
+    project<true, plane><<<dim3(hidden/16, picks, n), 128, 0, s>>>(up, ids, z, p, h);
+    HIP_OK(hipGetLastError());
 #ifndef NEMO_MOE_FP32
     pack<hidden/32, plane><<<n*picks*hidden/64, 64, 0, s>>>(h, p);
-    if constexpr (plane) {
-        if (n > 1 && down_rows > 1) {
-            dim3 grid(latent/(2*down_rows), n*picks);
-            if (down_rows == 4) {
-                if constexpr (grouped) grid = GroupGrid<false, 4>::grid(n);
-                project_down_rows<4, grouped><<<grid, 128, 0, s>>>(down, ids, p, rows);
-            } else {
-                if constexpr (grouped) grid = GroupGrid<false, 2>::grid(n);
-                project_down_rows<2, grouped><<<grid, 128, 0, s>>>(down, ids, p, rows);
-            }
-            return;
-        }
-    }
+    HIP_OK(hipGetLastError());
 #endif
-    dim3 dg = grouped ? GroupGrid<false>::grid(n) : dim3(latent/2, picks, n);
-    project<false, plane, grouped><<<dg, 128, 0, s>>>(down, ids, h, p, rows);
+    project<false, plane><<<dim3(latent/2, picks, n), 128, 0, s>>>(down, ids, h, p, rows);
+    HIP_OK(hipGetLastError());
 }
 
 __global__ void mix_norm(const float* rows, const float* weights, const float* norm, float* out) {
@@ -407,8 +354,7 @@ __global__ void add_route(const float* routed, float* y) {
 }
 
 // Structure of arrays: each field starts with n tightly packed token rows.
-template<int batch_capacity>
-struct BatchStorage {
+struct BatchScratch {
     float logits[batch_capacity * experts];
     int ids[batch_capacity * picks];
     float weights[batch_capacity * picks];
@@ -416,39 +362,14 @@ struct BatchStorage {
     float h[batch_capacity * picks * hidden];
     float rows[batch_capacity * picks * latent];
 #ifndef NEMO_MOE_FP32
-    int order[batch_capacity * picks];
+    unsigned tiles[batch_capacity * picks];
     alignas(16) Packed packed[batch_capacity * picks * hidden / 32];
 #endif
 };
-static_assert(sizeof(BatchStorage<max_rows>) <= scratch_words * sizeof(float));
-
-// Host view of one device allocation. The main stream borrows stage scratch;
-// the concurrent route stream needs only the configured storage size.
-struct BatchScratch {
-    float *logits, *weights, *z, *h, *rows;
-    int* ids;
-#ifndef NEMO_MOE_FP32
-    int* order;
-    Packed* packed;
-#endif
-    static size_t bytes() {
-        return tile_rows == max_rows ? sizeof(BatchStorage<max_rows>) : sizeof(BatchStorage<default_rows>);
-    }
-    explicit BatchScratch(void* ptr) {
-        auto bind = [this](auto* b) {
-            logits=b->logits; weights=b->weights; z=b->z; h=b->h; rows=b->rows; ids=b->ids;
-#ifndef NEMO_MOE_FP32
-            order=b->order; packed=b->packed;
-#endif
-        };
-        if (tile_rows == max_rows) bind(static_cast<BatchStorage<max_rows>*>(ptr));
-        else bind(static_cast<BatchStorage<default_rows>*>(ptr));
-    }
-};
+static_assert(sizeof(BatchScratch) <= scratch_words * sizeof(float));
 
 #ifndef NEMO_MOE_FP32
 #include "mx_batch.hpp"
-#include "mx_lds.hpp"
 #endif
 } // namespace moe_detail
 
@@ -463,6 +384,7 @@ struct Dense {
         using namespace moe_detail;
         q8_batch(up, x, batch_h, embed, dense, n, s);
         activate_rows<<<n*dense/256, 256, 0, s>>>(batch_h);
+        HIP_OK(hipGetLastError());
         q8_batch(down, batch_h, y, dense, embed, n, s);
     }
 
@@ -470,6 +392,7 @@ struct Dense {
         using namespace moe_detail;
         q8(up, normalized_ffn, h, embed, dense, s);
         activate_rows<<<dense/256, 256, 0, s>>>(h);
+        HIP_OK(hipGetLastError());
         q8(down, h, y, dense, embed, s);
     }
 };
@@ -481,10 +404,11 @@ struct MoE {
     float *logits, *weights, *z, *h, *rows, *routed, *shared_h;
     int* ids;
     moe_detail::Packed* packed = nullptr;
-    moe_detail::BatchScratch scratch;
+    moe_detail::BatchScratch* scratch;
 
-    explicit MoE(Layer& l): scratch(l.workspace(moe_detail::BatchScratch::bytes()/sizeof(float))) {
+    explicit MoE(Layer& l) {
         using namespace moe_detail;
+        scratch = reinterpret_cast<BatchScratch*>(l.workspace(sizeof(BatchScratch)/sizeof(float)));
         gate = gate_detail::enabled ? gate_detail::load(l, compact_gate) : l.f32("ffn_gate_inp.weight");
         bias = static_cast<const float*>(l.get("ffn_exp_probs_b"));
         norm = static_cast<const float*>(l.get("moe_up_norm.weight"));
@@ -507,9 +431,10 @@ struct MoE {
 #endif
     }
 
-    void route_batch(const float* normalized_shortcut, moe_detail::BatchScratch& b,
-                     int n, hipStream_t s) {
+    void batch(const float* normalized_shortcut, const float* normalized_ffn, float* y,
+               int n, hipStream_t s) {
         using namespace moe_detail;
+        auto& b = *scratch;
         if (gate_detail::enabled) {
             gate_detail::launch(gate, compact_gate, normalized_shortcut, b.logits, b.h, n, s);
         } else if (gate_tile && n >= gate_side) {
@@ -518,21 +443,17 @@ struct MoE {
         } else {
             gate_logits<<<dim3(experts, n), 256, 0, s>>>(gate, normalized_shortcut, b.logits);
         }
+        HIP_OK(hipGetLastError());
         select_experts<<<n, 64, 0, s>>>(b.logits, bias, b.ids, b.weights);
+        HIP_OK(hipGetLastError());
         q8_batch(compress, normalized_shortcut, b.z, embed, latent, n, s);
 #ifdef NEMO_MOE_FP32
         Packed* p = nullptr;
 #else
         Packed* p = b.packed;
-        if (mx_lds && n >= 64) {
-            auto pair = mx_plane ? mx_lds_pair<true> : mx_lds_pair<false>;
-            pair(up, down, b, n, s);
-        } else if (mx_batch && n >= 64) {
+        if (mx_batch && n >= 64) {
             auto pair = mx_plane ? mx_batch_pair<true> : mx_batch_pair<false>;
             pair(up, down, b, n, s);
-        } else if (mx_group && n >= 64) {
-            group_picks<<<1, experts, 0, s>>>(b.ids, b.order, n*picks);
-            project_pair<true, true>(up, down, b.order, b.z, p, b.h, b.rows, n, s);
         } else
 #endif
         {
@@ -540,29 +461,19 @@ struct MoE {
             pair(up, down, b.ids, b.z, p, b.h, b.rows, n, s);
         }
         mix_norm<<<n, 256, 0, s>>>(b.rows, b.weights, norm, b.z);
+        HIP_OK(hipGetLastError());
 
         // The expert hidden rows are dead; publish the expanded route here.
         q8_batch(expand, b.z, b.h, latent, embed, n, s);
-    }
-
-    void finish_batch(const float* normalized_ffn, float* y, const float* route_out,
-                      int n, hipStream_t s, hipEvent_t ready=nullptr) {
-        using namespace moe_detail;
-        // Always use main-stream scratch. Serial execution also stores the
-        // route in its first n*embed elements, so skip those until the add.
+        // Keep the route in the first n*embed elements until the add.
         static_assert(embed + hidden <= picks * hidden);
-        float* shared = scratch.h + n*embed;
+        float* shared = b.h + n*embed;
         q8_batch(shared_up, normalized_ffn, shared, embed, hidden, n, s);
         activate_rows<<<n*hidden/256, 256, 0, s>>>(shared);
+        HIP_OK(hipGetLastError());
         q8_batch(shared_down, shared, y, hidden, embed, n, s);
-        if (ready) HIP_OK(hipStreamWaitEvent(s,ready,0));
-        add_route<<<n*embed/256, 256, 0, s>>>(route_out, y);
-    }
-
-    void batch(const float* normalized_shortcut, const float* normalized_ffn, float* y,
-               int n, hipStream_t s) {
-        route_batch(normalized_shortcut, scratch, n, s);
-        finish_batch(normalized_ffn, y, scratch.h, n, s);
+        add_route<<<n*embed/256, 256, 0, s>>>(b.h, y);
+        HIP_OK(hipGetLastError());
     }
 
     void route(const float* normalized_shortcut, hipStream_t s) {
@@ -571,11 +482,14 @@ struct MoE {
             gate_detail::launch(gate, compact_gate, normalized_shortcut, logits, nullptr, 1, s);
         else
             gate_logits<<<experts, 256, 0, s>>>(gate, normalized_shortcut, logits);
+        HIP_OK(hipGetLastError());
         select_experts<<<1, 64, 0, s>>>(logits, bias, ids, weights);
+        HIP_OK(hipGetLastError());
         q8(compress, normalized_shortcut, z, embed, latent, s);
         auto pair = mx_plane ? project_pair<true> : project_pair<false>;
         pair(up, down, ids, z, packed, h, rows, 1, s);
         mix_norm<<<1, 256, 0, s>>>(rows, weights, norm, z);
+        HIP_OK(hipGetLastError());
         q8(expand, z, routed, latent, embed, s);
     }
 
@@ -584,9 +498,11 @@ struct MoE {
         using namespace moe_detail;
         q8(shared_up, normalized_ffn, shared_h, embed, hidden, s);
         activate_rows<<<hidden/256, 256, 0, s>>>(shared_h);
+        HIP_OK(hipGetLastError());
         q8(shared_down, shared_h, y, hidden, embed, s);
         if (ready) HIP_OK(hipStreamWaitEvent(s,ready,0));
         add_route<<<embed/256, 256, 0, s>>>(routed, y);
+        HIP_OK(hipGetLastError());
     }
 
     void run(const float* normalized_shortcut, const float* normalized_ffn, float* y, hipStream_t s) {

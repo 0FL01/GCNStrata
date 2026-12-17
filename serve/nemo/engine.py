@@ -22,6 +22,7 @@ class Engine:
     def __init__(self, binary, model, ctx):
         self.ctx = ctx
         self.drafts_offered = self.drafts_accepted = 0
+        self._stats_reply = None
         self.lock = threading.Lock()
         env = os.environ.copy()
         env.pop('STRATA_API_KEY', None)
@@ -95,19 +96,25 @@ class Engine:
         # Native counters are relative to P, including manually stepped P/C/X.
         if line.startswith('P '):
             self.drafts_offered = self.drafts_accepted = 0
+            self._stats_reply = None
         answer = self._round_trip((line + '\n').encode('ascii'), COMMAND_TIMEOUT_S)
         fields = answer.split()
         # Legacy engines and non-MTP sessions reply with just T <token>.
         extended = len(fields) == 4 and fields[0] == 'T' and line.startswith('S ')
         if (len(fields) != 2 and not extended) or any(not f.isdigit() or len(f) > 10 for f in fields[1:]):
             raise EngineError()
-        if extended:
-            offered, accepted = map(int, fields[2:])
-            if not 0 <= accepted - self.drafts_accepted <= offered - self.drafts_offered <= 1:
+        if fields[0] == 'T':
+            # None = first sample, False = legacy, True = stats (even 0 0).
+            # P discards any proposal, so only later samples can verify one.
+            first = self._stats_reply is None
+            if not line.startswith('S ') or (not first and extended != self._stats_reply):
                 raise EngineError()
-            self.drafts_offered, self.drafts_accepted = offered, accepted
-        elif fields[0] == 'T' and self.drafts_offered:
-            raise EngineError()
+            if extended:
+                offered, accepted = map(int, fields[2:])
+                if not 0 <= accepted - self.drafts_accepted <= offered - self.drafts_offered <= (0 if first else 1):
+                    raise EngineError()
+                self.drafts_offered, self.drafts_accepted = offered, accepted
+            self._stats_reply = extended
         return fields[0], int(fields[1])
 
     @contextmanager
