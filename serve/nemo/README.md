@@ -18,7 +18,7 @@ inference success. The adapter does not log requests or forward engine stderr.
 
 For production, run `python3 -m serve.nemo --config /configs/nemo.json` with
 one `STRATA_API_KEY` supplied by the service environment. No CLI overrides,
-duplicate or extra fields are allowed. Only the absolute GGUF path varies:
+duplicate or extra fields are allowed. With `NEMO_MTP` present the production executable requires sufficient memlock for the 816 MiB host embedding table. Only the absolute GGUF path varies:
 
 ```json
 {
@@ -70,7 +70,7 @@ duplicate or extra fields are allowed. Only the absolute GGUF path varies:
   half-close; streaming probes it with an SSE comment, but a non-streaming
   client that closes gracefully may still run to completion.
   Cancellation is checked between decode steps and at each native `MORE`
-  prefill boundary (default 1024 tokens, `NEMO_CHUNK` 1–4096, not a wall-clock deadline). The adapter
+  prefill boundary (default 1024 tokens, `NEMO_CHUNK` 1–16384, not a wall-clock deadline). The adapter
   sends `C` to continue or `X` and drains `OK 0` before releasing a cancelled
   session. Older engines without `MORE` still finish prefill before cancelling.
 - `GET /metrics` returns AgentOps-compatible activity and latest successful

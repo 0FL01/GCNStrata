@@ -93,6 +93,10 @@ def parse_args(argv=None):
 
 def main():
     args, keys = parse_args()
+    if args.engine == '/qualified-strata' and 'NEMO_MTP' in os.environ:
+        # Fail closed if the deployed service cannot keep the host embedding
+        # table resident. No lock is needed for target-only GPU lookup.
+        os.environ['NEMO_LOCK_EMBED'] = '1'
 
     def terminate(*_):
         raise KeyboardInterrupt

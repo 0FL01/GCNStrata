@@ -990,7 +990,9 @@ void serve(Session& session) {
 
 int main(int argc,char** argv) try {
     if (argc!=3) throw std::runtime_error("usage: strata-nemo MODEL.gguf CONTEXT");
-    int ctx=std::stoi(argv[2]);
+    std::string cap=argv[2];
+    if (cap.find_first_not_of("0123456789")!=std::string::npos) throw std::runtime_error("expected decimal context");
+    int ctx=std::stoi(cap);
     if (ctx<=0 || ctx>350000) throw std::runtime_error("context outside 1..350000");
     nemo::Model model(argv[1]);
     nemo::Session session(model,ctx);

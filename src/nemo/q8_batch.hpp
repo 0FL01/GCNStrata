@@ -17,6 +17,12 @@ const int mm_rows = [] {
     return tile == "1" || tile == "32" ? 4 : 0;
 }();
 
+// Bulk prefill: 16 tokens x 16 rows, 32 KiB LDS, 32 accumulators/lane.
+const bool use_reg = [] {
+    const char* mode = std::getenv("NEMO_REG");
+    return planes && mode && std::string(mode) == "1";
+}();
+
 const bool use_dpp = [] {
     const char* mode = std::getenv("NEMO_Q8_DPP");
     return mode && std::string(mode) == "1";
@@ -46,19 +52,27 @@ __global__ void __launch_bounds__(64 * Waves) project(const Octet* __restrict__ 
         }
         // Issue X loads before waiting for readers of the old panel.
         if constexpr (Waves == 8) {
-            static_assert(Full && Tokens == 8);
+            static_assert(Full && (Tokens == 8 || Tokens == 16));
             // Duplicate the last valid token only for discarded outputs.
             // Two contiguous 1 KiB reads instead of stride-32 float4s.
             // Each pair of loader lanes supplies one compute lane. Swap
             // banks 0..15 with 16..31 for hi to separate paired writes.
-            const int token = first + wave < n ? first + wave : n-1;
-            const Quad* src = reinterpret_cast<const Quad*>(x + token*cols + base);
-            Quad left = src[lane], right = src[lane+64];
+            Quad left[Tokens/8], right[Tokens/8];
+#pragma unroll
+            for (int j = 0; j < Tokens/8; ++j) {
+                int t = first + wave + 8*j;
+                const Quad* src = reinterpret_cast<const Quad*>(x + (t < n ? t : n-1)*cols + base);
+                left[j] = src[lane];
+                right[j] = src[lane+64];
+            }
             const int half_id = lane & 1;
             const int slot = (lane >> 1) ^ (half_id << 2);
             if (base) __syncthreads();
-            panel[wave][half_id][slot] = left;
-            panel[wave][half_id][slot+32] = right;
+#pragma unroll
+            for (int j = 0; j < Tokens/8; ++j) {
+                panel[wave+8*j][half_id][slot] = left[j];
+                panel[wave+8*j][half_id][slot+32] = right[j];
+            }
         } else {
             Inputs a[Tokens/4];
 #pragma unroll
@@ -73,6 +87,13 @@ __global__ void __launch_bounds__(64 * Waves) project(const Octet* __restrict__ 
                 panel[wave+4*j][1][lane] = a[j].hi;
             }
         }
+        // Decode both signed octets once while the panel is being published.
+        Inputs decoded[Rows];
+        if constexpr (Tokens == 16) {
+#pragma unroll
+            for (int r = 0; r < Rows; ++r)
+                decoded[r] = __builtin_convertvector(weights[r], Inputs);
+        }
         __syncthreads();
         if (!Full && (k >= cols || row >= out)) continue;
 #pragma unroll
@@ -86,10 +107,29 @@ __global__ void __launch_bounds__(64 * Waves) project(const Octet* __restrict__ 
                 float dot = 0;
 #pragma unroll
                 for (int j = 0; j < 8; ++j)
-                    dot = fmaf(float(weights[r][j]), v[j], dot);
+                    dot = fmaf(Tokens == 16 ? decoded[r][j] : float(weights[r][j]), v[j], dot);
                 acc[t][r] = fmaf(scales[r], dot, acc[t][r]);
             }
         }
+    }
+    if constexpr (Tokens == 16) {
+        // Keep the entire wave active through all reductions; mask stores once.
+#pragma unroll
+        for (int t = 0; t < Tokens; ++t) {
+#pragma unroll
+            for (int r = 0; r < Rows; ++r)
+                acc[t][r] = plane_detail::reduce_first(acc[t][r]);
+        }
+        if (!lane) {
+#pragma unroll
+            for (int t = 0; t < Tokens; ++t) {
+                if (first+t >= n) continue;
+#pragma unroll
+                for (int r = 0; r < Rows; ++r)
+                    y[(first+t)*out + row+r] = acc[t][r];
+            }
+        }
+        return;
     }
     // Preserve q8_plane's lane ownership, FMA order and reduction tree.
 #pragma unroll
@@ -120,7 +160,9 @@ void launch(const void* w, const float* x, float* y, int in, int out, int n, hip
     auto* q = static_cast<const Octet*>(w);
     auto* d = reinterpret_cast<const __half*>(q + size_t(out)*cols);
     auto* a = reinterpret_cast<const Inputs*>(x);
-    if (mm_rows && n >= 5 && out >= 128 && cols%64 == 0 && out%32 == 0) {
+    if (use_reg && n >= 16 && out >= 128 && cols%64 == 0 && out%16 == 0) {
+        project<true,2,16,true,8><<<dim3(out/16,(n+15)/16),512,0,s>>>(q,d,a,y,cols,out,n);
+    } else if (mm_rows && n >= 5 && out >= 128 && cols%64 == 0 && out%32 == 0) {
         if (mm_rows == 4)
             project<Dpp,4,8,true,8><<<dim3(out/32,(n+7)/8),512,0,s>>>(q,d,a,y,cols,out,n);
         else
