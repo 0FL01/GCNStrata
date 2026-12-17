@@ -225,6 +225,51 @@ __global__ void choose(const unsigned* hist, int blocks, unsigned* state, int sh
     }
 }
 
+// Decode only: consume the parallel high-byte histogram, then refine the
+// winning prefix in one CTA. Rescan every valid key, even for an all-tie
+// row. No candidate buffer, inter-CTA wait or host-visible fallback.
+__global__ __launch_bounds__(256) void refine55(const unsigned* keys, int n,
+                          const unsigned* hist, int blocks, unsigned* state) {
+    constexpr int stripes = 8, step = 257;
+    __shared__ unsigned bins[stripes*step], tmp[4], cut, need;
+    const int t = threadIdx.x, bin = 255 - t;
+    unsigned prefix = 0, rank = top;
+    for (int shift = 24; shift >= 0; shift -= 8) {
+        unsigned count = 0;
+        if (shift == 24) {
+            for (int b = 0; b < blocks; ++b) count += hist[256*b + bin];
+        } else {
+#pragma unroll
+            for (int j = 0; j < stripes; ++j) bins[j*step+t] = 0;
+            __syncthreads();
+            const unsigned mask = 0xffffff00u << shift;
+#pragma unroll 4
+            for (int i = t; i < n; i += 256) {
+                const unsigned k = keys[i];
+                if ((k & mask) == prefix)
+                    atomicAdd(bins + (t % stripes)*step + ((k >> shift) & 255), 1u);
+            }
+            __syncthreads();
+#pragma unroll
+            for (int j = 0; j < stripes; ++j) count += bins[j*step+bin];
+        }
+        // scan synchronizes all readers before the next LDS reuse. Exactly
+        // one descending bin contains the residual one-based rank.
+        const unsigned end = scan(count, tmp);
+        if (end - count < rank && rank <= end) {
+            cut = prefix | (unsigned(bin) << shift);
+            need = rank - (end - count);
+        }
+        __syncthreads();
+        prefix = cut;
+        rank = need;
+    }
+    if (!t) {
+        state[0] = prefix;
+        state[1] = rank; // earliest threshold ties, as in choose
+    }
+}
+
 // Compact the two sets separately, each in position order. state[1] is
 // precisely the number of earliest threshold ties needed to complete top-k.
 template<bool emit>
@@ -368,6 +413,7 @@ __global__ void merge(const float* partial, int max_tiles, float* out, int count
 #include "dsa_projection.hpp"
 
 const bool tiled_score = std::getenv("NEMO_DSA_TILE") != nullptr;
+const bool select55 = std::getenv("NEMO_SELECT55") != nullptr;
 const bool striped_radix = std::getenv("NEMO_DSA_RADIX") != nullptr;
 } // namespace dsa_detail
 
@@ -443,7 +489,7 @@ struct DSA {
         using namespace dsa_detail;
         project_cache<false>(x, pos, s);
         const int n = pos + 1;
-        if (n > top) select_rows(index, iq, iw, keys, hist, state, selected, n, 1, s);
+        if (n > top) select_rows(index, iq, iw, keys, hist, state, selected, n, 1, s, tiled_score, striped_radix, select55);
         const int count = n > top ? top : n;
         const int tiles = (count + tile-1)/tile;
         attend<false><<<dim3(tiles,heads),64,0,s>>>(q, cache, n > top ? selected : nullptr, count, partial, o);
@@ -456,7 +502,8 @@ struct DSA {
     static void select_rows(const float* index, const float* iq, const float* iw,
                             unsigned* keys, unsigned* hist, unsigned* state, int* selected,
                             int first, int rows, hipStream_t s,
-                            bool tiled = dsa_detail::tiled_score, bool striped = dsa_detail::striped_radix) {
+                            bool tiled = dsa_detail::tiled_score, bool striped = dsa_detail::striped_radix,
+                            bool decode55 = false) {
         using namespace dsa_detail;
         const int last = first + rows - 1;
         const int pitch = (last+31)/32 * 32;
@@ -468,7 +515,10 @@ struct DSA {
         // and the serial sum in choose. Keep the existing scratch upper bound.
         const bool hot = striped && rows > 1 && last >= 65536;
         const int blocks = hot ? 64 : (last >= 65536 ? 256 : (last+255)/256);
-        for (int shift = 24; shift >= 0; shift -= 8) {
+        if (decode55 && rows == 1 && first > top && first <= 24576) {
+            histogram<1><<<blocks,256,0,s>>>(keys, first, hist, state, 24, pitch);
+            refine55<<<1,256,0,s>>>(keys, first, hist, blocks, state);
+        } else for (int shift = 24; shift >= 0; shift -= 8) {
             if (hot) histogram<8><<<dim3(blocks,rows),256,0,s>>>(keys, first, hist, state, shift, pitch);
             else histogram<1><<<dim3(blocks,rows),256,0,s>>>(keys, first, hist, state, shift, pitch);
             choose<<<rows,256,0,s>>>(hist, blocks, state, shift);
