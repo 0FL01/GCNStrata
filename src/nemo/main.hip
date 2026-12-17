@@ -569,7 +569,7 @@ struct Session {
     }
     // Commands run after all stage/prediction joins. Do not discard a proposal
     // or materialize device scores: either would change the next decode path.
-    std::string state_digest() {
+    std::string state_digest(bool draft_only=false) {
         struct FD { int fd; ~FD() { if (fd>=0) ::close(fd); } };
         sockaddr_alg addr{AF_ALG,"hash",0,0,"sha256"};
         FD alg{::socket(AF_ALG,SOCK_SEQPACKET|SOCK_CLOEXEC,0)};
@@ -582,7 +582,6 @@ struct Session {
                 throw std::runtime_error("state digest update failed");
         };
         const uint64_t pos=tokens.size();
-        add(&pos,sizeof(pos));
         std::vector<float> buf(vocab);
         auto device=[&](const float* p,size_t words) {
             while (words) {
@@ -592,21 +591,31 @@ struct Session {
                 p+=n; words-=n;
             }
         };
-        for (auto& stage:stages) {
-            stage->select();
-            // Branch mode leaves active GDP untouched; copy mode mutates it
-            // in place, so only the saved pre-proposal bank is committed.
-            if (tentative>=0 && stage->device<depth && !use_branch) {
-                for (auto [h,copy]:stage->shadow) device(copy,h.count);
-            } else {
-                for (auto& b:stage->blocks) for (Span h:b->l.states) device(h.ptr,h.count);
+        if (draft_only) {
+            // Row t-1 pairs hidden[t-1] with embed[t]. No BOS pair or stale suffix.
+            int saved_device;
+            HIP_OK(hipGetDevice(&saved_device));
+            draft->owner.select();
+            for (Span h:draft->layer.caches) device(h.ptr,(pos-1)*h.count);
+            HIP_OK(hipSetDevice(saved_device));
+        } else {
+            add(&pos,sizeof(pos));
+            for (auto& stage:stages) {
+                stage->select();
+                // Branch mode leaves active GDP untouched; copy mode mutates it
+                // in place, so only the saved pre-proposal bank is committed.
+                if (tentative>=0 && stage->device<depth && !use_branch) {
+                    for (auto [h,copy]:stage->shadow) device(copy,h.count);
+                } else {
+                    for (auto& b:stage->blocks) for (Span h:b->l.states) device(h.ptr,h.count);
+                }
+                for (auto& b:stage->blocks) for (Span h:b->l.caches) device(h.ptr,pos*h.count);
             }
-            for (auto& b:stage->blocks) for (Span h:b->l.caches) device(h.ptr,pos*h.count);
+            add(previous,width*4);
+            if (device_winner<0) add(scores.data(),vocab*4);
+            else if (split) { split->gather(buf.data()); add(buf.data(),vocab*4); }
+            else device(stages[3]->logits,vocab);
         }
-        add(previous,width*4);
-        if (device_winner<0) add(scores.data(),vocab*4);
-        else if (split) { split->gather(buf.data()); add(buf.data(),vocab*4); }
-        else device(stages[3]->logits,vocab);
         unsigned char digest[32];
         if (::read(op.fd,digest,sizeof(digest))!=sizeof(digest))
             throw std::runtime_error("state digest final failed");
@@ -930,6 +939,10 @@ void serve(Session& session) {
         if (cmd=="X" && end(in)) { prompt_ready=false; pending.clear(); std::cout<<"OK 0"<<std::endl; continue; }
         if (state_test && cmd=="D" && end(in) && pending.empty() && !session.tokens.empty()) {
             std::cout<<session.state_digest()<<std::endl;
+            continue;
+        }
+        if (state_test && cmd=="J" && session.draft && end(in) && pending.empty() && !session.tokens.empty()) {
+            std::cout<<session.state_digest(true)<<std::endl;
             continue;
         }
         if (cmd=="P") {

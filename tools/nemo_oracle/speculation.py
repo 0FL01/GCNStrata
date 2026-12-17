@@ -12,7 +12,8 @@ pass.sha256 across invocations to test split-head and branch settings.
 --extended adds mixed sampling replay and multi-tile sibling overwrite. It
 forces CDF, TOPK and PIPE_KV off for the reference and on for the MTP process.
 --state compares committed target SHA-256 after prompts, cancel and decode
-segments (Linux AF_ALG sha256 required). Digest work is outside timings.
+segments, and draft cache SHA-256 across equivalent boundaries within MTP.
+Requires Linux AF_ALG sha256. Digest work is outside timings.
 NEMO_DECODE_GRAPH=1 enables graph replay only in the MTP process, so the
 reference always executes eager blocks.
 """
@@ -90,6 +91,18 @@ def exercise(proc, tok, inputs, limit, reference, *, extended=False, states=None
         check(reply and not reply.startswith('ERR'), f'{mode} {line[0]}: {reply or "EOF"}')
         return reply
 
+    draft_states = {}
+    equivalent = {
+        'checkpoint': 'first', 'restore_a': 'branch_a', 'replay': 'tail',
+        'cancel_cursor': 'cancel', 'rewind_single': 'cancel',
+        'restore_follow': 'resume', 'repeat': 'continuation',
+        'seeded_follow': 'resume', 'repeat_seeded_follow': 'resume', 'repeat_seeded': 'seeded',
+        'mixed_follow': 'resume', 'exact_mixed_follow': 'resume',
+        'cold_shared': 'shared', 'cold_a': 'branch_a', 'reset': 'tail',
+        'uninterrupted': 'resume', 'direct': 'continuation',
+        'repeat_mixed_follow': 'resume', 'repeat_mixed': 'mixed',
+    }
+
     def state(name):
         if states is None:
             return
@@ -97,21 +110,17 @@ def exercise(proc, tok, inputs, limit, reference, *, extended=False, states=None
         check(re.fullmatch('[0-9a-f]{64}', digest), f'{name}: invalid state digest')
         if reference is None:
             # Catch shared replay bugs too, even if both engines agree.
-            equivalent = {
-                'checkpoint': 'first', 'restore_a': 'branch_a', 'replay': 'tail',
-                'cancel_cursor': 'cancel', 'rewind_single': 'cancel',
-                'restore_follow': 'resume', 'repeat': 'continuation',
-                'seeded_follow': 'resume', 'repeat_seeded_follow': 'resume', 'repeat_seeded': 'seeded',
-                'mixed_follow': 'resume', 'exact_mixed_follow': 'resume',
-                'cold_shared': 'shared', 'cold_a': 'branch_a', 'reset': 'tail',
-                'uninterrupted': 'resume', 'direct': 'continuation',
-                'repeat_mixed_follow': 'resume', 'repeat_mixed': 'mixed',
-            }
             if name in equivalent:
                 check(states[equivalent[name]] == digest, f'{name}: target replay state mismatch')
             states[name] = digest
         else:
             check(states.get(name) == digest, f'{name}: committed target state mismatch')
+            draft = exchange('J')
+            check(re.fullmatch('[0-9a-f]{64}', draft), f'{name}: invalid draft cache digest')
+            if name in equivalent:
+                prior = equivalent[name]
+                check(draft_states[prior] == draft, f'{name} vs {prior}: draft cache mismatch')
+            draft_states[name] = draft
 
     def prompt(name, ids, reused, cancel=False):
         reply = exchange('P ' + ' '.join(map(str, ids)))
@@ -283,7 +292,7 @@ def main():
     parser.add_argument('--ctx', type=int, default=4096)
     parser.add_argument('--tokens', type=int, default=128)
     parser.add_argument('--extended', action='store_true', help='check mixed CDF replay and PIPE_KV overwrite')
-    parser.add_argument('--state', action='store_true', help='compare committed target state digests')
+    parser.add_argument('--state', action='store_true', help='compare target state and MTP cache digests')
     args = parser.parse_args()
     if args.tokens < 2 or not 2048 < args.ctx <= 350000:
         parser.error('need tokens >= 2 and 2048 < ctx <= 350000')
