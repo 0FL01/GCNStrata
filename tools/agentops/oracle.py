@@ -23,6 +23,8 @@ import oracle_latency_report
 import oracle_sampling_preview
 import oracle_feed_quorum
 import oracle_tool_deltas
+import oracle_lot_cost
+import oracle_playlist_cut
 import oracle_batch_plan
 import oracle_prefix_arena
 import oracle_spec_journal
@@ -47,6 +49,8 @@ ADVANCED = {
     'sampling-preview': oracle_sampling_preview,
     'feed-quorum': oracle_feed_quorum,
     'tool-deltas': oracle_tool_deltas,
+    'lot-cost': oracle_lot_cost,
+    'playlist-cut': oracle_playlist_cut,
 }
 TASK_IDS = ('stream-usage', 'admission', 'cache-audit', 'retry-debug', *ADVANCED)
 

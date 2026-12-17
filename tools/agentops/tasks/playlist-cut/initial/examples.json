@@ -1,0 +1,11 @@
+[
+  {"request":{"tracks":[[90,["A","B"]],[12,["B"]],[5,[]],[8,["A"]]],"required":{"A":1,"B":1}},
+   "expected":{"span":[1,4],"seconds":25}},
+  {"request":{"tracks":[[4,["A","A"]],[6,["A","B"]],[3,["B"]],[2,["A"]]],"required":{"A":2,"B":1}},
+   "expected":{"span":[0,2],"seconds":10}},
+  {"request":{"tracks":[[3,["A"]],[4,["B"]],[7,["A","B"]],[7,["B","A"]]],"required":{"A":1,"B":1}},
+   "expected":{"span":[2,3],"seconds":7}},
+  {"request":{"tracks":[[5,["a","a"]]],"required":{"a":2}},
+   "expected":{"span":null,"seconds":null}},
+  {"request":{"tracks":[[5,[]]],"required":{}},"expected":{"span":[0,0],"seconds":0}}
+]

@@ -1,0 +1,10 @@
+[
+  {"request":{"events":[["receive","ink",3,8],["receive","ink",4,2],["issue","ink",5]]},
+   "expected":{"costs":[28],"stock":{"ink":[2,4]}}},
+  {"request":{"events":[["receive","wax",2,7],["issue","wax",3],["issue","wax",2]]},
+   "expected":{"costs":[null,14],"stock":{}}},
+  {"request":{"events":[["issue","nut",1],["receive","nut",4,0],["receive","pin",2,6],["issue","pin",1],["issue","nut",2]]},
+   "expected":{"costs":[null,6,0],"stock":{"nut":[2,0],"pin":[1,6]}}},
+  {"request":{"events":[["receive","wire",2,3],["receive","wire",3,5],["issue","wire",2],["issue","wire",3]]},
+   "expected":{"costs":[6,15],"stock":{}}}
+]
