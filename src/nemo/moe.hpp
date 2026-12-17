@@ -21,6 +21,8 @@ __global__ void activate_rows(float* h) {
     h[i] = activate(h[i]);
 }
 
+#include "gate.hpp"
+
 // Four waves per router row. Keep the gate in F32, including its inputs.
 __global__ void gate_logits(const float* gate, const float* x, float* logits) {
     __shared__ float partial[4];
@@ -418,6 +420,10 @@ struct BatchScratch {
 #endif
 };
 static_assert(sizeof(BatchScratch) <= 32 * 1024 * 1024 * sizeof(float));
+
+#ifndef NEMO_MOE_FP32
+#include "mx_batch.hpp"
+#endif
 } // namespace moe_detail
 
 struct Dense {
@@ -443,6 +449,7 @@ struct Dense {
 };
 
 struct MoE {
+    bool compact_gate = false;
     const float *gate, *bias, *norm;
     const void *compress, *expand, *up, *down, *shared_up, *shared_down;
     float *logits, *weights, *z, *h, *rows, *routed, *shared_h;
@@ -452,7 +459,7 @@ struct MoE {
 
     explicit MoE(Layer& l) {
         using namespace moe_detail;
-        gate = static_cast<const float*>(l.get("ffn_gate_inp.weight"));
+        gate = gate_detail::enabled ? gate_detail::load(l, compact_gate) : l.f32("ffn_gate_inp.weight");
         bias = static_cast<const float*>(l.get("ffn_exp_probs_b"));
         norm = static_cast<const float*>(l.get("moe_up_norm.weight"));
         compress = l.get("moe_down_proj.weight");
@@ -479,7 +486,9 @@ struct MoE {
                int n, hipStream_t s) {
         using namespace moe_detail;
         auto& b = *scratch;
-        if (gate_tile && n >= gate_side) {
+        if (gate_detail::enabled) {
+            gate_detail::launch(gate, compact_gate, normalized_shortcut, b.logits, b.h, n, s);
+        } else if (gate_tile && n >= gate_side) {
             dim3 grid(experts/gate_side, (n+gate_side-1)/gate_side);
             gate_logits_tile<<<grid, 256, 0, s>>>(gate, normalized_shortcut, b.logits, n);
         } else {
@@ -491,7 +500,10 @@ struct MoE {
         Packed* p = nullptr;
 #else
         Packed* p = b.packed;
-        if (mx_group && n >= 64) {
+        if (mx_batch && n >= 64) {
+            auto pair = mx_plane ? mx_batch_pair<true> : mx_batch_pair<false>;
+            pair(up, down, b, n, s);
+        } else if (mx_group && n >= 64) {
             group_picks<<<1, experts, 0, s>>>(b.ids, b.order, n*picks);
             project_pair<true, true>(up, down, b.order, b.z, p, b.h, b.rows, n, s);
         } else
@@ -515,7 +527,10 @@ struct MoE {
 
     void route(const float* normalized_shortcut, hipStream_t s) {
         using namespace moe_detail;
-        gate_logits<<<experts, 256, 0, s>>>(gate, normalized_shortcut, logits);
+        if (gate_detail::enabled)
+            gate_detail::launch(gate, compact_gate, normalized_shortcut, logits, nullptr, 1, s);
+        else
+            gate_logits<<<experts, 256, 0, s>>>(gate, normalized_shortcut, logits);
         select_experts<<<1, 64, 0, s>>>(logits, bias, ids, weights);
         q8(compress, normalized_shortcut, z, embed, latent, s);
         auto pair = mx_plane ? project_pair<true> : project_pair<false>;
