@@ -1277,7 +1277,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         if (micro_trace) qwen4_micro_trace_phase(phase, group, step_ + kStepPos, cs);
     };
     const bool phase_trace = qwen4_phase_trace_requested();
-    const bool phase_width = phase_trace && (T == 2 || T == 3);
+    const bool phase_width = phase_trace && T >= 2 && T <= 8 && !(T & 1);
     auto phase_stamp = [&](Q4Phase phase, int layer = -1, const int32_t* route_ids = nullptr) {
         if (phase_width || (phase_trace && phase == Q4Phase::StageEntry))
             qwen4_phase_trace_mark(phase, T, layer, step_ + kStepPos, cs, route_ids);
@@ -1490,7 +1490,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     // Reject the whole odd window, including any trailing pairs in T5/T7.
     const bool qsa_pairs = front_on && qwen4_micro_pipeline_setting() == 4 && T >= 2 && T <= 8 && T == 2 * G &&
         !loop_steps_ && !batch_rec_ && !side_mixer && !df_branch_ && !dense_config.requested && !dense_peers_.enabled() &&
-        !ep4 && !ep_helper_.enabled() && !phase_trace && !micro_trace && g.n_layers == 40 && N == 2048 &&
+        !ep4 && !ep_helper_.enabled() && !micro_trace && g.n_layers == 40 && N == 2048 &&
         NH == 16 && HD == 256 && NKV == 2 && IQ == 4 && ID == 128;
     static const bool rope2 = gfx906_opt_in("STRATA_SWIFT_ROPE2");
     int front_pairs = 0, rope_pairs = 0;
