@@ -79,7 +79,7 @@ struct Lookahead {
     void project(int pos) {
         HIP_OK(hipGetLastError());
         if (split) {
-            winner=split->project(mtp.x,stream);
+            winner=split->propose(mtp.x,stream);
             owner.select();
             return;
         }

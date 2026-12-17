@@ -12,7 +12,10 @@ struct SplitHead {
         void* w=nullptr;
         float *input=nullptr,*scores=nullptr;
         top_detail::Best* picks=nullptr;
-    } part[4];
+    } part[4],draft;
+    static constexpr int draft_device=1;
+    int draft_rows=0;
+    float* draft_input=nullptr;
     float* pinned=nullptr;
     top_detail::Best* best=nullptr;
     SplitHead(Model& model, std::array<std::unique_ptr<Stage>,4>& stages) {
@@ -31,7 +34,31 @@ struct SplitHead {
             p.picks=static_cast<top_detail::Best*>(pool.reserve(topk_detail::scratch_bytes(rows)));
             HIP_OK(hipStreamCreateWithFlags(&p.stream,hipStreamNonBlocking));
         }
-        HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),width*4+4*sizeof(*best),hipHostMallocPortable));
+        // Only Lookahead may use this prefix. GPU 1's target shard starts
+        // at ID 65536; repack from raw ID 0 with scales after exactly K rows.
+        const char* k=use_mtp ? std::getenv("NEMO_DRAFT_K") : nullptr;
+        if (k) {
+            const std::string mode(k);
+            if (mode=="16") draft_rows=16384;
+            else if (mode=="32") draft_rows=32768;
+            else if (mode=="64") draft_rows=65536;
+        }
+        if (draft_rows) {
+            stages[draft_device]->select();
+            auto& pool=stages[draft_device]->global;
+            const size_t n=size_t(draft_rows)*width/32*sizeof(QBlock);
+            draft.w=pool.reserve(n);
+            HIP_OK(hipMemcpy(draft.w,raw,n,hipMemcpyHostToDevice));
+            repack_plane(draft.w,n);
+            draft.input=pool.alloc(width);
+            draft.scores=pool.alloc(draft_rows);
+            draft.picks=static_cast<top_detail::Best*>(pool.reserve((draft_rows/256+1)*sizeof(*draft.picks)));
+            HIP_OK(hipStreamCreateWithFlags(&draft.stream,hipStreamNonBlocking));
+            std::cerr<<"draft_head_gpu="<<draft_device<<" rows="<<draft_rows<<'\n';
+        }
+        const size_t host_bytes=width*4+4*sizeof(*best);
+        HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),host_bytes+(draft_rows?width*4:0),hipHostMallocPortable));
+        if (draft_rows) draft_input=pinned+host_bytes/sizeof(float);
         best=reinterpret_cast<top_detail::Best*>(pinned+width);
     }
     ~SplitHead() {
@@ -39,7 +66,24 @@ struct SplitHead {
             (void)hipSetDevice(d);
             (void)hipStreamDestroy(part[d].stream);
         }
+        if (draft.stream) {
+            (void)hipSetDevice(draft_device);
+            (void)hipStreamDestroy(draft.stream);
+        }
         (void)hipHostFree(pinned);
+    }
+    int propose(const float* hidden, hipStream_t source) {
+        if (!draft_rows) return project(hidden,source);
+        HIP_OK(hipMemcpyAsync(draft_input,hidden,width*4,hipMemcpyDeviceToHost,source));
+        HIP_OK(hipStreamSynchronize(source));
+        HIP_OK(hipSetDevice(draft_device));
+        auto& p=draft;
+        HIP_OK(hipMemcpyAsync(p.input,draft_input,width*4,hipMemcpyHostToDevice,p.stream));
+        q8_plane(p.w,p.input,p.scores,width,draft_rows,p.stream);
+        HIP_OK(hipGetLastError());
+        if (draft_rows==16384) return top_detail::argmax<16384>(p.scores,p.picks,p.stream);
+        if (draft_rows==32768) return top_detail::argmax<32768>(p.scores,p.picks,p.stream);
+        return top_detail::argmax<65536>(p.scores,p.picks,p.stream);
     }
     int project(const float* hidden, hipStream_t source) {
         // Called with source device selected; do not touch stage scratch.

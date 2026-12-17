@@ -35,15 +35,17 @@ __global__ void finish(const Best* parts,Best* result) {
 }
 static_assert(vocab%16384==0);
 const bool enabled=std::getenv("NEMO_TOP1")!=nullptr;
+template<int Size=vocab>
 int argmax(const float* logits, Best* scratch, hipStream_t stream) {
-    Best* result=scratch+vocab/256;
-    reduce<<<vocab/1024,256,0,stream>>>(logits,scratch);
-    finish<vocab><<<1,64,0,stream>>>(scratch,result);
+    static_assert(Size>0 && Size%16384==0);
+    Best* result=scratch+Size/256;
+    reduce<<<Size/1024,256,0,stream>>>(logits,scratch);
+    finish<Size><<<1,64,0,stream>>>(scratch,result);
     HIP_OK(hipGetLastError());
     int id;
     HIP_OK(hipMemcpyAsync(&id,&result->id,sizeof(id),hipMemcpyDeviceToHost,stream));
     HIP_OK(hipStreamSynchronize(stream));
-    if (id<0 || id>=vocab) throw std::runtime_error("invalid head scores");
+    if (id<0 || id>=Size) throw std::runtime_error("invalid head scores");
     return id;
 }
 } // namespace top_detail
