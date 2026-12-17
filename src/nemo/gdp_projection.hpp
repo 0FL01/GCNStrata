@@ -2,7 +2,7 @@
 
 // Included inside nemo::gdp_detail. Only input projections share x; the
 // output projection must wait for recurrence and gate normalization.
-const bool fuse_projection = planes && !use_dot && std::getenv("NEMO_GDP_FUSE");
+const bool fuse_projection = planes && std::getenv("NEMO_GDP_FUSE");
 constexpr int projection_rows = channels + heads + steps * heads + nv;
 
 // Four waves per block. Even the two small projections have whole blocks
@@ -10,7 +10,7 @@ constexpr int projection_rows = channels + heads + steps * heads + nv;
 static_assert(nq % 8 == 0 && nk % 8 == 0 && (steps * nv) % 8 == 0 &&
               heads % 8 == 0 && (steps * heads) % 8 == 0 && nv % 8 == 0);
 
-template<int Rows, int Unroll>
+template<int Rows, int Unroll, bool Digits = false>
 __global__ void project(const void* wq, const void* wk, const void* wv,
                         const void* wd, const void* wb, const void* wg,
                         const plane_detail::Inputs* __restrict__ x,
@@ -34,6 +34,23 @@ __global__ void project(const void* wq, const void* wk, const void* wv,
         w = wg; y = gate; count = nv; base -= channels + heads + steps * heads;
     }
 
+    if constexpr (Digits) {
+        constexpr int cols = width / 32;
+        auto* a = reinterpret_cast<const dot_detail::Digits*>(x);
+        auto* scale = reinterpret_cast<const float*>(a+cols);
+        auto* q = static_cast<const dot_detail::Weight*>(w);
+        auto* d = reinterpret_cast<const __half*>(q+count*cols);
+        int row = base + threadIdx.x/16, lane = threadIdx.x%16;
+        float v = 0;
+#pragma unroll 2
+        for (int k = lane; k < cols; k += 16) {
+            int i = row*cols+k;
+            v = dot_detail::update(v,q[i],__half2float(d[i]),a[k],scale[k]);
+        }
+        v = dot_detail::reduce16(v);
+        if (!lane) y[row] = v;
+        return;
+    }
     // Each matrix has its own scale tail. Match plane_detail::rows exactly,
     // including the per-octet FMA order and descending wave reduction.
     constexpr int n = width / 8;

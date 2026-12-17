@@ -187,6 +187,7 @@ void dump(int pos, const char* tag, int idx, const float* p, int n, hipStream_t 
 struct Fork {
     hipStream_t stream{};
     hipEvent_t ready{}, done{};
+    float* dot_buf=nullptr;
     Fork() {
         HIP_OK(hipStreamCreateWithFlags(&stream,hipStreamNonBlocking));
         HIP_OK(hipEventCreateWithFlags(&ready,hipEventDisableTiming));
@@ -231,7 +232,10 @@ struct Block {
         if (moe && n==1 && fork) {
             HIP_OK(hipEventRecord(fork->ready,s));
             HIP_OK(hipStreamWaitEvent(fork->stream,fork->ready,0));
+            float* main_buf=dot_tmp;
+            dot_tmp=fork->dot_buf;
             moe->route(shortcut,fork->stream);
+            dot_tmp=main_buf;
             HIP_OK(hipEventRecord(fork->done,fork->stream));
         }
         if (mixer) {
@@ -264,7 +268,7 @@ const bool use_branch = [] {
     return p && p[0]=='1' && !p[1];
 }();
 constexpr int cuts[] = {0,13,22,31,44}; // seven complete expert banks per stage
-const bool split_head=planes && !trace && !use_dot && std::getenv("NEMO_SPLIT_HEAD");
+const bool split_head=planes && !trace && std::getenv("NEMO_SPLIT_HEAD");
 struct Stage {
     int device;
     hipStream_t stream{};
@@ -284,7 +288,10 @@ struct Stage {
         HIP_OK(hipGetDeviceProperties(&prop,d));
         if (std::string(prop.gcnArchName).substr(0,6)!="gfx906") throw std::runtime_error("expected gfx906");
         HIP_OK(hipStreamCreateWithFlags(&stream,hipStreamNonBlocking));
-        if (!use_dot && std::getenv("NEMO_FORK")) fork=std::make_unique<Fork>();
+        if (std::getenv("NEMO_FORK")) {
+            fork=std::make_unique<Fork>();
+            if (use_dot) fork->dot_buf=global.alloc(2000000);
+        }
         r=global.alloc(tile_rows*wide);
         scratch=global.alloc(scratch_words);
         if (use_dot) dot_buf=global.alloc(2000000);

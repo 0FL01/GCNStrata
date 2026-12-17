@@ -225,7 +225,13 @@ struct GDP {
 
     void run(const float* x, float* y, int /*pos*/, hipStream_t s) {
         using namespace gdp_detail;
-        if (fuse_projection) {
+        if (fuse_projection && use_dot) {
+            constexpr int cols = width/32;
+            dot_detail::encode<<<cols/16,128,0,s>>>(reinterpret_cast<const dot_detail::F4*>(x),
+                reinterpret_cast<dot_detail::Digits*>(dot_tmp),dot_tmp+cols*16,cols);
+            project<2,2,true><<<projection_rows/8,128,0,s>>>(wq,wk,wv,wd,wb,wg,
+                reinterpret_cast<const plane_detail::Inputs*>(dot_tmp),qkv,decay,beta,gate);
+        } else if (fuse_projection) {
             project_input<2, 2>(x, s);
         } else {
             q8(wq, x, qkv, 3072, nq, s);

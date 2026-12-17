@@ -73,59 +73,81 @@ __global__ void rows(const Weight* __restrict__ q, const __half* __restrict__ d,
     if (!lane) y[blockIdx.y*out+row] = sum;
 }
 
-// 64 rows x 8 tokens x 512 K. Each wave computes 16 rows, each lane
-// holds four Q8 blocks and streams eight pairs of digits through them.
-// A 16-lane strip reads 512 contiguous weight bytes. Stage only X:
-// each lane loads one 32-byte digit, reused across all 64 rows.
-// Constrain the actual CTA size: a 1024-thread allocation budget can
-// force this register tile to spill on gfx906.
+// Only lane zero of each strip is consumed. Rotate by eight (xor 8),
+// then shift left by four: lanes 0..3 read 4..7, exactly as xor 4.
+// Quad permutations finish xor 2,1. No cross-row or LDS permutes.
+__device__ __forceinline__ float reduce_first(float v) {
+    v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v),0x128,15,15,false));
+    v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v),0x104,15,15,false));
+    v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v),0x4e,15,15,false));
+    v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v),0xb1,15,15,false));
+    return v;
+}
+
+// Prefill: 64 rows x 16 tokens, eight waves. Trade two resident weights
+// per lane instead of four for twice the weight reuse at the same 32
+// accumulators. The short-batch 64x8 tile uses four waves. Each thread
+// stages one 32-byte digit; only the activation panel goes through LDS.
+template<int Tokens, int Rows, bool Tail>
 #ifdef __HIP_DEVICE_COMPILE__
-__attribute__((amdgpu_flat_work_group_size(256,256)))
+__attribute__((amdgpu_flat_work_group_size(256,512)))
 #endif
 __global__ void mmq(const Weight* __restrict__ q,
         const __half* __restrict__ d, const Digits* __restrict__ x,
         const float* __restrict__ scale, float* __restrict__ y,
         int cols, int out, int n) {
-    __shared__ I4 panel[4][128];
-    __shared__ float dx[128];
+    constexpr int slots = Tokens*16, strips = Tokens*2;
+    __shared__ I4 panel[4][slots];
+    __shared__ float dx[slots];
     const int tid = threadIdx.x, lane = tid%16;
-    const int row = blockIdx.x*64 + tid/16, first = blockIdx.y*8;
-    const int slot = tid%128, digit = tid/128;
+    const int row = blockIdx.x*strips*Rows + tid/16, first = blockIdx.y*Tokens;
+    const int slot = tid%slots, digit = tid/slots;
     const int token = first + slot/16;
-    const int src = (token < n ? token : n-1)*cols + lane;
-    float acc[8][4] = {};
+    const int base = (token < n ? token : n-1)*cols;
+    float acc[Tokens][Rows] = {};
     for (int k = 0; k < cols; k += 16) {
-        Weight a = digit ? x[src+k].lo : x[src+k].hi;
-        float s = scale[src+k];
-        Weight w[4];
-        float dw[4];
+        // Missing blocks must skip the FMA, not merely contribute zero.
+        // All threads still participate in both panel barriers.
+        const bool valid = !Tail || k+lane < cols;
+        int src = base+k+lane;
+        Weight a = {};
+        if (valid) a = digit ? x[src].lo : x[src].hi;
+        float s = valid && !digit ? scale[src] : 0.f;
+        Weight w[Rows];
+        float dw[Rows];
 #pragma unroll
-        for (int r = 0; r < 4; ++r) {
-            int i = (row+16*r)*cols + k + lane;
-            w[r] = q[i];
-            dw[r] = __half2float(d[i]);
+        for (int r = 0; r < Rows; ++r) {
+            int j = row+strips*r;
+            if (valid && (!Tail || j < out)) {
+                int i = j*cols + k + lane;
+                w[r] = q[i];
+                dw[r] = __half2float(d[i]);
+            }
         }
-        // Issue global loads before waiting for readers of the old panel.
         __syncthreads();
         panel[2*digit][slot] = a.a;
         panel[2*digit+1][slot] = a.b;
         if (!digit) dx[slot] = s;
         __syncthreads();
+        if (valid) {
 #pragma unroll
-        for (int t = 0; t < 8; ++t) {
-            int p = 16*t+lane;
-            Digits v = {{panel[0][p],panel[1][p]}, {panel[2][p],panel[3][p]}};
+            for (int t = 0; t < Tokens; ++t) {
+                int p = 16*t+lane;
+                Digits v = {{panel[0][p],panel[1][p]}, {panel[2][p],panel[3][p]}};
 #pragma unroll
-            for (int r = 0; r < 4; ++r)
-                acc[t][r] = update(acc[t][r],w[r],dw[r],v,dx[p]);
+                for (int r = 0; r < Rows; ++r)
+                    if (!Tail || row+strips*r < out)
+                        acc[t][r] = update(acc[t][r],w[r],dw[r],v,dx[p]);
+            }
         }
     }
 #pragma unroll
-    for (int t = 0; t < 8; ++t) {
+    for (int t = 0; t < Tokens; ++t) {
 #pragma unroll
-        for (int r = 0; r < 4; ++r) {
-            float sum = reduce16(acc[t][r]);
-            if (!lane && first+t < n) y[(first+t)*out+row+16*r] = sum;
+        for (int r = 0; r < Rows; ++r) {
+            int j = row+strips*r;
+            float sum = reduce_first(acc[t][r]);
+            if (!lane && first+t < n && (!Tail || j < out)) y[(first+t)*out+j] = sum;
         }
     }
 }
@@ -146,8 +168,15 @@ void q8_dot(const void* w, const float* x, float* y, int in, int out, int n,
     auto* a = reinterpret_cast<Digits*>(tmp);
     float* scale = tmp + blocks*16;
     encode<<<(blocks+15)/16,128,0,s>>>(reinterpret_cast<const F4*>(x),a,scale,blocks);
-    if (n >= 5 && !(cols%16) && !(out%64))
-        mmq<<<dim3(out/64,(n+7)/8),256,0,s>>>(q,d,a,scale,y,cols,out,n);
-    else
+    if (n < 5 || out < 16) {
         rows<<<dim3((out+7)/8,n),128,0,s>>>(q,d,a,scale,y,cols,out);
+    } else if (out%64 || cols%16) {
+        // GDP 24/72 outputs and MoE 768 input (24 blocks).
+        mmq<8,2,true><<<dim3((out+31)/32,(n+7)/8),256,0,s>>>(q,d,a,scale,y,cols,out,n);
+    } else if (out >= 512 && (n%16 == 0 || n%16 >= 9)) {
+        // Use the wider panel only when it costs no extra padded tokens.
+        mmq<16,2,false><<<dim3(out/64,(n+15)/16),512,0,s>>>(q,d,a,scale,y,cols,out,n);
+    } else {
+        mmq<8,4,false><<<dim3(out/64,(n+7)/8),256,0,s>>>(q,d,a,scale,y,cols,out,n);
+    }
 }
