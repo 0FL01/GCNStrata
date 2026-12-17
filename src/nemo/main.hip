@@ -517,6 +517,11 @@ struct Session {
                 } else {
                     for (auto& b:stage->blocks) for (Span h:b->l.states) device(h.ptr,h.count);
                 }
+            }
+            // Hash GDP first, then valid KV in block order. Physical stage
+            // boundaries must not change the digest of a logical prefix.
+            for (auto& stage:stages) {
+                stage->select();
                 for (auto& b:stage->blocks) for (Span h:b->l.caches) device(h.ptr,pos*h.count);
             }
             add(previous,width*4);
