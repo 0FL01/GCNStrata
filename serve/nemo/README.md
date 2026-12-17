@@ -16,6 +16,26 @@ process listings. Non-loopback binding requires a key; use a TLS proxy for
 network traffic. `/health` is public and indicates subprocess liveness, not
 inference success. The adapter does not log requests or forward engine stderr.
 
+For production, run `python3 -m serve.nemo --config /configs/nemo.json` with
+one `STRATA_API_KEY` supplied by the service environment. No CLI overrides,
+duplicate or extra fields are allowed. Only the absolute GGUF path varies:
+
+```json
+{
+  "arch": "nemo",
+  "exe": "/qualified-strata",
+  "model_name": "mistral-5-nano",
+  "model": "/home/radneon/models-nvme/nemo.gguf",
+  "context": 350000,
+  "bind": "0.0.0.0",
+  "port": 8080
+}
+```
+
+- Public `GET /health` reports `status`, `loaded`, `model`, `max_context`,
+  `api_key` (boolean only) and `images: false`. It returns 503 during shutdown
+  or after engine exit. Authenticated `GET /v1/status` adds `activity.in_flight`
+  (running and queued jobs). Pause clients before maintenance; this is not a drain.
 - `GET /v1/models` reports `mistral-5-nano` (override via `--model-id`).
 - `POST /v1/chat/completions` accepts JSON with a Content-Length, up to 16 MiB.
   Supports text, `tools` (`auto` or `none`), tool history, `reasoning_effort`

@@ -30,6 +30,13 @@ class Server(ThreadingHTTPServer):
         self.stopping = threading.Event()
         super().__init__(address, Handler)
 
+    def health(self):
+        # Engine construction waits for READY before the listener is created.
+        loaded = self.engine.proc.poll() is None and not self.stopping.is_set()
+        return {'status': 'ok' if loaded else 'unavailable', 'loaded': loaded,
+                'model': self.model, 'max_context': self.engine.ctx,
+                'api_key': bool(self.keys), 'images': False}
+
     def metrics(self):
         # AgentOps counters only. No prompts, IDs, arguments or output text.
         with self.mutex:
@@ -150,10 +157,15 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.partition('?')[0]
         if path in ('/health', '/api/health'):
-            ok = self.server.engine.proc.poll() is None and not self.server.stopping.is_set()
-            self.reply({'status': 'ok' if ok else 'unavailable'}, 200 if ok else 503)
+            health = self.server.health()
+            self.reply(health, 200 if health['loaded'] else 503)
         elif self.authorized():
-            if path == '/metrics':
+            if path == '/v1/status':
+                status = self.server.health()
+                with self.server.mutex:
+                    status['activity'] = {'in_flight': len(self.server.jobs)}
+                self.reply(status)
+            elif path == '/metrics':
                 self.reply(self.server.metrics())
             elif path in ('/models', '/v1/models'):
                 self.reply({'object': 'list', 'data': [{'id': self.server.model, 'object': 'model',

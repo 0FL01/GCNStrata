@@ -2,6 +2,7 @@
 
 import argparse
 import ipaddress
+import json
 import os
 import signal
 import struct
@@ -10,21 +11,57 @@ from contextlib import closing
 
 from .chat import EngineError
 from .engine import Engine
-from .server import Server
+from .server import Server, unique_object
 from .tekken import Tekken
 
 
-def main():
-    parser = argparse.ArgumentParser(description='Native NemoChonk text chat server')
-    parser.add_argument('--model', required=True)
-    parser.add_argument('--engine', required=True)
-    parser.add_argument('--ctx', type=int, default=8192)
-    parser.add_argument('--host', default='127.0.0.1')
-    parser.add_argument('--port', type=int, default=8080)
-    parser.add_argument('--model-id', default='mistral-5-nano')
-    parser.add_argument('--api-key', default=os.environ.get('STRATA_API_KEY'),
-                        help='comma-separated keys (prefer STRATA_API_KEY)')
-    args = parser.parse_args()
+def production_config(path):
+    with open(path, encoding='utf-8') as file:
+        cfg = json.load(file, object_pairs_hook=unique_object)
+    fixed = {'arch': 'nemo', 'exe': '/qualified-strata', 'model_name': 'mistral-5-nano',
+             'context': 350000, 'bind': '0.0.0.0', 'port': 8080}
+    if not isinstance(cfg, dict) or cfg.keys() != fixed.keys() | {'model'}:
+        raise ValueError('invalid fields')
+    for name, value in fixed.items():
+        if type(cfg[name]) is not type(value) or cfg[name] != value:
+            raise ValueError('invalid setting')
+    model = cfg['model']
+    if (not isinstance(model, str) or not os.path.isabs(model) or model.startswith('//')
+            or model == '/' or os.path.normpath(model) != model or not model.isprintable()):
+        raise ValueError('invalid model path')
+    return argparse.Namespace(model=model, engine=cfg['exe'], model_id=cfg['model_name'],
+                              ctx=cfg['context'], host=cfg['bind'], port=cfg['port'])
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description='Native NemoChonk text chat server',
+                                     allow_abbrev=False, argument_default=argparse.SUPPRESS)
+    parser.add_argument('--config', action='append', help='production JSON; use alone')
+    parser.add_argument('--model')
+    parser.add_argument('--engine')
+    parser.add_argument('--ctx', type=int)
+    parser.add_argument('--host')
+    parser.add_argument('--port', type=int)
+    parser.add_argument('--model-id')
+    parser.add_argument('--api-key', help='comma-separated keys (prefer STRATA_API_KEY)')
+    args = parser.parse_args(argv)
+    if hasattr(args, 'config'):
+        if len(args.config) != 1 or len(vars(args)) != 1:
+            parser.error('--config must be used alone, exactly once')
+        try:
+            args = production_config(args.config[0])
+        except (OSError, ValueError, RecursionError):
+            parser.error('invalid or unreadable Nemo production config')
+        key = os.environ.get('STRATA_API_KEY', '')
+        if not key or ',' in key or not key.isascii() or not key.isprintable() or ' ' in key:
+            parser.error('production requires one nonempty STRATA_API_KEY')
+        return args, [key]
+
+    if not hasattr(args, 'model') or not hasattr(args, 'engine'):
+        parser.error('provide --model and --engine or --config')
+    defaults = dict(ctx=8192, host='127.0.0.1', port=8080, model_id='mistral-5-nano',
+                    api_key=os.environ.get('STRATA_API_KEY'))
+    args = argparse.Namespace(**(defaults | vars(args)))
     if not 2 <= args.ctx <= 350000 or not 0 <= args.port <= 65535:
         parser.error('invalid context or port')
     keys = [key.strip() for key in (args.api_key or '').split(',') if key.strip()]
@@ -37,6 +74,12 @@ def main():
             local = False
         if not local:
             parser.error('set STRATA_API_KEY for non-loopback serving')
+
+    return args, keys
+
+
+def main():
+    args, keys = parse_args()
 
     def terminate(*_):
         raise KeyboardInterrupt

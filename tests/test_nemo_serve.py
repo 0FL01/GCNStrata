@@ -15,6 +15,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
+from serve.nemo.__main__ import parse_args
 from serve.nemo.chat import Invalid, Output, render
 from serve.nemo.engine import Engine
 from serve.nemo.server import Server
@@ -201,6 +202,25 @@ class ServingTests(Fixture):
         resp = conn.getresponse()
         self.addCleanup(resp.close)
         return resp
+
+    def test_operator_contract(self):
+        health = {'status': 'ok', 'loaded': True, 'model': 'nemo', 'max_context': 512,
+                  'api_key': True, 'images': False}
+        for path in ('/health', '/api/health'):
+            self.assertEqual(json.load(self.request(path=path, auth={})), health)
+        for auth in ({}, {'Authorization': 'Bearer wrong'}):
+            self.assertEqual(self.request(path='/v1/status', auth=auth).status, 401)
+        self.assertEqual(json.load(self.request(path='/v1/status')),
+                         {**health, 'activity': {'in_flight': 0}})
+        self.server.stopping.set()
+        self.assertEqual(self.request(path='/health', auth={}).status, 503)
+        self.server.stopping.clear()
+        self.server.engine.proc.kill()
+        self.server.engine.proc.wait(timeout=3)
+        response = self.request(path='/health', auth={})
+        self.assertEqual(response.status, 503)
+        self.assertEqual(json.load(response), {**health, 'status': 'unavailable', 'loaded': False})
+        self.assertFalse(json.load(self.request(path='/v1/status'))['loaded'])
 
     def test_auth_validation_and_recovery(self):
         self.assertEqual(self.request(path='/health', auth={}).status, 200)
@@ -398,6 +418,7 @@ class ServingTests(Fixture):
         active.readline()
         self.assertIn(b'content', active.readline())
         queued = self.request(chat('?', stream=True))
+        self.assertEqual(json.load(self.request(path='/v1/status'))['activity']['in_flight'], 2)
         key = queued.getheader('X-Request-Id')
         self.assertTrue(json.load(self.request({'id': key}, '/v1/cancel'))['cancelled'])
         self.assertIn(b'request cancelled', queued.read())
@@ -408,6 +429,50 @@ class ServingTests(Fixture):
         self.assertEqual(self.request({}, f'/v1/chat/completions/{key}/cancel').status, 200)
         self.assertIn(b'request cancelled', active.read())
         self.assertEqual(self.request(chat()).status, 200)
+
+
+class ConfigTests(Fixture):
+    def setUp(self):
+        super().setUp()
+        self.cfg = {'arch': 'nemo', 'exe': '/qualified-strata', 'model_name': 'mistral-5-nano',
+                    'model': str(self.model), 'context': 350000, 'bind': '0.0.0.0', 'port': 8080}
+        self.path = self.model.with_suffix('.json')
+        self.path.write_text(json.dumps(self.cfg))
+        self.argv = ['--config', str(self.path)]
+
+    def test_production(self):
+        with patch.dict(os.environ, {'STRATA_API_KEY': 'fixture'}, clear=True):
+            args, keys = parse_args(self.argv)
+        self.assertEqual(keys, ['fixture'])
+        self.assertEqual(vars(args), dict(engine='/qualified-strata', model=str(self.model),
+                                         model_id='mistral-5-nano', ctx=350000, host='0.0.0.0', port=8080))
+
+    def rejected(self, extra=(), key='fixture'):
+        env = {} if key is None else {'STRATA_API_KEY': key}
+        with patch.dict(os.environ, env, clear=True), patch('sys.stderr'), self.assertRaises(SystemExit) as exc:
+            parse_args([*self.argv, *extra])
+        self.assertEqual(exc.exception.code, 2)
+
+    def test_config_exclusive_and_authenticated(self):
+        for key in (None, '', '  ', 'a,b', 'a\nb'):
+            self.rejected(key=key)
+        for extra in (self.argv, ['--port', '8080'], ['--api-key', 'fixture'], ['--model', '/other']):
+            self.rejected(extra)
+
+    def test_strict_schema(self):
+        for name in self.cfg:
+            self.path.write_text(json.dumps({k: v for k, v in self.cfg.items() if k != name}))
+            self.rejected()
+        for name, value in [('arch', 'other'), ('exe', '/other'), ('model_name', 'alias'),
+                            ('context', 8192), ('context', 350000.0), ('port', 8080.0), ('port', 80),
+                            ('bind', '127.0.0.1'), ('args', []), ('tokenizer', '/other'), ('env', {}),
+                            ('model', 123), ('model', 'relative'), ('model', '/a/../b'), ('model', '/a\0')]:
+            with self.subTest(name=name, value=value):
+                self.path.write_text(json.dumps({**self.cfg, name: value}))
+                self.rejected()
+        for raw in ('{', '[]', 'null', '{"arch":"nemo",' + json.dumps(self.cfg)[1:]):
+            self.path.write_text(raw)
+            self.rejected()
 
 
 class CLITests(Fixture):
