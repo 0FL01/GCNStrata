@@ -2,7 +2,8 @@
 
 import codecs
 import json
-import uuid
+import secrets
+import string
 from itertools import groupby
 
 
@@ -53,7 +54,9 @@ def chunks(message, assistant):
     for key in ('reasoning_content', 'reasoning'):
         require(message.get(key) is None or (assistant and isinstance(message[key], str)))
     require(assistant or message.get('tool_calls') is None, 'tool calls require assistant role')
-    reasoning = message.get('reasoning_content') or message.get('reasoning')
+    reasoning = message.get('reasoning_content')
+    if reasoning is None:
+        reasoning = message.get('reasoning')
     if reasoning:
         require(assistant and isinstance(reasoning, str))
         yield 'thinking', reasoning
@@ -78,9 +81,43 @@ def chunks(message, assistant):
             yield kind, part[kind]
 
 
+def assistant_chunks(batch, prefix):
+    # V15 coalesces adjacent text *before* BPE. A thinking block breaks
+    # the run, so a message boundary next to it needs no extra newlines.
+    parts = []
+    plain = True
+    for message in batch:
+        separate = bool(parts)
+        for kind, value in chunks(message, True):
+            if kind != 'text':
+                plain = False
+                if parts:
+                    yield 'text', ''.join(parts)
+                    parts.clear()
+                yield kind, value
+                separate = False
+            elif value:
+                if separate:
+                    parts.append('\n\n')
+                    separate = False
+                parts.append(value)
+    if parts:
+        value = ''.join(parts)
+        yield 'text', value.rstrip(' ') if prefix and plain else value
+
+
 def render(tok, request, ctx):
     messages = request.get('messages')
     require(isinstance(messages, list) and messages and all(isinstance(m, dict) for m in messages))
+    continuing = request.get('continue_final_message', False)
+    generation = request.get('add_generation_prompt', False)
+    require(type(continuing) is bool and type(generation) is bool, 'invalid generation options')
+    for i, message in enumerate(messages):
+        prefix = message.get('prefix', False)
+        require(type(prefix) is bool and (not prefix or i == len(messages) - 1), 'invalid assistant prefix')
+        continuing |= prefix
+    require(not continuing or messages[-1].get('role') == 'assistant', 'expected final assistant prefix')
+    require(not generation or messages[-1].get('role') != 'assistant', 'unexpected final assistant message')
     effort = request.get('reasoning_effort')
     if effort is None:
         effort = 'high'
@@ -126,31 +163,30 @@ def render(tok, request, ctx):
             turns = (''.join(v for _, v in chunks(m, False)) for m in batch)
             block('INST', '\n\n'.join(filter(None, turns)))
         elif role == 'assistant':
+            prefix = continuing and batch[-1] is messages[-1]
             calls = []
-            for i, m in enumerate(batch):
-                if i and m.get('content'):
-                    text('\n\n')
-                for kind, value in chunks(m, True):
-                    if kind == 'open_thinking':
-                        ids.append(tok.special['[THINK]'])
-                        text(value)
-                    elif kind == 'thinking':
-                        block('THINK', value)
-                    else:
-                        text(value)
+            start = len(ids)
+            for kind, value in assistant_chunks(batch, prefix):
+                if kind == 'text':
+                    text(value)
+                else:
+                    ids.append(tok.special['[THINK]'])
+                    text(value)
+                    if kind == 'thinking':
+                        ids.append(tok.special['[/THINK]'])
+            for m in batch:
                 entries = m.get('tool_calls')
                 if entries is None:
                     entries = []
                 require(isinstance(entries, list))
-                require(entries or m.get('content') or m.get('reasoning_content') or m.get('reasoning'),
-                        'empty assistant message')
                 calls.extend(entries)
+            require(calls or len(ids) > start, 'empty assistant message')
             for call in calls:
                 fn = function(call)
                 key = call.get('id')
                 require(isinstance(key, str) and key and key not in pending, 'invalid tool call id')
                 pending.append(key)
-                # The v15 chat template passes string arguments through verbatim.
+                # Deliberately keep raw argument strings rather than reformat JSON.
                 # Preserve the generated prefix, even when the harness is feeding
                 # back an argument error so the model can correct its next call.
                 args = fn.get('arguments')
@@ -159,7 +195,8 @@ def render(tok, request, ctx):
                 text(fn['name'])
                 ids.append(tok.special['[ARGS]'])
                 text(args if isinstance(args, str) else dumps(args))
-            ids.append(tok.eos)
+            if not prefix:
+                ids.append(tok.eos)
         else:
             raise Invalid('unsupported message role')
     require(not first and not pending, 'expected user message and completed tool results')
@@ -169,10 +206,12 @@ def render(tok, request, ctx):
 
 class Output:
     """Interpret control IDs only. Never scan decoded user-visible text for tags."""
-    def __init__(self, tok, stops, allow_tools=True):
+    def __init__(self, tok, stops, allow_tools=True, prompt=()):
         self.tok = tok
         self.decoder = codecs.getincrementaldecoder('utf8')('replace')
-        self.mode = 'content'
+        # Only an unterminated assistant prefix can end inside [THINK].
+        last_control = next((t for t in reversed(prompt) if t < tok.count), None)
+        self.mode = 'reasoning' if last_control == tok.special['[THINK]'] else 'content'
         self.allow_tools = allow_tools
         self.stops = stops
         self.stopped = False
@@ -207,6 +246,15 @@ class Output:
             return [{'reasoning_content': value, 'reasoning': value}]
         return [{'content': value}]
 
+    def _begin_args(self):
+        if not self.name.strip():
+            raise EngineError()
+        self.mode = 'args'
+        self.index += 1
+        identity = ''.join(secrets.choice(string.ascii_letters + string.digits) for _ in range(9))
+        return {'tool_calls': [{'index': self.index, 'type': 'function', 'id': identity,
+                                'function': {'name': self.name.strip(), 'arguments': ''}}]}
+
     def finish(self):
         return self._emit(self.decoder.decode(b'', final=True), final=True)
 
@@ -215,7 +263,16 @@ class Output:
             raise EngineError()
         if token >= self.tok.count:
             self.reasoning_tokens += self.mode == 'reasoning'
-            return self._emit(self.decoder.decode(self.tok.raw[token]))
+            value = self.decoder.decode(self.tok.raw[token])
+            # Mistral also accepts name{...} without [ARGS]. The opening
+            # brace may share a token with either the name or JSON bytes.
+            if self.mode == 'name' and '{' in value:
+                name, _, args = value.partition('{')
+                self._emit(name, final=True)
+                if self.done:
+                    return []
+                return [self._begin_args(), *self._emit('{' + args)]
+            return self._emit(value)
         deltas = self.finish()
         self.decoder.reset()
         special = self.tok.special
@@ -223,22 +280,18 @@ class Output:
             raise EngineError()
         if self.done or token == self.tok.eos:
             self.done = True
-        elif token == special['[THINK]'] and self.mode == 'content':
+        elif token == special['[THINK]'] and self.mode in ('content', 'reasoning'):
             self.mode = 'reasoning'
-        elif token == special['[/THINK]'] and self.mode == 'reasoning':
+        elif token == special['[/THINK]'] and self.mode in ('content', 'reasoning'):
             self.mode = 'content'
-        elif token == special['[TOOL_CALLS]'] and self.mode in ('content', 'args'):
+        elif token == special['[TOOL_CALLS]'] and self.mode in ('content', 'reasoning', 'args'):
             if not self.allow_tools:
                 self.done = self.stopped = True
             else:
                 self.mode = 'name'
                 self.name = ''
-        elif token == special['[ARGS]'] and self.mode == 'name' and self.name.strip():
-            self.mode = 'args'
-            self.index += 1
-            deltas.append({'tool_calls': [{'index': self.index, 'type': 'function',
-                                           'id': 'call_' + uuid.uuid4().hex,
-                                           'function': {'name': self.name.strip(), 'arguments': ''}}]})
+        elif token == special['[ARGS]'] and self.mode == 'name':
+            deltas.append(self._begin_args())
         else:
             raise EngineError()
         return deltas

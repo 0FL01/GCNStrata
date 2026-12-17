@@ -237,7 +237,7 @@ class Handler(BaseHTTPRequestHandler):
         base = {'id': self.job_id, 'model': self.server.model, 'created': int(time.time()),
                 'object': 'chat.completion.chunk' if stream else 'chat.completion'}
         content, reasoning, calls = [], [], []
-        output = Output(self.server.tok, stops, allow_tools)
+        output = Output(self.server.tok, stops, allow_tools, ids)
 
         def emit(delta, finish=None):
             if stream:

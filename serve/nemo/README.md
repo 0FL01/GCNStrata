@@ -27,13 +27,21 @@ inference success. The adapter does not log requests or forward engine stderr.
   without emitting a call. Stops apply within content, reasoning, function names
   and arguments. Only act on `finish_reason: "tool_calls"` after validating the
   calls: `stop` or `length` can leave partial arguments. History preserves
-  string arguments byte-for-byte, including empty strings.
+  string arguments byte-for-byte, including empty strings, rather than
+  reserializing JSON as the Python mistral-common tokenizer does. Returned
+  tool IDs are nine alphanumeric characters; incoming IDs remain opaque.
 - Streaming sends SSE chat chunks, optional `stream_options.include_usage`,
   and `[DONE]`. Both `reasoning_content` and `reasoning` carry the same text;
   use **one**. Aggregate function arguments by tool index. Send back assistant
   messages and matching `tool_call_id` results on continuation. Assistant history
   accepts `tool_calls: null` and `thinking` parts with `closed: false` (omit
-  `[/THINK]` but retain the assistant end-of-turn token).
+  `[/THINK]` but retain the assistant end-of-turn token by default).
+  To continue a final assistant text or thinking prefix, set
+  `continue_final_message: true` (or `prefix: true` on that message) without
+  `add_generation_prompt: true`. This omits EOS; an open thinking prefix
+  routes new tokens to reasoning until `[/THINK]` or `[TOOL_CALLS]`.
+  As in the [official parser](https://github.com/mistral/Mistral5-NemoChonk-Preview/blob/16916ca8d880553d3fa46e40715654c1b6d2f2c3/vllm/parser/mistral.py),
+  a tool name followed directly by `{` also starts arguments.
 - To cancel reliably, POST `{"id":"chatcmpl-…"}` to `/v1/cancel` using
   the stream's `X-Request-Id` / chunk ID. Queued requests can also be cancelled.
   Resets and failed writes cancel work. A TCP FIN alone can be a valid
