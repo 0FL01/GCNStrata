@@ -15,6 +15,19 @@ from .server import Server, unique_object
 from .tekken import Tekken
 
 
+class StrataServer(Server):
+    """The standalone service owns its engine and participates in Strata discovery."""
+
+    def health(self):
+        return {**super().health(), 'service': 'strata', 'api_monitor': False}
+
+    def service_actions(self):
+        # Run in serve_forever's thread. Unwind both context managers so the
+        # supervisor sees failure only after pending handlers have drained.
+        if self.engine.proc.poll() is not None:
+            raise SystemExit('NemoChonk engine exited unexpectedly')
+
+
 def production_config(path):
     with open(path, encoding='utf-8') as file:
         cfg = json.load(file, object_pairs_hook=unique_object)
@@ -88,7 +101,7 @@ def main():
     try:
         tok = Tekken(args.model)
         with closing(Engine(args.engine, args.model, args.ctx)) as engine:
-            with Server((args.host, args.port), engine, tok, args.model_id, keys) as server:
+            with StrataServer((args.host, args.port), engine, tok, args.model_id, keys) as server:
                 print(f'NemoChonk ready on port {server.server_port}', file=sys.stderr, flush=True)
                 server.serve_forever()
     except KeyboardInterrupt:

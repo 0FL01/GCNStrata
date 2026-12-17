@@ -8,10 +8,15 @@ import select
 import threading
 import time
 import uuid
+from contextlib import ExitStack, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from .chat import EngineError, Invalid, Output, dumps, render, require
 from .engine import Cancelled
+
+
+KEEPALIVE_S = 10.0
+SAMPLING_DEFAULTS = {'temperature': 1.0, 'top_p': 1.0, 'top_k': 0, 'min_p': 0.0}
 
 
 class Server(ThreadingHTTPServer):
@@ -26,6 +31,7 @@ class Server(ThreadingHTTPServer):
         self.jobs = {}
         self.total = 0
         self.latest = None
+        self.active_prompt = None
         self.mutex = threading.Lock()
         self.stopping = threading.Event()
         super().__init__(address, Handler)
@@ -36,6 +42,25 @@ class Server(ThreadingHTTPServer):
         return {'status': 'ok' if loaded else 'unavailable', 'loaded': loaded,
                 'model': self.model, 'max_context': self.engine.ctx,
                 'api_key': bool(self.keys), 'images': False}
+
+    @contextmanager
+    def slot(self, size, check):
+        with self.engine.session(check) as engine:
+            with self.mutex:
+                self.active_prompt = size
+            try:
+                yield engine
+            finally:
+                with self.mutex:
+                    self.active_prompt = None
+
+    def slots(self):
+        if not self.health()['loaded']:
+            return []
+        with self.mutex:
+            size = self.active_prompt
+            return [{'id': 0, 'n_ctx': self.engine.ctx, 'is_processing': size is not None,
+                     'n_prompt_tokens': size if size is not None else (self.latest or {}).get('prompt_total', 0)}]
 
     def metrics(self):
         # AgentOps counters only. No prompts, IDs, arguments or output text.
@@ -73,10 +98,10 @@ def options(req, ctx, size):
     if limit is None:
         limit = ctx - size
     require(type(limit) is int and limit > 0, 'expected a positive token limit')
-    temp = req.get('temperature', 1.0)
-    top_p = req.get('top_p', 1.0)
-    top_k = req.get('top_k', 0)
-    min_p = req.get('min_p', 0.0)
+    temp = SAMPLING_DEFAULTS['temperature'] if req.get('temperature') is None else req['temperature']
+    top_p = SAMPLING_DEFAULTS['top_p'] if req.get('top_p') is None else req['top_p']
+    top_k = req.get('top_k', SAMPLING_DEFAULTS['top_k'])
+    min_p = req.get('min_p', SAMPLING_DEFAULTS['min_p'])
     seed = req.get('seed')
     require(type(temp) in (int, float) and 0 <= temp <= 2, 'invalid temperature')
     require(type(top_p) in (int, float) and 0 < top_p <= 1, 'invalid top_p')
@@ -165,6 +190,15 @@ class Handler(BaseHTTPRequestHandler):
                 with self.server.mutex:
                     status['activity'] = {'in_flight': len(self.server.jobs)}
                 self.reply(status)
+            elif path == '/slots':
+                self.reply(self.server.slots())
+            elif path == '/props':
+                if not self.server.health()['loaded']:
+                    self.error(503, 'the engine is not running')
+                    return
+                self.reply({'total_slots': 1, 'model_alias': self.server.model, 'modalities': {'vision': False},
+                            'default_generation_settings': {'n_ctx': self.server.engine.ctx,
+                                                            'params': {**SAMPLING_DEFAULTS, 'n_predict': -1}}})
             elif path == '/metrics':
                 self.reply(self.server.metrics())
             elif path in ('/models', '/v1/models'):
@@ -230,6 +264,33 @@ class Handler(BaseHTTPRequestHandler):
             with self.server.mutex:
                 del self.server.jobs[self.job_id]
 
+    @contextmanager
+    def keepalive(self):
+        if not self.streaming:
+            yield
+            return
+        # A single blocking native P/C can exceed an HTTP idle timeout. Only
+        # write SSE comments here; the handler owns all native IPC and resets.
+        done = threading.Event()
+        self.comment_lock = threading.Lock()
+
+        def heartbeat():
+            while not done.wait(KEEPALIVE_S):
+                try:
+                    with self.comment_lock:
+                        self.wfile.write(b': keep-alive\n\n')
+                except OSError:
+                    self.cancel.set()
+                    return
+
+        worker = threading.Thread(target=heartbeat)
+        worker.start()
+        try:
+            yield
+        finally:
+            done.set()
+            worker.join()
+
     def check(self):
         if self.cancel.is_set() or self.server.stopping.is_set():
             raise Cancelled()
@@ -241,7 +302,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise ConnectionAbortedError()
             if events & select.POLLIN:
                 self.peer.modify(self.connection, 0)  # Keep watching for resets, not read EOF.
-                self.wfile.write(b':\n\n')
+                with self.comment_lock:
+                    self.wfile.write(b':\n\n')
                 if self.peer.poll(10):
                     raise ConnectionAbortedError()
 
@@ -270,11 +332,14 @@ class Handler(BaseHTTPRequestHandler):
             self.headers_for(200, 'text/event-stream; charset=utf-8')
             self.streaming = True
             emit({'role': 'assistant'})
-        with self.server.engine.session(self.check) as engine:
-            # Time only P/C and S round trips, excluding the queue and SSE writes.
-            started = time.monotonic()
-            reused = engine.prefill(ids, self.check)
-            prompt_s = time.monotonic() - started
+        with ExitStack() as session:
+            # Keep the engine slot through decode, but stop the writer before
+            # emitting any more events (including errors on cancellation).
+            with self.keepalive():
+                engine = session.enter_context(self.server.slot(len(ids), self.check))
+                started = time.monotonic()
+                reused = engine.prefill(ids, self.check)
+                prompt_s = time.monotonic() - started
             decode_s = 0.0
             for count in range(1, limit + 1):
                 self.check()
