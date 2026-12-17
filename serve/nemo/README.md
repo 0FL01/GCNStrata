@@ -22,13 +22,21 @@ inference success. The adapter does not log requests or forward engine stderr.
   (`low`, `high` default, `max`), `temperature`, `top_p`, `top_k`, `seed`,
   `stop`, `max_tokens` or `max_completion_tokens`, and `stream`. The native
   sampler has no `min_p` parameter; nonzero `min_p` is rejected. Tools are
-  advertised in the prompt, not constrained or executed by the server.
+  advertised in the prompt, not executed or schema-constrained by the server.
+  Without tools or with `tool_choice: "none"`, a native tool marker ends output
+  without emitting a call. Stops apply within content, reasoning, function names
+  and arguments. Only act on `finish_reason: "tool_calls"` after validating the
+  calls: `stop` or `length` can leave partial arguments. History preserves
+  string arguments byte-for-byte, including empty strings.
 - Streaming sends SSE chat chunks, optional `stream_options.include_usage`,
   and `[DONE]`. Both `reasoning_content` and `reasoning` carry the same text;
   use **one**. Aggregate function arguments by tool index. Send back assistant
   messages and matching `tool_call_id` results on continuation.
-- Disconnect to cancel, or POST `{"id":"chatcmpl-…"}` to `/v1/cancel` using
+- To cancel reliably, POST `{"id":"chatcmpl-…"}` to `/v1/cancel` using
   the stream's `X-Request-Id` / chunk ID. Queued requests can also be cancelled.
+  Resets and failed writes cancel work. A TCP FIN alone can be a valid
+  half-close; streaming probes it with an SSE comment, but a non-streaming
+  client that closes gracefully may still run to completion.
   Cancellation is checked between decode steps and at each native `MORE`
   prefill boundary (about 1024 tokens, not a wall-clock deadline). The adapter
   sends `C` to continue or `X` and drains `OK 0` before releasing a cancelled

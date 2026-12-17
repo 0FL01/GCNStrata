@@ -2,6 +2,7 @@
 
 import hmac
 import json
+import math
 import random
 import select
 import threading
@@ -47,7 +48,20 @@ class Server(ThreadingHTTPServer):
         pass
 
 
+def unique_object(pairs):
+    obj = dict(pairs)
+    require(len(obj) == len(pairs), 'duplicate JSON key')
+    return obj
+
+
+def finite_number(value):
+    number = float(value)
+    require(math.isfinite(number), 'invalid JSON number')
+    return number
+
+
 def options(req, ctx, size):
+    require(not ('max_tokens' in req and 'max_completion_tokens' in req), 'conflicting token limits')
     limit = req.get('max_completion_tokens', req.get('max_tokens'))
     if limit is None:
         limit = ctx - size
@@ -60,10 +74,11 @@ def options(req, ctx, size):
     require(type(top_p) in (int, float) and 0 < top_p <= 1, 'invalid top_p')
     require(type(top_k) is int and 0 <= top_k <= 262144, 'invalid top_k')
     require(seed is None or type(seed) is int, 'invalid seed')
-    require(req.get('n', 1) == 1, 'only n=1 is supported')
-    require(req.get('repetition_penalty', 1) == 1, 'unsupported repetition penalty')
-    require(not any(req.get(k) for k in ('min_p', 'frequency_penalty', 'presence_penalty',
-                                         'logprobs', 'logit_bias')), 'unsupported sampling option')
+    require(type(req.get('n', 1)) is int and req.get('n', 1) == 1, 'only n=1 is supported')
+    for key, default in (('repetition_penalty', 1), ('min_p', 0), ('frequency_penalty', 0), ('presence_penalty', 0)):
+        value = req.get(key, default)
+        require(type(value) in (int, float) and value == default, 'unsupported sampling option')
+    require(req.get('logprobs', False) is False and req.get('logit_bias', {}) == {}, 'unsupported sampling option')
     require(req.get('response_format') in (None, {'type': 'text'}), 'only text output is supported')
     stops = req.get('stop')
     if stops is None:
@@ -79,7 +94,8 @@ def options(req, ctx, size):
     require(type(stream) is bool and isinstance(stream_options, dict), 'invalid streaming options')
     require(type(stream_options.get('include_usage', False)) is bool, 'invalid include_usage')
     return (min(limit, ctx - size), temp, top_p, top_k, random.Random(seed), stops,
-            stream, stream_options.get('include_usage', False))
+            stream, stream_options.get('include_usage', False),
+            bool(req.get('tools')) and req.get('tool_choice', 'auto') != 'none')
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -151,7 +167,8 @@ class Handler(BaseHTTPRequestHandler):
         require(0 < size <= 16 * 1024 * 1024, 'invalid request size')
         raw = self.rfile.read(size)
         require(len(raw) == size)
-        obj = json.loads(raw.decode())
+        obj = json.loads(raw.decode(), object_pairs_hook=unique_object,
+                         parse_float=finite_number, parse_constant=finite_number)
         require(isinstance(obj, dict))
         return obj
 
@@ -173,6 +190,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.error(404, 'not found')
                 return
             request = self.body()
+            require(request.get('model', self.server.model) == self.server.model, 'unknown model')
             ids = render(self.server.tok, request, self.server.engine.ctx)
             settings = options(request, self.server.engine.ctx, len(ids))
         except Invalid as exc:
@@ -183,6 +201,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.job_id = 'chatcmpl-' + uuid.uuid4().hex
         self.cancel = threading.Event()
+        self.peer = select.poll()
+        self.peer.register(self.connection, select.POLLIN if request.get('stream') else 0)
         with self.server.mutex:
             self.server.jobs[self.job_id] = self.cancel
             self.server.total += 1
@@ -199,15 +219,23 @@ class Handler(BaseHTTPRequestHandler):
     def check(self):
         if self.cancel.is_set() or self.server.stopping.is_set():
             raise Cancelled()
-        if select.select([self.connection], [], [], 0)[0]:
-            # No request bytes are expected after Content-Length on a close-only connection.
-            raise ConnectionAbortedError()
+        # A FIN can be a valid shutdown(SHUT_WR), not a disconnect. A reset
+        # or failed write is definitive. Probe a streaming FIN once with a
+        # legal SSE comment; never send speculative headers for JSON replies.
+        for _, events in self.peer.poll(0):
+            if events & (select.POLLERR | select.POLLHUP | select.POLLNVAL):
+                raise ConnectionAbortedError()
+            if events & select.POLLIN:
+                self.peer.modify(self.connection, 0)  # Keep watching for resets, not read EOF.
+                self.wfile.write(b':\n\n')
+                if self.peer.poll(10):
+                    raise ConnectionAbortedError()
 
-    def complete(self, ids, limit, temp, top_p, top_k, rng, stops, stream, include_usage):
+    def complete(self, ids, limit, temp, top_p, top_k, rng, stops, stream, include_usage, allow_tools):
         base = {'id': self.job_id, 'model': self.server.model, 'created': int(time.time()),
                 'object': 'chat.completion.chunk' if stream else 'chat.completion'}
         content, reasoning, calls = [], [], []
-        output = Output(self.server.tok, stops)
+        output = Output(self.server.tok, stops, allow_tools)
 
         def emit(delta, finish=None):
             if stream:
@@ -255,7 +283,7 @@ class Handler(BaseHTTPRequestHandler):
                    'prompt_ms': prompt_s * 1000, 'predicted_ms': decode_s * 1000,
                    'prompt_per_second': fresh / prompt_s if prompt_s else None,
                    'predicted_per_second': count / decode_s if decode_s else None}
-        finish = ('tool_calls' if output.index >= 0 else 'stop') if output.done else 'length'
+        finish = ('tool_calls' if output.index >= 0 and not output.stopped else 'stop') if output.done else 'length'
         usage = {'prompt_tokens': len(ids), 'completion_tokens': count, 'total_tokens': len(ids) + count,
                  'prompt_tokens_details': {'cached_tokens': reused},
                  'completion_tokens_details': {'reasoning_tokens': output.reasoning_tokens}}

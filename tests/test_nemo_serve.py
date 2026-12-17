@@ -4,12 +4,14 @@ import http.client
 import json
 import os
 import select
+import socket
 import struct
 import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -87,7 +89,7 @@ class TokenizerTests(Fixture):
 
     def test_v15_tool_history_preserves_argument_bytes(self):
         # mistral-common v15 chat template, with Nano's low effort setting.
-        for args, expected in [(' {"x":1}', ' {"x":1}'), ('{"x":', '{"x":'), ('', '{}'),
+        for args, expected in [(' {"x":1}', ' {"x":1}'), ('{"x":', '{"x":'), ('', ''),
                                ({'x': 1}, '{"x": 1}')]:
             req = chat('a', reasoning_effort='low')
             req['messages'].extend([
@@ -138,7 +140,7 @@ for line in sys.stdin:
             continue
         slow = ids[-2] == 1063
         reply = [34, *raw('😀'), 35, *raw('ok'), 9, *raw('f'), 32, *raw('{}'), 9, *raw('g'), 32, *raw('{}'), 2]
-        if 5 in ids:
+        if 5 in ids and len(ids) > 512:
             reply = [34, *raw('think'), 35, 9, *raw('check'), 32, *raw('{}'), 2] if ids[-1] == 4 else [*raw('done'), 2]
         tokens = iter([1097]*300 if slow else reply)
         seeds = set()
@@ -149,6 +151,9 @@ for line in sys.stdin:
         if slow: time.sleep(0.02)
         print('T', next(tokens), flush=True)
 '''
+
+
+TOOLS = [{'type': 'function', 'function': {'name': name}} for name in ('f', 'g')]
 
 
 class ServingTests(Fixture):
@@ -190,7 +195,7 @@ class ServingTests(Fixture):
         self.assertEqual(result['choices'][0]['finish_reason'], 'length')
 
     def test_non_stream(self):
-        body = json.load(self.request(chat(seed=42)))
+        body = json.load(self.request(chat(seed=42, tools=TOOLS)))
         self.assertEqual(body['usage']['prompt_tokens_details']['cached_tokens'], 1)
         choice = body['choices'][0]
         self.assertEqual(choice['finish_reason'], 'tool_calls')
@@ -200,7 +205,7 @@ class ServingTests(Fixture):
                          [{'name': k, 'arguments': '{}'} for k in ('f', 'g')])
 
     def test_stream(self):
-        resp = self.request(chat(stream=True, stream_options={'include_usage': True}))
+        resp = self.request(chat(tools=TOOLS, stream=True, stream_options={'include_usage': True}))
         lines = resp.read().decode().strip().split('\n\n')
         self.assertEqual(lines.pop(), 'data: [DONE]')
         records = [json.loads(line[6:]) for line in lines]
@@ -215,6 +220,61 @@ class ServingTests(Fixture):
         self.assertEqual(deltas[1]['reasoning'], '😀')
         self.assertEqual(''.join(d.get('content', '') for d in deltas), 'ok')
         self.assertEqual([d['tool_calls'][0]['index'] for d in deltas if 'tool_calls' in d], [0, 0, 0, 1, 1, 1])
+
+    def test_disallow_tool_calls(self):
+        for options in ({}, {'tools': TOOLS, 'tool_choice': 'none'}):
+            choice, = json.load(self.request(chat(**options)))['choices']
+            self.assertEqual(choice['finish_reason'], 'stop')
+            self.assertEqual(choice['message']['content'], 'ok')
+            self.assertNotIn('tool_calls', choice['message'])
+            stream = self.request(chat(stream=True, **options)).read()
+            self.assertNotIn(b'tool_calls', stream)
+            self.assertIn(b'"finish_reason": "stop"', stream)
+
+    def test_tool_stops(self):
+        choice, = json.load(self.request(chat(tools=TOOLS, stop='f')))['choices']
+        self.assertEqual(choice['finish_reason'], 'stop')
+        self.assertNotIn('tool_calls', choice['message'])
+        for stop, expected in [('{}', ''), ('}', '{')]:
+            choice, = json.load(self.request(chat(tools=TOOLS, stop=stop)))['choices']
+            self.assertEqual(choice['finish_reason'], 'stop')
+            call, = choice['message']['tool_calls']
+            self.assertEqual(call['function'], {'name': 'f', 'arguments': expected})
+            stream = self.request(chat(tools=TOOLS, stop=stop, stream=True)).read()
+            self.assertIn(b'"finish_reason": "stop"', stream)
+            self.assertNotIn(b'"name": "g"', stream)
+            self.assertNotIn(b'"arguments": "}"', stream)
+            if not expected:
+                self.assertNotIn(b'"arguments": "{"', stream)
+
+    def test_half_closed_request(self):
+        for stream in (False, True):
+            with closing(http.client.HTTPConnection(*self.server.server_address, timeout=3)) as conn:
+                conn.request('POST', '/v1/chat/completions', json.dumps(chat('@', stream=stream)),
+                             {'Authorization': 'Bearer fixture'})
+                conn.sock.shutdown(socket.SHUT_WR)
+                with conn.getresponse() as resp:
+                    self.assertEqual(resp.status, 200)
+                    if stream:
+                        self.assertTrue(resp.read().endswith(b'data: [DONE]\n\n'))
+                    else:
+                        self.assertEqual(json.load(resp)['choices'][0]['message']['content'], 'ok')
+
+    def test_strict_request_and_private_errors(self):
+        for options in [{'tools': {}}, {'tools': [{'function': {'name': 'f', 'parameters': []}}]},
+                        {'n': True}, {'min_p': False}, {'model': 'private'}, {'max_tokens': 2, 'max_completion_tokens': 2},
+                        {'tool_choice': 'required'}, {'metadata': {'private': float('nan')}}]:
+            response = self.request(chat('private', **options))
+            self.assertEqual(response.status, 400)
+            self.assertNotIn(b'private', response.read())
+        with closing(http.client.HTTPConnection(*self.server.server_address, timeout=3)) as conn:
+            conn.request('POST', '/v1/chat/completions',
+                         '{"private":1,"private":2,"messages":[{"role":"user","content":"hello"}]}',
+                         {'Authorization': 'Bearer fixture'})
+            with conn.getresponse() as resp:
+                self.assertEqual(resp.status, 400)
+                self.assertNotIn(b'private', resp.read())
+        self.assertEqual(json.load(self.request(path='/metrics'))['totals']['requests'], 0)
 
     def test_prefill_continue(self):
         data = json.load(self.request(chat('@')))

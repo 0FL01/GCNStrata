@@ -26,20 +26,23 @@ def dumps(value):
 def function(item):
     require(isinstance(item, dict) and item.get('type', 'function') == 'function')
     fn = item.get('function')
-    require(isinstance(fn, dict) and isinstance(fn.get('name'), str) and fn['name'])
+    require(isinstance(fn, dict) and isinstance(fn.get('name'), str) and fn['name'].strip())
     return fn
 
 
 def tools_for(request):
     choice = request.get('tool_choice', 'auto')
     require(choice in ('auto', 'none'), 'only auto and none tool_choice are supported')
-    tools = request.get('tools') or []
+    tools = request.get('tools', [])
     require(isinstance(tools, list))
     result = []
+    names = set()
     for tool in tools:
         fn = function(tool)
-        description = fn.get('description') or ''
-        parameters = fn.get('parameters') or {}
+        require(fn['name'] not in names, 'duplicate tool name')
+        names.add(fn['name'])
+        description = fn.get('description', '')
+        parameters = fn.get('parameters', {})
         require(isinstance(description, str) and isinstance(parameters, dict))
         result.append({'type': 'function', 'function': {
             'name': fn['name'], 'description': description, 'parameters': parameters}})
@@ -47,6 +50,9 @@ def tools_for(request):
 
 
 def chunks(message, assistant):
+    for key in ('reasoning_content', 'reasoning'):
+        require(message.get(key) is None or (assistant and isinstance(message[key], str)))
+    require(assistant or message.get('tool_calls') is None, 'tool calls require assistant role')
     reasoning = message.get('reasoning_content') or message.get('reasoning')
     if reasoning:
         require(assistant and isinstance(reasoning, str))
@@ -124,8 +130,10 @@ def render(tok, request, ctx):
                         block('THINK', value)
                     else:
                         text(value)
-                entries = m.get('tool_calls') or []
+                entries = m.get('tool_calls', [])
                 require(isinstance(entries, list))
+                require(entries or m.get('content') or m.get('reasoning_content') or m.get('reasoning'),
+                        'empty assistant message')
                 calls.extend(entries)
             for call in calls:
                 fn = function(call)
@@ -135,12 +143,12 @@ def render(tok, request, ctx):
                 # The v15 chat template passes string arguments through verbatim.
                 # Preserve the generated prefix, even when the harness is feeding
                 # back an argument error so the model can correct its next call.
-                args = fn.get('arguments', {})
+                args = fn.get('arguments')
                 require(isinstance(args, (dict, str)), 'expected tool arguments')
                 ids.append(tok.special['[TOOL_CALLS]'])
                 text(fn['name'])
                 ids.append(tok.special['[ARGS]'])
-                text((args or '{}') if isinstance(args, str) else dumps(args))
+                text(args if isinstance(args, str) else dumps(args))
             ids.append(tok.eos)
         else:
             raise Invalid('unsupported message role')
@@ -151,11 +159,13 @@ def render(tok, request, ctx):
 
 class Output:
     """Interpret control IDs only. Never scan decoded user-visible text for tags."""
-    def __init__(self, tok, stops):
+    def __init__(self, tok, stops, allow_tools=True):
         self.tok = tok
         self.decoder = codecs.getincrementaldecoder('utf8')('replace')
         self.mode = 'content'
+        self.allow_tools = allow_tools
         self.stops = stops
+        self.stopped = False
         self.held = ''
         self.done = False
         self.name = ''
@@ -163,24 +173,24 @@ class Output:
         self.reasoning_tokens = 0
 
     def _emit(self, value, final=False):
-        if self.mode == 'name':
-            self.name += value
-            return []
-        if self.mode == 'args':
-            return [{'tool_calls': [{'index': self.index, 'function': {'arguments': value}}]}] if value else []
         if self.stops:
             value = self.held + value
             self.held = ''
             pos = min((value.find(s) for s in self.stops if s in value), default=-1)
             if pos >= 0:
                 value = value[:pos]
-                self.done = True
+                self.done = self.stopped = True
             elif not final:
                 keep = max((i for s in self.stops for i in range(1, min(len(value) + 1, len(s)))
                             if value.endswith(s[:i])), default=0)
                 if keep:
                     self.held = value[-keep:]
                     value = value[:-keep]
+        if self.mode == 'name':
+            self.name += value
+            return []
+        if self.mode == 'args':
+            return [{'tool_calls': [{'index': self.index, 'function': {'arguments': value}}]}] if value else []
         if not value:
             return []
         if self.mode == 'reasoning':
@@ -208,8 +218,11 @@ class Output:
         elif token == special['[/THINK]'] and self.mode == 'reasoning':
             self.mode = 'content'
         elif token == special['[TOOL_CALLS]'] and self.mode in ('content', 'args'):
-            self.mode = 'name'
-            self.name = ''
+            if not self.allow_tools:
+                self.done = self.stopped = True
+            else:
+                self.mode = 'name'
+                self.name = ''
         elif token == special['[ARGS]'] and self.mode == 'name' and self.name.strip():
             self.mode = 'args'
             self.index += 1
