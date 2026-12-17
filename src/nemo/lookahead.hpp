@@ -1,4 +1,4 @@
-// GPU 2 owns the complete MTP layer and the append-only MTP KV.
+// The draft device owns the complete MTP layer and the append-only MTP KV.
 // Share GPU 3's read-only head. Dedicated input/output storage and a
 // separate stream allow the target to reach GPU 3 before prediction ends.
 // Its stage scratch is borrowed during *prefill*
@@ -36,7 +36,7 @@ struct Lookahead {
         HIP_OK(hipStreamCreateWithFlags(&stream,hipStreamNonBlocking));
         size_t free,total;
         HIP_OK(hipMemGetInfo(&free,&total));
-        std::cerr<<"mtp_gpu=2 free_mib="<<(free>>20)<<'\n';
+        std::cerr<<"mtp_gpu="<<owner.device<<" free_mib="<<(free>>20)<<'\n';
         if (split) return;
         last.select();
         if (top_detail::enabled)

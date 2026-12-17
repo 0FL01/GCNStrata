@@ -410,6 +410,15 @@ struct Session {
     // A hit can hand off after stage 1 or 2. At depth two the tail
     // [2,3] consumes the hit while [0,1] validates the next proposal.
     const bool chain=std::getenv("NEMO_CHAIN")!=nullptr;
+    const bool pipe_kv=std::getenv("NEMO_PIPE_KV") && !trace;
+    // With chained hits, 2 is busy immediately; 1 is idle until the
+    // proposal has crossed stage 0. Keep the two experiments independent.
+    const bool early_head=chain && split_head && std::getenv("NEMO_EARLY_HEAD");
+    const bool time_chain=std::getenv("NEMO_CHAIN_TIMES")!=nullptr;
+    struct Times {
+        double predict=0,front=0,tail=0,head=0,total=0;
+        int n=0;
+    } times[2];
     int tentative=-1, depth=0;
     Tokens tokens;
     std::vector<float> scores;
@@ -425,8 +434,12 @@ struct Session {
         for (int d=0; d<4; ++d) stages[d]=std::make_unique<Stage>(m,d,ctx);
         if (split_head) split=std::make_unique<SplitHead>(m,stages);
         if (use_mtp) {
-            stages[2]->select();
-            draft=std::make_unique<Lookahead>(m,ctx,*stages[2],*stages[3],split.get());
+            auto& owner=*stages[chain && std::getenv("NEMO_CHAIN_OWNER1") ? 1 : 2];
+            owner.select();
+            draft=std::make_unique<Lookahead>(m,ctx,owner,*stages[3],split.get());
+            // Unsplit Lookahead construction finishes on device 3.
+            owner.select();
+            if (pipe_kv) draft->mtp.work=draft->layer.alloc(tile_rows*3*width);
         }
         if (!split && top_detail::enabled) {
             stages[3]->select();
@@ -436,7 +449,15 @@ struct Session {
         HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),words*4,hipHostMallocPortable));
         if (draft) previous=pinned+3*batch*wide;
     }
-    ~Session() { if (pinned) (void)hipHostFree(pinned); }
+    ~Session() {
+        if (pinned) (void)hipHostFree(pinned);
+        if (time_chain) for (int h=0; h<2; ++h) {
+            auto& t=times[h];
+            if (t.n) std::cerr<<"chain_hit="<<h<<" n="<<t.n<<" mean_ms predict="<<t.predict/t.n
+                <<" front_done="<<t.front/t.n<<" tail_done="<<t.tail/t.n
+                <<" target_head="<<t.head/t.n<<" total="<<t.total/t.n<<'\n';
+        }
+    }
     template<typename F> void history(F fn) {
         for (auto& stage: stages) {
             stage->select();
@@ -488,10 +509,15 @@ struct Session {
         std::mutex lock;
         std::condition_variable changed;
         int done[4]={};
+        const bool overlap=draft && pipe_kv && count>micro;
+        auto append=[&](int i, int n) {
+            if (!i && !base) { ++i; --n; }
+            if (n) draft->append(previous+i*width,ids+i,base+i-1,n);
+        };
         std::exception_ptr failure;
         auto worker=[&](int d) {
             try {
-                auto& stage=*stages[d]; stage.select();
+                if (d<4) stages[d]->select();
                 for (int i=0;i<count;i+=micro) {
                     int n=std::min(count-i,micro);
                     if (count>micro) {
@@ -499,6 +525,10 @@ struct Session {
                         changed.wait(g,[&]{return failure || !d || done[d-1]>i;});
                         if (failure) return;
                     }
+                    // The hidden[t-1] handoff is already pinned and complete once
+                    // stage 3 publishes done. This consumer runs on the draft GPU.
+                    if (d==4) { append(i,n); continue; }
+                    auto& stage=*stages[d];
                     auto edge=[&](int j){return pinned+(j*batch+i)*wide;};
                     stage.step(ids+i,base+i,n,d?edge(d-1):nullptr,d==3?(draft?previous+(i+1)*width:nullptr):edge(d),i+n==count);
                     if (count>micro) {
@@ -514,9 +544,10 @@ struct Session {
         if (count<=micro) {
             for (int d=0;d<4 && !failure;++d) worker(d);
         } else {
-            std::array<std::thread,3> workers;
+            std::array<std::thread,4> workers;
             try {
                 for (int d=0;d<3;++d) workers[d]=std::thread(worker,d);
+                if (overlap) workers[3]=std::thread(worker,4);
                 worker(3);
             } catch (...) {
                 { std::lock_guard<std::mutex> g(lock); failure=std::current_exception(); }
@@ -525,7 +556,7 @@ struct Session {
             for (auto& thread:workers) if (thread.joinable()) thread.join();
         }
         if (failure) std::rethrow_exception(failure);
-        if (draft) {
+        if (draft && !overlap) {
             // hidden[t-1] and embed[t] produce MTP cache row t-1; no BOS pair.
             for (int i=base?0:1;i<count;) {
                 int n=std::min(count-i,micro);
@@ -542,16 +573,20 @@ struct Session {
         for (float f:scores) if (!std::isfinite(f)) throw std::runtime_error("nonfinite logits");
         device_winner=-1;
     }
-    void commit(const int* ids, int count) {
+    void commit(const int* ids, int count, int projected=-1) {
         stages[3]->select();
         if (draft) std::copy_n(previous+count*width,width,previous);
-        if (split) device_winner=split->project(stages[3]->hidden+((count-1)%micro)*width,stages[3]->stream);
+        if (projected>=0) device_winner=projected;
+        else if (split) device_winner=split->project(stages[3]->hidden+((count-1)%micro)*width,stages[3]->stream);
         else if (top_buffer) device_winner=top_detail::argmax(stages[3]->logits,top_buffer,stages[3]->stream);
         else materialize();
         tokens.insert(tokens.end(),ids,ids+count);
     }
     void decode(int id) {
         if (!draft) return forward(&id,1);
+        using Clock=std::chrono::steady_clock;
+        const auto begin=time_chain ? Clock::now() : Clock::time_point{};
+        auto ms=[&] { return std::chrono::duration<double,std::milli>(Clock::now()-begin).count(); };
         int pos=int(tokens.size());
         bool hit=tentative==id;
         const int start=hit?depth:0;
@@ -571,15 +606,32 @@ struct Session {
                 stages[d]->step(&id,pos,1,d?edge(d-1):nullptr,d==3?previous+width:edge(d),true);
             }
         } else {
-            // Predict on GPU 2 while 0 and 1 execute the real token. Then
-            // feed the provisional token down the empty stages behind it.
+            // The target may take the shared head back once predict() has
+            // joined all its projections, before the front finishes.
             // Distinct pinned slots protect the handoffs still in flight.
             std::mutex lock;
             std::condition_variable changed;
             int done=start;
+            bool head_free=false, head_failed=false;
+            int projected=-1;
+            double predicted=0,front=0,tail=0,head=0;
             depth=chain ? 2 : 3;
             auto task=std::async(std::launch::async,[&] {
-                int guess=draft->predict(previous,id,pos-1);
+                int guess;
+                try {
+                    guess=draft->predict(previous,id,pos-1);
+                } catch (...) {
+                    if (early_head) {
+                        { std::lock_guard<std::mutex> g(lock); head_failed=true; }
+                        changed.notify_one();
+                    }
+                    throw;
+                }
+                if (time_chain) predicted=ms();
+                if (early_head) {
+                    { std::lock_guard<std::mutex> g(lock); head_free=true; }
+                    changed.notify_one();
+                }
                 for (int d=0;d<depth;++d) {
                     std::unique_lock<std::mutex> g(lock);
                     changed.wait(g,[&]{return done<0 || done>d;});
@@ -588,6 +640,7 @@ struct Session {
                     stages[d]->branch(false);
                     stages[d]->step(&guess,pos+1,1,d?edge(d-1)+wide:nullptr,edge(d)+wide,false);
                 }
+                if (time_chain) front=ms();
                 return guess;
             });
             try {
@@ -602,8 +655,27 @@ struct Session {
                 changed.notify_one();
                 throw;
             }
+            if (time_chain) tail=ms();
+            if (early_head) {
+                std::unique_lock<std::mutex> g(lock);
+                changed.wait(g,[&]{return head_free || head_failed;});
+                g.unlock();
+                if (head_failed) { task.get(); throw std::runtime_error("failed prediction"); }
+                const double t=time_chain ? ms() : 0;
+                projected=split->project(stages[3]->hidden,stages[3]->stream);
+                if (time_chain) head=ms()-t;
+            }
             tentative=task.get();
             std::copy_n(edge(depth-1)+wide,wide,edge(depth-1));
+            const double t=time_chain ? ms() : 0;
+            commit(&id,1,projected);
+            if (time_chain) {
+                const double end=ms();
+                auto& stats=times[hit];
+                ++stats.n; stats.predict+=predicted; stats.front+=front; stats.tail+=tail;
+                stats.head+=early_head ? head : end-t; stats.total+=end;
+            }
+            return;
         }
         commit(&id,1);
     }
