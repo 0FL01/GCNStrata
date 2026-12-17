@@ -2,6 +2,10 @@
 
 Architectural execution resumed, **2026-12-11 (UTC+3)**, from clean `16cd0abe` after the reset. Prior Q4 R23 rates are historical, not the current Q8 baseline.
 
+## Qwen4 Decode Frontier — 2026-12-17
+
+[Byte62 / Fold62](2026-12-17-byte62.md): Q8 already uses signed INT8 DOT4. Pairing halves GU load instructions but not bytes; merging scales changes the target and loses a solution. [Plane63](2026-12-17-plane63.md): packed 4+2-bit experts save 11.07 µs/layer on the real first pair, **0.226 ms/window** on fixed capped reasoning. On 14 common live successes, installed → dense 184.77 → 195.56 t/s but 405.931 → 405.914 s TTCR; all attempts 15 → 14/18 solved, +5,750 sampled thinking and +20,327 total generated tokens. Need 1.372 ms/window less for installed at that progress. Require unchanged solves, count failed attempts and post-tool work, and isolate layout with a same-target control before inferring anything from throughput. No release change.
+
 ## Qwen4 Decode Frontier — 2026-12-16
 
 [Flow61](2026-12-16-flow61.md): Floor60 → Horizon61, two matched live pairs 4/4 in 89.141 → 87.557 s. Overall 187.77 t/s; still need 1.107 ms/window at that progress. Do not equate receiver p10, code-only throughput, replay and live time to a correct workspace. The Horizon61 112K control still needs 5.14 ms/window less at the measured progress. [Ledger](ledger.md) records rejected successor placement and proposal contracts; [operations](../OPERATIONS.md) records release identities.
