@@ -110,26 +110,89 @@ __global__ __launch_bounds__(256) void score(const float* index, const float* q,
     }
 }
 
+// One wave scores two queries against 32 index keys. Each eight-lane
+// group keeps four keys' accumulators, sharing each query fragment across
+// them and each converted key across queries. Keep the original lane map,
+// i/j accumulation, butterfly and head order (including signed weights).
+__global__ __launch_bounds__(64) void score_tiled(const float* index, const float* q,
+                       const float* weights, unsigned* keys, int first, int rows) {
+    const int query = 2 * blockIdx.x, lane = threadIdx.x & 7;
+    const int base = 32 * blockIdx.y + threadIdx.x / 8;
+    const int count = query+1 < rows ? 2 : 1;
+    const int limit = first + query + count - 1;
+    float dot[2][4][ih] = {};
+    // Bound live fragments to one step on gfx906.
+#pragma unroll 1
+    for (int i = lane * 4; i < idim; i += 32) {
+        float k[4][4];
+#pragma unroll
+        for (int r = 0; r < 4; ++r) {
+            const int row = base + 8*r;
+            const H4 v = row < limit ? load4(index + row*index_stride + i/2*pair_slots) : H4{};
+#pragma unroll
+            for (int j = 0; j < 4; ++j) k[r][j] = float(v[j]);
+        }
+#pragma unroll
+        for (int a = 0; a < 2; ++a) {
+            if (a >= count) continue;
+#pragma unroll
+            for (int h = 0; h < ih; ++h) {
+                const float* src = q + ((query+a)*ih+h)*idim + i;
+#pragma unroll
+                for (int j = 0; j < 4; ++j) {
+                    const float x = src[j];
+#pragma unroll
+                    for (int r = 0; r < 4; ++r) dot[a][r][h] += x * k[r][j];
+                }
+            }
+        }
+    }
+#pragma unroll
+    for (int a = 0; a < 2; ++a) {
+        if (a >= count) continue;
+#pragma unroll
+        for (int r = 0; r < 4; ++r) {
+            float s = 0;
+#pragma unroll
+            for (int h = 0; h < ih; ++h)
+                s += fmaxf(sum<8>(dot[a][r][h]), 0.f) * (weights[(query+a)*ih+h] * 0.04419417382415922f);
+            const int row = base + 8*r;
+            if (!lane && row < first + query + a) {
+                unsigned u = __float_as_uint(s);
+                if ((u << 1) == 0) u = 0;
+                keys[(query+a)*gridDim.y*32 + row] = u ^ ((u >> 31) ? ~0u : 0x80000000u);
+            }
+        }
+    }
+}
+
 // Four most-significant-byte passes find the exact kth score. No inter-block
 // ordering assumptions: each block owns a histogram, then one CTA selects.
+// Stripe hot bytes over LDS banks, then reduce locally before choose.
+template<int stripes>
 __global__ void histogram(const unsigned* keys, int n, unsigned* hist,
                           const unsigned* state, int shift, int pitch) {
     keys += blockIdx.y * pitch;
     hist += blockIdx.y * gridDim.x * 256;
     state += blockIdx.y * 2;
     n += blockIdx.y;
-    __shared__ unsigned bins[256];
+    constexpr int step = stripes == 1 ? 256 : 257;
+    __shared__ unsigned bins[step*stripes];
     const int t = threadIdx.x;
     const unsigned prefix = shift == 24 ? 0u : state[0];
     const unsigned mask = 0xffffff00u << shift;
-    bins[t] = 0;
+#pragma unroll
+    for (int j = 0; j < stripes; ++j) bins[j*step+t] = 0;
     __syncthreads();
     for (int i = blockIdx.x * 256 + t; i < n; i += gridDim.x * 256) {
         const unsigned k = keys[i];
-        if ((k & mask) == prefix) atomicAdd(bins + ((k >> shift) & 255), 1u);
+        if ((k & mask) == prefix) atomicAdd(bins + (t % stripes)*step + ((k >> shift) & 255), 1u);
     }
     __syncthreads();
-    hist[blockIdx.x * 256 + t] = bins[t];
+    unsigned total = 0;
+#pragma unroll
+    for (int j = 0; j < stripes; ++j) total += bins[j*step+t];
+    hist[blockIdx.x * 256 + t] = total;
 }
 
 // Inclusive block scan. All 256 lanes participate, including empty chunks.
@@ -300,6 +363,9 @@ __global__ void merge(const float* partial, int max_tiles, float* out, int count
     for (int i = 0; i < tiles; ++i) a += scale[i] * partial[i*stride+t];
     out[h*dim+t] = a / denom;
 }
+
+const bool tiled_score = std::getenv("NEMO_DSA_TILE") != nullptr;
+const bool striped_radix = std::getenv("NEMO_DSA_RADIX") != nullptr;
 } // namespace dsa_detail
 
 struct DSA {
@@ -371,14 +437,22 @@ struct DSA {
     // Each row has its own causal length, threshold and position-stable ties.
     static void select_rows(const float* index, const float* iq, const float* iw,
                             unsigned* keys, unsigned* hist, unsigned* state, int* selected,
-                            int first, int rows, hipStream_t s) {
+                            int first, int rows, hipStream_t s,
+                            bool tiled = dsa_detail::tiled_score, bool striped = dsa_detail::striped_radix) {
         using namespace dsa_detail;
         const int last = first + rows - 1;
         const int pitch = (last+31)/32 * 32;
-        const int blocks = last >= 65536 ? 256 : (last+255)/256;
-        score<<<dim3(rows,pitch/32),256,0,s>>>(index, iq, iw, keys, first);
+        if (tiled && rows > 1)
+            score_tiled<<<dim3((rows+1)/2,pitch/32),64,0,s>>>(index, iq, iw, keys, first, rows);
+        else
+            score<<<dim3(rows,pitch/32),256,0,s>>>(index, iq, iw, keys, first);
+        // Batched rows supply parallelism; fewer blocks cut histogram traffic
+        // and the serial sum in choose. Keep the existing scratch upper bound.
+        const bool hot = striped && rows > 1 && last >= 65536;
+        const int blocks = hot ? 64 : (last >= 65536 ? 256 : (last+255)/256);
         for (int shift = 24; shift >= 0; shift -= 8) {
-            histogram<<<dim3(blocks,rows),256,0,s>>>(keys, first, hist, state, shift, pitch);
+            if (hot) histogram<8><<<dim3(blocks,rows),256,0,s>>>(keys, first, hist, state, shift, pitch);
+            else histogram<1><<<dim3(blocks,rows),256,0,s>>>(keys, first, hist, state, shift, pitch);
             choose<<<rows,256,0,s>>>(hist, blocks, state, shift);
         }
         // Histogram storage is dead and has >=512 words per sparse row.

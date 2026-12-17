@@ -1,4 +1,5 @@
 // From repo root: hipcc -O3 -std=c++17 --offload-arch=gfx906 -Iinclude -pthread tools/nemo_oracle/sparse.hip -o nemo-sparse
+// ./nemo-sparse --bench also compares selection paths at 350K (synthetic, not model fill).
 #define main nemo_main
 #include "../../src/nemo/main.hip"
 #undef main
@@ -130,11 +131,76 @@ void probe(int first, int dense) {
         std::printf("n=%d %s max_abs=%.3g\n", first+r, r < dense ? "dense" : "ids=exact", worst);
     }
 }
+
+void benchmark() {
+    // Odd row count exercises the query tail; causal lengths cross tile boundaries.
+    constexpr int rows = 63, last = 350000, first = last-rows+1, pitch = (last+31)/32*32;
+    constexpr int reps = 10;
+    std::mt19937 rng(906);
+    auto sample = [&] { return float(int(rng() >> 8)-8388608) / 8388608.f; };
+    std::vector<Element> index(last*idim);
+    std::vector<float> q(rows*ih*idim), weights(rows*ih);
+    for (auto& x : index) x = sample();
+    for (auto& x : q) x = sample();
+    for (auto& x : weights) x = sample();
+    // Mix signed scores with all-equal rows (maximal histogram collisions).
+    for (int r = 0; r < rows; r += 8) std::fill_n(weights.data()+r*ih, ih, 0.f);
+    Device dev;
+    auto* idx = reinterpret_cast<float*>(dev.upload(index));
+    auto* iq = dev.upload(q);
+    auto* iw = dev.upload(weights);
+    auto* keys = dev.alloc<unsigned>(rows*pitch);
+    auto* hist = dev.alloc<unsigned>(rows*65536);
+    auto* state = dev.alloc<unsigned>(rows*2);
+    auto* ids = dev.alloc<int>(rows*top);
+    std::vector<unsigned> ref(rows*pitch), got(ref.size());
+    std::vector<int> expected(rows*top), actual(expected.size());
+    hipEvent_t start, stop;
+    HIP_OK(hipEventCreate(&start));
+    HIP_OK(hipEventCreate(&stop));
+    for (int mode = 0; mode < 4; ++mode) {
+        const bool tiled = mode & 1, striped = mode & 2;
+        auto run = [&] {
+            nemo::DSA::select_rows(idx, iq, iw, keys, hist, state, ids, first, rows, nullptr, tiled, striped);
+        };
+        // Distinct sentinels prevent missing stores from inheriting baseline data.
+        HIP_OK(hipMemset(keys, mode, got.size()*sizeof(unsigned)));
+        HIP_OK(hipMemset(ids, 0xff, actual.size()*sizeof(int)));
+        run();
+        HIP_OK(hipGetLastError());
+        HIP_OK(hipMemcpy(got.data(), keys, got.size()*sizeof(unsigned), hipMemcpyDeviceToHost));
+        HIP_OK(hipMemcpy(actual.data(), ids, actual.size()*sizeof(int), hipMemcpyDeviceToHost));
+        if (!mode) {
+            ref.swap(got);
+            expected.swap(actual);
+        } else {
+            for (int r = 0; r < rows; ++r) {
+                const int offset = r*pitch;
+                if (!std::equal(ref.begin()+offset, ref.begin()+offset+first+r, got.begin()+offset))
+                    throw std::runtime_error("score mismatch mode="+std::to_string(mode)+" row="+std::to_string(r));
+            }
+            if (actual != expected) throw std::runtime_error("ID mismatch mode="+std::to_string(mode));
+        }
+        run();
+        HIP_OK(hipEventRecord(start, nullptr));
+        for (int i = 0; i < reps; ++i) run();
+        HIP_OK(hipEventRecord(stop, nullptr));
+        HIP_OK(hipGetLastError());
+        HIP_OK(hipEventSynchronize(stop));
+        float ms;
+        HIP_OK(hipEventElapsedTime(&ms, start, stop));
+        std::printf("select last=%d rows=%d tile=%d radix=%d %s ms=%.4f\n",
+                    last, rows, tiled, striped, mode ? "scores+ids=exact" : "baseline", ms/reps);
+    }
+    HIP_OK(hipEventDestroy(start));
+    HIP_OK(hipEventDestroy(stop));
+}
 } // namespace
 
-int main() try {
+int main(int argc, char** argv) try {
     probe(2047, 2);
     probe(349998, 0);
+    if (argc == 2 && std::string(argv[1]) == "--bench") benchmark();
     return 0;
 } catch (const std::exception& e) {
     std::fprintf(stderr, "%s\n", e.what());
