@@ -111,8 +111,10 @@ __global__ void q8_rows(const QBlock* __restrict__ w, const float* __restrict__ 
     if (!lane) out[row] = acc;
 }
 #include "q8_plane.hpp"
+#include "q8_digit.hpp"
 #include "q8_batch.hpp"
 void q8(const void* w, const float* x, float* y, int in, int out, hipStream_t s) {
+    if (digit_detail::enabled && out != vocab) return digit_detail::launch(w,x,y,in,out,1,s);
     if (planes) return q8_plane(w,x,y,in,out,s);
     q8_rows<<<(out+3)/4,256,0,s>>>(static_cast<const QBlock*>(w),x,y,in/32,out);
 }
@@ -188,6 +190,7 @@ void dump(int pos, const char* tag, int idx, const float* p, int n, hipStream_t 
 // A stage owns a pair of events because it issues blocks in order and joins
 // every branch before beginning the next one.
 struct Fork {
+    digit_detail::Workspace digits;
     hipStream_t stream{};
     hipEvent_t ready{}, done{};
     Fork() {
@@ -235,6 +238,7 @@ struct Block {
             HIP_OK(hipGetLastError());
             HIP_OK(hipEventRecord(fork->ready,s));
             HIP_OK(hipStreamWaitEvent(fork->stream,fork->ready,0));
+            digit_detail::Binding bind(fork->digits);
             moe->route(shortcut,fork->stream);
             HIP_OK(hipGetLastError());
             HIP_OK(hipEventRecord(fork->done,fork->stream));
@@ -278,6 +282,7 @@ struct Stage {
     Layer global;
     const bool fork_decode=std::getenv("NEMO_FORK")!=nullptr;
     std::unique_ptr<Fork> fork;
+    digit_detail::Workspace digits;
     std::vector<std::unique_ptr<Block>> blocks;
     float *r, *hidden=nullptr, *logits=nullptr;
     float *scratch=nullptr;
@@ -292,7 +297,11 @@ struct Stage {
         HIP_OK(hipGetDeviceProperties(&prop,d));
         if (std::string(prop.gcnArchName).substr(0,6)!="gfx906") throw std::runtime_error("expected gfx906");
         HIP_OK(hipStreamCreateWithFlags(&stream,hipStreamNonBlocking));
-        if (fork_decode) fork=std::make_unique<Fork>();
+        if (fork_decode) {
+            fork=std::make_unique<Fork>();
+            fork->digits.init(global,fork->stream,1,width);
+        }
+        digits.init(global,stream,tile_rows,moe_detail::dense);
         r=global.alloc(tile_rows*wide);
         scratch=global.alloc(scratch_words);
         auto* buf=global.alloc(tile_rows*wide);
@@ -357,6 +366,7 @@ struct Stage {
     // Transfer only three 3072-wide vectors per edge. Pinned bounce buffers
     // avoid depending on P2P access across the host's two PCIe switches.
     void step(const int* tokens, int pos, int n, float* input, float* output, bool last) {
+        digit_detail::Binding bind(digits);
         auto s=stream;
         if (!device) {
             HIP_OK(hipMemcpyAsync(ids,tokens,n*sizeof(int),hipMemcpyHostToDevice,s));

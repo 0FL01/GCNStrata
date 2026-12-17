@@ -16,6 +16,7 @@ struct Lookahead {
     std::array<float,width> handoff;
     hipStream_t projection{};
     Layer layer;
+    digit_detail::Workspace digits;
     MTP mtp;
     const QBlock* table;
     static constexpr int blocks=width/32;
@@ -38,6 +39,7 @@ struct Lookahead {
         encoded=static_cast<QBlock*>(layer.reserve(rows.size()*sizeof(QBlock)));
         h=layer.alloc(tile_rows*width); e=layer.alloc(tile_rows*width);
         HIP_OK(hipStreamCreateWithFlags(&stream,hipStreamNonBlocking));
+        digits.init(layer,stream,tile_rows,2*width);
         size_t free,total;
         HIP_OK(hipMemGetInfo(&free,&total));
         std::cerr<<"mtp_gpu="<<owner.device<<" free_mib="<<(free>>20)<<'\n';
@@ -96,6 +98,7 @@ struct Lookahead {
         owner.select();
     }
     void append(const float* hidden,const int* ids,int pos,int n) {
+        digit_detail::Binding bind(digits);
         prepare(hidden,ids,n);
         if (trace) {
             for (int i=0;i<n;++i) {
@@ -107,6 +110,7 @@ struct Lookahead {
         HIP_OK(hipStreamSynchronize(stream));
     }
     int predict(const float* hidden,int id,int pos) {
+        digit_detail::Binding bind(digits);
         prepare(hidden,&id,1);
         mtp.step(h,e,pos,true,stream);
         project(pos);

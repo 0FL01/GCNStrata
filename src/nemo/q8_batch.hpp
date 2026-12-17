@@ -97,7 +97,12 @@ void launch(const void* w, const float* x, float* y, int in, int out, int n, hip
 }
 } // namespace batch_detail
 
-void q8_batch(const void* w, const float* x, float* y, int in, int out, int n, hipStream_t s) {
+void q8_batch(const void* w, const float* x, float* y, int in, int out, int n, hipStream_t s,
+              bool fused_input = false) {
+    // The corresponding fused singleton GDP/DSA input kernels use FP32.
+    // Preserve that target for their PP and draft cache counterparts too.
+    if (digit_detail::enabled && !fused_input && out != vocab)
+        return digit_detail::launch(w,x,y,in,out,n,s);
     if (n == 1) return q8_plane(w,x,y,in,out,s);
     if (batch_detail::use_dpp) batch_detail::launch<true>(w,x,y,in,out,n,s);
     else batch_detail::launch<false>(w,x,y,in,out,n,s);

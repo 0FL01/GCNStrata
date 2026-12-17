@@ -318,12 +318,12 @@ struct GDP {
         float* d = prepared + n * channels;
         float* b = d + n * heads;
         float* g = b + n * steps * heads;
-        q8_batch(wq, x, raw, 3072, nq, n, s);
-        q8_batch(wk, x, raw + n * nq, 3072, nk, n, s);
-        q8_batch(wv, x, raw + n * (nq + nk), 3072, steps * nv, n, s);
-        q8_batch(wd, x, d, 3072, heads, n, s);
-        q8_batch(wb, x, b, 3072, steps * heads, n, s);
-        q8_batch(wg, x, g, 3072, nv, n, s);
+        q8_batch(wq, x, raw, 3072, nq, n, s, fuse_projection);
+        q8_batch(wk, x, raw + n * nq, 3072, nk, n, s, fuse_projection);
+        q8_batch(wv, x, raw + n * (nq + nk), 3072, steps * nv, n, s, fuse_projection);
+        q8_batch(wd, x, d, 3072, heads, n, s, fuse_projection);
+        q8_batch(wb, x, b, 3072, steps * heads, n, s, fuse_projection);
+        q8_batch(wg, x, g, 3072, nv, n, s, fuse_projection);
         prepare<true><<<dim3(conv_waves + 2, n), 64, 0, s>>>(
             prepared, history, cq, ck, cv, d, b, a_log, dt_bias, raw, nullptr);
         finish_history<<<(channels + 255) / 256, 256, 0, s>>>(history, raw, n);
