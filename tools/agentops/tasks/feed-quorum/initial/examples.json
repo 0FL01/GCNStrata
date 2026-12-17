@@ -1,0 +1,10 @@
+[
+  {"request":{"window":[0,12],"quorum":2,"reports":[["a",0,5],["a",3,7],["b",4,8],["c",10,12]],"maintenance":[]},
+   "expected":{"outage_ms":9,"missing_replica_ms":11,"longest":[7,12]}},
+  {"request":{"window":[10,25],"quorum":3,"reports":[],"maintenance":[[16,20],[15,18],[0,10]]},
+   "expected":{"outage_ms":10,"missing_replica_ms":30,"longest":[10,15]}},
+  {"request":{"window":[1,9],"quorum":1,"reports":[["b",4,10],["a",0,4]],"maintenance":[]},
+   "expected":{"outage_ms":0,"missing_replica_ms":0,"longest":null}},
+  {"request":{"window":[2,10],"quorum":2,"reports":[["a",0,4],["b",4,6],["b",4,6]],"maintenance":[[9,15]]},
+   "expected":{"outage_ms":7,"missing_replica_ms":10,"longest":[2,9]}}
+]
