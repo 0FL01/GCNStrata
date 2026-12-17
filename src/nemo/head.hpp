@@ -1,0 +1,74 @@
+#pragma once
+
+// One read-only quarter of output.weight per GPU. Only 12 KiB of input and
+// one candidate per device cross PCIe on the greedy path. The row reduction
+// stays local: neither the arithmetic nor the finite/tie policy changes.
+// A single owner alternates draft and target; no subsequent prediction may
+// start until the target score has been consumed or snapshotted.
+struct SplitHead {
+    static constexpr int rows=vocab/4;
+    struct Part {
+        hipStream_t stream{};
+        void* w=nullptr;
+        float *input=nullptr,*scores=nullptr;
+        top_detail::Best* picks=nullptr;
+    } part[4];
+    float* pinned=nullptr;
+    top_detail::Best* best=nullptr;
+    SplitHead(Model& model, std::array<std::unique_ptr<Stage>,4>& stages) {
+        constexpr size_t bytes=size_t(rows)*width/32*sizeof(QBlock);
+        if (model.bytes("output.weight")!=4*bytes) throw std::runtime_error("invalid head");
+        auto* raw=static_cast<const unsigned char*>(model.data("output.weight"));
+        for (int d=0;d<4;++d) {
+            stages[d]->select();
+            auto& pool=stages[d]->global;
+            auto& p=part[d];
+            p.w=pool.reserve(bytes);
+            HIP_OK(hipMemcpy(p.w,raw+d*bytes,bytes,hipMemcpyHostToDevice));
+            repack_plane(p.w,bytes);
+            p.input=pool.alloc(width);
+            p.scores=pool.alloc(rows);
+            p.picks=static_cast<top_detail::Best*>(pool.reserve((rows/256+1)*sizeof(*p.picks)));
+            HIP_OK(hipStreamCreateWithFlags(&p.stream,hipStreamNonBlocking));
+        }
+        HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),width*4+4*sizeof(*best),hipHostMallocPortable));
+        best=reinterpret_cast<top_detail::Best*>(pinned+width);
+    }
+    ~SplitHead() {
+        for (int d=0;d<4;++d) {
+            (void)hipSetDevice(d);
+            (void)hipStreamDestroy(part[d].stream);
+        }
+        (void)hipHostFree(pinned);
+    }
+    int project(const float* hidden, hipStream_t source) {
+        // Called with source device selected; do not touch stage scratch.
+        HIP_OK(hipMemcpyAsync(pinned,hidden,width*4,hipMemcpyDeviceToHost,source));
+        HIP_OK(hipStreamSynchronize(source));
+        for (int d=0;d<4;++d) {
+            HIP_OK(hipSetDevice(d));
+            auto& p=part[d];
+            HIP_OK(hipMemcpyAsync(p.input,pinned,width*4,hipMemcpyHostToDevice,p.stream));
+            q8_plane(p.w,p.input,p.scores,width,rows,p.stream);
+            top_detail::reduce<<<rows/1024,256,0,p.stream>>>(p.scores,p.picks);
+            auto* result=p.picks+rows/256;
+            top_detail::finish<rows><<<1,64,0,p.stream>>>(p.picks,result);
+            HIP_OK(hipGetLastError());
+            HIP_OK(hipMemcpyAsync(best+d,result,sizeof(*best),hipMemcpyDeviceToHost,p.stream));
+        }
+        int winner=0;
+        for (int d=0;d<4;++d) {
+            HIP_OK(hipSetDevice(d));
+            HIP_OK(hipStreamSynchronize(part[d].stream));
+            if (best[d].id<0 || best[d].id>=rows) throw std::runtime_error("invalid sharded scores");
+            if (best[d].score>best[winner].score) winner=d;
+        }
+        return winner*rows+best[winner].id;
+    }
+    void gather(float* scores) {
+        for (int d=0;d<4;++d) {
+            HIP_OK(hipSetDevice(d));
+            HIP_OK(hipMemcpy(scores+d*rows,part[d].scores,rows*4,hipMemcpyDeviceToHost));
+        }
+    }
+};

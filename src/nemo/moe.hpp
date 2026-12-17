@@ -280,19 +280,24 @@ __device__ __forceinline__ float block_dot(const void* weights, int wi, const fl
     return scale * (0.5f * dot);
 }
 
+#include "mx_group.hpp"
+
 // Up: 8 lanes x 3 blocks. Down: 64 lanes x 2 blocks. Each grid.y slice
 // processes one chosen expert, grid.z indexes tokens. The up projection
 // shares one latent input across all picks; down reads one input per pick.
-template<bool up, bool plane>
+template<bool up, bool plane, bool grouped = false>
 __global__ void project(const void* weights, const int* ids, const float* x,
                         const Packed* packed, float* y) {
     constexpr int rows = up ? hidden : latent, blocks = (up ? latent : hidden) / 32;
     constexpr int lanes = up ? 8 : 64;
-    int token = blockIdx.z, k = token * picks + blockIdx.y;
-    int input = up ? token : k;
+    int index = grouped ? blockIdx.y : blockIdx.z * picks + blockIdx.y;
+    Pick pick = resolve_pick<grouped>(ids, index);
+    int k = pick.slot;
+    int input = up ? (grouped ? k / picks : int(blockIdx.z)) : k;
+    int block = grouped ? GroupGrid<up>::block() : blockIdx.x;
     int lane = threadIdx.x % lanes;
-    int row = (blockIdx.x * 128 + threadIdx.x) / lanes;
-    int base = (ids[k] * rows + row) * blocks;
+    int row = (block * 128 + threadIdx.x) / lanes;
+    int base = (pick.expert * rows + row) * blocks;
     float v = 0.f;
 #pragma unroll
     for (int j = 0; j < blocks / lanes; ++j) {
@@ -315,14 +320,16 @@ const int down_rows = [] {
     return std::string(mode) == "4" ? 4 : std::string(mode) == "2" ? 2 : 1;
 }();
 
-template<int Rows>
+template<int Rows, bool grouped = false>
 __global__ void project_down_rows(const void* weights, const int* ids,
                                   const Packed* __restrict__ packed, float* __restrict__ y) {
     constexpr int blocks = hidden / 32;
     static_assert(latent % (2*Rows) == 0 && blocks == 128);
-    int k = blockIdx.y, lane = threadIdx.x & 63;
-    int row = (blockIdx.x * 2 + threadIdx.x / 64) * Rows;
-    int base = (ids[k] * latent + row) * blocks;
+    Pick pick = resolve_pick<grouped>(ids, blockIdx.y);
+    int k = pick.slot, lane = threadIdx.x & 63;
+    int block = grouped ? GroupGrid<false, Rows>::block() : blockIdx.x;
+    int row = (block * 2 + threadIdx.x / 64) * Rows;
+    int base = (pick.expert * latent + row) * blocks;
     float v[Rows] = {};
 #pragma unroll 1
     for (int j = 0; j < blocks / 64; ++j) {
@@ -339,25 +346,32 @@ __global__ void project_down_rows(const void* weights, const int* ids,
 }
 #endif
 
-template<bool plane>
+template<bool plane, bool grouped = false>
 void project_pair(const void* up, const void* down, const int* ids, const float* z,
                   Packed* p, float* h, float* rows, int n, hipStream_t s) {
 #ifndef NEMO_MOE_FP32
     pack<latent/32, plane><<<n*latent/64, 64, 0, s>>>(z, p);
 #endif
-    project<true, plane><<<dim3(hidden/16, picks, n), 128, 0, s>>>(up, ids, z, p, h);
+    dim3 ug = grouped ? GroupGrid<true>::grid(n) : dim3(hidden/16, picks, n);
+    project<true, plane, grouped><<<ug, 128, 0, s>>>(up, ids, z, p, h);
 #ifndef NEMO_MOE_FP32
     pack<hidden/32, plane><<<n*picks*hidden/64, 64, 0, s>>>(h, p);
     if constexpr (plane) {
         if (n > 1 && down_rows > 1) {
             dim3 grid(latent/(2*down_rows), n*picks);
-            if (down_rows == 4) project_down_rows<4><<<grid, 128, 0, s>>>(down, ids, p, rows);
-            else project_down_rows<2><<<grid, 128, 0, s>>>(down, ids, p, rows);
+            if (down_rows == 4) {
+                if constexpr (grouped) grid = GroupGrid<false, 4>::grid(n);
+                project_down_rows<4, grouped><<<grid, 128, 0, s>>>(down, ids, p, rows);
+            } else {
+                if constexpr (grouped) grid = GroupGrid<false, 2>::grid(n);
+                project_down_rows<2, grouped><<<grid, 128, 0, s>>>(down, ids, p, rows);
+            }
             return;
         }
     }
 #endif
-    project<false, plane><<<dim3(latent/2, picks, n), 128, 0, s>>>(down, ids, h, p, rows);
+    dim3 dg = grouped ? GroupGrid<false>::grid(n) : dim3(latent/2, picks, n);
+    project<false, plane, grouped><<<dg, 128, 0, s>>>(down, ids, h, p, rows);
 }
 
 __global__ void mix_norm(const float* rows, const float* weights, const float* norm, float* out) {
@@ -399,6 +413,7 @@ struct BatchScratch {
     float h[batch_capacity * picks * hidden];
     float rows[batch_capacity * picks * latent];
 #ifndef NEMO_MOE_FP32
+    int order[batch_capacity * picks];
     alignas(16) Packed packed[batch_capacity * picks * hidden / 32];
 #endif
 };
@@ -476,9 +491,15 @@ struct MoE {
         Packed* p = nullptr;
 #else
         Packed* p = b.packed;
+        if (mx_group && n >= 64) {
+            group_picks<<<1, experts, 0, s>>>(b.ids, b.order, n*picks);
+            project_pair<true, true>(up, down, b.order, b.z, p, b.h, b.rows, n, s);
+        } else
 #endif
-        auto pair = mx_plane ? project_pair<true> : project_pair<false>;
-        pair(up, down, b.ids, b.z, p, b.h, b.rows, n, s);
+        {
+            auto pair = mx_plane ? project_pair<true> : project_pair<false>;
+            pair(up, down, b.ids, b.z, p, b.h, b.rows, n, s);
+        }
         mix_norm<<<n, 256, 0, s>>>(b.rows, b.weights, norm, b.z);
 
         // Expert hidden rows are dead. Keep routed and shared outputs disjoint.

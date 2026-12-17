@@ -25,22 +25,23 @@ __global__ void reduce(const float* raw, Best* out) {
     winner=fold(winner);
     if (!(t%64)) out[blockIdx.x*4+t/64]=winner;
 }
-__global__ void finish(const Best* parts,int* id) {
+template<int Size>
+__global__ void finish(const Best* parts,Best* result) {
     Best winner=parts[threadIdx.x];
 #pragma unroll
-    for (int i=64;i<vocab/256;i+=64) winner=better(winner,parts[i+threadIdx.x]);
+    for (int i=64;i<Size/256;i+=64) winner=better(winner,parts[i+threadIdx.x]);
     winner=fold(winner);
-    if (!threadIdx.x) *id=winner.id;
+    if (!threadIdx.x) *result=winner;
 }
 static_assert(vocab%16384==0);
 const bool enabled=std::getenv("NEMO_TOP1")!=nullptr;
 int argmax(const float* logits, Best* scratch, hipStream_t stream) {
-    int* result=reinterpret_cast<int*>(scratch+vocab/256);
+    Best* result=scratch+vocab/256;
     reduce<<<vocab/1024,256,0,stream>>>(logits,scratch);
-    finish<<<1,64,0,stream>>>(scratch,result);
+    finish<vocab><<<1,64,0,stream>>>(scratch,result);
     HIP_OK(hipGetLastError());
     int id;
-    HIP_OK(hipMemcpyAsync(&id,result,sizeof(id),hipMemcpyDeviceToHost,stream));
+    HIP_OK(hipMemcpyAsync(&id,&result->id,sizeof(id),hipMemcpyDeviceToHost,stream));
     HIP_OK(hipStreamSynchronize(stream));
     if (id<0 || id>=vocab) throw std::runtime_error("invalid head scores");
     return id;

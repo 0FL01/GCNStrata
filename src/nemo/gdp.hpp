@@ -26,11 +26,11 @@ __device__ __forceinline__ float filter4(float a, float b, float c, float x, con
 }
 
 // History is [time, Q | K | V], oldest first, and always stores raw projections.
-__device__ __forceinline__ float convolve(float* history, float x, const float* w) {
+__device__ __forceinline__ float convolve(const float* history, float* dst, float x, const float* w) {
     const float a = history[0], b = history[channels], c = history[2 * channels];
-    history[0] = b;
-    history[channels] = c;
-    history[2 * channels] = x;
+    dst[0] = b;
+    dst[channels] = c;
+    dst[2 * channels] = x;
     return filter4(a, b, c, x, w);
 }
 
@@ -64,10 +64,12 @@ __global__ void finish_history(float* history, const float* raw, int n) {
 }
 
 // One wave per Q/K vector or V vector. Two more waves prepare all scalar gates.
-template<bool batch>
+template<bool batch, bool branch = false>
 __global__ void prepare(float* qkv, float* history, const float* qw, const float* kw,
                         const float* vw, float* decay, float* beta,
-                        const float* a_log, const float* dt_bias, const float* raw) {
+                        const float* a_log, const float* dt_bias, const float* raw,
+                        float* alternate) {
+    float* dst = branch ? alternate : history;
     const int t = blockIdx.y;
     const Frames frames{raw, history, int(gridDim.y)};
     qkv += t * channels;
@@ -77,9 +79,9 @@ __global__ void prepare(float* qkv, float* history, const float* qw, const float
     if (wave < qk_waves) {
         const int i = wave * dk + lane;
         const float* w = wave < heads ? qw + 4 * i : kw + 4 * (i - nq);
-        const float a = batch ? frames.conv(i, t, w) : convolve(history + i, qkv[i], w);
+        const float a = batch ? frames.conv(i, t, w) : convolve(history + i, dst + i, qkv[i], w);
         const float b = batch ? frames.conv(i + 64, t, w + 4 * 64)
-                              : convolve(history + i + 64, qkv[i + 64], w + 4 * 64);
+                              : convolve(history + i + 64, dst + i + 64, qkv[i + 64], w + 4 * 64);
         float inv = rsqrtf(sum64(a * a + b * b) + 1e-6f);
         if (wave < heads) inv *= 0.08838834764831844f; // 1/sqrt(128)
         qkv[i] = a * inv;
@@ -87,7 +89,7 @@ __global__ void prepare(float* qkv, float* history, const float* qw, const float
     } else if (wave < conv_waves) {
         const int j = (wave - qk_waves) * dv + lane;
         const int i = nq + nk + j;
-        qkv[i] = batch ? frames.conv(i, t, vw + 4 * j) : convolve(history + i, qkv[i], vw + 4 * j);
+        qkv[i] = batch ? frames.conv(i, t, vw + 4 * j) : convolve(history + i, dst + i, qkv[i], vw + 4 * j);
     } else {
         const int i = (wave - conv_waves) * 64 + lane;
         if (i < steps * heads) beta[i] = sigmoid(beta[i]);
@@ -128,9 +130,10 @@ __device__ __forceinline__ float row_sum(float x) {
 // S is transposed relative to a [key,value] matrix. A wave owns a whole
 // value row; each lane keeps two elements live from decay through readout.
 // This costs one coalesced read and write of S regardless of update count.
-template<bool batch, bool dpp = false>
+template<bool batch, bool dpp = false, bool branch = false>
 __global__ void recur(float* __restrict__ state, const float* __restrict__ qkv,
-                      const float* decay, const float* beta, float* output, int n) {
+                      const float* decay, const float* beta, float* output, int n,
+                      float* __restrict__ alternate) {
     const int row = blockIdx.x;
     int lane = threadIdx.x;
 #if defined(__gfx906__)
@@ -162,6 +165,7 @@ __global__ void recur(float* __restrict__ state, const float* __restrict__ qkv,
         decay += heads;
         output += nv;
     }
+    if constexpr (branch) s = alternate + row * dk + lane;
     s[0] = a;
     s[64] = b;
 }
@@ -181,6 +185,9 @@ struct GDP {
     const float *cq, *ck, *cv, *a_log, *dt_bias, *norm;
     float *qkv, *decay, *beta, *gate, *output, *history, *matrix;
 
+    // Only speculative single-row launches write the inactive bank.
+    bool speculative = false;
+    float *next_history = nullptr, *next_matrix = nullptr;
     float* scratch;
 
     explicit GDP(Layer& l) {
@@ -228,8 +235,15 @@ struct GDP {
             q8(wb, x, beta, 3072, steps * heads, s);
             q8(wg, x, gate, 3072, nv, s);
         }
-        prepare<false><<<conv_waves + 2, 64, 0, s>>>(qkv, history, cq, ck, cv, decay, beta, a_log, dt_bias, nullptr);
-        recur<false><<<nv, 64, 0, s>>>(matrix, qkv, decay, beta, output, 1);
+        if (speculative) {
+            prepare<false, true><<<conv_waves + 2, 64, 0, s>>>(
+                qkv, history, cq, ck, cv, decay, beta, a_log, dt_bias, nullptr, next_history);
+            recur<false, false, true><<<nv, 64, 0, s>>>(matrix, qkv, decay, beta, output, 1, next_matrix);
+        } else {
+            prepare<false><<<conv_waves + 2, 64, 0, s>>>(
+                qkv, history, cq, ck, cv, decay, beta, a_log, dt_bias, nullptr, nullptr);
+            recur<false><<<nv, 64, 0, s>>>(matrix, qkv, decay, beta, output, 1, nullptr);
+        }
         gate_norm<<<heads, 64, 0, s>>>(output, gate, norm);
         q8(wo, output, y, nv, 3072, s);
     }
@@ -249,13 +263,13 @@ struct GDP {
         q8_batch(wb, x, b, 3072, steps * heads, n, s);
         q8_batch(wg, x, g, 3072, nv, n, s);
         prepare<true><<<dim3(conv_waves + 2, n), 64, 0, s>>>(
-            prepared, history, cq, ck, cv, d, b, a_log, dt_bias, raw);
+            prepared, history, cq, ck, cv, d, b, a_log, dt_bias, raw, nullptr);
         finish_history<<<(channels + 255) / 256, 256, 0, s>>>(history, raw, n);
         float* out = raw; // Raw projections are dead after the history commit.
         if (batch_dpp)
-            recur<true, true><<<nv, 64, 0, s>>>(matrix, prepared, d, b, out, n);
+            recur<true, true><<<nv, 64, 0, s>>>(matrix, prepared, d, b, out, n, nullptr);
         else
-            recur<true><<<nv, 64, 0, s>>>(matrix, prepared, d, b, out, n);
+            recur<true><<<nv, 64, 0, s>>>(matrix, prepared, d, b, out, n, nullptr);
         gate_norm<<<n * heads, 64, 0, s>>>(out, g, norm);
         q8_batch(wo, out, y, nv, 3072, n, s);
     }

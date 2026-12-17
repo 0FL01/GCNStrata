@@ -9,6 +9,7 @@ __global__ void unpack_rows(const QBlock* packed, float* x) {
 }
 struct Lookahead {
     Stage &owner, &last;
+    SplitHead* split;
     top_detail::Best* top_buffer=nullptr;
     int winner=-1;
     float *head_input;
@@ -25,7 +26,7 @@ struct Lookahead {
     hipStream_t stream{};
     uint64_t attempts=0,accepted=0;
     int window=0,hits=0,cooldown=0;
-    Lookahead(Model& model,int ctx,Stage& stage,Stage& tail):owner(stage),last(tail),layer(model,"mtp.",ctx,stage.scratch),
+    Lookahead(Model& model,int ctx,Stage& stage,Stage& tail,SplitHead* head):owner(stage),last(tail),split(head),layer(model,"mtp.",ctx,stage.scratch),
         mtp(layer),
         table(static_cast<const QBlock*>(model.data("token_embd.weight"))),
         rows(tile_rows*blocks),scores(vocab) {
@@ -36,6 +37,7 @@ struct Lookahead {
         size_t free,total;
         HIP_OK(hipMemGetInfo(&free,&total));
         std::cerr<<"mtp_gpu=2 free_mib="<<(free>>20)<<'\n';
+        if (split) return;
         last.select();
         if (top_detail::enabled)
             top_buffer=static_cast<top_detail::Best*>(last.global.reserve((vocab/256+1)*sizeof(top_detail::Best)));
@@ -45,7 +47,7 @@ struct Lookahead {
     }
     ~Lookahead() {
         (void)hipSetDevice(last.device);
-        (void)hipStreamDestroy(projection);
+        if (projection) (void)hipStreamDestroy(projection);
         (void)hipSetDevice(owner.device);
         (void)hipStreamDestroy(stream);
         std::cerr<<"mtp_verified="<<attempts<<" accepted="<<accepted<<'\n';
@@ -72,6 +74,11 @@ struct Lookahead {
     }
     void project(int pos) {
         HIP_OK(hipGetLastError());
+        if (split) {
+            winner=split->project(mtp.x,stream);
+            owner.select(); dot_tmp=dot_buf;
+            return;
+        }
         HIP_OK(hipMemcpyAsync(handoff.data(),mtp.x,width*4,hipMemcpyDeviceToHost,stream));
         HIP_OK(hipStreamSynchronize(stream));
         last.select();
@@ -100,7 +107,7 @@ struct Lookahead {
         prepare(hidden,&id,1);
         mtp.step(h,e,pos,true,stream);
         project(pos);
-        if (!trace && top_buffer) return winner;
+        if (split || (!trace && top_buffer)) return winner;
         for (float f:scores) if (!std::isfinite(f)) throw std::runtime_error("nonfinite draft logits");
         return int(std::max_element(scores.begin(),scores.end())-scores.begin());
     }

@@ -259,7 +259,12 @@ struct Block {
 };
 
 const bool use_mtp = std::getenv("NEMO_MTP") != nullptr;
+const bool use_branch = [] {
+    const char* p = std::getenv("NEMO_BRANCH");
+    return p && p[0]=='1' && !p[1];
+}();
 constexpr int cuts[] = {0,13,22,31,44}; // seven complete expert banks per stage
+const bool split_head=planes && !trace && !use_dot && std::getenv("NEMO_SPLIT_HEAD");
 struct Stage {
     int device;
     hipStream_t stream{};
@@ -288,12 +293,24 @@ struct Stage {
         if (!d) table=static_cast<const QBlock*>(global.get("token_embd.weight"));
         for (int i=cuts[d]; i<cuts[d+1]; ++i) blocks.push_back(std::make_unique<Block>(m,i,ctx,scratch,buf));
         if (use_mtp && d<3) {
-            for (auto& b:blocks) for (Span h:b->l.states)
-                shadow.push_back({h,global.alloc(h.count)});
+            for (auto& b:blocks) {
+                auto& states=b->l.states;
+                if (!use_branch) {
+                    for (Span h:states) shadow.push_back({h,global.alloc(h.count)});
+                } else if (b->gdp) {
+                    // Reuse the two shadow allocations, not a second KV cache.
+                    auto& g=*b->gdp;
+                    if (states.size()!=2 || states[0].ptr!=g.history || states[1].ptr!=g.matrix)
+                        throw std::runtime_error("unexpected GDP branch state");
+                    g.next_history=global.alloc(states[0].count);
+                    g.next_matrix=global.alloc(states[1].count);
+                } else if (!states.empty()) throw std::runtime_error("unsupported branch state");
+            }
         }
         if (d==3) {
             read=wide_read(global,"output_wide_read.weight"); gain=global.f32("output_norm.weight");
-            head=global.get("output.weight"); hidden=global.alloc(tile_rows*width); logits=global.alloc(vocab);
+            hidden=global.alloc(tile_rows*width);
+            if (!split_head) { head=global.get("output.weight"); logits=global.alloc(vocab); }
         }
         HIP_OK(hipDeviceSynchronize());
         size_t free, total;
@@ -305,8 +322,24 @@ struct Stage {
         (void)hipSetDevice(device);
         (void)hipStreamDestroy(stream);
     }
+    // step() has joined the stream before the proposal is resolved. Publish
+    // both active pointers and their checkpoint views before a chained guess.
+    void accept_branch() {
+        for (auto& b:blocks) if (b->gdp) {
+            auto& g=*b->gdp;
+            std::swap(g.history,g.next_history);
+            std::swap(g.matrix,g.next_matrix);
+            b->l.states[0].ptr=g.history;
+            b->l.states[1].ptr=g.matrix;
+            g.speculative=false;
+        }
+    }
     void branch(bool restore) {
         select();
+        if (use_branch) {
+            for (auto& b:blocks) if (b->gdp) b->gdp->speculative=!restore;
+            return;
+        }
         for (auto [state,copy]:shadow) {
             auto* p=state.ptr;
             if (restore) std::swap(p,copy);
@@ -334,6 +367,7 @@ struct Stage {
                 float* row=hidden+t*width;
                 if (!output) wide_input(r+t*wide,read,gain,row,s,1);
                 dump(pos+t,"norm",-1,row,width,s);
+                if (split_head) continue;
                 q8(head,row,logits,width,vocab,s);
                 dump(pos+t,"logits",-1,logits,vocab,s);
             }
@@ -344,6 +378,7 @@ struct Stage {
 };
 
 #include "top1.hpp"
+#include "head.hpp"
 #include "lookahead.hpp"
 
 // A check point stores the whole recurrent state but no duplicate KV rows.
@@ -361,6 +396,7 @@ struct Session {
     int micro = planes ? tile_rows : 1;
     float* pinned=nullptr;
     float* previous=nullptr;
+    std::unique_ptr<SplitHead> split;
     std::unique_ptr<Lookahead> draft;
     top_detail::Best* top_buffer=nullptr;
     int device_winner=-1; // set only while latest scores are device-owned
@@ -380,11 +416,12 @@ struct Session {
         HIP_OK(hipGetDeviceCount(&n));
         if (n!=4) throw std::runtime_error("expected four visible GPUs");
         for (int d=0; d<4; ++d) stages[d]=std::make_unique<Stage>(m,d,ctx);
+        if (split_head) split=std::make_unique<SplitHead>(m,stages);
         if (use_mtp) {
             stages[2]->select();
-            draft=std::make_unique<Lookahead>(m,ctx,*stages[2],*stages[3]);
+            draft=std::make_unique<Lookahead>(m,ctx,*stages[2],*stages[3],split.get());
         }
-        if (top_detail::enabled) {
+        if (!split && top_detail::enabled) {
             stages[3]->select();
             top_buffer=static_cast<top_detail::Best*>(stages[3]->global.reserve((vocab/256+1)*sizeof(top_detail::Best)));
         }
@@ -493,14 +530,16 @@ struct Session {
     }
     void materialize() {
         stages[3]->select();
-        HIP_OK(hipMemcpy(scores.data(),stages[3]->logits,vocab*4,hipMemcpyDeviceToHost));
+        if (split) split->gather(scores.data());
+        else HIP_OK(hipMemcpy(scores.data(),stages[3]->logits,vocab*4,hipMemcpyDeviceToHost));
         for (float f:scores) if (!std::isfinite(f)) throw std::runtime_error("nonfinite logits");
         device_winner=-1;
     }
     void commit(const int* ids, int count) {
         stages[3]->select();
         if (draft) std::copy_n(previous+count*width,width,previous);
-        if (top_buffer) device_winner=top_detail::argmax(stages[3]->logits,top_buffer,stages[3]->stream);
+        if (split) device_winner=split->project(stages[3]->hidden+((count-1)%micro)*width,stages[3]->stream);
+        else if (top_buffer) device_winner=top_detail::argmax(stages[3]->logits,top_buffer,stages[3]->stream);
         else materialize();
         tokens.insert(tokens.end(),ids,ids+count);
     }
@@ -511,6 +550,7 @@ struct Session {
         const int start=hit?depth:0;
         if (tentative>=0) draft->observe(hit);
         if (!hit) discard();
+        else if (use_branch) for (int d=0;d<start;++d) stages[d]->accept_branch();
         tentative=-1;
         // On a hit, edge(start-1) is the exact handoff. Never substitute
         // an unverified guess for a sampled token.
