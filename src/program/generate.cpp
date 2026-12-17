@@ -5325,6 +5325,14 @@ int main(int argc, char** argv) {
 #endif
     // The text-only T1 witness uses the same routed kernels with ordinary
     // contiguous owners, without DFlash, MICRO or an early target helper.
+    int planes = 0;
+    for (const char* name : {"STRATA_PLANE63", "STRATA_PLANE63_REF"}) {
+        const char* v = std::getenv(name);
+        if (!v || !std::strcmp(v,"0")) continue;
+        if (++planes > 1 || (std::strcmp(v,"1") && std::strcmp(v,"2")) || !q8_on || !cyclic || !df2_head4) {
+            std::fprintf(stderr,"Plane63: select only one mode (1/2), cyclic Q8 HEAD4 required\n"); return 2;
+        }
+    }
     const bool q8_reference = q8_on && !cyclic && !std::getenv("STRATA_DFLASH2") &&
         !df2_head4 && o.spec <= 2 && state_hash_gdn_full;
     if (q8_on && (down5_on || tail56_on || (!cyclic && !q8_reference) || !native_pack ||

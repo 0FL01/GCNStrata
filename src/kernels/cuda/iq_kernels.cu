@@ -5658,6 +5658,7 @@ __global__ void __launch_bounds__(256) direct512_down(const uint8_t* const* reso
 
 #include "qwen4_down5.cuh"
 #include "qwen4_tail56.cuh"
+#include "qwen4_plane63.cuh"
 
 void native_qwen4_direct512(int gu_type, const int32_t* ids, int tokens, const int32_t* resident, int slots,
                             const uint8_t* cache, const unsigned long long* offsets, size_t stride,
@@ -5667,6 +5668,22 @@ void native_qwen4_direct512(int gu_type, const int32_t* ids, int tokens, const i
     auto s = static_cast<cudaStream_t>(stream);
     auto resolved = static_cast<const uint8_t**>(scratch);
     auto hq = reinterpret_cast<block_q8_1*>(static_cast<float*>(scratch) + 3 * entries * 512);
+    static const int mode = [] { const char* v = std::getenv("STRATA_PLANE63"); return v ? v[0]-'0' : 0; }();
+    if (gu_type == 8 && mode) {
+        auto packed = [&](auto kind) {
+            constexpr int M = decltype(kind)::value;
+            plane63_gu<M,256><<<dim3(16,entries),256,0,s>>>(ids,resident,slots,cache,offsets,stride,
+                static_cast<const block_q8_1*>(xq),resolved,hq,error,sources);
+            check("plane63/gu");
+            qwen4_phase_trace_expert_mark(Q4Phase::RoutedGuDone,stream);
+            qwen4_phase_trace_expert_mark(Q4Phase::RoutedHqDone,stream);
+            plane63_down<M,2><<<dim3(64,entries),256,0,s>>>(resolved,hq,parts);
+            check("plane63/down");
+        };
+        if (mode==1) packed(std::integral_constant<int,1>{});
+        else packed(std::integral_constant<int,2>{});
+        return;
+    }
     auto launch = [&](auto type) {
         constexpr int TG = decltype(type)::value;
         direct512_gu<TG, TG == 8><<<dim3(16, entries), 256, 0, s>>>(ids, resident, slots, cache, offsets, stride,

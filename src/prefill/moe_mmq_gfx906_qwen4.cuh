@@ -1,3 +1,90 @@
+// Included in moe_mmq.cu's private namespace, before the bucket kernels.
+#include "../kernels/cuda/plane63_unpack.cuh"
+
+// Select distinct kernels so neither unpack path affects the stock MMQ VGPR budget.
+template<ggml_type T, class Launch>
+void launch_qwen4_layout(int rows, int bpr, Launch launch) {
+    if constexpr (T == GGML_TYPE_Q8_0) {
+        if ((rows == 1024 && bpr == 64) || (rows == 2048 && bpr == 16)) {
+            static const int mode = [] {
+                const char* v = std::getenv("STRATA_PLANE63");
+                if (v && !std::strcmp(v, "1")) return 1;
+                if (v && !std::strcmp(v, "2")) return 2;
+                return 0;
+            }();
+            if (mode == 1) return launch.template operator()<1>();
+            if (mode == 2) return launch.template operator()<2>();
+        }
+    }
+    launch.template operator()<0>();
+}
+
+// One resident tile keeps the original 128-block stride. Only its first
+// 3328 bytes are live; 16 stripes each cover 256 consecutive columns.
+struct Plane63MmqTile {
+    uint2 core[256];
+    uint32_t patch[256];
+    half2 d[64];
+    uint8_t padding[1024];
+};
+static_assert(offsetof(Plane63MmqTile, patch) == 2048 && offsetof(Plane63MmqTile, d) == 3072);
+static_assert(sizeof(Plane63MmqTile) == 128 * sizeof(block_q8_0));
+
+// Adapted from ggml-cuda/mmq.cuh and mmq-load-tiles.cuh, MIT license
+// Copyright (c) 2023-2026 The ggml authors (see third_party/ggml/LICENSE).
+// Same gfx906 DP4A shared tiles, K order, dot and writeback. The two 8-byte halves
+// feed one 256-wide MMQ tile. No half-line reread in the next K iteration.
+template<int J, int Mode>
+__device__ __forceinline__ void plane63_tile(const void* weights, int row, const int* y,
+        const int* ids, float* dst, int total, int ld, int left, int bpr) {
+    constexpr auto T = GGML_TYPE_Q8_0;
+    constexpr int I = ggml_cuda_mmq_get_I(T, J, false);
+    constexpr int nth = ggml_cuda_mmq_get_nthreads(T, J, false);
+    constexpr auto txs = mmq_get_dp4a_tile_x_sizes(T, I);
+    constexpr auto dot = ggml_cuda_mmq_get_vec_dot<T, J, false>();
+    constexpr auto write = ggml_cuda_mmq_get_write_back<T, J, false>();
+    constexpr int sz = sizeof(block_q8_1_mmq) / sizeof(int);
+    static_assert(I == 128 && MMQ_TILE_NE_K == 32 && QI8_0 == 8 && QK8_1_MMQ == 128);
+    extern __shared__ int data_mul_mat_q[];
+    int* ty = data_mul_mat_q + J;
+    int* tx = ty + GGML_PAD(J * MMQ_TILE_Y_K, nth);
+    auto* df = reinterpret_cast<float*>(tx + txs.qs);
+    const int tid = threadIdx.y * 64 + threadIdx.x;
+    const auto* tiles = static_cast<const Plane63MmqTile*>(weights);
+    float sum[J * I / nth] = {};
+    for (int k = 0; k < bpr; k += 8) {
+#pragma unroll
+        for (int t = tid; t < I * 16; t += nth) {
+            const int i = t / 16, lane = t % 16;
+            const int stripe = ((row + i) * bpr + k) >> 3;
+            const auto& tile = tiles[stripe >> 4];
+            const int p = (stripe & 15) * 16 + lane;
+            const uint4 v = plane63::unpack<Mode>(tile.core[p], tile.patch[p]);
+            tx[i * 65 + 2 * lane] = v.x;
+            tx[i * 65 + 2 * lane + 1] = v.y;
+            tx[i * 65 + 2 * lane + 32] = v.z;
+            tx[i * 65 + 2 * lane + 33] = v.w;
+        }
+#pragma unroll
+        for (int t = tid; t < I * 4; t += nth) {
+            const int i = t / 4, stripe = ((row + i) * bpr + k) >> 3;
+            const half2 v = tiles[stripe >> 4].d[(stripe & 15) * 4 + t % 4];
+            df[i * 8 + i / 4 + t % 4] = __low2float(v);
+            df[i * 8 + i / 4 + t % 4 + 4] = __high2float(v);
+        }
+#pragma unroll
+        for (int h = 0; h < 2; ++h) {
+            const int* by = y + total * (k / 4 + h) * sz;
+#pragma unroll
+            for (int t = tid; t < J * MMQ_TILE_Y_K; t += nth) ty[t] = by[t];
+            __syncthreads();
+            dot(tx, ty, sum, h * MMQ_TILE_NE_K);
+            __syncthreads();
+        }
+    }
+    write(sum, ids, dst, nullptr, ld, I - 1, left - 1);
+}
+
 // Native Qwen4 resident pointer tables. The numerical tile body and its J
 // selector are the same pinned GGML MMQ implementation as the gathered arm.
 // K is 2048 or 512, so no tile reads beyond a matrix; no cache guard/shadow.
@@ -6,7 +93,7 @@ struct Qwen4TilePlan {
     int n = 0;
     bool compact = false;
 };
-template<ggml_type T, int J>
+template<ggml_type T, int J, int Mode>
 __launch_bounds__(ggml_cuda_mmq_get_nthreads(T, J, false), ggml_cuda_mmq_get_occupancy(T, J, false))
 __global__ void gfx906_qwen4_tab(WeightTab tab, Qwen4TilePlan plan, const int* xq, const int32_t* bounds,
                                const int32_t* ids, float* dst, int bpr,
@@ -33,9 +120,15 @@ __global__ void gfx906_qwen4_tab(WeightTab tab, Qwen4TilePlan plan, const int* x
     const int lane = threadIdx.y * 64 + threadIdx.x;
     if (lane < J) out_ids[lane] = lane < left ? ids[start + lane] : 0;
     __syncthreads();
-    mul_mat_q_process_tile<T, J, false, false>((const char*)tab.p[z], i * bpr,
-        xq + start * (sizeof(block_q8_1_mmq) / sizeof(int)), out_ids, dst + i,
-        nullptr, nullptr, bpr, total, ld, rows - i - 1, left - 1, 0, bpr);
+    if constexpr (Mode != 0) {
+        static_assert(T == GGML_TYPE_Q8_0);
+        plane63_tile<J, Mode>(tab.p[z], i, xq + start * (sizeof(block_q8_1_mmq) / sizeof(int)),
+                              out_ids, dst + i, total, ld, left, bpr);
+    } else {
+        mul_mat_q_process_tile<T, J, false, false>((const char*)tab.p[z], i * bpr,
+            xq + start * (sizeof(block_q8_1_mmq) / sizeof(int)), out_ids, dst + i,
+            nullptr, nullptr, bpr, total, ld, rows - i - 1, left - 1, 0, bpr);
+    }
 }
 
 bool qwen4_tab_type(int type) {
@@ -103,8 +196,10 @@ void run_qwen4_tab(const mmq_args& a, const WeightTab& tab, const int32_t* host_
             plan.compact ? plan.prefix[plan.n] : (a.ncols_max + J - 1) / J,
             plan.compact ? 1 : a.nchannels_y);
         const dim3 threads(64, c.nthreads / 64);
-        gfx906_qwen4_tab<T, J><<<grid, threads, shared, s>>>(tab, plan, a.y, a.expert_bounds,
-            a.ids_dst, a.dst, a.stride_row_x, a.ncols_y, a.nrows_x, a.nrows_dst);
+        launch_qwen4_layout<T>(a.nrows_x, a.stride_row_x, [&]<int Mode>() {
+            gfx906_qwen4_tab<T, J, Mode><<<grid, threads, shared, s>>>(tab, plan, a.y, a.expert_bounds,
+                a.ids_dst, a.dst, a.stride_row_x, a.ncols_y, a.nrows_x, a.nrows_dst);
+        });
         if (receipt) {
             // Read only the caller's host mirror. No diagnostic GPU work or
             // synchronization; aggregate these after each owner chunk.

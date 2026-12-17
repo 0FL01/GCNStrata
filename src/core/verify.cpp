@@ -3453,6 +3453,16 @@ bool Verifier::prepare_exact(bool down, bool tail, bool q8, size_t arena_bytes, 
             cudaMemcpyAsync(q8_sources_,sources.data(),sizeof sources,cudaMemcpyHostToDevice,cs_)!=cudaSuccess ||
             cudaStreamSynchronize(cs_)!=cudaSuccess || cudaMemGetInfo(&free,&total)!=cudaSuccess || free<reserve)
             return reject("Q8 source map upload or owner reserve failed");
+        const char* mode = std::getenv("STRATA_PLANE63");
+        const char* ref = std::getenv("STRATA_PLANE63_REF");
+        const bool shadow = ref && ref[0]!='0';
+        if (shadow || (mode && mode[0]!='0')) {
+            for (auto ptr : sources) if (uintptr_t(ptr)%16) return reject("unaligned plane63 slot");
+            const int which = (shadow?ref:mode)[0]-'0';
+            if (!cycle::enabled() || !qwen4_plane63_pack(q8_sources_,2560,which,shadow,cs_) ||
+                cudaMemGetInfo(&free,&total)!=cudaSuccess || free<reserve) return reject("plane63 pack failed");
+            std::fprintf(stderr,"PLANE63 owner=%d mode=%d ref=%d slots=2560 free=%zu\n",device_,which,shadow,free);
+        }
         std::fprintf(stderr,"Q8_DIRECT512 owner=%d slots=2560 mask=%010llx arena=%zu metadata=%zu free=%zu floor=%zu\n",
                      device_,(unsigned long long)direct512_layers_,arena_bytes,sizeof sources,free,reserve);
     }
