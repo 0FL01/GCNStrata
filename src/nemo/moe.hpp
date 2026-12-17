@@ -90,7 +90,7 @@ __global__ void gate_logits_tile(const float* gate, const float* x, float* logit
 
 // One wave, eight candidates per lane. Bias only affects selection; resolve
 // equal scores toward the smaller expert id, also across different lanes.
-__global__ void select_experts(const float* logits, const float* bias, int* ids, float* weights) {
+__device__ __forceinline__ void select_reference(const float* logits, const float* bias, int* ids, float* weights) {
     logits += blockIdx.x * experts;
     ids += blockIdx.x * picks;
     weights += blockIdx.x * picks;
@@ -119,6 +119,76 @@ __global__ void select_experts(const float* logits, const float* bias, int* ids,
         for (int i = 0; i < experts / 64; ++i)
             if (id == i * 64 + lane) score[i] = -__builtin_inff();
         if (lane == k) { ids[k] = id; logw = logits[id]; }
+    }
+    // Stable normalization even if every selected sigmoid would underflow.
+    logw = fminf(logw, 0.f) - log1pf(expf(-fabsf(logw)));
+    float mx = lane < picks ? logw : -__builtin_inff();
+#pragma unroll
+    for (int d = 8; d; d >>= 1) mx = fmaxf(mx, __shfl_xor(mx, d, 64));
+    float w = lane < picks ? expf(logw - mx) : 0.f;
+    float total = sum_wave(w);
+    if (lane < picks) weights[lane] = 3.16f * w / total;
+}
+
+__global__ void select_experts(const float* logits, const float* bias, int* ids, float* weights) {
+    select_reference(logits, bias, ids, weights);
+}
+
+const bool pick45 = [] {
+    const char* p = std::getenv("NEMO_PICK45");
+    return p && p[0] == '1' && !p[1];
+}();
+
+// One decode row. Rank in parallel instead of extracting ten successive maxima.
+// A local loser already has ten predecessors, so only 8*10 ranks need merging.
+__global__ void select_experts45(const float* logits, const float* bias, int* ids, float* weights) {
+    static_assert(experts == 512 && picks == 10);
+    constexpr int waves = experts / 64, count = waves * picks;
+    struct Candidate { float score; int id; };
+    __shared__ Candidate top[count], winner[picks];
+    __shared__ float raw[experts];
+    __shared__ int unordered[waves];
+    const int t = threadIdx.x, wave = t >> 6, lane = t & 63;
+    const float x = logits[t];
+    const float score = 1.f / (1.f + expf(-x)) + bias[t];
+    raw[t] = x;
+    const int bad = __any(score != score);
+    if (!lane) unordered[wave] = bad;
+    int rank = 0;
+#pragma unroll
+    for (int d = 1; d < 64; ++d) {
+        const float other = __shfl_xor(score, d, 64);
+        rank += (other > score) | ((other == score) & ((lane ^ d) < lane));
+    }
+    if (!bad && rank < picks) top[wave*picks + rank] = {score, t};
+    __syncthreads();
+    // NaN breaks the total order: reproduce even the reference's lane-dependent picks.
+    int fallback = 0;
+#pragma unroll
+    for (int i = 0; i < waves; ++i) fallback |= unordered[i];
+    if (fallback) {
+        if (!wave) select_reference(logits, bias, ids, weights);
+        return;
+    }
+    if (t < count) {
+        const Candidate c = top[t];
+        int global_rank = 0;
+#pragma unroll 16
+        for (int i = 0; i < count; ++i) {
+            const Candidate v = top[i];
+            global_rank += (v.score > c.score) | ((v.score == c.score) & (v.id < c.id));
+        }
+        if (global_rank < picks) winner[global_rank] = c;
+    }
+    __syncthreads();
+    if (wave) return;
+    float logw = 0.f;
+    if (lane < picks) {
+        // Removed entries are -inf, not excluded: after exhaustion ID 0 wins forever.
+        const Candidate c = winner[lane];
+        const int id = c.score == -__builtin_inff() ? 0 : c.id;
+        ids[lane] = id;
+        logw = raw[id];
     }
     // Stable normalization even if every selected sigmoid would underflow.
     logw = fminf(logw, 0.f) - log1pf(expf(-fabsf(logw)));
@@ -483,7 +553,10 @@ struct MoE {
         else
             gate_logits<<<experts, 256, 0, s>>>(gate, normalized_shortcut, logits);
         HIP_OK(hipGetLastError());
-        select_experts<<<1, 64, 0, s>>>(logits, bias, ids, weights);
+        if (pick45)
+            select_experts45<<<1, experts, 0, s>>>(logits, bias, ids, weights);
+        else
+            select_experts<<<1, 64, 0, s>>>(logits, bias, ids, weights);
         HIP_OK(hipGetLastError());
         q8(compress, normalized_shortcut, z, embed, latent, s);
         auto pair = mx_plane ? project_pair<true> : project_pair<false>;
