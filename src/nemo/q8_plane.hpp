@@ -61,6 +61,76 @@ __device__ __forceinline__ float reduce_first(float v) {
     return v;
 }
 
+const bool rowf46 = [] {
+    const char* mode = std::getenv("NEMO_ROWF46");
+    return fast_mode == 2 && mode && mode[0] == '1' && !mode[1];
+}();
+
+// Four rows per wave. Keep the lookahead in raw form: no conversions
+// dependent on the new VMEM reads until the previous stripe is consumed.
+struct Stripe46 {
+    Inputs a;
+    Octet v[4];
+    __half scale[4];
+};
+
+template<int N>
+__device__ __forceinline__ Stripe46 fetch46(const Octet* q, const __half* d,
+                                          const Inputs* x, int k) {
+    Stripe46 p;
+    p.a = x[k];
+#pragma unroll
+    for (int r = 0; r < 4; ++r) p.v[r] = q[r*N + k];
+#pragma unroll
+    for (int r = 0; r < 4; ++r) p.scale[r] = d[r*(N/4) + k/4];
+    return p;
+}
+
+template<int N>
+__device__ __forceinline__ void stream46(const Octet* __restrict__ q,
+        const __half* __restrict__ d, const Inputs* __restrict__ x,
+        float* __restrict__ y, int base) {
+    static_assert(N == 384 || N == 512);
+    const int lane = threadIdx.x % 64;
+    const int row = base + 4 * __builtin_amdgcn_readfirstlane(threadIdx.x / 64);
+    q += row*N;
+    d += row*(N/4);
+    float acc[4] = {};
+    Stripe46 current = fetch46<N>(q, d, x, lane);
+#pragma unroll
+    for (int k = 0; k < N; k += 64) {
+        Stripe46 next;
+        if (k + 64 < N) next = fetch46<N>(q, d, x, lane + k + 64);
+        // Bound the scheduling window to two stripes. Not a waitcnt or
+        // a workgroup barrier: the next stripe can still be in flight.
+        __builtin_amdgcn_sched_barrier(0);
+        float dot[4] = {};
+#pragma unroll
+        for (int j = 0; j < 8; ++j) {
+#pragma unroll
+            for (int r = 0; r < 4; ++r)
+                dot[r] = fmaf(float(current.v[r][j]), current.a[j], dot[r]);
+        }
+#pragma unroll
+        for (int r = 0; r < 4; ++r)
+            acc[r] = fmaf(__half2float(current.scale[r]), dot[r], acc[r]);
+        if (k + 128 < N) __builtin_amdgcn_sched_barrier(0);
+        if (k + 64 < N) current = next;
+    }
+#pragma unroll
+    for (int r = 0; r < 4; ++r) acc[r] = reduce_first(acc[r]);
+    if (!lane) {
+#pragma unroll
+        for (int r = 0; r < 4; ++r) y[row+r] = acc[r];
+    }
+}
+
+template<int N>
+__global__ void __launch_bounds__(256) tiled46(const Octet* q, const __half* d,
+                                               const Inputs* x, float* y) {
+    stream46<N>(q, d, x, y, blockIdx.x * 16);
+}
+
 // Full tiles only. Trade two K steps x two rows for one x four: same
 // four independent dot chains, half the X loads but fewer waves per grid.
 template<int Rows, int Steps>
@@ -138,9 +208,14 @@ void q8_plane(const void* w, const float* x, float* y, int in, int out, hipStrea
     auto* d = reinterpret_cast<const __half*>(q + size_t(out)*(in/8));
     auto* a = reinterpret_cast<const Inputs*>(x);
     if (fast_mode && out >= 128 && !(out%8) && !(in%1024)) {
-        if (fast_mode == 2 && out >= 3072 && !(out%16))
-            tiled<4,1><<<out/16,256,0,s>>>(q,d,a,y,in/8);
-        else
+        if (fast_mode == 2 && out >= 3072 && !(out%16)) {
+            if (rowf46 && in == 3072)
+                tiled46<384><<<out/16,256,0,s>>>(q,d,a,y);
+            else if (rowf46 && in == 4096)
+                tiled46<512><<<out/16,256,0,s>>>(q,d,a,y);
+            else
+                tiled<4,1><<<out/16,256,0,s>>>(q,d,a,y,in/8);
+        } else
             tiled<2,2><<<out/8,256,0,s>>>(q,d,a,y,in/8);
         return;
     }

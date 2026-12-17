@@ -5,8 +5,8 @@
 const bool fuse_projection = planes && std::getenv("NEMO_GDP_FUSE");
 constexpr int projection_rows = channels + heads + steps * heads + nv;
 
-// Four waves per block. Even the two small projections have whole blocks
-// at two rows per wave, so matrix selection is uniform across the block.
+// Eight rows per block for both paths, including decay (24) and beta (72).
+// Four waves of two rows normally, two waves of four rows for ROWF46.
 static_assert(nq % 8 == 0 && nk % 8 == 0 && (steps * nv) % 8 == 0 &&
               heads % 8 == 0 && (steps * heads) % 8 == 0 && nv % 8 == 0);
 
@@ -16,7 +16,8 @@ __global__ void project(const void* wq, const void* wk, const void* wv,
                         const plane_detail::Inputs* __restrict__ x,
                         float* qkv, float* decay, float* beta, float* gate) {
     using namespace plane_detail;
-    int base = blockIdx.x * (4 * Rows);
+    static_assert((Rows == 2 && Unroll == 2) || (Rows == 4 && Unroll == 1));
+    int base = blockIdx.x * 8;
     const void* w;
     float* y;
     int count;
@@ -39,6 +40,10 @@ __global__ void project(const void* wq, const void* wk, const void* wv,
     constexpr int n = width / 8;
     const auto* q = static_cast<const Octet*>(w);
     const auto* d = reinterpret_cast<const __half*>(q + count * n);
+    if constexpr (Rows == 4) {
+        stream46<n>(q, d, x, y, base);
+        return;
+    }
     const int row = base + (threadIdx.x / 64) * Rows, lane = threadIdx.x % 64;
     float acc[Rows] = {};
 #pragma unroll Unroll
