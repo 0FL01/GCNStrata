@@ -27,6 +27,27 @@ struct Model {
         return strata::tensor_payload_bytes(lookup(full_name));
     }
 
+    // Draft-only shortlist: keep Tekken controls and byte fallback, then
+    // ASCII text/code pieces in merge-rank order. GPT-2 bytes_to_unicode
+    // escapes bytes 0..32 as U+0100..U+0120 (notably Ġ for space).
+    std::vector<int> draft_base(int count) const {
+        Header h{file_.base,tokens_at};
+        std::vector<int> ids;
+        for (int id=0; id<262144 && int(ids.size())<count; ++id) {
+            auto s=h.str();
+            while (!s.empty()) {
+                unsigned char c=s[0];
+                if (c>=33 && c<=126) s.remove_prefix(1);
+                else if (c==0xc4 && s.size()>1 && uint8_t(s[1])>=0x80 && uint8_t(s[1])<=0xa0)
+                    s.remove_prefix(2);
+                else break;
+            }
+            if (id<1256 || s.empty()) ids.push_back(id);
+        }
+        if (int(ids.size())!=count) throw std::runtime_error("Nemo: short Tekken vocabulary");
+        return ids;
+    }
+
 private:
     static constexpr size_t start = 5644320;
     static constexpr size_t file_size = 55168915904ULL;
@@ -76,7 +97,8 @@ private:
         }
     };
 
-    static void metadata(Header& h) {
+    size_t tokens_at = 0;
+    void metadata(Header& h) {
         using Type = strata::MetaType;
         struct Strings { uint64_t count; };
         using Value = std::variant<uint32_t, float, std::string_view, Strings>;
@@ -147,6 +169,7 @@ private:
             else {
                 const auto n = std::get<Strings>(v).count;
                 ok = type == Type::ARRAY && h.read<Type>() == Type::STRING && h.read<uint64_t>() == n;
+                if (ok && key == "tokenizer.ggml.tokens") tokens_at = h.pos;
                 if (ok) for (size_t j = 0; j < n; ++j) h.str();
             }
             if (!ok) throw std::runtime_error("Nemo: incompatible " + std::string(key));

@@ -555,6 +555,10 @@ struct Session {
     }
     void rewind(int common) {
         discard();
+        if (draft && draft->shortlist) {
+            draft->shortlist->clear();
+            draft->reset_policy();
+        }
         if (common>0 && common==int(tokens.size())) return;
         while (!snapshots.empty() && snapshots.back().pos>common) snapshots.pop_back();
         Checkpoint* cp=snapshots.empty()?nullptr:&snapshots.back();
@@ -694,6 +698,12 @@ struct Session {
         // an unverified guess for a sampled token.
         auto edge=[&](int d){return pinned+d*batch*wide;};
         if ((hit && !chain) || !draft->enabled() || pos+1>=ctx || trace) {
+            // Even cooldown rows belong to the sampled history. Both paths
+            // below append on the draft stream and join before the next S.
+            if (draft->shortlist) {
+                draft->owner.select();
+                draft->shortlist->sampled(id,draft->stream);
+            }
             if (!hit && !trace) return forward(&id,1);
             if (trace) draft->predict(previous,id,pos-1);
             else draft->append(previous,&id,pos-1,1);
@@ -797,6 +807,10 @@ struct Session {
         }
         if (tokens.size()<ids.size()) return false;
         save();
+        if (draft && draft->shortlist) {
+            draft->owner.select();
+            draft->shortlist->prompt(tokens,draft->stream);
+        }
         return true;
     }
     int sample(double temp, double p, int k, uint64_t seed, double min_p) {
@@ -856,7 +870,10 @@ void serve(Session& session) {
             std::cout<<"OK"<<std::endl;
             continue;
         }
-        if (cmd=="X" && end(in)) { prompt_ready=false; pending.clear(); std::cout<<"OK 0"<<std::endl; continue; }
+        if (cmd=="X" && end(in)) {
+            if (session.draft && session.draft->shortlist) session.draft->shortlist->clear();
+            prompt_ready=false; pending.clear(); std::cout<<"OK 0"<<std::endl; continue;
+        }
         if (state_test && cmd=="D" && end(in) && pending.empty() && !session.tokens.empty()) {
             std::cout<<session.state_digest()<<std::endl;
             continue;
@@ -874,7 +891,7 @@ void serve(Session& session) {
             if (!ids.empty()) {
                 prompt_ready=false;
                 reused=session.begin_prompt(ids);
-                // Only verified guesses count. Keep the adaptive window across prompts.
+                // Only verified guesses count. Only the full-head policy spans prompts.
                 if (report) {
                     attempts=session.draft->attempts;
                     accepted=session.draft->accepted;

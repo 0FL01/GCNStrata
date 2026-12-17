@@ -1,3 +1,5 @@
+#include "short_head.hpp"
+
 // The draft device owns the complete MTP layer and the append-only MTP KV.
 // Share GPU 3's read-only head. Dedicated input/output storage and a
 // separate stream allow the target to reach GPU 3 before prediction ends.
@@ -10,6 +12,7 @@ __global__ void unpack_rows(const QBlock* packed, float* x) {
 struct Lookahead {
     Stage &owner, &last;
     SplitHead* split;
+    std::unique_ptr<ShortHead> shortlist;
     top_detail::Best* top_buffer=nullptr;
     int winner=-1;
     float *head_input;
@@ -38,6 +41,12 @@ struct Lookahead {
         encoded=static_cast<QBlock*>(layer.reserve(rows.size()*sizeof(QBlock)));
         h=layer.alloc(tile_rows*width); e=layer.alloc(tile_rows*width);
         HIP_OK(hipStreamCreateWithFlags(&stream,hipStreamNonBlocking));
+        if (const char* k=split ? std::getenv("NEMO_SHORT_K") : nullptr) {
+            std::string mode(k);
+            if (mode!="4" && mode!="8" && mode!="12" && mode!="16")
+                throw std::runtime_error("NEMO_SHORT_K must be 4, 8, 12 or 16");
+            shortlist=std::make_unique<ShortHead>(layer,1024*std::stoi(mode),stream);
+        }
         size_t free,total;
         HIP_OK(hipMemGetInfo(&free,&total));
         std::cerr<<"mtp_gpu="<<owner.device<<" free_mib="<<(free>>20)<<'\n';
@@ -78,6 +87,10 @@ struct Lookahead {
     }
     void project(int pos) {
         HIP_OK(hipGetLastError());
+        if (shortlist) {
+            winner=shortlist->project(mtp.x,stream);
+            return;
+        }
         if (split) {
             winner=split->project(mtp.x,stream);
             owner.select();
@@ -109,6 +122,7 @@ struct Lookahead {
     int predict(const float* hidden,int id,int pos) {
         prepare(hidden,&id,1);
         mtp.step(h,e,pos,true,stream);
+        if (shortlist) shortlist->sampled(id,stream);
         project(pos);
         if (split || (!trace && top_buffer)) return winner;
         for (float f:scores) if (!std::isfinite(f)) throw std::runtime_error("nonfinite draft logits");
