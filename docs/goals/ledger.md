@@ -1,8 +1,45 @@
-# Qwen4 decision ledger
+# GCNStrata decision ledger
+
+## [NemoChonk Nano](2026-12-17-nemo-gfx906.md) — primary since 2026-12-17
+
+### H-nemo-same-stage-fork — partial
+
+On four gfx906, 44-block **scheduling fixture only** (repeated complete banks, not full inference), 256 prefix + 32 greedy: 46.09 t/s two-row wave → 56.95 with independent shortcut stream → 63.03 with six GDP inputs fused. Same sampled IDs. Direction supported by graph dependencies; measure real weights and long-context critical path separately. `cfd604a7`.
+
+### H-nemo-draft-placement — extra head rejected
+
+GPU 2 with seven banks, additional MTP bank, 350K KV and replicated 816 MiB head OOM. Sharing GPU 3 head leaves 746 MiB on GPU 2 in the fixture. Requires only 12 KiB handoff, isolated stream and scratch. Revisit replication only with changed HBM budget. `cfd604a7`.
+
+### H-nemo-mx-grouping — pairing rejected
+
+8192 fixture, 128-row tiles: naive expert-pair grouping cut cold throughput from ~600 to 356 t/s. Do not retry without a different reuse and occupancy design. 1024-row rocprofv3 fixture (aggregate kernel time, not wall): two MX projections 1.74 s, F32 gate 0.24 s, six largest Q8 groups ~1.95 s. Q8 activation digits (`9c345f26`) improved prefill ~600 → 770 but hurt decode ~39 → 34 and changed IDs. Do not switch arithmetic by prompt chunk size. `2df209d9` allows longer drains at higher cancellation latency.
+
+### H-nemo-dsa-stripes — isolated win
+
+`05ff161c`, synthetic 63 causal queries ending at 350K, selection 14.751 → 10.013 ms tiled → 9.273 with striped histograms. Exact score/ID checks plus FP64 attention checks at 2048 transition and 350K, max absolute error 1.54e-7. Not a real retrieval measurement.
+
+### H-nemo-overlap — selected on actual MC weights
+
+`584d45ae` uses pending GDP buffers, two-stage speculative handoff, split vocabulary projection, paired MX batches, exact striped selection and tiled attention. Keep notes on the fixture **separate** from real weights. On MC 512-token greedy LRU, earlier one-shot 89.25 t/s, branch only 89.24, branch + chain 92.80, branch + split head 95.80, branch + split + chain 96.32, adding wide and DSA fusion 108.18 (bundle, not isolated causality). `NEMO_Q8_FAST=2` later 109.10 → 114.20 t/s, 408/511 hits unchanged; hit 7.98 → 7.56 ms, prediction 1.52, front ends 7.50 vs tail 6.23 + head 0.57. Mode 1 **slower** at 105.74. GDP alternatives 108.91 / 108.74. Captured fixed-span HIP graphs 103.24 → 85.55; removed. An early unsharded **extra** head did not fit; four-way partitioning does.
+
+### H-nemo-bulk — improved but below target
+
+Real MC prefill, four gfx906. The first 8K/16K prose path was 601/596 t/s. Short-tile balance 204 tokens ~331 → 469; larger 8192 chunks on an 8K excerpt 850 → 883 t/s. Stage busy times 8.878, 7.412, 7.444, 8.794 s in 9.254 s; MTP append 0.152 s can overlap. **The ends limit throughput**; equal expert counts are not equal compute. Synthetic token stream 8192 at n18: 835 → 769 (four-way MX), 799 (micro=256), 739 (both); 16-token register projection on prose 883 → 860. Do not retry by just enlarging tiles. Retain the [measured alternatives](2026-12-17-nemo-gfx906.md) as explicit experiments, not production switches.
+
+### H-nemo-lookahead — cut wins; recursion and frequency truncation rejected
+
+MC release controls in [experiments.json](https://github.com/0FL01/strata-mi50-lain/blob/master/artifacts/nemo-mc-20261217/experiments.json) link every numbered experiment to a complete `archive/nemo-*-20261217` source and executable hash. `rec`: recursive second guess on eligible greedy LRU hits got 291/407 vs 340 fresh, seeded math 27/43 vs 36. 114.67 → 101.03 t/s **including the observer**, not a speculative two-token verifier. 27: 16/32/64 Ki vocabulary bands yielded 276/343/392 hits vs 408 of 511 full, 101/111/115 vs 115 t/s. 26: move the last stage-1 block past the hit decision, 114.00 → 119.49 greedy, seeded math 101.97 → 105.88 with identical IDs and both state digests. Moving two gave 118.52 and 105.54. Keep one. See [critical path](2026-12-17-nemo-gfx906.md#where-the-time-goes).
+
+### H-nemo-lds — GDP ping-pong wins, mirrored ends deferred
+
+25: raw 8192 prose, 882.56/882.44 → 926.75/927.81 t/s with 8-wave 16×8 GDP projections sharing alternating LDS panels; MX DPP alone 890/891. 28: wrapping two end blocks onto inner cards got 904/907 vs 882/883 but three fell to 859/862. Extra state ownership, synchronization and memory are not justified yet. 29: larger panel 882/883 → 667/668. These compare within each binary, not across unrelated kernels or prompt formats.
+
+## Qwen4 decision ledger (previous objective)
+
 
 Architectural reset, 2026-12-11. [Active goal](2026-12-09-qwen4-decode-frontier-gfx906.md) contains hardware, critical-path and architecture results; [EVIDENCE](../EVIDENCE.md) indexes exact source and historical receipts.
 
-## Current decision
+### Qwen4 decision
 
 Full Swift Q8_0 Direct is the model baseline. Q4_K_M R23 is a historical control and rollback only. The active architectural task seeks a substantially better multi-GPU architecture for ≥200 generated t/s single-stream with correct AgentOps results, useful TTCR, 350K and warm reuse. Ownership, scheduling, memory layout, verification and arithmetic may change. Keep the existing profiler, harness and stratactl.
 

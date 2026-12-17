@@ -1,5 +1,9 @@
 # Next architecture-agent handover
 
+**Primary:** [Mistral 5 NemoChonk Nano on four gfx906](goals/2026-12-17-nemo-gfx906.md). See [decision ledger](goals/ledger.md) before repeating experiments. `strata-nemo` is an independent text engine; do not point the Qwen4 runner at its GGUF. Check the installed service and `strata-mi50-lain` runbook for actual release and rollback identities. Preserve Swift Horizon61 including CPU vision.
+
+## Historical Qwen4 handoff (superseded)
+
 **Owner priority:** [Calibrated Swift Orca v3](goals/2026-12-14-q8-orca.md) is installed on the same Q8_0 Direct J24 sampled TP4 engine. Use the [EOS-guarded D gate](OPERATIONS.md#current-production) and own pack; immediate rollback is D before the guard, then original Swift. Measure time to correct English reasoning/code results under sampled xhigh, not Q4 token agreement. Keep G32 separate. Q8 is installed. Preserve Q4 R23 for rollback only. The capacity receipt was recovered; do not repeat it. The amude network can drop and self-heals. Lost SSH state does not establish process exit. On reconnect reconcile both leases, Docker, KFD holders, logs, exit receipts and actual service health before resuming; never launch a duplicate. TTCR24 is [archived](goals/2026-12-13-ttcr24.json).
 
 **Long-term objective:** a substantially more efficient multi-GPU inference architecture capable of ≥200 generated tokens/s, single stream, on correctly completed real AgentOps tasks. Improve TTCR and prefill; retain actual 350K continuation, deterministic own state and working warm prefix reuse.

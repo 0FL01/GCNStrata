@@ -2,6 +2,10 @@
 
 ## Active
 
+[NemoChonk Nano, gfx906](2026-12-17-nemo-gfx906.md): native text-first inference, real 350K, correctness and AgentOps TTCR. See [ledger](ledger.md) for experiments.
+
+## Swift rollback and previous frontier
+
 [Qwen4 single-stream decode frontier](2026-12-09-qwen4-decode-frontier-gfx906.md): **≥200 generated tokens/s on correctly completed real AgentOps tasks**, four gfx906 GPUs, 350K context and working warm continuation.
 
 The compact goal contains the production baseline, measured budget, unfinished implementations and closed directions. Read [HANDOVER](../HANDOVER.md) for current paths and the next executable task, and [the ledger](ledger.md) before choosing a hypothesis.
