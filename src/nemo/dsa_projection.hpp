@@ -9,7 +9,7 @@ constexpr int cache_rows = 2*dim + idim, dense_rows = cache_rows + heads*dim;
 
 // The grid ends after index K (MTP append), Q (dense), or index weights
 // (sparse). Each matrix starts on a block boundary and owns its scale tail.
-template<bool append_only, int Rows>
+template<bool append_only, int Rows, bool Striped>
 __global__ void project(const void* wk, const void* wv, const void* wik,
                         const void* wq, const void* wiq, const void* wiw,
                         const float* x, const float* qin, float* kv, float* ik,
@@ -49,11 +49,11 @@ __global__ void project(const void* wk, const void* wv, const void* wik,
 #pragma unroll
         for (int r = 0; r < Rows; ++r) {
             int i = (row+r)*n + k;
-            Octet v = bytes[i];
+            Octet v = bytes[slot<32,Striped>(i)];
             float dot = 0;
 #pragma unroll
             for (int j = 0; j < 8; ++j) dot = fmaf(float(v[j]), a[j], dot);
-            acc[r] = fmaf(__half2float(scales[i/4]), dot, acc[r]);
+            acc[r] = fmaf(__half2float(scales[slot<8,Striped>(i/4)]), dot, acc[r]);
         }
     }
 #pragma unroll

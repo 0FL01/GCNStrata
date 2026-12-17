@@ -39,7 +39,15 @@ void check(hipError_t err, const char* op) {
 // the logical token cursor; only the suffix can be overwritten after restore.
 struct Span { float* ptr; size_t count; };
 const bool planes = !std::getenv("NEMO_RAW_Q8");
-void repack_plane(void*,size_t);
+const bool half_stripes = [] {
+    const char* mode = std::getenv("NEMO_HALF");
+    return planes && mode && mode[0] == '1' && !mode[1];
+}();
+// Both the full and four-way LM heads retain the original plane layout.
+bool striped_matrix(int in, int out) {
+    return half_stripes && in % 512 == 0 && out < vocab/4;
+}
+void repack_plane(void*,size_t,bool striped=false);
 constexpr int default_rows = 128, max_rows = 256;
 // Keep the normal allocation footprint, including the independent MoE fork.
 const int tile_rows = [] {
@@ -71,7 +79,10 @@ struct Layer {
         const size_t n = model.bytes(key);
         void* p = reserve(n);
         HIP_OK(hipMemcpy(p, model.data(key), n, hipMemcpyHostToDevice));
-        if (planes && model.is_q8(key) && key!="token_embd.weight") repack_plane(p,n);
+        if (planes && model.is_q8(key) && key!="token_embd.weight") {
+            const auto& shape = model.shape(key);
+            repack_plane(p,n,striped_matrix(int(shape.at(0)), int(shape.at(1))));
+        }
         return p;
     }
     const float* f32(const std::string& suffix) { return static_cast<const float*>(get(suffix)); }

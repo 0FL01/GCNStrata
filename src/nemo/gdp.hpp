@@ -280,9 +280,14 @@ struct GDP {
     template<int Rows, int Unroll>
     void project_input(const float* x, hipStream_t s) {
         using namespace gdp_detail;
-        project<Rows, Unroll><<<projection_rows / (4 * Rows), 256, 0, s>>>(
-            wq, wk, wv, wd, wb, wg, reinterpret_cast<const plane_detail::Inputs*>(x),
-            qkv, decay, beta, gate);
+        if (half_stripes)
+            project<Rows, Unroll, true><<<projection_rows / (4 * Rows), 256, 0, s>>>(
+                wq, wk, wv, wd, wb, wg, reinterpret_cast<const plane_detail::Inputs*>(x),
+                qkv, decay, beta, gate);
+        else
+            project<Rows, Unroll, false><<<projection_rows / (4 * Rows), 256, 0, s>>>(
+                wq, wk, wv, wd, wb, wg, reinterpret_cast<const plane_detail::Inputs*>(x),
+                qkv, decay, beta, gate);
     }
 
     void run(const float* x, float* y, int /*pos*/, hipStream_t s) {

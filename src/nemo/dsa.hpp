@@ -419,8 +419,12 @@ struct DSA {
             // Give the small MTP cache-only grid a full wave per row.
             constexpr int rows = append_only ? 1 : 2;
             const int count = append_only ? cache_rows : dense_rows + (sparse ? ih*idim + ih : 0);
-            project<append_only, rows><<<(count+4*rows-1)/(4*rows),256,0,s>>>(
-                wk, wv, wik, wq, wiq, wiw, x, qin, kv, ik, q, iq, iw);
+            if (half_stripes)
+                project<append_only, rows, true><<<(count+4*rows-1)/(4*rows),256,0,s>>>(
+                    wk, wv, wik, wq, wiq, wiw, x, qin, kv, ik, q, iq, iw);
+            else
+                project<append_only, rows, false><<<(count+4*rows-1)/(4*rows),256,0,s>>>(
+                    wk, wv, wik, wq, wiq, wiw, x, qin, kv, ik, q, iq, iw);
         } else {
             if (!append_only) q8(wq, x, q, width, heads*dim, s);
             q8(wk, x, kv, width, dim, s);

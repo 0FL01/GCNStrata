@@ -10,7 +10,7 @@ constexpr int projection_rows = channels + heads + steps * heads + nv;
 static_assert(nq % 8 == 0 && nk % 8 == 0 && (steps * nv) % 8 == 0 &&
               heads % 8 == 0 && (steps * heads) % 8 == 0 && nv % 8 == 0);
 
-template<int Rows, int Unroll>
+template<int Rows, int Unroll, bool Striped>
 __global__ void project(const void* wq, const void* wk, const void* wv,
                         const void* wd, const void* wb, const void* wg,
                         const plane_detail::Inputs* __restrict__ x,
@@ -47,11 +47,11 @@ __global__ void project(const void* wq, const void* wk, const void* wv,
 #pragma unroll
         for (int r = 0; r < Rows; ++r) {
             int i = (row + r) * n + k;
-            Octet v = q[i];
+            Octet v = q[slot<32,Striped>(i)];
             float dot = 0;
 #pragma unroll
             for (int j = 0; j < 8; ++j) dot = fmaf(float(v[j]), a[j], dot);
-            acc[r] = fmaf(__half2float(d[i / 4]), dot, acc[r]);
+            acc[r] = fmaf(__half2float(d[slot<8,Striped>(i/4)]), dot, acc[r]);
         }
     }
 #pragma unroll
