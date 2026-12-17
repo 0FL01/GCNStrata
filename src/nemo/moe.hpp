@@ -46,12 +46,22 @@ __global__ void gate_logits(const float* gate, const float* x, float* logits) {
 // Reuse each router weight across four tokens and each input across four
 // experts. Keep gate_logits' two independent FMA chains and both reductions.
 const bool gate_tile = std::getenv("NEMO_GATE_TILE") != nullptr;
+const bool gate49 = [] {
+    const char* p = std::getenv("NEMO_GATE49");
+    return p && p[0] == '1' && !p[1];
+}();
 constexpr int gate_side = 4;
+// gfx906 enumerates blocks x first. Sweep tokens inside a 32-expert
+// stripe (384 KiB of F32) rather than cycling through all 6 MiB per tile.
+constexpr int gate_stripe = 32 / gate_side;
+static_assert(experts % (gate_stripe * gate_side) == 0);
+template<bool Striped>
 __global__ void gate_logits_tile(const float* gate, const float* x, float* logits, int n) {
     constexpr int side = gate_side;
     static_assert(experts % side == 0);
     __shared__ float partial[side*side][4];
-    int t = threadIdx.x, first = blockIdx.y * side, base = blockIdx.x * side;
+    int t = threadIdx.x, first = blockIdx.y * side;
+    int base = (blockIdx.x + (Striped ? blockIdx.z * gate_stripe : 0)) * side;
     float acc[2][side][side] = {};
 #pragma unroll 1
     for (int j = 0; j < embed / 512; ++j) {
@@ -77,7 +87,10 @@ __global__ void gate_logits_tile(const float* gate, const float* x, float* logit
     for (int a = 0; a < side; ++a) {
 #pragma unroll
         for (int b = 0; b < side; ++b) {
-            float v = sum_wave(acc[0][a][b] + acc[1][a][b]);
+            // Only lane zero contributes. DPP preserves its XOR tree and
+            // needs neither the packed gate nor a transposed input.
+            float pair = acc[0][a][b] + acc[1][a][b];
+            float v = Striped ? gate_detail::reduce(pair) : sum_wave(pair);
             if (!(t & 63)) partial[a*side+b][t >> 6] = v;
         }
     }
@@ -437,9 +450,12 @@ struct MoE {
         auto& b = *scratch;
         if (gate_detail::enabled) {
             gate_detail::launch(gate, compact_gate, normalized_shortcut, b.logits, b.h, n, s);
+        } else if (gate49 && n >= gate_side) {
+            dim3 grid(gate_stripe, (n+gate_side-1)/gate_side, experts/(gate_stripe*gate_side));
+            gate_logits_tile<true><<<grid, 256, 0, s>>>(gate, normalized_shortcut, b.logits, n);
         } else if (gate_tile && n >= gate_side) {
             dim3 grid(experts/gate_side, (n+gate_side-1)/gate_side);
-            gate_logits_tile<<<grid, 256, 0, s>>>(gate, normalized_shortcut, b.logits, n);
+            gate_logits_tile<false><<<grid, 256, 0, s>>>(gate, normalized_shortcut, b.logits, n);
         } else {
             gate_logits<<<dim3(experts, n), 256, 0, s>>>(gate, normalized_shortcut, b.logits);
         }
