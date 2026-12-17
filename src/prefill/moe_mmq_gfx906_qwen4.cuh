@@ -50,33 +50,54 @@ __device__ __forceinline__ void plane63_tile(const void* weights, int row, const
     int* tx = ty + GGML_PAD(J * MMQ_TILE_Y_K, nth);
     auto* df = reinterpret_cast<float*>(tx + txs.qs);
     const int tid = threadIdx.y * 64 + threadIdx.x;
-    const auto* tiles = static_cast<const Plane63MmqTile*>(weights);
+    const auto* base = static_cast<const char*>(weights);
+    // GU and Down have 8 and 2 stripes per row. Both divide 16, so K
+    // never changes the resident tile. A thread's next row is a whole
+    // number of tiles away for both products and both launch geometries.
+    static_assert(nth == 256 || nth == 512);
+    constexpr int qstep = nth / 16, dstep = nth / 4;
+    const int qi = tid / 16, lane = tid % 16, di = tid / 4;
+    const int qs = (row + qi) * (bpr / 8), ds = (row + di) * (bpr / 8);
+    // Byte offsets within one expert (< 3 MiB) fit the 32-bit VGPR
+    // offset of global_load; keep the uniform 64-bit bank base separate.
+    static_assert(sizeof(uint2) == 8 && sizeof(half2) == 4);
+    constexpr uint32_t pitch = sizeof(Plane63MmqTile);
+    const uint32_t step = (qstep * bpr / 128) * pitch;
+    const uint32_t qbase = (qs / 16) * pitch, dbase = (ds / 16) * pitch;
+    constexpr int yfull = J * MMQ_TILE_Y_K / nth * nth;
     float sum[J * I / nth] = {};
     for (int k = 0; k < bpr; k += 8) {
+        // Fixed trip counts matter: tid-based bounds can put each pair
+        // of loads behind its own EXEC mask and wait on gfx906.
+        const uint32_t p = ((qs & 15) + k / 8) * 16 + lane;
 #pragma unroll
-        for (int t = tid; t < I * 16; t += nth) {
-            const int i = t / 16, lane = t % 16;
-            const int stripe = ((row + i) * bpr + k) >> 3;
-            const auto& tile = tiles[stripe >> 4];
-            const int p = (stripe & 15) * 16 + lane;
-            const uint4 v = plane63::unpack<Mode>(tile.core[p], tile.patch[p]);
+        for (int n = 0; n < I / qstep; ++n) {
+            const int i = qi + n * qstep;
+            const uint32_t off = qbase + n * step;
+            const uint32_t core = off + p * 8;
+            const uint32_t patch = off + offsetof(Plane63MmqTile, patch) + p * 4;
+            const uint4 v = plane63::unpack<Mode>(*reinterpret_cast<const uint2*>(base + core),
+                                                  *reinterpret_cast<const uint32_t*>(base + patch));
             tx[i * 65 + 2 * lane] = v.x;
             tx[i * 65 + 2 * lane + 1] = v.y;
             tx[i * 65 + 2 * lane + 32] = v.z;
             tx[i * 65 + 2 * lane + 33] = v.w;
         }
+        const uint32_t d = ((ds & 15) + k / 8) * 4 + tid % 4;
 #pragma unroll
-        for (int t = tid; t < I * 4; t += nth) {
-            const int i = t / 4, stripe = ((row + i) * bpr + k) >> 3;
-            const half2 v = tiles[stripe >> 4].d[(stripe & 15) * 4 + t % 4];
-            df[i * 8 + i / 4 + t % 4] = __low2float(v);
-            df[i * 8 + i / 4 + t % 4 + 4] = __high2float(v);
+        for (int n = 0; n < I / dstep; ++n) {
+            const int i = di + n * dstep;
+            const uint32_t off = dbase + n * 4 * step + offsetof(Plane63MmqTile, d) + d * 4;
+            const half2 v = *reinterpret_cast<const half2*>(base + off);
+            df[i * 8 + i / 4 + tid % 4] = __low2float(v);
+            df[i * 8 + i / 4 + tid % 4 + 4] = __high2float(v);
         }
 #pragma unroll
         for (int h = 0; h < 2; ++h) {
             const int* by = y + total * (k / 4 + h) * sz;
 #pragma unroll
-            for (int t = tid; t < J * MMQ_TILE_Y_K; t += nth) ty[t] = by[t];
+            for (int t = 0; t < yfull; t += nth) ty[t + tid] = by[t + tid];
+            if (yfull + tid < J * MMQ_TILE_Y_K) ty[yfull + tid] = by[yfull + tid];
             __syncthreads();
             dot(tx, ty, sum, h * MMQ_TILE_NE_K);
             __syncthreads();
