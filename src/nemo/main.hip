@@ -286,20 +286,36 @@ struct Stage {
     const QBlock* table=nullptr;
     const float *read=nullptr, *gain=nullptr;
     const void* head=nullptr;
-    Stage(Model& m, int d, int ctx): device(d), global(m,"",ctx) {
+    // A mirror is GDP/dense only, never a speculative owner. On GPU 3
+    // create just a private stream and residual for the returning norm.
+    Stage(Model& m, int d, int ctx, int mirror=0, Stage* norm_owner=nullptr): device(d), global(m,"",ctx) {
         select();
         hipDeviceProp_t prop{};
         HIP_OK(hipGetDeviceProperties(&prop,d));
         if (std::string(prop.gcnArchName).substr(0,6)!="gfx906") throw std::runtime_error("expected gfx906");
         HIP_OK(hipStreamCreateWithFlags(&stream,hipStreamNonBlocking));
-        if (fork_decode) fork=std::make_unique<Fork>();
         r=global.alloc(tile_rows*wide);
-        scratch=global.alloc(scratch_words);
+        if (norm_owner) {
+            read=norm_owner->read;
+            gain=norm_owner->gain;
+            hidden=norm_owner->hidden;
+            HIP_OK(hipDeviceSynchronize());
+            return;
+        }
+        if (fork_decode && !mirror) fork=std::make_unique<Fork>();
+        using namespace gdp_detail;
+        constexpr int per_row=2*channels + heads + steps*heads + nv;
+        static_assert(per_row>=moe_detail::dense);
+        scratch=global.alloc(mirror ? tile_rows*per_row : scratch_words);
         auto* buf=global.alloc(tile_rows*wide);
-        if (!d) ids=static_cast<int*>(global.reserve(tile_rows*sizeof(int)));
-        if (!d) table=static_cast<const QBlock*>(global.get("token_embd.weight"));
-        for (int i=cuts[d]; i<cuts[d+1]; ++i) blocks.push_back(std::make_unique<Block>(m,i,ctx,scratch,buf));
-        if (use_mtp && d<3) {
+        const int first=mirror ? (d==1 ? 0 : cuts[4]-mirror) : cuts[d];
+        const int end=mirror ? (d==1 ? mirror : cuts[4]) : cuts[d+1];
+        if (!first) {
+            ids=static_cast<int*>(global.reserve(tile_rows*sizeof(int)));
+            table=static_cast<const QBlock*>(global.get("token_embd.weight"));
+        }
+        for (int i=first; i<end; ++i) blocks.push_back(std::make_unique<Block>(m,i,ctx,scratch,buf));
+        if (use_mtp && d<3 && !mirror) {
             for (auto& b:blocks) {
                 auto& states=b->l.states;
                 if (!use_branch) {
@@ -322,7 +338,7 @@ struct Stage {
         HIP_OK(hipDeviceSynchronize());
         size_t free, total;
         HIP_OK(hipMemGetInfo(&free,&total));
-        std::cerr<<"gpu="<<d<<" blocks=["<<cuts[d]<<","<<cuts[d+1]<<") free_mib="<<(free>>20)<<'\n';
+        std::cerr<<"gpu="<<d<<" blocks=["<<first<<","<<end<<") free_mib="<<(free>>20)<<'\n';
     }
     void select() { HIP_OK(hipSetDevice(device)); }
     ~Stage() {
@@ -354,17 +370,35 @@ struct Stage {
         }
         if (restore) HIP_OK(hipStreamSynchronize(stream));
     }
+    // Called only outside the worker lifetime. Use the canonical state
+    // views, which follow accept_branch() swaps, not the inactive bank.
+    void transfer(Stage& owner, float* bounce, bool publish) {
+        for (auto& b:blocks) if (b->gdp) {
+            auto& canonical=owner.blocks.at(b->idx-cuts[owner.device])->l.states;
+            for (size_t j=0;j<b->l.states.size();++j) {
+                Span from=canonical.at(j), to=b->l.states[j];
+                if (publish) std::swap(from,to);
+                (publish ? *this : owner).select();
+                HIP_OK(hipMemcpy(bounce,from.ptr,from.count*4,hipMemcpyDeviceToHost));
+                (publish ? owner : *this).select();
+                HIP_OK(hipMemcpy(to.ptr,bounce,to.count*4,hipMemcpyHostToDevice));
+            }
+        }
+    }
     // Transfer only three 3072-wide vectors per edge. Pinned bounce buffers
     // avoid depending on P2P access across the host's two PCIe switches.
-    void step(const int* tokens, int pos, int n, float* input, float* output, bool last) {
+    void step(const int* tokens, int pos, int n, float* input, float* output, bool last, int skip=0) {
         auto s=stream;
-        if (!device) {
+        if (!input) {
             HIP_OK(hipMemcpyAsync(ids,tokens,n*sizeof(int),hipMemcpyHostToDevice,s));
             embedding<<<dim3(12,n),256,0,s>>>(table,ids,r);
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"embed",-1,r+t*wide,wide,s);
         } else HIP_OK(hipMemcpyAsync(r,input,n*wide*4,hipMemcpyHostToDevice,s));
-        for (auto& b : blocks) b->run(r,pos,n,s,n==1 ? fork.get() : nullptr);
-        if (device!=3) HIP_OK(hipMemcpyAsync(output,r,n*wide*4,hipMemcpyDeviceToHost,s));
+        for (auto& b : blocks) {
+            if (skip && (b->idx<skip || b->idx>=cuts[4]-skip)) continue;
+            b->run(r,pos,n,s,n==1 ? fork.get() : nullptr);
+        }
+        if (device!=3 || skip) HIP_OK(hipMemcpyAsync(output,r,n*wide*4,hipMemcpyDeviceToHost,s));
         else {
             if (output) {
                 wide_input(r,read,gain,hidden,s,n);
@@ -405,6 +439,8 @@ const bool state_test=[] {
 struct Session {
     int ctx;
     std::array<std::unique_ptr<Stage>,4> stages;
+    int wrap=0;
+    std::unique_ptr<Stage> prefix, suffix, norm_return;
     int batch = 1024;
     int chunk = 1024;
     int micro = planes ? tile_rows : 1;
@@ -450,6 +486,14 @@ struct Session {
         if (!split && (top_detail::enabled || cdf_detail::enabled || topk_detail::enabled)) {
             stages[3]->select();
             top_buffer=static_cast<top_detail::Best*>(stages[3]->global.reserve(topk_detail::scratch_bytes(vocab)));
+        }
+        const char* mode=std::getenv("NEMO_WRAP");
+        if (split && draft && pipe_kv && chunk>=1024 && mode &&
+            (mode[0]=='2' || mode[0]=='3') && !mode[1]) {
+            wrap=mode[0]-'0';
+            prefix=std::make_unique<Stage>(m,1,ctx,wrap);
+            suffix=std::make_unique<Stage>(m,2,ctx,wrap);
+            norm_return=std::make_unique<Stage>(m,3,ctx,0,stages[3].get());
         }
         batch=std::max(2,chunk);
         const size_t words=3*batch*wide+(draft?(batch+1)*width:(state_test?width:0));
@@ -584,14 +628,30 @@ struct Session {
             step=std::min(cap,16*((count+16*tiles-1)/(16*tiles)));
         }
         using Clock=std::chrono::steady_clock;
-        std::array<double,5> busy{};
+        std::array<double,8> busy{};
         auto start=stage_stats ? Clock::now() : Clock::time_point{};
         int base=int(tokens.size());
         // A stage serializes all its own recurrence. Different stages can
         // execute different positions concurrently without shifting history.
         std::mutex lock;
         std::condition_variable changed;
-        int done[4]={};
+        int done[7]={};
+        const int skip=count>=1024 ? wrap : 0;
+        auto transfer=[&](bool publish) {
+            prefix->transfer(*stages[0],pinned,publish);
+            suffix->transfer(*stages[3],pinned,publish);
+        };
+        Stage* pipeline[7];
+        int depth_pp=0;
+        if (skip) {
+            transfer(false);
+            pipeline[depth_pp++]=prefix.get();
+        }
+        for (auto& stage:stages) pipeline[depth_pp++]=stage.get();
+        if (skip) {
+            pipeline[depth_pp++]=suffix.get();
+            pipeline[depth_pp++]=norm_return.get();
+        }
         const bool overlap=draft && pipe_kv && count>step;
         auto append=[&](int i, int n) {
             if (!i && !base) { ++i; --n; }
@@ -600,7 +660,7 @@ struct Session {
         std::exception_ptr failure;
         auto worker=[&](int d) {
             try {
-                if (d<4) stages[d]->select();
+                if (d<depth_pp) pipeline[d]->select();
                 for (int i=0;i<count;i+=step) {
                     int n=std::min(count-i,step);
                     if (count>step) {
@@ -609,16 +669,20 @@ struct Session {
                         if (failure) return;
                     }
                     // The hidden[t-1] handoff is already pinned and complete once
-                    // stage 3 publishes done. This consumer runs on the draft GPU.
+                    // the norm publishes done. Only this worker touches draft KV.
                     const auto begun=stage_stats ? Clock::now() : Clock::time_point{};
-                    if (d==4) {
+                    if (d==depth_pp) {
                         append(i,n);
                         if (stage_stats) busy[d]+=std::chrono::duration<double>(Clock::now()-begun).count();
                         continue;
                     }
-                    auto& stage=*stages[d];
-                    auto edge=[&](int j){return pinned+(j*batch+i)*wide;};
-                    stage.step(ids+i,base+i,n,d?edge(d-1):nullptr,d==3?(draft?previous+(i+1)*width:nullptr):edge(d),i+n==count);
+                    auto& stage=*pipeline[d];
+                    // Recycle each tile's pinned slot only downstream of its
+                    // synchronized reader. Different tiles never share rows.
+                    auto edge=[&](int j){return pinned+((j%3)*batch+i)*wide;};
+                    float* out=d+1==depth_pp ? (draft?previous+(i+1)*width:nullptr) : edge(d);
+                    const bool trim=skip && (d==1 || d==4);
+                    stage.step(ids+i,base+i,n,d?edge(d-1):nullptr,out,i+n==count,trim?skip:0);
                     if (stage_stats) busy[d]+=std::chrono::duration<double>(Clock::now()-begun).count();
                     if (count>step) {
                         { std::lock_guard<std::mutex> g(lock); done[d]=i+n; }
@@ -631,13 +695,13 @@ struct Session {
             }
         };
         if (count<=step) {
-            for (int d=0;d<4 && !failure;++d) worker(d);
+            for (int d=0;d<depth_pp && !failure;++d) worker(d);
         } else {
-            std::array<std::thread,4> workers;
+            std::array<std::thread,7> workers;
             try {
-                for (int d=0;d<3;++d) workers[d]=std::thread(worker,d);
-                if (overlap) workers[3]=std::thread(worker,4);
-                worker(3);
+                for (int d=0;d<depth_pp-1;++d) workers[d]=std::thread(worker,d);
+                if (overlap) workers[depth_pp-1]=std::thread(worker,depth_pp);
+                worker(depth_pp-1);
             } catch (...) {
                 { std::lock_guard<std::mutex> g(lock); failure=std::current_exception(); }
                 changed.notify_all();
@@ -645,6 +709,7 @@ struct Session {
             for (auto& thread:workers) if (thread.joinable()) thread.join();
         }
         if (failure) std::rethrow_exception(failure);
+        if (skip) transfer(true);
         if (draft && !overlap) {
             // hidden[t-1] and embed[t] produce MTP cache row t-1; no BOS pair.
             for (int i=base?0:1;i<count;) {
@@ -656,7 +721,7 @@ struct Session {
         commit(ids,count,-1,step);
         if (stage_stats && count>=32) {
             std::cerr<<"tile count="<<count<<" step="<<step<<" seconds="<<std::chrono::duration<double>(Clock::now()-start).count()<<" busy";
-            for (double s:busy) std::cerr<<" "<<s;
+            for (int d=0;d<=depth_pp;++d) std::cerr<<" "<<busy[d];
             std::cerr<<"\n";
         }
     }
