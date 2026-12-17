@@ -19,7 +19,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from serve.nemo.__main__ import parse_args
-from serve.nemo.chat import Invalid, Output, render
+from serve.nemo.chat import EngineError, Invalid, Output, render, tool_policy
 from serve.nemo.engine import Engine
 from serve.nemo.server import Server
 from serve.nemo.tekken import Tekken, pieces
@@ -144,6 +144,18 @@ class TokenizerTests(Fixture):
             msg['reasoning_content'] = alias
             with self.assertRaises(Invalid):
                 render(self.tok, req, 512)
+
+    def test_permitted_tool_names(self):
+        policy = tool_policy(chat(tools=TOOLS))
+        for sep in ([self.tok.special['[ARGS]']], byte_ids('{')):
+            out = Output(self.tok, [], policy)
+            with self.assertRaises(EngineError):
+                for token in [9, *byte_ids('unknown'), *sep]:
+                    out.feed(token)
+        with self.assertRaises(Invalid):
+            tool_policy(chat(tools=[{'function': {'name': 'f', 'strict': True}}]))
+        with self.assertRaises(Invalid):
+            tool_policy(chat(tools=TOOLS, parallel_tool_calls=0))
 
     def test_tool_separator_whitespace(self):
         args = ' \n{"x": 1}\t\n'
@@ -392,6 +404,13 @@ class ServingTests(Fixture):
         self.assertEqual(deltas[1]['reasoning'], '😀')
         self.assertEqual(''.join(d.get('content', '') for d in deltas), 'ok')
         self.assertEqual([d['tool_calls'][0]['index'] for d in deltas if 'tool_calls' in d], [0, 0, 0, 1, 1, 1])
+
+    def test_single_tool_call(self):
+        body = json.load(self.request(chat(tools=TOOLS, parallel_tool_calls=False)))
+        choice, = body['choices']
+        self.assertEqual(choice['finish_reason'], 'tool_calls')
+        call, = choice['message']['tool_calls']
+        self.assertEqual(call['function']['name'], 'f')
 
     def test_disallow_tool_calls(self):
         for options in ({}, {'tools': TOOLS, 'tool_choice': 'none'}):

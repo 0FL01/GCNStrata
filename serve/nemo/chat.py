@@ -4,6 +4,7 @@ import codecs
 import json
 import secrets
 import string
+from typing import NamedTuple
 from itertools import groupby
 
 
@@ -36,7 +37,22 @@ def default_if_null(obj, key, default):
     return default if value is None else value
 
 
+class ToolPolicy(NamedTuple):
+    names: frozenset
+    parallel: bool
+
+
+def tool_policy(request):
+    tools = tools_for(request)
+    if not tools:
+        return False
+    return ToolPolicy(frozenset(t['function']['name'] for t in tools),
+                      default_if_null(request, 'parallel_tool_calls', True))
+
+
 def tools_for(request):
+    require(type(default_if_null(request, 'parallel_tool_calls', True)) is bool,
+            'invalid parallel_tool_calls')
     choice = default_if_null(request, 'tool_choice', 'auto')
     require(choice in ('auto', 'none'), 'only auto and none tool_choice are supported')
     tools = default_if_null(request, 'tools', [])
@@ -45,6 +61,7 @@ def tools_for(request):
     names = set()
     for tool in tools:
         fn = function(tool)
+        require(default_if_null(fn, 'strict', False) is False, 'strict tools are unsupported')
         require(fn['name'] not in names, 'duplicate tool name')
         names.add(fn['name'])
         description = default_if_null(fn, 'description', '')
@@ -287,7 +304,8 @@ class Output:
         return deltas
 
     def _begin_args(self):
-        if not self.name.strip():
+        if not self.name.strip() or (isinstance(self.allow_tools, ToolPolicy) and
+                                     self.name.strip() not in self.allow_tools.names):
             raise EngineError()
         self.mode = 'args'
         self.index += 1
@@ -332,6 +350,8 @@ class Output:
         elif token == special['[TOOL_CALLS]'] and self.mode in ('content', 'reasoning', 'args'):
             if not self.allow_tools:
                 self.done = self.stopped = True
+            elif self.index >= 0 and isinstance(self.allow_tools, ToolPolicy) and not self.allow_tools.parallel:
+                self.done = True
             else:
                 self.content_prefix.clear()
                 self.mode = 'name'

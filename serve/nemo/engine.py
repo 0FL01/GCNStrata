@@ -1,11 +1,17 @@
 """One persistent, serialized ASCII protocol connection."""
 
 import os
+import select
 import subprocess
 import threading
+import time
 from contextlib import contextmanager
 
 from .chat import EngineError
+
+
+STARTUP_TIMEOUT_S = 600
+COMMAND_TIMEOUT_S = 300
 
 
 class Cancelled(Exception):
@@ -22,18 +28,21 @@ class Engine:
         env['NEMO_DRAFT_STATS'] = '1'
         self.proc = subprocess.Popen([binary, model, str(ctx)], stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                     text=True, encoding='ascii', env=env)
+                                     bufsize=0, env=env)
         try:
-            if self.proc.stdout.readline(128) != 'READY\n':
+            os.set_blocking(self.proc.stdin.fileno(), False)
+            os.set_blocking(self.proc.stdout.fileno(), False)
+            if self._round_trip(b'', STARTUP_TIMEOUT_S) != 'READY\n':
                 raise EngineError()
         except BaseException:
+            self.proc.kill()
             self.close()
             raise
 
     def close(self):
         try:
             if self.proc.poll() is None:
-                self.proc.communicate('Q\n', timeout=5)
+                self.proc.communicate(b'Q\n', timeout=5)
         except (OSError, UnicodeError, subprocess.TimeoutExpired):
             self.proc.kill()
         finally:
@@ -41,16 +50,52 @@ class Engine:
             self.proc.stdin.close()
             self.proc.stdout.close()
 
+    def _round_trip(self, command, timeout):
+        # One deadline includes pipe backpressure and partial replies. No timer
+        # thread per sampled token, and no late timeout can hit a later request.
+        deadline = time.monotonic() + timeout
+        poller = select.poll()
+
+        def wait():
+            left = deadline - time.monotonic()
+            if left <= 0 or not poller.poll(left * 1000):
+                raise TimeoutError()
+
+        try:
+            if command:
+                fd = self.proc.stdin.fileno()
+                poller.register(fd, select.POLLOUT)
+                pending = memoryview(command)
+                while pending:
+                    wait()
+                    pending = pending[os.write(fd, pending):]
+                poller.unregister(fd)
+            fd = self.proc.stdout.fileno()
+            poller.register(fd, select.POLLIN)
+            reply = bytearray()
+            while True:
+                wait()
+                chunk = os.read(fd, 128 - len(reply))
+                if not chunk:
+                    raise EOFError()
+                reply.extend(chunk)
+                if b'\n' in chunk:
+                    if reply.index(b'\n') != len(reply) - 1:
+                        raise EngineError()
+                    return reply.decode('ascii')
+                if len(reply) == 128:
+                    raise EngineError()
+        except (OSError, EOFError, UnicodeError, EngineError) as exc:
+            # Never reuse a possibly desynchronized pipe. Standalone service_actions
+            # observes the exit and returns failure to the external supervisor.
+            self.proc.kill()
+            raise EngineError() from exc
+
     def _exchange(self, line):
         # Native counters are relative to P, including manually stepped P/C/X.
         if line.startswith('P '):
             self.drafts_offered = self.drafts_accepted = 0
-        try:
-            self.proc.stdin.write(line + '\n')
-            self.proc.stdin.flush()
-            answer = self.proc.stdout.readline()
-        except (OSError, UnicodeError) as exc:
-            raise EngineError() from exc
+        answer = self._round_trip((line + '\n').encode('ascii'), COMMAND_TIMEOUT_S)
         fields = answer.split()
         # Legacy engines and non-MTP sessions reply with just T <token>.
         extended = len(fields) == 4 and fields[0] == 'T' and line.startswith('S ')

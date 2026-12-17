@@ -35,7 +35,7 @@ duplicate or extra fields are allowed. Only the absolute GGUF path varies:
 - Public `GET /health` reports `status`, `loaded`, `model`, `max_context`,
   `api_key` (boolean only) and `images: false`. It returns 503 during shutdown
   or after engine exit. Authenticated `GET /v1/status` adds `activity.in_flight`
-  (running and queued jobs). Pause clients before maintenance; this is not a drain.
+  (preparing, queued and running jobs). Pause clients before maintenance; this is not a drain.
 - `GET /v1/models` reports `mistral-5-nano` (override via `--model-id`).
 - `POST /v1/chat/completions` accepts JSON with a Content-Length, up to 16 MiB.
   Supports text, `tools` (`auto` or `none`), tool history, `reasoning_effort`
@@ -43,6 +43,8 @@ duplicate or extra fields are allowed. Only the absolute GGUF path varies:
   `stop`, `max_tokens` or `max_completion_tokens`, and `stream`. Nonzero `min_p` requires an engine
   supporting the optional fifth sampling argument. Tools are
   advertised in the prompt, not executed or schema-constrained by the server.
+  `parallel_tool_calls: false` ends output before a second tool call. Function
+  `strict: true` is rejected; unknown generated tool names are not emitted.
   Without tools or with `tool_choice: "none"`, a native tool marker ends output
   without emitting a call. Stops apply within content, reasoning, function names
   and arguments. Only act on `finish_reason: "tool_calls"` after validating the
@@ -51,7 +53,7 @@ duplicate or extra fields are allowed. Only the absolute GGUF path varies:
   reserializing JSON as the Python mistral-common tokenizer does. Returned
   tool IDs are nine alphanumeric characters; incoming IDs remain opaque.
 - Streaming sends SSE chat chunks, optional `stream_options.include_usage`,
-  and `[DONE]`. Both `reasoning_content` and `reasoning` carry the same text;
+  and `[DONE]`. SSE keep-alive comments cover queueing, prefill and decode. Both `reasoning_content` and `reasoning` carry the same text;
   use **one**. Aggregate function arguments by tool index. Send back assistant
   messages and matching `tool_call_id` results on continuation. Assistant history
   accepts `tool_calls: null` and `thinking` parts with `closed: false` (omit
@@ -76,8 +78,25 @@ duplicate or extra fields are allowed. Only the absolute GGUF path varies:
   including IPC, not device-only execution. `usage.prompt_tokens_details.cached_tokens`
   reports the backend's reused count.
 
+## Admission and recovery
+
+The server accepts up to 32 simultaneous connections (excess connections are
+closed with a best-effort 503). At most two chat requests can read, parse and
+tokenize bodies concurrently. At most eight chat requests total can prepare,
+queue or run; excess chat requests get 429. Status and cancellation bypass
+both chat limits, not the connection cap. Use an upstream proxy with request
+and connection limits. Cancellation JSON is limited to 4 KiB.
+
+The native process has 600 seconds to send READY and 300 seconds per command
+(including writes and partial replies), not per whole completion. A timeout
+kills the engine. Unexpected engine exit fails the standalone server so an
+external supervisor can restart it; there is no internal restart loop. SIGTERM
+stops admission, interrupts incomplete reads and allows two seconds for active
+inference to yield before killing a stuck engine. Intentional shutdown exits
+successfully. Use a supervisor policy that restarts on failure only.
+
 CPU-only tests (generated metadata, mock process and real loopback HTTP):
 
 ```sh
-python3 -B -m unittest discover -s tests -p 'test_nemo_serve*'
+python3 -B -m unittest discover -s tests -p 'test_nemo_serv*.py'
 ```

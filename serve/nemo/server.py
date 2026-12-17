@@ -5,17 +5,21 @@ import json
 import math
 import random
 import select
+import socket
 import threading
 import time
 import uuid
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager, suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from .chat import EngineError, Invalid, Output, dumps, render, require
+from .chat import EngineError, Invalid, Output, dumps, render, require, tool_policy
 from .engine import Cancelled
 
 
 KEEPALIVE_S = 10.0
+MAX_CONNECTIONS = 32
+MAX_PREPARING = 2
+MAX_JOBS = 8
 SAMPLING_DEFAULTS = {'temperature': 1.0, 'top_p': 1.0, 'top_k': 0, 'min_p': 0.0}
 
 
@@ -28,6 +32,9 @@ class Server(ThreadingHTTPServer):
         self.tok = tok
         self.model = model
         self.keys = keys
+        self.connections = set()
+        self.connection_lock = threading.RLock()
+        self.preparing = 0
         self.jobs = {}
         self.total = 0
         self.latest = None
@@ -65,14 +72,48 @@ class Server(ThreadingHTTPServer):
     def metrics(self):
         # AgentOps counters only. No prompts, IDs, arguments or output text.
         with self.mutex:
+            admitted = len(self.jobs) + self.preparing
             running = int(self.engine.lock.locked())
             return {'engine': {'context': self.engine.ctx}, 'totals': {'requests': self.total},
-                    'live': {'state': 'busy' if self.jobs else 'idle', 'running': running,
-                             'queued': len(self.jobs) - running},
+                    'live': {'state': 'busy' if admitted else 'idle', 'running': running,
+                             'queued': admitted - running},
                     'requests': [self.latest] if self.latest else []}
+
+    def process_request(self, request, client_address):
+        # Bound workers before ThreadingMixIn creates a thread, even for peers
+        # that have not sent a request line yet. Never block the accept loop.
+        with self.connection_lock:
+            full = len(self.connections) >= MAX_CONNECTIONS
+            if not full:
+                self.connections.add(request)
+        if full:
+            with suppress(OSError):
+                request.send(b'HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n'
+                             b'Content-Length: 0\r\n\r\n', socket.MSG_DONTWAIT)
+            self.shutdown_request(request)
+            return
+        super().process_request(request, client_address)
+
+    def shutdown_request(self, request):
+        try:
+            super().shutdown_request(request)
+        finally:
+            with self.connection_lock:
+                self.connections.discard(request)
 
     def server_close(self):
         self.stopping.set()
+        # Unblock incomplete headers/bodies, preserving writes for final errors.
+        with self.connection_lock:
+            for conn in self.connections:
+                with suppress(OSError):
+                    conn.shutdown(socket.SHUT_RD)
+        # Let normal cancellation drain first. Don't wait a full IPC deadline
+        # on intentional shutdown; service_actions is no longer running here.
+        if self.engine.lock.acquire(timeout=2):
+            self.engine.lock.release()
+        else:
+            self.engine.proc.kill()
         super().server_close()
 
     def handle_error(self, request, client_address):
@@ -129,7 +170,7 @@ def options(req, ctx, size):
     require(type(stream_options.get('include_usage', False)) is bool, 'invalid include_usage')
     return (min(limit, ctx - size), temp, top_p, top_k, min_p, random.Random(seed), stops,
             stream, stream_options.get('include_usage', False),
-            bool(req.get('tools')) and req.get('tool_choice', 'auto') != 'none')
+            tool_policy(req))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -188,7 +229,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/v1/status':
                 status = self.server.health()
                 with self.server.mutex:
-                    status['activity'] = {'in_flight': len(self.server.jobs)}
+                    status['activity'] = {'in_flight': len(self.server.jobs) + self.server.preparing}
                 self.reply(status)
             elif path == '/slots':
                 self.reply(self.server.slots())
@@ -207,12 +248,12 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self.error(404, 'not found')
 
-    def body(self):
+    def body(self, maximum=16 * 1024 * 1024):
         lengths = self.headers.get_all('Content-Length', [])
         require(len(lengths) == 1 and lengths[0].isascii() and lengths[0].isdigit()
                 and 'Transfer-Encoding' not in self.headers, 'expected Content-Length')
         size = int(lengths[0])
-        require(0 < size <= 16 * 1024 * 1024, 'invalid request size')
+        require(0 < size <= maximum, 'invalid request size')
         raw = self.rfile.read(size)
         require(len(raw) == size)
         obj = json.loads(raw.decode(), object_pairs_hook=unique_object,
@@ -220,13 +261,24 @@ class Handler(BaseHTTPRequestHandler):
         require(isinstance(obj, dict))
         return obj
 
+    def prepare(self):
+        request = self.body()
+        require(request.get('model', self.server.model) == self.server.model, 'unknown model')
+        ids = render(self.server.tok, request, self.server.engine.ctx)
+        settings = options(request, self.server.engine.ctx, len(ids))
+        self.job_id = 'chatcmpl-' + uuid.uuid4().hex
+        self.cancel = threading.Event()
+        self.peer = select.poll()
+        self.peer.register(self.connection, select.POLLIN if request.get('stream') else 0)
+        return ids, settings
+
     def do_POST(self):
         if not self.authorized():
             return
         path = self.path.partition('?')[0]
         try:
             if path == '/v1/cancel' or (path.startswith('/v1/chat/completions/') and path.endswith('/cancel')):
-                key = self.body().get('id') if path == '/v1/cancel' else path.split('/')[-2]
+                key = self.body(4096).get('id') if path == '/v1/cancel' else path.split('/')[-2]
                 require(isinstance(key, str))
                 with self.server.mutex:
                     job = self.server.jobs.get(key)
@@ -237,21 +289,28 @@ class Handler(BaseHTTPRequestHandler):
             if path not in ('/v1/chat/completions', '/chat/completions'):
                 self.error(404, 'not found')
                 return
-            request = self.body()
-            require(request.get('model', self.server.model) == self.server.model, 'unknown model')
-            ids = render(self.server.tok, request, self.server.engine.ctx)
-            settings = options(request, self.server.engine.ctx, len(ids))
+            with self.server.mutex:
+                busy = (self.server.preparing >= MAX_PREPARING or
+                        len(self.server.jobs) + self.server.preparing >= MAX_JOBS)
+                if not busy:
+                    self.server.preparing += 1
+            if busy:
+                self.error(429, 'server busy')
+                return
+            try:
+                ids, settings = self.prepare()
+            except BaseException:
+                with self.server.mutex:
+                    self.server.preparing -= 1
+                raise
         except Invalid as exc:
             self.error(400, str(exc))
             return
         except (ValueError, RecursionError, TypeError, OverflowError):
             self.error(400, 'invalid request')
             return
-        self.job_id = 'chatcmpl-' + uuid.uuid4().hex
-        self.cancel = threading.Event()
-        self.peer = select.poll()
-        self.peer.register(self.connection, select.POLLIN if request.get('stream') else 0)
         with self.server.mutex:
+            self.server.preparing -= 1
             self.server.jobs[self.job_id] = self.cancel
             self.server.total += 1
         try:
@@ -269,10 +328,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self.streaming:
             yield
             return
-        # A single blocking native P/C can exceed an HTTP idle timeout. Only
+        # A blocking command or buffered decode can exceed an HTTP idle timeout. Only
         # write SSE comments here; the handler owns all native IPC and resets.
         done = threading.Event()
-        self.comment_lock = threading.Lock()
 
         def heartbeat():
             while not done.wait(KEEPALIVE_S):
@@ -316,7 +374,8 @@ class Handler(BaseHTTPRequestHandler):
         def emit(delta, finish=None):
             if stream:
                 choice = {'index': 0, 'delta': delta, 'finish_reason': finish}
-                self.event({**base, 'choices': [choice]})
+                with self.comment_lock:
+                    self.event({**base, 'choices': [choice]})
             elif 'content' in delta:
                 content.append(delta['content'])
             elif 'reasoning_content' in delta:
@@ -330,16 +389,13 @@ class Handler(BaseHTTPRequestHandler):
 
         if stream:
             self.headers_for(200, 'text/event-stream; charset=utf-8')
+            self.comment_lock = threading.Lock()
             self.streaming = True
             emit({'role': 'assistant'})
-        with ExitStack() as session:
-            # Keep the engine slot through decode, but stop the writer before
-            # emitting any more events (including errors on cancellation).
-            with self.keepalive():
-                engine = session.enter_context(self.server.slot(len(ids), self.check))
-                started = time.monotonic()
-                reused = engine.prefill(ids, self.check)
-                prompt_s = time.monotonic() - started
+        with self.keepalive(), self.server.slot(len(ids), self.check) as engine:
+            started = time.monotonic()
+            reused = engine.prefill(ids, self.check)
+            prompt_s = time.monotonic() - started
             decode_s = 0.0
             for count in range(1, limit + 1):
                 self.check()
