@@ -5672,7 +5672,8 @@ void native_qwen4_direct512(int gu_type, const int32_t* ids, int tokens, const i
     if (gu_type == 8 && mode) {
         auto packed = [&](auto kind) {
             constexpr int M = decltype(kind)::value;
-            plane63_gu<M,256><<<dim3(16,entries),256,0,s>>>(ids,resident,slots,cache,offsets,stride,
+            constexpr int threads = M == 1 ? 512 : 256;
+            plane63_gu<M,threads><<<dim3(16,entries),threads,0,s>>>(ids,resident,slots,cache,offsets,stride,
                 static_cast<const block_q8_1*>(xq),resolved,hq,error,sources);
             check("plane63/gu");
             qwen4_phase_trace_expert_mark(Q4Phase::RoutedGuDone,stream);

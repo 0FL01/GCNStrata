@@ -5,16 +5,16 @@
 template<ggml_type T, class Launch>
 void launch_qwen4_layout(int rows, int bpr, Launch launch) {
     if constexpr (T == GGML_TYPE_Q8_0) {
-        if ((rows == 1024 && bpr == 64) || (rows == 2048 && bpr == 16)) {
-            static const int mode = [] {
-                const char* v = std::getenv("STRATA_PLANE63");
-                if (v && !std::strcmp(v, "1")) return 1;
-                if (v && !std::strcmp(v, "2")) return 2;
-                return 0;
-            }();
-            if (mode == 1) return launch.template operator()<1>();
-            if (mode == 2) return launch.template operator()<2>();
-        }
+        GGML_ASSERT((rows == 1024 && bpr == 64) || (rows == 2048 && bpr == 16));
+        static const int mode = [] {
+            const char* v = std::getenv("STRATA_PLANE63");
+            if (v && !std::strcmp(v, "1")) return 1;
+            if (v && !std::strcmp(v, "2")) return 2;
+            GGML_ASSERT(!v || !std::strcmp(v, "0"));
+            return 0;
+        }();
+        if (mode == 1) return launch.template operator()<1>();
+        if (mode == 2) return launch.template operator()<2>();
     }
     launch.template operator()<0>();
 }

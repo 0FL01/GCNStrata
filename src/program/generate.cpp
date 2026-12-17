@@ -10405,8 +10405,9 @@ int main(int argc, char** argv) {
                     std::fprintf(stderr,"strata serve: %s\n",err.c_str()); return 1;
                 }
             }
-            std::fprintf(stderr,"EXACT_PP4_ACTIVE down=%d tail=%d mode=%s prefill=original\n",
-                         down5_on,tail56_on,q8_reference ? "reference" : exact_replay ? "forced-replay" : "head4");
+            std::fprintf(stderr,"EXACT_PP4_ACTIVE down=%d tail=%d mode=%s prefill=%s\n",
+                         down5_on,tail56_on,q8_reference ? "reference" : exact_replay ? "forced-replay" : "head4",
+                         planes ? "plane63-or-reference" : "original");
             if (down5_on)
                 std::fprintf(stderr,"DOWN5_EXACT_ACTIVE version=1 owners=4 layers=[0,32) math=q5k-direct512-exact "
                                 "bytes_per_expert=1130496 prefill=original T1=exact\n");
