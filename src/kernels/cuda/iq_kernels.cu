@@ -5671,14 +5671,15 @@ void native_qwen4_direct512(int gu_type, const int32_t* ids, int tokens, const i
     static const bool byte62 = expert_opt_in("STRATA_BYTE62");
     if (gu_type == 8 && byte62) {
         static const bool fold = expert_opt_in("STRATA_FOLD62");
-        if (fold) byte62_gu<true,512><<<dim3(16,entries),512,0,s>>>(ids,resident,slots,cache,offsets,stride,
+        if (fold) byte62_gu<true,256><<<dim3(16,entries),256,0,s>>>(ids,resident,slots,cache,offsets,stride,
             byte62_xbuf(scratch),resolved,hq,error,sources);
-        else byte62_gu<false,512><<<dim3(16,entries),512,0,s>>>(ids,resident,slots,cache,offsets,stride,
+        else byte62_gu<false,256><<<dim3(16,entries),256,0,s>>>(ids,resident,slots,cache,offsets,stride,
             static_cast<const block_q8_1*>(xq),resolved,hq,error,sources);
         check("byte62/gu");
         qwen4_phase_trace_expert_mark(Q4Phase::RoutedGuDone,stream);
         qwen4_phase_trace_expert_mark(Q4Phase::RoutedHqDone,stream);
-        byte62_down<1><<<dim3(128,entries),256,0,s>>>(resolved,hq,parts);
+        if (fold) byte62_down<1><<<dim3(128,entries),256,0,s>>>(resolved,hq,parts);
+        else byte62_down<2><<<dim3(64,entries),256,0,s>>>(resolved,hq,parts);
         check("byte62/down");
         return;
     }
