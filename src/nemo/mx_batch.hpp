@@ -41,14 +41,37 @@ __global__ void mx_make_tiles(const int* ids, unsigned* tiles, int count, int li
     for (int j = used+t; j < limit; j += experts) tiles[j] = ~0u;
 }
 
+const bool mx35 = [] {
+    const char* mode = std::getenv("NEMO_MX35");
+    return mode && std::string(mode) == "1";
+}();
+
+// gfx906 V_PERM_B32: selectors 8..11 sign-fill from bytes 1,3,5,7;
+// 12 gives zero and 13..15 give FF. Thus the inactive table itself
+// supplies a known XOR mask. Pre-complement the other table accordingly:
+//     byte index      0  1  2  3  4  5  6  7 | 8  9  A  B  C  D  E  F
+//     P              FF 01 02 03 04 F9 F7 F3 |00 00 FF FF 00 FF FF FF
+//     N              00 FF 01 02 FC 05 07 0B |FF 00 00 00 00 FF FF FF
+// P[i] ^ N[i^8] is signed 2*E2M1 including both zeros. The two permutes
+// are independent; neither feeds a third byte-select permute.
+__device__ __forceinline__ unsigned mx35_decode(unsigned q) {
+    unsigned i = q & 0x0f0f0f0fu;
+    unsigned p = __builtin_amdgcn_perm(0xf3f7f904u, 0x030201ffu, i);
+    unsigned n = __builtin_amdgcn_perm(0x0b0705fcu, 0x0201ff00u, i ^ 0x08080808u);
+    return p ^ n;
+}
+
 // A lane contracts a 2-row x 2-pick microtile at ONE K block at a time.
 // Don't unroll K: the previous paired projection exposed 2*3 full sets
 // of activation digits on up, and down fetched 68 B per 17 B of weights
 // per pick. Here two rows share each 68 B load and two picks share each
 // decode. Keep the two integer chains independent until the block ends.
-template<int Blocks, int Tokens, bool Plane>
+// MX35 instead fans the same digits out to four contiguous rows locally.
+// This also works on down where all 64 lanes need distinct K blocks.
+// Consume a row at a time: only its hi/lo chains need to stay live.
+template<int Blocks, int Tokens, bool Plane, int Rows>
 __device__ __forceinline__ void mx_step(const void* weights, int wi,
-        const ActivationRow<Blocks>* x, const int (&input)[2], int b, float (&v)[2][2]) {
+        const ActivationRow<Blocks>* x, const int (&input)[2], int b, float (&v)[2][Rows]) {
     Words digit[Tokens][4];
     float factor[Tokens];
 #pragma unroll
@@ -60,7 +83,7 @@ __device__ __forceinline__ void mx_step(const void* weights, int wi,
     }
     auto* raw = static_cast<const unsigned char*>(weights);
 #pragma unroll
-    for (int r = 0; r < 2; ++r) {
+    for (int r = 0; r < Rows; ++r) {
         int index = wi + r*Blocks;
         Words payload;
         unsigned e;
@@ -75,7 +98,8 @@ __device__ __forceinline__ void mx_step(const void* weights, int wi,
         int hi[Tokens] = {}, lo[Tokens] = {};
 #pragma unroll
         for (int j = 0; j < 8; ++j) {
-            unsigned q = decode4(payload[j&3] >> (j >= 4 ? 4 : 0));
+            unsigned w = payload[j&3] >> (j >= 4 ? 4 : 0);
+            unsigned q = Rows == 4 ? mx35_decode(w) : decode4(w);
 #pragma unroll
             for (int i = 0; i < Tokens; ++i) {
                 hi[i] = __builtin_amdgcn_sdot4(q, digit[i][j/4][j&3], hi[i], false);
@@ -91,12 +115,12 @@ __device__ __forceinline__ void mx_step(const void* weights, int wi,
     }
 }
 
-template<bool Up, bool Plane>
+template<bool Up, bool Plane, int Rows = 2>
 __global__ void mx_project_batch(const void* __restrict__ weights, const unsigned* __restrict__ tiles,
                                  const Packed* __restrict__ packed, float* __restrict__ y) {
     constexpr int rows = Up ? hidden : latent, lanes = Up ? 8 : 64;
     constexpr int blocks = (Up ? latent : hidden)/32;
-    static_assert(blocks % lanes == 0 && rows % (256/lanes) == 0);
+    static_assert(blocks % lanes == 0 && rows % (Rows*128/lanes) == 0);
     unsigned tile = tiles[blockIdx.y];
     if (tile == ~0u) return;
     unsigned pair = tile & ((1u << pair_bits)-1);
@@ -104,10 +128,10 @@ __global__ void mx_project_batch(const void* __restrict__ weights, const unsigne
     int input[2] = {Up ? slot[0]/picks : slot[0], Up ? slot[1]/picks : slot[1]};
     int expert = tile >> pair_bits;
     int lane = threadIdx.x % lanes;
-    int row = 2*((blockIdx.x*128 + threadIdx.x)/lanes);
+    int row = Rows*((blockIdx.x*128 + threadIdx.x)/lanes);
     int base = (expert*rows + row)*blocks;
     auto* x = reinterpret_cast<const ActivationRow<blocks>*>(packed);
-    float v[2][2] = {};
+    float v[2][Rows] = {};
 #pragma unroll 1
     for (int j = 0; j < blocks/lanes; ++j) {
         int b = lane + j*lanes;
@@ -118,7 +142,7 @@ __global__ void mx_project_batch(const void* __restrict__ weights, const unsigne
     for (int i = 0; i < 2; ++i) {
         if (i && slot[0] == slot[1]) continue;
 #pragma unroll
-        for (int r = 0; r < 2; ++r) {
+        for (int r = 0; r < Rows; ++r) {
             float sum = v[i][r];
 #pragma unroll
             for (int d = lanes/2; d; d >>= 1) sum += __shfl_xor(sum, d, 64);
@@ -133,13 +157,16 @@ void mx_batch_pair(const void* up, const void* down, BatchScratch& b, int n, hip
     mx_make_tiles<<<1, experts, 0, s>>>(b.ids, b.tiles, count, limit);
     HIP_OK(hipGetLastError());
     // Always pack scratch in planes; Plane selects only the resident bank format.
-    dim3 ug(hidden/32, limit), dg(latent/4, limit);
+    int width = mx35 ? 4 : 2;
+    dim3 ug(hidden/(16*width), limit), dg(latent/(2*width), limit);
     pack<latent/32, true><<<n*latent/64, 64, 0, s>>>(b.z, b.packed);
     HIP_OK(hipGetLastError());
-    mx_project_batch<true, Plane><<<ug, 128, 0, s>>>(up, b.tiles, b.packed, b.h);
+    if (mx35) mx_project_batch<true, Plane, 4><<<ug, 128, 0, s>>>(up, b.tiles, b.packed, b.h);
+    else mx_project_batch<true, Plane><<<ug, 128, 0, s>>>(up, b.tiles, b.packed, b.h);
     HIP_OK(hipGetLastError());
     pack<hidden/32, true><<<count*hidden/64, 64, 0, s>>>(b.h, b.packed);
     HIP_OK(hipGetLastError());
-    mx_project_batch<false, Plane><<<dg, 128, 0, s>>>(down, b.tiles, b.packed, b.rows);
+    if (mx35) mx_project_batch<false, Plane, 4><<<dg, 128, 0, s>>>(down, b.tiles, b.packed, b.rows);
+    else mx_project_batch<false, Plane><<<dg, 128, 0, s>>>(down, b.tiles, b.packed, b.rows);
     HIP_OK(hipGetLastError());
 }

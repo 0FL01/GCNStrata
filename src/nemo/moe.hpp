@@ -451,7 +451,7 @@ struct MoE {
         Packed* p = nullptr;
 #else
         Packed* p = b.packed;
-        if (mx_batch && n >= 64) {
+        if ((mx_batch || mx35) && n >= 64) {
             auto pair = mx_plane ? mx_batch_pair<true> : mx_batch_pair<false>;
             pair(up, down, b, n, s);
         } else
