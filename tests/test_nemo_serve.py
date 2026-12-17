@@ -100,6 +100,23 @@ class TokenizerTests(Fixture):
                 1, 36, *byte_ids('{"reasoning_effort": "low"}'), 37, 3, 1097, 4,
                 9, 1102, 32, *byte_ids(expected), 2, 7, 1098, 8])
 
+    def test_nullable_calls_and_thinking_boundaries(self):
+        part = {'type': 'thinking', 'thinking': 'r'}
+        assistant = {'role': 'assistant', 'content': [part], 'tool_calls': None}
+        req = chat('a')
+        prefix = render(self.tok, req, 512)
+        req['messages'].append(assistant)
+        for closed in (True, False):
+            part['closed'] = closed
+            expected = prefix + [34, *byte_ids('r')] + ([35] if closed else []) + [2]
+            self.assertEqual(render(self.tok, req, 512), expected)
+        part['closed'] = 0
+        with self.assertRaises(Invalid):
+            render(self.tok, req, 512)
+        assistant.update(content='ok', tool_calls=False)
+        with self.assertRaises(Invalid):
+            render(self.tok, req, 512)
+
     def test_first_user_settings_only(self):
         req = chat(tools=[{'function': {'name': 'tool'}}], reasoning_effort='max')
         req['messages'] += [{'role': 'assistant', 'content': 'ok'}, {'role': 'user', 'content': 'hi'}]
@@ -146,8 +163,8 @@ for line in sys.stdin:
         seeds = set()
         print('OK 1', flush=True)
     else:
-        assert fields[0] == 'S' and len(fields) == 5 and fields[-1] not in seeds
-        seeds.add(fields[-1])
+        assert fields[0] == 'S' and len(fields) in (5, 6) and fields[4] not in seeds
+        seeds.add(fields[4])
         if slow: time.sleep(0.02)
         print('T', next(tokens), flush=True)
 '''
@@ -185,7 +202,8 @@ class ServingTests(Fixture):
         self.assertEqual(self.request(path='/health', auth={}).status, 200)
         self.assertEqual(self.request(chat(), auth={}).status, 401)
         self.assertEqual(self.request(path='/v1/models', auth={'X-Api-Key': 'fixture'}).status, 200)
-        for req in [chat('x'*500), chat(max_tokens=-1), chat(top_p=float('nan')), chat('x', min_p=0.1),
+        for req in [chat('x'*500), chat(max_tokens=-1), chat(top_p=float('nan')), chat(min_p=-0.1),
+                    chat(min_p=1.01), chat(min_p='0.005'), chat(min_p=None),
                     chat([{'type': 'image_url'}])]:
             self.assertEqual(self.request(req).status, 400)
         bad = self.request(chat('!'))
@@ -193,6 +211,20 @@ class ServingTests(Fixture):
         self.assertNotIn(b'private', bad.read())
         result = json.load(self.request(chat(max_tokens=2)))
         self.assertEqual(result['choices'][0]['finish_reason'], 'length')
+
+    def test_min_p_protocol(self):
+        engine = self.server.engine
+        for options, suffix in [({}, []), ({'min_p': 0.0}, []), ({'min_p': 0.005}, ['0.005']),
+                                ({'min_p': 1}, ['1'])]:
+            with patch.object(engine, '_exchange', wraps=engine._exchange) as exchange:
+                response = self.request(chat(seed=42, max_tokens=2, **options))
+                self.assertEqual(response.status, 200)
+                commands = [c.args[0].split() for c in exchange.call_args_list if c.args[0].startswith('S ')]
+                self.assertEqual(len(commands), 2)
+                for fields in commands:
+                    self.assertEqual(fields[:4], ['S', '1.0', '1.0', '0'])
+                    self.assertTrue(fields[4].isdigit())
+                    self.assertEqual(fields[5:], suffix)
 
     def test_non_stream(self):
         body = json.load(self.request(chat(seed=42, tools=TOOLS)))

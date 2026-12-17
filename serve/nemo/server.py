@@ -69,13 +69,15 @@ def options(req, ctx, size):
     temp = req.get('temperature', 1.0)
     top_p = req.get('top_p', 1.0)
     top_k = req.get('top_k', 0)
+    min_p = req.get('min_p', 0.0)
     seed = req.get('seed')
     require(type(temp) in (int, float) and 0 <= temp <= 2, 'invalid temperature')
     require(type(top_p) in (int, float) and 0 < top_p <= 1, 'invalid top_p')
     require(type(top_k) is int and 0 <= top_k <= 262144, 'invalid top_k')
+    require(type(min_p) in (int, float) and 0 <= min_p <= 1, 'invalid min_p')
     require(seed is None or type(seed) is int, 'invalid seed')
     require(type(req.get('n', 1)) is int and req.get('n', 1) == 1, 'only n=1 is supported')
-    for key, default in (('repetition_penalty', 1), ('min_p', 0), ('frequency_penalty', 0), ('presence_penalty', 0)):
+    for key, default in (('repetition_penalty', 1), ('frequency_penalty', 0), ('presence_penalty', 0)):
         value = req.get(key, default)
         require(type(value) in (int, float) and value == default, 'unsupported sampling option')
     require(req.get('logprobs', False) is False and req.get('logit_bias', {}) == {}, 'unsupported sampling option')
@@ -93,7 +95,7 @@ def options(req, ctx, size):
         stream_options = {}
     require(type(stream) is bool and isinstance(stream_options, dict), 'invalid streaming options')
     require(type(stream_options.get('include_usage', False)) is bool, 'invalid include_usage')
-    return (min(limit, ctx - size), temp, top_p, top_k, random.Random(seed), stops,
+    return (min(limit, ctx - size), temp, top_p, top_k, min_p, random.Random(seed), stops,
             stream, stream_options.get('include_usage', False),
             bool(req.get('tools')) and req.get('tool_choice', 'auto') != 'none')
 
@@ -231,7 +233,7 @@ class Handler(BaseHTTPRequestHandler):
                 if self.peer.poll(10):
                     raise ConnectionAbortedError()
 
-    def complete(self, ids, limit, temp, top_p, top_k, rng, stops, stream, include_usage, allow_tools):
+    def complete(self, ids, limit, temp, top_p, top_k, min_p, rng, stops, stream, include_usage, allow_tools):
         base = {'id': self.job_id, 'model': self.server.model, 'created': int(time.time()),
                 'object': 'chat.completion.chunk' if stream else 'chat.completion'}
         content, reasoning, calls = [], [], []
@@ -265,7 +267,7 @@ class Handler(BaseHTTPRequestHandler):
             for count in range(1, limit + 1):
                 self.check()
                 started = time.monotonic()
-                token = engine.sample(temp, top_p, top_k, rng.getrandbits(63))
+                token = engine.sample(temp, top_p, top_k, rng.getrandbits(63), min_p)
                 decode_s += time.monotonic() - started
                 self.check()
                 for delta in output.feed(token):

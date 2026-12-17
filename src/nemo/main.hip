@@ -351,7 +351,8 @@ using Tokens = std::vector<int>;
 struct Session {
     int ctx;
     std::array<std::unique_ptr<Stage>,4> stages;
-    static constexpr int batch = 1024;
+    static constexpr int batch = 4096;
+    int chunk = 1024;
     int micro = planes ? tile_rows : 1;
     float* pinned=nullptr;
     float* previous=nullptr;
@@ -361,6 +362,8 @@ struct Session {
     std::vector<float> scores;
     std::deque<Checkpoint> snapshots;
     explicit Session(Model& m, int cap): ctx(cap), scores(vocab) {
+        if (std::getenv("NEMO_CHUNK")) chunk=std::stoi(std::getenv("NEMO_CHUNK"));
+        if (chunk<1 || chunk>batch) throw std::runtime_error("invalid NEMO_CHUNK");
         if (planes && std::getenv("NEMO_MICRO")) micro=std::stoi(std::getenv("NEMO_MICRO"));
         if (micro<1 || micro>tile_rows) throw std::runtime_error("invalid NEMO_MICRO");
         int n=0;
@@ -541,7 +544,7 @@ struct Session {
     bool advance(const Tokens& ids) {
         if (tokens.size()<ids.size()) {
             int pos=int(tokens.size());
-            int n=std::min({batch,int(ids.size())-pos,16384-pos%16384});
+            int n=std::min({chunk,int(ids.size())-pos,16384-pos%16384});
             forward(ids.data()+pos,n);
             if (tokens.size()%16384==0) save();
         }
@@ -549,12 +552,22 @@ struct Session {
         save();
         return true;
     }
-    int sample(double temp, double p, int k, uint64_t seed) const {
+    int sample(double temp, double p, int k, uint64_t seed, double min_p) const {
         if (!temp || k==1) return int(std::max_element(scores.begin(),scores.end())-scores.begin());
         if (!k) k=vocab;
         Tokens order(vocab); std::iota(order.begin(),order.end(),0);
         auto better=[&](int a,int b){return scores[a]!=scores[b]?scores[a]>scores[b]:a<b;};
-        if (k<vocab) std::nth_element(order.begin(),order.begin()+k,order.end(),better);
+        // Relative floor after temperature, before normalizing for top-p.
+        // Avoid sorting the entire Tekken vocabulary at the recommended floor.
+        if (min_p>0) {
+            double peak=*std::max_element(scores.begin(),scores.end());
+            auto end=std::partition(order.begin(),order.end(),[&](int i){
+                return (double(scores[i])-peak)/temp>=std::log(min_p);
+            });
+            order.erase(end,order.end());
+            k=std::min(k,int(order.size()));
+        }
+        if (k<int(order.size())) std::nth_element(order.begin(),order.begin()+k,order.end(),better);
         std::sort(order.begin(),order.begin()+k,better);
         std::vector<double> cdf(k);
         double mass=0;
@@ -596,9 +609,10 @@ void serve(Session& session) {
             continue;
         }
         if (cmd=="S" && pending.empty() && !session.tokens.empty() && int(session.tokens.size())<session.ctx) {
-            double temp,p; int k; uint64_t seed;
-            if ((in>>temp>>p>>k>>seed) && end(in) && std::isfinite(temp) && temp>=0 && p>0 && p<=1 && k>=0 && k<=vocab) {
-                int id=session.sample(temp,p,k,seed);
+            double temp,p,min_p=0; int k; uint64_t seed;
+            if ((in>>temp>>p>>k>>seed) && (end(in) || ((in>>min_p) && end(in))) &&
+                min_p>=0 && min_p<=1 && std::isfinite(temp) && temp>=0 && p>0 && p<=1 && k>=0 && k<=vocab) {
+                int id=session.sample(temp,p,k,seed,min_p);
                 session.decode(id);
                 std::cout<<"T "<<id<<std::endl; continue;
             }

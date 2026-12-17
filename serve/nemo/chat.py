@@ -70,7 +70,12 @@ def chunks(message, assistant):
         require(kind == 'text' or (assistant and not reasoning and kind == 'thinking'),
                 'unsupported content part; text only')
         require(isinstance(part.get(kind), str))
-        yield kind, part[kind]
+        if kind == 'thinking':
+            closed = part.get('closed', True)
+            require(type(closed) is bool, 'invalid thinking.closed')
+            yield 'thinking' if closed else 'open_thinking', part[kind]
+        else:
+            yield kind, part[kind]
 
 
 def render(tok, request, ctx):
@@ -126,11 +131,16 @@ def render(tok, request, ctx):
                 if i and m.get('content'):
                     text('\n\n')
                 for kind, value in chunks(m, True):
-                    if kind == 'thinking':
+                    if kind == 'open_thinking':
+                        ids.append(tok.special['[THINK]'])
+                        text(value)
+                    elif kind == 'thinking':
                         block('THINK', value)
                     else:
                         text(value)
-                entries = m.get('tool_calls', [])
+                entries = m.get('tool_calls')
+                if entries is None:
+                    entries = []
                 require(isinstance(entries, list))
                 require(entries or m.get('content') or m.get('reasoning_content') or m.get('reasoning'),
                         'empty assistant message')

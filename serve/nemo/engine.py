@@ -79,8 +79,11 @@ class Engine:
             raise EngineError()
         return value
 
-    def sample(self, temperature, top_p, top_k, seed):
-        kind, token = self._exchange(f'S {temperature} {top_p} {top_k} {seed}')
+    def sample(self, temperature, top_p, top_k, seed, min_p=0.0):
+        command = f'S {temperature} {top_p} {top_k} {seed}'
+        if min_p:
+            command += f' {min_p}'
+        kind, token = self._exchange(command)
         if kind != 'T':
             raise EngineError()
         return token

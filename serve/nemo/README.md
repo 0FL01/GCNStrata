@@ -19,9 +19,9 @@ inference success. The adapter does not log requests or forward engine stderr.
 - `GET /v1/models` reports `mistral-5-nano` (override via `--model-id`).
 - `POST /v1/chat/completions` accepts JSON with a Content-Length, up to 16 MiB.
   Supports text, `tools` (`auto` or `none`), tool history, `reasoning_effort`
-  (`low`, `high` default, `max`), `temperature`, `top_p`, `top_k`, `seed`,
-  `stop`, `max_tokens` or `max_completion_tokens`, and `stream`. The native
-  sampler has no `min_p` parameter; nonzero `min_p` is rejected. Tools are
+  (`low`, `high` default, `max`), `temperature`, `top_p`, `top_k`, `min_p` (0–1, default 0), `seed`,
+  `stop`, `max_tokens` or `max_completion_tokens`, and `stream`. Nonzero `min_p` requires an engine
+  supporting the optional fifth sampling argument. Tools are
   advertised in the prompt, not executed or schema-constrained by the server.
   Without tools or with `tool_choice: "none"`, a native tool marker ends output
   without emitting a call. Stops apply within content, reasoning, function names
@@ -31,14 +31,16 @@ inference success. The adapter does not log requests or forward engine stderr.
 - Streaming sends SSE chat chunks, optional `stream_options.include_usage`,
   and `[DONE]`. Both `reasoning_content` and `reasoning` carry the same text;
   use **one**. Aggregate function arguments by tool index. Send back assistant
-  messages and matching `tool_call_id` results on continuation.
+  messages and matching `tool_call_id` results on continuation. Assistant history
+  accepts `tool_calls: null` and `thinking` parts with `closed: false` (omit
+  `[/THINK]` but retain the assistant end-of-turn token).
 - To cancel reliably, POST `{"id":"chatcmpl-…"}` to `/v1/cancel` using
   the stream's `X-Request-Id` / chunk ID. Queued requests can also be cancelled.
   Resets and failed writes cancel work. A TCP FIN alone can be a valid
   half-close; streaming probes it with an SSE comment, but a non-streaming
   client that closes gracefully may still run to completion.
   Cancellation is checked between decode steps and at each native `MORE`
-  prefill boundary (about 1024 tokens, not a wall-clock deadline). The adapter
+  prefill boundary (default 1024 tokens, `NEMO_CHUNK` 1–4096, not a wall-clock deadline). The adapter
   sends `C` to continue or `X` and drains `OK 0` before releasing a cancelled
   session. Older engines without `MORE` still finish prefill before cancelling.
 - `GET /metrics` returns AgentOps-compatible activity and latest successful
