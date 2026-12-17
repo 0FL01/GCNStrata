@@ -42,6 +42,72 @@ __global__ void rows(const Octet* __restrict__ q, const __half* __restrict__ d,
         if (!lane) y[row+r] = acc[r];
     }
 }
+
+const int fast_mode = [] {
+    const char* mode = std::getenv("NEMO_Q8_FAST");
+    if (!mode || !mode[0] || mode[1]) return 0;
+    return mode[0] == '2' ? 2 : mode[0] == '1' ? 1 : 0;
+}();
+
+// gfx906: wave64, four 16-lane DPP rows. Only the low half of each
+// successive group feeds lane zero. Let LLVM schedule DPP hazards.
+__device__ __forceinline__ float reduce_first(float v) {
+    v += __shfl_down(v,32,64);
+    v += __shfl_down(v,16,64);
+    v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v),0x128,15,15,false));
+    v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v),0x104,15,15,false));
+    v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v),0x4e,15,15,false));
+    v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v),0xb1,15,15,false));
+    return v;
+}
+
+// Full tiles only. Trade two K steps x two rows for one x four: same
+// four independent dot chains, half the X loads but fewer waves per grid.
+template<int Rows, int Steps>
+__global__ void __launch_bounds__(256) tiled(const Octet* __restrict__ q,
+        const __half* __restrict__ d, const Inputs* __restrict__ x,
+        float* __restrict__ y, int n) {
+    const int row = (blockIdx.x*4 + threadIdx.x/64)*Rows, lane = threadIdx.x%64;
+    const int first = row*n + lane;
+    float acc[Rows] = {};
+    for (int base = 0; base < n; base += 64*Steps) {
+        Inputs a[Steps];
+        Octet weights[Steps][Rows];
+        float scales[Steps][Rows], dot[Steps][Rows] = {};
+#pragma unroll
+        for (int t = 0; t < Steps; ++t) {
+            int k = base + 64*t;
+            a[t] = x[k+lane];
+#pragma unroll
+            for (int r = 0; r < Rows; ++r) {
+                int i = first + r*n + k;
+                weights[t][r] = q[i];
+                scales[t][r] = __half2float(d[i/4]);
+            }
+        }
+#pragma unroll
+        for (int j = 0; j < 8; ++j) {
+#pragma unroll
+            for (int t = 0; t < Steps; ++t) {
+#pragma unroll
+                for (int r = 0; r < Rows; ++r)
+                    dot[t][r] = fmaf(float(weights[t][r][j]), a[t][j], dot[t][r]);
+            }
+        }
+#pragma unroll
+        for (int t = 0; t < Steps; ++t) {
+#pragma unroll
+            for (int r = 0; r < Rows; ++r)
+                acc[r] = fmaf(scales[t][r], dot[t][r], acc[r]);
+        }
+    }
+#pragma unroll
+    for (int r = 0; r < Rows; ++r) acc[r] = reduce_first(acc[r]);
+    if (!lane) {
+#pragma unroll
+        for (int r = 0; r < Rows; ++r) y[row+r] = acc[r];
+    }
+}
 } // namespace plane_detail
 
 void repack_plane(void* gpu_raw, size_t bytes) {
@@ -71,6 +137,13 @@ void q8_plane(const void* w, const float* x, float* y, int in, int out, hipStrea
     auto* q = static_cast<const Octet*>(w);
     auto* d = reinterpret_cast<const __half*>(q + size_t(out)*(in/8));
     auto* a = reinterpret_cast<const Inputs*>(x);
+    if (fast_mode && out >= 128 && !(out%8) && !(in%1024)) {
+        if (fast_mode == 2 && out >= 3072 && !(out%16))
+            tiled<4,1><<<out/16,256,0,s>>>(q,d,a,y,in/8);
+        else
+            tiled<2,2><<<out/8,256,0,s>>>(q,d,a,y,in/8);
+        return;
+    }
     if (out>=128 && !(out%8))
         rows<2,2><<<(out+7)/8,256,0,s>>>(q,d,a,y,in/8,out);
     else

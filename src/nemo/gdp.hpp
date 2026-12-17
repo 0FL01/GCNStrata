@@ -101,6 +101,11 @@ __global__ void prepare(float* qkv, float* history, const float* qw, const float
     }
 }
 
+const int fast_decode = [] {
+    const char* mode = std::getenv("NEMO_GDP_FAST");
+    if (!mode) return 0;
+    return std::string(mode) == "2" ? 2 : std::string(mode) == "1" ? 1 : 0;
+}();
 const bool batch_dpp = std::getenv("NEMO_GDP_BATCH_DPP") != nullptr;
 
 // Change ownership within each 16-lane row, not the FP32 reduction tree.
@@ -111,11 +116,11 @@ __device__ __forceinline__ int dpp_column(int lane) {
     return lane ^ ((lane & 8) >> 1) ^ ((lane & 4) ? 3 : 0);
 }
 
-template<bool dpp>
+template<bool dpp, bool folded = false>
 __device__ __forceinline__ float row_sum(float x) {
 #if defined(__gfx906__)
     if constexpr (dpp) {
-        x += __shfl_xor(x, 32, 64);
+        if constexpr (!folded) x += __shfl_xor(x, 32, 64);
         x += __int_as_float(__builtin_amdgcn_ds_swizzle(__float_as_int(x), (16 << 10) | 31));
         x += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(x), 0x140, 15, 15, false));
         x += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(x), 0x141, 15, 15, false));
@@ -124,6 +129,12 @@ __device__ __forceinline__ float row_sum(float x) {
         return x;
     }
 #endif
+    if constexpr (folded) {
+#pragma unroll
+        for (int mask = 16; mask; mask >>= 1)
+            x += __shfl_xor(x, mask, 64);
+        return x;
+    }
     return sum64(x);
 }
 
@@ -168,6 +179,57 @@ __global__ void recur(float* __restrict__ state, const float* __restrict__ qkv,
     if constexpr (branch) s = alternate + row * dk + lane;
     s[0] = a;
     s[64] = b;
+}
+
+// Two independent value rows per wave. Keep logical lanes l and l+32
+// together so the first butterfly is a local add, not a ds_bpermute.
+// Each leaf still pairs columns 64 apart, with the original contraction.
+__global__ void recur_pair(const float* state, const float* __restrict__ qkv,
+                           const float* decay, const float* beta, float* output, float* dst) {
+    const int row = 2 * blockIdx.x + threadIdx.x / 32;
+    const int h = blockIdx.x / (dv / 2), j = row % dv;
+    int lane = threadIdx.x % 32;
+#if defined(__gfx906__)
+    lane = dpp_column(lane);
+#endif
+    const int i = row * dk + lane;
+    const float* q = qkv + h * dk + lane;
+    const float* k = qkv + nq + lane;
+    const float* v = qkv + nq + nk + j;
+    const float d = decay[h];
+    float a = state[i] * d, b = state[i + 64] * d;
+    float c = state[i + 32] * d, e = state[i + 96] * d;
+#pragma unroll
+    for (int u = 0; u < steps; ++u) {
+        const int t = h * steps + u;
+        const float* key = k + t * dk;
+        const float ka = key[0], kb = key[64], kc = key[32], ke = key[96];
+        const float lo = a * ka + b * kb, hi = c * kc + e * ke;
+        const float prediction = row_sum<true, true>(lo + hi);
+        const float delta = beta[t] * (v[t * dv] - prediction);
+        a = fmaf(ka, delta, a);
+        b = fmaf(kb, delta, b);
+        c = fmaf(kc, delta, c);
+        e = fmaf(ke, delta, e);
+    }
+    dst[i] = a;
+    dst[i + 64] = b;
+    dst[i + 32] = c;
+    dst[i + 96] = e;
+    const float lo = a * q[0] + b * q[64], hi = c * q[32] + e * q[96];
+    const float result = row_sum<true, true>(lo + hi);
+    if (!lane) output[row] = result;
+}
+
+template<bool branch>
+inline void decode(float* matrix, const float* qkv, const float* decay, const float* beta,
+                   float* output, float* alternate, hipStream_t s) {
+    if (fast_decode == 2)
+        recur_pair<<<nv / 2, 64, 0, s>>>(matrix, qkv, decay, beta, output, branch ? alternate : matrix);
+    else if (fast_decode == 1)
+        recur<false, true, branch><<<nv, 64, 0, s>>>(matrix, qkv, decay, beta, output, 1, alternate);
+    else
+        recur<false, false, branch><<<nv, 64, 0, s>>>(matrix, qkv, decay, beta, output, 1, alternate);
 }
 
 __global__ void gate_norm(float* output, const float* gate, const float* weight) {
@@ -244,11 +306,11 @@ struct GDP {
         if (speculative) {
             prepare<false, true><<<conv_waves + 2, 64, 0, s>>>(
                 qkv, history, cq, ck, cv, decay, beta, a_log, dt_bias, nullptr, next_history);
-            recur<false, false, true><<<nv, 64, 0, s>>>(matrix, qkv, decay, beta, output, 1, next_matrix);
+            decode<true>(matrix, qkv, decay, beta, output, next_matrix, s);
         } else {
             prepare<false><<<conv_waves + 2, 64, 0, s>>>(
                 qkv, history, cq, ck, cv, decay, beta, a_log, dt_bias, nullptr, nullptr);
-            recur<false><<<nv, 64, 0, s>>>(matrix, qkv, decay, beta, output, 1, nullptr);
+            decode<false>(matrix, qkv, decay, beta, output, nullptr, s);
         }
         gate_norm<<<heads, 64, 0, s>>>(output, gate, norm);
         q8(wo, output, y, nv, 3072, s);
