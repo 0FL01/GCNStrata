@@ -786,8 +786,12 @@ struct Session {
             // Keep a cancellation point on medium continuations even
             // when bulk prompts opt into a deeper pipeline.
             int remaining=int(ids.size())-pos;
-            int n=std::min({remaining<chunk ? std::min(chunk,1024) : chunk,
-                            remaining,16384-pos%16384});
+            int n=std::min({chunk,remaining,16384-pos%16384});
+            // Avoid draining all four stages every 1K on a nearly full
+            // chunk. Leave one cancellable suffix of at most 1K; align the
+            // preceding tiles to micro so the KV pipeline ends on a full row.
+            if (n==remaining && n<chunk && n>1024)
+                n=n<=2048 ? 1024 : ((n-1024+micro-1)/micro)*micro;
             forward(ids.data()+pos,n);
             if (tokens.size()%16384==0) save();
         }

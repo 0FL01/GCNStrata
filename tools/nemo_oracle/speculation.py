@@ -15,8 +15,6 @@ forces CDF, TOPK and PIPE_KV off for the reference and on for the MTP process.
 segments, and draft cache SHA-256 across equivalent boundaries within MTP.
 Requires Linux AF_ALG sha256. Digest work is outside timings.
 --malformed with --state also checks command rejection and unchanged digests.
-NEMO_DECODE_GRAPH=1 enables graph replay only in the MTP process, so the
-reference always executes eager blocks.
 """
 
 import argparse
@@ -262,8 +260,6 @@ def run(args, tok, inputs, reference=None, *, states=None):
     if reference is not None:
         env['NEMO_MTP'] = '1'
         env['NEMO_DRAFT_STATS'] = '1'
-    else:
-        env.pop('NEMO_DECODE_GRAPH', None)
     if args.extended:
         for key in ('NEMO_CDF', 'NEMO_TOPK', 'NEMO_PIPE_KV'):
             if reference is None:
