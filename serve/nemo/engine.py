@@ -15,9 +15,11 @@ class Cancelled(Exception):
 class Engine:
     def __init__(self, binary, model, ctx):
         self.ctx = ctx
+        self.drafts_offered = self.drafts_accepted = 0
         self.lock = threading.Lock()
         env = os.environ.copy()
         env.pop('STRATA_API_KEY', None)
+        env['NEMO_DRAFT_STATS'] = '1'
         self.proc = subprocess.Popen([binary, model, str(ctx)], stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                      text=True, encoding='ascii', env=env)
@@ -47,7 +49,16 @@ class Engine:
         except (OSError, UnicodeError) as exc:
             raise EngineError() from exc
         fields = answer.split()
-        if len(fields) != 2 or not fields[1].isdigit() or len(fields[1]) > 10:
+        # Legacy engines and non-MTP sessions reply with just T <token>.
+        extended = len(fields) == 4 and fields[0] == 'T' and line.startswith('S ')
+        if (len(fields) != 2 and not extended) or any(not f.isdigit() or len(f) > 10 for f in fields[1:]):
+            raise EngineError()
+        if extended:
+            offered, accepted = map(int, fields[2:])
+            if not 0 <= accepted - self.drafts_accepted <= offered - self.drafts_offered <= 1:
+                raise EngineError()
+            self.drafts_offered, self.drafts_accepted = offered, accepted
+        elif fields[0] == 'T' and self.drafts_offered:
             raise EngineError()
         return fields[0], int(fields[1])
 
@@ -64,6 +75,7 @@ class Engine:
             self.lock.release()
 
     def prefill(self, ids, check):
+        self.drafts_offered = self.drafts_accepted = 0
         kind, value = self._exchange('P ' + ' '.join(map(str, ids)))
         while kind == 'MORE':
             # Native is parked waiting for C or X. Drain the reset reply before

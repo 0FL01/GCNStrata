@@ -583,7 +583,8 @@ void serve(Session& session) {
     std::cout<<"READY"<<std::endl;
     std::string line;
     Tokens pending;
-    int reused=0;
+    int reused=0, attempts=0, accepted=0;
+    const bool report=session.draft && std::getenv("NEMO_DRAFT_STATS");
     while (std::getline(std::cin,line)) {
         std::istringstream in(line); std::string cmd; in>>cmd;
         if (cmd=="Q" && end(in)) break;
@@ -597,6 +598,11 @@ void serve(Session& session) {
             }
             if (!ids.empty()) {
                 reused=session.begin_prompt(ids);
+                // Only verified guesses count. Keep the adaptive window across prompts.
+                if (report) {
+                    attempts=session.draft->attempts;
+                    accepted=session.draft->accepted;
+                }
                 pending=std::move(ids);
                 cmd="C";
             }
@@ -614,7 +620,9 @@ void serve(Session& session) {
                 min_p>=0 && min_p<=1 && std::isfinite(temp) && temp>=0 && p>0 && p<=1 && k>=0 && k<=vocab) {
                 int id=session.sample(temp,p,k,seed,min_p);
                 session.decode(id);
-                std::cout<<"T "<<id<<std::endl; continue;
+                std::cout<<"T "<<id;
+                if (report) std::cout<<" "<<(session.draft->attempts-attempts)<<" "<<(session.draft->accepted-accepted);
+                std::cout<<std::endl; continue;
             }
         }
         std::cout<<"ERR invalid command or context"<<std::endl;

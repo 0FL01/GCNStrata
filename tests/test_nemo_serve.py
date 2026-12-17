@@ -166,7 +166,11 @@ for line in sys.stdin:
         assert fields[0] == 'S' and len(fields) in (5, 6) and fields[4] not in seeds
         seeds.add(fields[4])
         if slow: time.sleep(0.02)
-        print('T', next(tokens), flush=True)
+        stats = ()
+        if len(ids) > 512 and os.getenv('NEMO_DRAFT_STATS'):
+            offered = len(seeds) // 2
+            stats = (offered, offered // 2)
+        print('T', next(tokens), *stats, flush=True)
 '''
 
 
@@ -229,6 +233,9 @@ class ServingTests(Fixture):
     def test_non_stream(self):
         body = json.load(self.request(chat(seed=42, tools=TOOLS)))
         self.assertEqual(body['usage']['prompt_tokens_details']['cached_tokens'], 1)
+        self.assertEqual((body['timings']['draft_n'], body['timings']['draft_n_accepted']), (0, 0))
+        history = json.load(self.request(path='/metrics'))['requests'][0]
+        self.assertEqual(history['reasoning_tokens'], body['usage']['completion_tokens_details']['reasoning_tokens'])
         choice = body['choices'][0]
         self.assertEqual(choice['finish_reason'], 'tool_calls')
         msg = choice['message']
@@ -357,23 +364,31 @@ class ServingTests(Fixture):
                     stream_options={'include_usage': True}, max_tokens=4096, **harness.DEFAULT_SAMPLING)
         body['messages'].insert(0, {'role': 'system', 'content': harness.SYSTEM})
 
-        def turn():
+        def turn(reasoning_tokens):
             harness.validate_request(body)
             before = idle_metrics(client)
             response = client.completion(body, 3)
-            observation = observe_turn(response, before, idle_metrics(client))
+            after = idle_metrics(client)
+            observation = observe_turn(response, before, after)
+            offered = observation['output_tokens'] // 2
+            self.assertEqual(observation['draft_offered'], offered)
+            self.assertEqual(observation['draft_accepted'], offered // 2)
+            self.assertEqual(observation['history']['drafts_offered'], offered)
+            self.assertEqual(observation['history']['drafts_accepted'], offered // 2)
+            self.assertEqual(observation['history']['reasoning_recoveries'], 0)
+            self.assertEqual(after['requests'][0]['reasoning_tokens'], reasoning_tokens)
             self.assertEqual(observation['engine_generated'], observation['output_tokens'])
             self.assertEqual(observation['reused_tokens'], 1)
             return response
 
-        first = turn()
+        first = turn(5)
         self.assertEqual(first['finish_reason'], 'tool_calls')
         assistant = first['message']
         self.assertEqual(assistant['reasoning_content'], 'think')
         call, = assistant['tool_calls']
         self.assertEqual(harness.tool_arguments(call['function']['name'], call['function']['arguments']), {})
         body['messages'].extend([assistant, {'role': 'tool', 'tool_call_id': call['id'], 'content': '{"ok":true}'}])
-        second = turn()
+        second = turn(0)
         self.assertEqual(second['finish_reason'], 'stop')
         self.assertEqual(second['message']['content'], 'done')
 

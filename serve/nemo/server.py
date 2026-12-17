@@ -278,10 +278,15 @@ class Handler(BaseHTTPRequestHandler):
                 for delta in output.finish():
                     emit(delta)
             fresh = len(ids) - reused
+            offered = getattr(engine, 'drafts_offered', 0)
+            accepted = getattr(engine, 'drafts_accepted', 0)
             with self.server.mutex:
                 self.server.latest = {'prompt_total': len(ids), 'prompt_read': fresh, 'reused': reused,
-                                      'engine_generated': count, 'output_tokens': count}
+                                      'engine_generated': count, 'output_tokens': count,
+                                      'drafts_offered': offered, 'drafts_accepted': accepted,
+                                      'reasoning_tokens': output.reasoning_tokens, 'reasoning_recoveries': 0}
         timings = {'prompt_n': fresh, 'cache_n': reused, 'predicted_n': count,
+                   'draft_n': offered, 'draft_n_accepted': accepted,
                    'prompt_ms': prompt_s * 1000, 'predicted_ms': decode_s * 1000,
                    'prompt_per_second': fresh / prompt_s if prompt_s else None,
                    'predicted_per_second': count / decode_s if decode_s else None}
