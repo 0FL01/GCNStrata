@@ -331,8 +331,16 @@ struct Stage {
     }
     // step() has joined the stream before the proposal is resolved. Publish
     // both active pointers and their checkpoint views before a chained guess.
+    void resume(int deferred, int pos, float* output) {
+        select();
+        for (size_t i=blocks.size()-deferred;i<blocks.size();++i)
+            blocks[i]->run(r,pos,1,stream,fork.get());
+        HIP_OK(hipGetLastError());
+        HIP_OK(hipMemcpyAsync(output,r,wide*4,hipMemcpyDeviceToHost,stream));
+        HIP_OK(hipStreamSynchronize(stream));
+    }
     void accept_branch() {
-        for (auto& b:blocks) if (b->gdp) {
+        for (auto& b:blocks) if (b->gdp && b->gdp->speculative) {
             auto& g=*b->gdp;
             std::swap(g.history,g.next_history);
             std::swap(g.matrix,g.next_matrix);
@@ -341,10 +349,11 @@ struct Stage {
             g.speculative=false;
         }
     }
-    void branch(bool restore) {
+    void branch(bool restore, int defer=0) {
         select();
         if (use_branch) {
-            for (auto& b:blocks) if (b->gdp) b->gdp->speculative=!restore;
+            for (size_t i=0;i<blocks.size();++i) if (auto& g=blocks[i]->gdp)
+                g->speculative=!restore && i+defer<blocks.size();
             return;
         }
         for (auto [state,copy]:shadow) {
@@ -356,14 +365,21 @@ struct Stage {
     }
     // Transfer only three 3072-wide vectors per edge. Pinned bounce buffers
     // avoid depending on P2P access across the host's two PCIe switches.
-    void step(const int* tokens, int pos, int n, float* input, float* output, bool last) {
+    void step(const int* tokens, int pos, int n, float* input, float* output, bool last, int defer=0) {
         auto s=stream;
         if (!device) {
             HIP_OK(hipMemcpyAsync(ids,tokens,n*sizeof(int),hipMemcpyHostToDevice,s));
             embedding<<<dim3(12,n),256,0,s>>>(table,ids,r);
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"embed",-1,r+t*wide,wide,s);
         } else HIP_OK(hipMemcpyAsync(r,input,n*wide*4,hipMemcpyHostToDevice,s));
-        for (auto& b : blocks) b->run(r,pos,n,s,n==1 ? fork.get() : nullptr);
+        for (size_t i=0;i+defer<blocks.size();++i)
+            blocks[i]->run(r,pos,n,s,n==1 ? fork.get() : nullptr);
+        if (defer) {
+            // No other session step can touch stage 1 r before resolution.
+            HIP_OK(hipGetLastError());
+            HIP_OK(hipStreamSynchronize(s));
+            return;
+        }
         if (device!=3) HIP_OK(hipMemcpyAsync(output,r,n*wide*4,hipMemcpyDeviceToHost,s));
         else {
             if (output) {
@@ -420,6 +436,7 @@ struct Session {
     const bool chain=std::getenv("NEMO_CHAIN")!=nullptr;
     const bool pipe_kv=std::getenv("NEMO_PIPE_KV") && !trace;
     const bool early_head=chain && split_head && std::getenv("NEMO_EARLY_HEAD");
+    const int defer=chain && use_branch && std::getenv("NEMO_DEFER") ? std::clamp(std::atoi(std::getenv("NEMO_DEFER")),0,3) : 0;
     const bool time_chain=std::getenv("NEMO_CHAIN_TIMES")!=nullptr;
     struct Times {
         double predict=0,front=0,tail=0,head=0,total=0;
@@ -697,6 +714,7 @@ struct Session {
             if (!hit && !trace) return forward(&id,1);
             if (trace) draft->predict(previous,id,pos-1);
             else draft->append(previous,&id,pos-1,1);
+            if (hit && defer) stages[1]->resume(defer,pos,edge(1));
             for (int d=start;d<4;++d) {
                 stages[d]->select();
                 stages[d]->step(&id,pos,1,d?edge(d-1):nullptr,d==3?previous+width:edge(d),true);
@@ -707,7 +725,7 @@ struct Session {
             // Distinct pinned slots protect the handoffs still in flight.
             std::mutex lock;
             std::condition_variable changed;
-            int done=start;
+            int done=(hit && defer) ? 1 : start;
             bool head_free=false, head_failed=false;
             int projected=-1;
             double predicted=0,front=0,tail=0,head=0;
@@ -733,13 +751,19 @@ struct Session {
                     changed.wait(g,[&]{return done<0 || done>d;});
                     if (done<0) return -1;
                     g.unlock();
-                    stages[d]->branch(false);
-                    stages[d]->step(&guess,pos+1,1,d?edge(d-1)+wide:nullptr,edge(d)+wide,false);
+                    const int stop=d==1 ? defer : 0;
+                    stages[d]->branch(false,stop);
+                    stages[d]->step(&guess,pos+1,1,d?edge(d-1)+wide:nullptr,edge(d)+wide,false,stop);
                 }
                 if (time_chain) front=ms();
                 return guess;
             });
             try {
+                if (hit && defer) {
+                    stages[1]->resume(defer,pos,edge(1));
+                    { std::lock_guard<std::mutex> g(lock); done=2; }
+                    changed.notify_one();
+                }
                 for (int d=start;d<4;++d) {
                     stages[d]->select();
                     stages[d]->step(&id,pos,1,d?edge(d-1):nullptr,d==3?previous+width:edge(d),true);
@@ -762,7 +786,7 @@ struct Session {
                 if (time_chain) head=ms()-t;
             }
             tentative=task.get();
-            std::copy_n(edge(depth-1)+wide,wide,edge(depth-1));
+            if (!defer) std::copy_n(edge(depth-1)+wide,wide,edge(depth-1));
             const double t=time_chain ? ms() : 0;
             commit(&id,1,projected);
             if (time_chain) {
