@@ -85,6 +85,19 @@ class TokenizerTests(Fixture):
         with self.assertRaises(Invalid):
             render(self.tok, req, 512)
 
+    def test_v15_tool_history_preserves_argument_bytes(self):
+        # mistral-common v15 chat template, with Nano's low effort setting.
+        for args, expected in [(' {"x":1}', ' {"x":1}'), ('{"x":', '{"x":'), ('', '{}'),
+                               ({'x': 1}, '{"x": 1}')]:
+            req = chat('a', reasoning_effort='low')
+            req['messages'].extend([
+                {'role': 'assistant', 'content': None, 'tool_calls': [
+                    {'id': 'x', 'function': {'name': 'f', 'arguments': args}}]},
+                {'role': 'tool', 'content': 'b', 'tool_call_id': 'x'}])
+            self.assertEqual(render(self.tok, req, 512), [
+                1, 36, *byte_ids('{"reasoning_effort": "low"}'), 37, 3, 1097, 4,
+                9, 1102, 32, *byte_ids(expected), 2, 7, 1098, 8])
+
     def test_first_user_settings_only(self):
         req = chat(tools=[{'function': {'name': 'tool'}}], reasoning_effort='max')
         req['messages'] += [{'role': 'assistant', 'content': 'ok'}, {'role': 'user', 'content': 'hi'}]
@@ -110,12 +123,23 @@ for line in sys.stdin:
     if fields[0] == 'Q': break
     if fields[0] == 'P':
         ids = list(map(int, fields[1:]))
-        assert ids[0] == 1 and ids[-1] == 4
+        assert ids[0] == 1 and ids[-1] in (4, 8)
+        if ids[-2] == 1064:
+            for progress in (10, 20):
+                print('MORE', progress, flush=True)
+                cmd = sys.stdin.readline().strip()
+                if cmd == 'X':
+                    print('OK 0', flush=True)
+                    break
+                assert cmd == 'C'
+            if cmd == 'X': continue
         if ids[-2] == 1033:
             print('ERR private diagnostic', flush=True)
             continue
         slow = ids[-2] == 1063
         reply = [34, *raw('😀'), 35, *raw('ok'), 9, *raw('f'), 32, *raw('{}'), 9, *raw('g'), 32, *raw('{}'), 2]
+        if 5 in ids:
+            reply = [34, *raw('think'), 35, 9, *raw('check'), 32, *raw('{}'), 2] if ids[-1] == 4 else [*raw('done'), 2]
         tokens = iter([1097]*300 if slow else reply)
         seeds = set()
         print('OK 1', flush=True)
@@ -191,6 +215,75 @@ class ServingTests(Fixture):
         self.assertEqual(deltas[1]['reasoning'], '😀')
         self.assertEqual(''.join(d.get('content', '') for d in deltas), 'ok')
         self.assertEqual([d['tool_calls'][0]['index'] for d in deltas if 'tool_calls' in d], [0, 0, 0, 1, 1, 1])
+
+    def test_prefill_continue(self):
+        data = json.load(self.request(chat('@')))
+        self.assertEqual(data['timings']['cache_n'], 1)
+        self.assertEqual(data['usage']['prompt_tokens_details']['cached_tokens'], 1)
+
+    def test_prefill_cancel_and_disconnect(self):
+        engine = self.server.engine
+        exchange = engine._exchange
+        for disconnect in (False, True):
+            parked, resume = threading.Event(), threading.Event()
+            commands = []
+
+            def gated(line):
+                commands.append(line.split()[0])
+                answer = exchange(line)
+                if answer == ('MORE', 20):
+                    parked.set()
+                    resume.wait(3)
+                return answer
+
+            with patch.object(engine, '_exchange', gated):
+                active = self.request(chat('@', stream=True))
+                try:
+                    self.assertTrue(parked.wait(2))
+                    if disconnect:
+                        active.close()
+                    else:
+                        key = active.getheader('X-Request-Id')
+                        self.assertTrue(json.load(self.request({'id': key}, '/v1/cancel'))['cancelled'])
+                finally:
+                    resume.set()
+                if not disconnect:
+                    self.assertIn(b'request cancelled', active.read())
+                self.assertEqual(json.load(self.request(chat()))['timings']['cache_n'], 1)
+                self.assertEqual(commands[:4], ['P', 'C', 'X', 'P'])
+
+    def test_agentops_round_trip(self):
+        # Use the unchanged harness client, frozen request shape and accounting.
+        root = Path(__file__).resolve().parents[1] / 'tools' / 'agentops'
+        with patch.object(sys, 'path', [str(root), *sys.path]), patch.dict(sys.modules):
+            import harness
+            from protocol import Client, idle_metrics, observe_turn
+
+        self.server.engine.ctx = 4096
+        client = Client(f'http://127.0.0.1:{self.server.server_port}/v1', 'fixture')
+        body = chat('test', model='nemo', tools=harness.TOOLS, tool_choice='auto', stream=True,
+                    stream_options={'include_usage': True}, max_tokens=4096, **harness.DEFAULT_SAMPLING)
+        body['messages'].insert(0, {'role': 'system', 'content': harness.SYSTEM})
+
+        def turn():
+            harness.validate_request(body)
+            before = idle_metrics(client)
+            response = client.completion(body, 3)
+            observation = observe_turn(response, before, idle_metrics(client))
+            self.assertEqual(observation['engine_generated'], observation['output_tokens'])
+            self.assertEqual(observation['reused_tokens'], 1)
+            return response
+
+        first = turn()
+        self.assertEqual(first['finish_reason'], 'tool_calls')
+        assistant = first['message']
+        self.assertEqual(assistant['reasoning_content'], 'think')
+        call, = assistant['tool_calls']
+        self.assertEqual(harness.tool_arguments(call['function']['name'], call['function']['arguments']), {})
+        body['messages'].extend([assistant, {'role': 'tool', 'tool_call_id': call['id'], 'content': '{"ok":true}'}])
+        second = turn()
+        self.assertEqual(second['finish_reason'], 'stop')
+        self.assertEqual(second['message']['content'], 'done')
 
     def test_cancel_queue_and_disconnect(self):
         active = self.request(chat('?', stream=True))

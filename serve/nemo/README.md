@@ -29,11 +29,12 @@ inference success. The adapter does not log requests or forward engine stderr.
   messages and matching `tool_call_id` results on continuation.
 - Disconnect to cancel, or POST `{"id":"chatcmpl-…"}` to `/v1/cancel` using
   the stream's `X-Request-Id` / chunk ID. Queued requests can also be cancelled.
-  In-flight native commands (including full prompt prefill) run to completion
-  before cancellation takes effect. Each new prompt is sent in full under one
-  lock so the engine can safely reuse its prefix.
+  Cancellation is checked between decode steps and at each native `MORE`
+  prefill boundary (about 1024 tokens, not a wall-clock deadline). The adapter
+  sends `C` to continue or `X` and drains `OK 0` before releasing a cancelled
+  session. Older engines without `MORE` still finish prefill before cancelling.
 - `GET /metrics` returns AgentOps-compatible activity and latest successful
-  token counts. Response `timings` measure synchronous P/S command round trips
+  token counts. Response `timings` measure synchronous P/C/S command round trips
   including IPC, not device-only execution. `usage.prompt_tokens_details.cached_tokens`
   reports the backend's reused count.
 

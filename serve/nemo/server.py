@@ -229,9 +229,9 @@ class Handler(BaseHTTPRequestHandler):
             self.streaming = True
             emit({'role': 'assistant'})
         with self.server.engine.session(self.check) as engine:
-            # Time only P and S round trips, excluding the queue and SSE writes.
+            # Time only P/C and S round trips, excluding the queue and SSE writes.
             started = time.monotonic()
-            reused = engine.prefill(ids)
+            reused = engine.prefill(ids, self.check)
             prompt_s = time.monotonic() - started
             decode_s = 0.0
             for count in range(1, limit + 1):

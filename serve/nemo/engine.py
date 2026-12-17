@@ -39,7 +39,7 @@ class Engine:
             self.proc.stdin.close()
             self.proc.stdout.close()
 
-    def _exchange(self, line, expected):
+    def _exchange(self, line):
         try:
             self.proc.stdin.write(line + '\n')
             self.proc.stdin.flush()
@@ -47,9 +47,9 @@ class Engine:
         except (OSError, UnicodeError) as exc:
             raise EngineError() from exc
         fields = answer.split()
-        if len(fields) != 2 or fields[0] != expected or not fields[1].isdigit() or len(fields[1]) > 10:
+        if len(fields) != 2 or not fields[1].isdigit() or len(fields[1]) > 10:
             raise EngineError()
-        return int(fields[1])
+        return fields[0], int(fields[1])
 
     @contextmanager
     def session(self, check):
@@ -63,11 +63,24 @@ class Engine:
             # The next P supplies a full prompt, allowing safe native prefix reuse.
             self.lock.release()
 
-    def prefill(self, ids):
-        reused = self._exchange('P ' + ' '.join(map(str, ids)), 'OK')
-        if reused > len(ids):
+    def prefill(self, ids, check):
+        kind, value = self._exchange('P ' + ' '.join(map(str, ids)))
+        while kind == 'MORE':
+            # Native is parked waiting for C or X. Drain the reset reply before
+            # releasing the session, including on disconnect or shutdown.
+            try:
+                check()
+            except BaseException:
+                if self._exchange('X') != ('OK', 0):
+                    raise EngineError()
+                raise
+            kind, value = self._exchange('C')
+        if kind != 'OK' or value > len(ids):
             raise EngineError()
-        return reused
+        return value
 
     def sample(self, temperature, top_p, top_k, seed):
-        return self._exchange(f'S {temperature} {top_p} {top_k} {seed}', 'T')
+        kind, token = self._exchange(f'S {temperature} {top_p} {top_k} {seed}')
+        if kind != 'T':
+            raise EngineError()
+        return token

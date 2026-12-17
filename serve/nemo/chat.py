@@ -132,14 +132,15 @@ def render(tok, request, ctx):
                 key = call.get('id')
                 require(isinstance(key, str) and key and key not in pending, 'invalid tool call id')
                 pending.append(key)
-                args = fn.get('arguments') or {}
-                if isinstance(args, str):
-                    args = json.loads(args)
-                require(isinstance(args, dict), 'tool arguments must be a JSON object')
+                # The v15 chat template passes string arguments through verbatim.
+                # Preserve the generated prefix, even when the harness is feeding
+                # back an argument error so the model can correct its next call.
+                args = fn.get('arguments', {})
+                require(isinstance(args, (dict, str)), 'expected tool arguments')
                 ids.append(tok.special['[TOOL_CALLS]'])
                 text(fn['name'])
                 ids.append(tok.special['[ARGS]'])
-                text(dumps(args))
+                text((args or '{}') if isinstance(args, str) else dumps(args))
             ids.append(tok.eos)
         else:
             raise Invalid('unsupported message role')
