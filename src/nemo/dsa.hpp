@@ -1,0 +1,458 @@
+#pragma once
+
+// Included inside namespace nemo. Mistral 5 Nano: NoPE MQA and an independent
+// four-head indexer. Cache rows are contiguous, two binary16s per float slot by default.
+namespace dsa_detail {
+constexpr int dim = 256, heads = 16, idim = 128, ih = 4, top = 2048;
+constexpr int tile = 32, stride = dim + 2;
+#ifdef NEMO_DSA_FP32
+using Element = float;
+#else
+using Element = _Float16;
+#endif
+using H4 = Element __attribute__((ext_vector_type(4)));
+constexpr int pair_slots = 2 * sizeof(Element) / sizeof(float);
+constexpr int kv_stride = dim * pair_slots, index_stride = idim/2 * pair_slots;
+
+__device__ __forceinline__ H4 load4(const float* p) {
+    H4 v;
+    __builtin_memcpy(&v, p, sizeof(v));
+    return v;
+}
+
+__device__ __forceinline__ void pack(float* out, float a, float b) {
+    const Element pair[2] = {Element(a), Element(b)};
+    __builtin_memcpy(out, pair, sizeof(pair));
+}
+
+template<int width>
+__device__ __forceinline__ float sum(float v) {
+#pragma unroll
+    for (int i = width / 2; i; i >>= 1) v += __shfl_xor(v, i, 64);
+    return v;
+}
+
+// K and V are raw projections. Only the index key gets affine LayerNorm.
+__global__ void store(const float* k, const float* v, const float* raw, const float* w, const float* b,
+                      float* cache, float* index) {
+    const int lane = threadIdx.x;
+    if (blockIdx.x < 4) {
+        const int i = blockIdx.x * 64 + lane;
+        const float* src = (i < dim/2 ? k : v) + blockIdx.y * dim + (2*i % dim);
+        pack(cache + blockIdx.y * kv_stride + i * pair_slots, src[0], src[1]);
+        return;
+    }
+    const int i = 2 * lane;
+    raw += blockIdx.y * idim;
+    float a = raw[i], c = raw[i+1];
+    const float mean = sum<64>(a + c) / idim;
+    a -= mean;
+    c -= mean;
+    const float inv = rsqrtf(sum<64>(a*a + c*c) / idim + 1e-6f);
+    pack(index + blockIdx.y * index_stride + lane * pair_slots, a * inv * w[i] + b[i], c * inv * w[i+1] + b[i+1]);
+}
+
+__device__ __forceinline__ float sum256(float x, float* shared) {
+    const int t = threadIdx.x;
+    x = sum<64>(x);
+    if (!(t & 63)) shared[t >> 6] = x;
+    __syncthreads();
+    x = sum<4>(shared[t & 3]);
+    __syncthreads();
+    return x;
+}
+
+__global__ void norm_query(const float* x, const float* w, const float* b, float* out) {
+    __shared__ float part[4];
+    const int t = threadIdx.x;
+    x += blockIdx.x * 3072;
+    out += blockIdx.x * 3072;
+    float total = 0;
+    for (int i = t; i < 3072; i += 256) total += x[i];
+    const float mean = sum256(total, part) / 3072;
+    float var = 0;
+    for (int i = t; i < 3072; i += 256) {
+        const float d = x[i] - mean;
+        var += d*d;
+    }
+    const float inv = rsqrtf(sum256(var, part) / 3072 + 1e-6f);
+    for (int i = t; i < 3072; i += 256) out[i] = (x[i] - mean) * inv * w[i] + b[i];
+}
+
+// Eight keys per wave. Keep the four dot products independent until ReLU;
+// the index weights themselves are signed. Turn scores into monotone uints.
+__global__ __launch_bounds__(256) void score(const float* index, const float* q, const float* weights,
+                      unsigned* keys, int n) {
+    // Adjacent CTAs share the same 32 index keys across queries.
+    q += blockIdx.x * ih * idim;
+    weights += blockIdx.x * ih;
+    keys += blockIdx.x * gridDim.y * 32;
+    n += blockIdx.x;
+    const int t = blockIdx.y * 256 + threadIdx.x, row = t / 8, lane = t & 7;
+    float dot[ih] = {};
+#pragma unroll
+    for (int i = lane * 4; i < idim; i += 32) {
+        const H4 k = row < n ? load4(index + row * index_stride + i/2 * pair_slots) : H4{};
+#pragma unroll
+        for (int h = 0; h < ih; ++h) {
+#pragma unroll
+            for (int j = 0; j < 4; ++j) dot[h] += q[h*idim + i+j] * float(k[j]);
+        }
+    }
+    float s = 0;
+#pragma unroll
+    for (int h = 0; h < ih; ++h)
+        s += fmaxf(sum<8>(dot[h]), 0.f) * (weights[h] * 0.04419417382415922f);
+    if (!lane && row < n) {
+        unsigned u = __float_as_uint(s);
+        if ((u << 1) == 0) u = 0; // tie both signed zeros
+        keys[row] = u ^ ((u >> 31) ? ~0u : 0x80000000u);
+    }
+}
+
+// Four most-significant-byte passes find the exact kth score. No inter-block
+// ordering assumptions: each block owns a histogram, then one CTA selects.
+__global__ void histogram(const unsigned* keys, int n, unsigned* hist,
+                          const unsigned* state, int shift, int pitch) {
+    keys += blockIdx.y * pitch;
+    hist += blockIdx.y * gridDim.x * 256;
+    state += blockIdx.y * 2;
+    n += blockIdx.y;
+    __shared__ unsigned bins[256];
+    const int t = threadIdx.x;
+    const unsigned prefix = shift == 24 ? 0u : state[0];
+    const unsigned mask = 0xffffff00u << shift;
+    bins[t] = 0;
+    __syncthreads();
+    for (int i = blockIdx.x * 256 + t; i < n; i += gridDim.x * 256) {
+        const unsigned k = keys[i];
+        if ((k & mask) == prefix) atomicAdd(bins + ((k >> shift) & 255), 1u);
+    }
+    __syncthreads();
+    hist[blockIdx.x * 256 + t] = bins[t];
+}
+
+// Inclusive block scan. All 256 lanes participate, including empty chunks.
+__device__ __forceinline__ unsigned scan(unsigned x, unsigned* tmp) {
+    const int t = threadIdx.x, wave = t >> 6;
+#pragma unroll
+    for (int i = 1; i < 64; i *= 2) {
+        const unsigned a = __shfl_up(x, i, 64);
+        if ((t & 63) >= i) x += a;
+    }
+    if ((t & 63) == 63) tmp[wave] = x;
+    __syncthreads();
+    for (int i = 0; i < wave; ++i) x += tmp[i];
+    __syncthreads();
+    return x;
+}
+
+__global__ void choose(const unsigned* hist, int blocks, unsigned* state, int shift) {
+    __shared__ unsigned tmp[4];
+    hist += blockIdx.x * blocks * 256;
+    state += blockIdx.x * 2;
+    const int bin = 255 - threadIdx.x;
+    unsigned count = 0;
+    for (int b = 0; b < blocks; ++b) count += hist[256*b + bin];
+    const unsigned rank = shift == 24 ? top : state[1];
+    const unsigned end = scan(count, tmp);
+    if (end - count < rank && rank <= end) {
+        state[0] = (shift == 24 ? 0u : state[0]) | (unsigned(bin) << shift);
+        state[1] = rank - (end - count);
+    }
+}
+
+// Compact the two sets separately, each in position order. state[1] is
+// precisely the number of earliest threshold ties needed to complete top-k.
+template<bool emit>
+__global__ void compact(const unsigned* keys, int n, const unsigned* state,
+                        unsigned* offsets, int* selected, int pitch) {
+    keys += blockIdx.y * pitch;
+    state += blockIdx.y * 2;
+    offsets += blockIdx.y * 512;
+    selected += blockIdx.y * top;
+    n += blockIdx.y;
+    const int lane = threadIdx.x, b = blockIdx.x;
+    const int chunk = (n + 255) / 256;
+    const unsigned cut = state[0];
+    unsigned a = emit ? offsets[b] : 0, e = emit ? offsets[256+b] : 0;
+    const unsigned long long lower = (1ull << lane) - 1;
+    for (int base = b * chunk; base < (b+1) * chunk && base < n; base += 64) {
+        const int i = base + lane;
+        const bool valid = i < n && i < (b+1) * chunk;
+        const unsigned k = valid ? keys[i] : 0;
+        const auto gt = __ballot(valid && k > cut);
+        const auto eq = __ballot(valid && k == cut);
+        if (emit && valid && k >= cut) {
+            const unsigned j = k > cut ? a + __popcll(gt & lower) : e + __popcll(eq & lower);
+            if (j < top) selected[j] = i;
+        }
+        a += __popcll(gt);
+        e += __popcll(eq);
+    }
+    if (!emit && !lane) {
+        offsets[b] = a;
+        offsets[256+b] = e;
+    }
+}
+
+__global__ void prefix(unsigned* offsets, const unsigned* state) {
+    __shared__ unsigned tmp[4];
+    const int t = threadIdx.x;
+    offsets += blockIdx.x * 512;
+    state += blockIdx.x * 2;
+    const unsigned a = offsets[t], e = offsets[256+t];
+    offsets[t] = scan(a, tmp) - a;
+    offsets[256+t] = top - state[1] + scan(e, tmp) - e;
+}
+
+// Split each head into 32-key tiles. A wave handles four keys at a time,
+// with 16 lanes covering all 256 channels. Emit unnormalized partials and
+// (maximum, mass) so the second pass can combine them without overflow.
+template<bool batched>
+__global__ __launch_bounds__(64) void attend(const float* q, const float* cache, const int* selected,
+                       int n, float* partial, float* out) {
+    // Schedule all MQA heads together, and dense queries together per KV tile.
+    const int h = batched ? blockIdx.x : blockIdx.y;
+    const int row = batched ? (selected ? blockIdx.z : blockIdx.y) : 0;
+    const int part = batched ? (selected ? blockIdx.y : blockIdx.z) : blockIdx.x;
+    if (selected) selected += row * top;
+    else n += row;
+    if (part * tile >= n) return;
+    const int tiles = (n + tile-1)/tile;
+    q += row * heads * dim;
+    out += row * heads * dim;
+    partial += row * heads * (selected ? gridDim.y : gridDim.z) * stride;
+    const int lane = threadIdx.x, d = (lane & 15) * 4;
+    const int start = part * tile + (lane >> 4);
+    float logits[tile/4], mx = -3.402823466e38f;
+    int rows[tile/4];
+#pragma unroll
+    for (int r = 0; r < tile/4; ++r) {
+        const int i = start + 4*r;
+        rows[r] = i < n ? (selected ? selected[i] : i) : 0;
+        float dot = 0;
+#pragma unroll
+        for (int j = 0; j < 4; ++j) {
+            const int c = d + 64*j;
+            const H4 k = load4(cache + rows[r]*kv_stride + c/2 * pair_slots);
+#pragma unroll
+            for (int z = 0; z < 4; ++z) dot += q[h*dim+c+z] * float(k[z]);
+        }
+        dot = sum<16>(dot);
+        logits[r] = i < n ? dot * 0.0625f : -3.402823466e38f;
+        mx = fmaxf(mx, logits[r]);
+    }
+    mx = fmaxf(mx, __shfl_xor(mx, 16, 64));
+    mx = fmaxf(mx, __shfl_xor(mx, 32, 64));
+    float acc[16] = {}, mass = 0;
+#pragma unroll
+    for (int r = 0; r < tile/4; ++r) {
+        const float p = start + 4*r < n ? expf(logits[r] - mx) : 0.f;
+        mass += p;
+#pragma unroll
+        for (int j = 0; j < 4; ++j) {
+            const H4 v = load4(cache + rows[r]*kv_stride + (dim/2 + d/2 + 32*j) * pair_slots);
+#pragma unroll
+            for (int z = 0; z < 4; ++z) acc[4*j+z] += p * float(v[z]);
+        }
+    }
+    mass += __shfl_xor(mass, 16, 64);
+    mass += __shfl_xor(mass, 32, 64);
+    float* dst = partial + (h * tiles + part) * stride;
+    if (!lane && tiles > 1) {
+        dst[dim] = mx;
+        dst[dim+1] = mass;
+    }
+#pragma unroll
+    for (int i = 0; i < 16; ++i) {
+        float a = acc[i];
+        a += __shfl_xor(a, 16, 64);
+        a += __shfl_xor(a, 32, 64);
+        if (lane < 16) {
+            const int c = d + 64*(i/4) + (i & 3);
+            if (tiles == 1) out[h*dim+c] = a / mass;
+            else dst[c] = a;
+        }
+    }
+}
+
+__global__ void merge(const float* partial, int max_tiles, float* out, int count) {
+    const int tiles = count == top ? top/tile : (count + blockIdx.y + tile-1)/tile;
+    if (tiles <= 1) return; // attend wrote this row directly
+    partial += blockIdx.y * heads * max_tiles * stride;
+    out += blockIdx.y * heads * dim;
+    __shared__ float scale[64], denom;
+    const int t = threadIdx.x, h = blockIdx.x;
+    partial += h * tiles * stride;
+    if (t < 64) {
+        float m = t < tiles ? partial[t*stride+dim] : -3.402823466e38f;
+        float mx = m;
+#pragma unroll
+        for (int i = 32; i; i >>= 1) mx = fmaxf(mx, __shfl_xor(mx, i, 64));
+        const float p = expf(m - mx);
+        scale[t] = p;
+        const float mass = sum<64>(t < tiles ? p * partial[t*stride+dim+1] : 0.f);
+        if (!t) denom = mass;
+    }
+    __syncthreads();
+    float a = 0;
+    for (int i = 0; i < tiles; ++i) a += scale[i] * partial[i*stride+t];
+    out[h*dim+t] = a / denom;
+}
+} // namespace dsa_detail
+
+struct DSA {
+    const void *wq, *wk, *wv, *wo, *wiq, *wik, *wiw;
+    const float *qn, *qb, *kn, *kb;
+    float *q, *kv, *o, *qin, *iq, *ik, *iw, *cache, *index, *partial;
+    unsigned *keys, *hist, *state;
+    int* selected;
+    float* work;
+    static constexpr int work_slots = 32000000;
+
+    explicit DSA(Layer& l) {
+        using namespace dsa_detail;
+        wq = l.get("attn_q.weight");
+        wk = l.get("attn_k.weight");
+        wv = l.get("attn_v.weight");
+        wo = l.get("attn_output.weight");
+        wiq = l.get("idx_wq_b.weight");
+        wik = l.get("idx_wk.weight");
+        wiw = l.get("idx_weights.weight");
+        qn = static_cast<const float*>(l.get("idx_q_norm.weight"));
+        qb = static_cast<const float*>(l.get("idx_q_norm.bias"));
+        kn = static_cast<const float*>(l.get("idx_k_norm.weight"));
+        kb = static_cast<const float*>(l.get("idx_k_norm.bias"));
+        q = l.alloc(heads*dim);
+        kv = l.alloc(2*dim);
+        o = l.alloc(heads*dim);
+        qin = l.alloc(3072);
+        iq = l.alloc(ih*idim);
+        ik = l.alloc(idim);
+        iw = l.alloc(ih);
+        cache = l.cache(kv_stride);
+        index = l.cache(index_stride);
+        partial = l.alloc(heads * (top/tile) * stride);
+        keys = reinterpret_cast<unsigned*>(l.alloc(l.ctx));
+        hist = reinterpret_cast<unsigned*>(l.alloc(256*256));
+        state = reinterpret_cast<unsigned*>(l.alloc(2));
+        selected = reinterpret_cast<int*>(l.alloc(top));
+        work = l.workspace(work_slots);
+    }
+
+    void append(const float* x, int pos, hipStream_t s) {
+        using namespace dsa_detail;
+        q8(wk, x, kv, 3072, dim, s);
+        q8(wv, x, kv+dim, 3072, dim, s);
+        q8(wik, x, ik, 3072, idim, s);
+        store<<<5,64,0,s>>>(kv, kv+dim, ik, kn, kb, cache + pos*kv_stride, index + pos*index_stride);
+    }
+
+    void run(const float* x, float* y, int pos, hipStream_t s) {
+        using namespace dsa_detail;
+        q8(wq, x, q, 3072, heads*dim, s);
+        append(x, pos, s);
+        const int n = pos + 1;
+        if (n > top) {
+            norm_query<<<1,256,0,s>>>(x, qn, qb, qin);
+            q8(wiq, qin, iq, 3072, ih*idim, s);
+            q8(wiw, x, iw, 3072, ih, s);
+            select_rows(index, iq, iw, keys, hist, state, selected, n, 1, s);
+        }
+        const int count = n > top ? top : n;
+        const int tiles = (count + tile-1)/tile;
+        attend<false><<<dim3(tiles,heads),64,0,s>>>(q, cache, n > top ? selected : nullptr, count, partial, o);
+        if (tiles > 1) merge<<<heads,256,0,s>>>(partial, tiles, o, count);
+        q8(wo, o, y, heads*dim, 3072, s);
+    }
+
+    // One radix/compaction launch sequence for the entire sparse suffix.
+    // Each row has its own causal length, threshold and position-stable ties.
+    static void select_rows(const float* index, const float* iq, const float* iw,
+                            unsigned* keys, unsigned* hist, unsigned* state, int* selected,
+                            int first, int rows, hipStream_t s) {
+        using namespace dsa_detail;
+        const int last = first + rows - 1;
+        const int pitch = (last+31)/32 * 32;
+        const int blocks = last >= 65536 ? 256 : (last+255)/256;
+        score<<<dim3(rows,pitch/32),256,0,s>>>(index, iq, iw, keys, first);
+        for (int shift = 24; shift >= 0; shift -= 8) {
+            histogram<<<dim3(blocks,rows),256,0,s>>>(keys, first, hist, state, shift, pitch);
+            choose<<<rows,256,0,s>>>(hist, blocks, state, shift);
+        }
+        // Histogram storage is dead and has >=512 words per sparse row.
+        const dim3 grid(256,rows);
+        compact<false><<<grid,64,0,s>>>(keys, first, state, hist, selected, pitch);
+        prefix<<<rows,256,0,s>>>(hist, state);
+        compact<true><<<grid,64,0,s>>>(keys, first, state, hist, selected, pitch);
+    }
+
+    // Split only partials when possible: at 8-16K all 128 rows can share
+    // a selection pass even though their attention partials exceed 32M.
+    static void attend_rows(const float* q, const float* cache, const int* ids, float* out,
+                            int first, int rows, float* parts, int available, hipStream_t s) {
+        using namespace dsa_detail;
+        const int longest = ids ? top : first+rows-1;
+        const int cap = available / (heads * ((longest+tile-1)/tile) * stride);
+        for (int r = 0; r < rows; r += cap) {
+            const int size = rows-r < cap ? rows-r : cap;
+            const int count = ids ? top : first+r;
+            const int tiles = ((ids ? top : count+size-1)+tile-1)/tile;
+            const dim3 grid = ids ? dim3(heads,tiles,size) : dim3(heads,size,tiles);
+            float* dst = out + r*heads*dim;
+            attend<true><<<grid,64,0,s>>>(q + r*heads*dim, cache, ids ? ids+r*top : nullptr,
+                                          count, parts, dst);
+            if (tiles > 1) merge<<<dim3(heads,size),256,0,s>>>(parts, tiles, dst, count);
+        }
+    }
+
+    void batch(const float* x, float* y, int pos, int n, hipStream_t s) {
+        using namespace dsa_detail;
+        if (!n) return;
+        if (n == 1) return run(x, y, pos, s);
+        float* bq = work;
+        float* bo = bq + n*heads*dim;
+        float* bk = bo + n*heads*dim;
+        float* bv = bk + n*dim;
+        float* bik = bv + n*dim;
+        float* bin = bik + n*idim;
+        float* biq = bin + n*3072;
+        float* biw = biq + n*ih*idim;
+        float* scratch = biw + n*ih;
+        q8_batch(wq, x, bq, 3072, heads*dim, n, s);
+        q8_batch(wk, x, bk, 3072, dim, n, s);
+        q8_batch(wv, x, bv, 3072, dim, n, s);
+        q8_batch(wik, x, bik, 3072, idim, n, s);
+        store<<<dim3(5,n),64,0,s>>>(bk, bv, bik, kn, kb, cache + pos*kv_stride, index + pos*index_stride);
+
+        const int dense = pos >= top ? 0 : (pos+n <= top ? n : top-pos);
+        const int available = work_slots - int(scratch-work);
+        if (dense) attend_rows(bq, cache, nullptr, bo, pos+1, dense, scratch, available, s);
+        if (dense < n) {
+            const float* suffix = x + dense*3072;
+            norm_query<<<n-dense,256,0,s>>>(suffix, qn, qb, bin);
+            q8_batch(wiq, bin, biq, 3072, ih*idim, n-dense, s);
+            q8_batch(wiw, suffix, biw, 3072, ih, n-dense, s);
+
+            // Only selected positions survive selection. Reuse scores, histograms
+            // and threshold storage for attention partials on the same stream.
+            const int last = pos+n;
+            const int pitch = (last+31)/32 * 32;
+            const int bins = last >= 65536 ? 65536 : (last+255)/256 * 256;
+            const int cap = available / (top + pitch + bins + 2);
+            for (int r = dense; r < n; r += cap) {
+                const int rows = n-r < cap ? n-r : cap;
+                int* ids = reinterpret_cast<int*>(scratch);
+                float* parts = scratch + rows*top;
+                auto* scores = reinterpret_cast<unsigned*>(parts);
+                auto* bins_out = scores + rows*pitch;
+                select_rows(index, biq + (r-dense)*ih*idim, biw + (r-dense)*ih,
+                            scores, bins_out, bins_out + rows*bins, ids, pos+r+1, rows, s);
+                attend_rows(bq + r*heads*dim, cache, ids, bo + r*heads*dim,
+                            pos+r+1, rows, parts, available - rows*top, s);
+            }
+        }
+        q8_batch(wo, bo, y, heads*dim, 3072, n, s);
+    }
+};

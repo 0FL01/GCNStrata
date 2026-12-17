@@ -1,0 +1,470 @@
+// Mistral 5 Nano, gfx906. One session owns the graph and its canonical prefix.
+#include <hip/hip_runtime.h>
+#include <hip/hip_fp16.h>
+#include <algorithm>
+#include <atomic>
+#include <thread>
+#include <mutex>
+#include <condition_variable>
+#include <csignal>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <deque>
+#include <fstream>
+#include <iostream>
+#include <memory>
+#include <numeric>
+#include <random>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+#include "model.hpp"
+
+namespace nemo {
+constexpr int width = 3072, wide = width * 3, vocab = 262144;
+void check(hipError_t err, const char* op) {
+    if (err != hipSuccess) throw std::runtime_error(std::string(op) + ": " + hipGetErrorString(err));
+}
+#define HIP_OK(call) check((call), #call)
+
+// State is small, mutable and fully snapshotted. Cache is append-only up to
+// the logical token cursor; only the suffix can be overwritten after restore.
+struct Span { float* ptr; size_t count; };
+const bool planes = !std::getenv("NEMO_RAW_Q8");
+void repack_plane(void*,size_t);
+constexpr int tile_rows = 128;
+constexpr size_t scratch_words = 32000000;
+struct Layer {
+    Model& model;
+    std::string prefix;
+    int ctx;
+    std::vector<void*> owned;
+    std::vector<Span> states, caches;
+    float* scratch;
+    Layer(Model& m, std::string p, int c, float* ptr=nullptr): model(m), prefix(std::move(p)), ctx(c), scratch(ptr) {}
+    float* workspace(size_t count) {
+        if (!scratch || count>scratch_words) throw std::runtime_error("invalid workspace request");
+        return scratch;
+    }
+    Layer(const Layer&) = delete;
+    ~Layer() { for (auto p : owned) (void)hipFree(p); }
+    void* reserve(size_t bytes) {
+        owned.push_back(nullptr);
+        HIP_OK(hipMalloc(&owned.back(), bytes));
+        return owned.back();
+    }
+    const void* get(const std::string& suffix) {
+        auto key = prefix + suffix;
+        const size_t n = model.bytes(key);
+        void* p = reserve(n);
+        HIP_OK(hipMemcpy(p, model.data(key), n, hipMemcpyHostToDevice));
+        if (planes && model.is_q8(key) && key!="token_embd.weight") repack_plane(p,n);
+        return p;
+    }
+    const float* f32(const std::string& suffix) { return static_cast<const float*>(get(suffix)); }
+    float* alloc(size_t count) {
+        auto* p = static_cast<float*>(reserve(count * sizeof(float)));
+        HIP_OK(hipMemset(p, 0, count * sizeof(float)));
+        return p;
+    }
+    float* state(size_t count) {
+        states.push_back({alloc(count), count});
+        return states.back().ptr;
+    }
+    float* cache(size_t stride) {
+        caches.push_back({alloc(stride * ctx), stride});
+        return caches.back().ptr;
+    }
+};
+
+// Fidelity baseline: preserve FP32 activations, up to cache storage,
+// route inputs and LM head. Four lanes cover each 34-byte Q8_0 block.
+struct QBlock { __half d; signed char q[32]; };
+static_assert(sizeof(QBlock) == 34);
+__global__ void q8_rows(const QBlock* __restrict__ w, const float* __restrict__ x,
+                        float* __restrict__ out, int blocks, int rows) {
+    int row = blockIdx.x * 4 + threadIdx.x / 64;
+    if (row >= rows) return;
+    int lane = threadIdx.x % 64, off = (lane % 4) * 8;
+    float acc = 0;
+    for (int i = lane / 4; i < blocks; i += 16) {
+        const QBlock& b = w[row * blocks + i];
+        float dot = 0;
+#pragma unroll
+        for (int j = 0; j < 8; ++j) dot = fmaf(float(b.q[off+j]), x[32*i+off+j], dot);
+        acc = fmaf(__half2float(b.d), dot, acc);
+    }
+    for (int d = 32; d; d >>= 1) acc += __shfl_down(acc, d, 64);
+    if (!lane) out[row] = acc;
+}
+#include "q8_plane.hpp"
+#include "q8_batch.hpp"
+void q8(const void* w, const float* x, float* y, int in, int out, hipStream_t s) {
+    if (planes) return q8_plane(w,x,y,in,out,s);
+    q8_rows<<<(out+3)/4,256,0,s>>>(static_cast<const QBlock*>(w),x,y,in/32,out);
+}
+__global__ void embedding(const QBlock* table, const int* ids, float* r) {
+    const QBlock* row=table+size_t(ids[blockIdx.y])*(width/32);
+    r+=blockIdx.y*wide;
+    int i = blockIdx.x * 256 + threadIdx.x;
+    float v = __half2float(row[i/32].d) * row[i/32].q[i%32];
+    r[i] = r[i+width] = r[i+2*width] = v;
+}
+
+// Read and normalize in one CTA. Null read is a plain RMSNorm (MTP).
+__device__ float logistic(float x) { return 1.f/(1.f+expf(-x)); }
+__global__ void norm(const float* r, const float* read, const float* gain, float* y) {
+    r+=blockIdx.x*(read?wide:width); y+=blockIdx.x*width;
+    __shared__ float sums[4];
+    int tid = threadIdx.x;
+    float a[12], ss = 0;
+#pragma unroll
+    for (int j=0; j<12; ++j) {
+        int i = j*256+tid;
+        a[j] = read ? logistic(read[0])*r[i]+logistic(read[1])*r[i+width]+logistic(read[2])*r[i+2*width] : r[i];
+        ss += a[j]*a[j];
+    }
+    for (int d=32; d; d>>=1) ss += __shfl_down(ss,d,64);
+    if (!(tid%64)) sums[tid/64]=ss;
+    __syncthreads();
+    float inv = rsqrtf((sums[0]+sums[1]+sums[2]+sums[3])/width + 1e-5f);
+#pragma unroll
+    for (int j=0; j<12; ++j) y[j*256+tid]=a[j]*inv*gain[j*256+tid];
+}
+__global__ void update(float* r, const float* u, const float* write, const float* retain) {
+    int i=blockIdx.x*256+threadIdx.x;
+    r+=blockIdx.y*wide; u+=blockIdx.y*width;
+    for (int k=0; k<3; ++k) {
+        float& x=r[k*width+i];
+        x = (1.f-0.1f*logistic(-retain[k]))*x + (2.f*logistic(write[k]))*u[i];
+    }
+}
+struct Residual {
+    const float *read, *gain, *write, *retain;
+    Residual(Layer& l, const std::string& stem):
+        read(l.f32(stem+"_read.weight")), gain(l.f32(stem+"_norm.weight")),
+        write(l.f32(stem+"_write.weight")), retain(l.f32(stem+"_retain.weight")) {}
+    void input(const float* r, float* x, hipStream_t s, int n) { norm<<<n,256,0,s>>>(r,read,gain,x); }
+    void add(float* r, const float* y, hipStream_t s, int n) { update<<<dim3(12,n),256,0,s>>>(r,y,write,retain); }
+};
+
+#include "gdp.hpp"
+#include "dsa.hpp"
+#include "moe.hpp"
+
+// Optional per-position dumps in the format of tools/nemo_oracle.
+const char* trace = std::getenv("NEMO_TRACE");
+void dump(int pos, const char* tag, int idx, const float* p, int n, hipStream_t s) {
+    if (!trace) return;
+    char name[80];
+    if (idx<0) snprintf(name,sizeof name,"/p%03d_%s.f32",pos,tag);
+    else snprintf(name,sizeof name,"/p%03d_%s%02d.f32",pos,tag,idx);
+    std::vector<float> v(n);
+    HIP_OK(hipStreamSynchronize(s));
+    HIP_OK(hipMemcpy(v.data(),p,n*4,hipMemcpyDeviceToHost));
+    std::ofstream out(std::string(trace)+name,std::ios::binary);
+    out.exceptions(std::ios::failbit|std::ios::badbit);
+    out.write(reinterpret_cast<char*>(v.data()),n*4);
+    out.close();
+}
+
+struct Block {
+    int idx;
+    Layer l;
+    std::unique_ptr<GDP> gdp;
+    std::unique_ptr<DSA> dsa;
+    std::unique_ptr<MoE> moe;
+    std::unique_ptr<Dense> dense;
+    std::unique_ptr<Residual> mixer, ffn;
+    const float *sc_read=nullptr, *sc_gain=nullptr;
+    float *x, *y, *shortcut;
+    Block(Model& m, int i, int ctx, float* scratch, float* buf): idx(i), l(m,"blk."+std::to_string(i)+".",ctx,scratch) {
+        x=buf; y=x+tile_rows*width; shortcut=y+tile_rows*width;
+        if (i==1 || i==3 || i==41 || i==43) dense=std::make_unique<Dense>(l);
+        else {
+            mixer=std::make_unique<Residual>(l,"attn");
+            if (i==5 || i==9 || i==14 || i==19 || i==24 || i==29 || i==34 || i==38)
+                dsa=std::make_unique<DSA>(l);
+            else gdp=std::make_unique<GDP>(l);
+            if (i>=5 && i<=39 && i!=8 && i!=13 && i!=18 && i!=23 && i!=28 && i!=33 && i!=37) {
+                moe=std::make_unique<MoE>(l);
+                sc_read=l.f32("moe_sc_read.weight"); sc_gain=l.f32("moe_sc_norm.weight");
+            }
+        }
+        if (dense || moe) ffn=std::make_unique<Residual>(l,"ffn");
+    }
+    void run(float* r, int pos, int n, hipStream_t s) {
+        if (moe) norm<<<n,256,0,s>>>(r,sc_read,sc_gain,shortcut);
+        if (mixer) {
+            mixer->input(r,x,s,n);
+            if (n==1) {
+                if (gdp) gdp->run(x,y,pos,s);
+                else dsa->run(x,y,pos,s);
+            } else if (gdp) gdp->batch(x,y,pos,n,s);
+            else dsa->batch(x,y,pos,n,s);
+            mixer->add(r,y,s,n);
+            if (trace) for (int t=0;t<n;++t) dump(pos+t,"mix",idx,r+t*wide,wide,s);
+        }
+        if (ffn) {
+            ffn->input(r,x,s,n);
+            if (n==1) {
+                if (dense) dense->run(x,y,s);
+                else moe->run(shortcut,x,y,s);
+            } else if (dense) dense->batch(x,y,n,s);
+            else moe->batch(shortcut,x,y,n,s);
+            ffn->add(r,y,s,n);
+        }
+        if (trace) for (int t=0;t<n;++t) dump(pos+t,"b",idx,r+t*wide,wide,s);
+    }
+};
+
+constexpr int cuts[] = {0,13,22,31,44}; // seven complete expert banks per stage
+struct Stage {
+    int device;
+    hipStream_t stream{};
+    Layer global;
+    std::vector<std::unique_ptr<Block>> blocks;
+    float *r, *hidden=nullptr, *logits=nullptr;
+    int* ids=nullptr;
+    const QBlock* table=nullptr;
+    const float *read=nullptr, *gain=nullptr;
+    const void* head=nullptr;
+    Stage(Model& m, int d, int ctx): device(d), global(m,"",ctx) {
+        select();
+        hipDeviceProp_t prop{};
+        HIP_OK(hipGetDeviceProperties(&prop,d));
+        if (std::string(prop.gcnArchName).substr(0,6)!="gfx906") throw std::runtime_error("expected gfx906");
+        HIP_OK(hipStreamCreateWithFlags(&stream,hipStreamNonBlocking));
+        r=global.alloc(tile_rows*wide);
+        auto* scratch=global.alloc(scratch_words);
+        auto* buf=global.alloc(tile_rows*wide);
+        if (!d) ids=static_cast<int*>(global.reserve(tile_rows*sizeof(int)));
+        if (!d) table=static_cast<const QBlock*>(global.get("token_embd.weight"));
+        for (int i=cuts[d]; i<cuts[d+1]; ++i) blocks.push_back(std::make_unique<Block>(m,i,ctx,scratch,buf));
+        if (d==3) {
+            read=global.f32("output_wide_read.weight"); gain=global.f32("output_norm.weight");
+            head=global.get("output.weight"); hidden=global.alloc(width); logits=global.alloc(vocab);
+        }
+        HIP_OK(hipDeviceSynchronize());
+        size_t free, total;
+        HIP_OK(hipMemGetInfo(&free,&total));
+        std::cerr<<"gpu="<<d<<" blocks=["<<cuts[d]<<","<<cuts[d+1]<<") free_mib="<<(free>>20)<<'\n';
+    }
+    void select() { HIP_OK(hipSetDevice(device)); }
+    ~Stage() {
+        (void)hipSetDevice(device);
+        (void)hipStreamDestroy(stream);
+    }
+    // Transfer only three 3072-wide vectors per edge. Pinned bounce buffers
+    // avoid depending on P2P access across the host's two PCIe switches.
+    void step(const int* tokens, int pos, int n, float* input, float* output, bool last) {
+        auto s=stream;
+        if (!device) {
+            HIP_OK(hipMemcpyAsync(ids,tokens,n*sizeof(int),hipMemcpyHostToDevice,s));
+            embedding<<<dim3(12,n),256,0,s>>>(table,ids,r);
+            if (trace) for (int t=0;t<n;++t) dump(pos+t,"embed",-1,r+t*wide,wide,s);
+        } else HIP_OK(hipMemcpyAsync(r,input,n*wide*4,hipMemcpyHostToDevice,s));
+        for (auto& b : blocks) b->run(r,pos,n,s);
+        if (device!=3) HIP_OK(hipMemcpyAsync(output,r,n*wide*4,hipMemcpyDeviceToHost,s));
+        else for (int t=trace?0:(last?n-1:n);t<n;++t) {
+            norm<<<1,256,0,s>>>(r+t*wide,read,gain,hidden);
+            dump(pos+t,"norm",-1,hidden,width,s);
+            q8(head,hidden,logits,width,vocab,s);
+            dump(pos+t,"logits",-1,logits,vocab,s);
+        }
+        HIP_OK(hipGetLastError());
+        HIP_OK(hipStreamSynchronize(s));
+    }
+};
+
+// A check point stores the whole recurrent state but no duplicate KV rows.
+// Snapshots belong to a single lineage. Trim descendants *before* appending.
+struct Checkpoint {
+    int pos;
+    std::vector<float> state, scores;
+};
+using Tokens = std::vector<int>;
+struct Session {
+    int ctx;
+    std::array<std::unique_ptr<Stage>,4> stages;
+    static constexpr int batch = 1024;
+    int micro = planes ? tile_rows : 1;
+    float* pinned=nullptr;
+    Tokens tokens;
+    std::vector<float> scores;
+    std::deque<Checkpoint> snapshots;
+    explicit Session(Model& m, int cap): ctx(cap), scores(vocab) {
+        if (planes && std::getenv("NEMO_MICRO")) micro=std::stoi(std::getenv("NEMO_MICRO"));
+        if (micro<1 || micro>tile_rows) throw std::runtime_error("invalid NEMO_MICRO");
+        int n=0;
+        HIP_OK(hipGetDeviceCount(&n));
+        if (n!=4) throw std::runtime_error("expected four visible GPUs");
+        for (int d=0; d<4; ++d) stages[d]=std::make_unique<Stage>(m,d,ctx);
+        HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),3*batch*wide*4,hipHostMallocPortable));
+    }
+    ~Session() { if (pinned) (void)hipHostFree(pinned); }
+    template<typename F> void history(F fn) {
+        for (auto& stage: stages) {
+            stage->select();
+            for (auto& b: stage->blocks) for (Span h:b->l.states) fn(h);
+        }
+    }
+    void save() {
+        int pos=int(tokens.size());
+        if (!pos || (!snapshots.empty() && snapshots.back().pos==pos)) return;
+        if (snapshots.size()==6) snapshots.pop_front();
+        Checkpoint cp{pos,{},scores};
+        cp.state.reserve(32*(1536*128+3*16896));
+        history([&](Span h) {
+            auto k=cp.state.size(); cp.state.resize(k+h.count);
+            HIP_OK(hipMemcpy(cp.state.data()+k,h.ptr,h.count*4,hipMemcpyDeviceToHost));
+        });
+        snapshots.emplace_back(std::move(cp));
+    }
+    void rewind(int common) {
+        if (common>0 && common==int(tokens.size())) return;
+        while (!snapshots.empty() && snapshots.back().pos>common) snapshots.pop_back();
+        Checkpoint* cp=snapshots.empty()?nullptr:&snapshots.back();
+        size_t k=0;
+        history([&](Span h) {
+            if (cp) HIP_OK(hipMemcpy(h.ptr,cp->state.data()+k,h.count*4,hipMemcpyHostToDevice));
+            else HIP_OK(hipMemset(h.ptr,0,h.count*4));
+            k+=h.count;
+        });
+        for (auto& stage:stages) { stage->select(); HIP_OK(hipDeviceSynchronize()); }
+        tokens.resize(cp?cp->pos:0);
+        if (cp) scores=cp->scores;
+    }
+    void forward(const int* ids, int count) {
+        int base=int(tokens.size());
+        // A stage serializes all its own recurrence. Different stages can
+        // execute different positions concurrently without shifting history.
+        std::mutex lock;
+        std::condition_variable changed;
+        int done[4]={};
+        std::exception_ptr failure;
+        auto worker=[&](int d) {
+            try {
+                auto& stage=*stages[d]; stage.select();
+                for (int i=0;i<count;i+=micro) {
+                    int n=std::min(count-i,micro);
+                    if (count>micro) {
+                        std::unique_lock<std::mutex> g(lock);
+                        changed.wait(g,[&]{return failure || !d || done[d-1]>i;});
+                        if (failure) return;
+                    }
+                    auto edge=[&](int j){return pinned+(j*batch+i)*wide;};
+                    stage.step(ids+i,base+i,n,d?edge(d-1):nullptr,d==3?nullptr:edge(d),i+n==count);
+                    if (count>micro) {
+                        { std::lock_guard<std::mutex> g(lock); done[d]=i+n; }
+                        changed.notify_all();
+                    }
+                }
+            } catch (...) {
+                { std::lock_guard<std::mutex> g(lock); failure=std::current_exception(); }
+                changed.notify_all();
+            }
+        };
+        if (count<=micro) {
+            for (int d=0;d<4 && !failure;++d) worker(d);
+        } else {
+            std::thread a(worker,0),b(worker,1),c(worker,2);
+            worker(3);
+            a.join(); b.join(); c.join();
+        }
+        if (failure) std::rethrow_exception(failure);
+        HIP_OK(hipMemcpy(scores.data(),stages[3]->logits,vocab*4,hipMemcpyDeviceToHost));
+        for (float f:scores) if (!std::isfinite(f)) throw std::runtime_error("nonfinite logits");
+        tokens.insert(tokens.end(),ids,ids+count);
+    }
+    int begin_prompt(const Tokens& ids) {
+        int common=int(std::mismatch(tokens.begin(),tokens.end(),ids.begin(),ids.end()).first-tokens.begin());
+        rewind(common);
+        return int(tokens.size());
+    }
+    bool advance(const Tokens& ids) {
+        if (tokens.size()<ids.size()) {
+            int pos=int(tokens.size());
+            int n=std::min({batch,int(ids.size())-pos,16384-pos%16384});
+            forward(ids.data()+pos,n);
+            if (tokens.size()%16384==0) save();
+        }
+        if (tokens.size()<ids.size()) return false;
+        save();
+        return true;
+    }
+    int sample(double temp, double p, int k, uint64_t seed) const {
+        if (!temp || k==1) return int(std::max_element(scores.begin(),scores.end())-scores.begin());
+        if (!k) k=vocab;
+        Tokens order(vocab); std::iota(order.begin(),order.end(),0);
+        auto better=[&](int a,int b){return scores[a]!=scores[b]?scores[a]>scores[b]:a<b;};
+        if (k<vocab) std::nth_element(order.begin(),order.begin()+k,order.end(),better);
+        std::sort(order.begin(),order.begin()+k,better);
+        std::vector<double> cdf(k);
+        double mass=0;
+        for (int i=0;i<k;++i) cdf[i]=mass+=std::exp((double(scores[order[i]])-scores[order[0]])/temp);
+        int last=int(std::lower_bound(cdf.begin(),cdf.end(),p*mass)-cdf.begin());
+        double u=double(std::mt19937_64(seed)()>>11)*0x1.0p-53;
+        return order[std::min(last,int(std::upper_bound(cdf.begin(),cdf.begin()+last+1,u*cdf[last])-cdf.begin()))];
+    }
+};
+
+bool end(std::istringstream& in) { return in.eof() || (in>>std::ws).eof(); }
+void serve(Session& session) {
+    std::cout<<"READY"<<std::endl;
+    std::string line;
+    Tokens pending;
+    int reused=0;
+    while (std::getline(std::cin,line)) {
+        std::istringstream in(line); std::string cmd; in>>cmd;
+        if (cmd=="Q") break;
+        if (cmd=="R") { pending.clear(); session.rewind(0); std::cout<<"OK"<<std::endl; continue; }
+        if (cmd=="X") { pending.clear(); std::cout<<"OK 0"<<std::endl; continue; }
+        if (cmd=="P") {
+            pending.clear();
+            Tokens ids; int id;
+            while (!end(in)) {
+                if (!(in>>id) || id<0 || id>=vocab || int(ids.size())>=session.ctx) { ids.clear(); break; }
+                ids.push_back(id);
+            }
+            if (!ids.empty()) {
+                reused=session.begin_prompt(ids);
+                pending=std::move(ids);
+                cmd="C";
+            }
+        }
+        if (cmd=="C" && !pending.empty()) {
+            if (session.advance(pending)) {
+                pending.clear();
+                std::cout<<"OK "<<reused<<std::endl;
+            } else std::cout<<"MORE "<<session.tokens.size()<<std::endl;
+            continue;
+        }
+        if (cmd=="S" && pending.empty() && !session.tokens.empty() && int(session.tokens.size())<session.ctx) {
+            double temp,p; int k; uint64_t seed;
+            if ((in>>temp>>p>>k>>seed) && end(in) && std::isfinite(temp) && temp>=0 && p>0 && p<=1 && k>=0 && k<=vocab) {
+                int id=session.sample(temp,p,k,seed);
+                session.forward(&id,1);
+                std::cout<<"T "<<id<<std::endl; continue;
+            }
+        }
+        std::cout<<"ERR invalid command or context"<<std::endl;
+    }
+}
+} // namespace nemo
+
+int main(int argc,char** argv) try {
+    if (argc!=3) throw std::runtime_error("usage: strata-nemo MODEL.gguf CONTEXT");
+    int ctx=std::stoi(argv[2]);
+    if (ctx<=0 || ctx>350000) throw std::runtime_error("context outside 1..350000");
+    nemo::Model model(argv[1]);
+    nemo::Session session(model,ctx);
+    nemo::serve(session);
+    return 0;
+} catch (const std::exception& e) {
+    std::cerr<<"strata-nemo: "<<e.what()<<'\n';
+    return 1;
+}

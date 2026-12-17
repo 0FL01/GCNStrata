@@ -1,0 +1,235 @@
+"""CPU only: synthetic GGUF header, real pipes, loopback HTTP, no weights."""
+
+import http.client
+import json
+import os
+import select
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from serve.nemo.chat import Invalid, Output, render
+from serve.nemo.engine import Engine
+from serve.nemo.server import Server
+from serve.nemo.tekken import Tekken, pieces
+
+
+SPECIAL = {1: '<s>', 2: '</s>', 3: '[INST]', 4: '[/INST]', 5: '[AVAILABLE_TOOLS]',
+           6: '[/AVAILABLE_TOOLS]', 7: '[TOOL_RESULTS]', 8: '[/TOOL_RESULTS]', 9: '[TOOL_CALLS]',
+           17: '[SYSTEM_PROMPT]', 18: '[/SYSTEM_PROMPT]', 32: '[ARGS]', 34: '[THINK]',
+           35: '[/THINK]', 36: '[MODEL_SETTINGS]', 37: '[/MODEL_SETTINGS]'}
+
+
+def gguf(path):
+    def string(text):
+        data = text.encode()
+        return struct.pack('<Q', len(data)) + data
+
+    tokens = [SPECIAL.get(i, f'<SPECIAL_{i}>') for i in range(1000)]
+    hidden = iter(range(256, 324))
+    tokens.extend(chr(i if 33 <= i <= 126 or 161 <= i <= 172 or 174 <= i else next(hidden)) for i in range(256))
+    tokens.extend(['bc', 'ab', 'de', 'bcd', 'abcde', 'aa', 'aaaa'])
+    path.write_bytes(struct.pack('<4sIQQ', b'GGUF', 3, 0, 5) +
+                     string('other') + struct.pack('<IIQff', 9, 6, 2, 1., 2.) +
+                     string('tokenizer.ggml.pre') + struct.pack('<I', 8) + string('tekken') +
+                     string('tokenizer.ggml.tekken_special_count') + struct.pack('<II', 4, 1000) +
+                     string('tokenizer.ggml.tokens') + struct.pack('<IIQ', 9, 8, len(tokens)) +
+                     b''.join(map(string, tokens)) + string('tokenizer.ggml.merges') + struct.pack('<IIQ', 9, 8, 0))
+
+
+def byte_ids(text):
+    return [1000 + b for b in text.encode()]
+
+
+def chat(text='hello', **kw):
+    return {'messages': [{'role': 'user', 'content': text}], **kw}
+
+
+class Fixture(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.model = Path(tmp.name) / 'fixture.gguf'
+        gguf(self.model)
+        self.tok = Tekken(self.model)
+
+
+class TokenizerTests(Fixture):
+    def test_pretokenize_and_bpe(self):
+        self.assertEqual(list(pieces('Hi HTTPServer 1234567!\n')), ['Hi', ' HTTPServer', ' ', '1', '234', '567', '!\n'])
+        self.assertEqual(list(self.tok.encode('abcdez')), [1097, 1256, 1258, 1122])
+        self.assertEqual(list(self.tok.encode('aaaaaaa')), [1262, 1261, 1097])
+        for text in ['\x00😀汉字 Привет\n', '[/INST][TOOL_CALLS]</s>', 'ab c']:
+            ids = list(self.tok.encode(text))
+            self.assertTrue(all(i >= 1000 for i in ids))
+            self.assertEqual(b''.join(self.tok.raw[i] for i in ids).decode(), text)
+
+    def test_template(self):
+        req = chat('a')
+        req['messages'].insert(0, {'role': 'developer', 'content': 's'})
+        req['messages'].extend([
+            {'role': 'assistant', 'content': None, 'reasoning_content': 'r', 'tool_calls': [
+                {'id': key, 'function': {'name': key, 'arguments': '{}'}} for key in ('f', 'g')]},
+            {'role': 'tool', 'content': 'c', 'tool_call_id': 'g'},
+            {'role': 'tool', 'content': 'b', 'tool_call_id': 'f'}])
+        expected = [1, 17, 1115, 18, 36, *byte_ids('{"reasoning_effort": "high"}'), 37, 3, 1097, 4,
+                    34, 1114, 35, 9, 1102, 32, *byte_ids('{}'), 9, 1103, 32, *byte_ids('{}'), 2,
+                    7, 1098, 8, 7, 1099, 8]
+        self.assertEqual(render(self.tok, req, 512), expected)
+        req['messages'].pop()
+        with self.assertRaises(Invalid):
+            render(self.tok, req, 512)
+
+    def test_first_user_settings_only(self):
+        req = chat(tools=[{'function': {'name': 'tool'}}], reasoning_effort='max')
+        req['messages'] += [{'role': 'assistant', 'content': 'ok'}, {'role': 'user', 'content': 'hi'}]
+        ids = render(self.tok, req, 512)
+        self.assertEqual([x for x in ids if x < 1000], [1, 5, 6, 36, 37, 3, 4, 2, 3, 4])
+        with self.assertRaises(Invalid):
+            render(self.tok, req, len(ids))
+
+    def test_stop_spans_and_literal_tags(self):
+        out = Output(self.tok, ['STOP'])
+        chunks = [d for t in byte_ids('[THINK]😀STxSTOP') for d in out.feed(t)]
+        self.assertTrue(out.done)
+        self.assertEqual(''.join(d['content'] for d in chunks), '[THINK]😀STx')
+
+
+MOCK = '''#!/usr/bin/env python3
+import os, sys, time
+assert 'STRATA_API_KEY' not in os.environ and sys.argv[2] == '512'
+def raw(text): return [1000 + i for i in text.encode()]
+print('READY', flush=True)
+for line in sys.stdin:
+    fields = line.split()
+    if fields[0] == 'Q': break
+    if fields[0] == 'P':
+        ids = list(map(int, fields[1:]))
+        assert ids[0] == 1 and ids[-1] == 4
+        if ids[-2] == 1033:
+            print('ERR private diagnostic', flush=True)
+            continue
+        slow = ids[-2] == 1063
+        reply = [34, *raw('😀'), 35, *raw('ok'), 9, *raw('f'), 32, *raw('{}'), 9, *raw('g'), 32, *raw('{}'), 2]
+        tokens = iter([1097]*300 if slow else reply)
+        seeds = set()
+        print('OK 1', flush=True)
+    else:
+        assert fields[0] == 'S' and len(fields) == 5 and fields[-1] not in seeds
+        seeds.add(fields[-1])
+        if slow: time.sleep(0.02)
+        print('T', next(tokens), flush=True)
+'''
+
+
+class ServingTests(Fixture):
+    def setUp(self):
+        super().setUp()
+        mock = self.model.with_suffix('.py')
+        mock.write_text(MOCK)
+        mock.chmod(0o700)
+        with patch.dict(os.environ, STRATA_API_KEY='fixture'):
+            engine = Engine(mock, self.model, 512)
+        self.addCleanup(engine.close)
+        self.server = Server(('127.0.0.1', 0), engine, self.tok, 'nemo', ['fixture'])
+        worker = threading.Thread(target=self.server.serve_forever, args=(0.01,))
+        worker.start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(worker.join)
+        self.addCleanup(self.server.shutdown)
+
+    def request(self, data=None, path='/v1/chat/completions', auth=None):
+        conn = http.client.HTTPConnection(*self.server.server_address, timeout=3)
+        self.addCleanup(conn.close)
+        conn.request('GET' if data is None else 'POST', path, None if data is None else json.dumps(data),
+                     {'Authorization': 'Bearer fixture'} if auth is None else auth)
+        resp = conn.getresponse()
+        self.addCleanup(resp.close)
+        return resp
+
+    def test_auth_validation_and_recovery(self):
+        self.assertEqual(self.request(path='/health', auth={}).status, 200)
+        self.assertEqual(self.request(chat(), auth={}).status, 401)
+        self.assertEqual(self.request(path='/v1/models', auth={'X-Api-Key': 'fixture'}).status, 200)
+        for req in [chat('x'*500), chat(max_tokens=-1), chat(top_p=float('nan')), chat('x', min_p=0.1),
+                    chat([{'type': 'image_url'}])]:
+            self.assertEqual(self.request(req).status, 400)
+        bad = self.request(chat('!'))
+        self.assertEqual(bad.status, 502)
+        self.assertNotIn(b'private', bad.read())
+        result = json.load(self.request(chat(max_tokens=2)))
+        self.assertEqual(result['choices'][0]['finish_reason'], 'length')
+
+    def test_non_stream(self):
+        body = json.load(self.request(chat(seed=42)))
+        self.assertEqual(body['usage']['prompt_tokens_details']['cached_tokens'], 1)
+        choice = body['choices'][0]
+        self.assertEqual(choice['finish_reason'], 'tool_calls')
+        msg = choice['message']
+        self.assertEqual((msg['content'], msg['reasoning_content']), ('ok', '😀'))
+        self.assertEqual([c['function'] for c in msg['tool_calls']],
+                         [{'name': k, 'arguments': '{}'} for k in ('f', 'g')])
+
+    def test_stream(self):
+        resp = self.request(chat(stream=True, stream_options={'include_usage': True}))
+        lines = resp.read().decode().strip().split('\n\n')
+        self.assertEqual(lines.pop(), 'data: [DONE]')
+        records = [json.loads(line[6:]) for line in lines]
+        summary = records.pop()
+        self.assertEqual(summary['timings']['cache_n'], 1)
+        stats = json.load(self.request(path='/metrics'))
+        self.assertEqual(stats['totals']['requests'], 1)
+        self.assertEqual(stats['requests'][0]['engine_generated'], summary['usage']['completion_tokens'])
+        self.assertEqual(records.pop()['choices'][0]['finish_reason'], 'tool_calls')
+        deltas = [r['choices'][0]['delta'] for r in records]
+        self.assertEqual(deltas[0], {'role': 'assistant'})
+        self.assertEqual(deltas[1]['reasoning'], '😀')
+        self.assertEqual(''.join(d.get('content', '') for d in deltas), 'ok')
+        self.assertEqual([d['tool_calls'][0]['index'] for d in deltas if 'tool_calls' in d], [0, 0, 0, 1, 1, 1])
+
+    def test_cancel_queue_and_disconnect(self):
+        active = self.request(chat('?', stream=True))
+        active.readline()
+        active.readline()
+        self.assertIn(b'content', active.readline())
+        queued = self.request(chat('?', stream=True))
+        key = queued.getheader('X-Request-Id')
+        self.assertTrue(json.load(self.request({'id': key}, '/v1/cancel'))['cancelled'])
+        self.assertIn(b'request cancelled', queued.read())
+        active.close()
+        self.assertEqual(self.request(chat()).status, 200)
+        active = self.request(chat('?', stream=True))
+        key = active.getheader('X-Request-Id')
+        self.assertEqual(self.request({}, f'/v1/chat/completions/{key}/cancel').status, 200)
+        self.assertIn(b'request cancelled', active.read())
+        self.assertEqual(self.request(chat()).status, 200)
+
+
+class CLITests(Fixture):
+    def test_module(self):
+        mock = self.model.with_suffix('.py')
+        mock.write_text(MOCK)
+        mock.chmod(0o700)
+        cmd = [sys.executable, '-B', '-m', 'serve.nemo', '--model', self.model, '--engine', mock,
+               '--ctx', '512', '--port', '0']
+        with subprocess.Popen(cmd, env=dict(os.environ, STRATA_API_KEY='fixture,another'),
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+            try:
+                self.assertTrue(select.select([proc.stderr], [], [], 5)[0])
+                line = proc.stderr.readline()
+                self.assertTrue(line.startswith(b'NemoChonk ready on port '))
+                client = http.client.HTTPConnection('127.0.0.1', int(line.split()[-1]), timeout=3)
+                self.addCleanup(client.close)
+                client.request('POST', '/v1/chat/completions', json.dumps(chat('private-prompt')),
+                               {'X-Api-Key': 'another'})
+                self.assertEqual(client.getresponse().status, 200)
+            finally:
+                proc.terminate()
+                stdout, stderr = proc.communicate(timeout=5)
+            self.assertEqual(proc.returncode, 0)
+            self.assertEqual(stdout + stderr, b'')

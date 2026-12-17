@@ -1,0 +1,44 @@
+# Native NemoChonk text server
+
+Run from the repository root with Python 3 and the `regex` package. The only
+model input is the native engine's MC Fidelity Nano GGUF, including its Tekken
+v15 vocabulary. No tokenizer sidecar, model download or GPU Python library is
+needed.
+
+```sh
+python3 -m serve.nemo --model /path/model.gguf --engine /path/strata-nemo --ctx 8192 --port 8080
+```
+
+Defaults to `127.0.0.1`. Set `STRATA_API_KEY` in the service environment to
+require `Authorization: Bearer …` or `X-Api-Key` (comma-separated keys are
+accepted). Prefer the environment over `--api-key` to avoid exposing a key in
+process listings. Non-loopback binding requires a key; use a TLS proxy for
+network traffic. `/health` is public and indicates subprocess liveness, not
+inference success. The adapter does not log requests or forward engine stderr.
+
+- `GET /v1/models` reports `mistral-5-nano` (override via `--model-id`).
+- `POST /v1/chat/completions` accepts JSON with a Content-Length, up to 16 MiB.
+  Supports text, `tools` (`auto` or `none`), tool history, `reasoning_effort`
+  (`low`, `high` default, `max`), `temperature`, `top_p`, `top_k`, `seed`,
+  `stop`, `max_tokens` or `max_completion_tokens`, and `stream`. The native
+  sampler has no `min_p` parameter; nonzero `min_p` is rejected. Tools are
+  advertised in the prompt, not constrained or executed by the server.
+- Streaming sends SSE chat chunks, optional `stream_options.include_usage`,
+  and `[DONE]`. Both `reasoning_content` and `reasoning` carry the same text;
+  use **one**. Aggregate function arguments by tool index. Send back assistant
+  messages and matching `tool_call_id` results on continuation.
+- Disconnect to cancel, or POST `{"id":"chatcmpl-…"}` to `/v1/cancel` using
+  the stream's `X-Request-Id` / chunk ID. Queued requests can also be cancelled.
+  In-flight native commands (including full prompt prefill) run to completion
+  before cancellation takes effect. Each new prompt is sent in full under one
+  lock so the engine can safely reuse its prefix.
+- `GET /metrics` returns AgentOps-compatible activity and latest successful
+  token counts. Response `timings` measure synchronous P/S command round trips
+  including IPC, not device-only execution. `usage.prompt_tokens_details.cached_tokens`
+  reports the backend's reused count.
+
+CPU-only tests (generated metadata, mock process and real loopback HTTP):
+
+```sh
+python3 -B -m unittest discover -s tests -p 'test_nemo_serve*'
+```

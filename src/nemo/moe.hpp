@@ -1,0 +1,426 @@
+#pragma once
+
+// Included inside namespace nemo. Fixed Nano MC-MXFP4-Q8_0 GGUF layout.
+namespace moe_detail {
+constexpr int embed = 3072, dense = 12288, latent = 768, hidden = 4096;
+constexpr int experts = 512, picks = 10, batch_capacity = 128;
+
+__device__ __forceinline__ float sum_wave(float v) {
+#pragma unroll
+    for (int d = 32; d; d >>= 1) v += __shfl_xor(v, d, 64);
+    return v;
+}
+
+__device__ __forceinline__ float activate(float v) {
+    float a = 16.f * tanhf(fmaxf(v, 0.f) * (1.f / 16.f));
+    return a * a;
+}
+
+__global__ void activate_rows(float* h) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    h[i] = activate(h[i]);
+}
+
+// Four waves per router row. Keep the gate in F32, including its inputs.
+__global__ void gate_logits(const float* gate, const float* x, float* logits) {
+    __shared__ float partial[4];
+    int t = threadIdx.x;
+    gate += blockIdx.x * embed;
+    x += blockIdx.y * embed;
+    logits += blockIdx.y * experts;
+    float a = 0.f, b = 0.f;
+#pragma unroll
+    for (int j = 0; j < embed / 512; ++j) {
+        int i = j * 512 + t;
+        a = fmaf(gate[i], x[i], a);
+        b = fmaf(gate[i+256], x[i+256], b);
+    }
+    float v = sum_wave(a + b);
+    if (!(t & 63)) partial[t >> 6] = v;
+    __syncthreads();
+    if (!t) logits[blockIdx.x] = (partial[0]+partial[1]) + (partial[2]+partial[3]);
+}
+
+// One wave, eight candidates per lane. Bias only affects selection; resolve
+// equal scores toward the smaller expert id, also across different lanes.
+__global__ void select_experts(const float* logits, const float* bias, int* ids, float* weights) {
+    logits += blockIdx.x * experts;
+    ids += blockIdx.x * picks;
+    weights += blockIdx.x * picks;
+    int lane = threadIdx.x;
+    float score[experts / 64];
+#pragma unroll
+    for (int i = 0; i < experts / 64; ++i) {
+        int e = i * 64 + lane;
+        score[i] = 1.f / (1.f + expf(-logits[e])) + bias[e];
+    }
+    float logw = 0.f;
+    for (int k = 0; k < picks; ++k) {
+        float best = score[0];
+        int id = lane;
+#pragma unroll
+        for (int i = 1; i < experts / 64; ++i) {
+            if (score[i] > best) { best = score[i]; id = i * 64 + lane; }
+        }
+#pragma unroll
+        for (int d = 32; d; d >>= 1) {
+            float v = __shfl_xor(best, d, 64);
+            int j = __shfl_xor(id, d, 64);
+            if (v > best || (v == best && j < id)) { best = v; id = j; }
+        }
+#pragma unroll
+        for (int i = 0; i < experts / 64; ++i)
+            if (id == i * 64 + lane) score[i] = -__builtin_inff();
+        if (lane == k) { ids[k] = id; logw = logits[id]; }
+    }
+    // Stable normalization even if every selected sigmoid would underflow.
+    logw = fminf(logw, 0.f) - log1pf(expf(-fabsf(logw)));
+    float mx = lane < picks ? logw : -__builtin_inff();
+#pragma unroll
+    for (int d = 8; d; d >>= 1) mx = fmaxf(mx, __shfl_xor(mx, d, 64));
+    float w = lane < picks ? expf(logw - mx) : 0.f;
+    float total = sum_wave(w);
+    if (lane < picks) weights[lane] = 3.16f * w / total;
+}
+
+// Each byte indexes the magnitude table with bits 0..2; bit 3 selects
+// two's-complement negative. GGUF E2M1 * 2 = {0,1,2,3,4,6,8,12}.
+__device__ __forceinline__ unsigned decode4(unsigned q) {
+    unsigned idx = q & 0x07070707u;
+    unsigned pos = __builtin_amdgcn_perm(0x0c080604u, 0x03020100u, idx);
+    unsigned neg = __builtin_amdgcn_perm(0xf4f8fafcu, 0xfdfeff00u, idx);
+    return __builtin_amdgcn_perm(neg, pos, 0x03020100u | ((q >> 1) & 0x04040404u));
+}
+
+// Two signed base-254 digits give an activation error <= maxabs/64516
+// (apart from FP rounding). Even the worst 32-element dot fits 24 bits.
+// Raw benchmark control: two digits and one scale per activation block.
+struct Packed {
+    unsigned hi[8], lo[8];
+    float scale;
+};
+
+using Words = unsigned __attribute__((ext_vector_type(4)));
+constexpr int bank_blocks = experts * hidden * (latent / 32);
+const bool mx_plane = std::getenv("NEMO_MX_PLANE") != nullptr;
+
+__global__ void split_mx(const unsigned char* src, Words* payload, unsigned char* exponents) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    exponents[i] = src[17*i];
+    __builtin_memcpy(payload+i, src+17*i+1, 16);
+}
+
+const void* load_bank(Layer& l, const char* name) {
+    const void* bank = l.get(name);
+    if (!mx_plane) return bank;
+    if (l.model.bytes(l.prefix + name) != size_t(bank_blocks)*17)
+        throw std::runtime_error("invalid MXFP4 bank size");
+    // Layer::get owns a fresh writable device copy. Borrow the idle batch
+    // workspace during construction: 48 MiB exponents + 12.75 MiB staging.
+    constexpr int chunk = bank_blocks / 64;
+    static_assert(bank_blocks % chunk == 0 && chunk % 256 == 0);
+    auto* raw = static_cast<unsigned char*>(const_cast<void*>(bank));
+    auto* scales = reinterpret_cast<unsigned char*>(l.workspace((bank_blocks + 17*chunk)/4));
+    auto* tmp = scales + bank_blocks;
+    // Compact forward. Once the gap spans a payload chunk, read directly.
+    for (int i = 0; i < bank_blocks; i += chunk) {
+        auto* src = raw + 17*i;
+        if (i < 16*chunk) {
+            HIP_OK(hipMemcpyAsync(tmp, src, 17*chunk, hipMemcpyDeviceToDevice, nullptr));
+            src = tmp;
+        }
+        split_mx<<<chunk/256, 256>>>(src, reinterpret_cast<Words*>(raw)+i, scales+i);
+        HIP_OK(hipGetLastError());
+    }
+    HIP_OK(hipMemcpy(raw + 16*bank_blocks, scales, bank_blocks, hipMemcpyDeviceToDevice));
+    return bank;
+}
+
+// Same byte budget as Packed. Adjacent project lanes read adjacent 16B
+// vectors in each of four planes (hi halves, then lo halves).
+template<int Blocks> struct ActivationRow {
+    Words digit[4][Blocks];
+    float scale[Blocks];
+};
+
+template<int Blocks, bool plane>
+__global__ void pack(const float* x, Packed* dst) {
+    int i = blockIdx.x * 64 + threadIdx.x;
+    float v = x[i], m = fabsf(v);
+#pragma unroll
+    for (int d = 16; d; d >>= 1) m = fmaxf(m, __shfl_xor(m, d, 64));
+    float z = m > 0.f ? v * (127.f / m) : 0.f;
+    float h = nearbyintf(z);
+    int l = int(nearbyintf((z - h) * 254.f));
+    int shift = 8 * (i & 3);
+    unsigned a = (unsigned(int(h)) & 255u) << shift;
+    unsigned b = (unsigned(l) & 255u) << shift;
+#pragma unroll
+    for (int d = 2; d; d >>= 1) {
+        a |= __shfl_xor(a, d, 64);
+        b |= __shfl_xor(b, d, 64);
+    }
+    if constexpr (plane) {
+        using Row = ActivationRow<Blocks>;
+        static_assert(sizeof(Row) == Blocks * sizeof(Packed));
+        auto& row = reinterpret_cast<Row*>(dst)[i / (32*Blocks)];
+        int col = (i / 32) % Blocks;
+        if (!(i & 3)) {
+            int half = (i / 16) & 1, word = (i / 4) & 3;
+            reinterpret_cast<unsigned*>(&row.digit[half][col])[word] = a;
+            reinterpret_cast<unsigned*>(&row.digit[half+2][col])[word] = b;
+        }
+        if (!(i & 31)) row.scale[col] = m / (127.f * 254.f);
+        return;
+    }
+    if (!(i & 3)) {
+        dst[i/32].hi[(i/4) & 7] = a;
+        dst[i/32].lo[(i/4) & 7] = b;
+    }
+    if (!(i & 31)) dst[i/32].scale = m / (127.f * 254.f);
+}
+
+template<int Blocks, bool plane>
+__device__ __forceinline__ float block_dot(const void* weights, int wi, const float* x,
+                                          const Packed* packed, int input, int b) {
+    auto* raw = static_cast<const unsigned char*>(weights);
+    unsigned e;
+    Words payload;
+    if constexpr (plane) {
+        e = raw[16*bank_blocks + wi];
+        payload = static_cast<const Words*>(weights)[wi];
+    } else {
+        e = raw[17*wi];
+        __builtin_memcpy(&payload, raw + 17*wi + 1, 16);
+    }
+    float scale = __uint_as_float(e ? e << 23 : 0x00400000u);
+    // Low nibble j pairs with high j+16.
+#ifdef NEMO_MOE_FP32
+    (void)packed;
+    float dot = 0.f;
+#else
+    (void)x;
+    Words digits[4];
+    float factor;
+    if constexpr (plane) {
+        const auto& row = reinterpret_cast<const ActivationRow<Blocks>*>(packed)[input];
+#pragma unroll
+        for (int j = 0; j < 4; ++j) digits[j] = row.digit[j][b];
+        factor = row.scale[b];
+    } else {
+        factor = packed[input*Blocks+b].scale;
+    }
+    int hi = 0, lo = 0;
+#endif
+#pragma unroll
+    for (int j = 0; j < 8; ++j) {
+        unsigned q = decode4(payload[j & 3] >> (j >= 4 ? 4 : 0));
+#ifdef NEMO_MOE_FP32
+#pragma unroll
+        for (int r = 0; r < 4; ++r)
+            dot = fmaf(float((signed char)(q >> (8*r))), x[(input*Blocks+b)*32 + j*4 + r], dot);
+#else
+        if constexpr (plane) {
+            hi = __builtin_amdgcn_sdot4(q, digits[j/4][j&3], hi, false);
+            lo = __builtin_amdgcn_sdot4(q, digits[2+j/4][j&3], lo, false);
+        } else {
+            hi = __builtin_amdgcn_sdot4(q, packed[input*Blocks+b].hi[j], hi, false);
+            lo = __builtin_amdgcn_sdot4(q, packed[input*Blocks+b].lo[j], lo, false);
+        }
+#endif
+    }
+#ifndef NEMO_MOE_FP32
+    float dot = float(hi * 254 + lo) * factor;
+#endif
+    return scale * (0.5f * dot);
+}
+
+// Up: 8 lanes x 3 blocks. Down: 64 lanes x 2 blocks. Each grid.y slice
+// processes one chosen expert, grid.z indexes tokens. The up projection
+// shares one latent input across all picks; down reads one input per pick.
+template<bool up, bool plane>
+__global__ void project(const void* weights, const int* ids, const float* x,
+                        const Packed* packed, float* y) {
+    constexpr int rows = up ? hidden : latent, blocks = (up ? latent : hidden) / 32;
+    constexpr int lanes = up ? 8 : 64;
+    int token = blockIdx.z, k = token * picks + blockIdx.y;
+    int input = up ? token : k;
+    int lane = threadIdx.x % lanes;
+    int row = (blockIdx.x * 128 + threadIdx.x) / lanes;
+    int base = (ids[k] * rows + row) * blocks;
+    float v = 0.f;
+#pragma unroll
+    for (int j = 0; j < blocks / lanes; ++j) {
+        int b = lane + j * lanes;
+        v += block_dot<blocks, plane>(weights, base+b, x, packed, input, b);
+    }
+#pragma unroll
+    for (int d = lanes/2; d; d >>= 1) v += __shfl_xor(v, d, 64);
+    if (lane == 0) y[k*rows + row] = up ? activate(v) : v;
+}
+
+template<bool plane>
+void project_pair(const void* up, const void* down, const int* ids, const float* z,
+                  Packed* p, float* h, float* rows, int n, hipStream_t s) {
+#ifndef NEMO_MOE_FP32
+    pack<latent/32, plane><<<n*latent/64, 64, 0, s>>>(z, p);
+#endif
+    project<true, plane><<<dim3(hidden/16, picks, n), 128, 0, s>>>(up, ids, z, p, h);
+#ifndef NEMO_MOE_FP32
+    pack<hidden/32, plane><<<n*picks*hidden/64, 64, 0, s>>>(h, p);
+#endif
+    project<false, plane><<<dim3(latent/2, picks, n), 128, 0, s>>>(down, ids, h, p, rows);
+}
+
+__global__ void mix_norm(const float* rows, const float* weights, const float* norm, float* out) {
+    __shared__ float partial[4];
+    int t = threadIdx.x;
+    rows += blockIdx.x * picks * latent;
+    weights += blockIdx.x * picks;
+    out += blockIdx.x * latent;
+    float v[3] = {};
+#pragma unroll
+    for (int k = 0; k < picks; ++k) {
+#pragma unroll
+        for (int j = 0; j < 3; ++j)
+            v[j] = fmaf(weights[k], rows[k*latent + j*256 + t], v[j]);
+    }
+    float ss = sum_wave(v[0]*v[0] + v[1]*v[1] + v[2]*v[2]);
+    if (!(t & 63)) partial[t >> 6] = ss;
+    __syncthreads();
+    ss = (partial[0]+partial[1]) + (partial[2]+partial[3]);
+    float inv = rsqrtf(ss / latent + 1.e-5f);
+#pragma unroll
+    for (int j = 0; j < 3; ++j) {
+        int i = t + j*256;
+        out[i] = v[j] * inv * norm[i];
+    }
+}
+
+__global__ void add_route(const float* routed, float* y) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    y[i] += routed[i];
+}
+
+// Structure of arrays: each field starts with n tightly packed token rows.
+struct BatchScratch {
+    float logits[batch_capacity * experts];
+    int ids[batch_capacity * picks];
+    float weights[batch_capacity * picks];
+    float z[batch_capacity * latent];
+    float h[batch_capacity * picks * hidden];
+    float rows[batch_capacity * picks * latent];
+#ifndef NEMO_MOE_FP32
+    alignas(16) Packed packed[batch_capacity * picks * hidden / 32];
+#endif
+};
+static_assert(sizeof(BatchScratch) <= 32 * 1024 * 1024 * sizeof(float));
+} // namespace moe_detail
+
+struct Dense {
+    const void *up, *down;
+    float *h, *batch_h;
+    explicit Dense(Layer& l) : up(l.get("ffn_up.weight")), down(l.get("ffn_down.weight")),
+                              h(l.alloc(moe_detail::dense)),
+                              batch_h(l.workspace(moe_detail::batch_capacity * moe_detail::dense)) {}
+
+    void batch(const float* x, float* y, int n, hipStream_t s) {
+        using namespace moe_detail;
+        q8_batch(up, x, batch_h, embed, dense, n, s);
+        activate_rows<<<n*dense/256, 256, 0, s>>>(batch_h);
+        q8_batch(down, batch_h, y, dense, embed, n, s);
+    }
+
+    void run(const float* normalized_ffn, float* y, hipStream_t s) {
+        using namespace moe_detail;
+        q8(up, normalized_ffn, h, embed, dense, s);
+        activate_rows<<<dense/256, 256, 0, s>>>(h);
+        q8(down, h, y, dense, embed, s);
+    }
+};
+
+struct MoE {
+    const float *gate, *bias, *norm;
+    const void *compress, *expand, *up, *down, *shared_up, *shared_down;
+    float *logits, *weights, *z, *h, *rows, *routed, *shared_h;
+    int* ids;
+    moe_detail::Packed* packed = nullptr;
+    moe_detail::BatchScratch* scratch;
+
+    explicit MoE(Layer& l) {
+        using namespace moe_detail;
+        gate = static_cast<const float*>(l.get("ffn_gate_inp.weight"));
+        bias = static_cast<const float*>(l.get("ffn_exp_probs_b"));
+        norm = static_cast<const float*>(l.get("moe_up_norm.weight"));
+        compress = l.get("moe_down_proj.weight");
+        expand = l.get("moe_up_proj.weight");
+        up = load_bank(l, "ffn_up_exps.weight");
+        down = load_bank(l, "ffn_down_exps.weight");
+        shared_up = l.get("ffn_up_shexp.weight");
+        shared_down = l.get("ffn_down_shexp.weight");
+        scratch = reinterpret_cast<BatchScratch*>(l.workspace(sizeof(BatchScratch)/sizeof(float)));
+        logits = l.alloc(experts);
+        ids = reinterpret_cast<int*>(l.alloc(picks));
+        weights = l.alloc(picks);
+        z = l.alloc(latent);
+        h = l.alloc(picks*hidden);
+        rows = l.alloc(picks*latent);
+        routed = l.alloc(embed);
+        shared_h = l.alloc(hidden);
+#ifndef NEMO_MOE_FP32
+        packed = reinterpret_cast<Packed*>(l.alloc(picks*hidden/32 * sizeof(Packed)/sizeof(float)));
+#endif
+    }
+
+    void batch(const float* normalized_shortcut, const float* normalized_ffn, float* y,
+               int n, hipStream_t s) {
+        using namespace moe_detail;
+        auto& b = *scratch;
+        gate_logits<<<dim3(experts, n), 256, 0, s>>>(gate, normalized_shortcut, b.logits);
+        select_experts<<<n, 64, 0, s>>>(b.logits, bias, b.ids, b.weights);
+        q8_batch(compress, normalized_shortcut, b.z, embed, latent, n, s);
+#ifdef NEMO_MOE_FP32
+        Packed* p = nullptr;
+#else
+        Packed* p = b.packed;
+#endif
+        auto pair = mx_plane ? project_pair<true> : project_pair<false>;
+        pair(up, down, b.ids, b.z, p, b.h, b.rows, n, s);
+        mix_norm<<<n, 256, 0, s>>>(b.rows, b.weights, norm, b.z);
+
+        // Expert hidden rows are dead. Keep routed and shared outputs disjoint.
+        static_assert(embed + hidden <= picks * hidden);
+        float* route_out = b.h;
+        float* shared = b.h + n*embed;
+        q8_batch(expand, b.z, route_out, latent, embed, n, s);
+        q8_batch(shared_up, normalized_ffn, shared, embed, hidden, n, s);
+        activate_rows<<<n*hidden/256, 256, 0, s>>>(shared);
+        q8_batch(shared_down, shared, y, hidden, embed, n, s);
+        add_route<<<n*embed/256, 256, 0, s>>>(route_out, y);
+    }
+
+    void route(const float* normalized_shortcut, hipStream_t s) {
+        using namespace moe_detail;
+        gate_logits<<<experts, 256, 0, s>>>(gate, normalized_shortcut, logits);
+        select_experts<<<1, 64, 0, s>>>(logits, bias, ids, weights);
+        q8(compress, normalized_shortcut, z, embed, latent, s);
+        auto pair = mx_plane ? project_pair<true> : project_pair<false>;
+        pair(up, down, ids, z, packed, h, rows, 1, s);
+        mix_norm<<<1, 256, 0, s>>>(rows, weights, norm, z);
+        q8(expand, z, routed, latent, embed, s);
+    }
+
+    // If route used a different stream, caller must join it before finish.
+    void finish(const float* normalized_ffn, float* y, hipStream_t s) {
+        using namespace moe_detail;
+        q8(shared_up, normalized_ffn, shared_h, embed, hidden, s);
+        activate_rows<<<hidden/256, 256, 0, s>>>(shared_h);
+        q8(shared_down, shared_h, y, hidden, embed, s);
+        add_route<<<embed/256, 256, 0, s>>>(routed, y);
+    }
+
+    void run(const float* normalized_shortcut, const float* normalized_ffn, float* y, hipStream_t s) {
+        route(normalized_shortcut, s);
+        finish(normalized_ffn, y, s);
+    }
+};

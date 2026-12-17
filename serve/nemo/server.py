@@ -1,0 +1,274 @@
+"""OpenAI chat completions over HTTP/1.1. One request per connection."""
+
+import hmac
+import json
+import random
+import select
+import threading
+import time
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from .chat import EngineError, Invalid, Output, dumps, render, require
+from .engine import Cancelled
+
+
+class Server(ThreadingHTTPServer):
+    # Drain workers before shutting down the subprocess.
+    daemon_threads = False
+
+    def __init__(self, address, engine, tok, model, keys=()):
+        self.engine = engine
+        self.tok = tok
+        self.model = model
+        self.keys = keys
+        self.jobs = {}
+        self.total = 0
+        self.latest = None
+        self.mutex = threading.Lock()
+        self.stopping = threading.Event()
+        super().__init__(address, Handler)
+
+    def metrics(self):
+        # AgentOps counters only. No prompts, IDs, arguments or output text.
+        with self.mutex:
+            running = int(self.engine.lock.locked())
+            return {'engine': {'context': self.engine.ctx}, 'totals': {'requests': self.total},
+                    'live': {'state': 'busy' if self.jobs else 'idle', 'running': running,
+                             'queued': len(self.jobs) - running},
+                    'requests': [self.latest] if self.latest else []}
+
+    def server_close(self):
+        self.stopping.set()
+        super().server_close()
+
+    def handle_error(self, request, client_address):
+        # Never dump raw request lines, headers, prompts or backend diagnostics.
+        pass
+
+
+def options(req, ctx, size):
+    limit = req.get('max_completion_tokens', req.get('max_tokens'))
+    if limit is None:
+        limit = ctx - size
+    require(type(limit) is int and limit > 0, 'expected a positive token limit')
+    temp = req.get('temperature', 1.0)
+    top_p = req.get('top_p', 1.0)
+    top_k = req.get('top_k', 0)
+    seed = req.get('seed')
+    require(type(temp) in (int, float) and 0 <= temp <= 2, 'invalid temperature')
+    require(type(top_p) in (int, float) and 0 < top_p <= 1, 'invalid top_p')
+    require(type(top_k) is int and 0 <= top_k <= 262144, 'invalid top_k')
+    require(seed is None or type(seed) is int, 'invalid seed')
+    require(req.get('n', 1) == 1, 'only n=1 is supported')
+    require(req.get('repetition_penalty', 1) == 1, 'unsupported repetition penalty')
+    require(not any(req.get(k) for k in ('min_p', 'frequency_penalty', 'presence_penalty',
+                                         'logprobs', 'logit_bias')), 'unsupported sampling option')
+    require(req.get('response_format') in (None, {'type': 'text'}), 'only text output is supported')
+    stops = req.get('stop')
+    if stops is None:
+        stops = []
+    if isinstance(stops, str):
+        stops = [stops]
+    require(isinstance(stops, list) and len(stops) <= 4 and
+            all(isinstance(s, str) and 0 < len(s) <= 256 for s in stops), 'invalid stop')
+    stream = req.get('stream', False)
+    stream_options = req.get('stream_options')
+    if stream_options is None:
+        stream_options = {}
+    require(type(stream) is bool and isinstance(stream_options, dict), 'invalid streaming options')
+    require(type(stream_options.get('include_usage', False)) is bool, 'invalid include_usage')
+    return (min(limit, ctx - size), temp, top_p, top_k, random.Random(seed), stops,
+            stream, stream_options.get('include_usage', False))
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+    timeout = 30
+    streaming = False
+
+    def log_message(self, *args):
+        pass
+
+    def headers_for(self, status, mime, size=None):
+        self.close_connection = True
+        self.send_response(status)
+        self.send_header('Connection', 'close')
+        self.send_header('Content-Type', mime)
+        self.send_header('Cache-Control', 'no-store')
+        if size is not None:
+            self.send_header('Content-Length', str(size))
+        if hasattr(self, 'job_id'):
+            self.send_header('X-Request-Id', self.job_id)
+        self.end_headers()
+
+    def reply(self, obj, status=200):
+        data = dumps(obj).encode()
+        self.headers_for(status, 'application/json', len(data))
+        self.wfile.write(data)
+
+    def event(self, obj):
+        self.wfile.write(b'data: ' + dumps(obj).encode() + b'\n\n')
+
+    def error(self, code, message):
+        obj = {'error': {'message': message, 'type': 'server_error' if code >= 500 else 'invalid_request_error',
+                         'code': code}}
+        if self.streaming:
+            self.event(obj)
+            self.wfile.write(b'data: [DONE]\n\n')
+        else:
+            self.reply(obj, code)
+
+    def authorized(self):
+        auth = self.headers.get('Authorization', '').split(None, 1)
+        given = self.headers.get('x-api-key', '').strip()
+        if len(auth) == 2 and auth[0].lower() == 'bearer':
+            given = auth[1].strip()
+        if not self.server.keys or any(hmac.compare_digest(given.encode(), key.encode()) for key in self.server.keys):
+            return True
+        self.error(401, 'unauthorized')
+        return False
+
+    def do_GET(self):
+        path = self.path.partition('?')[0]
+        if path in ('/health', '/api/health'):
+            ok = self.server.engine.proc.poll() is None and not self.server.stopping.is_set()
+            self.reply({'status': 'ok' if ok else 'unavailable'}, 200 if ok else 503)
+        elif self.authorized():
+            if path == '/metrics':
+                self.reply(self.server.metrics())
+            elif path in ('/models', '/v1/models'):
+                self.reply({'object': 'list', 'data': [{'id': self.server.model, 'object': 'model',
+                            'created': 0, 'owned_by': 'strata', 'context_length': self.server.engine.ctx}]})
+            else:
+                self.error(404, 'not found')
+
+    def body(self):
+        lengths = self.headers.get_all('Content-Length', [])
+        require(len(lengths) == 1 and lengths[0].isascii() and lengths[0].isdigit()
+                and 'Transfer-Encoding' not in self.headers, 'expected Content-Length')
+        size = int(lengths[0])
+        require(0 < size <= 16 * 1024 * 1024, 'invalid request size')
+        raw = self.rfile.read(size)
+        require(len(raw) == size)
+        obj = json.loads(raw.decode())
+        require(isinstance(obj, dict))
+        return obj
+
+    def do_POST(self):
+        if not self.authorized():
+            return
+        path = self.path.partition('?')[0]
+        try:
+            if path == '/v1/cancel' or (path.startswith('/v1/chat/completions/') and path.endswith('/cancel')):
+                key = self.body().get('id') if path == '/v1/cancel' else path.split('/')[-2]
+                require(isinstance(key, str))
+                with self.server.mutex:
+                    job = self.server.jobs.get(key)
+                    if job:
+                        job.set()
+                self.reply({'cancelled': bool(job)}, 200 if job else 404)
+                return
+            if path not in ('/v1/chat/completions', '/chat/completions'):
+                self.error(404, 'not found')
+                return
+            request = self.body()
+            ids = render(self.server.tok, request, self.server.engine.ctx)
+            settings = options(request, self.server.engine.ctx, len(ids))
+        except Invalid as exc:
+            self.error(400, str(exc))
+            return
+        except (ValueError, RecursionError, TypeError, OverflowError):
+            self.error(400, 'invalid request')
+            return
+        self.job_id = 'chatcmpl-' + uuid.uuid4().hex
+        self.cancel = threading.Event()
+        with self.server.mutex:
+            self.server.jobs[self.job_id] = self.cancel
+            self.server.total += 1
+        try:
+            self.complete(ids, *settings)
+        except Cancelled:
+            self.error(409, 'request cancelled')
+        except EngineError:
+            self.error(502, 'native engine failed')
+        finally:
+            with self.server.mutex:
+                del self.server.jobs[self.job_id]
+
+    def check(self):
+        if self.cancel.is_set() or self.server.stopping.is_set():
+            raise Cancelled()
+        if select.select([self.connection], [], [], 0)[0]:
+            # No request bytes are expected after Content-Length on a close-only connection.
+            raise ConnectionAbortedError()
+
+    def complete(self, ids, limit, temp, top_p, top_k, rng, stops, stream, include_usage):
+        base = {'id': self.job_id, 'model': self.server.model, 'created': int(time.time()),
+                'object': 'chat.completion.chunk' if stream else 'chat.completion'}
+        content, reasoning, calls = [], [], []
+        output = Output(self.server.tok, stops)
+
+        def emit(delta, finish=None):
+            if stream:
+                choice = {'index': 0, 'delta': delta, 'finish_reason': finish}
+                self.event({**base, 'choices': [choice]})
+            elif 'content' in delta:
+                content.append(delta['content'])
+            elif 'reasoning_content' in delta:
+                reasoning.append(delta['reasoning_content'])
+            elif 'tool_calls' in delta:
+                call, = delta['tool_calls']
+                if 'id' in call:
+                    calls.append({k: v for k, v in call.items() if k != 'index'})
+                else:
+                    calls[-1]['function']['arguments'] += call['function']['arguments']
+
+        if stream:
+            self.headers_for(200, 'text/event-stream; charset=utf-8')
+            self.streaming = True
+            emit({'role': 'assistant'})
+        with self.server.engine.session(self.check) as engine:
+            # Time only P and S round trips, excluding the queue and SSE writes.
+            started = time.monotonic()
+            reused = engine.prefill(ids)
+            prompt_s = time.monotonic() - started
+            decode_s = 0.0
+            for count in range(1, limit + 1):
+                self.check()
+                started = time.monotonic()
+                token = engine.sample(temp, top_p, top_k, rng.getrandbits(63))
+                decode_s += time.monotonic() - started
+                self.check()
+                for delta in output.feed(token):
+                    emit(delta)
+                if output.done:
+                    break
+            if not output.done:
+                for delta in output.finish():
+                    emit(delta)
+            fresh = len(ids) - reused
+            with self.server.mutex:
+                self.server.latest = {'prompt_total': len(ids), 'prompt_read': fresh, 'reused': reused,
+                                      'engine_generated': count, 'output_tokens': count}
+        timings = {'prompt_n': fresh, 'cache_n': reused, 'predicted_n': count,
+                   'prompt_ms': prompt_s * 1000, 'predicted_ms': decode_s * 1000,
+                   'prompt_per_second': fresh / prompt_s if prompt_s else None,
+                   'predicted_per_second': count / decode_s if decode_s else None}
+        finish = ('tool_calls' if output.index >= 0 else 'stop') if output.done else 'length'
+        usage = {'prompt_tokens': len(ids), 'completion_tokens': count, 'total_tokens': len(ids) + count,
+                 'prompt_tokens_details': {'cached_tokens': reused},
+                 'completion_tokens_details': {'reasoning_tokens': output.reasoning_tokens}}
+        if stream:
+            emit({}, finish)
+            if include_usage:
+                self.event({**base, 'choices': [], 'usage': usage, 'timings': timings})
+            self.wfile.write(b'data: [DONE]\n\n')
+        else:
+            message = {'role': 'assistant', 'content': ''.join(content) or (None if calls else '')}
+            if reasoning:
+                message['reasoning_content'] = message['reasoning'] = ''.join(reasoning)
+            if calls:
+                message['tool_calls'] = calls
+            choice = {'index': 0, 'message': message, 'finish_reason': finish}
+            self.reply({**base, 'choices': [choice], 'usage': usage, 'timings': timings})
