@@ -16,7 +16,7 @@
 namespace strata::kernels::phase_trace_detail {
 thread_local Q4PhaseExpertContext expert_context;
 #if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_Q4_PHASE_TRACE_BUILD) && STRATA_Q4_PHASE_TRACE_BUILD
-constexpr unsigned Capacity = 32768, SamplesPerWidth = 48, CalibrationSamples = 32;
+constexpr unsigned Capacity = 32768, SamplesPerWidth = 24, CalibrationSamples = 32;
 struct Record {
     unsigned long long tick;
     int window, position, width, phase, layer;
@@ -46,7 +46,7 @@ __global__ void marker_kernel(Control* c, int phase, int width, int layer, const
             ++c->seen[width];
             if (!c->warm_only || c->warm) {
                 ++c->eligible[width];
-                if ((width == 2 || width == 3) && c->sampled[width] < SamplesPerWidth) {
+                if (!(width & 1) && c->sampled[width] < SamplesPerWidth) {
                     ++c->sampled[width];
                     c->active = 1;
                 }
@@ -213,6 +213,12 @@ void qwen4_phase_trace_mark(Q4Phase phase, int width, int layer, const int32_t* 
                            const int32_t* route_ids) {
 #if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_Q4_PHASE_TRACE_BUILD) && STRATA_Q4_PHASE_TRACE_BUILD
     using namespace phase_trace_detail;
+    // Diagnostic V62 only. Leave the shared stream untouched. Fused GU
+    // includes HQ. Keep the paired QSA front and ordinary adaptive widths.
+    if (phase != Q4Phase::StageEntry && phase != Q4Phase::LayerBegin &&
+        phase != Q4Phase::RoutedBegin && phase != Q4Phase::RoutedGuDone &&
+        phase != Q4Phase::RoutedDownDone && phase != Q4Phase::SharedJoinDone &&
+        phase != Q4Phase::LayerDone) return;
     int device = -1;
     check(cudaGetDevice(&device), "get phase marker owner");
     if (device < 0 || device > 3 || !owners[device]) throw std::runtime_error("phase marker has no prepared owner");
@@ -248,7 +254,7 @@ void qwen4_phase_trace_finish(int device) noexcept {
         check(cudaMemcpy(&c, o.control, sizeof(c), cudaMemcpyDeviceToHost), "read phase control");
         std::vector<Record> records(std::min(c.count, Capacity));
         if (!records.empty()) check(cudaMemcpy(records.data(), o.records, records.size() * sizeof(Record), cudaMemcpyDeviceToHost), "read phase records");
-        std::fprintf(stderr, "Q4PHASE meta gpu=%d version=6 nominal_khz=%d resolution_ns=%llu capacity=%u limit=%u windows=%u count=%u dropped=%u shared_fork=%d warm_only=%d\n",
+        std::fprintf(stderr, "Q4PHASE meta gpu=%d version=62 nominal_khz=%d resolution_ns=%llu capacity=%u limit=%u windows=%u count=%u dropped=%u shared_fork=%d warm_only=%d\n",
                      device, o.nominal_khz, o.resolution_ns, Capacity, SamplesPerWidth, c.window, c.count, c.dropped, int(o.shared_fork), int(o.warm_only));
         for (int t = 1; t <= 8; ++t)
             std::fprintf(stderr, "Q4PHASE width gpu=%d T=%d seen=%u eligible=%u sampled=%u\n", device, t, c.seen[t], c.eligible[t], c.sampled[t]);
