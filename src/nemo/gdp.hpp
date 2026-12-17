@@ -239,6 +239,23 @@ __global__ void gate_norm(float* output, const float* gate, const float* weight)
     output[i] = z * inv * weight[i % nv];
 }
 
+// Only the large GDP projections use the alternating Q8 panel. Leave
+// small gates, short tails, decode and non-plane dispatch unchanged.
+const bool ping_q8 = [] {
+    const char* mode = std::getenv("NEMO_GDP_PING");
+    return planes && mode && std::string(mode) == "1";
+}();
+
+template<int In, int Out>
+inline void bulk_q8(const void* w, const float* x, float* y, int n, hipStream_t s) {
+    static_assert(In % 512 == 0 && Out % 16 == 0);
+    if (!ping_q8 || n % 8 != 0) return q8_batch(w, x, y, In, Out, n, s);
+    auto* q = static_cast<const plane_detail::Octet*>(w);
+    auto* d = reinterpret_cast<const __half*>(q + Out * (In / 8));
+    batch_detail::project<true, 2, 8, true, 8><<<dim3(Out / 16, n / 8), 512, 0, s>>>(
+        q, d, reinterpret_cast<const plane_detail::Inputs*>(x), y, In / 8, Out, n);
+}
+
 #include "gdp_projection.hpp"
 } // namespace gdp_detail
 
@@ -318,12 +335,12 @@ struct GDP {
         float* d = prepared + n * channels;
         float* b = d + n * heads;
         float* g = b + n * steps * heads;
-        q8_batch(wq, x, raw, 3072, nq, n, s);
-        q8_batch(wk, x, raw + n * nq, 3072, nk, n, s);
-        q8_batch(wv, x, raw + n * (nq + nk), 3072, steps * nv, n, s);
+        bulk_q8<3072, nq>(wq, x, raw, n, s);
+        bulk_q8<3072, nk>(wk, x, raw + n * nq, n, s);
+        bulk_q8<3072, steps * nv>(wv, x, raw + n * (nq + nk), n, s);
         q8_batch(wd, x, d, 3072, heads, n, s);
         q8_batch(wb, x, b, 3072, steps * heads, n, s);
-        q8_batch(wg, x, g, 3072, nv, n, s);
+        bulk_q8<3072, nv>(wg, x, g, n, s);
         prepare<true><<<dim3(conv_waves + 2, n), 64, 0, s>>>(
             prepared, history, cq, ck, cv, d, b, a_log, dt_bias, raw, nullptr);
         finish_history<<<(channels + 255) / 256, 256, 0, s>>>(history, raw, n);
@@ -333,6 +350,6 @@ struct GDP {
         else
             recur<true><<<nv, 64, 0, s>>>(matrix, prepared, d, b, out, n, nullptr);
         gate_norm<<<n * heads, 64, 0, s>>>(out, g, norm);
-        q8_batch(wo, out, y, nv, 3072, n, s);
+        bulk_q8<nv, 3072>(wo, out, y, n, s);
     }
 };

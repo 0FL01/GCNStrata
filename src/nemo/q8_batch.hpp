@@ -12,17 +12,23 @@ const bool use_dpp = [] {
 // Four wave64s share a 512-column X panel. In the 8x8 tile each wave
 // reuses two weight octets across eight tokens, and each X octet feeds
 // eight rows. Separate float4 planes keep adjacent LDS accesses contiguous.
-template<bool Dpp, int Rows, int Tokens, bool Full>
-__global__ void __launch_bounds__(256) project(const Octet* __restrict__ q,
+template<bool Dpp, int Rows, int Tokens, bool Full, int Waves = 4>
+__global__ void __launch_bounds__(64 * Waves) project(const Octet* __restrict__ q,
         const __half* __restrict__ d, const Inputs* __restrict__ x,
         float* __restrict__ y, int cols, int out, int n) {
-    __shared__ Quad panel[Tokens][2][64];
+    // GDP: eight waves consume 8 tokens x 16 rows. Alternate two 16 KiB
+    // panels: the publish barrier for step i also retires readers of i-1.
+    constexpr bool ping = Waves == 8;
+    static_assert(!ping || (Full && Tokens == 8 && Rows == 2));
+    __shared__ Quad panels[ping ? 2 : 1][Tokens][2][64];
     const int lane = threadIdx.x % 64, wave = threadIdx.x / 64;
-    const int row = (blockIdx.x * 4 + wave) * Rows;
+    const int owner = ping ? __builtin_amdgcn_readfirstlane(wave) : wave;
+    const int row = (blockIdx.x * Waves + owner) * Rows;
     const int first = blockIdx.y * Tokens;
     float acc[Tokens][Rows] = {};
 
     for (int base = 0; base < cols; base += 64) {
+        auto& panel = panels[ping ? ((base / 64) & 1) : 0];
         const int k = base + lane;
         Octet weights[Rows];
         float scales[Rows];
@@ -34,18 +40,30 @@ __global__ void __launch_bounds__(256) project(const Octet* __restrict__ q,
                 scales[r] = __half2float(d[i/4]);
             }
         }
-        // Issue X loads before waiting for readers of the old panel.
-        Inputs a[Tokens/4];
+        if constexpr (ping) {
+            // One wave loads one token as two contiguous 1 KiB spans.
+            // Even/odd lanes supply lo/hi; skew hi by 4 quads (16 banks).
+            const int t = first + wave;
+            const Quad* src = reinterpret_cast<const Quad*>(x + t*cols + base);
+            const Quad left = src[lane], right = src[lane+64];
+            const int half_id = lane & 1;
+            const int slot = (lane >> 1) ^ (half_id << 2);
+            panel[wave][half_id][slot] = left;
+            panel[wave][half_id][slot+32] = right;
+        } else {
+            // Issue X loads before waiting for readers of the old panel.
+            Inputs a[Tokens/4];
 #pragma unroll
-        for (int j = 0; j < Tokens/4; ++j) {
-            int t = first + wave + 4*j;
-            a[j] = (Full || (t < n && k < cols)) ? x[t*cols+k] : Inputs{};
-        }
-        if (base) __syncthreads();
+            for (int j = 0; j < Tokens/4; ++j) {
+                int t = first + wave + 4*j;
+                a[j] = (Full || (t < n && k < cols)) ? x[t*cols+k] : Inputs{};
+            }
+            if (base) __syncthreads();
 #pragma unroll
-        for (int j = 0; j < Tokens/4; ++j) {
-            panel[wave+4*j][0][lane] = a[j].lo;
-            panel[wave+4*j][1][lane] = a[j].hi;
+            for (int j = 0; j < Tokens/4; ++j) {
+                panel[wave+4*j][0][lane] = a[j].lo;
+                panel[wave+4*j][1][lane] = a[j].hi;
+            }
         }
         __syncthreads();
         if (!Full && (k >= cols || row >= out)) continue;
@@ -53,7 +71,7 @@ __global__ void __launch_bounds__(256) project(const Octet* __restrict__ q,
         for (int t = 0; t < Tokens; ++t) {
             Inputs v;
             v.lo = panel[t][0][lane];
-            v.hi = panel[t][1][lane];
+            v.hi = panel[t][1][ping ? (lane ^ 4) : lane];
 #pragma unroll
             for (int r = 0; r < Rows; ++r) {
                 if (!Full && row+r >= out) continue;

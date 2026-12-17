@@ -91,7 +91,35 @@ __device__ __forceinline__ void mx_step(const void* weights, int wi,
     }
 }
 
-template<bool Up, bool Plane>
+// Only change the tail of the batch contraction, not pack, routing or dot4.
+// A linear lane permutation turns physical DPP mirrors (xor 7 and 15)
+// into logical xor 4 and 8. Keep the 8-lane up groups independent.
+const bool mx_dpp = [] {
+    const char* mode = std::getenv("NEMO_MX_DPP");
+    return mode && std::string(mode) == "1";
+}();
+
+template<bool Up>
+__device__ __forceinline__ int mx_column(int lane) {
+    return lane ^ ((lane & 4) ? 3 : 0) ^ (Up ? 0 : ((lane & 8) >> 1));
+}
+
+#if defined(__gfx906__)
+template<bool Up>
+__device__ __forceinline__ float mx_butterfly(float x) {
+    if constexpr (!Up) {
+        x += __shfl_xor(x, 32, 64);
+        x += __int_as_float(__builtin_amdgcn_ds_swizzle(__float_as_int(x), (16 << 10) | 31));
+        x += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(x), 0x140, 15, 15, false));
+    }
+    x += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(x), 0x141, 15, 15, false));
+    x += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(x), 0x4e, 15, 15, false));
+    x += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(x), 0xb1, 15, 15, false));
+    return x;
+}
+#endif
+
+template<bool Up, bool Plane, bool Dpp = false>
 __global__ void mx_project_batch(const void* __restrict__ weights, const unsigned* __restrict__ tiles,
                                  const Packed* __restrict__ packed, float* __restrict__ y) {
     constexpr int rows = Up ? hidden : latent, lanes = Up ? 8 : 64;
@@ -104,6 +132,9 @@ __global__ void mx_project_batch(const void* __restrict__ weights, const unsigne
     int input[2] = {Up ? slot[0]/picks : slot[0], Up ? slot[1]/picks : slot[1]};
     int expert = tile >> pair_bits;
     int lane = threadIdx.x % lanes;
+#if defined(__gfx906__)
+    if constexpr (Dpp) lane = mx_column<Up>(lane);
+#endif
     int row = 2*((blockIdx.x*128 + threadIdx.x)/lanes);
     int base = (expert*rows + row)*blocks;
     auto* x = reinterpret_cast<const ActivationRow<blocks>*>(packed);
@@ -114,6 +145,27 @@ __global__ void mx_project_batch(const void* __restrict__ weights, const unsigne
         if (slot[0] == slot[1]) mx_step<blocks, 1, Plane>(weights, base+b, x, input, b, v);
         else mx_step<blocks, 2, Plane>(weights, base+b, x, input, b, v);
     }
+#if defined(__gfx906__)
+    if constexpr (Dpp) {
+        // Every lane gets the same finite sum. Assign lanes 0,1 to the
+        // first pick's adjacent rows, 2,3 to the second: one activation
+        // and store instruction per wave, even on a full pair.
+#pragma unroll
+        for (int i = 0; i < 2; ++i) {
+            if (i && slot[0] == slot[1]) continue;
+#pragma unroll
+            for (int r = 0; r < 2; ++r) v[i][r] = mx_butterfly<Up>(v[i][r]);
+        }
+        if (lane < (slot[0] == slot[1] ? 2 : 4)) {
+            float a = (lane & 1) ? v[0][1] : v[0][0];
+            float b = (lane & 1) ? v[1][1] : v[1][0];
+            float sum = (lane & 2) ? b : a;
+            int out = (lane & 2) ? slot[1] : slot[0];
+            y[out*rows + row + (lane & 1)] = Up ? activate(sum) : sum;
+        }
+        return;
+    }
+#endif
 #pragma unroll
     for (int i = 0; i < 2; ++i) {
         if (i && slot[0] == slot[1]) continue;
@@ -136,10 +188,16 @@ void mx_batch_pair(const void* up, const void* down, BatchScratch& b, int n, hip
     dim3 ug(hidden/32, limit), dg(latent/4, limit);
     pack<latent/32, true><<<n*latent/64, 64, 0, s>>>(b.z, b.packed);
     HIP_OK(hipGetLastError());
-    mx_project_batch<true, Plane><<<ug, 128, 0, s>>>(up, b.tiles, b.packed, b.h);
+    if (mx_dpp)
+        mx_project_batch<true, Plane, true><<<ug, 128, 0, s>>>(up, b.tiles, b.packed, b.h);
+    else
+        mx_project_batch<true, Plane><<<ug, 128, 0, s>>>(up, b.tiles, b.packed, b.h);
     HIP_OK(hipGetLastError());
     pack<hidden/32, true><<<count*hidden/64, 64, 0, s>>>(b.h, b.packed);
     HIP_OK(hipGetLastError());
-    mx_project_batch<false, Plane><<<dg, 128, 0, s>>>(down, b.tiles, b.packed, b.rows);
+    if (mx_dpp)
+        mx_project_batch<false, Plane, true><<<dg, 128, 0, s>>>(down, b.tiles, b.packed, b.rows);
+    else
+        mx_project_batch<false, Plane><<<dg, 128, 0, s>>>(down, b.tiles, b.packed, b.rows);
     HIP_OK(hipGetLastError());
 }
