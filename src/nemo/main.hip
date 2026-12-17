@@ -101,8 +101,14 @@ __global__ void q8_rows(const QBlock* __restrict__ w, const float* __restrict__ 
     if (!lane) out[row] = acc;
 }
 #include "q8_plane.hpp"
+#include "q8_dot.hpp"
+// Stage selection binds a per-stream workspace on the issuing thread. A
+// simultaneous draft on the same GPU has its own independent allocation.
+const bool use_dot=planes && std::getenv("NEMO_DOT");
+thread_local float* dot_tmp=nullptr;
 #include "q8_batch.hpp"
 void q8(const void* w, const float* x, float* y, int in, int out, hipStream_t s) {
+    if (use_dot) return q8_dot(w,x,y,in,out,1,s,dot_tmp);
     if (planes) return q8_plane(w,x,y,in,out,s);
     q8_rows<<<(out+3)/4,256,0,s>>>(static_cast<const QBlock*>(w),x,y,in/32,out);
 }
@@ -230,7 +236,7 @@ struct Stage {
     Layer global;
     std::vector<std::unique_ptr<Block>> blocks;
     float *r, *hidden=nullptr, *logits=nullptr;
-    float* scratch=nullptr;
+    float *scratch=nullptr,*dot_buf=nullptr;
     std::vector<std::pair<Span,float*>> shadow;
     int* ids=nullptr;
     const QBlock* table=nullptr;
@@ -244,6 +250,7 @@ struct Stage {
         HIP_OK(hipStreamCreateWithFlags(&stream,hipStreamNonBlocking));
         r=global.alloc(tile_rows*wide);
         scratch=global.alloc(scratch_words);
+        if (use_dot) dot_buf=global.alloc(2000000);
         auto* buf=global.alloc(tile_rows*wide);
         if (!d) ids=static_cast<int*>(global.reserve(tile_rows*sizeof(int)));
         if (!d) table=static_cast<const QBlock*>(global.get("token_embd.weight"));
@@ -261,7 +268,7 @@ struct Stage {
         HIP_OK(hipMemGetInfo(&free,&total));
         std::cerr<<"gpu="<<d<<" blocks=["<<cuts[d]<<","<<cuts[d+1]<<") free_mib="<<(free>>20)<<'\n';
     }
-    void select() { HIP_OK(hipSetDevice(device)); }
+    void select() { HIP_OK(hipSetDevice(device)); dot_tmp=dot_buf; }
     ~Stage() {
         (void)hipSetDevice(device);
         (void)hipStreamDestroy(stream);

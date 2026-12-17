@@ -13,7 +13,7 @@ struct Lookahead {
     static constexpr int blocks=width/32;
     std::vector<QBlock> rows;
     QBlock* encoded;
-    float *h,*e,*logits;
+    float *h,*e,*logits,*dot_buf=nullptr;
     std::vector<float> scores;
     hipStream_t stream{};
     int attempts=0,accepted=0,window=0,hits=0,cooldown=0;
@@ -21,6 +21,7 @@ struct Lookahead {
         mtp(layer,stage.global.get("output.weight")),
         table(static_cast<const QBlock*>(model.data("token_embd.weight"))),
         rows(tile_rows*blocks),scores(vocab) {
+        if (use_dot) dot_buf=layer.alloc(2000000);
         encoded=static_cast<QBlock*>(layer.reserve(rows.size()*sizeof(QBlock)));
         h=layer.alloc(tile_rows*width); e=layer.alloc(tile_rows*width); logits=layer.alloc(vocab);
         HIP_OK(hipStreamCreateWithFlags(&stream,hipStreamNonBlocking));
@@ -47,6 +48,7 @@ struct Lookahead {
     }
     void prepare(const float* hidden,const int* ids,int n) {
         owner.select();
+        dot_tmp=dot_buf;
         for (int i=0;i<n;++i) std::copy_n(table+size_t(ids[i])*blocks,blocks,rows.data()+i*blocks);
         HIP_OK(hipMemcpyAsync(encoded,rows.data(),n*blocks*sizeof(QBlock),hipMemcpyHostToDevice,stream));
         HIP_OK(hipMemcpyAsync(h,hidden,n*width*4,hipMemcpyHostToDevice,stream));

@@ -77,6 +77,7 @@ __global__ void __launch_bounds__(256) project(const Octet* __restrict__ q,
 } // namespace batch_detail
 
 void q8_batch(const void* w, const float* x, float* y, int in, int out, int n, hipStream_t s) {
+    if (use_dot) return q8_dot(w,x,y,in,out,n,s,dot_tmp);
     if (n == 1) return q8_plane(w,x,y,in,out,s);
     using namespace batch_detail;
     const int cols = in/8;
