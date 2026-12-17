@@ -15,6 +15,40 @@ from .server import Server, unique_object
 from .tekken import Tekken
 
 
+# Fixed execution policy for --config only. Most native toggles check
+# presence, so even "0" is an override, not a way of disabling a feature.
+QUALIFIED = {
+    'NEMO_BALANCE': '1',
+    'NEMO_BRANCH': '1',
+    'NEMO_CDF': '1',
+    'NEMO_CHAIN': '1',
+    'NEMO_CHUNK': '8192',
+    'NEMO_DSA_FUSE': '1',
+    'NEMO_DSA_MQA': '4',
+    'NEMO_DSA_RADIX': '1',
+    'NEMO_DSA_TILE': '1',
+    'NEMO_EARLY_HEAD': '1',
+    'NEMO_FORK': '1',
+    'NEMO_GDP_FUSE': '1',
+    'NEMO_LOCK_EMBED': '1',
+    'NEMO_MTP': '1',
+    'NEMO_MX_BATCH': '1',
+    'NEMO_MX_PLANE': '1',
+    'NEMO_PIPE_KV': '1',
+    'NEMO_Q8_FAST': '2',
+    'NEMO_SPLIT_HEAD': '1',
+    'NEMO_TOP1': '1',
+    'NEMO_TOPK': '1',
+    'NEMO_WIDE': '1',
+}
+
+
+def production_policy(env):
+    if any(k.startswith('NEMO_') and QUALIFIED.get(k) != v for k, v in env.items()):
+        raise ValueError('unqualified Nemo runtime option')
+    env.update(QUALIFIED)
+
+
 class StrataServer(Server):
     """The standalone service owns its engine and participates in Strata discovery."""
 
@@ -68,6 +102,10 @@ def parse_args(argv=None):
         key = os.environ.get('STRATA_API_KEY', '')
         if not key or ',' in key or not key.isascii() or not key.isprintable() or ' ' in key:
             parser.error('production requires one nonempty STRATA_API_KEY')
+        try:
+            production_policy(os.environ)
+        except ValueError as exc:
+            parser.error(str(exc))
         return args, [key]
 
     if not hasattr(args, 'model') or not hasattr(args, 'engine'):

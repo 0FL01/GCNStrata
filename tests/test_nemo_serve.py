@@ -613,6 +613,9 @@ class ConfigTests(Fixture):
     def test_production(self):
         with patch.dict(os.environ, {'STRATA_API_KEY': 'fixture'}, clear=True):
             args, keys = parse_args(self.argv)
+            self.assertEqual(os.environ['NEMO_MTP'], '1')
+            self.assertEqual(os.environ['NEMO_LOCK_EMBED'], '1')
+            parse_args(self.argv)  # matching explicit options are also valid
         self.assertEqual(keys, ['fixture'])
         self.assertEqual(vars(args), dict(engine='/qualified-strata', model=str(self.model),
                                          model_id='mistral-5-nano', ctx=350000, host='0.0.0.0', port=8080))
@@ -628,6 +631,12 @@ class ConfigTests(Fixture):
             self.rejected(key=key)
         for extra in (self.argv, ['--port', '8080'], ['--api-key', 'fixture'], ['--model', '/other']):
             self.rejected(extra)
+
+    def test_production_rejects_unqualified_native_options(self):
+        for name, value in [('NEMO_TRACE', '/tmp'), ('NEMO_MTP', '0'), ('NEMO_CHUNK', '2')]:
+            with self.subTest(name=name), patch.dict(os.environ, {'STRATA_API_KEY': 'fixture',
+                    name: value}, clear=True), patch('sys.stderr'), self.assertRaises(SystemExit):
+                parse_args(self.argv)
 
     def test_strict_schema(self):
         for name in self.cfg:

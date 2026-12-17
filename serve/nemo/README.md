@@ -18,7 +18,11 @@ inference success. The adapter does not log requests or forward engine stderr.
 
 For production, run `python3 -m serve.nemo --config /configs/nemo.json` with
 one `STRATA_API_KEY` supplied by the service environment. No CLI overrides,
-duplicate or extra fields are allowed. With `NEMO_MTP` present the production executable requires sufficient memlock for the 816 MiB host embedding table. Only the absolute GGUF path varies:
+duplicate or extra fields are allowed. `--config` selects the exact `QUALIFIED` native options in
+`__main__.py` (including MTP, split projection and memory locking); a conflicting
+or unknown `NEMO_*` setting fails startup. Allow sufficient memlock for the
+816 MiB host embedding table. Use explicit `--engine` and `--model` instead of
+`--config` for diagnostic switches or target-only experiments. Only the absolute GGUF path varies:
 
 ```json
 {
