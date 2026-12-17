@@ -23,10 +23,10 @@ struct Bank {
         for(size_t off=0;off<img.size();off+=4352) {
             bool fold=mode==2 && off%w.layout.bytes<w.layout.down_off;
             for(int i=0;i<128;i++) {
-                int p=(i/16)*8+i%8, side=i/8%2;
+                int p=(i/8)*4+i%4, side=i/4%2;
                 auto in=w.blobs.data()+off+34*i;
                 auto scale=[](const uint8_t* src){_Float16 h;std::memcpy(&h,src,2);return float(h);};
-                float a=scale(in),b=scale(w.blobs.data()+off+34*(i^8));
+                float a=scale(in),b=scale(w.blobs.data()+off+34*(i^4));
                 float d=scale(img.data()+off+4096+4*p+2*side);
                 if(d!=(fold?std::max(fabsf(a),fabsf(b)):a))fail("scale");
                 for(int j=0;j<32;j++) {
@@ -83,14 +83,14 @@ int main(int argc,char** argv)try{
 #define GU_ARGS ids.as<int>()+i*E,slots.as<int>(),256,w.data.data,offset.as<unsigned long long>(),wt.layout.bytes,act,resolved,hq,err.as<unsigned>(),w.ptr.as<const uint8_t*>()
             if(m==0)direct512_gu<8,true><<<grid,256,0,s>>>(GU_ARGS);
             else if(m==1)byte62_gu<false,256><<<grid,256,0,s>>>(GU_ARGS);
-            else if(m==3)byte62_gu<false,1024><<<grid,1024,0,s>>>(GU_ARGS);
+            else if(m==3)byte62_gu<false,256><<<grid,256,0,s>>>(GU_ARGS);
             else if(m==5)byte62_gu<true,512><<<grid,512,0,s>>>(GU_ARGS);
-            else if(m==6)byte62_gu<true,1024><<<grid,1024,0,s>>>(GU_ARGS);
+            else if(m==6)byte62_gu<true,256><<<grid,256,0,s>>>(GU_ARGS);
             else byte62_gu<false,512><<<grid,512,0,s>>>(GU_ARGS);
 #undef GU_ARGS
             if(!m)direct512_q8_down4<<<dim3(64,E),256,0,s>>>(resolved,hq,out);
-            else if(m==4)byte62_down<2><<<dim3(128,E),256,0,s>>>(resolved,hq,out);
-            else byte62_down<4><<<dim3(64,E),256,0,s>>>(resolved,hq,out);
+            else if(m>=3)byte62_down<1><<<dim3(128,E),256,0,s>>>(resolved,hq,out);
+            else byte62_down<2><<<dim3(64,E),256,0,s>>>(resolved,hq,out);
         }
     };
     if(counters){ // Avoid graph replay masking individual dispatches. Timing run checks parity separately.

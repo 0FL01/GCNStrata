@@ -5678,7 +5678,7 @@ void native_qwen4_direct512(int gu_type, const int32_t* ids, int tokens, const i
         check("byte62/gu");
         qwen4_phase_trace_expert_mark(Q4Phase::RoutedGuDone,stream);
         qwen4_phase_trace_expert_mark(Q4Phase::RoutedHqDone,stream);
-        byte62_down<2><<<dim3(128,entries),256,0,s>>>(resolved,hq,parts);
+        byte62_down<1><<<dim3(128,entries),256,0,s>>>(resolved,hq,parts);
         check("byte62/down");
         return;
     }

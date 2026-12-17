@@ -10,7 +10,7 @@ bool byte62_matrix(ggml_type type, int rows, int bpr) {
 // Adapted from ggml-cuda/mmq.cuh and mmq-load-tiles.cuh, MIT license
 // Copyright (c) 2023-2026 The ggml authors (see third_party/ggml/LICENSE).
 // Same gfx906 DP4A shared tiles, K order, dot and writeback. The two 8-byte halves
-// feed consecutive 256-wide MMQ tiles, not different output rows.
+// feed one 256-wide MMQ tile. No half-line reread in the next K iteration.
 template<int J>
 __device__ __forceinline__ void byte62_tile(const void* weights, int row, const int* y,
         const int* ids, float* dst, int total, int ld, int left, int bpr) {
@@ -27,23 +27,26 @@ __device__ __forceinline__ void byte62_tile(const void* weights, int row, const 
     int* tx = ty + GGML_PAD(J * MMQ_TILE_Y_K, nth);
     auto* df = reinterpret_cast<float*>(tx + txs.qs);
     const int tid = threadIdx.y * 64 + threadIdx.x;
-    const auto* qs = static_cast<const int2*>(weights);
-    const auto* scales = reinterpret_cast<const half*>(weights);
+    const auto* qs = static_cast<const int4*>(weights);
+    const auto* scales = reinterpret_cast<const half2*>(weights);
     float sum[J * I / nth] = {};
     for (int k = 0; k < bpr; k += 8) {
-        const int half_tile = (k >> 3) & 1;
 #pragma unroll
-        for (int t = tid; t < I * 32; t += nth) {
-            const int i = t / 32, lane = t % 32;
-            const int stripe = ((row + i) * bpr + k) >> 4;
-            const int2 v = qs[(stripe * 64 + (stripe >> 3) * 32) + 2 * lane + half_tile];
+        for (int t = tid; t < I * 16; t += nth) {
+            const int i = t / 16, lane = t % 16;
+            const int stripe = ((row + i) * bpr + k) >> 3;
+            const int4 v = qs[stripe * 16 + (stripe >> 4) * 16 + lane];
             tx[i * 65 + 2 * lane] = v.x;
             tx[i * 65 + 2 * lane + 1] = v.y;
+            tx[i * 65 + 2 * lane + 32] = v.z;
+            tx[i * 65 + 2 * lane + 33] = v.w;
         }
 #pragma unroll
-        for (int t = tid; t < I * 8; t += nth) {
-            const int i = t / 8, stripe = ((row + i) * bpr + k) >> 4;
-            df[t + i / 4] = scales[(stripe >> 3) * 2176 + 2048 + (stripe & 7) * 16 + 2 * (t % 8) + half_tile];
+        for (int t = tid; t < I * 4; t += nth) {
+            const int i = t / 4, stripe = ((row + i) * bpr + k) >> 3;
+            const half2 v = scales[(stripe >> 4) * 1088 + 1024 + (stripe & 15) * 4 + t % 4];
+            df[i * 8 + i / 4 + t % 4] = __low2float(v);
+            df[i * 8 + i / 4 + t % 4 + 4] = __high2float(v);
         }
 #pragma unroll
         for (int h = 0; h < 2; ++h) {
