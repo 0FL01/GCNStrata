@@ -110,7 +110,7 @@ def prefill(engine, name, ids, reused, cancel=False):
         command = 'C'
 
 
-def decode(engine, tok, name, limit, expected=None):
+def decode(engine, tok, name, limit, expected=None, failures=None):
     output = Output(tok, [], allow_tools=False)
     ids, text = [], []
     start = perf_counter_ns()
@@ -125,19 +125,20 @@ def decode(engine, tok, name, limit, expected=None):
     answer = ''.join(text).strip()
     report(name, generated=len(ids), seconds=elapsed, tps=round(len(ids) / elapsed, 2),
            eos=ids[-1] == tok.eos, expected=expected, content=answer[:96])
-    if expected is not None:
-        check(ids[-1] == tok.eos and answer == expected, f'{name}: retrieval failed')
+    if expected is not None and (ids[-1] != tok.eos or answer != expected):
+        failures.append(name)
     check(not output.stopped, f'{name}: unexpected tool call')
     return ids
 
 
 def probe(engine, tok, source, prefix, questions, cursor):
+    failures = []
     base = prefill(engine, 'cold', prefix, 0)
     for name, index in [('A', 0), ('B', 1), ('replay_A', 0)]:
         suffix, expected = questions[index]
         prompt = prefix + suffix
         prefill(engine, 'branch_' + name, prompt, base)
-        generated = decode(engine, tok, name, 160, expected)
+        generated = decode(engine, tok, name, 160, expected, failures)
         if name == 'A':
             original = generated
     check(generated == original, 'rollback changed greedy tokens including reasoning')
@@ -151,7 +152,7 @@ def probe(engine, tok, source, prefix, questions, cursor):
     prompt = history + turn + passage(tok, source, cursor, size) + suffix
     committed = prefill(engine, 'cancel', prompt, len(history), cancel=True)
     prefill(engine, 'resume', prompt, committed)
-    history = prompt + decode(engine, tok, 'follow_up', 160, expected)
+    history = prompt + decode(engine, tok, 'follow_up', 160, expected, failures)
 
     # Capacity is a separate check, not a claim that filler is retrieval. End
     # on a real sampled token, never pad with EOS or count allocated slots.
@@ -160,7 +161,9 @@ def probe(engine, tok, source, prefix, questions, cursor):
     prefill(engine, 'continue', prompt, len(history))
     tail = decode(engine, tok, 'capacity', engine.ctx - len(prompt))
     check(len(prompt) + len(tail) == engine.ctx, 'early stop before full context')
-    report('pass', prompt=len(prompt), output=len(tail), total=engine.ctx)
+    report('filled', prompt=len(prompt), output=len(tail), total=engine.ctx, failed_retrieval=failures)
+    check(not failures, f'retrieval failed: {failures}')
+    report('pass')
 
 
 def main():

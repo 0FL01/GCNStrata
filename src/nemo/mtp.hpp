@@ -46,11 +46,11 @@ __global__ void row_norm(const float* x, const float* gain, float* out, float* r
 struct MTP {
     DSA dsa;
     MoE moe;
-    const void *head, *proj;
+    const void *proj;
     const float *eg, *hg, *attn_gain, *sc_gain, *ffn_gain, *head_gain;
     float *cat, *r, *x, *shortcut, *y, *work;
 
-    MTP(Layer& l, const void* head) : dsa(l), moe(l), head(head) {
+    explicit MTP(Layer& l) : dsa(l), moe(l) {
         // hidden is exactly the target LM-head input, after output_norm.
         proj = l.get("eh_proj.weight");
         eg = l.f32("enorm.weight");
@@ -67,12 +67,12 @@ struct MTP {
         work = l.workspace(128*3*width);
     }
 
-    void step(const float* hidden, const float* embed, int pos, float* logits, hipStream_t s) {
+    void step(const float* hidden, const float* embed, int pos, bool predict, hipStream_t s) {
         using namespace mtp_detail;
         pair_norm<<<2,256,0,s>>>(embed, hidden, eg, hg, cat);
         q8(proj, cat, r, 2*width, width, s);
         row_norm<<<1,256,0,s>>>(r, attn_gain, x, nullptr);
-        if (!logits) return dsa.append(x, pos, s);
+        if (!predict) return dsa.append(x, pos, s);
 
         // Router and latent experts see the pre-attention shortcut; only the
         // shared expert sees the post-attention FFN input.
@@ -81,13 +81,12 @@ struct MTP {
         row_norm<<<1,256,0,s>>>(y, ffn_gain, x, r);
         moe.run(shortcut, x, y, s);
         row_norm<<<1,256,0,s>>>(y, head_gain, x, r);
-        q8(head, x, logits, width, vocab, s);
     }
 
     void append_batch(const float* hidden, const float* embed, int pos, int n, hipStream_t s) {
         using namespace dsa_detail;
         if (!n) return;
-        if (n == 1) return step(hidden, embed, pos, nullptr, s);
+        if (n == 1) return step(hidden, embed, pos, false, s);
         // Reuse the concatenation buffer after projection. No DSA attention
         // or MoE batch runs here, so their shared workspace is available.
         float* projected = work + n*2*width;

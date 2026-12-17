@@ -178,6 +178,25 @@ void dump(int pos, const char* tag, int idx, const float* p, int n, hipStream_t 
     out.close();
 }
 
+// Single-row shortcut has no dependency on the current mixer. Its source
+// must be materialized before the mixer mutates the three residual lanes.
+// A stage owns a pair of events because it issues blocks in order and joins
+// every branch before beginning the next one.
+struct Fork {
+    hipStream_t stream{};
+    hipEvent_t ready{}, done{};
+    Fork() {
+        HIP_OK(hipStreamCreateWithFlags(&stream,hipStreamNonBlocking));
+        HIP_OK(hipEventCreateWithFlags(&ready,hipEventDisableTiming));
+        HIP_OK(hipEventCreateWithFlags(&done,hipEventDisableTiming));
+    }
+    ~Fork() {
+        (void)hipStreamDestroy(stream);
+        (void)hipEventDestroy(ready);
+        (void)hipEventDestroy(done);
+    }
+};
+
 struct Block {
     int idx;
     Layer l;
@@ -203,8 +222,14 @@ struct Block {
         }
         if (dense || moe) ffn=std::make_unique<Residual>(l,"ffn");
     }
-    void run(float* r, int pos, int n, hipStream_t s) {
+    void run(float* r, int pos, int n, hipStream_t s, Fork* fork) {
         if (moe) norm<<<n,256,0,s>>>(r,sc_read,sc_gain,shortcut);
+        if (moe && n==1 && fork) {
+            HIP_OK(hipEventRecord(fork->ready,s));
+            HIP_OK(hipStreamWaitEvent(fork->stream,fork->ready,0));
+            moe->route(shortcut,fork->stream);
+            HIP_OK(hipEventRecord(fork->done,fork->stream));
+        }
         if (mixer) {
             mixer->input(r,x,s,n);
             if (n==1) {
@@ -219,6 +244,7 @@ struct Block {
             ffn->input(r,x,s,n);
             if (n==1) {
                 if (dense) dense->run(x,y,s);
+                else if (fork) moe->finish(x,y,s,fork->done);
                 else moe->run(shortcut,x,y,s);
             } else if (dense) dense->batch(x,y,n,s);
             else moe->batch(shortcut,x,y,n,s);
@@ -234,6 +260,7 @@ struct Stage {
     int device;
     hipStream_t stream{};
     Layer global;
+    std::unique_ptr<Fork> fork;
     std::vector<std::unique_ptr<Block>> blocks;
     float *r, *hidden=nullptr, *logits=nullptr;
     float *scratch=nullptr,*dot_buf=nullptr;
@@ -248,6 +275,7 @@ struct Stage {
         HIP_OK(hipGetDeviceProperties(&prop,d));
         if (std::string(prop.gcnArchName).substr(0,6)!="gfx906") throw std::runtime_error("expected gfx906");
         HIP_OK(hipStreamCreateWithFlags(&stream,hipStreamNonBlocking));
+        if (!use_dot && std::getenv("NEMO_FORK")) fork=std::make_unique<Fork>();
         r=global.alloc(tile_rows*wide);
         scratch=global.alloc(scratch_words);
         if (use_dot) dot_buf=global.alloc(2000000);
@@ -291,7 +319,7 @@ struct Stage {
             embedding<<<dim3(12,n),256,0,s>>>(table,ids,r);
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"embed",-1,r+t*wide,wide,s);
         } else HIP_OK(hipMemcpyAsync(r,input,n*wide*4,hipMemcpyHostToDevice,s));
-        for (auto& b : blocks) b->run(r,pos,n,s);
+        for (auto& b : blocks) b->run(r,pos,n,s,fork.get());
         if (device!=3) HIP_OK(hipMemcpyAsync(output,r,n*wide*4,hipMemcpyDeviceToHost,s));
         else {
             if (output) {
@@ -341,7 +369,7 @@ struct Session {
         for (int d=0; d<4; ++d) stages[d]=std::make_unique<Stage>(m,d,ctx);
         if (use_mtp) {
             stages[2]->select();
-            draft=std::make_unique<Lookahead>(m,ctx,*stages[2]);
+            draft=std::make_unique<Lookahead>(m,ctx,*stages[2],*stages[3]);
         }
         const size_t words=3*batch*wide+(draft?(batch+1)*width:0);
         HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),words*4,hipHostMallocPortable));

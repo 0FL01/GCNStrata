@@ -410,12 +410,13 @@ struct MoE {
         q8(expand, z, routed, latent, embed, s);
     }
 
-    // If route used a different stream, caller must join it before finish.
-    void finish(const float* normalized_ffn, float* y, hipStream_t s) {
+    // A concurrent route is consumed only by add_route.
+    void finish(const float* normalized_ffn, float* y, hipStream_t s, hipEvent_t ready=nullptr) {
         using namespace moe_detail;
         q8(shared_up, normalized_ffn, shared_h, embed, hidden, s);
         activate_rows<<<hidden/256, 256, 0, s>>>(shared_h);
         q8(shared_down, shared_h, y, hidden, embed, s);
+        if (ready) HIP_OK(hipStreamWaitEvent(s,ready,0));
         add_route<<<embed/256, 256, 0, s>>>(routed, y);
     }
 

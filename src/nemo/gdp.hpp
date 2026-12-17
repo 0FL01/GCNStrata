@@ -142,6 +142,8 @@ __global__ void gate_norm(float* output, const float* gate, const float* weight)
     const float inv = rsqrtf(sum64(z * z) / dv + 1e-5f);
     output[i] = z * inv * weight[i % nv];
 }
+
+#include "gdp_projection.hpp"
 } // namespace gdp_detail
 
 struct GDP {
@@ -176,14 +178,26 @@ struct GDP {
         scratch = l.workspace(128 * (2 * channels + heads + steps * heads + nv));
     }
 
+    template<int Rows, int Unroll>
+    void project_input(const float* x, hipStream_t s) {
+        using namespace gdp_detail;
+        project<Rows, Unroll><<<projection_rows / (4 * Rows), 256, 0, s>>>(
+            wq, wk, wv, wd, wb, wg, reinterpret_cast<const plane_detail::Inputs*>(x),
+            qkv, decay, beta, gate);
+    }
+
     void run(const float* x, float* y, int /*pos*/, hipStream_t s) {
         using namespace gdp_detail;
-        q8(wq, x, qkv, 3072, nq, s);
-        q8(wk, x, qkv + nq, 3072, nk, s);
-        q8(wv, x, qkv + nq + nk, 3072, steps * nv, s);
-        q8(wd, x, decay, 3072, heads, s);
-        q8(wb, x, beta, 3072, steps * heads, s);
-        q8(wg, x, gate, 3072, nv, s);
+        if (fuse_projection) {
+            project_input<2, 2>(x, s);
+        } else {
+            q8(wq, x, qkv, 3072, nq, s);
+            q8(wk, x, qkv + nq, 3072, nk, s);
+            q8(wv, x, qkv + nq + nk, 3072, steps * nv, s);
+            q8(wd, x, decay, 3072, heads, s);
+            q8(wb, x, beta, 3072, steps * heads, s);
+            q8(wg, x, gate, 3072, nv, s);
+        }
         prepare<false><<<conv_waves + 2, 64, 0, s>>>(qkv, history, cq, ck, cv, decay, beta, a_log, dt_bias, nullptr);
         recur<false><<<nv, 64, 0, s>>>(matrix, qkv, decay, beta, output, 1);
         gate_norm<<<heads, 64, 0, s>>>(output, gate, norm);

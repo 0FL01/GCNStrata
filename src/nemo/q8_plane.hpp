@@ -14,7 +14,7 @@ __global__ void split(const QBlock* src, Octet* q, __half* d, int count) {
 }
 
 // Same eight products per lane, scale FMA and wave tree as q8_rows.
-// Share activation loads across two rows only on the large vocabulary grid.
+// Share activation loads across two rows on large grids.
 template<int Rows, int Unroll>
 __global__ void rows(const Octet* __restrict__ q, const __half* __restrict__ d,
                      const Inputs* __restrict__ x, float* __restrict__ y, int n, int out) {
@@ -71,7 +71,7 @@ void q8_plane(const void* w, const float* x, float* y, int in, int out, hipStrea
     auto* q = static_cast<const Octet*>(w);
     auto* d = reinterpret_cast<const __half*>(q + size_t(out)*(in/8));
     auto* a = reinterpret_cast<const Inputs*>(x);
-    if (in == width && out == vocab)
+    if (out>=128 && !(out%8))
         rows<2,2><<<(out+7)/8,256,0,s>>>(q,d,a,y,in/8,out);
     else
         rows<1,3><<<(out+3)/4,256,0,s>>>(q,d,a,y,in/8,out);
