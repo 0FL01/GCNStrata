@@ -2,7 +2,7 @@
 #include <hip/hip_runtime.h>
 #include <hip/hip_fp16.h>
 #include <algorithm>
-#include <atomic>
+#include <future>
 #include <thread>
 #include <mutex>
 #include <condition_variable>
@@ -154,6 +154,7 @@ struct Residual {
 #include "gdp.hpp"
 #include "dsa.hpp"
 #include "moe.hpp"
+#include "mtp.hpp"
 
 // Optional per-position dumps in the format of tools/nemo_oracle.
 const char* trace = std::getenv("NEMO_TRACE");
@@ -221,6 +222,7 @@ struct Block {
     }
 };
 
+const bool use_mtp = std::getenv("NEMO_MTP") != nullptr;
 constexpr int cuts[] = {0,13,22,31,44}; // seven complete expert banks per stage
 struct Stage {
     int device;
@@ -228,6 +230,8 @@ struct Stage {
     Layer global;
     std::vector<std::unique_ptr<Block>> blocks;
     float *r, *hidden=nullptr, *logits=nullptr;
+    float* scratch=nullptr;
+    std::vector<std::pair<Span,float*>> shadow;
     int* ids=nullptr;
     const QBlock* table=nullptr;
     const float *read=nullptr, *gain=nullptr;
@@ -239,14 +243,18 @@ struct Stage {
         if (std::string(prop.gcnArchName).substr(0,6)!="gfx906") throw std::runtime_error("expected gfx906");
         HIP_OK(hipStreamCreateWithFlags(&stream,hipStreamNonBlocking));
         r=global.alloc(tile_rows*wide);
-        auto* scratch=global.alloc(scratch_words);
+        scratch=global.alloc(scratch_words);
         auto* buf=global.alloc(tile_rows*wide);
         if (!d) ids=static_cast<int*>(global.reserve(tile_rows*sizeof(int)));
         if (!d) table=static_cast<const QBlock*>(global.get("token_embd.weight"));
         for (int i=cuts[d]; i<cuts[d+1]; ++i) blocks.push_back(std::make_unique<Block>(m,i,ctx,scratch,buf));
+        if (use_mtp && d<3) {
+            for (auto& b:blocks) for (Span h:b->l.states)
+                shadow.push_back({h,global.alloc(h.count)});
+        }
         if (d==3) {
             read=global.f32("output_wide_read.weight"); gain=global.f32("output_norm.weight");
-            head=global.get("output.weight"); hidden=global.alloc(width); logits=global.alloc(vocab);
+            head=global.get("output.weight"); hidden=global.alloc(tile_rows*width); logits=global.alloc(vocab);
         }
         HIP_OK(hipDeviceSynchronize());
         size_t free, total;
@@ -257,6 +265,15 @@ struct Stage {
     ~Stage() {
         (void)hipSetDevice(device);
         (void)hipStreamDestroy(stream);
+    }
+    void branch(bool restore) {
+        select();
+        for (auto [state,copy]:shadow) {
+            auto* p=state.ptr;
+            if (restore) std::swap(p,copy);
+            HIP_OK(hipMemcpyAsync(copy,p,state.count*4,hipMemcpyDeviceToDevice,stream));
+        }
+        if (restore) HIP_OK(hipStreamSynchronize(stream));
     }
     // Transfer only three 3072-wide vectors per edge. Pinned bounce buffers
     // avoid depending on P2P access across the host's two PCIe switches.
@@ -269,22 +286,31 @@ struct Stage {
         } else HIP_OK(hipMemcpyAsync(r,input,n*wide*4,hipMemcpyHostToDevice,s));
         for (auto& b : blocks) b->run(r,pos,n,s);
         if (device!=3) HIP_OK(hipMemcpyAsync(output,r,n*wide*4,hipMemcpyDeviceToHost,s));
-        else for (int t=trace?0:(last?n-1:n);t<n;++t) {
-            norm<<<1,256,0,s>>>(r+t*wide,read,gain,hidden);
-            dump(pos+t,"norm",-1,hidden,width,s);
-            q8(head,hidden,logits,width,vocab,s);
-            dump(pos+t,"logits",-1,logits,vocab,s);
+        else {
+            if (output) {
+                norm<<<n,256,0,s>>>(r,read,gain,hidden);
+                HIP_OK(hipMemcpyAsync(output,hidden,n*width*4,hipMemcpyDeviceToHost,s));
+            }
+            for (int t=trace?0:(last?n-1:n);t<n;++t) {
+                float* row=hidden+t*width;
+                if (!output) norm<<<1,256,0,s>>>(r+t*wide,read,gain,row);
+                dump(pos+t,"norm",-1,row,width,s);
+                q8(head,row,logits,width,vocab,s);
+                dump(pos+t,"logits",-1,logits,vocab,s);
+            }
         }
         HIP_OK(hipGetLastError());
         HIP_OK(hipStreamSynchronize(s));
     }
 };
 
+#include "lookahead.hpp"
+
 // A check point stores the whole recurrent state but no duplicate KV rows.
 // Snapshots belong to a single lineage. Trim descendants *before* appending.
 struct Checkpoint {
     int pos;
-    std::vector<float> state, scores;
+    std::vector<float> state, scores, hidden;
 };
 using Tokens = std::vector<int>;
 struct Session {
@@ -293,6 +319,9 @@ struct Session {
     static constexpr int batch = 1024;
     int micro = planes ? tile_rows : 1;
     float* pinned=nullptr;
+    float* previous=nullptr;
+    std::unique_ptr<Lookahead> draft;
+    int tentative=-1;
     Tokens tokens;
     std::vector<float> scores;
     std::deque<Checkpoint> snapshots;
@@ -303,7 +332,13 @@ struct Session {
         HIP_OK(hipGetDeviceCount(&n));
         if (n!=4) throw std::runtime_error("expected four visible GPUs");
         for (int d=0; d<4; ++d) stages[d]=std::make_unique<Stage>(m,d,ctx);
-        HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),3*batch*wide*4,hipHostMallocPortable));
+        if (use_mtp) {
+            stages[2]->select();
+            draft=std::make_unique<Lookahead>(m,ctx,*stages[2]);
+        }
+        const size_t words=3*batch*wide+(draft?(batch+1)*width:0);
+        HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),words*4,hipHostMallocPortable));
+        if (draft) previous=pinned+3*batch*wide;
     }
     ~Session() { if (pinned) (void)hipHostFree(pinned); }
     template<typename F> void history(F fn) {
@@ -316,7 +351,8 @@ struct Session {
         int pos=int(tokens.size());
         if (!pos || (!snapshots.empty() && snapshots.back().pos==pos)) return;
         if (snapshots.size()==6) snapshots.pop_front();
-        Checkpoint cp{pos,{},scores};
+        Checkpoint cp{pos,{},scores,{}};
+        if (draft) cp.hidden.assign(previous,previous+width);
         cp.state.reserve(32*(1536*128+3*16896));
         history([&](Span h) {
             auto k=cp.state.size(); cp.state.resize(k+h.count);
@@ -324,7 +360,13 @@ struct Session {
         });
         snapshots.emplace_back(std::move(cp));
     }
+    void discard() {
+        if (tentative<0) return;
+        for (int d=0;d<3;++d) stages[d]->branch(true);
+        tentative=-1;
+    }
     void rewind(int common) {
+        discard();
         if (common>0 && common==int(tokens.size())) return;
         while (!snapshots.empty() && snapshots.back().pos>common) snapshots.pop_back();
         Checkpoint* cp=snapshots.empty()?nullptr:&snapshots.back();
@@ -336,7 +378,10 @@ struct Session {
         });
         for (auto& stage:stages) { stage->select(); HIP_OK(hipDeviceSynchronize()); }
         tokens.resize(cp?cp->pos:0);
-        if (cp) scores=cp->scores;
+        if (cp) {
+            scores=cp->scores;
+            if (draft) std::copy(cp->hidden.begin(),cp->hidden.end(),previous);
+        }
     }
     void forward(const int* ids, int count) {
         int base=int(tokens.size());
@@ -357,7 +402,7 @@ struct Session {
                         if (failure) return;
                     }
                     auto edge=[&](int j){return pinned+(j*batch+i)*wide;};
-                    stage.step(ids+i,base+i,n,d?edge(d-1):nullptr,d==3?nullptr:edge(d),i+n==count);
+                    stage.step(ids+i,base+i,n,d?edge(d-1):nullptr,d==3?(draft?previous+(i+1)*width:nullptr):edge(d),i+n==count);
                     if (count>micro) {
                         { std::lock_guard<std::mutex> g(lock); done[d]=i+n; }
                         changed.notify_all();
@@ -371,14 +416,87 @@ struct Session {
         if (count<=micro) {
             for (int d=0;d<4 && !failure;++d) worker(d);
         } else {
-            std::thread a(worker,0),b(worker,1),c(worker,2);
-            worker(3);
-            a.join(); b.join(); c.join();
+            std::array<std::thread,3> workers;
+            try {
+                for (int d=0;d<3;++d) workers[d]=std::thread(worker,d);
+                worker(3);
+            } catch (...) {
+                { std::lock_guard<std::mutex> g(lock); failure=std::current_exception(); }
+                changed.notify_all();
+            }
+            for (auto& thread:workers) if (thread.joinable()) thread.join();
         }
         if (failure) std::rethrow_exception(failure);
+        if (draft) {
+            // hidden[t-1] and embed[t] produce MTP cache row t-1; no BOS pair.
+            for (int i=base?0:1;i<count;) {
+                int n=std::min(count-i,micro);
+                draft->append(previous+i*width,ids+i,base+i-1,n);
+                i+=n;
+            }
+        }
+        commit(ids,count);
+    }
+    void commit(const int* ids, int count) {
+        stages[3]->select();
+        if (draft) std::copy_n(previous+count*width,width,previous);
         HIP_OK(hipMemcpy(scores.data(),stages[3]->logits,vocab*4,hipMemcpyDeviceToHost));
         for (float f:scores) if (!std::isfinite(f)) throw std::runtime_error("nonfinite logits");
         tokens.insert(tokens.end(),ids,ids+count);
+    }
+    void decode(int id) {
+        if (!draft) return forward(&id,1);
+        int pos=int(tokens.size());
+        bool hit=tentative==id;
+        if (tentative>=0) draft->observe(hit);
+        if (!hit) discard();
+        tentative=-1;
+        // On a hit, the first three stages already own the new state and
+        // edge(2) is its exact handoff. No sampled token is ever substituted.
+        auto edge=[&](int d){return pinned+d*batch*wide;};
+        if (hit || !draft->enabled() || pos+1>=ctx || trace) {
+            if (!hit && !trace) return forward(&id,1);
+            if (trace) draft->predict(previous,id,pos-1);
+            else draft->append(previous,&id,pos-1,1);
+            for (int d=hit?3:0;d<4;++d) {
+                stages[d]->select();
+                stages[d]->step(&id,pos,1,d?edge(d-1):nullptr,d==3?previous+width:edge(d),true);
+            }
+        } else {
+            // Predict on GPU 2 while 0 and 1 execute the real token. Then
+            // feed the provisional token down the empty stages behind it.
+            // Distinct pinned slots protect the handoffs still in flight.
+            std::mutex lock;
+            std::condition_variable changed;
+            int done=0;
+            auto task=std::async(std::launch::async,[&] {
+                int guess=draft->predict(previous,id,pos-1);
+                for (int d=0;d<3;++d) {
+                    std::unique_lock<std::mutex> g(lock);
+                    changed.wait(g,[&]{return done<0 || done>d;});
+                    if (done<0) return -1;
+                    g.unlock();
+                    stages[d]->branch(false);
+                    stages[d]->step(&guess,pos+1,1,d?edge(d-1)+wide:nullptr,edge(d)+wide,false);
+                }
+                return guess;
+            });
+            try {
+                for (int d=0;d<4;++d) {
+                    stages[d]->select();
+                    stages[d]->step(&id,pos,1,d?edge(d-1):nullptr,d==3?previous+width:edge(d),true);
+                    { std::lock_guard<std::mutex> g(lock); done=d+1; }
+                    changed.notify_one();
+                }
+            } catch (...) {
+                { std::lock_guard<std::mutex> g(lock); done=-1; }
+                changed.notify_one();
+                throw;
+            }
+            tentative=task.get();
+            std::copy_n(edge(2)+wide,wide,edge(2));
+        }
+        commit(&id,1);
     }
     int begin_prompt(const Tokens& ids) {
         int common=int(std::mismatch(tokens.begin(),tokens.end(),ids.begin(),ids.end()).first-tokens.begin());
@@ -420,11 +538,10 @@ void serve(Session& session) {
     int reused=0;
     while (std::getline(std::cin,line)) {
         std::istringstream in(line); std::string cmd; in>>cmd;
-        if (cmd=="Q") break;
-        if (cmd=="R") { pending.clear(); session.rewind(0); std::cout<<"OK"<<std::endl; continue; }
-        if (cmd=="X") { pending.clear(); std::cout<<"OK 0"<<std::endl; continue; }
+        if (cmd=="Q" && end(in)) break;
+        if (cmd=="R" && end(in)) { pending.clear(); session.rewind(0); std::cout<<"OK"<<std::endl; continue; }
+        if (cmd=="X" && end(in)) { pending.clear(); std::cout<<"OK 0"<<std::endl; continue; }
         if (cmd=="P") {
-            pending.clear();
             Tokens ids; int id;
             while (!end(in)) {
                 if (!(in>>id) || id<0 || id>=vocab || int(ids.size())>=session.ctx) { ids.clear(); break; }
@@ -436,7 +553,7 @@ void serve(Session& session) {
                 cmd="C";
             }
         }
-        if (cmd=="C" && !pending.empty()) {
+        if (cmd=="C" && end(in) && !pending.empty()) {
             if (session.advance(pending)) {
                 pending.clear();
                 std::cout<<"OK "<<reused<<std::endl;
@@ -447,7 +564,7 @@ void serve(Session& session) {
             double temp,p; int k; uint64_t seed;
             if ((in>>temp>>p>>k>>seed) && end(in) && std::isfinite(temp) && temp>=0 && p>0 && p<=1 && k>=0 && k<=vocab) {
                 int id=session.sample(temp,p,k,seed);
-                session.forward(&id,1);
+                session.decode(id);
                 std::cout<<"T "<<id<<std::endl; continue;
             }
         }

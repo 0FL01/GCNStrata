@@ -17,7 +17,7 @@ def compare(reference, candidate):
             raise ValueError(f'bad trace: {path.name}')
         rel = np.sqrt(np.sum((ref-test)**2) / max(np.sum(ref**2), 1e-30))
         metrics[tag].append((rel, np.max(np.abs(ref-test))))
-        if tag == 'logits':
+        if tag in ('logits', 'mtp'):
             a = ref - np.max(ref)
             b = test - np.max(test)
             p = np.exp(a) / np.sum(np.exp(a))

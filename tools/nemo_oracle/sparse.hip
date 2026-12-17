@@ -1,0 +1,142 @@
+// From repo root: hipcc -O3 -std=c++17 --offload-arch=gfx906 -Iinclude -pthread tools/nemo_oracle/sparse.hip -o nemo-sparse
+#define main nemo_main
+#include "../../src/nemo/main.hip"
+#undef main
+
+namespace {
+using nemo::check;
+using namespace nemo::dsa_detail;
+
+struct Device {
+    std::vector<void*> allocations;
+    ~Device() { for (auto p : allocations) (void)hipFree(p); }
+    template<class T> T* alloc(size_t n) {
+        void* p;
+        HIP_OK(hipMalloc(&p, n*sizeof(T)));
+        allocations.push_back(p);
+        return static_cast<T*>(p);
+    }
+    template<class T> T* upload(const std::vector<T>& v) {
+        T* p = alloc<T>(v.size());
+        HIP_OK(hipMemcpy(p, v.data(), v.size()*sizeof(T), hipMemcpyHostToDevice));
+        return p;
+    }
+};
+
+std::vector<int> reference_ids(int n, const Element* index, const float* iq, const float* iw) {
+    std::vector<double> score(n);
+    std::vector<int> ids(n);
+    std::iota(ids.begin(), ids.end(), 0);
+    for (int i = 0; i < n; ++i) {
+        for (int h = 0; h < ih; ++h) {
+            double dot = 0;
+            for (int j = 0; j < idim; ++j) dot += double(index[i*idim+j])*iq[h*idim+j];
+            score[i] += std::max(0., dot)*iw[h]; // omit common positive scale
+        }
+    }
+    std::partial_sort(ids.begin(), ids.begin()+top, ids.end(), [&](int a, int b) {
+        return score[a] == score[b] ? a < b : score[a] > score[b];
+    });
+    ids.resize(top);
+    // The device emits winners in position order, then earliest cutoff ties.
+    const double cut = score[ids.back()];
+    auto ties = std::find_if(ids.begin(), ids.end(), [&](int i) { return score[i] == cut; });
+    std::sort(ids.begin(), ties);
+    return ids;
+}
+
+void probe(int first, int dense) {
+    constexpr int sparse = 3, width = heads*dim;
+    const int rows = dense+sparse, last = first+rows-1;
+    std::mt19937 rng(906);
+    auto sample = [&] { return int(rng() >> 28)-8; };
+    std::vector<Element> cache(last*2*dim), index(last*idim);
+    std::vector<float> q(rows*width), iq(sparse*ih*idim);
+    for (auto& x : cache) x = sample()/4.f;
+    for (auto& x : q) x = sample()/4.f;
+    for (auto& x : index) x = sample();
+    for (auto& x : iq) x = sample();
+    // Multiplied by the kernel's FP32 scale, this rounds to exactly one.
+    // Integer dots and signed power-of-two coefficients keep all ties exact.
+    const float unit = 22.62741851806640625f;
+    const std::vector<float> iw = {unit, -unit, 2*unit, -4*unit, -unit, 2*unit, -unit, unit, 0, 0, 0, 0};
+    // Current and future keys outrank ordinary keys in both non-tied queries.
+    for (int i = last-sparse; i < last; ++i) {
+        std::fill_n(index.data()+i*idim, idim, Element(0));
+        index[i*idim] = 1024*(i-last+sparse+1);
+    }
+    for (int h = 0; h < 2*ih; ++h) iq[h*idim] = iw[h] > 0 ? 8 : -8;
+
+    Device dev;
+    auto* kv = reinterpret_cast<float*>(dev.upload(cache));
+    auto* idx = reinterpret_cast<float*>(dev.upload(index));
+    auto* query = dev.upload(q);
+    auto* out = dev.alloc<float>(q.size());
+    auto* ids = dev.alloc<int>(sparse*top);
+    HIP_OK(hipMemset(ids, 0xff, sparse*top*sizeof(int)));
+    HIP_OK(hipMemset(out, 0xff, q.size()*sizeof(float)));
+    // Force attention to split the three sparse rows into 2 + 1.
+    constexpr int available = 2*heads*(top/tile)*stride;
+    auto* parts = dev.alloc<float>(available);
+    if (dense) nemo::DSA::attend_rows(query, kv, nullptr, out, first, dense, parts, available, nullptr);
+    nemo::DSA::select_rows(idx, dev.upload(iq), dev.upload(iw),
+        dev.alloc<unsigned>(sparse*((last+31)/32*32)), dev.alloc<unsigned>(sparse*65536),
+        dev.alloc<unsigned>(2*sparse), ids, first+dense, sparse, nullptr);
+    HIP_OK(hipGetLastError());
+    std::vector<int> got(sparse*top);
+    HIP_OK(hipMemcpy(got.data(), ids, got.size()*sizeof(int), hipMemcpyDeviceToHost));
+    std::vector<std::vector<int>> expected(rows);
+    for (int r = 0; r < rows; ++r) {
+        const int n = first+r, s = r-dense;
+        if (s < 0) {
+            expected[r].resize(n);
+            std::iota(expected[r].begin(), expected[r].end(), 0);
+            continue;
+        }
+        expected[r] = reference_ids(n, index.data(), iq.data()+s*ih*idim, iw.data()+s*ih);
+        for (int i = 0; i < top; ++i) if (got[s*top+i] != expected[r][i]) {
+            std::fprintf(stderr, "n=%d slot=%d got=%d expected=%d\n", n, i, got[s*top+i], expected[r][i]);
+            throw std::runtime_error("selection mismatch");
+        }
+    }
+    nemo::DSA::attend_rows(query+dense*width, kv, ids, out+dense*width, first+dense, sparse,
+                           parts, available, nullptr);
+    HIP_OK(hipGetLastError());
+    std::vector<float> result(q.size());
+    HIP_OK(hipMemcpy(result.data(), out, result.size()*sizeof(float), hipMemcpyDeviceToHost));
+    for (int r = 0; r < rows; ++r) {
+        double worst = 0;
+        for (int h = 0; h < heads; ++h) {
+            const int offset = r*width+h*dim;
+            double mass = 0, acc[dim] = {};
+            for (int id : expected[r]) {
+                const auto* k = cache.data()+id*2*dim;
+                double dot = 0;
+                for (int j = 0; j < dim; ++j) dot += double(k[j])*q[offset+j];
+                const double p = std::exp(dot/std::sqrt(double(dim))); // bounded by exp(64)
+                mass += p;
+                for (int j = 0; j < dim; ++j) acc[j] += p*double(k[dim+j]);
+            }
+            for (int j = 0; j < dim; ++j) {
+                const double ref = acc[j]/mass, actual = result[offset+j];
+                const double err = std::abs(actual-ref);
+                if (!(err <= 2e-5)) {
+                    std::fprintf(stderr, "n=%d head=%d d=%d got=%.9g expected=%.9g\n", first+r,h,j,actual,ref);
+                    throw std::runtime_error("attention mismatch");
+                }
+                worst = std::max(worst, err);
+            }
+        }
+        std::printf("n=%d %s max_abs=%.3g\n", first+r, r < dense ? "dense" : "ids=exact", worst);
+    }
+}
+} // namespace
+
+int main() try {
+    probe(2047, 2);
+    probe(349998, 0);
+    return 0;
+} catch (const std::exception& e) {
+    std::fprintf(stderr, "%s\n", e.what());
+    return 1;
+}

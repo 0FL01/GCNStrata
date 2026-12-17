@@ -38,6 +38,11 @@ int main(int argc, char **argv) {
             token = strtol(arg, &end, 10);
             if (end == arg || *end || token < 0 || token >= DS4_N_VOCAB) ds4_die("invalid token ID");
         }
+        if (p && getenv("NEMO_MTP")) {
+            if (!state.last_h) ds4_die("MTP missing from reference");
+            mistral5_ref_mtp_predict(&model, &weights, &state, state.last_h, token, logits);
+            dump_row(p, "mtp", -1, logits, DS4_N_VOCAB);
+        }
         mistral5_ref_forward_token(&model, &weights, &state, token, p, logits);
         dump_row(p, "logits", -1, logits, DS4_N_VOCAB);
         best = 0;
