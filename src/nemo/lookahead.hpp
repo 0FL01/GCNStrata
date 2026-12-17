@@ -30,6 +30,11 @@ struct Lookahead {
         mtp(layer),
         table(static_cast<const QBlock*>(model.data("token_embd.weight"))),
         rows(tile_rows*blocks),scores(vocab) {
+        // Unlike the device-resident target, the draft gathers one GGUF
+        // embedding per input ID on the host. Lock only this tensor; the
+        // Model mapping outlives all streams and munmap releases the lock.
+        if (std::getenv("NEMO_LOCK_EMBED") && ::mlock(table,model.bytes("token_embd.weight")))
+            throw std::runtime_error("Nemo: cannot lock MTP embedding table");
         if (use_dot) dot_buf=layer.alloc(2000000);
         encoded=static_cast<QBlock*>(layer.reserve(rows.size()*sizeof(QBlock)));
         h=layer.alloc(tile_rows*width); e=layer.alloc(tile_rows*width);

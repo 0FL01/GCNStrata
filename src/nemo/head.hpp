@@ -65,6 +65,14 @@ struct SplitHead {
         }
         return winner*rows+best[winner].id;
     }
+    int sample_full(int winner, double* host, double temp, uint64_t seed) const {
+        std::array<cdf_detail::Shard,4> shards;
+        for (int d=0;d<4;++d) {
+            const auto& p=part[d];
+            shards[d]={d,p.stream,p.scores,p.picks};
+        }
+        return cdf_detail::sample(shards,best[winner/rows].score,host,temp,seed);
+    }
     void gather(float* scores) {
         for (int d=0;d<4;++d) {
             HIP_OK(hipSetDevice(d));

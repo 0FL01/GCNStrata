@@ -1,6 +1,7 @@
 // Mistral 5 Nano, gfx906. One session owns the graph and its canonical prefix.
 #include <hip/hip_runtime.h>
 #include <hip/hip_fp16.h>
+#include <sys/mman.h>
 #include <algorithm>
 #include <future>
 #include <thread>
@@ -385,6 +386,7 @@ struct Stage {
 };
 
 #include "top1.hpp"
+#include "cdf.hpp"
 #include "head.hpp"
 #include "lookahead.hpp"
 
@@ -403,6 +405,7 @@ struct Session {
     int micro = planes ? tile_rows : 1;
     float* pinned=nullptr;
     float* previous=nullptr;
+    double* cdf_host=nullptr;
     std::unique_ptr<SplitHead> split;
     std::unique_ptr<Lookahead> draft;
     top_detail::Best* top_buffer=nullptr;
@@ -441,12 +444,14 @@ struct Session {
             owner.select();
             if (pipe_kv) draft->mtp.work=draft->layer.alloc(tile_rows*3*width);
         }
-        if (!split && top_detail::enabled) {
+        if (!split && (top_detail::enabled || cdf_detail::enabled)) {
             stages[3]->select();
             top_buffer=static_cast<top_detail::Best*>(stages[3]->global.reserve((vocab/256+1)*sizeof(top_detail::Best)));
         }
         const size_t words=3*batch*wide+(draft?(batch+1)*width:0);
-        HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),words*4,hipHostMallocPortable));
+        const size_t extra=cdf_detail::enabled ? cdf_detail::host_bytes : 0;
+        HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),words*4+extra,hipHostMallocPortable));
+        if (extra) cdf_host=reinterpret_cast<double*>(pinned+words);
         if (draft) previous=pinned+3*batch*wide;
     }
     ~Session() {
@@ -702,6 +707,18 @@ struct Session {
     int sample(double temp, double p, int k, uint64_t seed, double min_p) {
         if (device_winner>=0) {
             if (!temp || k==1) return device_winner;
+            // Restored checkpoints have host scores only. Never read a stale
+            // projection, including the shared draft/target SplitHead buffers.
+            if (cdf_host && temp>0 && !k && p==1 && !min_p) {
+                int id;
+                if (split) id=split->sample_full(device_winner,cdf_host,temp,seed);
+                else {
+                    auto& tail=*stages[3];
+                    const cdf_detail::Shard shard{tail.device,tail.stream,tail.logits,top_buffer};
+                    id=cdf_detail::sample(std::array{shard},0,cdf_host,temp,seed);
+                }
+                if (id>=0) return id;
+            }
             materialize();
         }
         return sample_cpu(scores,temp,p,k,seed,min_p);
