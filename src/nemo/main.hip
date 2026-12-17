@@ -402,7 +402,50 @@ const bool state_test=[] {
     const char* p=std::getenv("NEMO_STATE_TEST");
     return p && p[0]=='1' && !p[1];
 }();
+// Lab-only overlapping forecasts. Score only actual S draws, never a draft
+// winner or a prompt continuation. Drop unresolved suffixes at turn boundaries.
+struct RecursiveTrace {
+    const bool enabled=[] {
+        const char* p=std::getenv("NEMO_RECURSIVE_TRACE");
+        return p && p[0]=='1' && !p[1];
+    }();
+    struct Turn {
+        int draws=0, trials=0, hits=0, eligible=0, correct=0, fresh=0, disagree=0;
+        int second=-1, due=-1;
+        int run=0, longest=0, pair_run=0, pair_longest=0;
+    } t;
+    void draw(int actual, int anchored) {
+        ++t.draws;
+        if (anchored<0) return;
+        ++t.trials;
+        const bool hit=actual==anchored;
+        t.hits+=hit;
+        t.run=hit ? t.run+1 : 0;
+        t.longest=std::max(t.longest,t.run);
+        // due was armed only if the previous draw matched its first guess.
+        const bool pair=t.due>=0 && actual==t.due;
+        if (t.due>=0) {
+            ++t.eligible;
+            t.correct+=pair;
+            t.fresh+=hit;
+            t.disagree+=t.due!=anchored;
+        }
+        t.pair_run=pair ? t.pair_run+1 : 0;
+        t.pair_longest=std::max(t.pair_longest,t.pair_run);
+        t.due=hit ? t.second : -1;
+        t.second=-1;
+    }
+    void finish() {
+        if (!t.draws) return;
+        std::cerr<<"recursive draws="<<t.draws<<" first_n="<<t.trials<<" first_hits="<<t.hits
+                 <<" eligible="<<t.eligible<<" second_hits="<<t.correct<<" fresh_hits="<<t.fresh
+                 <<" disagree="<<t.disagree<<" longest_first="<<t.longest
+                 <<" longest_pair="<<t.pair_longest<<'\n';
+        t=Turn{};
+    }
+};
 struct Session {
+    RecursiveTrace recursive;
     int ctx;
     std::array<std::unique_ptr<Stage>,4> stages;
     int batch = 1024;
@@ -430,6 +473,8 @@ struct Session {
     std::vector<float> scores;
     std::deque<Checkpoint> snapshots;
     explicit Session(Model& m, int cap): ctx(cap), scores(vocab) {
+        if (recursive.enabled && (!use_mtp || !chain || trace))
+            throw std::runtime_error("recursive trace requires NEMO_MTP and NEMO_CHAIN without NEMO_TRACE");
         if (std::getenv("NEMO_CHUNK")) chunk=std::stoi(std::getenv("NEMO_CHUNK"));
         if (chunk<1 || chunk>16384) throw std::runtime_error("invalid NEMO_CHUNK");
         if (planes && std::getenv("NEMO_MICRO")) micro=std::stoi(std::getenv("NEMO_MICRO"));
@@ -461,6 +506,7 @@ struct Session {
         if (draft || state_test) previous=pinned+3*batch*wide;
     }
     ~Session() {
+        recursive.finish();
         if (pinned) (void)hipHostFree(pinned);
         if (time_chain) for (int h=0; h<2; ++h) {
             auto& t=times[h];
@@ -554,6 +600,7 @@ struct Session {
         tentative=-1;
     }
     void rewind(int common) {
+        recursive.finish();
         discard();
         if (common>0 && common==int(tokens.size())) return;
         while (!snapshots.empty() && snapshots.back().pos>common) snapshots.pop_back();
@@ -684,6 +731,7 @@ struct Session {
         const auto begin=time_chain ? Clock::now() : Clock::time_point{};
         auto ms=[&] { return std::chrono::duration<double,std::milli>(Clock::now()-begin).count(); };
         int pos=int(tokens.size());
+        if (recursive.enabled) recursive.draw(id,tentative);
         bool hit=tentative==id;
         const int start=hit?depth:0;
         if (tentative>=0) draft->observe(hit);
@@ -693,7 +741,8 @@ struct Session {
         // On a hit, edge(start-1) is the exact handoff. Never substitute
         // an unverified guess for a sampled token.
         auto edge=[&](int d){return pinned+d*batch*wide;};
-        if ((hit && !chain) || !draft->enabled() || pos+1>=ctx || trace) {
+        // Measure every available window, including low-hit cooldown regions.
+        if ((hit && !chain) || (!recursive.enabled && !draft->enabled()) || pos+1>=ctx || trace) {
             if (!hit && !trace) return forward(&id,1);
             if (trace) draft->predict(previous,id,pos-1);
             else draft->append(previous,&id,pos-1,1);
@@ -716,6 +765,16 @@ struct Session {
                 int guess;
                 try {
                     guess=draft->predict(previous,id,pos-1);
+                    if (recursive.enabled && pos+2<ctx) {
+                        // predict joined the head and reselected GPU 2. Feed its
+                        // normalized output back through the real MTP and head
+                        // before releasing split scores to the target. Only KV
+                        // row pos (outside the committed prefix) is speculative;
+                        // the next true pair overwrites it before attention.
+                        std::array<float,width> hidden;
+                        HIP_OK(hipMemcpy(hidden.data(),draft->mtp.x,width*sizeof(float),hipMemcpyDeviceToHost));
+                        recursive.t.second=draft->predict(hidden.data(),guess,pos);
+                    }
                 } catch (...) {
                     if (early_head) {
                         { std::lock_guard<std::mutex> g(lock); head_failed=true; }
@@ -856,7 +915,7 @@ void serve(Session& session) {
             std::cout<<"OK"<<std::endl;
             continue;
         }
-        if (cmd=="X" && end(in)) { prompt_ready=false; pending.clear(); std::cout<<"OK 0"<<std::endl; continue; }
+        if (cmd=="X" && end(in)) { session.recursive.finish(); prompt_ready=false; pending.clear(); std::cout<<"OK 0"<<std::endl; continue; }
         if (state_test && cmd=="D" && end(in) && pending.empty() && !session.tokens.empty()) {
             std::cout<<session.state_digest()<<std::endl;
             continue;
