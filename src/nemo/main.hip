@@ -673,7 +673,8 @@ struct Session {
         else if (state_test) HIP_OK(hipMemcpy(previous,stages[3]->hidden+((count-1)%step)*width,
                                                width*4,hipMemcpyDeviceToHost));
         if (projected>=0) device_winner=projected;
-        else if (split) device_winner=split->project(stages[3]->hidden+((count-1)%step)*width,stages[3]->stream);
+        else if (split) device_winner=split->project(stages[3]->hidden+((count-1)%step)*width,
+                                                     stages[3]->stream,draft ? previous : nullptr);
         else if (top_buffer) device_winner=top_detail::argmax(stages[3]->logits,top_buffer,stages[3]->stream);
         else materialize();
         tokens.insert(tokens.end(),ids,ids+count);
@@ -758,7 +759,7 @@ struct Session {
                 g.unlock();
                 if (head_failed) { task.get(); throw std::runtime_error("failed prediction"); }
                 const double t=time_chain ? ms() : 0;
-                projected=split->project(stages[3]->hidden,stages[3]->stream);
+                projected=split->project(stages[3]->hidden,stages[3]->stream,previous+width);
                 if (time_chain) head=ms()-t;
             }
             tentative=task.get();
