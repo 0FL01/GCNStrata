@@ -17,7 +17,12 @@ const int mm_rows = [] {
     return tile == "1" || tile == "32" ? 4 : 0;
 }();
 
-template<int Rows, int Tokens, bool Full, int Waves = 4>
+const bool use_dpp = [] {
+    const char* mode = std::getenv("NEMO_Q8_DPP");
+    return mode && std::string(mode) == "1";
+}();
+
+template<bool Dpp, int Rows, int Tokens, bool Full, int Waves = 4>
 __global__ void __launch_bounds__(64 * Waves) project(const Octet* __restrict__ q,
         const __half* __restrict__ d, const Inputs* __restrict__ x,
         float* __restrict__ y, int cols, int out, int n) {
@@ -94,10 +99,36 @@ __global__ void __launch_bounds__(64 * Waves) project(const Octet* __restrict__ 
             if ((!Full || Waves == 8) && first+t >= n) continue;
             if (!Full && row+r >= out) continue;
             float sum = acc[t][r];
-            for (int delta = 32; delta; delta >>= 1)
-                sum += __shfl_down(sum, delta, 64);
+            if constexpr (Dpp) {
+                // Fold across DPP rows first. Only lanes 0..15 feed lane zero
+                // through the remaining 8,4,2,1 stages of the same tree.
+                sum += __shfl_down(sum, 32, 64);
+                sum += __shfl_down(sum, 16, 64);
+                sum = dot_detail::reduce_first(sum);
+            } else {
+                for (int delta = 32; delta; delta >>= 1)
+                    sum += __shfl_down(sum, delta, 64);
+            }
             if (!lane) y[(first+t)*out + row+r] = sum;
         }
+    }
+}
+
+template<bool Dpp>
+void launch(const void* w, const float* x, float* y, int in, int out, int n, hipStream_t s) {
+    const int cols = in/8;
+    auto* q = static_cast<const Octet*>(w);
+    auto* d = reinterpret_cast<const __half*>(q + size_t(out)*cols);
+    auto* a = reinterpret_cast<const Inputs*>(x);
+    if (mm_rows && n >= 5 && out >= 128 && cols%64 == 0 && out%32 == 0) {
+        if (mm_rows == 4)
+            project<Dpp,4,8,true,8><<<dim3(out/32,(n+7)/8),512,0,s>>>(q,d,a,y,cols,out,n);
+        else
+            project<Dpp,2,8,true,8><<<dim3(out/16,(n+7)/8),512,0,s>>>(q,d,a,y,cols,out,n);
+    } else if (out >= 128 && cols%64 == 0 && out%8 == 0 && n%8 == 0) {
+        project<Dpp,2,8,true><<<dim3(out/8,n/8),256,0,s>>>(q,d,a,y,cols,out,n);
+    } else {
+        project<Dpp,1,4,false><<<dim3((out+3)/4,(n+3)/4),256,0,s>>>(q,d,a,y,cols,out,n);
     }
 }
 } // namespace batch_detail
@@ -105,19 +136,6 @@ __global__ void __launch_bounds__(64 * Waves) project(const Octet* __restrict__ 
 void q8_batch(const void* w, const float* x, float* y, int in, int out, int n, hipStream_t s) {
     if (use_dot) return q8_dot(w,x,y,in,out,n,s,dot_tmp);
     if (n == 1) return q8_plane(w,x,y,in,out,s);
-    using namespace batch_detail;
-    const int cols = in/8;
-    auto* q = static_cast<const Octet*>(w);
-    auto* d = reinterpret_cast<const __half*>(q + size_t(out)*cols);
-    auto* a = reinterpret_cast<const Inputs*>(x);
-    if (mm_rows && n >= 5 && out >= 128 && cols%64 == 0 && out%32 == 0) {
-        if (mm_rows == 4)
-            project<4,8,true,8><<<dim3(out/32,(n+7)/8),512,0,s>>>(q,d,a,y,cols,out,n);
-        else
-            project<2,8,true,8><<<dim3(out/16,(n+7)/8),512,0,s>>>(q,d,a,y,cols,out,n);
-    } else if (out >= 128 && cols%64 == 0 && out%8 == 0 && n%8 == 0) {
-        project<2,8,true><<<dim3(out/8,n/8),256,0,s>>>(q,d,a,y,cols,out,n);
-    } else {
-        project<1,4,false><<<dim3((out+3)/4,(n+3)/4),256,0,s>>>(q,d,a,y,cols,out,n);
-    }
+    if (batch_detail::use_dpp) batch_detail::launch<true>(w,x,y,in,out,n,s);
+    else batch_detail::launch<false>(w,x,y,in,out,n,s);
 }

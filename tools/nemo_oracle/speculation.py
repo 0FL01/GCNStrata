@@ -9,6 +9,8 @@ remain greedy-only; seeded timings are in the individual events. The native MTP
 destructor counters cover the whole process. With NEMO_CHAIN set, require
 adjacent verified hit/hit and hit/miss transitions within requests. Compare
 pass.sha256 across invocations to test split-head and branch settings.
+--extended adds mixed sampling replay and multi-tile sibling overwrite. It
+forces CDF and PIPE_KV off for the reference and on for the MTP process.
 """
 
 import argparse
@@ -71,7 +73,7 @@ def sample_reply(reply, previous):
     return int(fields[1]), (offered, accepted), bool(hits) if attempts else None
 
 
-def exercise(proc, tok, inputs, limit, reference):
+def exercise(proc, tok, inputs, limit, reference, *, extended=False):
     mode = 'off' if reference is None else 'on'
     outputs = {}
     seconds = 0.0
@@ -99,13 +101,21 @@ def exercise(proc, tok, inputs, limit, reference):
         check(not cancel and reply == f'OK {reused}', f'{name}: {reply}, expected reuse {reused}')
         report(name, mtp=mode, prompt=len(ids), reused=reused)
 
-    def decode(name, count, *, seeded=False):
+    def decode(name, count, *, seeded=False, mixed=False):
         nonlocal seconds
         ids = []
         counters, last = (0, 0), None  # Each decode follows a new P.
         start = perf_counter()
         for i in range(count):
-            reply = exchange(f'S 0.7 0.95 40 {1729+i} 0.01' if seeded else 'S 0 1 1 0')
+            # First full draw uses checkpoint scores. The next one must use
+            # a fresh target projection, not the intervening draft's scores.
+            if mixed and i % 2 == 0:
+                command = f'S 0.7 1 0 {1729+i} 0'
+            elif seeded or (mixed and i % 4 == 3):
+                command = f'S 0.7 0.95 40 {1729+i} 0.01'
+            else:
+                command = 'S 0 1 1 0'
+            reply = exchange(command)
             token, counters, hit = sample_reply(reply, counters)
             if last and hit is not None:
                 transitions[int(hit)] += 1
@@ -115,7 +125,9 @@ def exercise(proc, tok, inputs, limit, reference):
             if token == tok.eos:
                 break
         elapsed = perf_counter() - start
-        if not seeded:
+        if mixed:
+            check(len(ids) >= 5, f'{name}: EOS before full/greedy/full/filtered/full coverage')
+        if not seeded and not mixed:
             seconds += elapsed
         outputs[name] = ids
         report(name, mtp=mode, generated=len(ids), seconds=elapsed,
@@ -151,6 +163,12 @@ def exercise(proc, tok, inputs, limit, reference):
     prompt('cancel_cursor', follow[:committed], committed)
     other = tok.eos if follow[committed] != tok.eos else tok.special['[INST]']
     prompt('diverge', follow[:committed] + [other], committed)
+    if extended:
+        prompt('rewind_single', follow[:committed], committed)
+        # One forward() with two complete microtiles and a one-row tail.
+        # The sibling may run past the end of the pending suffix.
+        rows = 2 * int(os.getenv('NEMO_MICRO', '128')) + 1
+        prompt('diverge_tiles', follow[:committed] + [other] * rows, committed)
     prompt('resume', follow, committed)
     continuation = decode('continuation', limit)
     # Restore the prompt-end checkpoint directly, including scores and hidden.
@@ -160,12 +178,19 @@ def exercise(proc, tok, inputs, limit, reference):
     sampled = decode('seeded', limit, seeded=True)
     prompt('repeat_seeded_follow', follow, len(follow))
     compare('seeded replay', decode('repeat_seeded', limit, seeded=True), sampled)
+    if extended:
+        prompt('mixed_follow', follow, len(follow))
+        prompt('exact_mixed_follow', follow, len(follow))
+        mixed = decode('mixed', limit, mixed=True)
     check(exchange('R') == 'OK', 'reset failed')
     prompt('cold_shared', prefix, 0)
     prompt('cold_a', a, len(prefix))
     compare('reset replay', decode('reset', limit), original)
     prompt('uninterrupted', follow, len(history))
     compare('cancel vs uninterrupted', decode('direct', limit), continuation)
+    if extended:
+        prompt('repeat_mixed_follow', follow, len(follow))
+        compare('mixed replay', decode('repeat_mixed', limit, mixed=True), mixed)
     if reference is not None:
         report('transitions', hit_miss=transitions[0], hit_hit=transitions[1])
         if 'NEMO_CHAIN' in os.environ:
@@ -180,6 +205,12 @@ def run(args, tok, inputs, reference=None):
     if reference is not None:
         env['NEMO_MTP'] = '1'
         env['NEMO_DRAFT_STATS'] = '1'
+    if args.extended:
+        for key in ('NEMO_CDF', 'NEMO_PIPE_KV'):
+            if reference is None:
+                env.pop(key, None)
+            else:
+                env[key] = '1'
     cmd = [args.engine, args.model, str(args.ctx)]
     # serve.nemo.Engine discards stderr; capture the destructor counters without
     # blocking on a full pipe, and require a clean shutdown before the next run.
@@ -188,7 +219,7 @@ def run(args, tok, inputs, reference=None):
             stderr=log, text=True, encoding='ascii') as proc:
         try:
             check(proc.stdout.readline() == 'READY\n', 'engine not ready')
-            outputs, elapsed = exercise(proc, tok, inputs, args.tokens, reference)
+            outputs, elapsed = exercise(proc, tok, inputs, args.tokens, reference, extended=args.extended)
             proc.communicate('Q\n', timeout=60)
             check(proc.returncode == 0, f'engine exit {proc.returncode}')
         finally:
@@ -216,6 +247,7 @@ def main():
     parser.add_argument('--model', required=True)
     parser.add_argument('--ctx', type=int, default=4096)
     parser.add_argument('--tokens', type=int, default=128)
+    parser.add_argument('--extended', action='store_true', help='check mixed CDF replay and PIPE_KV overwrite')
     args = parser.parse_args()
     if args.tokens < 2 or not 2048 < args.ctx <= 350000:
         parser.error('need tokens >= 2 and 2048 < ctx <= 350000')
@@ -223,11 +255,19 @@ def main():
     inputs = prompts(tok, args.ctx)
     if len(inputs[1]) + 2*args.tokens + 1 + len(inputs[3]) > args.ctx:
         parser.error('increase --ctx or reduce --tokens for the follow-up')
-    report('input', **vars(args))
+    if args.extended:
+        micro = int(os.getenv('NEMO_MICRO', '128'))
+        if args.tokens < 5 or 'NEMO_RAW_Q8' in os.environ or not 2 <= micro <= 128:
+            parser.error('--extended needs >=5 tokens, plane Q8 and 2 <= NEMO_MICRO <= 128')
+        if int(os.getenv('NEMO_CHUNK', '1024')) <= 2 * micro:
+            parser.error('--extended needs NEMO_CHUNK > 2 * NEMO_MICRO')
+        if len(inputs[1]) + args.tokens + 1 + len(inputs[3]) + 2 * micro > args.ctx:
+            parser.error('increase --ctx for the multi-tile sibling')
+    report('input', **{k: v for k, v in vars(args).items() if k != 'extended' or v})
     reference, off = run(args, tok, inputs)
     _, on = run(args, tok, inputs, reference)
     total = sum(map(len, reference.values()))
-    greedy = total - len(reference['seeded']) - len(reference['repeat_seeded'])
+    greedy = sum(len(ids) for name, ids in reference.items() if not name.endswith(('seeded', 'mixed')))
     digest = hashlib.sha256(json.dumps(reference, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     report('pass', sha256=digest, identical_ids=total, greedy_ids=greedy,
            off_tps=greedy/off, on_tps=greedy/on, speedup=off/on)

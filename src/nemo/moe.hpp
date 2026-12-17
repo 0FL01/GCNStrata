@@ -423,6 +423,7 @@ static_assert(sizeof(BatchScratch) <= 32 * 1024 * 1024 * sizeof(float));
 
 #ifndef NEMO_MOE_FP32
 #include "mx_batch.hpp"
+#include "mx_lds.hpp"
 #endif
 } // namespace moe_detail
 
@@ -482,10 +483,9 @@ struct MoE {
 #endif
     }
 
-    void batch(const float* normalized_shortcut, const float* normalized_ffn, float* y,
-               int n, hipStream_t s) {
+    void route_batch(const float* normalized_shortcut, moe_detail::BatchScratch& b,
+                     int n, hipStream_t s) {
         using namespace moe_detail;
-        auto& b = *scratch;
         if (gate_detail::enabled) {
             gate_detail::launch(gate, compact_gate, normalized_shortcut, b.logits, b.h, n, s);
         } else if (gate_tile && n >= gate_side) {
@@ -500,7 +500,10 @@ struct MoE {
         Packed* p = nullptr;
 #else
         Packed* p = b.packed;
-        if (mx_batch && n >= 64) {
+        if (mx_lds && n >= 64) {
+            auto pair = mx_plane ? mx_lds_pair<true> : mx_lds_pair<false>;
+            pair(up, down, b, n, s);
+        } else if (mx_batch && n >= 64) {
             auto pair = mx_plane ? mx_batch_pair<true> : mx_batch_pair<false>;
             pair(up, down, b, n, s);
         } else if (mx_group && n >= 64) {
@@ -514,15 +517,28 @@ struct MoE {
         }
         mix_norm<<<n, 256, 0, s>>>(b.rows, b.weights, norm, b.z);
 
-        // Expert hidden rows are dead. Keep routed and shared outputs disjoint.
+        // The expert hidden rows are dead; publish the expanded route here.
+        q8_batch(expand, b.z, b.h, latent, embed, n, s);
+    }
+
+    void finish_batch(const float* normalized_ffn, float* y, const float* route_out,
+                      int n, hipStream_t s, hipEvent_t ready=nullptr) {
+        using namespace moe_detail;
+        // Always use main-stream scratch. Serial execution also stores the
+        // route in its first n*embed elements, so skip those until the add.
         static_assert(embed + hidden <= picks * hidden);
-        float* route_out = b.h;
-        float* shared = b.h + n*embed;
-        q8_batch(expand, b.z, route_out, latent, embed, n, s);
+        float* shared = scratch->h + n*embed;
         q8_batch(shared_up, normalized_ffn, shared, embed, hidden, n, s);
         activate_rows<<<n*hidden/256, 256, 0, s>>>(shared);
         q8_batch(shared_down, shared, y, hidden, embed, n, s);
+        if (ready) HIP_OK(hipStreamWaitEvent(s,ready,0));
         add_route<<<n*embed/256, 256, 0, s>>>(route_out, y);
+    }
+
+    void batch(const float* normalized_shortcut, const float* normalized_ffn, float* y,
+               int n, hipStream_t s) {
+        route_batch(normalized_shortcut, *scratch, n, s);
+        finish_batch(normalized_ffn, y, scratch->h, n, s);
     }
 
     void route(const float* normalized_shortcut, hipStream_t s) {
