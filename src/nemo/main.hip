@@ -495,7 +495,7 @@ const bool state_test=[] {
 struct Session {
     int ctx;
     std::array<std::unique_ptr<Stage>,4> stages;
-    static constexpr int batch = 4096;
+    int batch = 1024;
     int chunk = 1024;
     int micro = planes ? tile_rows : 1;
     float* pinned=nullptr;
@@ -523,7 +523,7 @@ struct Session {
     std::deque<Checkpoint> snapshots;
     explicit Session(Model& m, int cap): ctx(cap), scores(vocab) {
         if (std::getenv("NEMO_CHUNK")) chunk=std::stoi(std::getenv("NEMO_CHUNK"));
-        if (chunk<1 || chunk>batch) throw std::runtime_error("invalid NEMO_CHUNK");
+        if (chunk<1 || chunk>16384) throw std::runtime_error("invalid NEMO_CHUNK");
         if (planes && std::getenv("NEMO_MICRO")) micro=std::stoi(std::getenv("NEMO_MICRO"));
         if (micro<1 || (micro>default_rows && micro!=tile_rows)) throw std::runtime_error("invalid NEMO_MICRO");
         int n=0;
@@ -543,6 +543,7 @@ struct Session {
             stages[3]->select();
             top_buffer=static_cast<top_detail::Best*>(stages[3]->global.reserve(topk_detail::scratch_bytes(vocab)));
         }
+        batch=std::max(2,chunk);
         const size_t words=3*batch*wide+(draft?(batch+1)*width:(state_test?width:0));
         const size_t extra=topk_detail::enabled ? topk_detail::host_bytes :
                            cdf_detail::enabled ? cdf_detail::host_bytes : 0;
@@ -654,14 +655,27 @@ struct Session {
             if (previous) std::copy(cp->hidden.begin(),cp->hidden.end(),previous);
         }
     }
+    const bool balance=std::getenv("NEMO_BALANCE");
+    const bool stage_stats=std::getenv("NEMO_STAGE_STATS");
     void forward(const int* ids, int count) {
+        // Bound pipeline drain on short continuations; keep earlier tiles
+        // equal so hidden[row] and the KV consumer agree on the last row.
+        int step=micro;
+        if (balance && count>=32 && count<8*micro) {
+            int cap=std::min(micro, count<=192 ? 32 : count<=512 ? 64 : 128);
+            int tiles=(count+cap-1)/cap;
+            step=std::min(cap,16*((count+16*tiles-1)/(16*tiles)));
+        }
+        using Clock=std::chrono::steady_clock;
+        std::array<double,5> busy{};
+        auto start=stage_stats ? Clock::now() : Clock::time_point{};
         int base=int(tokens.size());
         // A stage serializes all its own recurrence. Different stages can
         // execute different positions concurrently without shifting history.
         std::mutex lock;
         std::condition_variable changed;
         int done[4]={};
-        const bool overlap=draft && pipe_kv && count>micro;
+        const bool overlap=draft && pipe_kv && count>step;
         auto append=[&](int i, int n) {
             if (!i && !base) { ++i; --n; }
             if (n) draft->append(previous+i*width,ids+i,base+i-1,n);
@@ -670,20 +684,26 @@ struct Session {
         auto worker=[&](int d) {
             try {
                 if (d<4) stages[d]->select();
-                for (int i=0;i<count;i+=micro) {
-                    int n=std::min(count-i,micro);
-                    if (count>micro) {
+                for (int i=0;i<count;i+=step) {
+                    int n=std::min(count-i,step);
+                    if (count>step) {
                         std::unique_lock<std::mutex> g(lock);
                         changed.wait(g,[&]{return failure || !d || done[d-1]>i;});
                         if (failure) return;
                     }
                     // The hidden[t-1] handoff is already pinned and complete once
                     // stage 3 publishes done. This consumer runs on the draft GPU.
-                    if (d==4) { append(i,n); continue; }
+                    const auto begun=stage_stats ? Clock::now() : Clock::time_point{};
+                    if (d==4) {
+                        append(i,n);
+                        if (stage_stats) busy[d]+=std::chrono::duration<double>(Clock::now()-begun).count();
+                        continue;
+                    }
                     auto& stage=*stages[d];
                     auto edge=[&](int j){return pinned+(j*batch+i)*wide;};
                     stage.step(ids+i,base+i,n,d?edge(d-1):nullptr,d==3?(draft?previous+(i+1)*width:nullptr):edge(d),i+n==count);
-                    if (count>micro) {
+                    if (stage_stats) busy[d]+=std::chrono::duration<double>(Clock::now()-begun).count();
+                    if (count>step) {
                         { std::lock_guard<std::mutex> g(lock); done[d]=i+n; }
                         changed.notify_all();
                     }
@@ -693,7 +713,7 @@ struct Session {
                 changed.notify_all();
             }
         };
-        if (count<=micro) {
+        if (count<=step) {
             for (int d=0;d<4 && !failure;++d) worker(d);
         } else {
             std::array<std::thread,4> workers;
@@ -711,12 +731,17 @@ struct Session {
         if (draft && !overlap) {
             // hidden[t-1] and embed[t] produce MTP cache row t-1; no BOS pair.
             for (int i=base?0:1;i<count;) {
-                int n=std::min(count-i,micro);
+                int n=std::min(count-i,step);
                 draft->append(previous+i*width,ids+i,base+i-1,n);
                 i+=n;
             }
         }
-        commit(ids,count);
+        commit(ids,count,-1,step);
+        if (stage_stats && count>=32) {
+            std::cerr<<"tile count="<<count<<" step="<<step<<" seconds="<<std::chrono::duration<double>(Clock::now()-start).count()<<" busy";
+            for (double s:busy) std::cerr<<" "<<s;
+            std::cerr<<"\n";
+        }
     }
     void materialize() {
         stages[3]->select();
@@ -725,13 +750,13 @@ struct Session {
         for (float f:scores) if (!std::isfinite(f)) throw std::runtime_error("nonfinite logits");
         device_winner=-1;
     }
-    void commit(const int* ids, int count, int projected=-1) {
+    void commit(const int* ids, int count, int projected=-1, int step=1) {
         stages[3]->select();
         if (draft) std::copy_n(previous+count*width,width,previous);
-        else if (state_test) HIP_OK(hipMemcpy(previous,stages[3]->hidden+((count-1)%micro)*width,
+        else if (state_test) HIP_OK(hipMemcpy(previous,stages[3]->hidden+((count-1)%step)*width,
                                                width*4,hipMemcpyDeviceToHost));
         if (projected>=0) device_winner=projected;
-        else if (split) device_winner=split->project(stages[3]->hidden+((count-1)%micro)*width,stages[3]->stream);
+        else if (split) device_winner=split->project(stages[3]->hidden+((count-1)%step)*width,stages[3]->stream);
         else if (top_buffer) device_winner=top_detail::argmax(stages[3]->logits,top_buffer,stages[3]->stream);
         else materialize();
         tokens.insert(tokens.end(),ids,ids+count);

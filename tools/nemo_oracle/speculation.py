@@ -10,7 +10,7 @@ destructor counters cover the whole process. With NEMO_CHAIN set, require
 adjacent verified hit/hit and hit/miss transitions within requests. Compare
 pass.sha256 across invocations to test split-head and branch settings.
 --extended adds mixed sampling replay and multi-tile sibling overwrite. It
-forces CDF and PIPE_KV off for the reference and on for the MTP process.
+forces CDF, TOPK and PIPE_KV off for the reference and on for the MTP process.
 --state compares committed target SHA-256 after prompts, cancel and decode
 segments (Linux AF_ALG sha256 required). Digest work is outside timings.
 NEMO_DECODE_GRAPH=1 enables graph replay only in the MTP process, so the
@@ -240,7 +240,7 @@ def run(args, tok, inputs, reference=None, *, states=None):
     else:
         env.pop('NEMO_DECODE_GRAPH', None)
     if args.extended:
-        for key in ('NEMO_CDF', 'NEMO_PIPE_KV'):
+        for key in ('NEMO_CDF', 'NEMO_TOPK', 'NEMO_PIPE_KV'):
             if reference is None:
                 env.pop(key, None)
             else:

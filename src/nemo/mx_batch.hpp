@@ -250,15 +250,20 @@ void mx_batch_pair(const void* up, const void* down, BatchScratch& b, int n, hip
         limit = count < experts ? count : (count + 3*experts)/4;
         mx_make_quads<<<1, experts, 0, s>>>(b.ids, quads, count, limit);
     } else mx_make_tiles<<<1, experts, 0, s>>>(b.ids, tiles, count, limit);
+    HIP_OK(hipGetLastError());
     // Always pack scratch in planes; Plane selects only the resident bank
     // format. GROUP additionally stripes adjacent tiles of hot experts.
     static_assert(hidden % (32*16) == 0 && latent % (4*32) == 0);
     dim3 ug = mx_group ? dim3(16, limit, hidden/(32*16)) : dim3(hidden/32, limit);
     dim3 dg = mx_group ? dim3(32, limit, latent/(4*32)) : dim3(latent/4, limit);
     pack<latent/32, true><<<n*latent/64, 64, 0, s>>>(b.z, b.packed);
+    HIP_OK(hipGetLastError());
     if (mx_quad) mx_project_quad<true, Plane><<<ug, 128, 0, s>>>(up, quads, b.packed, b.h);
     else mx_project_batch<true, Plane><<<ug, 128, 0, s>>>(up, tiles, b.packed, b.h);
+    HIP_OK(hipGetLastError());
     pack<hidden/32, true><<<count*hidden/64, 64, 0, s>>>(b.h, b.packed);
+    HIP_OK(hipGetLastError());
     if (mx_quad) mx_project_quad<false, Plane><<<dg, 128, 0, s>>>(down, quads, b.packed, b.rows);
     else mx_project_batch<false, Plane><<<dg, 128, 0, s>>>(down, tiles, b.packed, b.rows);
+    HIP_OK(hipGetLastError());
 }
