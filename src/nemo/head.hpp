@@ -50,7 +50,9 @@ struct SplitHead {
             auto& p=part[d];
             HIP_OK(hipMemcpyAsync(p.input,pinned,width*4,hipMemcpyHostToDevice,p.stream));
             q8_plane(p.w,p.input,p.scores,width,rows,p.stream);
+            HIP_OK(hipGetLastError());
             top_detail::reduce<<<rows/1024,256,0,p.stream>>>(p.scores,p.picks);
+            HIP_OK(hipGetLastError());
             auto* result=p.picks+rows/256;
             top_detail::finish<rows><<<1,64,0,p.stream>>>(p.picks,result);
             HIP_OK(hipGetLastError());

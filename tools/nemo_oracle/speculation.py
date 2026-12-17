@@ -11,6 +11,8 @@ adjacent verified hit/hit and hit/miss transitions within requests. Compare
 pass.sha256 across invocations to test split-head and branch settings.
 --extended adds mixed sampling replay and multi-tile sibling overwrite. It
 forces CDF and PIPE_KV off for the reference and on for the MTP process.
+--state compares committed target SHA-256 after prompts, cancel and decode
+segments (Linux AF_ALG sha256 required). Digest work is outside timings.
 NEMO_DECODE_GRAPH=1 enables graph replay only in the MTP process, so the
 reference always executes eager blocks.
 """
@@ -75,7 +77,7 @@ def sample_reply(reply, previous):
     return int(fields[1]), (offered, accepted), bool(hits) if attempts else None
 
 
-def exercise(proc, tok, inputs, limit, reference, *, extended=False):
+def exercise(proc, tok, inputs, limit, reference, *, extended=False, states=None):
     mode = 'off' if reference is None else 'on'
     outputs = {}
     seconds = 0.0
@@ -88,6 +90,29 @@ def exercise(proc, tok, inputs, limit, reference, *, extended=False):
         check(reply and not reply.startswith('ERR'), f'{mode} {line[0]}: {reply or "EOF"}')
         return reply
 
+    def state(name):
+        if states is None:
+            return
+        digest = exchange('D')
+        check(re.fullmatch('[0-9a-f]{64}', digest), f'{name}: invalid state digest')
+        if reference is None:
+            # Catch shared replay bugs too, even if both engines agree.
+            equivalent = {
+                'checkpoint': 'first', 'restore_a': 'branch_a', 'replay': 'tail',
+                'cancel_cursor': 'cancel', 'rewind_single': 'cancel',
+                'restore_follow': 'resume', 'repeat': 'continuation',
+                'seeded_follow': 'resume', 'repeat_seeded_follow': 'resume', 'repeat_seeded': 'seeded',
+                'mixed_follow': 'resume', 'exact_mixed_follow': 'resume',
+                'cold_shared': 'shared', 'cold_a': 'branch_a', 'reset': 'tail',
+                'uninterrupted': 'resume', 'direct': 'continuation',
+                'repeat_mixed_follow': 'resume', 'repeat_mixed': 'mixed',
+            }
+            if name in equivalent:
+                check(states[equivalent[name]] == digest, f'{name}: target replay state mismatch')
+            states[name] = digest
+        else:
+            check(states.get(name) == digest, f'{name}: committed target state mismatch')
+
     def prompt(name, ids, reused, cancel=False):
         reply = exchange('P ' + ' '.join(map(str, ids)))
         cursor = reused
@@ -96,11 +121,13 @@ def exercise(proc, tok, inputs, limit, reference, *, extended=False):
             check(cursor < pos < len(ids), f'{name}: invalid progress {reply}')
             if cancel:
                 check(exchange('X') == 'OK 0', 'cancel failed')
+                state(name)
                 report(name, mtp=mode, committed=pos, pending=len(ids)-pos)
                 return pos
             cursor = pos
             reply = exchange('C')
         check(not cancel and reply == f'OK {reused}', f'{name}: {reply}, expected reuse {reused}')
+        state(name)
         report(name, mtp=mode, prompt=len(ids), reused=reused)
 
     def decode(name, count, *, seeded=False, mixed=False):
@@ -127,6 +154,7 @@ def exercise(proc, tok, inputs, limit, reference, *, extended=False):
             if token == tok.eos:
                 break
         elapsed = perf_counter() - start
+        state(name)
         if mixed:
             check(len(ids) >= 5, f'{name}: EOS before full/greedy/full/filtered/full coverage')
         if not seeded and not mixed:
@@ -200,10 +228,12 @@ def exercise(proc, tok, inputs, limit, reference, *, extended=False):
     return outputs, seconds
 
 
-def run(args, tok, inputs, reference=None):
+def run(args, tok, inputs, reference=None, *, states=None):
     env = os.environ.copy()
-    for key in ('STRATA_API_KEY', 'NEMO_TRACE', 'NEMO_MTP'):
+    for key in ('STRATA_API_KEY', 'NEMO_TRACE', 'NEMO_MTP', 'NEMO_STATE_TEST'):
         env.pop(key, None)  # Presence alone enables tracing/MTP, even with value 0.
+    if states is not None:
+        env['NEMO_STATE_TEST'] = '1'
     if reference is not None:
         env['NEMO_MTP'] = '1'
         env['NEMO_DRAFT_STATS'] = '1'
@@ -223,7 +253,8 @@ def run(args, tok, inputs, reference=None):
             stderr=log, text=True, encoding='ascii') as proc:
         try:
             check(proc.stdout.readline() == 'READY\n', 'engine not ready')
-            outputs, elapsed = exercise(proc, tok, inputs, args.tokens, reference, extended=args.extended)
+            outputs, elapsed = exercise(proc, tok, inputs, args.tokens, reference,
+                                        extended=args.extended, states=states)
             proc.communicate('Q\n', timeout=60)
             check(proc.returncode == 0, f'engine exit {proc.returncode}')
         finally:
@@ -252,6 +283,7 @@ def main():
     parser.add_argument('--ctx', type=int, default=4096)
     parser.add_argument('--tokens', type=int, default=128)
     parser.add_argument('--extended', action='store_true', help='check mixed CDF replay and PIPE_KV overwrite')
+    parser.add_argument('--state', action='store_true', help='compare committed target state digests')
     args = parser.parse_args()
     if args.tokens < 2 or not 2048 < args.ctx <= 350000:
         parser.error('need tokens >= 2 and 2048 < ctx <= 350000')
@@ -267,9 +299,12 @@ def main():
             parser.error('--extended needs NEMO_CHUNK > 2 * NEMO_MICRO')
         if len(inputs[1]) + args.tokens + 1 + len(inputs[3]) + 2 * micro > args.ctx:
             parser.error('increase --ctx for the multi-tile sibling')
-    report('input', **{k: v for k, v in vars(args).items() if k != 'extended' or v})
-    reference, off = run(args, tok, inputs)
-    _, on = run(args, tok, inputs, reference)
+    report('input', **{k: v for k, v in vars(args).items() if k not in ('extended', 'state') or v})
+    states = {} if args.state else None
+    reference, off = run(args, tok, inputs, states=states)
+    _, on = run(args, tok, inputs, reference, states=states)
+    if states is not None:
+        report('state', identical_boundaries=len(states))
     total = sum(map(len, reference.values()))
     greedy = sum(len(ids) for name, ids in reference.items() if not name.endswith(('seeded', 'mixed')))
     digest = hashlib.sha256(json.dumps(reference, sort_keys=True, separators=(',', ':')).encode()).hexdigest()

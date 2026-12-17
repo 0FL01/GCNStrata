@@ -2,6 +2,9 @@
 #include <hip/hip_runtime.h>
 #include <hip/hip_fp16.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
+#include <linux/if_alg.h>
+#include <unistd.h>
 #include <algorithm>
 #include <future>
 #include <thread>
@@ -232,12 +235,14 @@ struct Block {
         if (dual) wide_norm<true><<<n,256,0,s>>>(r,mixer->read,mixer->gain,x,sc_read,sc_gain,shortcut);
         else if (moe) norm<<<n,256,0,s>>>(r,sc_read,sc_gain,shortcut);
         if (moe && fork) {
+            HIP_OK(hipGetLastError());
             HIP_OK(hipEventRecord(fork->ready,s));
             HIP_OK(hipStreamWaitEvent(fork->stream,fork->ready,0));
             float* main_buf=dot_tmp;
             dot_tmp=fork->dot_buf;
             if (n==1) moe->route(shortcut,fork->stream);
             else moe->route_batch(shortcut,*fork->batch,n,fork->stream);
+            HIP_OK(hipGetLastError());
             dot_tmp=main_buf;
             HIP_OK(hipEventRecord(fork->done,fork->stream));
         }
@@ -248,6 +253,7 @@ struct Block {
                 else dsa->run(x,y,pos,s);
             } else if (gdp) gdp->batch(x,y,pos,n,s);
             else dsa->batch(x,y,pos,n,s);
+            HIP_OK(hipGetLastError());
             mixer->add(r,y,s,n);
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"mix",idx,r+t*wide,wide,s);
         }
@@ -260,6 +266,7 @@ struct Block {
             } else if (dense) dense->batch(x,y,n,s);
             else if (fork) moe->finish_batch(x,y,fork->batch->h,n,s,fork->done);
             else moe->batch(shortcut,x,y,n,s);
+            HIP_OK(hipGetLastError());
             ffn->add(r,y,s,n);
         }
         if (trace) for (int t=0;t<n;++t) dump(pos+t,"b",idx,r+t*wide,wide,s);
@@ -474,6 +481,11 @@ struct Checkpoint {
     std::vector<float> state, scores, hidden;
 };
 using Tokens = std::vector<int>;
+// Lab-only, in-process SHA-256 via Linux AF_ALG. No files or raw state IPC.
+const bool state_test=[] {
+    const char* p=std::getenv("NEMO_STATE_TEST");
+    return p && p[0]=='1' && !p[1];
+}();
 struct Session {
     int ctx;
     std::array<std::unique_ptr<Stage>,4> stages;
@@ -525,11 +537,11 @@ struct Session {
             stages[3]->select();
             top_buffer=static_cast<top_detail::Best*>(stages[3]->global.reserve((vocab/256+1)*sizeof(top_detail::Best)));
         }
-        const size_t words=3*batch*wide+(draft?(batch+1)*width:0);
+        const size_t words=3*batch*wide+(draft?(batch+1)*width:(state_test?width:0));
         const size_t extra=cdf_detail::enabled ? cdf_detail::host_bytes : 0;
         HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),words*4+extra,hipHostMallocPortable));
         if (extra) cdf_host=reinterpret_cast<double*>(pinned+words);
-        if (draft) previous=pinned+3*batch*wide;
+        if (draft || state_test) previous=pinned+3*batch*wide;
     }
     ~Session() {
         if (pinned) (void)hipHostFree(pinned);
@@ -546,13 +558,63 @@ struct Session {
             for (auto& b: stage->blocks) for (Span h:b->l.states) fn(h);
         }
     }
+    // Commands run after all stage/prediction joins. Do not discard a proposal
+    // or materialize device scores: either would change the next decode path.
+    std::string state_digest() {
+        struct FD { int fd; ~FD() { if (fd>=0) ::close(fd); } };
+        sockaddr_alg addr{AF_ALG,"hash",0,0,"sha256"};
+        FD alg{::socket(AF_ALG,SOCK_SEQPACKET|SOCK_CLOEXEC,0)};
+        if (alg.fd<0 || ::bind(alg.fd,reinterpret_cast<sockaddr*>(&addr),sizeof(addr)))
+            throw std::runtime_error("state test requires AF_ALG sha256");
+        FD op{::accept4(alg.fd,nullptr,nullptr,SOCK_CLOEXEC)};
+        if (op.fd<0) throw std::runtime_error("state digest open failed");
+        auto add=[&](const void* data,size_t bytes) {
+            if (::send(op.fd,data,bytes,MSG_MORE)!=ssize_t(bytes))
+                throw std::runtime_error("state digest update failed");
+        };
+        const uint64_t pos=tokens.size();
+        add(&pos,sizeof(pos));
+        std::vector<float> buf(vocab);
+        auto device=[&](const float* p,size_t words) {
+            while (words) {
+                size_t n=std::min(words,buf.size());
+                HIP_OK(hipMemcpy(buf.data(),p,n*4,hipMemcpyDeviceToHost));
+                add(buf.data(),n*4);
+                p+=n; words-=n;
+            }
+        };
+        for (auto& stage:stages) {
+            stage->select();
+            // Branch mode leaves active GDP untouched; copy mode mutates it
+            // in place, so only the saved pre-proposal bank is committed.
+            if (tentative>=0 && stage->device<depth && !use_branch) {
+                for (auto [h,copy]:stage->shadow) device(copy,h.count);
+            } else {
+                for (auto& b:stage->blocks) for (Span h:b->l.states) device(h.ptr,h.count);
+            }
+            for (auto& b:stage->blocks) for (Span h:b->l.caches) device(h.ptr,pos*h.count);
+        }
+        add(previous,width*4);
+        if (device_winner<0) add(scores.data(),vocab*4);
+        else if (split) { split->gather(buf.data()); add(buf.data(),vocab*4); }
+        else device(stages[3]->logits,vocab);
+        unsigned char digest[32];
+        if (::read(op.fd,digest,sizeof(digest))!=sizeof(digest))
+            throw std::runtime_error("state digest final failed");
+        std::string hex;
+        for (unsigned char c:digest) {
+            hex+="0123456789abcdef"[c>>4];
+            hex+="0123456789abcdef"[c&15];
+        }
+        return hex;
+    }
     void save() {
         int pos=int(tokens.size());
         if (!pos || (!snapshots.empty() && snapshots.back().pos==pos)) return;
         if (snapshots.size()==6) snapshots.pop_front();
         if (device_winner>=0) materialize();
         Checkpoint cp{pos,{},scores,{}};
-        if (draft) cp.hidden.assign(previous,previous+width);
+        if (previous) cp.hidden.assign(previous,previous+width);
         cp.state.reserve(32*(1536*128+3*16896));
         history([&](Span h) {
             auto k=cp.state.size(); cp.state.resize(k+h.count);
@@ -581,7 +643,7 @@ struct Session {
         tokens.resize(cp?cp->pos:0);
         if (cp) {
             scores=cp->scores;
-            if (draft) std::copy(cp->hidden.begin(),cp->hidden.end(),previous);
+            if (previous) std::copy(cp->hidden.begin(),cp->hidden.end(),previous);
         }
     }
     void forward(const int* ids, int count) {
@@ -658,6 +720,8 @@ struct Session {
     void commit(const int* ids, int count, int projected=-1) {
         stages[3]->select();
         if (draft) std::copy_n(previous+count*width,width,previous);
+        else if (state_test) HIP_OK(hipMemcpy(previous,stages[3]->hidden+((count-1)%micro)*width,
+                                               width*4,hipMemcpyDeviceToHost));
         if (projected>=0) device_winner=projected;
         else if (split) device_winner=split->project(stages[3]->hidden+((count-1)%micro)*width,stages[3]->stream);
         else if (top_buffer) device_winner=top_detail::argmax(stages[3]->logits,top_buffer,stages[3]->stream);
@@ -807,6 +871,7 @@ void serve(Session& session) {
     std::cout<<"READY"<<std::endl;
     std::string line;
     Tokens pending;
+    bool prompt_ready=false;
     int reused=0;
     uint64_t attempts=0, accepted=0;
     const bool report=session.draft && std::getenv("NEMO_DRAFT_STATS");
@@ -815,13 +880,20 @@ void serve(Session& session) {
         if (cmd=="Q" && end(in)) break;
         if (cmd=="R" && end(in)) {
             pending.clear();
+            prompt_ready=false;
             session.rewind(0);
             if (session.draft) session.draft->reset_policy();
             std::cout<<"OK"<<std::endl;
             continue;
         }
-        if (cmd=="X" && end(in)) { pending.clear(); std::cout<<"OK 0"<<std::endl; continue; }
+        if (cmd=="X" && end(in)) { prompt_ready=false; pending.clear(); std::cout<<"OK 0"<<std::endl; continue; }
+        if (state_test && cmd=="D" && end(in) && pending.empty() && !session.tokens.empty()) {
+            std::cout<<session.state_digest()<<std::endl;
+            continue;
+        }
         if (cmd=="P") {
+            prompt_ready=false;
+            pending.clear();
             Tokens ids; int id;
             while (!end(in)) {
                 if (!(in>>id) || id<0 || id>=vocab || int(ids.size())>=session.ctx) { ids.clear(); break; }
@@ -840,12 +912,13 @@ void serve(Session& session) {
         }
         if (cmd=="C" && end(in) && !pending.empty()) {
             if (session.advance(pending)) {
+                prompt_ready=true;
                 pending.clear();
                 std::cout<<"OK "<<reused<<std::endl;
             } else std::cout<<"MORE "<<session.tokens.size()<<std::endl;
             continue;
         }
-        if (cmd=="S" && pending.empty() && !session.tokens.empty() && int(session.tokens.size())<session.ctx) {
+        if (cmd=="S" && prompt_ready && !session.tokens.empty() && int(session.tokens.size())<session.ctx) {
             double temp,p,min_p=0; int k; uint64_t seed;
             if ((in>>temp>>p>>k>>seed) && (end(in) || ((in>>min_p) && end(in))) &&
                 min_p>=0 && min_p<=1 && std::isfinite(temp) && temp>=0 && p>0 && p<=1 && k>=0 && k<=vocab) {
