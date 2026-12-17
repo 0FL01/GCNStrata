@@ -96,9 +96,9 @@ struct MTP {
         float* k = work + n*width;
         float* v = k + n*dim;
         float* ik = v + n*dim;
-        q8_batch(dsa.wk, work, k, width, dim, n, s);
-        q8_batch(dsa.wv, work, v, width, dim, n, s);
-        q8_batch(dsa.wik, work, ik, width, idim, n, s);
+        q8_batch(dsa.wk, work, k, width, dim, n, s, fuse_projection);
+        q8_batch(dsa.wv, work, v, width, dim, n, s, fuse_projection);
+        q8_batch(dsa.wik, work, ik, width, idim, n, s, fuse_projection);
         store<<<dim3(5,n),64,0,s>>>(k, v, ik, dsa.kn, dsa.kb,
                                     dsa.cache + pos*kv_stride, dsa.index + pos*index_stride);
     }

@@ -521,10 +521,10 @@ struct DSA {
         float* biq = bin + n*3072;
         float* biw = biq + n*ih*idim;
         float* scratch = biw + n*ih;
-        q8_batch(wq, x, bq, 3072, heads*dim, n, s);
-        q8_batch(wk, x, bk, 3072, dim, n, s);
-        q8_batch(wv, x, bv, 3072, dim, n, s);
-        q8_batch(wik, x, bik, 3072, idim, n, s);
+        q8_batch(wq, x, bq, 3072, heads*dim, n, s, fuse_projection);
+        q8_batch(wk, x, bk, 3072, dim, n, s, fuse_projection);
+        q8_batch(wv, x, bv, 3072, dim, n, s, fuse_projection);
+        q8_batch(wik, x, bik, 3072, idim, n, s, fuse_projection);
         store<<<dim3(5,n),64,0,s>>>(bk, bv, bik, kn, kb, cache + pos*kv_stride, index + pos*index_stride);
 
         const int dense = pos >= top ? 0 : (pos+n <= top ? n : top-pos);
@@ -533,8 +533,8 @@ struct DSA {
         if (dense < n) {
             const float* suffix = x + dense*3072;
             norm_query<<<n-dense,256,0,s>>>(suffix, qn, qb, bin);
-            q8_batch(wiq, bin, biq, 3072, ih*idim, n-dense, s);
-            q8_batch(wiw, suffix, biw, 3072, ih, n-dense, s);
+            q8_batch(wiq, bin, biq, 3072, ih*idim, n-dense, s, fuse_projection);
+            q8_batch(wiw, suffix, biw, 3072, ih, n-dense, s, fuse_projection);
 
             // Only selected positions survive selection. Reuse scores, histograms
             // and threshold storage for attention partials on the same stream.
