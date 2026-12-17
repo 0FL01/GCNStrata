@@ -240,6 +240,115 @@ __global__ void gate_norm(float* output, const float* gate, const float* weight)
 }
 
 #include "gdp_projection.hpp"
+
+const bool fused_bulk = [] {
+    const char* mode = std::getenv("NEMO_FUSED");
+    return planes && !batch_detail::use_dpp && !std::getenv("NEMO_TRACE") &&
+           mode && std::string(mode) == "1";
+}();
+
+// Four wave64s per block, two rows per wave. The divisibility checks in
+// gdp_projection.hpp ensure no block straddles two matrices, even D/B.
+__global__ void __launch_bounds__(256) project_bulk(
+        const void* wq, const void* wk, const void* wv,
+        const void* wd, const void* wb, const void* wg,
+        const batch_detail::Quad* __restrict__ x,
+        float* q, float* k, float* v, float* d, float* b, float* g) {
+    using batch_detail::Quad;
+    using plane_detail::Octet;
+    static_assert(width == 3072);
+    constexpr int cols = width / 8;
+    int base = blockIdx.x * 8;
+    const void* w;
+    float* y;
+    int out;
+    if (base < nq) {
+        w = wq; y = q; out = nq;
+    } else if (base < nq + nk) {
+        w = wk; y = k; out = nk; base -= nq;
+    } else if (base < channels) {
+        w = wv; y = v; out = steps * nv; base -= nq + nk;
+    } else if (base < channels + heads) {
+        w = wd; y = d; out = heads; base -= channels;
+    } else if (base < channels + heads + steps * heads) {
+        w = wb; y = b; out = steps * heads; base -= channels + heads;
+    } else {
+        w = wg; y = g; out = nv; base -= channels + heads + steps * heads;
+    }
+
+    const int lane = threadIdx.x % 64;
+    const int wave = __builtin_amdgcn_readfirstlane(threadIdx.x / 64);
+    const int first = blockIdx.y * 8;
+    const int row = base + 2 * wave;
+    const auto* bytes = static_cast<const Octet*>(w);
+    const auto* scales = reinterpret_cast<const __half*>(bytes + out * cols);
+    const auto* weights = bytes + row * cols + lane;
+    scales += row * (cols / 4) + lane / 4;
+    x += (first + wave) * (2 * cols) + lane;
+    y += first * out + row;
+
+    __shared__ Quad panel[8][2][64];
+    float acc[8][2] = {};
+    // Roll the six K slices. Each wave streams two tokens as contiguous
+    // float4 spans; odd lanes write the high halves with a 16-bank skew.
+    const int half_id = lane & 1;
+    const int slot = (lane >> 1) ^ (half_id << 2);
+#pragma unroll 1
+    for (int i = 0; i < cols; i += 64) {
+        const Quad* p = x + 2 * i;
+        Quad a0 = p[0], a1 = p[64];
+        Quad a2 = p[8 * cols], a3 = p[8 * cols + 64];
+        Octet w0 = weights[i], w1 = weights[i + cols];
+        __half h0 = scales[i / 4], h1 = scales[(i + cols) / 4];
+        if (i) __syncthreads(); // Retire all reads before replacing the panel.
+        panel[wave][half_id][slot] = a0;
+        panel[wave][half_id][slot + 32] = a1;
+        panel[wave + 4][half_id][slot] = a2;
+        panel[wave + 4][half_id][slot + 32] = a3;
+        __syncthreads();
+        const float s0 = __half2float(h0), s1 = __half2float(h1);
+#pragma unroll
+        for (int t = 0; t < 8; ++t) {
+            plane_detail::Inputs u;
+            u.lo = panel[t][0][lane];
+            u.hi = panel[t][1][lane ^ 4];
+            float dot0 = 0, dot1 = 0;
+#pragma unroll
+            for (int j = 0; j < 8; ++j) {
+                dot0 = fmaf(float(w0[j]), u[j], dot0);
+                dot1 = fmaf(float(w1[j]), u[j], dot1);
+            }
+            acc[t][0] = fmaf(s0, dot0, acc[t][0]);
+            acc[t][1] = fmaf(s1, dot1, acc[t][1]);
+        }
+    }
+    // Issue 16 independent shuffles before their consumers. This is a
+    // compiler scheduling fence, not a workgroup barrier. Each output
+    // keeps the descending tree used by batch_detail::project<false,...>.
+#pragma unroll 1
+    for (int delta = 32; delta; delta >>= 1) {
+        float peer[8][2];
+#pragma unroll
+        for (int t = 0; t < 8; ++t) {
+#pragma unroll
+            for (int r = 0; r < 2; ++r)
+                peer[t][r] = __shfl_down(acc[t][r], delta, 64);
+        }
+        __builtin_amdgcn_sched_barrier(0);
+#pragma unroll
+        for (int t = 0; t < 8; ++t) {
+#pragma unroll
+            for (int r = 0; r < 2; ++r) acc[t][r] += peer[t][r];
+        }
+    }
+    if (!lane) {
+#pragma unroll
+        for (int t = 0; t < 8; ++t) {
+            y[t * out] = acc[t][0];
+            y[t * out + 1] = acc[t][1];
+        }
+    }
+}
 } // namespace gdp_detail
 
 struct GDP {
@@ -318,12 +427,18 @@ struct GDP {
         float* d = prepared + n * channels;
         float* b = d + n * heads;
         float* g = b + n * steps * heads;
-        q8_batch(wq, x, raw, 3072, nq, n, s);
-        q8_batch(wk, x, raw + n * nq, 3072, nk, n, s);
-        q8_batch(wv, x, raw + n * (nq + nk), 3072, steps * nv, n, s);
-        q8_batch(wd, x, d, 3072, heads, n, s);
-        q8_batch(wb, x, b, 3072, steps * heads, n, s);
-        q8_batch(wg, x, g, 3072, nv, n, s);
+        if (fused_bulk && n % 8 == 0) {
+            project_bulk<<<dim3(projection_rows / 8, n / 8), 256, 0, s>>>(
+                wq, wk, wv, wd, wb, wg, reinterpret_cast<const batch_detail::Quad*>(x),
+                raw, raw + n * nq, raw + n * (nq + nk), d, b, g);
+        } else {
+            q8_batch(wq, x, raw, 3072, nq, n, s);
+            q8_batch(wk, x, raw + n * nq, 3072, nk, n, s);
+            q8_batch(wv, x, raw + n * (nq + nk), 3072, steps * nv, n, s);
+            q8_batch(wd, x, d, 3072, heads, n, s);
+            q8_batch(wb, x, b, 3072, steps * heads, n, s);
+            q8_batch(wg, x, g, 3072, nv, n, s);
+        }
         prepare<true><<<dim3(conv_waves + 2, n), 64, 0, s>>>(
             prepared, history, cq, ck, cv, d, b, a_log, dt_bias, raw, nullptr);
         finish_history<<<(channels + 255) / 256, 256, 0, s>>>(history, raw, n);
