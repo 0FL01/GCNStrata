@@ -22,6 +22,7 @@
 #include <string>
 #include <vector>
 #include "model.hpp"
+#include "sampling.hpp"
 
 namespace nemo {
 constexpr int width = 3072, wide = width * 3, vocab = 262144;
@@ -339,6 +340,7 @@ struct Stage {
     }
 };
 
+#include "top1.hpp"
 #include "lookahead.hpp"
 
 // A check point stores the whole recurrent state but no duplicate KV rows.
@@ -357,7 +359,12 @@ struct Session {
     float* pinned=nullptr;
     float* previous=nullptr;
     std::unique_ptr<Lookahead> draft;
-    int tentative=-1;
+    top_detail::Best* top_buffer=nullptr;
+    int device_winner=-1; // set only while latest scores are device-owned
+    // A hit can hand off after stage 1 or 2. At depth two the tail
+    // [2,3] consumes the hit while [0,1] validates the next proposal.
+    const bool chain=std::getenv("NEMO_CHAIN")!=nullptr;
+    int tentative=-1, depth=0;
     Tokens tokens;
     std::vector<float> scores;
     std::deque<Checkpoint> snapshots;
@@ -374,6 +381,10 @@ struct Session {
             stages[2]->select();
             draft=std::make_unique<Lookahead>(m,ctx,*stages[2],*stages[3]);
         }
+        if (top_detail::enabled) {
+            stages[3]->select();
+            top_buffer=static_cast<top_detail::Best*>(stages[3]->global.reserve((vocab/256+1)*sizeof(top_detail::Best)));
+        }
         const size_t words=3*batch*wide+(draft?(batch+1)*width:0);
         HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),words*4,hipHostMallocPortable));
         if (draft) previous=pinned+3*batch*wide;
@@ -389,6 +400,7 @@ struct Session {
         int pos=int(tokens.size());
         if (!pos || (!snapshots.empty() && snapshots.back().pos==pos)) return;
         if (snapshots.size()==6) snapshots.pop_front();
+        if (device_winner>=0) materialize();
         Checkpoint cp{pos,{},scores,{}};
         if (draft) cp.hidden.assign(previous,previous+width);
         cp.state.reserve(32*(1536*128+3*16896));
@@ -400,7 +412,7 @@ struct Session {
     }
     void discard() {
         if (tentative<0) return;
-        for (int d=0;d<3;++d) stages[d]->branch(true);
+        for (int d=0;d<depth;++d) stages[d]->branch(true);
         tentative=-1;
     }
     void rewind(int common) {
@@ -415,6 +427,7 @@ struct Session {
             k+=h.count;
         });
         for (auto& stage:stages) { stage->select(); HIP_OK(hipDeviceSynchronize()); }
+        device_winner=-1;
         tokens.resize(cp?cp->pos:0);
         if (cp) {
             scores=cp->scores;
@@ -475,28 +488,35 @@ struct Session {
         }
         commit(ids,count);
     }
+    void materialize() {
+        stages[3]->select();
+        HIP_OK(hipMemcpy(scores.data(),stages[3]->logits,vocab*4,hipMemcpyDeviceToHost));
+        for (float f:scores) if (!std::isfinite(f)) throw std::runtime_error("nonfinite logits");
+        device_winner=-1;
+    }
     void commit(const int* ids, int count) {
         stages[3]->select();
         if (draft) std::copy_n(previous+count*width,width,previous);
-        HIP_OK(hipMemcpy(scores.data(),stages[3]->logits,vocab*4,hipMemcpyDeviceToHost));
-        for (float f:scores) if (!std::isfinite(f)) throw std::runtime_error("nonfinite logits");
+        if (top_buffer) device_winner=top_detail::argmax(stages[3]->logits,top_buffer,stages[3]->stream);
+        else materialize();
         tokens.insert(tokens.end(),ids,ids+count);
     }
     void decode(int id) {
         if (!draft) return forward(&id,1);
         int pos=int(tokens.size());
         bool hit=tentative==id;
+        const int start=hit?depth:0;
         if (tentative>=0) draft->observe(hit);
         if (!hit) discard();
         tentative=-1;
-        // On a hit, the first three stages already own the new state and
-        // edge(2) is its exact handoff. No sampled token is ever substituted.
+        // On a hit, edge(start-1) is the exact handoff. Never substitute
+        // an unverified guess for a sampled token.
         auto edge=[&](int d){return pinned+d*batch*wide;};
-        if (hit || !draft->enabled() || pos+1>=ctx || trace) {
+        if ((hit && !chain) || !draft->enabled() || pos+1>=ctx || trace) {
             if (!hit && !trace) return forward(&id,1);
             if (trace) draft->predict(previous,id,pos-1);
             else draft->append(previous,&id,pos-1,1);
-            for (int d=hit?3:0;d<4;++d) {
+            for (int d=start;d<4;++d) {
                 stages[d]->select();
                 stages[d]->step(&id,pos,1,d?edge(d-1):nullptr,d==3?previous+width:edge(d),true);
             }
@@ -506,10 +526,11 @@ struct Session {
             // Distinct pinned slots protect the handoffs still in flight.
             std::mutex lock;
             std::condition_variable changed;
-            int done=0;
+            int done=start;
+            depth=chain ? 2 : 3;
             auto task=std::async(std::launch::async,[&] {
                 int guess=draft->predict(previous,id,pos-1);
-                for (int d=0;d<3;++d) {
+                for (int d=0;d<depth;++d) {
                     std::unique_lock<std::mutex> g(lock);
                     changed.wait(g,[&]{return done<0 || done>d;});
                     if (done<0) return -1;
@@ -520,7 +541,7 @@ struct Session {
                 return guess;
             });
             try {
-                for (int d=0;d<4;++d) {
+                for (int d=start;d<4;++d) {
                     stages[d]->select();
                     stages[d]->step(&id,pos,1,d?edge(d-1):nullptr,d==3?previous+width:edge(d),true);
                     { std::lock_guard<std::mutex> g(lock); done=d+1; }
@@ -532,7 +553,7 @@ struct Session {
                 throw;
             }
             tentative=task.get();
-            std::copy_n(edge(2)+wide,wide,edge(2));
+            std::copy_n(edge(depth-1)+wide,wide,edge(depth-1));
         }
         commit(&id,1);
     }
@@ -544,7 +565,11 @@ struct Session {
     bool advance(const Tokens& ids) {
         if (tokens.size()<ids.size()) {
             int pos=int(tokens.size());
-            int n=std::min({chunk,int(ids.size())-pos,16384-pos%16384});
+            // Keep a cancellation point on medium continuations even
+            // when bulk prompts opt into a deeper pipeline.
+            int remaining=int(ids.size())-pos;
+            int n=std::min({remaining<chunk ? std::min(chunk,1024) : chunk,
+                            remaining,16384-pos%16384});
             forward(ids.data()+pos,n);
             if (tokens.size()%16384==0) save();
         }
@@ -552,29 +577,12 @@ struct Session {
         save();
         return true;
     }
-    int sample(double temp, double p, int k, uint64_t seed, double min_p) const {
-        if (!temp || k==1) return int(std::max_element(scores.begin(),scores.end())-scores.begin());
-        if (!k) k=vocab;
-        Tokens order(vocab); std::iota(order.begin(),order.end(),0);
-        auto better=[&](int a,int b){return scores[a]!=scores[b]?scores[a]>scores[b]:a<b;};
-        // Relative floor after temperature, before normalizing for top-p.
-        // Avoid sorting the entire Tekken vocabulary at the recommended floor.
-        if (min_p>0) {
-            double peak=*std::max_element(scores.begin(),scores.end());
-            auto end=std::partition(order.begin(),order.end(),[&](int i){
-                return (double(scores[i])-peak)/temp>=std::log(min_p);
-            });
-            order.erase(end,order.end());
-            k=std::min(k,int(order.size()));
+    int sample(double temp, double p, int k, uint64_t seed, double min_p) {
+        if (device_winner>=0) {
+            if (!temp || k==1) return device_winner;
+            materialize();
         }
-        if (k<int(order.size())) std::nth_element(order.begin(),order.begin()+k,order.end(),better);
-        std::sort(order.begin(),order.begin()+k,better);
-        std::vector<double> cdf(k);
-        double mass=0;
-        for (int i=0;i<k;++i) cdf[i]=mass+=std::exp((double(scores[order[i]])-scores[order[0]])/temp);
-        int last=int(std::lower_bound(cdf.begin(),cdf.end(),p*mass)-cdf.begin());
-        double u=double(std::mt19937_64(seed)()>>11)*0x1.0p-53;
-        return order[std::min(last,int(std::upper_bound(cdf.begin(),cdf.begin()+last+1,u*cdf[last])-cdf.begin()))];
+        return sample_cpu(scores,temp,p,k,seed,min_p);
     }
 };
 
@@ -583,7 +591,8 @@ void serve(Session& session) {
     std::cout<<"READY"<<std::endl;
     std::string line;
     Tokens pending;
-    int reused=0, attempts=0, accepted=0;
+    int reused=0;
+    uint64_t attempts=0, accepted=0;
     const bool report=session.draft && std::getenv("NEMO_DRAFT_STATS");
     while (std::getline(std::cin,line)) {
         std::istringstream in(line); std::string cmd; in>>cmd;

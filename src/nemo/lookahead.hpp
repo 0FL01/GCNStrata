@@ -9,6 +9,8 @@ __global__ void unpack_rows(const QBlock* packed, float* x) {
 }
 struct Lookahead {
     Stage &owner, &last;
+    top_detail::Best* top_buffer=nullptr;
+    int winner=-1;
     float *head_input;
     std::array<float,width> handoff;
     hipStream_t projection{};
@@ -21,7 +23,8 @@ struct Lookahead {
     float *h,*e,*logits,*dot_buf=nullptr;
     std::vector<float> scores;
     hipStream_t stream{};
-    int attempts=0,accepted=0,window=0,hits=0,cooldown=0;
+    uint64_t attempts=0,accepted=0;
+    int window=0,hits=0,cooldown=0;
     Lookahead(Model& model,int ctx,Stage& stage,Stage& tail):owner(stage),last(tail),layer(model,"mtp.",ctx,stage.scratch),
         mtp(layer),
         table(static_cast<const QBlock*>(model.data("token_embd.weight"))),
@@ -34,6 +37,8 @@ struct Lookahead {
         HIP_OK(hipMemGetInfo(&free,&total));
         std::cerr<<"mtp_gpu=2 free_mib="<<(free>>20)<<'\n';
         last.select();
+        if (top_detail::enabled)
+            top_buffer=static_cast<top_detail::Best*>(last.global.reserve((vocab/256+1)*sizeof(top_detail::Best)));
         head_input=last.global.alloc(width);
         logits=last.global.alloc(vocab);
         HIP_OK(hipStreamCreateWithFlags(&projection,hipStreamNonBlocking));
@@ -74,7 +79,8 @@ struct Lookahead {
         q8(last.head,head_input,logits,width,vocab,projection);
         HIP_OK(hipGetLastError());
         dump(pos+1,"mtp",-1,logits,vocab,projection);
-        if (!trace) HIP_OK(hipMemcpyAsync(scores.data(),logits,vocab*4,hipMemcpyDeviceToHost,projection));
+        if (!trace && top_buffer) winner=top_detail::argmax(logits,top_buffer,projection);
+        else HIP_OK(hipMemcpyAsync(scores.data(),logits,vocab*4,hipMemcpyDeviceToHost,projection));
         HIP_OK(hipStreamSynchronize(projection));
         owner.select();
         dot_tmp=dot_buf;
@@ -94,6 +100,8 @@ struct Lookahead {
         prepare(hidden,&id,1);
         mtp.step(h,e,pos,true,stream);
         project(pos);
+        if (!trace && top_buffer) return winner;
+        for (float f:scores) if (!std::isfinite(f)) throw std::runtime_error("nonfinite draft logits");
         return int(std::max_element(scores.begin(),scores.end())-scores.begin());
     }
 };
