@@ -11,6 +11,8 @@ adjacent verified hit/hit and hit/miss transitions within requests. Compare
 pass.sha256 across invocations to test split-head and branch settings.
 --extended adds mixed sampling replay and multi-tile sibling overwrite. It
 forces CDF and PIPE_KV off for the reference and on for the MTP process.
+NEMO_DECODE_GRAPH=1 enables graph replay only in the MTP process, so the
+reference always executes eager blocks.
 """
 
 import argparse
@@ -205,6 +207,8 @@ def run(args, tok, inputs, reference=None):
     if reference is not None:
         env['NEMO_MTP'] = '1'
         env['NEMO_DRAFT_STATS'] = '1'
+    else:
+        env.pop('NEMO_DECODE_GRAPH', None)
     if args.extended:
         for key in ('NEMO_CDF', 'NEMO_PIPE_KV'):
             if reference is None:

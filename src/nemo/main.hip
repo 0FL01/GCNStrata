@@ -273,6 +273,12 @@ const bool use_branch = [] {
 }();
 constexpr int cuts[] = {0,13,22,31,44}; // seven complete expert banks per stage
 const bool split_head=planes && !trace && std::getenv("NEMO_SPLIT_HEAD");
+// Only fixed single-row runs between DSA blocks are replayable. In particular
+// the token, cache offsets, causal grid and host handoffs never enter a graph.
+const bool decode_graph=[] {
+    const char* p=std::getenv("NEMO_DECODE_GRAPH");
+    return !trace && p && p[0]=='1' && !p[1];
+}();
 struct Stage {
     int device;
     hipStream_t stream{};
@@ -280,6 +286,14 @@ struct Stage {
     const bool fork_decode=std::getenv("NEMO_FORK")!=nullptr;
     std::unique_ptr<Fork> fork;
     std::vector<std::unique_ptr<Block>> blocks;
+    struct Replay {
+        size_t first;
+        const float* history;
+        bool speculative;
+        hipGraphExec_t exec;
+    };
+    std::vector<Replay> graphs;
+    std::unique_ptr<Fork> capture_fork;
     float *r, *hidden=nullptr, *logits=nullptr;
     float *scratch=nullptr,*dot_buf=nullptr;
     std::vector<std::pair<Span,float*>> shadow;
@@ -298,6 +312,12 @@ struct Stage {
         if (fork_decode || fork_batch) {
             fork=std::make_unique<Fork>();
             if (use_dot) fork->dot_buf=global.alloc(2000000);
+            // Keep captured event dependencies separate from eager DSA and
+            // prefill events. Both paths join before reusing route scratch.
+            if (decode_graph && fork_decode) {
+                capture_fork=std::make_unique<Fork>();
+                capture_fork->dot_buf=fork->dot_buf;
+            }
             // Mixer workspace aliases every layer's default BatchScratch.
             if (fork_batch) fork->batch=static_cast<moe_detail::BatchScratch*>(
                 global.reserve(sizeof(moe_detail::BatchScratch)));
@@ -337,6 +357,7 @@ struct Stage {
     void select() { HIP_OK(hipSetDevice(device)); dot_tmp=dot_buf; }
     ~Stage() {
         (void)hipSetDevice(device);
+        for (auto& g:graphs) (void)hipGraphExecDestroy(g.exec);
         (void)hipStreamDestroy(stream);
     }
     // step() has joined the stream before the proposal is resolved. Publish
@@ -364,6 +385,38 @@ struct Stage {
         }
         if (restore) HIP_OK(hipStreamSynchronize(stream));
     }
+    hipGraphExec_t replay(size_t first, size_t end) {
+        // accept_branch swaps history and matrix together for *every* GDP
+        // in this stage. branch toggles all their write modes together. Thus
+        // one GDP identifies the whole span (at most two banks x two modes).
+        // Restore copies into the selected bank; it does not change addresses.
+        const GDP* state=nullptr;
+        for (size_t i=first;i<end && !state;++i) state=blocks[i]->gdp.get();
+        const float* history=state ? state->history : nullptr;
+        const bool speculative=state && state->speculative;
+        for (auto& g:graphs)
+            if (g.first==first && g.history==history && g.speculative==speculative) return g.exec;
+
+        // Stage ownership is exclusive even when a different stage is issuing
+        // a draft. Relaxed capture leaves those independent streams alone.
+        graphs.push_back({first,history,speculative,nullptr});
+        auto& entry=graphs.back();
+        hipGraph_t graph=nullptr;
+        HIP_OK(hipStreamBeginCapture(stream,hipStreamCaptureModeRelaxed));
+        try {
+            for (size_t i=first;i<end;++i) blocks[i]->run(r,0,1,stream,capture_fork.get());
+            HIP_OK(hipGetLastError());
+        } catch (...) {
+            (void)hipStreamEndCapture(stream,&graph);
+            if (graph) (void)hipGraphDestroy(graph);
+            throw;
+        }
+        HIP_OK(hipStreamEndCapture(stream,&graph));
+        auto status=hipGraphInstantiate(&entry.exec,graph,nullptr,nullptr,0);
+        (void)hipGraphDestroy(graph);
+        HIP_OK(status);
+        return entry.exec;
+    }
     // Transfer only three 3072-wide vectors per edge. Pinned bounce buffers
     // avoid depending on P2P access across the host's two PCIe switches.
     void step(const int* tokens, int pos, int n, float* input, float* output, bool last) {
@@ -375,7 +428,20 @@ struct Stage {
         } else HIP_OK(hipMemcpyAsync(r,input,n*wide*4,hipMemcpyHostToDevice,s));
         Fork* active=fork.get();
         if (active && !(n==1 ? fork_decode : active->batch!=nullptr)) active=nullptr;
-        for (auto& b : blocks) b->run(r,pos,n,s,active);
+        if (decode_graph && n==1) {
+            for (size_t i=0;i<blocks.size();) {
+                if (blocks[i]->dsa) {
+                    blocks[i++]->run(r,pos,1,s,active);
+                    continue;
+                }
+                const size_t first=i;
+                while (i<blocks.size() && !blocks[i]->dsa) ++i;
+                auto exec=replay(first,i);
+                HIP_OK(hipGraphLaunch(exec,s));
+            }
+        } else {
+            for (auto& b : blocks) b->run(r,pos,n,s,active);
+        }
         if (device!=3) HIP_OK(hipMemcpyAsync(output,r,n*wide*4,hipMemcpyDeviceToHost,s));
         else {
             if (output) {
