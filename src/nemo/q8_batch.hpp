@@ -7,13 +7,23 @@ using Quad = float __attribute__((ext_vector_type(4)));
 // Four wave64s share a 512-column X panel. In the 8x8 tile each wave
 // reuses two weight octets across eight tokens, and each X octet feeds
 // eight rows. Separate float4 planes keep adjacent LDS accesses contiguous.
-template<int Rows, int Tokens, bool Full>
-__global__ void __launch_bounds__(256) project(const Octet* __restrict__ q,
+// NEMO_MM: eight waves, one X token per wave, 16 or 32 output rows.
+// Keep the small tile available to trade reuse for VGPR occupancy.
+const int mm_rows = [] {
+    const char* mode = std::getenv("NEMO_MM");
+    if (!planes || !mode) return 0;
+    const std::string tile(mode);
+    if (tile == "16") return 2;
+    return tile == "1" || tile == "32" ? 4 : 0;
+}();
+
+template<int Rows, int Tokens, bool Full, int Waves = 4>
+__global__ void __launch_bounds__(64 * Waves) project(const Octet* __restrict__ q,
         const __half* __restrict__ d, const Inputs* __restrict__ x,
         float* __restrict__ y, int cols, int out, int n) {
     __shared__ Quad panel[Tokens][2][64];
     const int lane = threadIdx.x % 64, wave = threadIdx.x / 64;
-    const int row = (blockIdx.x * 4 + wave) * Rows;
+    const int row = (blockIdx.x * Waves + wave) * Rows;
     const int first = blockIdx.y * Tokens;
     float acc[Tokens][Rows] = {};
 
@@ -29,19 +39,34 @@ __global__ void __launch_bounds__(256) project(const Octet* __restrict__ q,
                 scales[r] = __half2float(d[i/4]);
             }
         }
-        // Every wave participates even on partial row/token tiles. Stage
-        // the next X loads in registers before retiring the previous panel.
-        Inputs a[Tokens/4];
+        // Issue X loads before waiting for readers of the old panel.
+        if constexpr (Waves == 8) {
+            static_assert(Full && Tokens == 8);
+            // Duplicate the last valid token only for discarded outputs.
+            // Two contiguous 1 KiB reads instead of stride-32 float4s.
+            // Each pair of loader lanes supplies one compute lane. Swap
+            // banks 0..15 with 16..31 for hi to separate paired writes.
+            const int token = first + wave < n ? first + wave : n-1;
+            const Quad* src = reinterpret_cast<const Quad*>(x + token*cols + base);
+            Quad left = src[lane], right = src[lane+64];
+            const int half_id = lane & 1;
+            const int slot = (lane >> 1) ^ (half_id << 2);
+            if (base) __syncthreads();
+            panel[wave][half_id][slot] = left;
+            panel[wave][half_id][slot+32] = right;
+        } else {
+            Inputs a[Tokens/4];
 #pragma unroll
-        for (int j = 0; j < Tokens/4; ++j) {
-            int t = first + wave + 4*j;
-            a[j] = (Full || (t < n && k < cols)) ? x[t*cols+k] : Inputs{};
-        }
-        if (base) __syncthreads();
+            for (int j = 0; j < Tokens/4; ++j) {
+                int t = first + wave + 4*j;
+                a[j] = (Full || (t < n && k < cols)) ? x[t*cols+k] : Inputs{};
+            }
+            if (base) __syncthreads();
 #pragma unroll
-        for (int j = 0; j < Tokens/4; ++j) {
-            panel[wave+4*j][0][lane] = a[j].lo;
-            panel[wave+4*j][1][lane] = a[j].hi;
+            for (int j = 0; j < Tokens/4; ++j) {
+                panel[wave+4*j][0][lane] = a[j].lo;
+                panel[wave+4*j][1][lane] = a[j].hi;
+            }
         }
         __syncthreads();
         if (!Full && (k >= cols || row >= out)) continue;
@@ -49,7 +74,7 @@ __global__ void __launch_bounds__(256) project(const Octet* __restrict__ q,
         for (int t = 0; t < Tokens; ++t) {
             Inputs v;
             v.lo = panel[t][0][lane];
-            v.hi = panel[t][1][lane];
+            v.hi = panel[t][1][Waves == 8 ? (lane ^ 4) : lane];
 #pragma unroll
             for (int r = 0; r < Rows; ++r) {
                 if (!Full && row+r >= out) continue;
@@ -66,7 +91,8 @@ __global__ void __launch_bounds__(256) project(const Octet* __restrict__ q,
     for (int t = 0; t < Tokens; ++t) {
 #pragma unroll
         for (int r = 0; r < Rows; ++r) {
-            if (!Full && (first+t >= n || row+r >= out)) continue;
+            if ((!Full || Waves == 8) && first+t >= n) continue;
+            if (!Full && row+r >= out) continue;
             float sum = acc[t][r];
             for (int delta = 32; delta; delta >>= 1)
                 sum += __shfl_down(sum, delta, 64);
@@ -84,7 +110,12 @@ void q8_batch(const void* w, const float* x, float* y, int in, int out, int n, h
     auto* q = static_cast<const Octet*>(w);
     auto* d = reinterpret_cast<const __half*>(q + size_t(out)*cols);
     auto* a = reinterpret_cast<const Inputs*>(x);
-    if (out >= 128 && cols%64 == 0 && out%8 == 0 && n%8 == 0) {
+    if (mm_rows && n >= 5 && out >= 128 && cols%64 == 0 && out%32 == 0) {
+        if (mm_rows == 4)
+            project<4,8,true,8><<<dim3(out/32,(n+7)/8),512,0,s>>>(q,d,a,y,cols,out,n);
+        else
+            project<2,8,true,8><<<dim3(out/16,(n+7)/8),512,0,s>>>(q,d,a,y,cols,out,n);
+    } else if (out >= 128 && cols%64 == 0 && out%8 == 0 && n%8 == 0) {
         project<2,8,true><<<dim3(out/8,n/8),256,0,s>>>(q,d,a,y,cols,out,n);
     } else {
         project<1,4,false><<<dim3((out+3)/4,(n+3)/4),256,0,s>>>(q,d,a,y,cols,out,n);

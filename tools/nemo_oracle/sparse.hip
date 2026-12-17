@@ -3,6 +3,7 @@
 #define main nemo_main
 #include "../../src/nemo/main.hip"
 #undef main
+#include <cstring>
 
 namespace {
 using nemo::check;
@@ -192,6 +193,42 @@ void benchmark() {
         std::printf("select last=%d rows=%d tile=%d radix=%d %s ms=%.4f\n",
                     last, rows, tiled, striped, mode ? "scores+ids=exact" : "baseline", ms/reps);
     }
+    // Reuse the verified selected IDs, including cutoff ties. Time only
+    // attention + merge, not retrieval, initialization or host transfers.
+    std::vector<Element> cache(last*2*dim);
+    std::vector<float> query(rows*heads*dim);
+    for (auto& x : cache) x = sample();
+    for (auto& x : query) x = sample();
+    auto* kv = reinterpret_cast<float*>(dev.upload(cache));
+    auto* dq = dev.upload(query);
+    auto* out = dev.alloc<float>(query.size());
+    constexpr int available = rows*heads*(top/tile)*stride;
+    auto* parts = dev.alloc<float>(available);
+    std::vector<float> baseline(available+query.size()), result(baseline.size());
+    for (int group : {1, 2, 4}) {
+        auto run = [&] {
+            nemo::DSA::attend_rows(dq, kv, ids, out, first, rows, parts, available, nullptr, group);
+        };
+        HIP_OK(hipMemset(parts, group, available*sizeof(float)));
+        HIP_OK(hipMemset(out, group, query.size()*sizeof(float)));
+        run();
+        HIP_OK(hipGetLastError());
+        HIP_OK(hipMemcpy(result.data(), parts, available*sizeof(float), hipMemcpyDeviceToHost));
+        HIP_OK(hipMemcpy(result.data()+available, out, query.size()*sizeof(float), hipMemcpyDeviceToHost));
+        if (group == 1) baseline.swap(result);
+        else if (std::memcmp(result.data(), baseline.data(), result.size()*sizeof(float)))
+            throw std::runtime_error("attention bits mismatch group="+std::to_string(group));
+        run();
+        HIP_OK(hipEventRecord(start, nullptr));
+        for (int i = 0; i < reps; ++i) run();
+        HIP_OK(hipEventRecord(stop, nullptr));
+        HIP_OK(hipGetLastError());
+        HIP_OK(hipEventSynchronize(stop));
+        float ms;
+        HIP_OK(hipEventElapsedTime(&ms, start, stop));
+        std::printf("attention last=%d rows=%d group=%d %s ms=%.4f\n", last, rows, group,
+                    group == 1 ? "baseline" : "partials+output=exact", ms/reps);
+    }
     HIP_OK(hipEventDestroy(start));
     HIP_OK(hipEventDestroy(stop));
 }
@@ -199,6 +236,7 @@ void benchmark() {
 
 int main(int argc, char** argv) try {
     probe(2047, 2);
+    probe(65535, 0);
     probe(349998, 0);
     if (argc == 2 && std::string(argv[1]) == "--bench") benchmark();
     return 0;

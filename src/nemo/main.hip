@@ -149,12 +149,13 @@ __global__ void update(float* r, const float* u, const float* write, const float
         x = (1.f-0.1f*logistic(-retain[k]))*x + (2.f*logistic(write[k]))*u[i];
     }
 }
+#include "wide.hpp"
 struct Residual {
     const float *read, *gain, *write, *retain;
     Residual(Layer& l, const std::string& stem):
-        read(l.f32(stem+"_read.weight")), gain(l.f32(stem+"_norm.weight")),
+        read(wide_read(l,stem+"_read.weight")), gain(l.f32(stem+"_norm.weight")),
         write(l.f32(stem+"_write.weight")), retain(l.f32(stem+"_retain.weight")) {}
-    void input(const float* r, float* x, hipStream_t s, int n) { norm<<<n,256,0,s>>>(r,read,gain,x); }
+    void input(const float* r, float* x, hipStream_t s, int n) { wide_input(r,read,gain,x,s,n); }
     void add(float* r, const float* y, hipStream_t s, int n) { update<<<dim3(12,n),256,0,s>>>(r,y,write,retain); }
 };
 
@@ -218,13 +219,15 @@ struct Block {
             else gdp=std::make_unique<GDP>(l);
             if (i>=5 && i<=39 && i!=8 && i!=13 && i!=18 && i!=23 && i!=28 && i!=33 && i!=37) {
                 moe=std::make_unique<MoE>(l);
-                sc_read=l.f32("moe_sc_read.weight"); sc_gain=l.f32("moe_sc_norm.weight");
+                sc_read=wide_read(l,"moe_sc_read.weight"); sc_gain=l.f32("moe_sc_norm.weight");
             }
         }
         if (dense || moe) ffn=std::make_unique<Residual>(l,"ffn");
     }
     void run(float* r, int pos, int n, hipStream_t s, Fork* fork) {
-        if (moe) norm<<<n,256,0,s>>>(r,sc_read,sc_gain,shortcut);
+        const bool dual = use_wide && moe;
+        if (dual) wide_norm<true><<<n,256,0,s>>>(r,mixer->read,mixer->gain,x,sc_read,sc_gain,shortcut);
+        else if (moe) norm<<<n,256,0,s>>>(r,sc_read,sc_gain,shortcut);
         if (moe && n==1 && fork) {
             HIP_OK(hipEventRecord(fork->ready,s));
             HIP_OK(hipStreamWaitEvent(fork->stream,fork->ready,0));
@@ -232,7 +235,7 @@ struct Block {
             HIP_OK(hipEventRecord(fork->done,fork->stream));
         }
         if (mixer) {
-            mixer->input(r,x,s,n);
+            if (!dual) mixer->input(r,x,s,n);
             if (n==1) {
                 if (gdp) gdp->run(x,y,pos,s);
                 else dsa->run(x,y,pos,s);
@@ -289,7 +292,7 @@ struct Stage {
                 shadow.push_back({h,global.alloc(h.count)});
         }
         if (d==3) {
-            read=global.f32("output_wide_read.weight"); gain=global.f32("output_norm.weight");
+            read=wide_read(global,"output_wide_read.weight"); gain=global.f32("output_norm.weight");
             head=global.get("output.weight"); hidden=global.alloc(tile_rows*width); logits=global.alloc(vocab);
         }
         HIP_OK(hipDeviceSynchronize());
@@ -324,12 +327,12 @@ struct Stage {
         if (device!=3) HIP_OK(hipMemcpyAsync(output,r,n*wide*4,hipMemcpyDeviceToHost,s));
         else {
             if (output) {
-                norm<<<n,256,0,s>>>(r,read,gain,hidden);
+                wide_input(r,read,gain,hidden,s,n);
                 HIP_OK(hipMemcpyAsync(output,hidden,n*width*4,hipMemcpyDeviceToHost,s));
             }
             for (int t=trace?0:(last?n-1:n);t<n;++t) {
                 float* row=hidden+t*width;
-                if (!output) norm<<<1,256,0,s>>>(r+t*wide,read,gain,row);
+                if (!output) wide_input(r+t*wide,read,gain,row,s,1);
                 dump(pos+t,"norm",-1,row,width,s);
                 q8(head,row,logits,width,vocab,s);
                 dump(pos+t,"logits",-1,logits,vocab,s);

@@ -364,6 +364,9 @@ __global__ void merge(const float* partial, int max_tiles, float* out, int count
     out[h*dim+t] = a / denom;
 }
 
+#include "dsa_mqa.hpp"
+#include "dsa_projection.hpp"
+
 const bool tiled_score = std::getenv("NEMO_DSA_TILE") != nullptr;
 const bool striped_radix = std::getenv("NEMO_DSA_RADIX") != nullptr;
 } // namespace dsa_detail
@@ -407,25 +410,40 @@ struct DSA {
         work = l.workspace(work_slots);
     }
 
-    void append(const float* x, int pos, hipStream_t s) {
+    template<bool append_only>
+    void project_cache(const float* x, int pos, hipStream_t s) {
         using namespace dsa_detail;
-        q8(wk, x, kv, 3072, dim, s);
-        q8(wv, x, kv+dim, 3072, dim, s);
-        q8(wik, x, ik, 3072, idim, s);
+        const bool sparse = !append_only && pos >= top;
+        if (fuse_projection) {
+            if (sparse) norm_query<<<1,256,0,s>>>(x, qn, qb, qin);
+            // Give the small MTP cache-only grid a full wave per row.
+            constexpr int rows = append_only ? 1 : 2;
+            const int count = append_only ? cache_rows : dense_rows + (sparse ? ih*idim + ih : 0);
+            project<append_only, rows><<<(count+4*rows-1)/(4*rows),256,0,s>>>(
+                wk, wv, wik, wq, wiq, wiw, x, qin, kv, ik, q, iq, iw);
+        } else {
+            if (!append_only) q8(wq, x, q, width, heads*dim, s);
+            q8(wk, x, kv, width, dim, s);
+            q8(wv, x, kv+dim, width, dim, s);
+            q8(wik, x, ik, width, idim, s);
+        }
         store<<<5,64,0,s>>>(kv, kv+dim, ik, kn, kb, cache + pos*kv_stride, index + pos*index_stride);
+        if (sparse && !fuse_projection) {
+            norm_query<<<1,256,0,s>>>(x, qn, qb, qin);
+            q8(wiq, qin, iq, width, ih*idim, s);
+            q8(wiw, x, iw, width, ih, s);
+        }
+    }
+
+    void append(const float* x, int pos, hipStream_t s) {
+        project_cache<true>(x, pos, s);
     }
 
     void run(const float* x, float* y, int pos, hipStream_t s) {
         using namespace dsa_detail;
-        q8(wq, x, q, 3072, heads*dim, s);
-        append(x, pos, s);
+        project_cache<false>(x, pos, s);
         const int n = pos + 1;
-        if (n > top) {
-            norm_query<<<1,256,0,s>>>(x, qn, qb, qin);
-            q8(wiq, qin, iq, 3072, ih*idim, s);
-            q8(wiw, x, iw, 3072, ih, s);
-            select_rows(index, iq, iw, keys, hist, state, selected, n, 1, s);
-        }
+        if (n > top) select_rows(index, iq, iw, keys, hist, state, selected, n, 1, s);
         const int count = n > top ? top : n;
         const int tiles = (count + tile-1)/tile;
         attend<false><<<dim3(tiles,heads),64,0,s>>>(q, cache, n > top ? selected : nullptr, count, partial, o);
@@ -465,18 +483,27 @@ struct DSA {
     // Split only partials when possible: at 8-16K all 128 rows can share
     // a selection pass even though their attention partials exceed 32M.
     static void attend_rows(const float* q, const float* cache, const int* ids, float* out,
-                            int first, int rows, float* parts, int available, hipStream_t s) {
+                            int first, int rows, float* parts, int available, hipStream_t s,
+                            int group = dsa_detail::mqa_heads) {
         using namespace dsa_detail;
         const int longest = ids ? top : first+rows-1;
         const int cap = available / (heads * ((longest+tile-1)/tile) * stride);
+        if (cap<1) throw std::runtime_error("insufficient DSA workspace");
         for (int r = 0; r < rows; r += cap) {
             const int size = rows-r < cap ? rows-r : cap;
             const int count = ids ? top : first+r;
             const int tiles = ((ids ? top : count+size-1)+tile-1)/tile;
-            const dim3 grid = ids ? dim3(heads,tiles,size) : dim3(heads,size,tiles);
+            const float* query = q + r*heads*dim;
+            const int* selected = ids ? ids+r*top : nullptr;
             float* dst = out + r*heads*dim;
-            attend<true><<<grid,64,0,s>>>(q + r*heads*dim, cache, ids ? ids+r*top : nullptr,
-                                          count, parts, dst);
+            if (selected && group == 2)
+                attend_mqa<2><<<dim3(heads/2,tiles,size),64,0,s>>>(query, cache, selected, parts);
+            else if (selected && group == 4)
+                attend_mqa<4><<<dim3(heads/4,tiles,size),64,0,s>>>(query, cache, selected, parts);
+            else {
+                const dim3 grid = ids ? dim3(heads,tiles,size) : dim3(heads,size,tiles);
+                attend<true><<<grid,64,0,s>>>(query, cache, selected, count, parts, dst);
+            }
             if (tiles > 1) merge<<<dim3(heads,size),256,0,s>>>(parts, tiles, dst, count);
         }
     }
@@ -515,6 +542,7 @@ struct DSA {
             const int pitch = (last+31)/32 * 32;
             const int bins = last >= 65536 ? 65536 : (last+255)/256 * 256;
             const int cap = available / (top + pitch + bins + 2);
+            if (cap<1) throw std::runtime_error("insufficient DSA workspace");
             for (int r = dense; r < n; r += cap) {
                 const int rows = n-r < cap ? n-r : cap;
                 int* ids = reinterpret_cast<int*>(scratch);

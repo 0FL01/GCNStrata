@@ -99,13 +99,43 @@ __global__ void prepare(float* qkv, float* history, const float* qw, const float
     }
 }
 
+const bool batch_dpp = std::getenv("NEMO_GDP_BATCH_DPP") != nullptr;
+
+// Change ownership within each 16-lane row, not the FP32 reduction tree.
+// This linear permutation maps physical XORs 15 and 7 (DPP row mirror
+// and half mirror) to logical XORs 8 and 4. All other basis bits stay
+// fixed. State, Q and K use the same mapping; lane zero stays zero.
+__device__ __forceinline__ int dpp_column(int lane) {
+    return lane ^ ((lane & 8) >> 1) ^ ((lane & 4) ? 3 : 0);
+}
+
+template<bool dpp>
+__device__ __forceinline__ float row_sum(float x) {
+#if defined(__gfx906__)
+    if constexpr (dpp) {
+        x += __shfl_xor(x, 32, 64);
+        x += __int_as_float(__builtin_amdgcn_ds_swizzle(__float_as_int(x), (16 << 10) | 31));
+        x += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(x), 0x140, 15, 15, false));
+        x += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(x), 0x141, 15, 15, false));
+        x += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(x), 0x4e, 15, 15, false));
+        x += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(x), 0xb1, 15, 15, false));
+        return x;
+    }
+#endif
+    return sum64(x);
+}
+
 // S is transposed relative to a [key,value] matrix. A wave owns a whole
 // value row; each lane keeps two elements live from decay through readout.
 // This costs one coalesced read and write of S regardless of update count.
-template<bool batch>
+template<bool batch, bool dpp = false>
 __global__ void recur(float* __restrict__ state, const float* __restrict__ qkv,
                       const float* decay, const float* beta, float* output, int n) {
-    const int row = blockIdx.x, lane = threadIdx.x;
+    const int row = blockIdx.x;
+    int lane = threadIdx.x;
+#if defined(__gfx906__)
+    if constexpr (dpp) lane = dpp_column(lane);
+#endif
     const int h = row / dv, j = row % dv;
     float* s = state + row * dk + lane;
     float a = s[0], b = s[64];
@@ -120,12 +150,12 @@ __global__ void recur(float* __restrict__ state, const float* __restrict__ qkv,
         for (int u = 0; u < steps; ++u) {
             const int t = h * steps + u;
             const float ka = k[t * dk], kb = k[t * dk + 64];
-            const float prediction = sum64(a * ka + b * kb);
+            const float prediction = row_sum<dpp>(a * ka + b * kb);
             const float delta = beta[t] * (v[t * dv] - prediction);
             a = fmaf(ka, delta, a);
             b = fmaf(kb, delta, b);
         }
-        const float result = sum64(a * q[0] + b * q[64]);
+        const float result = row_sum<dpp>(a * q[0] + b * q[64]);
         if (!lane) output[row] = result;
         qkv += channels;
         beta += steps * heads;
@@ -222,7 +252,10 @@ struct GDP {
             prepared, history, cq, ck, cv, d, b, a_log, dt_bias, raw);
         finish_history<<<(channels + 255) / 256, 256, 0, s>>>(history, raw, n);
         float* out = raw; // Raw projections are dead after the history commit.
-        recur<true><<<nv, 64, 0, s>>>(matrix, prepared, d, b, out, n);
+        if (batch_dpp)
+            recur<true, true><<<nv, 64, 0, s>>>(matrix, prepared, d, b, out, n);
+        else
+            recur<true><<<nv, 64, 0, s>>>(matrix, prepared, d, b, out, n);
         gate_norm<<<n * heads, 64, 0, s>>>(out, g, norm);
         q8_batch(wo, out, y, nv, 3072, n, s);
     }

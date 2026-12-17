@@ -41,6 +41,51 @@ __global__ void gate_logits(const float* gate, const float* x, float* logits) {
     if (!t) logits[blockIdx.x] = (partial[0]+partial[1]) + (partial[2]+partial[3]);
 }
 
+// Reuse each router weight across four tokens and each input across four
+// experts. Keep gate_logits' two independent FMA chains and both reductions.
+const bool gate_tile = std::getenv("NEMO_GATE_TILE") != nullptr;
+constexpr int gate_side = 4;
+__global__ void gate_logits_tile(const float* gate, const float* x, float* logits, int n) {
+    constexpr int side = gate_side;
+    static_assert(experts % side == 0);
+    __shared__ float partial[side*side][4];
+    int t = threadIdx.x, first = blockIdx.y * side, base = blockIdx.x * side;
+    float acc[2][side][side] = {};
+#pragma unroll 1
+    for (int j = 0; j < embed / 512; ++j) {
+#pragma unroll
+        for (int h = 0; h < 2; ++h) {
+            int i = j * 512 + h * 256 + t;
+            float w[side], v[side];
+#pragma unroll
+            for (int r = 0; r < side; ++r) {
+                w[r] = gate[(base+r)*embed + i];
+                // Duplicate a valid input for discarded tail outputs only.
+                v[r] = x[(first+r < n ? first+r : first)*embed + i];
+            }
+#pragma unroll
+            for (int a = 0; a < side; ++a) {
+#pragma unroll
+                for (int b = 0; b < side; ++b)
+                    acc[h][a][b] = fmaf(w[b], v[a], acc[h][a][b]);
+            }
+        }
+    }
+#pragma unroll
+    for (int a = 0; a < side; ++a) {
+#pragma unroll
+        for (int b = 0; b < side; ++b) {
+            float v = sum_wave(acc[0][a][b] + acc[1][a][b]);
+            if (!(t & 63)) partial[a*side+b][t >> 6] = v;
+        }
+    }
+    __syncthreads();
+    if (t < side*side && first+t/side < n) {
+        const float* p = partial[t];
+        logits[(first+t/side)*experts + base+t%side] = (p[0]+p[1]) + (p[2]+p[3]);
+    }
+}
+
 // One wave, eight candidates per lane. Bias only affects selection; resolve
 // equal scores toward the smaller expert id, also across different lanes.
 __global__ void select_experts(const float* logits, const float* bias, int* ids, float* weights) {
@@ -259,6 +304,41 @@ __global__ void project(const void* weights, const int* ids, const float* x,
     if (lane == 0) y[k*rows + row] = up ? activate(v) : v;
 }
 
+#ifndef NEMO_MOE_FP32
+// Down has no intra-wave activation broadcast: one 64-lane wave per row
+// reads 8.5 KiB of digits/scales for just 2.125 KiB of MX. Unroll rows
+// within a half-input so the identical packed loads can stay in registers.
+// This does not require any overlap between tokens' selected expert sets.
+const int down_rows = [] {
+    const char* mode = std::getenv("NEMO_MX_DOWN_ROWS");
+    if (!mx_plane || !mode) return 1;
+    return std::string(mode) == "4" ? 4 : std::string(mode) == "2" ? 2 : 1;
+}();
+
+template<int Rows>
+__global__ void project_down_rows(const void* weights, const int* ids,
+                                  const Packed* __restrict__ packed, float* __restrict__ y) {
+    constexpr int blocks = hidden / 32;
+    static_assert(latent % (2*Rows) == 0 && blocks == 128);
+    int k = blockIdx.y, lane = threadIdx.x & 63;
+    int row = (blockIdx.x * 2 + threadIdx.x / 64) * Rows;
+    int base = (ids[k] * latent + row) * blocks;
+    float v[Rows] = {};
+#pragma unroll 1
+    for (int j = 0; j < blocks / 64; ++j) {
+        int b = lane + j * 64;
+#pragma unroll
+        for (int r = 0; r < Rows; ++r)
+            v[r] += block_dot<blocks, true>(weights, base+r*blocks+b, nullptr, packed, k, b);
+    }
+#pragma unroll
+    for (int r = 0; r < Rows; ++r) {
+        float sum = sum_wave(v[r]);
+        if (!lane) y[k*latent + row+r] = sum;
+    }
+}
+#endif
+
 template<bool plane>
 void project_pair(const void* up, const void* down, const int* ids, const float* z,
                   Packed* p, float* h, float* rows, int n, hipStream_t s) {
@@ -268,6 +348,14 @@ void project_pair(const void* up, const void* down, const int* ids, const float*
     project<true, plane><<<dim3(hidden/16, picks, n), 128, 0, s>>>(up, ids, z, p, h);
 #ifndef NEMO_MOE_FP32
     pack<hidden/32, plane><<<n*picks*hidden/64, 64, 0, s>>>(h, p);
+    if constexpr (plane) {
+        if (n > 1 && down_rows > 1) {
+            dim3 grid(latent/(2*down_rows), n*picks);
+            if (down_rows == 4) project_down_rows<4><<<grid, 128, 0, s>>>(down, ids, p, rows);
+            else project_down_rows<2><<<grid, 128, 0, s>>>(down, ids, p, rows);
+            return;
+        }
+    }
 #endif
     project<false, plane><<<dim3(latent/2, picks, n), 128, 0, s>>>(down, ids, h, p, rows);
 }
@@ -376,7 +464,12 @@ struct MoE {
                int n, hipStream_t s) {
         using namespace moe_detail;
         auto& b = *scratch;
-        gate_logits<<<dim3(experts, n), 256, 0, s>>>(gate, normalized_shortcut, b.logits);
+        if (gate_tile && n >= gate_side) {
+            dim3 grid(experts/gate_side, (n+gate_side-1)/gate_side);
+            gate_logits_tile<<<grid, 256, 0, s>>>(gate, normalized_shortcut, b.logits, n);
+        } else {
+            gate_logits<<<dim3(experts, n), 256, 0, s>>>(gate, normalized_shortcut, b.logits);
+        }
         select_experts<<<n, 64, 0, s>>>(b.logits, bias, b.ids, b.weights);
         q8_batch(compress, normalized_shortcut, b.z, embed, latent, n, s);
 #ifdef NEMO_MOE_FP32
