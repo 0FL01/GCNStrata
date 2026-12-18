@@ -68,6 +68,20 @@ Defer prompt-adaptive local draft heads (38): even the best greedy arm lost 74 h
 
 [Combined results](2026-12-17-nemo-gfx906.md#d2--exact-dsa-and-paired-q8). DSA alone `2bd47330` lifts 8K MTP 100.71 → 104.17, paired Q8 `a968a33b` → 103.16; combined diagnostic → 107.39. Retain the 4-query panel, register-resident short ranks, full-row MQA4 decode and paired plane only. H8 panels `c81c5d60` on 350K × 63 slow group 4 from 1.116 to 1.584 ms; experimental merge in `6a15c465` failed exact comparison. Neither shipped. On profiled 8K, sum of DSA kernel times per draw fell 3032 → 1953 µs, while MoE project rose 3235 → 3413. Aggregate work overlaps; validate real TTCR. Final `7424c461` saved 3.42% low and 4.56% sampled high with unchanged task outcomes and work counts.
 
+### H-nemo-ranked-reuse — keep the verified shortlist, not a predicted seed
+
+MC D2, four gfx906, sampled high (.6/32/.95/.02). On a fixed 8192 prose request, diagnostic ELFs, identical 768 draws: 329 full mirror retries → 5 when the fourth score can certify a whole tile below min-p, → 1 after striping neighboring IDs. Mean host draw path 608 → 27 → 20 µs **excluding** the earlier ranking in the split target projection. Price with uninstrumented TTCR. The head-only prototype `f9cce20f` took four tasks from 130.150 to 122.995 s. Keep draft greedy: giving it the upcoming seed (`648ca98d`) changed acceptance from 133 to 62 on 256 draws at 8K; 95.96 → 88.75 t/s. Retry only with a different coupling and no target RNG changes.
+
+### H-nemo-wave-route — reduce wave work on both halves
+
+D2 controls as above. Router wave + stable ballot (`719a46dd`) 114.96 → 117.26 t/s on 512 short code draws. Two rows sharing MX inputs (`9652ddde`) 119.00 and 126.759 s TTCR alone. Combined with the ranked path, 136.12 t/s, 116.098 s TTCR, vs 130.23 t/s without router changes (`d41138c6`). Do not sum isolated deltas. Reject moving the gate before the fork `d3d52fee` or combining with latent producers `897a22cc`: 135.72/133.64 vs 136.12, neither wins on either 8K or 16K. Mixed FMA `49500e02` flat on D2. Fused residual `40034f23` changed 8K draws with no short gain. Revisit only with a different rounding or overlap design. [D3 receipts and archive IDs](https://github.com/0FL01/strata-mi50-lain/tree/master/artifacts/nemo-d3-20261218).
+
+### H-nemo-nucleus-certificate — deployed in D3
+
+[Qualification](2026-12-17-nemo-gfx906.md#d3--wave-routing-and-ranked-draws). On D2 uncapped top-p needed a sorted full mirror. For 768 prose draws T=.8, p=.95, 767 fresh retries → 3 with a certified 128-prefix (`1e470975`) → 0 with threshold compaction (`2676ca89`). Same draw hash. Four-task High TTCR 233.948 → 108.233 s on that policy, **not** a 2× claim for API defaults (116.910 → 110.911). Two .6/32/.95/.02 repeats pooled −10.58%. Demand paired trajectory and effort, not just draw rate. The synthetic overflow control needs at least 1024 qualifying shortlist entries across shards; a single split shard supplies only 512.
+
+Against combined `db1ef266`, reject shared activation `94816655`, grouped GDP scales `9a9d31c6` and specialized narrow projections `4c6fe79a`: short 135.71, 134.84 and 135.96 vs 136.12 t/s. Routed final add `08dfb566` and always-live proposal worker `8f742e08` inconclusive: flat short, ~1% at 8K/16K. Revisit only with evidence of a launch or host scheduling bottleneck. A mixed-policy replay preserves both committed state hashes and token IDs, not necessarily proposal counts between cold and warm: the acceptance window deliberately survives prompt rewind. Compare cold-to-cold and warm-to-warm.
+
 ## Qwen4 decision ledger (previous objective)
 
 

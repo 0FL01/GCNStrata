@@ -4,6 +4,12 @@ Installed control plane on amude: `/home/radneon/strata/stratactl`. Source main 
 
 ## Current production
 
+**2026-12-18 12:32 UTC — [NemoChonk Nano D3](goals/2026-12-17-nemo-gfx906.md#d3--wave-routing-and-ranked-draws)**. Source `7f52ca50`, `tag=nemo-mc-c94fcfef-20261218-d3`, ELF `c94fcfefe64c74488e10d64ce928de4053c7893d8d07c63b89daac5355c78343`. Compose `34bc8a2d304c2f950ce417080fa917dfd31ad805295d78f8125833b47fc56796`. Same API, Log1 adapter, JSON bytes, MC weights and memory locks. From `~/strata`, verify `sha256sum -c "releases/gfx906-$tag/installed"`, launched config, live ELF and authenticated inference. Keep `~/strata-rd/nemo-night/zf`. [Installed checks](https://github.com/0FL01/strata-mi50-lain/tree/master/artifacts/nemo-d3-20261218): six high HTTP lookups including sibling restore at 344064 and 349997 + 3 twice.
+
+For **D3 → D2**, idle under both locks in a durable session: check `compose.yaml.before-nemo-mc-c94fcfef-20261218-d3` against D2 SHA `f7a8372c28c4d9a79ec4fbe26ee9bc3b6e741b012f2e239ffe684c724d6ee14d`. Use `./stratactl rollback compose.yaml.before-nemo-mc-c94fcfef-20261218-d3`; verify D2 pins, health, auth, MTP, tools and warm reuse. For Swift follow the separate two-file rollback in the control-plane runbook.
+
+### Previous — D2
+
 **2026-12-18 10:17 UTC — [NemoChonk Nano D2](goals/2026-12-17-nemo-gfx906.md#d2--exact-dsa-and-paired-q8)**. Source `7424c461`, `tag=nemo-mc-912b34a8-20261218-d2`, ELF `912b34a8e918fd1851471f4cb3851b279ad925956da8221e8b0bdcefd1e63b14`. Same API, Log1 adapter and JSON bytes. From `~/strata`, verify `sha256sum -c "releases/gfx906-$tag/installed"`, live engine and launched config. Keep `~/strata-rd/nemo-night/qf`. [Runbook](https://github.com/0FL01/strata-mi50-lain/blob/master/docs/RUNBOOK.md#текущий-прод-nemochonk-nano-mc-2026-12-18-utc) covers authenticated inference and release hashes.
 
 For **D2 → Log1**, idle under both locks in a durable session: verify backup SHA against Log1 Compose below, `./stratactl rollback compose.yaml.before-nemo-mc-912b34a8-20261218-d2`, verify Log1 release, live SHA, health, auth, MTP, reuse and tools. Do not substitute this for the two-file Swift rollback.
