@@ -7,6 +7,7 @@
 // start until the target score has been consumed or snapshotted.
 struct SplitHead {
     static constexpr int rows=vocab/4;
+    static_assert(vocab % 4 == 0 && rows % 1024 == 0 && width % 32 == 0);
     struct Part {
         hipStream_t stream{};
         void* w=nullptr;
@@ -25,7 +26,7 @@ struct SplitHead {
             auto& p=part[d];
             p.w=pool.reserve(bytes);
             HIP_OK(hipMemcpy(p.w,raw+d*bytes,bytes,hipMemcpyHostToDevice));
-            repack_plane(p.w,bytes);
+            repack_plane(p.w,bytes,width,rows);
             p.input=pool.alloc(width);
             p.scores=pool.alloc(rows);
             p.picks=static_cast<top_detail::Best*>(pool.reserve(topk_detail::scratch_bytes(rows)));

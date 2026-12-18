@@ -133,10 +133,10 @@ void probe(int first, int dense) {
     }
 }
 
-void benchmark() {
+template<int rows, int last> void benchmark() {
     // Odd row count exercises the query tail; causal lengths cross tile boundaries.
-    constexpr int rows = 63, last = 350000, first = last-rows+1, pitch = (last+31)/32*32;
-    constexpr int reps = 10;
+    constexpr int first = last-rows+1, pitch = (last+31)/32*32;
+    constexpr int reps = rows == 1 ? 128 : 10;
     std::mt19937 rng(906);
     auto sample = [&] { return float(int(rng() >> 8)-8388608) / 8388608.f; };
     std::vector<Element> index(last*idim);
@@ -145,7 +145,15 @@ void benchmark() {
     for (auto& x : q) x = sample();
     for (auto& x : weights) x = sample();
     // Mix signed scores with all-equal rows (maximal histogram collisions).
-    for (int r = 0; r < rows; r += 8) std::fill_n(weights.data()+r*ih, ih, 0.f);
+    for (int r = rows == 1 ? last%2 : 0; r < rows; r += 8) std::fill_n(weights.data()+r*ih, ih, 0.f);
+    // Inject a register-tile case with interleaved high scores, many
+    // cutoff ties and losers. The winning positions span all waves.
+    if constexpr (rows == 1 && last == 16383) {
+        std::fill(q.begin(), q.end(), 0.f);
+        std::fill(weights.begin(), weights.end(), 0.f);
+        q[0] = weights[0] = 1.f;
+        for (int i = 0; i < last; ++i) index[i*idim] = i%13 == 0 ? 2 : i%2;
+    }
     Device dev;
     auto* idx = reinterpret_cast<float*>(dev.upload(index));
     auto* iq = dev.upload(q);
@@ -171,9 +179,29 @@ void benchmark() {
         HIP_OK(hipGetLastError());
         HIP_OK(hipMemcpy(got.data(), keys, got.size()*sizeof(unsigned), hipMemcpyDeviceToHost));
         HIP_OK(hipMemcpy(actual.data(), ids, actual.size()*sizeof(int), hipMemcpyDeviceToHost));
+        const unsigned sentinel = mode * 0x01010101u;
+        for (int r = 0; r < rows; ++r) {
+            if (!std::all_of(got.begin()+r*pitch+first+r, got.begin()+(r+1)*pitch,
+                             [=](unsigned u) { return u == sentinel; }))
+                throw std::runtime_error("masked score written");
+        }
         if (!mode) {
             ref.swap(got);
             expected.swap(actual);
+            if constexpr (rows == 1) {
+                // Independent ranking on the actual device keys: avoid
+                // conflating dot-product rounding with selection errors.
+                std::vector<int> order(last);
+                std::iota(order.begin(), order.end(), 0);
+                std::partial_sort(order.begin(), order.begin()+top, order.end(), [&](int a, int b) {
+                    return ref[a] == ref[b] ? a < b : ref[a] > ref[b];
+                });
+                order.resize(top);
+                const unsigned cutoff = ref[order.back()];
+                std::sort(order.begin(), std::find_if(order.begin(), order.end(),
+                          [&](int i) { return ref[i] == cutoff; }));
+                if (order != expected) throw std::runtime_error("single-query rank mismatch");
+            }
         } else {
             for (int r = 0; r < rows; ++r) {
                 const int offset = r*pitch;
@@ -205,9 +233,15 @@ void benchmark() {
     constexpr int available = rows*heads*(top/tile)*stride;
     auto* parts = dev.alloc<float>(available);
     std::vector<float> baseline(available+query.size()), result(baseline.size());
-    for (int group : {1, 2, 4}) {
+    for (int group : {0, 1, 2, 4}) {
+        if (!group && rows != 1) continue;
         auto run = [&] {
-            nemo::DSA::attend_rows(dq, kv, ids, out, first, rows, parts, available, nullptr, group);
+            if (group == 0) {
+                attend<false><<<dim3(top/tile,heads),64>>>(dq, kv, ids, top, parts, out);
+                merge<<<heads,256>>>(parts, top/tile, out, top);
+            } else {
+                nemo::DSA::attend_rows(dq, kv, ids, out, first, rows, parts, available, nullptr, group);
+            }
         };
         HIP_OK(hipMemset(parts, group, available*sizeof(float)));
         HIP_OK(hipMemset(out, group, query.size()*sizeof(float)));
@@ -215,7 +249,8 @@ void benchmark() {
         HIP_OK(hipGetLastError());
         HIP_OK(hipMemcpy(result.data(), parts, available*sizeof(float), hipMemcpyDeviceToHost));
         HIP_OK(hipMemcpy(result.data()+available, out, query.size()*sizeof(float), hipMemcpyDeviceToHost));
-        if (group == 1) baseline.swap(result);
+        const bool control = group == (rows == 1 ? 0 : 1);
+        if (control) baseline.swap(result);
         else if (std::memcmp(result.data(), baseline.data(), result.size()*sizeof(float)))
             throw std::runtime_error("attention bits mismatch group="+std::to_string(group));
         run();
@@ -227,7 +262,7 @@ void benchmark() {
         float ms;
         HIP_OK(hipEventElapsedTime(&ms, start, stop));
         std::printf("attention last=%d rows=%d group=%d %s ms=%.4f\n", last, rows, group,
-                    group == 1 ? "baseline" : "partials+output=exact", ms/reps);
+                    control ? "baseline" : "partials+output=exact", ms/reps);
     }
     HIP_OK(hipEventDestroy(start));
     HIP_OK(hipEventDestroy(stop));
@@ -238,7 +273,20 @@ int main(int argc, char** argv) try {
     probe(2047, 2);
     probe(65535, 0);
     probe(349998, 0);
-    if (argc == 2 && std::string(argv[1]) == "--bench") benchmark();
+    if (argc == 2 && std::string(argv[1]) == "--bench") {
+        // Both sides of the register-tile boundaries. Even single-row
+        // lengths force an all-tied threshold; odd lengths include mixed ties.
+        benchmark<1,2049>();
+        benchmark<1,4096>();
+        benchmark<1,4097>();
+        benchmark<1,8192>();
+        benchmark<1,8193>();
+        benchmark<1,16383>();
+        benchmark<1,16384>();
+        benchmark<1,16385>();
+        benchmark<1,350000>();
+        benchmark<63,350000>();
+    }
     return 0;
 } catch (const std::exception& e) {
     std::fprintf(stderr, "%s\n", e.what());

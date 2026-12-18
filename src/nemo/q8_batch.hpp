@@ -2,6 +2,7 @@
 namespace batch_detail {
 using plane_detail::Inputs;
 using plane_detail::Octet;
+using plane_detail::Pair;
 using Quad = float __attribute__((ext_vector_type(4)));
 
 const bool use_dpp = [] {
@@ -11,20 +12,20 @@ const bool use_dpp = [] {
 
 // Each wave shares its weight octets across Tokens. Four waves reuse one
 // 512-column X panel; eight waves alternate two panels for 16x8 tiles.
-enum class Tile { Guarded, Full, DoubleBuffered, Expand768 };
+enum class Tile { Guarded, DoubleBuffered, Expand768 };
 
 template<Tile Mode>
 constexpr bool double_buffered = Mode == Tile::DoubleBuffered || Mode == Tile::Expand768;
 
-template<bool Dpp, int Rows, int Tokens, Tile Mode, bool PartialTokens = false>
+template<bool Dpp, Tile Mode, bool PartialTokens = false>
 __global__ void __launch_bounds__(double_buffered<Mode> ? 512 : 256)
-project(const Octet* __restrict__ q,
-        const __half* __restrict__ d, const Inputs* __restrict__ x,
+project(const Pair* __restrict__ q,
+        const uint32_t* __restrict__ d, const Inputs* __restrict__ x,
         float* __restrict__ y, int cols, int out, int n) {
-    constexpr bool Full = Mode == Tile::Full || Mode == Tile::DoubleBuffered;
+    constexpr bool Full = Mode == Tile::DoubleBuffered;
     constexpr bool buffered = double_buffered<Mode>;
     constexpr int Waves = buffered ? 8 : 4;
-    static_assert(!buffered || (Tokens == 8 && Rows == 2));
+    constexpr int Tokens = Waves, Rows = 2;
     // MoE expand has full row tiles, but K = 512 + 256.
     // All lanes publish the tail; only lanes 0..31 add to their sums.
     if constexpr (Mode == Tile::Expand768) cols = 768 / 8;
@@ -41,13 +42,12 @@ project(const Octet* __restrict__ q,
         const int k = base + lane;
         Octet weights[Rows];
         float scales[Rows];
+        // Guarded waves outside the matrix must still publish their panel.
+        if (Full || (k < cols && row < out)) {
+            __half scale[Rows];
+            plane_detail::load_pairs(q, d, cols, row, k, weights, scale);
 #pragma unroll
-        for (int r = 0; r < Rows; ++r) {
-            if (Full || (k < cols && row+r < out)) {
-                int i = (row+r)*cols + k;
-                weights[r] = q[i];
-                scales[r] = __half2float(d[i/4]);
-            }
+            for (int r = 0; r < Rows; ++r) scales[r] = __half2float(scale[r]);
         }
         if constexpr (buffered) {
             // One wave loads one token as two contiguous 1 KiB spans.
@@ -64,18 +64,11 @@ project(const Octet* __restrict__ q,
             if (Full || base == 0) panel[wave][half_id][slot+32] = right;
         } else {
             // Issue X loads before waiting for readers of the old panel.
-            Inputs a[Tokens/4];
-#pragma unroll
-            for (int j = 0; j < Tokens/4; ++j) {
-                int t = first + wave + 4*j;
-                a[j] = (Full || (t < n && k < cols)) ? x[t*cols+k] : Inputs{};
-            }
+            const int t = first + wave;
+            const Inputs a = t < n && k < cols ? x[t*cols+k] : Inputs{};
             if (base) __syncthreads();
-#pragma unroll
-            for (int j = 0; j < Tokens/4; ++j) {
-                panel[wave+4*j][0][lane] = a[j].lo;
-                panel[wave+4*j][1][lane] = a[j].hi;
-            }
+            panel[wave][0][lane] = a.lo;
+            panel[wave][1][lane] = a.hi;
         }
         __syncthreads();
         if (!Full && (k >= cols || row >= out)) continue;
@@ -86,7 +79,6 @@ project(const Octet* __restrict__ q,
             v.hi = panel[t][1][buffered ? (lane ^ 4) : lane];
 #pragma unroll
             for (int r = 0; r < Rows; ++r) {
-                if (!Full && row+r >= out) continue;
                 float dot = 0;
 #pragma unroll
                 for (int j = 0; j < 8; ++j)
@@ -100,7 +92,7 @@ project(const Octet* __restrict__ q,
 #pragma unroll
         for (int r = 0; r < Rows; ++r) {
             if ((PartialTokens || !Full) && first+t >= n) continue;
-            if (!Full && row+r >= out) continue;
+            if (!Full && row >= out) continue;
             float sum = acc[t][r];
             if constexpr (Dpp) {
                 sum = plane_detail::reduce_first(sum);
@@ -113,39 +105,34 @@ project(const Octet* __restrict__ q,
     }
 }
 
-template<bool Dpp>
-void launch(const void* w, const float* x, float* y, int in, int out, int n, hipStream_t s) {
+} // namespace batch_detail
+
+// Packed planes only. In raw Q8 mode the scheduler runs scalar q8() per token.
+void q8_batch(const void* w, const float* x, float* y, int in, int out, int n, hipStream_t s) {
+    using namespace batch_detail;
+    if (n == 1) return q8_plane(w,x,y,in,out,s);
     const int cols = in/8;
-    auto* q = static_cast<const Octet*>(w);
-    auto* d = reinterpret_cast<const __half*>(q + size_t(out)*cols);
+    auto* q = static_cast<const Pair*>(w);
+    auto* d = plane_detail::scale_tail(q, out, cols);
     auto* a = reinterpret_cast<const Inputs*>(x);
-    if (planes && n >= 8 && out >= 128 && out%16 == 0) {
+    if (n >= 8 && out >= 128 && out%16 == 0) {
         const dim3 grid(out/16,(n+7)/8);
         if (in%512 == 0) {
             if (n%8)
-                project<true,2,8,Tile::DoubleBuffered,true><<<grid,512,0,s>>>(q,d,a,y,cols,out,n);
+                project<true,Tile::DoubleBuffered,true><<<grid,512,0,s>>>(q,d,a,y,cols,out,n);
             else
-                project<true,2,8,Tile::DoubleBuffered><<<grid,512,0,s>>>(q,d,a,y,cols,out,n);
+                project<true,Tile::DoubleBuffered><<<grid,512,0,s>>>(q,d,a,y,cols,out,n);
             return;
         }
         if (in == 768 && out == 3072) {
             if (n%8)
-                project<true,2,8,Tile::Expand768,true><<<grid,512,0,s>>>(q,d,a,y,cols,out,n);
+                project<true,Tile::Expand768,true><<<grid,512,0,s>>>(q,d,a,y,cols,out,n);
             else
-                project<true,2,8,Tile::Expand768><<<grid,512,0,s>>>(q,d,a,y,cols,out,n);
+                project<true,Tile::Expand768><<<grid,512,0,s>>>(q,d,a,y,cols,out,n);
             return;
         }
     }
-    if (out >= 128 && cols%64 == 0 && out%8 == 0 && n%8 == 0) {
-        project<Dpp,2,8,Tile::Full><<<dim3(out/8,n/8),256,0,s>>>(q,d,a,y,cols,out,n);
-    } else {
-        project<Dpp,1,4,Tile::Guarded><<<dim3((out+3)/4,(n+3)/4),256,0,s>>>(q,d,a,y,cols,out,n);
-    }
-}
-} // namespace batch_detail
-
-void q8_batch(const void* w, const float* x, float* y, int in, int out, int n, hipStream_t s) {
-    if (n == 1) return q8_plane(w,x,y,in,out,s);
-    if (batch_detail::use_dpp) batch_detail::launch<true>(w,x,y,in,out,n,s);
-    else batch_detail::launch<false>(w,x,y,in,out,n,s);
+    const dim3 grid((out+7)/8,(n+3)/4);
+    if (use_dpp) project<true,Tile::Guarded><<<grid,256,0,s>>>(q,d,a,y,cols,out,n);
+    else project<false,Tile::Guarded><<<grid,256,0,s>>>(q,d,a,y,cols,out,n);
 }

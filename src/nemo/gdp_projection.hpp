@@ -37,12 +37,12 @@ __global__ void project(const void* wq, const void* wk, const void* wv,
 
     // Each matrix has its own scale tail; base is now matrix-relative.
     constexpr int n = width / 8;
-    const auto* q = static_cast<const Octet*>(w);
-    const auto* d = reinterpret_cast<const __half*>(q + count * n);
+    const auto* q = static_cast<const Pair*>(w);
+    const auto* d = scale_tail(q, count, n);
     if constexpr (Rows == 4) {
         stream_four_rows<n>(q, d, x, y, base);
     } else {
         const int row = base + (threadIdx.x / 64) * Rows;
-        project_rows<Rows, 2>(q, d, x, y, n, row);
+        project_rows(q, d, x, y, n, row);
     }
 }

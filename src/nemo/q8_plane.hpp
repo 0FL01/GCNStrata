@@ -1,53 +1,89 @@
 // Included inside nemo after QBlock. Layout: all signed bytes, then all
-// original half scales, both in GGUF block order. No row padding.
+// original half scales. Both planes use the same row grouping, no padding.
 namespace plane_detail {
 using Octet = signed char __attribute__((ext_vector_type(8)));
 using Inputs = float __attribute__((ext_vector_type(8), aligned(16)));
 
-__global__ void split(const QBlock* src, Octet* q, __half* d, int count) {
+// A lane consumes one aligned 16-byte vector. Four adjacent lanes share
+// one 32-bit scale pair. Offsets below count octets per original row.
+using Pair = signed char __attribute__((ext_vector_type(16)));
+static_assert(sizeof(Pair) == 16 && alignof(Pair) >= 16 && sizeof(__half) == 2);
+
+__host__ __device__ inline const uint32_t* scale_tail(const Pair* q, int rows, int cols) {
+    return reinterpret_cast<const uint32_t*>(q + (rows/2)*cols);
+}
+
+__global__ void split_pairs(const QBlock* src, Pair* q, uint32_t* d,
+                            int blocks_per_row, int pairs) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
-    if (i >= count) return;
-    d[i] = src[i].d;
+    if (i >= pairs) return;
+    int first = i + (i / blocks_per_row) * blocks_per_row;
+    const QBlock& a = src[first];
+    const QBlock& b = src[first + blocks_per_row];
+    const __half scales[2] = {a.d, b.d};
+    __builtin_memcpy(d+i, scales, sizeof(uint32_t));
 #pragma unroll
-    for (int j = 0; j < 4; ++j)
-        __builtin_memcpy(q + 4*i+j, src[i].q + 8*j, 8);
+    for (int j = 0; j < 4; ++j) {
+        Octet lo, hi;
+        __builtin_memcpy(&lo, a.q + 8*j, 8);
+        __builtin_memcpy(&hi, b.q + 8*j, 8);
+        Pair v;
+        v.lo = lo;
+        v.hi = hi;
+        q[4*i+j] = v;
+    }
+}
+
+template<int Rows>
+__device__ __forceinline__ void load_pairs(const Pair* q, const uint32_t* d,
+        int n, int row, int k, Octet (&v)[Rows], __half (&scale)[Rows]) {
+    static_assert(Rows % 2 == 0);
+#pragma unroll
+    for (int r = 0; r < Rows; r += 2) {
+        int i = ((row+r)/2)*n + k;
+        Pair w = q[i];
+        uint32_t s = d[i/4];
+        v[r] = w.lo;
+        v[r+1] = w.hi;
+        __builtin_memcpy(scale+r, &s, sizeof(s));
+    }
 }
 
 // Same eight products per lane, scale FMA and wave tree as q8_rows.
-// Share activation loads across two rows on large grids.
-template<int Rows, int Unroll>
-__device__ __forceinline__ void project_rows(const Octet* __restrict__ q,
-        const __half* __restrict__ d, const Inputs* __restrict__ x,
+// One row pair per wave.
+__device__ __forceinline__ void project_rows(const Pair* __restrict__ q,
+        const uint32_t* __restrict__ d, const Inputs* __restrict__ x,
         float* __restrict__ y, int n, int row) {
     int lane = threadIdx.x % 64;
-    float acc[Rows] = {};
-#pragma unroll Unroll
+    float acc[2] = {};
+#pragma unroll 2
     for (int k = lane; k < n; k += 64) {
         Inputs a = x[k];
+        Octet weights[2];
+        __half scales[2];
+        load_pairs(q, d, n, row, k, weights, scales);
 #pragma unroll
-        for (int r = 0; r < Rows; ++r) {
-            int i = (row+r)*n + k;
-            Octet v = q[i];
+        for (int r = 0; r < 2; ++r) {
+            Octet v = weights[r];
             float dot = 0;
 #pragma unroll
             for (int j = 0; j < 8; ++j) dot = fmaf(float(v[j]), a[j], dot);
-            acc[r] = fmaf(__half2float(d[i/4]), dot, acc[r]);
+            acc[r] = fmaf(__half2float(scales[r]), dot, acc[r]);
         }
     }
 #pragma unroll
-    for (int r = 0; r < Rows; ++r) {
+    for (int r = 0; r < 2; ++r) {
         for (int delta = 32; delta; delta >>= 1)
             acc[r] += __shfl_down(acc[r], delta, 64);
         if (!lane) y[row+r] = acc[r];
     }
 }
 
-template<int Rows, int Unroll>
-__global__ void rows(const Octet* __restrict__ q, const __half* __restrict__ d,
+__global__ void rows(const Pair* __restrict__ q, const uint32_t* __restrict__ d,
                      const Inputs* __restrict__ x, float* __restrict__ y, int n, int out) {
-    int row = (blockIdx.x * 4 + threadIdx.x / 64) * Rows;
+    int row = (blockIdx.x * 4 + threadIdx.x / 64) * 2;
     if (row >= out) return;
-    project_rows<Rows, Unroll>(q, d, x, y, n, row);
+    project_rows(q, d, x, y, n, row);
 }
 
 const int fast_mode = [] {
@@ -87,26 +123,23 @@ struct Stripe {
 };
 
 template<int N>
-__device__ __forceinline__ Stripe fetch_stripe(const Octet* q, const __half* d,
+__device__ __forceinline__ Stripe fetch_stripe(const Pair* q, const uint32_t* d,
         const Inputs* x, int k) {
     Stripe p;
     p.a = x[k];
-#pragma unroll
-    for (int r = 0; r < 4; ++r) p.v[r] = q[r*N + k];
-#pragma unroll
-    for (int r = 0; r < 4; ++r) p.scale[r] = d[r*(N/4) + k/4];
+    load_pairs(q, d, N, 0, k, p.v, p.scale);
     return p;
 }
 
 template<int N>
-__device__ __forceinline__ void stream_four_rows(const Octet* __restrict__ q,
-        const __half* __restrict__ d, const Inputs* __restrict__ x,
+__device__ __forceinline__ void stream_four_rows(const Pair* __restrict__ q,
+        const uint32_t* __restrict__ d, const Inputs* __restrict__ x,
         float* __restrict__ y, int base) {
     static_assert(N == 384 || N == 512);
     const int lane = threadIdx.x % 64;
     const int row = base + 4 * __builtin_amdgcn_readfirstlane(threadIdx.x / 64);
-    q += row*N;
-    d += row*(N/4);
+    q += (row/2)*N;
+    d += (row/2)*(N/4);
     float acc[4] = {};
     Stripe current = fetch_stripe<N>(q, d, x, lane);
 #pragma unroll
@@ -133,7 +166,7 @@ __device__ __forceinline__ void stream_four_rows(const Octet* __restrict__ q,
 }
 
 template<int N>
-__global__ void __launch_bounds__(256) streamed(const Octet* q, const __half* d,
+__global__ void __launch_bounds__(256) streamed(const Pair* q, const uint32_t* d,
         const Inputs* x, float* y) {
     stream_four_rows<N>(q, d, x, y, blockIdx.x * 16);
 }
@@ -141,11 +174,10 @@ __global__ void __launch_bounds__(256) streamed(const Octet* q, const __half* d,
 // Full tiles only. Trade two K steps x two rows for one x four: same
 // four independent dot chains, half the X loads but fewer waves per grid.
 template<int Rows, int Steps>
-__global__ void __launch_bounds__(256) tiled(const Octet* __restrict__ q,
-        const __half* __restrict__ d, const Inputs* __restrict__ x,
+__global__ void __launch_bounds__(256) tiled(const Pair* __restrict__ q,
+        const uint32_t* __restrict__ d, const Inputs* __restrict__ x,
         float* __restrict__ y, int n) {
     const int row = (blockIdx.x*4 + threadIdx.x/64)*Rows, lane = threadIdx.x%64;
-    const int first = row*n + lane;
     float acc[Rows] = {};
     for (int base = 0; base < n; base += 64*Steps) {
         Inputs a[Steps];
@@ -155,12 +187,10 @@ __global__ void __launch_bounds__(256) tiled(const Octet* __restrict__ q,
         for (int t = 0; t < Steps; ++t) {
             int k = base + 64*t;
             a[t] = x[k+lane];
+            __half scale[Rows];
+            load_pairs(q, d, n, row, k+lane, weights[t], scale);
 #pragma unroll
-            for (int r = 0; r < Rows; ++r) {
-                int i = first + r*n + k;
-                weights[t][r] = q[i];
-                scales[t][r] = __half2float(d[i/4]);
-            }
+            for (int r = 0; r < Rows; ++r) scales[t][r] = __half2float(scale[r]);
         }
 #pragma unroll
         for (int j = 0; j < 8; ++j) {
@@ -182,32 +212,40 @@ __global__ void __launch_bounds__(256) tiled(const Octet* __restrict__ q,
 }
 } // namespace plane_detail
 
-void repack_plane(void* gpu_raw, size_t bytes) {
+void repack_plane(void* gpu_raw, size_t bytes, size_t in, size_t out) {
     using namespace plane_detail;
-    if (!bytes || bytes % sizeof(QBlock)) throw std::runtime_error("invalid Q8 plane size");
-    const size_t blocks = bytes / sizeof(QBlock), chunk = std::min(blocks, size_t(65536));
+    // All device offsets fit signed int, including the unsplit vocabulary.
+    const size_t blocks = bytes / sizeof(QBlock);
+    if (!in || in%32 || !out || out%2 || bytes%sizeof(QBlock) ||
+        blocks > INT_MAX/4 || blocks%out || blocks/out != in/32)
+        throw std::runtime_error("invalid paired Q8 extent");
+    // Never split a row pair between staging copies.
+    const size_t stride = 2*(in/32);
+    size_t chunk = std::min(blocks, size_t(65536));
+    chunk -= chunk % stride;
+    if (!chunk) throw std::runtime_error("Q8 row pair exceeds staging buffer");
     void* tmp = nullptr;
     HIP_OK(hipMalloc(&tmp, chunk*sizeof(QBlock) + blocks*sizeof(__half)));
     std::unique_ptr<void, decltype(&hipFree)> guard(tmp, &hipFree);
     auto* staging = static_cast<QBlock*>(tmp);
-    auto* scales = reinterpret_cast<__half*>(staging + chunk);
-    auto* q = static_cast<Octet*>(gpu_raw);
+    auto* scales = reinterpret_cast<uint32_t*>(staging + chunk);
+    auto* q = static_cast<Pair*>(gpu_raw);
     // Forward compaction never touches the next chunk. Delay the scale tail
     // until its source has been consumed (48 MiB + 2.125 MiB peak for LM).
     for (size_t i = 0; i < blocks; i += chunk) {
         int count = int(std::min(chunk, blocks-i));
         HIP_OK(hipMemcpy(staging, static_cast<QBlock*>(gpu_raw)+i,
                          count*sizeof(QBlock), hipMemcpyDeviceToDevice));
-        split<<<(count+255)/256,256>>>(staging, q+4*i, scales+i, count);
+        split_pairs<<<(count/2+255)/256,256>>>(staging, q+2*i, scales+i/2, int(in/32), count/2);
         HIP_OK(hipGetLastError());
     }
-    HIP_OK(hipMemcpy(q+4*blocks, scales, blocks*sizeof(__half), hipMemcpyDeviceToDevice));
+    HIP_OK(hipMemcpy(q+2*blocks, scales, blocks*sizeof(__half), hipMemcpyDeviceToDevice));
 }
 
 void q8_plane(const void* w, const float* x, float* y, int in, int out, hipStream_t s) {
     using namespace plane_detail;
-    auto* q = static_cast<const Octet*>(w);
-    auto* d = reinterpret_cast<const __half*>(q + size_t(out)*(in/8));
+    auto* q = static_cast<const Pair*>(w);
+    auto* d = scale_tail(q, out, in/8);
     auto* a = reinterpret_cast<const Inputs*>(x);
     if (fast_mode && out >= 128 && !(out%8) && !(in%1024)) {
         if (fast_mode == 2 && out >= 3072 && !(out%16)) {
@@ -222,8 +260,5 @@ void q8_plane(const void* w, const float* x, float* y, int in, int out, hipStrea
         }
         return;
     }
-    if (out>=128 && !(out%8))
-        rows<2,2><<<(out+7)/8,256,0,s>>>(q,d,a,y,in/8,out);
-    else
-        rows<1,3><<<(out+3)/4,256,0,s>>>(q,d,a,y,in/8,out);
+    rows<<<(out+7)/8,256,0,s>>>(q,d,a,y,in/8,out);
 }
