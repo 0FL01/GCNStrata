@@ -120,70 +120,92 @@ __device__ __forceinline__ float sum_octet_leader(float v) {
     return v;
 }
 
-// Fixed 2 x 32 wave microtile, including ragged workspace chunks. Duplicate
-// the final valid query/key for padding, then predicate only the stores.
-__global__ __launch_bounds__(64) void score_tiled(const float* __restrict__ index,
+// Four waves share a 4-query (8 KiB) panel. Each wave computes 4 x 16
+// scores, with two keys per octet. Keep K, not all 32 dots, across heads.
+__global__ __launch_bounds__(256) void score_tiled(const float* __restrict__ index,
         const float* __restrict__ q, const float* __restrict__ weights,
-        unsigned* __restrict__ keys, int first, int rows) {
-    using Q4 = float __attribute__((ext_vector_type(4), aligned(4)));
-    const int query = 2 * blockIdx.x, lane = threadIdx.x & 7;
-    const int base = 32 * blockIdx.y + threadIdx.x / 8;
-    const int last = first + (query+1 < rows ? query+1 : query) - 1;
-    const int next = query+1 < rows ? ih*idim : 0;
-    q += query*ih*idim;
-    int offset[4];
+        unsigned* __restrict__ keys, int first, int rows, int pitch) {
+    using Q4 = float __attribute__((ext_vector_type(4)));
+    constexpr int vectors = idim/4, stripes = vectors/8;
+    __shared__ Q4 panel[4][ih][vectors];
+    const int t = threadIdx.x, lane = t & 7, query = 4*blockIdx.x;
+    const int end = query+4 < rows ? query+4 : rows;
+    const int last = first + end - 2; // inclusive; don't read invalid cache capacity
+    const int base = 64*blockIdx.y + 16*(t >> 6) + ((t >> 3) & 7);
+
+    // Issue contiguous Q reads first, then independent K reads before
+    // publishing Q. Even a partial query group fills the whole panel.
+    Q4 x[2];
 #pragma unroll
-    for (int r = 0; r < 4; ++r) {
-        const int row = base + 8*r;
-        offset[r] = (row < last ? row : last)*index_stride + lane*2*pair_slots;
+    for (int i = 0; i < 2; ++i) {
+        const int a = query + (t >> 7) + 2*i;
+        const int src = a < end ? a : end-1;
+        __builtin_memcpy(&x[i], q + src*ih*idim + (t & 127)*4, sizeof(Q4));
     }
-    float dot[2][4][ih] = {};
+    H4 packed[stripes][2];
+#pragma unroll
+    for (int r = 0; r < 2; ++r) {
+        const int row = base + 8*r;
+        const float* k = index + (row < last ? row : last)*index_stride;
+        // One aligned 64-byte segment per octet per FP16 load. Preserve
+        // lane ownership (4*lane + 32*i) for the DPP reduction below.
+#pragma unroll
+        for (int i = 0; i < stripes; ++i)
+            packed[i][r] = load4(k + (lane + 8*i)*2*pair_slots);
+    }
+#pragma unroll
+    for (int i = 0; i < 2; ++i)
+        panel[(t >> 7) + 2*i][(t >> 5) & 3][t & 31] = x[i];
+    __syncthreads();
+
+    Q4 k[stripes][2];
+#pragma unroll
+    for (int i = 0; i < stripes; ++i)
+#pragma unroll
+        for (int r = 0; r < 2; ++r)
+            k[i][r] = __builtin_convertvector(packed[i][r], Q4);
+
+    float value[4][2] = {};
 #pragma unroll 1
-    for (int i = 0; i < idim; i += 32) {
-        Q4 k[4];
+    for (int h = 0; h < ih; ++h) {
+        float dot[4][2] = {};
 #pragma unroll
-        for (int r = 0; r < 4; ++r) {
-            const H4 v = load4(index + offset[r] + i/2*pair_slots);
+        for (int i = 0; i < stripes; ++i) {
+            // Eight octets broadcast the same eight float4s from LDS.
+            Q4 v[4];
 #pragma unroll
-            for (int j = 0; j < 4; ++j) k[r][j] = float(v[j]);
-        }
+            for (int a = 0; a < 4; ++a) v[a] = panel[a][h][8*i+lane];
 #pragma unroll
-        for (int a = 0; a < 2; ++a) {
+            for (int j = 0; j < 4; ++j) {
 #pragma unroll
-            for (int h = 0; h < ih; ++h) {
-                Q4 x;
-                __builtin_memcpy(&x, q + a*next + h*idim + i + lane*4, sizeof(x));
+                for (int a = 0; a < 4; ++a) {
 #pragma unroll
-                for (int j = 0; j < 4; ++j) {
-#pragma unroll
-                    for (int r = 0; r < 4; ++r) dot[a][r][h] += x[j] * k[r][j];
+                    for (int r = 0; r < 2; ++r) dot[a][r] += v[a][j] * k[i][r][j];
                 }
             }
         }
+#pragma unroll
+        for (int a = 0; a < 4; ++a) {
+            const int src = query+a < end ? query+a : end-1;
+            const float scale = weights[src*ih+h] * 0.04419417382415922f;
+#pragma unroll
+            for (int r = 0; r < 2; ++r)
+                value[a][r] += fmaxf(sum_octet_leader(dot[a][r]), 0.f) * scale;
+        }
     }
 #pragma unroll
-    for (int a = 0; a < 2; ++a) {
-        if (query+a >= rows) continue;
-        float value[4] = {};
+    for (int a = 0; a < 4; ++a) {
 #pragma unroll
-        for (int h = 0; h < ih; ++h) {
-            const float scale = weights[(query+a)*ih+h] * 0.04419417382415922f;
-#pragma unroll
-            for (int r = 0; r < 4; ++r)
-                value[r] += fmaxf(sum_octet_leader(dot[a][r][h]), 0.f) * scale;
-        }
-#pragma unroll
-        for (int r = 0; r < 4; ++r) {
+        for (int r = 0; r < 2; ++r) {
             const int row = base + 8*r;
-            if (!lane && row < first + query + a) {
-                unsigned u = __float_as_uint(value[r]);
+            if (!lane && query+a < end && row < first + query + a) {
+                unsigned u = __float_as_uint(value[a][r]);
                 if ((u << 1) == 0) u = 0;
-                keys[(query+a)*gridDim.y*32 + row] = u ^ ((u >> 31) ? ~0u : 0x80000000u);
+                keys[(query+a)*pitch + row] = u ^ ((u >> 31) ? ~0u : 0x80000000u);
             }
         }
     }
 }
-
 
 // Four most-significant-byte passes find the exact kth score. No inter-block
 // ordering assumptions: each block owns a histogram, then one CTA selects.
@@ -244,7 +266,7 @@ __global__ void choose(const unsigned* hist, int blocks, unsigned* state, int sh
     }
 }
 
-// Single long query: split the histogram rows over 16 wave64s. A lane
+// Single nonresident query: split the histogram rows over 16 wave64s. A lane
 // owns four adjacent bins; the final wave scans groups in descending order
 // and resolves the winning group locally. No cross-CTA synchronization.
 __global__ __launch_bounds__(1024) void choose_single(const unsigned* hist, int blocks,
@@ -285,6 +307,94 @@ __global__ __launch_bounds__(1024) void choose_single(const unsigned* hist, int 
             }
             before += counts[j];
         }
+    }
+}
+
+// Unlike the long-row path, keep each key live across every radix pass
+// and the final two position-ordered scatters. Sixteen private wave spans;
+// only their packed (greater, equal) counts cross wave boundaries.
+template<int items>
+__global__ __launch_bounds__(1024) void resident(const unsigned* keys, int n, int* selected) {
+    static_assert(items*1024 < 65536 && top == 2048);
+    constexpr int stripes = 32;
+    __shared__ unsigned bins[257*stripes], tmp[16], cut, need;
+    const int t = threadIdx.x, wave = t >> 6, lane = t & 63;
+    const int base = wave * 64 * items + lane;
+    unsigned key[items];
+#pragma unroll
+    for (int j=0; j<items; ++j) key[j] = base + j*64 < n ? keys[base+j*64] : 0;
+    unsigned prefix = 0, rank = top;
+#pragma unroll 1
+    for (int shift = 24; shift >= 0; shift -= 8) {
+#pragma unroll
+        for (int i=t; i<257*stripes; i+=1024) bins[i] = 0;
+        __syncthreads();
+        const unsigned mask = 0xffffff00u << shift;
+#pragma unroll
+        for (int j=0; j<items; ++j) {
+            const unsigned v = key[j];
+            if (base+j*64 < n && (v & mask) == prefix)
+                atomicAdd(bins + (lane%stripes)*257 + ((v >> shift) & 255), 1u);
+        }
+        __syncthreads();
+        unsigned count = 0, end = 0;
+        if (t < 256) {
+            const int bin = 255-t;
+#pragma unroll
+            for (int i=0; i<stripes; ++i) count += bins[i*257+bin];
+            end = count;
+#pragma unroll
+            for (int i=1; i<64; i*=2) {
+                const unsigned a = __shfl_up(end,i,64);
+                if (lane>=i) end += a;
+            }
+            if (lane==63) tmp[wave] = end;
+        }
+        __syncthreads();
+        if (t < 256) {
+            for (int w=0;w<wave;++w) end += tmp[w];
+            if (end-count < rank && rank <= end) {
+                cut = prefix | ((255u-t) << shift);
+                need = rank-(end-count);
+            }
+        }
+        __syncthreads();
+        prefix = cut;
+        rank = need;
+        __syncthreads();
+    }
+    unsigned count = 0;
+#pragma unroll
+    for (int j=0; j<items; ++j) {
+        count += __popcll(__ballot(key[j] > prefix));
+        count += __popcll(__ballot(base+j*64 < n && key[j] == prefix)) << 16;
+    }
+    // The total equal count fits in 16 bits, and fewer than top keys
+    // are strictly above the cut. The packed scan cannot carry.
+    if (!lane) tmp[wave] = count;
+    __syncthreads();
+    if (!wave) {
+        unsigned v = tmp[lane & 15], before = v;
+#pragma unroll
+        for (int i=1; i<16; i*=2) {
+            const unsigned a = __shfl_up(before,i,64);
+            if (lane>=i) before += a;
+        }
+        if (lane<16) tmp[lane] = before-v;
+    }
+    __syncthreads();
+    unsigned a = tmp[wave] & 65535, e = top-rank + (tmp[wave]>>16);
+    const auto lower = (1ull << lane)-1;
+#pragma unroll
+    for (int j=0; j<items; ++j) {
+        const int i = base+j*64;
+        const auto gt = __ballot(key[j] > prefix), eq = __ballot(i < n && key[j] == prefix);
+        if (i<n && key[j]>=prefix) {
+            const unsigned pos = key[j] > prefix ? a + __popcll(gt & lower) : e + __popcll(eq & lower);
+            if (pos<top) selected[pos] = i;
+        }
+        a += __popcll(gt);
+        e += __popcll(eq);
     }
 }
 
@@ -509,8 +619,14 @@ struct DSA {
         if (n > top) select_rows(index, iq, iw, keys, hist, state, selected, n, 1, s);
         const int count = n > top ? top : n;
         const int tiles = (count + tile-1)/tile;
-        attend<false><<<dim3(tiles,heads),64,0,s>>>(q, cache, n > top ? selected : nullptr, count, partial, o);
-        if (tiles > 1) merge<<<heads,256,0,s>>>(partial, tiles, o, count);
+        if (n > top) {
+            // Single-query sparse tiles are full too. Reuse each K/V gather
+            // across the same group of heads as batched prefill.
+            attend_rows(q, cache, selected, o, n, 1, partial, heads*(top/tile)*stride, s);
+        } else {
+            attend<false><<<dim3(tiles,heads),64,0,s>>>(q, cache, nullptr, count, partial, o);
+            if (tiles > 1) merge<<<heads,256,0,s>>>(partial, tiles, o, count);
+        }
         q8(wo, o, y, heads*dim, 3072, s);
     }
 
@@ -524,9 +640,15 @@ struct DSA {
         const int last = first + rows - 1;
         const int pitch = (last+31)/32 * 32;
         if (tiled && rows > 1)
-            score_tiled<<<dim3((rows+1)/2,pitch/32),64,0,s>>>(index, iq, iw, keys, first, rows);
+            score_tiled<<<dim3((rows+3)/4,(pitch+63)/64),256,0,s>>>(index, iq, iw, keys, first, rows, pitch);
         else
             score<<<dim3(rows,pitch/32),256,0,s>>>(index, iq, iw, keys, first);
+        if (rows == 1 && last <= 16384 && striped) {
+            if (last <= 4096) resident<4><<<1,1024,0,s>>>(keys, last, selected);
+            else if (last <= 8192) resident<8><<<1,1024,0,s>>>(keys, last, selected);
+            else resident<16><<<1,1024,0,s>>>(keys, last, selected);
+            return;
+        }
         // Batched rows supply parallelism; fewer blocks cut histogram traffic
         // and the serial sum in choose. Keep the existing scratch upper bound.
         const bool hot = striped && rows > 1 && last >= 65536;
@@ -534,7 +656,7 @@ struct DSA {
         for (int shift = 24; shift >= 0; shift -= 8) {
             if (hot) histogram<8><<<dim3(blocks,rows),256,0,s>>>(keys, first, hist, state, shift, pitch);
             else histogram<1><<<dim3(blocks,rows),256,0,s>>>(keys, first, hist, state, shift, pitch);
-            if (rows == 1 && last >= 32768)
+            if (rows == 1)
                 choose_single<<<1,1024,0,s>>>(hist, blocks, state, shift);
             else
                 choose<<<rows,256,0,s>>>(hist, blocks, state, shift);

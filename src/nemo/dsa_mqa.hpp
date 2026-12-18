@@ -1,6 +1,6 @@
 #pragma once
 
-// Included inside nemo::dsa_detail. Only sparse batched rows: all tiles
+// Included inside nemo::dsa_detail. Only sparse rows: all tiles
 // are full, and merge consumes the same per-head partials as attend<true>.
 const int mqa_heads = [] {
     const char* s = std::getenv("NEMO_DSA_MQA");
