@@ -4,6 +4,12 @@ Installed control plane on amude: `/home/radneon/strata/stratactl`. Source main 
 
 ## Current production
 
+**2026-12-18 10:17 UTC — [NemoChonk Nano D2](goals/2026-12-17-nemo-gfx906.md#d2--exact-dsa-and-paired-q8)**. Source `7424c461`, `tag=nemo-mc-912b34a8-20261218-d2`, ELF `912b34a8e918fd1851471f4cb3851b279ad925956da8221e8b0bdcefd1e63b14`. Same API, Log1 adapter and JSON bytes. From `~/strata`, verify `sha256sum -c "releases/gfx906-$tag/installed"`, live engine and launched config. Keep `~/strata-rd/nemo-night/qf`. [Runbook](https://github.com/0FL01/strata-mi50-lain/blob/master/docs/RUNBOOK.md#текущий-прод-nemochonk-nano-mc-2026-12-18-utc) covers authenticated inference and release hashes.
+
+For **D2 → Log1**, idle under both locks in a durable session: verify backup SHA against Log1 Compose below, `./stratactl rollback compose.yaml.before-nemo-mc-912b34a8-20261218-d2`, verify Log1 release, live SHA, health, auth, MTP, reuse and tools. Do not substitute this for the two-file Swift rollback.
+
+### Previous — Log1
+
 **2026-12-18 06:44 UTC — NemoChonk Nano Log1**. Adapter `087c09c4` adds [operator progress](../serve/nemo/README.md#operator-progress) on `./stratactl logs --follow` and authenticated `/metrics` (`live.progress`). Same model, policy, JSON bytes and rebuilt RC60 ELF as below. Check the **launched config and mounted package**, not just the executable hash. From `~/strata`, `tag=nemo-mc-feb1c807-20261218-log1`, `sha256sum -c "releases/gfx906-$tag/installed"`; Compose `42ee778ba7a919482a4b56dd1259aa33c35e894e67cb80f9fb4b343d47c22f75`. Keep `~/strata-rd/nemo-night/logs61` and the previous RC60 lab. Verified 17429-token SSE, live rates and cancellation in the isolated container, then production health, authenticated and rejected requests, 51/51 restore, tool calls and filtered log stream.
 
 For **Log1 → RC60** only, idle under both locks, use `./stratactl rollback compose.yaml.before-nemo-mc-feb1c807-20261218-log1` and verify RC60 pins, loaded status, auth and reuse. For Swift, use the RC60-era **two** backup files in the [control-plane runbook](https://github.com/0FL01/strata-mi50-lain/blob/master/docs/RUNBOOK.md#текущий-прод-nemochonk-nano-mc-2026-12-18-utc), not the Log1 backup.

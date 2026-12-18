@@ -60,6 +60,14 @@ Defer prompt-adaptive local draft heads (38): even the best greedy arm lost 74 h
 
 [RC60](2026-12-17-nemo-gfx906.md#rc60--full-mc-measurements-on-four-gfx906), `221e916a` vs `fffe2f91` on MC: paid off at capacity, cold 348464 with MTP 367.666 → 352.535 s, last 237 draws 69.74 → 77.91 t/s. Same committed states. Not a short-context improvement (greedy 126.24 → 125.75 t/s). Conditional ds4 suffix: two near-threshold single-ID differences in 27 sets, six matching head argmaxes. Installed endpoint reached 350K twice. Keep exact selection; no evidence here for reducing context or top-k. At 16K speculative decode still 95.79 t/s. For the next architecture use the measured front and tail costs above, preserving FP32 recurrent state, matched task and reasoning budgets, and checking both sides of the sparse threshold.
 
+### H-nemo-cache8 — decline general deployment, retain capacity prototypes
+
+[D2 receipts and refs](https://github.com/0FL01/strata-mi50-lain/tree/master/artifacts/nemo-d2-20261218), four gfx906, MC, `fe74c2b6` control. Signed DOT4 score (index `f4ed285f`, K `884f9ff6`); V widened in registers. FP32 scale per 32. Joint `ce64f8a5` saved 1656 MiB, 348464 cold 352.70 → 334.29 s. But 8K decode 100.71 → 97.17 t/s, max KL 0.185, sampled high 4/4 yet 135.47 → 141.43 s, reasoning 7435 → 7711. Index alone halves score time but 8K MTP 153/255 → 126/208. K alone wins high and loses low; V wins low but loses high and 16K. No common TTCR gain. Every arm passed its own replay and retrieval. Do not equate this with unchanged quality. Reopen for a genuine capacity requirement or a different error/compute tradeoff, not on kernel gain alone.
+
+### H-nemo-resident-rank and paired-Q8 — D2 deployed
+
+[Combined results](2026-12-17-nemo-gfx906.md#d2--exact-dsa-and-paired-q8). DSA alone `2bd47330` lifts 8K MTP 100.71 → 104.17, paired Q8 `a968a33b` → 103.16; combined diagnostic → 107.39. Retain the 4-query panel, register-resident short ranks, full-row MQA4 decode and paired plane only. H8 panels `c81c5d60` on 350K × 63 slow group 4 from 1.116 to 1.584 ms; experimental merge in `6a15c465` failed exact comparison. Neither shipped. On profiled 8K, sum of DSA kernel times per draw fell 3032 → 1953 µs, while MoE project rose 3235 → 3413. Aggregate work overlaps; validate real TTCR. Final `7424c461` saved 3.42% low and 4.56% sampled high with unchanged task outcomes and work counts.
+
 ## Qwen4 decision ledger (previous objective)
 
 
