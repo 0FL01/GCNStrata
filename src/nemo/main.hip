@@ -1064,6 +1064,16 @@ int main(int argc,char** argv) try {
     nemo::Session session(model,ctx);
     if (nemo::q8i::enabled) session.warmup();
     nemo::serve(session);
+    // Q answered: release ~15 GiB per GPU and the model mapping through process
+    // exit (KFD reclaims them) instead of seconds of explicit frees. Lab timing
+    // reports print from destructors, so keep the orderly path for them.
+    if (!session.time_chain) {
+        // The Lookahead destructor's final counters (speculation.py checks them).
+        if (session.draft) std::cerr<<"mtp_verified="<<session.draft->attempts<<" accepted="<<session.draft->accepted<<'\n';
+        std::cerr.flush();
+        std::fflush(stdout);
+        std::_Exit(0);
+    }
     return 0;
 } catch (const std::exception& e) {
     std::cerr<<"strata-nemo: "<<e.what()<<'\n';
