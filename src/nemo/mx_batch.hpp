@@ -245,11 +245,79 @@ mx_ws_up(const void* __restrict__ weights, const unsigned* __restrict__ tiles, c
     }
 }
 
+// Down projection, weight-stationary: each lane decodes its 2 rows x 2 blocks
+// once per tile; picks stream from the packed hidden rows (8 waves share them
+// through L1). Per pick the arithmetic and 64-lane xor tree equal
+// mx_project_batch<false>, so outputs are bitwise identical.
+__global__ void __launch_bounds__(mx_down_threads)
+mx_ws_down(const void* __restrict__ weights, const unsigned* __restrict__ tiles, const int* __restrict__ counts,
+           const int* __restrict__ order, const Packed* __restrict__ packed, float* __restrict__ y) {
+    constexpr int rows = latent, lanes = 64, blocks = hidden/32, J = blocks/lanes, tile_rows = mx_down_rows;
+    unsigned tile = tiles[blockIdx.y];
+    if (tile == ~0u) return;
+    const int live = counts[blockIdx.y];
+    const int first = tile & ((1u << pair_bits)-1);
+    const int expert = tile >> pair_bits;
+    const int lane = threadIdx.x % lanes;
+    const int row = blockIdx.x*tile_rows + 2*(threadIdx.x/lanes);
+    const int base = (expert*rows + row)*blocks;
+    using Panel = ActivationRow<blocks>;
+    auto* raw = static_cast<const unsigned char*>(weights);
+    unsigned q[J][2][8];
+    float scale[J][2];
+#pragma unroll
+    for (int j = 0; j < J; ++j)
+#pragma unroll
+        for (int r = 0; r < 2; ++r) {
+            int index = base + lane + j*lanes + r*blocks;
+            Words payload = static_cast<const Words*>(weights)[index];
+            unsigned e = raw[16*bank_blocks + index];
+            scale[j][r] = __uint_as_float(e ? e << 23 : 0x00400000u);
+#pragma unroll
+            for (int k = 0; k < 8; ++k) q[j][r][k] = decode4(payload[k&3] >> (k >= 4 ? 4 : 0));
+        }
+    const Panel* x = reinterpret_cast<const Panel*>(packed);
+#pragma unroll 1
+    for (int p = 0; p < live; ++p) {
+        const int slot = order[first+p];
+        const Panel& a = x[slot];
+        float v[2] = {};
+#pragma unroll
+        for (int j = 0; j < J; ++j) {
+            const int b = lane + j*lanes;
+            Words digit[4];
+#pragma unroll
+            for (int d = 0; d < 4; ++d) digit[d] = a.digit[d][b];
+            const float factor = a.scale[b];
+#pragma unroll
+            for (int r = 0; r < 2; ++r) {
+                int hi = 0, lo = 0;
+#pragma unroll
+                for (int k = 0; k < 8; ++k) {
+                    hi = __builtin_amdgcn_sdot4(q[j][r][k], digit[k/4][k&3], hi, false);
+                    lo = __builtin_amdgcn_sdot4(q[j][r][k], digit[2+k/4][k&3], lo, false);
+                }
+                float dot = float(hi*254 + lo) * factor;
+                v[r] += scale[j][r] * (0.5f * dot);
+            }
+        }
+#pragma unroll
+        for (int r = 0; r < 2; ++r) {
+            float sum = v[r];
+#pragma unroll
+            for (int d = lanes/2; d; d >>= 1) sum += __shfl_xor(sum, d, 64);
+            if (!lane) y[slot*rows + row+r] = sum;
+        }
+    }
+}
+
 template<bool Plane>
 void mx_batch_pair(const void* up, const void* down, BatchScratch& b, int n, hipStream_t s) {
     int count = n*picks, limit = mx_tile_bound(count);
-    mx_make_tiles<<<1, experts, 0, s>>>(b.ids, b.tiles, count, limit);
-    HIP_OK(hipGetLastError());
+    if constexpr (!Plane) {
+        mx_make_tiles<<<1, experts, 0, s>>>(b.ids, b.tiles, count, limit);
+        HIP_OK(hipGetLastError());
+    }
     // Always pack scratch in planes; Plane selects only the resident bank format.
     dim3 ug(hidden/32, limit), dg(latent/mx_down_rows, limit);
     pack<latent/32, true><<<n*latent/64, 64, 0, s>>>(b.z, b.packed);
@@ -264,6 +332,10 @@ void mx_batch_pair(const void* up, const void* down, BatchScratch& b, int n, hip
     HIP_OK(hipGetLastError());
     pack<hidden/32, true><<<count*hidden/64, 64, 0, s>>>(b.h, b.packed);
     HIP_OK(hipGetLastError());
-    mx_project_batch<false, Plane><<<dg, mx_down_threads, 0, s>>>(down, b.tiles, b.packed, b.rows);
+    if constexpr (Plane)
+        mx_ws_down<<<dim3(latent/mx_down_rows, group_bound(count)), mx_down_threads, 0, s>>>(
+            down, b.group_tiles, b.group_counts, b.group_order, b.packed, b.rows);
+    else
+        mx_project_batch<false, Plane><<<dg, mx_down_threads, 0, s>>>(down, b.tiles, b.packed, b.rows);
     HIP_OK(hipGetLastError());
 }
