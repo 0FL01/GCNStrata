@@ -12,7 +12,19 @@ using Element = _Float16;
 #endif
 using H4 = Element __attribute__((ext_vector_type(4)));
 constexpr int pair_slots = 2 * sizeof(Element) / sizeof(float);
-constexpr int kv_stride = dim * pair_slots, index_stride = idim/2 * pair_slots;
+#ifndef NE_K8
+#define NE_K8 0
+#endif
+#ifndef NE_V8
+#define NE_V8 0
+#endif
+// Each compressed plane is 64 signed-byte words and eight FP32 scales.
+// A pair of adjacent dot lanes owns a group: channels 8*g+[0,8) in
+// each of the four 64-channel stripes. No padding in committed rows.
+constexpr int words8 = dim/4, slots8 = words8 + dim/32;
+constexpr int v_base = NE_K8 ? slots8 : dim/2 * pair_slots;
+constexpr int kv_stride = v_base + (NE_V8 ? slots8 : dim/2 * pair_slots);
+constexpr int index_stride = idim/2 * pair_slots;
 
 __device__ __forceinline__ H4 load4(const float* p) {
     H4 v;
@@ -32,14 +44,65 @@ __device__ __forceinline__ float sum(float v) {
     return v;
 }
 
-// K and V are raw projections. Only the index key gets affine LayerNorm.
-__global__ void store(const float* k, const float* v, const float* raw, const float* w, const float* b,
-                      float* cache, float* index) {
+#if NE_K8 || NE_V8
+// One wave per projection. Q reuses its own FP32 scratch, with a second
+// signed base-254 digit so only K has appreciable rounding error.
+template<bool query>
+__device__ __forceinline__ void pack8(const float* src, float* dst) {
     const int lane = threadIdx.x;
+    float x[4], m = 0;
+#pragma unroll
+    for (int z = 0; z < 4; ++z) {
+        x[z] = src[4*lane+z];
+        m = fmaxf(m, fabsf(x[z]));
+    }
+    m = fmaxf(m, __shfl_xor(m, 1, 64));
+    m = fmaxf(m, __shfl_xor(m, 16, 64));
+    m = fmaxf(m, __shfl_xor(m, 32, 64));
+    const float inv = m > 0 ? 127.f/m : 0.f;
+    unsigned hi = 0, lo = 0;
+#pragma unroll
+    for (int z = 0; z < 4; ++z) {
+        const float a = x[z]*inv, h = nearbyintf(a);
+        hi |= (unsigned(int(h)) & 255u) << (8*z);
+        if constexpr (query) {
+            const int l = int(nearbyintf((a-h)*254.f));
+            lo |= (unsigned(l) & 255u) << (8*z);
+        }
+    }
+    if constexpr (query) __syncthreads(); // all in-place reads complete
+    __builtin_memcpy(dst+lane, &hi, sizeof(hi));
+    if constexpr (query) __builtin_memcpy(dst+words8+lane, &lo, sizeof(lo));
+    if (lane < 16 && !(lane & 1))
+        dst[(query ? 2 : 1)*words8 + lane/2] = m / (query ? 127.f*254.f : 127.f);
+}
+#endif
+
+// K and V are raw projections. Only the index key gets affine LayerNorm.
+// Append-only MTP launches just the first five blocks, without Q.
+constexpr int store_blocks = 5 + (NE_K8 ? heads : 0);
+__global__ void store(const float* k, const float* v, const float* raw, const float* w, const float* b,
+                      float* cache, float* index, float* q) {
+    const int lane = threadIdx.x;
+#if NE_K8
+    if (blockIdx.x >= 5) {
+        q += (blockIdx.y*heads + blockIdx.x-5)*dim;
+        pack8<true>(q, q);
+        return;
+    }
+#endif
     if (blockIdx.x < 4) {
-        const int i = blockIdx.x * 64 + lane;
-        const float* src = (i < dim/2 ? k : v) + blockIdx.y * dim + (2*i % dim);
-        pack(cache + blockIdx.y * kv_stride + i * pair_slots, src[0], src[1]);
+        const bool value = blockIdx.x >= 2;
+        const float* src = (value ? v : k) + blockIdx.y * dim;
+        float* dst = cache + blockIdx.y * kv_stride + (value ? v_base : 0);
+#if NE_K8 || NE_V8
+        if (value ? NE_V8 : NE_K8) {
+            if (!(blockIdx.x & 1)) pack8<false>(src, dst);
+            return;
+        }
+#endif
+        const int i = (blockIdx.x & 1)*64 + lane;
+        pack(dst + i*pair_slots, src[2*i], src[2*i+1]);
         return;
     }
     const int i = 2 * lane;
@@ -332,6 +395,58 @@ __global__ void prefix(unsigned* offsets, const unsigned* state) {
     offsets[256+t] = top - state[1] + scan(e, tmp) - e;
 }
 
+// Same lane-local product and reduction for dense, sparse and grouped MQA.
+template<int group>
+__device__ __forceinline__ void qk(const float* q, const float* k, int d, float (&dot)[group]) {
+#if NE_K8
+    int hi[group] = {}, lo[group] = {};
+#pragma unroll
+    for (int j = 0; j < 4; ++j) {
+        const int i = d/4 + 16*j;
+        int key;
+        __builtin_memcpy(&key, k+i, sizeof(key));
+#pragma unroll
+        for (int h = 0; h < group; ++h) {
+            int a, b;
+            __builtin_memcpy(&a, q+h*dim+i, sizeof(a));
+            __builtin_memcpy(&b, q+h*dim+words8+i, sizeof(b));
+            hi[h] = __builtin_amdgcn_sdot4(key, a, hi[h], false);
+            lo[h] = __builtin_amdgcn_sdot4(key, b, lo[h], false);
+        }
+    }
+#pragma unroll
+    for (int h = 0; h < group; ++h) {
+        const float scale = k[words8+d/8] * q[h*dim+2*words8+d/8];
+        dot[h] = float(254*hi[h] + lo[h]) * scale;
+    }
+#else
+#pragma unroll
+    for (int j = 0; j < 4; ++j) {
+        const int c = d + 64*j;
+        const H4 key = load4(k + c/2*pair_slots);
+#pragma unroll
+        for (int z = 0; z < 4; ++z) {
+#pragma unroll
+            for (int h = 0; h < group; ++h) dot[h] += q[h*dim+c+z] * float(key[z]);
+        }
+    }
+#endif
+}
+
+#if NE_V8
+using V4 = signed char __attribute__((ext_vector_type(4)));
+__device__ __forceinline__ V4 value4(const float* row, int c) {
+    V4 v;
+    __builtin_memcpy(&v, row+v_base+c/4, sizeof(v));
+    return v;
+}
+#else
+using V4 = H4;
+__device__ __forceinline__ V4 value4(const float* row, int c) {
+    return load4(row+v_base+c/2*pair_slots);
+}
+#endif
+
 // Split each head into 32-key tiles. A wave handles four keys at a time,
 // with 16 lanes covering all 256 channels. Emit unnormalized partials and
 // (maximum, mass) so the second pass can combine them without overflow.
@@ -357,16 +472,10 @@ __global__ __launch_bounds__(64) void attend(const float* q, const float* cache,
     for (int r = 0; r < tile/4; ++r) {
         const int i = start + 4*r;
         rows[r] = i < n ? (selected ? selected[i] : i) : 0;
-        float dot = 0;
-#pragma unroll
-        for (int j = 0; j < 4; ++j) {
-            const int c = d + 64*j;
-            const H4 k = load4(cache + rows[r]*kv_stride + c/2 * pair_slots);
-#pragma unroll
-            for (int z = 0; z < 4; ++z) dot += q[h*dim+c+z] * float(k[z]);
-        }
-        dot = sum<16>(dot);
-        logits[r] = i < n ? dot * 0.0625f : -3.402823466e38f;
+        float dot[1] = {};
+        qk<1>(q+h*dim, cache+rows[r]*kv_stride, d, dot);
+        const float score = sum<16>(dot[0]);
+        logits[r] = i < n ? score * 0.0625f : -3.402823466e38f;
         mx = fmaxf(mx, logits[r]);
     }
     mx = fmaxf(mx, __shfl_xor(mx, 16, 64));
@@ -374,11 +483,15 @@ __global__ __launch_bounds__(64) void attend(const float* q, const float* cache,
     float acc[16] = {}, mass = 0;
 #pragma unroll
     for (int r = 0; r < tile/4; ++r) {
-        const float p = start + 4*r < n ? expf(logits[r] - mx) : 0.f;
+        float p = start + 4*r < n ? expf(logits[r] - mx) : 0.f;
         mass += p;
+        const float* kv = cache + rows[r]*kv_stride;
+#if NE_V8
+        p *= kv[v_base+words8+d/8];
+#endif
 #pragma unroll
         for (int j = 0; j < 4; ++j) {
-            const H4 v = load4(cache + rows[r]*kv_stride + (dim/2 + d/2 + 32*j) * pair_slots);
+            const V4 v = value4(kv, d+64*j);
 #pragma unroll
             for (int z = 0; z < 4; ++z) acc[4*j+z] += p * float(v[z]);
         }
@@ -490,7 +603,9 @@ struct DSA {
             q8(wv, x, kv+dim, width, dim, s);
             q8(wik, x, ik, width, idim, s);
         }
-        store<<<5,64,0,s>>>(kv, kv+dim, ik, kn, kb, cache + pos*kv_stride, index + pos*index_stride);
+        constexpr int blocks = append_only ? 5 : store_blocks;
+        store<<<blocks,64,0,s>>>(kv, kv+dim, ik, kn, kb, cache + pos*kv_stride,
+                                 index + pos*index_stride, q);
         if (sparse && !fuse_projection) {
             norm_query<<<1,256,0,s>>>(x, qn, qb, qin);
             q8(wiq, qin, iq, width, ih*idim, s);
@@ -591,7 +706,8 @@ struct DSA {
         q8_batch(wk, x, bk, 3072, dim, n, s);
         q8_batch(wv, x, bv, 3072, dim, n, s);
         q8_batch(wik, x, bik, 3072, idim, n, s);
-        store<<<dim3(5,n),64,0,s>>>(bk, bv, bik, kn, kb, cache + pos*kv_stride, index + pos*index_stride);
+        store<<<dim3(store_blocks,n),64,0,s>>>(bk, bv, bik, kn, kb, cache + pos*kv_stride,
+                                               index + pos*index_stride, bq);
 
         const int dense = pos >= top ? 0 : (pos+n <= top ? n : top-pos);
         const int available = work_slots - int(scratch-work);
