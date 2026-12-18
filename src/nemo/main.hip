@@ -270,7 +270,9 @@ const bool use_branch = [] {
     const char* p = std::getenv("NEMO_BRANCH");
     return p && p[0]=='1' && !p[1];
 }();
-constexpr int cuts[] = {0,13,22,31,44}; // seven complete expert banks per stage
+// Dense FFNs increase the outer stages' prefill time. Move one intact
+// expert bank inward from each end; the draft shares GPU 0 with the embedding.
+constexpr int cuts[] = {0,12,22,32,44}; // 6/8/8/6 routed banks
 const bool split_head=planes && !trace && std::getenv("NEMO_SPLIT_HEAD");
 struct Stage {
     int device;
@@ -329,10 +331,30 @@ struct Stage {
         (void)hipSetDevice(device);
         (void)hipStreamDestroy(stream);
     }
-    // step() has joined the stream before the proposal is resolved. Publish
-    // both active pointers and their checkpoint views before a chained guess.
+    // Chained branch on stage 1: keep the handoff in r, one block short.
+    // Only executed GDP blocks have pending banks; discard clears their flags.
+    void propose_prefix(int pos, const float* input) {
+        select();
+        HIP_OK(hipMemcpyAsync(r,input,wide*4,hipMemcpyHostToDevice,stream));
+        for (size_t i=0;i+1<blocks.size();++i) {
+            auto& b=blocks[i];
+            if (b->gdp) b->gdp->speculative=true;
+            b->run(r,pos,1,stream,fork.get());
+        }
+        HIP_OK(hipGetLastError());
+        HIP_OK(hipStreamSynchronize(stream));
+    }
+    void resume_last(int pos, float* output) {
+        select();
+        blocks.back()->run(r,pos,1,stream,fork.get());
+        HIP_OK(hipGetLastError());
+        HIP_OK(hipMemcpyAsync(output,r,wide*4,hipMemcpyDeviceToHost,stream));
+        HIP_OK(hipStreamSynchronize(stream));
+    }
+    // Proposal streams have joined. Publish only pending GDP branches and
+    // their checkpoint views; the deferred block runs on committed state.
     void accept_branch() {
-        for (auto& b:blocks) if (b->gdp) {
+        for (auto& b:blocks) if (b->gdp && b->gdp->speculative) {
             auto& g=*b->gdp;
             std::swap(g.history,g.next_history);
             std::swap(g.matrix,g.next_matrix);
@@ -415,8 +437,7 @@ struct Session {
     std::unique_ptr<Lookahead> draft;
     top_detail::Best* top_buffer=nullptr;
     int device_winner=-1; // set only while latest scores are device-owned
-    // A hit can hand off after stage 1 or 2. At depth two the tail
-    // [2,3] consumes the hit while [0,1] validates the next proposal.
+    // Chain depth stays two even when stage 1 only ran a prefix.
     const bool chain=std::getenv("NEMO_CHAIN")!=nullptr;
     const bool pipe_kv=std::getenv("NEMO_PIPE_KV") && !trace;
     const bool early_head=chain && split_head && std::getenv("NEMO_EARLY_HEAD");
@@ -440,7 +461,7 @@ struct Session {
         for (int d=0; d<4; ++d) stages[d]=std::make_unique<Stage>(m,d,ctx);
         if (split_head) split=std::make_unique<SplitHead>(m,stages);
         if (use_mtp) {
-            auto& owner=*stages[2];
+            auto& owner=*stages[0];
             owner.select();
             draft=std::make_unique<Lookahead>(m,ctx,owner,*stages[3],split.get());
             // Unsplit Lookahead construction finishes on device 3.
@@ -517,6 +538,11 @@ struct Session {
                 } else {
                     for (auto& b:stage->blocks) for (Span h:b->l.states) device(h.ptr,h.count);
                 }
+            }
+            // Hash GDP first, then valid KV in block order. Physical stage
+            // boundaries must not change the digest of a logical prefix.
+            for (auto& stage:stages) {
+                stage->select();
                 for (auto& b:stage->blocks) for (Span h:b->l.caches) device(h.ptr,pos*h.count);
             }
             add(previous,width*4);
@@ -685,22 +711,26 @@ struct Session {
         auto ms=[&] { return std::chrono::duration<double,std::milli>(Clock::now()-begin).count(); };
         int pos=int(tokens.size());
         bool hit=tentative==id;
-        const int start=hit?depth:0;
+        const bool defer_last=chain && use_branch;
         if (tentative>=0) draft->observe(hit);
         if (!hit) discard();
-        else if (use_branch) for (int d=0;d<start;++d) stages[d]->accept_branch();
+        else if (use_branch) for (int d=0;d<depth;++d) stages[d]->accept_branch();
         tentative=-1;
-        // On a hit, edge(start-1) is the exact handoff. Never substitute
-        // an unverified guess for a sampled token.
+        // A full hit starts at edge(depth-1). A prefix hit owns stage 1's r
+        // until resume_last publishes edge(1); done then releases stage 1.
+        const bool resume=hit && defer_last;
+        const int start=resume ? 1 : (hit ? depth : 0);
         auto edge=[&](int d){return pinned+d*batch*wide;};
+        auto target=[&](int d) {
+            if (resume && d==1) return stages[1]->resume_last(pos,edge(1));
+            stages[d]->select();
+            stages[d]->step(&id,pos,1,d?edge(d-1):nullptr,d==3?previous+width:edge(d),true);
+        };
         if ((hit && !chain) || !draft->enabled() || pos+1>=ctx || trace) {
             if (!hit && !trace) return forward(&id,1);
             if (trace) draft->predict(previous,id,pos-1);
             else draft->append(previous,&id,pos-1,1);
-            for (int d=start;d<4;++d) {
-                stages[d]->select();
-                stages[d]->step(&id,pos,1,d?edge(d-1):nullptr,d==3?previous+width:edge(d),true);
-            }
+            for (int d=start;d<4;++d) target(d);
         } else {
             // The target may take the shared head back once predict() has
             // joined all its projections, before the front finishes.
@@ -733,6 +763,10 @@ struct Session {
                     changed.wait(g,[&]{return done<0 || done>d;});
                     if (done<0) return -1;
                     g.unlock();
+                    if (defer_last && d==1) {
+                        stages[1]->propose_prefix(pos+1,edge(0)+wide);
+                        continue;
+                    }
                     stages[d]->branch(false);
                     stages[d]->step(&guess,pos+1,1,d?edge(d-1)+wide:nullptr,edge(d)+wide,false);
                 }
@@ -741,8 +775,7 @@ struct Session {
             });
             try {
                 for (int d=start;d<4;++d) {
-                    stages[d]->select();
-                    stages[d]->step(&id,pos,1,d?edge(d-1):nullptr,d==3?previous+width:edge(d),true);
+                    target(d);
                     { std::lock_guard<std::mutex> g(lock); done=d+1; }
                     changed.notify_one();
                 }
@@ -762,7 +795,8 @@ struct Session {
                 if (time_chain) head=ms()-t;
             }
             tentative=task.get();
-            std::copy_n(edge(depth-1)+wide,wide,edge(depth-1));
+            // A prefix never writes the speculative edge slot.
+            if (!defer_last) std::copy_n(edge(depth-1)+wide,wide,edge(depth-1));
             const double t=time_chain ? ms() : 0;
             commit(&id,1,projected);
             if (time_chain) {
