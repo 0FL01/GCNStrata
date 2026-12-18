@@ -16,7 +16,7 @@ enum class Tile { Guarded, Full, DoubleBuffered, Expand768 };
 template<Tile Mode>
 constexpr bool double_buffered = Mode == Tile::DoubleBuffered || Mode == Tile::Expand768;
 
-template<bool Dpp, int Rows, int Tokens, Tile Mode>
+template<bool Dpp, int Rows, int Tokens, Tile Mode, bool PartialTokens = false>
 __global__ void __launch_bounds__(double_buffered<Mode> ? 512 : 256)
 project(const Octet* __restrict__ q,
         const __half* __restrict__ d, const Inputs* __restrict__ x,
@@ -25,7 +25,7 @@ project(const Octet* __restrict__ q,
     constexpr bool buffered = double_buffered<Mode>;
     constexpr int Waves = buffered ? 8 : 4;
     static_assert(!buffered || (Tokens == 8 && Rows == 2));
-    // MoE expand has full token and row tiles, but K = 512 + 256.
+    // MoE expand has full row tiles, but K = 512 + 256.
     // All lanes publish the tail; only lanes 0..31 add to their sums.
     if constexpr (Mode == Tile::Expand768) cols = 768 / 8;
     __shared__ Quad panels[buffered ? 2 : 1][Tokens][2][64];
@@ -52,7 +52,8 @@ project(const Octet* __restrict__ q,
         if constexpr (buffered) {
             // One wave loads one token as two contiguous 1 KiB spans.
             // Even/odd lanes supply lo/hi; skew hi by 4 quads (16 banks).
-            const int t = first + wave;
+            // Spare waves must publish a valid panel and reach every barrier.
+            const int t = PartialTokens && first + wave >= n ? first : first + wave;
             const Quad* src = reinterpret_cast<const Quad*>(x + t*cols + base);
             const Quad left = src[lane];
             Quad right;
@@ -98,7 +99,7 @@ project(const Octet* __restrict__ q,
     for (int t = 0; t < Tokens; ++t) {
 #pragma unroll
         for (int r = 0; r < Rows; ++r) {
-            if (!Full && first+t >= n) continue;
+            if ((PartialTokens || !Full) && first+t >= n) continue;
             if (!Full && row+r >= out) continue;
             float sum = acc[t][r];
             if constexpr (Dpp) {
@@ -118,13 +119,20 @@ void launch(const void* w, const float* x, float* y, int in, int out, int n, hip
     auto* q = static_cast<const Octet*>(w);
     auto* d = reinterpret_cast<const __half*>(q + size_t(out)*cols);
     auto* a = reinterpret_cast<const Inputs*>(x);
-    if (planes && n >= 8 && n%8 == 0 && out >= 128 && out%16 == 0) {
+    if (planes && n >= 8 && out >= 128 && out%16 == 0) {
+        const dim3 grid(out/16,(n+7)/8);
         if (in%512 == 0) {
-            project<true,2,8,Tile::DoubleBuffered><<<dim3(out/16,n/8),512,0,s>>>(q,d,a,y,cols,out,n);
+            if (n%8)
+                project<true,2,8,Tile::DoubleBuffered,true><<<grid,512,0,s>>>(q,d,a,y,cols,out,n);
+            else
+                project<true,2,8,Tile::DoubleBuffered><<<grid,512,0,s>>>(q,d,a,y,cols,out,n);
             return;
         }
         if (in == 768 && out == 3072) {
-            project<true,2,8,Tile::Expand768><<<dim3(out/16,n/8),512,0,s>>>(q,d,a,y,cols,out,n);
+            if (n%8)
+                project<true,2,8,Tile::Expand768,true><<<grid,512,0,s>>>(q,d,a,y,cols,out,n);
+            else
+                project<true,2,8,Tile::Expand768><<<grid,512,0,s>>>(q,d,a,y,cols,out,n);
             return;
         }
     }

@@ -91,32 +91,57 @@ __device__ __forceinline__ void mx_step(const void* weights, int wi,
     }
 }
 
+constexpr int mx_down_threads = 4*(hidden/32);
+constexpr int mx_down_rows = 2*(mx_down_threads/64);
+
 template<bool Up, bool Plane>
-__global__ void mx_project_batch(const void* __restrict__ weights, const unsigned* __restrict__ tiles,
-                                 const Packed* __restrict__ packed, float* __restrict__ y) {
+__global__ void __attribute__((amdgpu_flat_work_group_size(1,512)))
+mx_project_batch(const void* __restrict__ weights, const unsigned* __restrict__ tiles,
+                 const Packed* __restrict__ packed, float* __restrict__ y) {
     constexpr int rows = Up ? hidden : latent, lanes = Up ? 8 : 64;
     constexpr int blocks = (Up ? latent : hidden)/32;
-    static_assert(blocks % lanes == 0 && rows % (256/lanes) == 0);
+    constexpr int tile_rows = Up ? 32 : mx_down_rows;
+    static_assert(blocks % lanes == 0 && rows % tile_rows == 0);
     unsigned tile = tiles[blockIdx.y];
-    if (tile == ~0u) return;
+    if (tile == ~0u) return; // Uniform across the workgroup, before the LDS barrier.
     unsigned pair = tile & ((1u << pair_bits)-1);
     int slot[2] = {int(pair % pair_radix), int(pair / pair_radix)};
-    int input[2] = {Up ? slot[0]/picks : slot[0], Up ? slot[1]/picks : slot[1]};
+    bool two = slot[0] != slot[1];
+    using Panel = ActivationRow<blocks>;
+    auto* x = reinterpret_cast<const Panel*>(packed);
+    int input[2];
+    if constexpr (Up) {
+        input[0] = slot[0]/picks;
+        input[1] = slot[1]/picks;
+    } else {
+        // Eight waves reuse the same 17 KiB down panel. Each pair of waves
+        // copies one digit plane; the first pair per live pick also copies scales.
+        static_assert(mx_down_threads == 512 && mx_down_threads == 4*blocks);
+        __shared__ Panel panel[2];
+        int p = threadIdx.x/blocks, k = threadIdx.x%blocks;
+        panel[0].digit[p][k] = x[slot[0]].digit[p][k];
+        if (two) panel[1].digit[p][k] = x[slot[1]].digit[p][k];
+        if (p == 0 || (two && p == 1))
+            panel[p].scale[k] = x[p ? slot[1] : slot[0]].scale[k];
+        __syncthreads();
+        x = panel;
+        input[0] = 0;
+        input[1] = 1;
+    }
     int expert = tile >> pair_bits;
     int lane = threadIdx.x % lanes;
-    int row = 2*((blockIdx.x*128 + threadIdx.x)/lanes);
+    int row = blockIdx.x*tile_rows + 2*(threadIdx.x/lanes);
     int base = (expert*rows + row)*blocks;
-    auto* x = reinterpret_cast<const ActivationRow<blocks>*>(packed);
     float v[2][2] = {};
 #pragma unroll 1
     for (int j = 0; j < blocks/lanes; ++j) {
         int b = lane + j*lanes;
-        if (slot[0] == slot[1]) mx_step<blocks, 1, Plane>(weights, base+b, x, input, b, v);
+        if (!two) mx_step<blocks, 1, Plane>(weights, base+b, x, input, b, v);
         else mx_step<blocks, 2, Plane>(weights, base+b, x, input, b, v);
     }
 #pragma unroll
     for (int i = 0; i < 2; ++i) {
-        if (i && slot[0] == slot[1]) continue;
+        if (i && !two) continue;
 #pragma unroll
         for (int r = 0; r < 2; ++r) {
             float sum = v[i][r];
@@ -133,13 +158,13 @@ void mx_batch_pair(const void* up, const void* down, BatchScratch& b, int n, hip
     mx_make_tiles<<<1, experts, 0, s>>>(b.ids, b.tiles, count, limit);
     HIP_OK(hipGetLastError());
     // Always pack scratch in planes; Plane selects only the resident bank format.
-    dim3 ug(hidden/32, limit), dg(latent/4, limit);
+    dim3 ug(hidden/32, limit), dg(latent/mx_down_rows, limit);
     pack<latent/32, true><<<n*latent/64, 64, 0, s>>>(b.z, b.packed);
     HIP_OK(hipGetLastError());
     mx_project_batch<true, Plane><<<ug, 128, 0, s>>>(up, b.tiles, b.packed, b.h);
     HIP_OK(hipGetLastError());
     pack<hidden/32, true><<<count*hidden/64, 64, 0, s>>>(b.h, b.packed);
     HIP_OK(hipGetLastError());
-    mx_project_batch<false, Plane><<<dg, 128, 0, s>>>(down, b.tiles, b.packed, b.rows);
+    mx_project_batch<false, Plane><<<dg, mx_down_threads, 0, s>>>(down, b.tiles, b.packed, b.rows);
     HIP_OK(hipGetLastError());
 }

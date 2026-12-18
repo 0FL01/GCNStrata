@@ -277,10 +277,10 @@ struct GDP {
         scratch = l.workspace(tile_rows * (2 * channels + heads + steps * heads + nv));
     }
 
-    template<int Rows, int Unroll>
+    template<int Rows>
     void project_input(const float* x, hipStream_t s) {
         using namespace gdp_detail;
-        project<Rows, Unroll><<<projection_rows / (4 * Rows), 256, 0, s>>>(
+        project<Rows><<<projection_rows / 8, 64 * (8 / Rows), 0, s>>>(
             wq, wk, wv, wd, wb, wg, reinterpret_cast<const plane_detail::Inputs*>(x),
             qkv, decay, beta, gate);
     }
@@ -288,7 +288,8 @@ struct GDP {
     void run(const float* x, float* y, int /*pos*/, hipStream_t s) {
         using namespace gdp_detail;
         if (fuse_projection) {
-            project_input<2, 2>(x, s);
+            if (plane_detail::fast_mode == 2) project_input<4>(x, s);
+            else project_input<2>(x, s);
         } else {
             q8(wq, x, qkv, 3072, nq, s);
             q8(wk, x, qkv + nq, 3072, nk, s);

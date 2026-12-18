@@ -5,18 +5,19 @@
 const bool fuse_projection = planes && std::getenv("NEMO_GDP_FUSE");
 constexpr int projection_rows = channels + heads + steps * heads + nv;
 
-// Four waves per block. Even the two small projections have whole blocks
-// at two rows per wave, so matrix selection is uniform across the block.
+// Eight rows per block for both paths, including decay (24) and beta (72).
+// Four waves of two rows normally, two waves of four rows in fast mode 2.
 static_assert(nq % 8 == 0 && nk % 8 == 0 && (steps * nv) % 8 == 0 &&
               heads % 8 == 0 && (steps * heads) % 8 == 0 && nv % 8 == 0);
 
-template<int Rows, int Unroll>
+template<int Rows>
 __global__ void project(const void* wq, const void* wk, const void* wv,
                         const void* wd, const void* wb, const void* wg,
                         const plane_detail::Inputs* __restrict__ x,
                         float* qkv, float* decay, float* beta, float* gate) {
     using namespace plane_detail;
-    int base = blockIdx.x * (4 * Rows);
+    static_assert(Rows == 2 || Rows == 4);
+    int base = blockIdx.x * 8;
     const void* w;
     float* y;
     int count;
@@ -34,30 +35,14 @@ __global__ void project(const void* wq, const void* wk, const void* wv,
         w = wg; y = gate; count = nv; base -= channels + heads + steps * heads;
     }
 
-    // Each matrix has its own scale tail. Match plane_detail::rows exactly,
-    // including the per-octet FMA order and descending wave reduction.
+    // Each matrix has its own scale tail; base is now matrix-relative.
     constexpr int n = width / 8;
     const auto* q = static_cast<const Octet*>(w);
     const auto* d = reinterpret_cast<const __half*>(q + count * n);
-    const int row = base + (threadIdx.x / 64) * Rows, lane = threadIdx.x % 64;
-    float acc[Rows] = {};
-#pragma unroll Unroll
-    for (int k = lane; k < n; k += 64) {
-        Inputs a = x[k];
-#pragma unroll
-        for (int r = 0; r < Rows; ++r) {
-            int i = (row + r) * n + k;
-            Octet v = q[i];
-            float dot = 0;
-#pragma unroll
-            for (int j = 0; j < 8; ++j) dot = fmaf(float(v[j]), a[j], dot);
-            acc[r] = fmaf(__half2float(d[i / 4]), dot, acc[r]);
-        }
-    }
-#pragma unroll
-    for (int r = 0; r < Rows; ++r) {
-        for (int delta = 32; delta; delta >>= 1)
-            acc[r] += __shfl_down(acc[r], delta, 64);
-        if (!lane) y[row + r] = acc[r];
+    if constexpr (Rows == 4) {
+        stream_four_rows<n>(q, d, x, y, base);
+    } else {
+        const int row = base + (threadIdx.x / 64) * Rows;
+        project_rows<Rows, 2>(q, d, x, y, n, row);
     }
 }

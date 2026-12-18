@@ -605,7 +605,7 @@ struct Session {
         // equal so hidden[row] and the KV consumer agree on the last row.
         int step=micro;
         if (balance && count>=32 && count<8*micro) {
-            int cap=std::min(micro, count<=192 ? 32 : count<=512 ? 64 : 128);
+            const int cap=std::min(micro, count<=192 ? 32 : count<1024 ? 64 : 128);
             int tiles=(count+cap-1)/cap;
             step=std::min(cap,16*((count+16*tiles-1)/(16*tiles)));
         }
