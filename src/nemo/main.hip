@@ -709,7 +709,7 @@ struct Session {
         else materialize();
         tokens.insert(tokens.end(),ids,ids+count);
     }
-    void decode(int id) {
+    void decode(int id, bool ranked) {
         if (!draft) return forward(&id,1);
         using Clock=std::chrono::steady_clock;
         const auto begin=time_chain ? Clock::now() : Clock::time_point{};
@@ -796,7 +796,10 @@ struct Session {
                 g.unlock();
                 if (head_failed) { task.get(); throw std::runtime_error("failed prediction"); }
                 const double t=time_chain ? ms() : 0;
-                projected=split->project(stages[3]->hidden,stages[3]->stream);
+                // Stage 3 already joined the D2H into this pinned row. The
+                // previous draw hints at work only, never the next draw's law.
+                auto* host=ranked ? reinterpret_cast<top_detail::Best*>(cdf_host) : nullptr;
+                projected=split->project_host(previous+width,host);
                 if (time_chain) head=ms()-t;
             }
             tentative=task.get();
@@ -847,8 +850,11 @@ struct Session {
                 auto* host=reinterpret_cast<top_detail::Best*>(cdf_host);
                 auto& tail=*stages[3];
                 const cdf_detail::Shard shard{tail.device,tail.stream,tail.logits,top_buffer};
-                int id=split ? topk_detail::sample(split->shards(),host,scores,temp,p,k,seed,min_p)
-                             : topk_detail::sample(std::array{shard},host,scores,temp,p,k,seed,min_p);
+                int id;
+                if (split && split->candidates)
+                    id=split->draw_candidates(device_winner,scores,temp,p,k,seed,min_p);
+                else if (split) id=topk_detail::sample(split->shards(),host,scores,temp,p,k,seed,min_p);
+                else id=topk_detail::sample(std::array{shard},host,scores,temp,p,k,seed,min_p);
                 if (id>=0) return id;
             }
             if (cdf_detail::enabled && temp>0 && !k && p==1 && !min_p) {
@@ -936,7 +942,7 @@ void serve(Session& session) {
                 (end(in) || (number(in,min_p) && end(in))) &&
                 min_p>=0 && min_p<=1 && std::isfinite(temp) && temp>=0 && p>0 && p<=1 && k>=0 && k<=vocab) {
                 int id=session.sample(temp,p,k,seed,min_p);
-                session.decode(id);
+                session.decode(id,topk_detail::enabled && temp>0 && k>=2 && k<=64);
                 std::cout<<"T "<<id;
                 if (report) std::cout<<" "<<(session.draft->attempts-attempts)<<" "<<(session.draft->accepted-accepted);
                 std::cout<<std::endl; continue;
