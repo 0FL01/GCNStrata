@@ -837,6 +837,15 @@ struct Session {
         for (int i=0;i<int(ids.size());++i) ids[i]=1000+(i*7919)%100000;
         begin_prompt(ids);
         while (!advance(ids)) {}
+        // Also exercise sampling, speculative decode and short-prompt prefill.
+        for (int i=0;i<16;++i) {
+            const int id=sample(0.6,0.95,32,1234+i,0.02);
+            decode(id,topk_detail::supported(0.6,0.95,32,0.02));
+        }
+        Tokens short_ids(ids.begin(),ids.begin()+42);
+        begin_prompt(short_ids);
+        while (!advance(short_ids)) {}
+        for (int i=0;i<4;++i) decode(sample(0,1,0,7,0),false);
         rewind(0);
         if (draft) draft->reset_policy();
     }
