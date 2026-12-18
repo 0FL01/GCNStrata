@@ -42,16 +42,50 @@ struct SplitHead {
         }
         (void)hipHostFree(pinned);
     }
+    static constexpr int count=rows/topk_detail::tile*topk_detail::keep;
+    static_assert(rows%(4*topk_detail::tile)==0);
+    bool ranked=false; // the current projection also populated the shared host shortlist
+
     int project(const float* hidden, hipStream_t source) {
         // Called with source device selected; do not touch stage scratch.
         HIP_OK(hipMemcpyAsync(pinned,hidden,width*4,hipMemcpyDeviceToHost,source));
         HIP_OK(hipStreamSynchronize(source));
+        return project_host(pinned);
+    }
+    int project_host(const float* hidden, top_detail::Best* host=nullptr) {
+        ranked=false;
+        // Start all four long reads before queuing any reductions or receipts.
         for (int d=0;d<4;++d) {
             HIP_OK(hipSetDevice(d));
             auto& p=part[d];
-            HIP_OK(hipMemcpyAsync(p.input,pinned,width*4,hipMemcpyHostToDevice,p.stream));
+            HIP_OK(hipMemcpyAsync(p.input,hidden,width*4,hipMemcpyHostToDevice,p.stream));
             q8_plane(p.w,p.input,p.scores,width,rows,p.stream);
             HIP_OK(hipGetLastError());
+        }
+        if (host) {
+            // On a special value retry via the ordinary finite-checking
+            // reduction; subnormals will take the dense path at draw time.
+            topk_detail::collect(shards(),host);
+            bool special=false;
+            int winner=0;
+            for (int d=0;d<4;++d) {
+                best[d]={-__builtin_inff(),-1};
+                for (int i=0;i<count;i+=topk_detail::keep) {
+                    const auto& x=host[d*count+i];
+                    if (x.id<0) { special=true; break; }
+                    // Stripes interleave the vocabulary. Resolve ties by actual ID.
+                    if (x.score>best[d].score || (x.score==best[d].score && x.id-d*rows<best[d].id)) best[d]={x.score,x.id-d*rows};
+                }
+                if (best[d].score>best[winner].score) winner=d;
+            }
+            if (!special) {
+                ranked=true;
+                return winner*rows+best[winner].id;
+            }
+        }
+        for (int d=0;d<4;++d) {
+            HIP_OK(hipSetDevice(d));
+            auto& p=part[d];
             top_detail::reduce<<<rows/1024,256,0,p.stream>>>(p.scores,p.picks);
             HIP_OK(hipGetLastError());
             auto* result=p.picks+rows/256;
