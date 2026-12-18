@@ -17,6 +17,32 @@ enum class Tile { Guarded, DoubleBuffered, Expand768 };
 template<Tile Mode>
 constexpr bool double_buffered = Mode == Tile::DoubleBuffered || Mode == Tile::Expand768;
 
+// Reduce-scatter of all Tokens x Rows sums through the same butterfly as
+// plane_detail::reduce_first (partners at lane distance 32,16,8,4,2,1), so
+// every sum is bitwise equal. Value k ends in lanes with (lane >> 2) == k.
+template<int D, int H, int V>
+__device__ __forceinline__ void scatter_level(float (&v)[V], int lane) {
+    const bool upper = lane & D;
+#pragma unroll
+    for (int i = 0; i < H; ++i) {
+        const float send = upper ? v[i] : v[i+H], keep = upper ? v[i+H] : v[i];
+        v[i] = keep + __shfl_xor(send, D, 64);
+    }
+}
+
+template<int V>
+__device__ __forceinline__ float scatter_reduce(float (&v)[V], int lane) {
+    static_assert(V == 16);
+    scatter_level<32, 8>(v, lane);
+    scatter_level<16, 4>(v, lane);
+    scatter_level<8, 2>(v, lane);
+    scatter_level<4, 1>(v, lane);
+    float x = v[0];
+    x += __shfl_xor(x, 2, 64);
+    x += __shfl_xor(x, 1, 64);
+    return x;
+}
+
 template<bool Dpp, Tile Mode, bool PartialTokens = false>
 __global__ void __launch_bounds__(double_buffered<Mode> ? 512 : 256)
 project(const Pair* __restrict__ q,
@@ -86,6 +112,17 @@ project(const Pair* __restrict__ q,
                 acc[t][r] = fmaf(scales[r], dot, acc[t][r]);
             }
         }
+    }
+    if constexpr (Full && Dpp) {
+        float v[Tokens*Rows];
+#pragma unroll
+        for (int t = 0; t < Tokens; ++t)
+#pragma unroll
+            for (int r = 0; r < Rows; ++r) v[t*Rows+r] = acc[t][r];
+        const float sum = scatter_reduce(v, lane);
+        const int t = lane >> 3, r = (lane >> 2) & 1;
+        if (!(lane & 3) && (!PartialTokens || first+t < n)) y[(first+t)*out + row+r] = sum;
+        return;
     }
 #pragma unroll
     for (int t = 0; t < Tokens; ++t) {
