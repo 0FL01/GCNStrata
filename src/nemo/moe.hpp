@@ -23,24 +23,27 @@ __global__ void activate_rows(float* h) {
 
 #include "gate.hpp"
 
-// Four waves per router row. Keep the gate in F32, including its inputs.
-__global__ void gate_logits(const float* gate, const float* x, float* logits) {
-    __shared__ float partial[4];
-    int t = threadIdx.x;
-    gate += blockIdx.x * embed;
-    x += blockIdx.y * embed;
-    logits += blockIdx.y * experts;
-    float a = 0.f, b = 0.f;
+// One wave per raw FP32 router row. Both inputs have 16-byte aligned
+// bases and strides. Vectorize adjacent threads, not successive FMA terms.
+__global__ void gate_logits(const float* __restrict__ gate, const float* __restrict__ x,
+                            float* __restrict__ logits) {
+    using gate_detail::Quad;
+    int lane = threadIdx.x;
+    const auto* w = reinterpret_cast<const Quad*>(gate + blockIdx.x * embed);
+    const auto* v = reinterpret_cast<const Quad*>(x + blockIdx.y * embed);
+    Quad a = {}, b = {};
 #pragma unroll
     for (int j = 0; j < embed / 512; ++j) {
-        int i = j * 512 + t;
-        a = fmaf(gate[i], x[i], a);
-        b = fmaf(gate[i+256], x[i+256], b);
+        int i = j * 128 + lane;
+        Quad wa = w[i], wb = w[i+64], xa = v[i], xb = v[i+64];
+#pragma unroll
+        for (int c = 0; c < 4; ++c) {
+            a[c] = fmaf(wa[c], xa[c], a[c]);
+            b[c] = fmaf(wb[c], xb[c], b[c]);
+        }
     }
-    float v = sum_wave(a + b);
-    if (!(t & 63)) partial[t >> 6] = v;
-    __syncthreads();
-    if (!t) logits[blockIdx.x] = (partial[0]+partial[1]) + (partial[2]+partial[3]);
+    float result = gate_detail::reduce_quads(a + b);
+    if (!lane) logits[blockIdx.y * experts + blockIdx.x] = result;
 }
 
 // Reuse each router weight across four tokens and each input across four
@@ -103,31 +106,41 @@ __global__ void select_experts(const float* logits, const float* bias, int* ids,
     ids += blockIdx.x * picks;
     weights += blockIdx.x * picks;
     int lane = threadIdx.x;
-    float score[experts / 64];
+    // Contiguous ownership makes the first winning lane the lowest ID
+    // group. Keep IDs out of the cross-lane max reduction entirely.
+    static_assert(experts == 64 * 8);
+    using gate_detail::Quad;
+    float score[8];
 #pragma unroll
-    for (int i = 0; i < experts / 64; ++i) {
-        int e = i * 64 + lane;
-        score[i] = 1.f / (1.f + expf(-logits[e])) + bias[e];
+    for (int j = 0; j < 2; ++j) {
+        Quad l = reinterpret_cast<const Quad*>(logits)[2*lane+j];
+        Quad b = reinterpret_cast<const Quad*>(bias)[2*lane+j];
+#pragma unroll
+        for (int i = 0; i < 4; ++i)
+            score[4*j+i] = 1.f / (1.f + expf(-l[i])) + b[i];
     }
-    float logw = 0.f;
+    int selected = 0;
+#pragma unroll 1
     for (int k = 0; k < picks; ++k) {
-        float best = score[0];
-        int id = lane;
+        float lo = fmaxf(fmaxf(score[0], score[1]), fmaxf(score[2], score[3]));
+        float hi = fmaxf(fmaxf(score[4], score[5]), fmaxf(score[6], score[7]));
+        float best = fmaxf(lo, hi);
+        int slot = 7;
 #pragma unroll
-        for (int i = 1; i < experts / 64; ++i) {
-            if (score[i] > best) { best = score[i]; id = i * 64 + lane; }
-        }
+        for (int i = 6; i >= 0; --i)
+            if (score[i] == best) slot = i;
+        float top = gate_detail::wave_max(best);
+        // A last-lane sentinel keeps readlane in range even for all NaNs.
+        int owner = __ffsll(__ballot(best == top) | (1ull << 63)) - 1;
+        int id = __builtin_amdgcn_readlane(8*lane + slot, owner);
 #pragma unroll
-        for (int d = 32; d; d >>= 1) {
-            float v = __shfl_xor(best, d, 64);
-            int j = __shfl_xor(id, d, 64);
-            if (v > best || (v == best && j < id)) { best = v; id = j; }
-        }
-#pragma unroll
-        for (int i = 0; i < experts / 64; ++i)
-            if (id == i * 64 + lane) score[i] = -__builtin_inff();
-        if (lane == k) { ids[k] = id; logw = logits[id]; }
+        for (int i = 0; i < 8; ++i)
+            if (id == 8*lane+i) score[i] = -__builtin_inff();
+        if (lane == k) selected = id;
     }
+    // One coalesced ID store and one logit gather for all ten winners.
+    float logw = 0.f;
+    if (lane < picks) { ids[lane] = selected; logw = logits[selected]; }
     // Stable normalization even if every selected sigmoid would underflow.
     logw = fminf(logw, 0.f) - log1pf(expf(-fabsf(logw)));
     float mx = lane < picks ? logw : -__builtin_inff();
@@ -314,20 +327,153 @@ __global__ void project(const void* weights, const int* ids, const float* x,
     if (lane == 0) y[k*rows + row] = up ? activate(v) : v;
 }
 
+#ifndef NEMO_MOE_FP32
+// One token, split MX bank only. Keep the two projections separate so the
+// activated FP32 row goes through exactly the same base-254 pack as prefill.
+// A CTA stages the 68-byte activation blocks once for 32 Up or 8 Down rows.
+// Each lane reuses one LDS read across two independent output rows.
+namespace mx_single {
+// Two independent V_PERMs (the XOR identity from df222218, not its 4x2
+// batch tile). Selectors 8..11 sign-fill, 12 gives zero, 13..15 give FF.
+// Pre-complement the active table bytes to cancel the inactive table.
+__device__ __forceinline__ unsigned unpack(unsigned q) {
+    unsigned i = q & 0x0f0f0f0fu;
+    unsigned p = __builtin_amdgcn_perm(0xf3f7f904u, 0x030201ffu, i);
+    unsigned n = __builtin_amdgcn_perm(0x0b0705fcu, 0x0201ff00u, i ^ 0x08080808u);
+    return p ^ n;
+}
+
+// Only the first lane of each 8- or 64-lane group stores a result. The
+// live lanes use the same descending XOR tree as project, including XOR4
+// in both octets of each DPP row.
+template<int Lanes>
+__device__ __forceinline__ float reduce(float v) {
+    if constexpr (Lanes == 64) {
+        v += __shfl_xor(v, 32, 64);
+        v += __int_as_float(__builtin_amdgcn_ds_swizzle(__float_as_int(v), (16 << 10) | 31));
+        v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0x128, 15, 15, false));
+    }
+    v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0x104, 15, 15, false));
+    v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0x4e, 15, 15, false));
+    v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0xb1, 15, 15, false));
+    return v;
+}
+
+template<bool Up>
+constexpr int threads = Up ? 128 : 256;
+template<bool Up>
+constexpr int tile = 2 * threads<Up> / (Up ? 8 : 64);
+
+template<bool Up>
+__global__ void project_rows(const Words* __restrict__ bank, const int* __restrict__ ids,
+                             const Packed* __restrict__ packed, float* __restrict__ y) {
+    constexpr int rows = Up ? hidden : latent, blocks = (Up ? latent : hidden)/32;
+    constexpr int lanes = Up ? 8 : 64, steps = blocks/lanes;
+    static_assert(rows % tile<Up> == 0 && blocks % lanes == 0);
+    using Panel = ActivationRow<blocks>;
+    __shared__ Panel panel;
+    int t = threadIdx.x, k = blockIdx.y;
+    int lane = t % lanes, row = blockIdx.x * tile<Up> + 2*(t / lanes);
+    int base = (ids[k]*rows + row)*blocks + lane;
+    const auto& src = reinterpret_cast<const Panel*>(packed)[Up ? 0 : k];
+    const auto* scales = reinterpret_cast<const unsigned char*>(bank + bank_blocks);
+
+    // Keep input loads independent of the expert ID. Defer the LDS writes
+    // until the streaming payload and exponent loads have been issued.
+    Words first, second;
+    float activation_scale;
+    int plane = t/blocks, col = t%blocks;
+    if constexpr (Up) {
+        static_assert(threads<true> >= 4*latent/32);
+        if (t < 4*blocks) first = src.digit[plane][col];
+    } else {
+        static_assert(threads<false> == 2*hidden/32);
+        first = src.digit[plane][col];
+        second = src.digit[plane+2][col];
+    }
+    if (t < blocks) activation_scale = src.scale[t];
+
+    Words w[steps][2];
+    unsigned e[steps][2];
+#pragma unroll
+    for (int j = 0; j < steps; ++j) {
+#pragma unroll
+        for (int r = 0; r < 2; ++r) {
+            int i = base + r*blocks + j*lanes;
+            w[j][r] = bank[i];
+            e[j][r] = scales[i];
+        }
+    }
+    __builtin_amdgcn_sched_barrier(0);
+    if (t < 4*blocks) panel.digit[plane][col] = first;
+    if constexpr (!Up) panel.digit[plane+2][col] = second;
+    if (t < blocks) panel.scale[t] = activation_scale;
+    __syncthreads();
+    float v[2] = {};
+#pragma unroll
+    for (int j = 0; j < steps; ++j) {
+        int b = lane + j*lanes;
+        Words digit[4];
+#pragma unroll
+        for (int p = 0; p < 4; ++p) digit[p] = panel.digit[p][b];
+        float factor = panel.scale[b];
+        int hi[2] = {}, lo[2] = {};
+#pragma unroll
+        for (int q = 0; q < 8; ++q) {
+#pragma unroll
+            for (int r = 0; r < 2; ++r) {
+                unsigned a = unpack(w[j][r][q&3] >> (q >= 4 ? 4 : 0));
+                hi[r] = __builtin_amdgcn_sdot4(a, digit[q/4][q&3], hi[r], false);
+                lo[r] = __builtin_amdgcn_sdot4(a, digit[2+q/4][q&3], lo[r], false);
+            }
+        }
+#pragma unroll
+        for (int r = 0; r < 2; ++r) {
+            unsigned exponent = e[j][r];
+            float scale = __uint_as_float(exponent ? exponent << 23 : 0x00400000u);
+            float dot = float(hi[r]*254 + lo[r]) * factor;
+            v[r] += scale * (0.5f * dot);
+        }
+        if (j+1 < steps) __builtin_amdgcn_sched_barrier(0);
+    }
+#pragma unroll
+    for (int r = 0; r < 2; ++r) v[r] = reduce<lanes>(v[r]);
+    if (!lane) {
+#pragma unroll
+        for (int r = 0; r < 2; ++r) y[k*rows + row+r] = Up ? activate(v[r]) : v[r];
+    }
+}
+} // namespace mx_single
+#endif
+
 template<bool plane>
 void project_pair(const void* up, const void* down, const int* ids, const float* z,
                   Packed* p, float* h, float* rows, int n, hipStream_t s) {
 #ifndef NEMO_MOE_FP32
     pack<latent/32, plane><<<n*latent/64, 64, 0, s>>>(z, p);
     HIP_OK(hipGetLastError());
+    if (plane && n == 1) {
+        mx_single::project_rows<true><<<dim3(hidden/mx_single::tile<true>, picks),
+                                        mx_single::threads<true>, 0, s>>>(
+            static_cast<const Words*>(up), ids, p, h);
+    } else
 #endif
-    project<true, plane><<<dim3(hidden/16, picks, n), 128, 0, s>>>(up, ids, z, p, h);
+    {
+        project<true, plane><<<dim3(hidden/16, picks, n), 128, 0, s>>>(up, ids, z, p, h);
+    }
     HIP_OK(hipGetLastError());
 #ifndef NEMO_MOE_FP32
     pack<hidden/32, plane><<<n*picks*hidden/64, 64, 0, s>>>(h, p);
     HIP_OK(hipGetLastError());
+    if (plane && n == 1) {
+        mx_single::project_rows<false><<<dim3(latent/mx_single::tile<false>, picks),
+                                        mx_single::threads<false>, 0, s>>>(
+            static_cast<const Words*>(down), ids, p, rows);
+    } else
 #endif
-    project<false, plane><<<dim3(latent/2, picks, n), 128, 0, s>>>(down, ids, h, p, rows);
+    {
+        project<false, plane><<<dim3(latent/2, picks, n), 128, 0, s>>>(down, ids, h, p, rows);
+    }
     HIP_OK(hipGetLastError());
 }
 
@@ -455,7 +601,7 @@ struct MoE {
                 gate_logits_tile<true><<<grid, 256, 0, s>>>(gate, normalized_shortcut, b.logits, n);
             }
         } else {
-            gate_logits<<<dim3(experts, n), 256, 0, s>>>(gate, normalized_shortcut, b.logits);
+            gate_logits<<<dim3(experts, n), 64, 0, s>>>(gate, normalized_shortcut, b.logits);
         }
         HIP_OK(hipGetLastError());
         select_experts<<<n, 64, 0, s>>>(b.logits, bias, b.ids, b.weights);
@@ -495,7 +641,7 @@ struct MoE {
         if (gate_detail::enabled)
             gate_detail::launch(gate, compact_gate, normalized_shortcut, logits, nullptr, 1, s);
         else
-            gate_logits<<<experts, 256, 0, s>>>(gate, normalized_shortcut, logits);
+            gate_logits<<<experts, 64, 0, s>>>(gate, normalized_shortcut, logits);
         HIP_OK(hipGetLastError());
         select_experts<<<1, 64, 0, s>>>(logits, bias, ids, weights);
         HIP_OK(hipGetLastError());

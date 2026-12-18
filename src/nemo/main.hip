@@ -6,7 +6,8 @@
 #include <linux/if_alg.h>
 #include <unistd.h>
 #include <algorithm>
-#include <future>
+#include <exception>
+#include <functional>
 #include <thread>
 #include <mutex>
 #include <condition_variable>
@@ -26,6 +27,7 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include <utility>
 #include "model.hpp"
 #include "sampling.hpp"
 
@@ -455,6 +457,29 @@ struct Session {
     Tokens tokens;
     std::vector<float> scores;
     std::deque<Checkpoint> snapshots;
+    // Single producer, one outstanding proposal. Clearing job is the join:
+    // the worker no longer references decode's stack or owns any stage.
+    std::mutex proposal_lock;
+    std::condition_variable proposal_changed;
+    std::function<void()> job;
+    std::exception_ptr proposal_error;
+    bool stopping=false, head_free=false;
+    int target_done=0;
+    std::thread proposer;
+    void proposal_loop() {
+        std::unique_lock<std::mutex> g(proposal_lock);
+        for (;;) {
+            proposal_changed.wait(g,[&]{return stopping || job;});
+            if (stopping) return;
+            g.unlock();
+            std::exception_ptr error;
+            try { job(); } catch (...) { error=std::current_exception(); }
+            g.lock();
+            proposal_error=error;
+            job=nullptr;
+            proposal_changed.notify_one();
+        }
+    }
     explicit Session(Model& m, int cap): ctx(cap), scores(vocab) {
         if (std::getenv("NEMO_CHUNK")) chunk=std::stoi(std::getenv("NEMO_CHUNK"));
         if (chunk<1 || chunk>16384) throw std::runtime_error("invalid NEMO_CHUNK");
@@ -487,6 +512,11 @@ struct Session {
         if (draft || state_test) previous=pinned+3*batch*wide;
     }
     ~Session() {
+        if (proposer.joinable()) {
+            { std::lock_guard<std::mutex> g(proposal_lock); stopping=true; }
+            proposal_changed.notify_one();
+            proposer.join();
+        }
         if (pinned) (void)hipHostFree(pinned);
         if (time_chain) for (int h=0; h<2; ++h) {
             auto& t=times[h];
@@ -709,7 +739,7 @@ struct Session {
         else materialize();
         tokens.insert(tokens.end(),ids,ids+count);
     }
-    void decode(int id) {
+    void decode(int id, bool ranked) {
         if (!draft) return forward(&id,1);
         using Clock=std::chrono::steady_clock;
         const auto begin=time_chain ? Clock::now() : Clock::time_point{};
@@ -722,7 +752,7 @@ struct Session {
         else if (use_branch) for (int d=0;d<depth;++d) stages[d]->accept_branch();
         tentative=-1;
         // A full hit starts at edge(depth-1). A prefix hit owns stage 1's r
-        // until resume_last publishes edge(1); done then releases stage 1.
+        // until resume_last publishes edge(1); target_done then releases stage 1.
         const bool resume=hit && defer_last;
         const int start=resume ? 1 : (hit ? depth : 0);
         auto edge=[&](int d){return pinned+d*batch*wide;};
@@ -740,33 +770,25 @@ struct Session {
             // The target may take the shared head back once predict() has
             // joined all its projections, before the front finishes.
             // Distinct pinned slots protect the handoffs still in flight.
-            std::mutex lock;
-            std::condition_variable changed;
-            int done=start;
-            bool head_free=false, head_failed=false;
-            int projected=-1;
+            if (!proposer.joinable()) proposer=std::thread(&Session::proposal_loop,this);
+            int projected=-1, guess=-1;
             double predicted=0,front=0,tail=0,head=0;
             depth=chain ? 2 : 3;
-            auto task=std::async(std::launch::async,[&] {
-                int guess;
-                try {
-                    guess=draft->predict(previous,id,pos-1);
-                } catch (...) {
-                    if (early_head) {
-                        { std::lock_guard<std::mutex> g(lock); head_failed=true; }
-                        changed.notify_one();
-                    }
-                    throw;
-                }
+            std::unique_lock<std::mutex> guard(proposal_lock);
+            target_done=start;
+            head_free=false;
+            proposal_error=nullptr;
+            job=[&] {
+                guess=draft->predict(previous,id,pos-1);
                 if (time_chain) predicted=ms();
                 if (early_head) {
-                    { std::lock_guard<std::mutex> g(lock); head_free=true; }
-                    changed.notify_one();
+                    { std::lock_guard<std::mutex> g(proposal_lock); head_free=true; }
+                    proposal_changed.notify_one();
                 }
                 for (int d=0;d<depth;++d) {
-                    std::unique_lock<std::mutex> g(lock);
-                    changed.wait(g,[&]{return done<0 || done>d;});
-                    if (done<0) return -1;
+                    std::unique_lock<std::mutex> g(proposal_lock);
+                    proposal_changed.wait(g,[&]{return target_done<0 || target_done>d;});
+                    if (target_done<0) return;
                     g.unlock();
                     if (defer_last && d==1) {
                         stages[1]->propose_prefix(pos+1,edge(0)+wide);
@@ -776,30 +798,48 @@ struct Session {
                     stages[d]->step(&guess,pos+1,1,d?edge(d-1)+wide:nullptr,edge(d)+wide,false);
                 }
                 if (time_chain) front=ms();
-                return guess;
-            });
+            };
+            guard.unlock();
+            proposal_changed.notify_one();
             try {
                 for (int d=start;d<4;++d) {
                     target(d);
-                    { std::lock_guard<std::mutex> g(lock); done=d+1; }
-                    changed.notify_one();
+                    if (d<depth) {
+                        { std::lock_guard<std::mutex> g(proposal_lock); target_done=d+1; }
+                        proposal_changed.notify_one();
+                    }
                 }
+                if (time_chain) tail=ms();
+                if (early_head) {
+                    guard.lock();
+                    proposal_changed.wait(guard,[&]{return head_free || !job;});
+                    if (proposal_error) std::rethrow_exception(proposal_error);
+                    guard.unlock();
+                    const double t=time_chain ? ms() : 0;
+                    // Stage 3 already joined the D2H into this pinned row. The
+                    // previous draw hints at work only, never the next draw's law.
+                    auto* host=ranked ? reinterpret_cast<top_detail::Best*>(cdf_host) : nullptr;
+                    projected=split->project_host(previous+width,host);
+                    if (time_chain) head=ms()-t;
+                }
+                guard.lock();
+                proposal_changed.wait(guard,[&]{return !job;});
+                if (proposal_error) std::rethrow_exception(proposal_error);
+                guard.unlock();
             } catch (...) {
-                { std::lock_guard<std::mutex> g(lock); done=-1; }
-                changed.notify_one();
+                if (!guard.owns_lock()) guard.lock();
+                target_done=-1;
+                proposal_changed.notify_one();
+                proposal_changed.wait(guard,[&]{return !job;});
+                guard.unlock();
+                // A failed enqueue can leave DMA using id, guess or pinned rows.
+                // Never unwind their storage without proven stream completion.
+                for (int d=0;d<4;++d)
+                    if (hipSetDevice(d)!=hipSuccess || hipDeviceSynchronize()!=hipSuccess)
+                        std::terminate();
                 throw;
             }
-            if (time_chain) tail=ms();
-            if (early_head) {
-                std::unique_lock<std::mutex> g(lock);
-                changed.wait(g,[&]{return head_free || head_failed;});
-                g.unlock();
-                if (head_failed) { task.get(); throw std::runtime_error("failed prediction"); }
-                const double t=time_chain ? ms() : 0;
-                projected=split->project(stages[3]->hidden,stages[3]->stream);
-                if (time_chain) head=ms()-t;
-            }
-            tentative=task.get();
+            tentative=guess;
             // A prefix never writes the speculative edge slot.
             if (!defer_last) std::copy_n(edge(depth-1)+wide,wide,edge(depth-1));
             const double t=time_chain ? ms() : 0;
@@ -840,6 +880,7 @@ struct Session {
     }
     int sample(double temp, double p, int k, uint64_t seed, double min_p) {
         if (device_winner>=0) {
+            const bool ready=split && std::exchange(split->ranked,false);
             if (!temp || k==1) return device_winner;
             // Restored checkpoints have host scores only. Never read a stale
             // projection, including the shared draft/target SplitHead buffers.
@@ -847,7 +888,7 @@ struct Session {
                 auto* host=reinterpret_cast<top_detail::Best*>(cdf_host);
                 auto& tail=*stages[3];
                 const cdf_detail::Shard shard{tail.device,tail.stream,tail.logits,top_buffer};
-                int id=split ? topk_detail::sample(split->shards(),host,scores,temp,p,k,seed,min_p)
+                int id=split ? topk_detail::sample(split->shards(),host,scores,temp,p,k,seed,min_p,ready)
                              : topk_detail::sample(std::array{shard},host,scores,temp,p,k,seed,min_p);
                 if (id>=0) return id;
             }
@@ -936,7 +977,7 @@ void serve(Session& session) {
                 (end(in) || (number(in,min_p) && end(in))) &&
                 min_p>=0 && min_p<=1 && std::isfinite(temp) && temp>=0 && p>0 && p<=1 && k>=0 && k<=vocab) {
                 int id=session.sample(temp,p,k,seed,min_p);
-                session.decode(id);
+                session.decode(id,topk_detail::enabled && temp>0 && k>=2 && k<=64);
                 std::cout<<"T "<<id;
                 if (report) std::cout<<" "<<(session.draft->attempts-attempts)<<" "<<(session.draft->accepted-accepted);
                 std::cout<<std::endl; continue;
