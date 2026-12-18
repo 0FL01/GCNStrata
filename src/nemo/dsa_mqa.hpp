@@ -8,7 +8,7 @@ const int mqa_heads = [] {
     return 1;
 }();
 
-template<int group>
+template<int group, bool paired = panel>
 __global__ __launch_bounds__(64) void attend_mqa(const float* q, const float* cache,
                                                  const int* ids, float* partial) {
     static_assert(heads % group == 0 && dim == 256 && tile == 32 && top % tile == 0 && top > tile);
@@ -21,22 +21,23 @@ __global__ __launch_bounds__(64) void attend_mqa(const float* q, const float* ca
 
     // Four 16-lane dots per head. Interleave independent heads, never
     // channels within a dot or keys within a value accumulation.
+    constexpr int channels = paired ? 8 : 4;
     int offsets[rounds];
     float p[rounds][group], mx[group];
 #pragma unroll
     for (int h = 0; h < group; ++h) mx[h] = -3.402823466e38f;
 #pragma unroll
     for (int r = 0; r < rounds; ++r) {
-        offsets[r] = ids[4*r]*kv_stride + d/2*pair_slots;
+        offsets[r] = ids[4*r]*kv_stride + (lane & 15)*(channels/2)*pair_slots;
         float dot[group] = {};
 #pragma unroll
-        for (int j = 0; j < 4; ++j) {
-            const H4 k = load4(cache + offsets[r] + 32*j*pair_slots);
+        for (int j = 0; j < 16; j += channels) {
+            const auto k = load_kv<paired>(cache + offsets[r] + 8*j*pair_slots);
 #pragma unroll
-            for (int z = 0; z < 4; ++z) {
+            for (int z = 0; z < channels; ++z) {
                 const float key = float(k[z]);
 #pragma unroll
-                for (int h = 0; h < group; ++h) dot[h] += q[h*dim+d+64*j+z] * key;
+                for (int h = 0; h < group; ++h) dot[h] += q[h*dim+d+64*((j+z)/4)+z%4] * key;
             }
         }
 #pragma unroll
@@ -64,16 +65,16 @@ __global__ __launch_bounds__(64) void attend_mqa(const float* q, const float* ca
         }
     }
 
-    // Keep only four output channels per head live through the eight
+    // Keep one vector of output channels per head live through the eight
     // gathers. Each gathered vector is loaded and widened once per wave.
 #pragma unroll 1
-    for (int j = 0; j < 4; ++j) {
-        float acc[group][4] = {};
+    for (int j = 0; j < 16; j += channels) {
+        float acc[group][channels] = {};
 #pragma unroll
         for (int r = 0; r < rounds; ++r) {
-            const H4 v = load4(cache + offsets[r] + (dim/2 + 32*j)*pair_slots);
+            const auto v = load_kv<paired>(cache + offsets[r] + (dim/2 + 8*j)*pair_slots);
 #pragma unroll
-            for (int z = 0; z < 4; ++z) {
+            for (int z = 0; z < channels; ++z) {
                 const float value = float(v[z]);
 #pragma unroll
                 for (int h = 0; h < group; ++h) acc[h][z] += p[r][h] * value;
@@ -82,11 +83,11 @@ __global__ __launch_bounds__(64) void attend_mqa(const float* q, const float* ca
 #pragma unroll
         for (int h = 0; h < group; ++h) {
 #pragma unroll
-            for (int z = 0; z < 4; ++z) {
+            for (int z = 0; z < channels; ++z) {
                 float a = acc[h][z];
                 a += __shfl_xor(a, 16, 64);
                 a += __shfl_xor(a, 32, 64);
-                if (lane < 16) partial[h*tiles*stride+d+64*j+z] = a;
+                if (lane < 16) partial[h*tiles*stride+d+64*((j+z)/4)+z%4] = a;
             }
         }
     }

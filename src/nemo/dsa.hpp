@@ -10,6 +10,13 @@ using Element = float;
 #else
 using Element = _Float16;
 #endif
+// Build-time experiment only. Storage and all consumers must agree, including MTP.
+#if defined(NEMO_DSA_PANEL) && !defined(NEMO_DSA_FP32)
+constexpr bool panel = true;
+#else
+constexpr bool panel = false;
+#endif
+using H8 = Element __attribute__((ext_vector_type(8)));
 using H4 = Element __attribute__((ext_vector_type(4)));
 constexpr int pair_slots = 2 * sizeof(Element) / sizeof(float);
 constexpr int kv_stride = dim * pair_slots, index_stride = idim/2 * pair_slots;
@@ -18,6 +25,31 @@ __device__ __forceinline__ H4 load4(const float* p) {
     H4 v;
     __builtin_memcpy(&v, p, sizeof(v));
     return v;
+}
+
+// A physical 8-half vector contains the same lane's two successive
+// four-channel fragments. Each 128-channel panel starts at a 256-byte boundary.
+__host__ __device__ constexpr int logical_pair(int physical) {
+    return (physical & ~63) + ((physical & 60) >> 1) + ((physical & 2) << 4) + (physical & 1);
+}
+
+// Restore logical bytes for state hashes without interpreting half pairs as FP32.
+inline void unpack_panels(float* data, size_t words) {
+    for (size_t i = 0; i < words; i += 64) {
+        unsigned char tmp[64*sizeof(float)];
+        for (int j = 0; j < 64; ++j)
+            __builtin_memcpy(tmp + logical_pair(j)*sizeof(float), data+i+j, sizeof(float));
+        __builtin_memcpy(data+i, tmp, sizeof(tmp));
+    }
+}
+
+template<bool paired>
+__device__ __forceinline__ auto load_kv(const float* p) {
+    if constexpr (paired) {
+        H8 v;
+        __builtin_memcpy(&v, __builtin_assume_aligned(p, 16), sizeof(v));
+        return v;
+    } else return load4(p);
 }
 
 __device__ __forceinline__ void pack(float* out, float a, float b) {
@@ -33,12 +65,13 @@ __device__ __forceinline__ float sum(float v) {
 }
 
 // K and V are raw projections. Only the index key gets affine LayerNorm.
+template<bool paired = panel>
 __global__ void store(const float* k, const float* v, const float* raw, const float* w, const float* b,
                       float* cache, float* index) {
     const int lane = threadIdx.x;
     if (blockIdx.x < 4) {
         const int i = blockIdx.x * 64 + lane;
-        const float* src = (i < dim/2 ? k : v) + blockIdx.y * dim + (2*i % dim);
+        const float* src = (i < dim/2 ? k : v) + blockIdx.y * dim + (2*(paired ? logical_pair(i) : i) % dim);
         pack(cache + blockIdx.y * kv_stride + i * pair_slots, src[0], src[1]);
         return;
     }
@@ -335,7 +368,7 @@ __global__ void prefix(unsigned* offsets, const unsigned* state) {
 // Split each head into 32-key tiles. A wave handles four keys at a time,
 // with 16 lanes covering all 256 channels. Emit unnormalized partials and
 // (maximum, mass) so the second pass can combine them without overflow.
-template<bool batched>
+template<bool batched, bool paired = panel>
 __global__ __launch_bounds__(64) void attend(const float* q, const float* cache, const int* selected,
                        int n, float* partial, float* out) {
     // Schedule all MQA heads together, and dense queries together per KV tile.
@@ -351,6 +384,8 @@ __global__ __launch_bounds__(64) void attend(const float* q, const float* cache,
     partial += row * heads * (selected ? gridDim.y : gridDim.z) * stride;
     const int lane = threadIdx.x, d = (lane & 15) * 4;
     const int start = part * tile + (lane >> 4);
+    constexpr int channels = paired ? 8 : 4;
+    const int base = (lane & 15)*channels/2;
     float logits[tile/4], mx = -3.402823466e38f;
     int rows[tile/4];
 #pragma unroll
@@ -359,11 +394,13 @@ __global__ __launch_bounds__(64) void attend(const float* q, const float* cache,
         rows[r] = i < n ? (selected ? selected[i] : i) : 0;
         float dot = 0;
 #pragma unroll
-        for (int j = 0; j < 4; ++j) {
-            const int c = d + 64*j;
-            const H4 k = load4(cache + rows[r]*kv_stride + c/2 * pair_slots);
+        for (int j = 0; j < 16; j += channels) {
+            const auto k = load_kv<paired>(cache + rows[r]*kv_stride + (base + 8*j)*pair_slots);
 #pragma unroll
-            for (int z = 0; z < 4; ++z) dot += q[h*dim+c+z] * float(k[z]);
+            for (int z = 0; z < channels; ++z) {
+                const int c = d + 64*((j+z)/4) + z%4;
+                dot += q[h*dim+c] * float(k[z]);
+            }
         }
         dot = sum<16>(dot);
         logits[r] = i < n ? dot * 0.0625f : -3.402823466e38f;
@@ -377,10 +414,10 @@ __global__ __launch_bounds__(64) void attend(const float* q, const float* cache,
         const float p = start + 4*r < n ? expf(logits[r] - mx) : 0.f;
         mass += p;
 #pragma unroll
-        for (int j = 0; j < 4; ++j) {
-            const H4 v = load4(cache + rows[r]*kv_stride + (dim/2 + d/2 + 32*j) * pair_slots);
+        for (int j = 0; j < 16; j += channels) {
+            const auto v = load_kv<paired>(cache + rows[r]*kv_stride + (dim/2 + base + 8*j)*pair_slots);
 #pragma unroll
-            for (int z = 0; z < 4; ++z) acc[4*j+z] += p * float(v[z]);
+            for (int z = 0; z < channels; ++z) acc[j+z] += p * float(v[z]);
         }
     }
     mass += __shfl_xor(mass, 16, 64);
@@ -490,7 +527,7 @@ struct DSA {
             q8(wv, x, kv+dim, width, dim, s);
             q8(wik, x, ik, width, idim, s);
         }
-        store<<<5,64,0,s>>>(kv, kv+dim, ik, kn, kb, cache + pos*kv_stride, index + pos*index_stride);
+        store<panel><<<5,64,0,s>>>(kv, kv+dim, ik, kn, kb, cache + pos*kv_stride, index + pos*index_stride);
         if (sparse && !fuse_projection) {
             norm_query<<<1,256,0,s>>>(x, qn, qb, qin);
             q8(wiq, qin, iq, width, ih*idim, s);
@@ -548,6 +585,7 @@ struct DSA {
 
     // Split only partials when possible: at 8-16K all 128 rows can share
     // a selection pass even though their attention partials exceed 32M.
+    template<bool paired = dsa_detail::panel>
     static void attend_rows(const float* q, const float* cache, const int* ids, float* out,
                             int first, int rows, float* parts, int available, hipStream_t s,
                             int group = dsa_detail::mqa_heads) {
@@ -563,12 +601,12 @@ struct DSA {
             const int* selected = ids ? ids+r*top : nullptr;
             float* dst = out + r*heads*dim;
             if (selected && group == 2)
-                attend_mqa<2><<<dim3(heads/2,tiles,size),64,0,s>>>(query, cache, selected, parts);
+                attend_mqa<2, paired><<<dim3(heads/2,tiles,size),64,0,s>>>(query, cache, selected, parts);
             else if (selected && group == 4)
-                attend_mqa<4><<<dim3(heads/4,tiles,size),64,0,s>>>(query, cache, selected, parts);
+                attend_mqa<4, paired><<<dim3(heads/4,tiles,size),64,0,s>>>(query, cache, selected, parts);
             else {
                 const dim3 grid = ids ? dim3(heads,tiles,size) : dim3(heads,size,tiles);
-                attend<true><<<grid,64,0,s>>>(query, cache, selected, count, parts, dst);
+                attend<true, paired><<<grid,64,0,s>>>(query, cache, selected, count, parts, dst);
             }
             if (tiles > 1) merge<<<dim3(heads,size),256,0,s>>>(parts, tiles, dst, count);
         }
@@ -591,7 +629,7 @@ struct DSA {
         q8_batch(wk, x, bk, 3072, dim, n, s);
         q8_batch(wv, x, bv, 3072, dim, n, s);
         q8_batch(wik, x, bik, 3072, idim, n, s);
-        store<<<dim3(5,n),64,0,s>>>(bk, bv, bik, kn, kb, cache + pos*kv_stride, index + pos*index_stride);
+        store<panel><<<dim3(5,n),64,0,s>>>(bk, bv, bik, kn, kb, cache + pos*kv_stride, index + pos*index_stride);
 
         const int dense = pos >= top ? 0 : (pos+n <= top ? n : top-pos);
         const int available = work_slots - int(scratch-work);

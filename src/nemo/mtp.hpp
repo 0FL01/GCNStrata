@@ -99,7 +99,7 @@ struct MTP {
         q8_batch(dsa.wk, work, k, width, dim, n, s);
         q8_batch(dsa.wv, work, v, width, dim, n, s);
         q8_batch(dsa.wik, work, ik, width, idim, n, s);
-        store<<<dim3(5,n),64,0,s>>>(k, v, ik, dsa.kn, dsa.kb,
+        store<panel><<<dim3(5,n),64,0,s>>>(k, v, ik, dsa.kn, dsa.kb,
                                     dsa.cache + pos*kv_stride, dsa.index + pos*index_stride);
     }
 };

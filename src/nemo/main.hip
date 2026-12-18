@@ -512,20 +512,25 @@ struct Session {
         };
         const uint64_t pos=tokens.size();
         std::vector<float> buf(vocab);
-        auto device=[&](const float* p,size_t words) {
+        auto device=[&](const float* p,size_t words,bool panels=false) {
+            static_assert(vocab%64==0);
             while (words) {
                 size_t n=std::min(words,buf.size());
                 HIP_OK(hipMemcpy(buf.data(),p,n*4,hipMemcpyDeviceToHost));
+                if (panels) dsa_detail::unpack_panels(buf.data(),n);
                 add(buf.data(),n*4);
                 p+=n; words-=n;
             }
+        };
+        auto cache_digest=[&](Span h,size_t rows) {
+            device(h.ptr,rows*h.count,dsa_detail::panel && h.count==dsa_detail::kv_stride);
         };
         if (draft_only) {
             // Row t-1 pairs hidden[t-1] with embed[t]. No BOS pair or stale suffix.
             int saved_device;
             HIP_OK(hipGetDevice(&saved_device));
             draft->owner.select();
-            for (Span h:draft->layer.caches) device(h.ptr,(pos-1)*h.count);
+            for (Span h:draft->layer.caches) cache_digest(h,pos-1);
             HIP_OK(hipSetDevice(saved_device));
         } else {
             add(&pos,sizeof(pos));
@@ -543,7 +548,7 @@ struct Session {
             // boundaries must not change the digest of a logical prefix.
             for (auto& stage:stages) {
                 stage->select();
-                for (auto& b:stage->blocks) for (Span h:b->l.caches) device(h.ptr,pos*h.count);
+                for (auto& b:stage->blocks) for (Span h:b->l.caches) cache_digest(h,pos);
             }
             add(previous,width*4);
             if (device_winner<0) add(scores.data(),vocab*4);

@@ -1,9 +1,10 @@
 // From repo root: hipcc -O3 -std=c++17 --offload-arch=gfx906 -Iinclude -pthread tools/nemo_oracle/sparse.hip -o nemo-sparse
-// ./nemo-sparse --bench also compares selection paths at 350K (synthetic, not model fill).
+// ./nemo-sparse --bench compares selection and H4/H8 attention at 350K (synthetic, not model fill).
 #define main nemo_main
 #include "../../src/nemo/main.hip"
 #undef main
 #include <cstring>
+#include <type_traits>
 
 namespace {
 using nemo::check;
@@ -24,6 +25,33 @@ struct Device {
         return p;
     }
 };
+
+// Exercise the real append mapping (only the four KV blocks), then verify
+// that the digest transformation returns every original byte. Outside timing.
+float* upload_panels(Device& dev, const std::vector<Element>& cache) {
+    constexpr int chunk = 4096;
+    auto* kv = dev.alloc<float>(cache.size()/2);
+    auto* src = dev.alloc<float>(chunk*2*dim);
+    std::vector<float> input(chunk*2*dim), check_words(chunk*kv_stride);
+    const int rows = cache.size()/(2*dim);
+    for (int r = 0; r < rows; r += chunk) {
+        const int n = std::min(chunk, rows-r);
+        const auto* raw = cache.data()+r*2*dim;
+        for (int i = 0; i < n; ++i) {
+            std::copy_n(raw+i*2*dim, dim, input.data()+i*dim);
+            std::copy_n(raw+i*2*dim+dim, dim, input.data()+(n+i)*dim);
+        }
+        HIP_OK(hipMemcpy(src, input.data(), n*2*dim*sizeof(float), hipMemcpyHostToDevice));
+        store<true><<<dim3(4,n),64>>>(src, src+n*dim, nullptr, nullptr, nullptr, kv+r*kv_stride, nullptr);
+        HIP_OK(hipGetLastError());
+        const size_t words = n*kv_stride;
+        HIP_OK(hipMemcpy(check_words.data(), kv+r*kv_stride, words*sizeof(float), hipMemcpyDeviceToHost));
+        unpack_panels(check_words.data(), words);
+        if (std::memcmp(check_words.data(), raw, words*sizeof(float)))
+            throw std::runtime_error("panel store/digest mismatch");
+    }
+    return kv;
+}
 
 std::vector<int> reference_ids(int n, const Element* index, const float* iq, const float* iw) {
     std::vector<double> score(n);
@@ -80,7 +108,7 @@ void probe(int first, int dense) {
     // Force attention to split the three sparse rows into 2 + 1.
     constexpr int available = 2*heads*(top/tile)*stride;
     auto* parts = dev.alloc<float>(available);
-    if (dense) nemo::DSA::attend_rows(query, kv, nullptr, out, first, dense, parts, available, nullptr);
+    if (dense) nemo::DSA::attend_rows<false>(query, kv, nullptr, out, first, dense, parts, available, nullptr);
     nemo::DSA::select_rows(idx, dev.upload(iq), dev.upload(iw),
         dev.alloc<unsigned>(sparse*((last+31)/32*32)), dev.alloc<unsigned>(sparse*65536),
         dev.alloc<unsigned>(2*sparse), ids, first+dense, sparse, nullptr);
@@ -101,11 +129,24 @@ void probe(int first, int dense) {
             throw std::runtime_error("selection mismatch");
         }
     }
-    nemo::DSA::attend_rows(query+dense*width, kv, ids, out+dense*width, first+dense, sparse,
+    nemo::DSA::attend_rows<false>(query+dense*width, kv, ids, out+dense*width, first+dense, sparse,
                            parts, available, nullptr);
     HIP_OK(hipGetLastError());
     std::vector<float> result(q.size());
     HIP_OK(hipMemcpy(result.data(), out, result.size()*sizeof(float), hipMemcpyDeviceToHost));
+    if constexpr (sizeof(Element) == 2) {
+        auto* packed = upload_panels(dev, cache);
+        HIP_OK(hipMemset(out, 0x55, q.size()*sizeof(float)));
+        if (dense) nemo::DSA::attend_rows<true>(query, packed, nullptr, out, first, dense, parts, available, nullptr);
+        nemo::DSA::attend_rows<true>(query+dense*width, packed, ids, out+dense*width, first+dense,
+                                     sparse, parts, available, nullptr);
+        HIP_OK(hipGetLastError());
+        std::vector<float> paired(q.size());
+        HIP_OK(hipMemcpy(paired.data(), out, q.size()*sizeof(float), hipMemcpyDeviceToHost));
+        if (std::memcmp(result.data(), paired.data(), q.size()*sizeof(float)))
+            throw std::runtime_error("panel attention mismatch first="+std::to_string(first));
+        std::printf("first=%d panel store+digest+output=exact\n", first);
+    }
     for (int r = 0; r < rows; ++r) {
         double worst = 0;
         for (int h = 0; h < heads; ++h) {
@@ -204,30 +245,54 @@ void benchmark() {
     auto* out = dev.alloc<float>(query.size());
     constexpr int available = rows*heads*(top/tile)*stride;
     auto* parts = dev.alloc<float>(available);
-    std::vector<float> baseline(available+query.size()), result(baseline.size());
-    for (int group : {1, 2, 4}) {
-        auto run = [&] {
-            nemo::DSA::attend_rows(dq, kv, ids, out, first, rows, parts, available, nullptr, group);
+    auto* packed = sizeof(Element) == 2 ? upload_panels(dev, cache) : nullptr;
+    for (int count : {1, rows}) {
+        const int offset = rows-count, words = count*heads*(top/tile)*stride;
+        const int outputs = count*heads*dim;
+        std::vector<float> baseline(words+outputs), result(baseline.size());
+        auto measure = [&](auto layout, int group) {
+            constexpr bool paired = decltype(layout)::value;
+            const float* cache_ptr = paired ? packed : kv;
+            const float* x = dq+offset*heads*dim;
+            const int* selected = ids+offset*top;
+            auto run = [&] {
+                // Match the native one-row grid; grouped kernels use the batch grid.
+                if (count == 1 && group == 1) {
+                    attend<false, paired><<<dim3(top/tile,heads),64>>>(x, cache_ptr, selected, top, parts, out);
+                    merge<<<heads,256>>>(parts, top/tile, out, top);
+                } else {
+                    nemo::DSA::attend_rows<paired>(x, cache_ptr, selected, out, first+offset, count,
+                                                   parts, available, nullptr, group);
+                }
+            };
+            const int sentinel = group + (paired ? 16 : 0);
+            HIP_OK(hipMemset(parts, sentinel, words*sizeof(float)));
+            HIP_OK(hipMemset(out, sentinel, outputs*sizeof(float)));
+            run();
+            HIP_OK(hipGetLastError());
+            HIP_OK(hipMemcpy(result.data(), parts, words*sizeof(float), hipMemcpyDeviceToHost));
+            HIP_OK(hipMemcpy(result.data()+words, out, outputs*sizeof(float), hipMemcpyDeviceToHost));
+            const bool control = !paired && group == 1;
+            if (control) baseline.swap(result);
+            else if (std::memcmp(result.data(), baseline.data(), result.size()*sizeof(float)))
+                throw std::runtime_error("attention bits mismatch group="+std::to_string(group)+
+                                         " rows="+std::to_string(count)+" paired="+std::to_string(paired));
+            run();
+            const int iterations = count == 1 ? 100 : reps;
+            HIP_OK(hipEventRecord(start, nullptr));
+            for (int i = 0; i < iterations; ++i) run();
+            HIP_OK(hipEventRecord(stop, nullptr));
+            HIP_OK(hipGetLastError());
+            HIP_OK(hipEventSynchronize(stop));
+            float ms;
+            HIP_OK(hipEventElapsedTime(&ms, start, stop));
+            std::printf("attention last=%d rows=%d group=%d layout=H%d %s ms=%.4f\n", last, count, group,
+                        paired ? 8 : 4, control ? "baseline" : "partials+output=exact", ms/iterations);
         };
-        HIP_OK(hipMemset(parts, group, available*sizeof(float)));
-        HIP_OK(hipMemset(out, group, query.size()*sizeof(float)));
-        run();
-        HIP_OK(hipGetLastError());
-        HIP_OK(hipMemcpy(result.data(), parts, available*sizeof(float), hipMemcpyDeviceToHost));
-        HIP_OK(hipMemcpy(result.data()+available, out, query.size()*sizeof(float), hipMemcpyDeviceToHost));
-        if (group == 1) baseline.swap(result);
-        else if (std::memcmp(result.data(), baseline.data(), result.size()*sizeof(float)))
-            throw std::runtime_error("attention bits mismatch group="+std::to_string(group));
-        run();
-        HIP_OK(hipEventRecord(start, nullptr));
-        for (int i = 0; i < reps; ++i) run();
-        HIP_OK(hipEventRecord(stop, nullptr));
-        HIP_OK(hipGetLastError());
-        HIP_OK(hipEventSynchronize(stop));
-        float ms;
-        HIP_OK(hipEventElapsedTime(&ms, start, stop));
-        std::printf("attention last=%d rows=%d group=%d %s ms=%.4f\n", last, rows, group,
-                    group == 1 ? "baseline" : "partials+output=exact", ms/reps);
+        for (int group : {1, 2, 4}) {
+            measure(std::false_type{}, group);
+            if constexpr (sizeof(Element) == 2) measure(std::true_type{}, group);
+        }
     }
     HIP_OK(hipEventDestroy(start));
     HIP_OK(hipEventDestroy(stop));
