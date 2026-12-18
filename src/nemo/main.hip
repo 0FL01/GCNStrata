@@ -234,6 +234,7 @@ struct Block {
     }
     void run(float* r, int pos, int n, hipStream_t s, Fork* fork) {
         const bool dual = use_wide && moe;
+        const bool fused_ffn = dual && n==1;
         if (dual) wide_norm<true><<<n,256,0,s>>>(r,mixer->read,mixer->gain,x,sc_read,sc_gain,shortcut);
         else if (moe) norm<<<n,256,0,s>>>(r,sc_read,sc_gain,shortcut);
         if (moe && fork) {
@@ -252,11 +253,13 @@ struct Block {
             } else if (gdp) gdp->batch(x,y,pos,n,s);
             else dsa->batch(x,y,pos,n,s);
             HIP_OK(hipGetLastError());
-            mixer->add(r,y,s,n);
+            if (fused_ffn) {
+                wide_update_norm<<<1,256,0,s>>>(r,y,mixer->write,mixer->retain,ffn->read,ffn->gain,x);
+            } else mixer->add(r,y,s,n);
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"mix",idx,r+t*wide,wide,s);
         }
         if (ffn) {
-            ffn->input(r,x,s,n);
+            if (!fused_ffn) ffn->input(r,x,s,n);
             if (n==1) {
                 if (dense) dense->run(x,y,s);
                 else if (fork) moe->finish(x,y,s,fork->done);

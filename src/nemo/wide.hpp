@@ -23,11 +23,13 @@ const float* wide_read(Layer& l, const std::string& key) {
 
 // One CTA per token. Keep the 256-stride scalar striping: adjacent float4
 // loads per lane would change both the 12-term sum and the wave reduction.
-template<bool Dual>
-__global__ void wide_norm(const float* __restrict__ r, const float* __restrict__ read,
+template<bool Dual, bool Update, class T>
+__device__ __forceinline__ void wide_norm_impl(
+                          T* __restrict__ r, const float* __restrict__ read,
                           const float* __restrict__ gain, float* __restrict__ y,
                           const float* __restrict__ sc_read, const float* __restrict__ sc_gain,
-                          float* __restrict__ shortcut) {
+                          float* __restrict__ shortcut, const float* __restrict__ u,
+                          const float* __restrict__ write, const float* __restrict__ retain) {
     static_assert(width==12*256 && wide==3*width);
     r+=blockIdx.x*wide;
     y+=blockIdx.x*width;
@@ -38,7 +40,19 @@ __global__ void wide_norm(const float* __restrict__ r, const float* __restrict__
 #pragma unroll
     for (int j=0; j<12; ++j) {
         int i = j*256+tid;
-        float x0=r[i], x1=r[i+width], x2=r[i+2*width];
+        // This thread owns all three lanes for i. Publish the exact update
+        // for the later FFN add and forward the same FP32 values to RMSNorm.
+        float v[3];
+#pragma unroll
+        for (int k=0; k<3; ++k) {
+            float x=r[k*width+i];
+            if constexpr (Update) {
+                x = (1.f-0.1f*logistic(-retain[k]))*x + (2.f*logistic(write[k]))*u[i];
+                r[k*width+i]=x;
+            }
+            v[k]=x;
+        }
+        float x0=v[0], x1=v[1], x2=v[2];
         a[j] = read[0]*x0+read[1]*x1+read[2]*x2;
         ss += a[j]*a[j];
         if constexpr (Dual) {
@@ -64,6 +78,22 @@ __global__ void wide_norm(const float* __restrict__ r, const float* __restrict__
         y[i]=a[j]*inv*gain[i];
         if constexpr (Dual) shortcut[i]=b[j]*sc_inv*sc_gain[i];
     }
+}
+
+template<bool Dual>
+__global__ void wide_norm(const float* __restrict__ r, const float* __restrict__ read,
+                          const float* __restrict__ gain, float* __restrict__ y,
+                          const float* __restrict__ sc_read, const float* __restrict__ sc_gain,
+                          float* __restrict__ shortcut) {
+    wide_norm_impl<Dual,false>(r,read,gain,y,sc_read,sc_gain,shortcut,nullptr,nullptr,nullptr);
+}
+
+// Decode only: one row, with the pre-mixer shortcut already materialized.
+__global__ void wide_update_norm(float* __restrict__ r, const float* __restrict__ u,
+                                 const float* __restrict__ write, const float* __restrict__ retain,
+                                 const float* __restrict__ read, const float* __restrict__ gain,
+                                 float* __restrict__ y) {
+    wide_norm_impl<false,true>(r,read,gain,y,nullptr,nullptr,nullptr,u,write,retain);
 }
 
 void wide_input(const float* r, const float* read, const float* gain, float* y, hipStream_t s, int n) {
