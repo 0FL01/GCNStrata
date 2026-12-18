@@ -114,6 +114,46 @@ __device__ __forceinline__ void store_tile(float (&acc)[Rows], float* y, int row
     }
 }
 
+// Single-token GDP output, latent expansion and compression. Keep a full
+// wave per pair even for the 96-octet tail: lanes 32..63 retain stripe 0
+// and must rejoin before the descending reduction. Two waves per CTA give
+// the narrow compression grid 192 blocks instead of 96.
+template<int N>
+__global__ void __launch_bounds__(128) mini(const Pair* __restrict__ q,
+        const Inputs* __restrict__ x, float* __restrict__ y) {
+    static_assert(N == 96 || N == 192 || N == 384);
+    constexpr int out = N == 384 ? 768 : 3072;
+    const uint32_t* d = scale_tail(q, out, N);
+    const int lane = threadIdx.x % 64;
+    const int pair = blockIdx.x * 2 + __builtin_amdgcn_readfirstlane(threadIdx.x / 64);
+    q += pair * N;
+    d += pair * (N/4);
+    float acc[2] = {};
+    // Fixed offsets expose independent loads across stripes. Only the last
+    // half stripe of expansion needs a mask; never read beyond x or d.
+#pragma unroll
+    for (int base = 0; base < N; base += 64) {
+        const int k = base + lane;
+        if (k < N) {
+            Inputs a = x[k];
+            Octet v[2];
+            __half scale[2];
+            load_pairs(q, d, N, 0, k, v, scale);
+            float dot[2] = {};
+#pragma unroll
+            for (int j = 0; j < 8; ++j) {
+#pragma unroll
+                for (int r = 0; r < 2; ++r)
+                    dot[r] = fmaf(float(v[r][j]), a[j], dot[r]);
+            }
+#pragma unroll
+            for (int r = 0; r < 2; ++r)
+                acc[r] = fmaf(__half2float(scale[r]), dot[r], acc[r]);
+        }
+    }
+    store_tile(acc, y, pair * 2, lane);
+}
+
 // Four rows per wave. Keep the lookahead in raw form: no conversions
 // dependent on the new VMEM reads until the previous stripe is consumed.
 struct Stripe {

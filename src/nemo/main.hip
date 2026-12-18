@@ -26,6 +26,7 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include <utility>
 #include "model.hpp"
 #include "sampling.hpp"
 
@@ -118,6 +119,24 @@ __global__ void q8_rows(const QBlock* __restrict__ w, const float* __restrict__ 
 #include "q8_plane.hpp"
 #include "q8_batch.hpp"
 void q8(const void* w, const float* x, float* y, int in, int out, hipStream_t s) {
+    // Decode only: q8_batch (including its single-row fallback) stays unchanged.
+    if (planes && plane_detail::fast_mode == 2) {
+        using namespace plane_detail;
+        auto* q = static_cast<const Pair*>(w);
+        auto* a = reinterpret_cast<const Inputs*>(x);
+        if (in == 1536 && out == 3072) {
+            mini<1536/8><<<out/4,128,0,s>>>(q,a,y);
+            return;
+        }
+        if (in == 768 && out == 3072) {
+            mini<768/8><<<out/4,128,0,s>>>(q,a,y);
+            return;
+        }
+        if (in == 3072 && out == 768) {
+            mini<3072/8><<<out/4,128,0,s>>>(q,a,y);
+            return;
+        }
+    }
     if (planes) return q8_plane(w,x,y,in,out,s);
     q8_rows<<<(out+3)/4,256,0,s>>>(static_cast<const QBlock*>(w),x,y,in/32,out);
 }
@@ -709,7 +728,7 @@ struct Session {
         else materialize();
         tokens.insert(tokens.end(),ids,ids+count);
     }
-    void decode(int id) {
+    void decode(int id, bool ranked) {
         if (!draft) return forward(&id,1);
         using Clock=std::chrono::steady_clock;
         const auto begin=time_chain ? Clock::now() : Clock::time_point{};
@@ -796,7 +815,10 @@ struct Session {
                 g.unlock();
                 if (head_failed) { task.get(); throw std::runtime_error("failed prediction"); }
                 const double t=time_chain ? ms() : 0;
-                projected=split->project(stages[3]->hidden,stages[3]->stream);
+                // Stage 3 already joined the D2H into this pinned row. The
+                // previous draw hints at work only, never the next draw's law.
+                auto* host=ranked ? reinterpret_cast<top_detail::Best*>(cdf_host) : nullptr;
+                projected=split->project_host(previous+width,host);
                 if (time_chain) head=ms()-t;
             }
             tentative=task.get();
@@ -840,6 +862,7 @@ struct Session {
     }
     int sample(double temp, double p, int k, uint64_t seed, double min_p) {
         if (device_winner>=0) {
+            const bool ready=split && std::exchange(split->ranked,false);
             if (!temp || k==1) return device_winner;
             // Restored checkpoints have host scores only. Never read a stale
             // projection, including the shared draft/target SplitHead buffers.
@@ -847,7 +870,7 @@ struct Session {
                 auto* host=reinterpret_cast<top_detail::Best*>(cdf_host);
                 auto& tail=*stages[3];
                 const cdf_detail::Shard shard{tail.device,tail.stream,tail.logits,top_buffer};
-                int id=split ? topk_detail::sample(split->shards(),host,scores,temp,p,k,seed,min_p)
+                int id=split ? topk_detail::sample(split->shards(),host,scores,temp,p,k,seed,min_p,ready)
                              : topk_detail::sample(std::array{shard},host,scores,temp,p,k,seed,min_p);
                 if (id>=0) return id;
             }
@@ -936,7 +959,7 @@ void serve(Session& session) {
                 (end(in) || (number(in,min_p) && end(in))) &&
                 min_p>=0 && min_p<=1 && std::isfinite(temp) && temp>=0 && p>0 && p<=1 && k>=0 && k<=vocab) {
                 int id=session.sample(temp,p,k,seed,min_p);
-                session.decode(id);
+                session.decode(id,topk_detail::enabled && temp>0 && k>=2 && k<=64);
                 std::cout<<"T "<<id;
                 if (report) std::cout<<" "<<(session.draft->attempts-attempts)<<" "<<(session.draft->accepted-accepted);
                 std::cout<<std::endl; continue;
