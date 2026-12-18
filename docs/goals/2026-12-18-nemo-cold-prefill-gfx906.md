@@ -1,6 +1,6 @@
 # NemoChonk cold prefill on four gfx906: map and routes
 
-Status: **implementation in progress** (opened 2026-12-18 UTC). It works like GPS, not rails: each probe updates the position and re-ranks the routes. Production remains D3 `c94fcfef` (restored and verified after the lab window). Parent goal: [Nemo gfx906](2026-12-17-nemo-gfx906.md). Long-term target cold PP 8–16K **1500 → 2000+ t/s**. Current: **1159**.
+Status: **D4 deployed 2026-12-18 16:43 UTC** (W8A8 G32 dense Q8, 256-token tiles; ELF `71ae2d18`, serving `29fa7be6`). Opened 2026-12-18 UTC. Routes below remain open. It works like GPS, not rails: each probe updates the position and re-ranks the routes. Production: D4 (see [deployment record](https://github.com/0FL01/strata-mi50-lain/tree/master/artifacts/nemo-d4-20261218)); rollback to D3 `c94fcfef` via the saved Compose. Parent goal: [Nemo gfx906](2026-12-17-nemo-gfx906.md). Long-term target cold PP 8–16K **1500 → 2000+ t/s**. Current: **1159**.
 
 ## Fixed constraints (do not route through)
 
@@ -85,6 +85,16 @@ Canonical dense arithmetic (prefill = decode = MTP = replay): per 32 activations
 Quality screens (teacher-forced 3×512 tokens vs FP32 logits; tails are chaotic, a 1e-6 scale perturbation already gives max KL 0.09): A16 median KL 2.9e-5; dense A8 3.8e-3 (fake-quant) / 3.9e-3 (real kernels), top-1 91–94%; MoE single digit 1.9e-3; both 3.7e-3. Error is spread across all projection groups (no single sensitive group). High AgentOps 4/4 on fake-quant A8, A16 and real dense A8 (D3 control reproduced exactly). Order choice: G8 was fastest for prefill but slowed n=1 decode by 12%; C1 (64 lanes) best for decode but 1.75 s vs 1.16 s prefill Q8 per 8K on GPU2; G32 is within 1.5% of both.
 
 Decode (native target-only 42/4096, lab harness): 82.7/88.4 → 89.7/85.9 t/s with fused G32 projections (−2.9% at 4K); without fusion it was 54/73.
+
+### Deployment D4 and rejected arms
+
+Release ELF gates: speculation 1408 IDs / 32 boundaries, partition 350K, real 350K fill (A/B/replay/follow-up, cancel/resume, capacity) with VRAM 15416/15564/15572/12365 MiB; AgentOps High 4/4 (115.76 → 97.98 s), API 4/4 (110.91 → 111.77 s), Advanced 3/4 (same failing task as D3). Installed HTTP cold 9636/19202 tokens: 1769/1788 t/s. Decode per generated token in tasks +4.0–4.5% (MTP acceptance unchanged or higher). `NEMO_MX_A8` reached 2041/2029 t/s and High 4/4 but failed API-default `admission` (BoundaryError): not shipped.
+
+Open routes, re-ranked after D4 profile (GPU2 per 8K, micro 128: Q8 1.19 s, MX 2.04 s, recur .22, attend .26, gate .18, pack .13; fill/drain ~8%):
+1. Decode parity for n=1 integer GEMV (recover the 4% per-token cost) — tune per-shape, fuse MoE compress/shared projections.
+2. MoE arithmetic with A16-like error but cheaper than two sdot4 chains (e.g. 12-bit activations, shared-exponent int16 via two digits only where needed), or MX kernel improvements (decode4 cost, L2 locality).
+3. Stage balance (stages 1–2 busy 3.99 s vs 3.56–3.63 s with micro 256) within VRAM limits.
+4. Overlap consecutive chunk forwards to remove per-chunk fill/drain on long prompts.
 
 ## Routes (ranked by expected gain per effort; update after each probe)
 
