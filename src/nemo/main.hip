@@ -26,6 +26,7 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include <utility>
 #include "model.hpp"
 #include "sampling.hpp"
 
@@ -149,12 +150,15 @@ __global__ void norm(const float* r, const float* read, const float* gain, float
 #pragma unroll
     for (int j=0; j<12; ++j) y[j*256+tid]=a[j]*inv*gain[j*256+tid];
 }
-__global__ void update(float* r, const float* u, const float* write, const float* retain) {
+template<bool Route=false>
+__global__ void update(float* r, const float* u, const float* write, const float* retain, const float* routed=nullptr) {
     int i=blockIdx.x*256+threadIdx.x;
     r+=blockIdx.y*wide; u+=blockIdx.y*width;
+    float value=u[i];
+    if constexpr (Route) value+=routed[i];
     for (int k=0; k<3; ++k) {
         float& x=r[k*width+i];
-        x = (1.f-0.1f*logistic(-retain[k]))*x + (2.f*logistic(write[k]))*u[i];
+        x = (1.f-0.1f*logistic(-retain[k]))*x + (2.f*logistic(write[k]))*value;
     }
 }
 #include "wide.hpp"
@@ -164,7 +168,7 @@ struct Residual {
         read(wide_read(l,stem+"_read.weight")), gain(l.f32(stem+"_norm.weight")),
         write(l.f32(stem+"_write.weight")), retain(l.f32(stem+"_retain.weight")) {}
     void input(const float* r, float* x, hipStream_t s, int n) { wide_input(r,read,gain,x,s,n); }
-    void add(float* r, const float* y, hipStream_t s, int n) { update<<<dim3(12,n),256,0,s>>>(r,y,write,retain); }
+    void add(float* r, const float* y, hipStream_t s, int n) { update<false><<<dim3(12,n),256,0,s>>>(r,y,write,retain); }
 };
 
 #include "gdp.hpp"
@@ -259,12 +263,14 @@ struct Block {
             ffn->input(r,x,s,n);
             if (n==1) {
                 if (dense) dense->run(x,y,s);
-                else if (fork) moe->finish(x,y,s,fork->done);
+                else if (fork) moe->shared(x,y,s,fork->done);
                 else moe->run(shortcut,x,y,s);
             } else if (dense) dense->batch(x,y,n,s);
             else moe->batch(shortcut,x,y,n,s);
             HIP_OK(hipGetLastError());
-            ffn->add(r,y,s,n);
+            if (fork && moe && n==1) {
+                update<true><<<12,256,0,s>>>(r,y,ffn->write,ffn->retain,moe->routed);
+            } else ffn->add(r,y,s,n);
         }
         if (trace) for (int t=0;t<n;++t) dump(pos+t,"b",idx,r+t*wide,wide,s);
     }
@@ -709,7 +715,7 @@ struct Session {
         else materialize();
         tokens.insert(tokens.end(),ids,ids+count);
     }
-    void decode(int id) {
+    void decode(int id, bool ranked) {
         if (!draft) return forward(&id,1);
         using Clock=std::chrono::steady_clock;
         const auto begin=time_chain ? Clock::now() : Clock::time_point{};
@@ -796,7 +802,10 @@ struct Session {
                 g.unlock();
                 if (head_failed) { task.get(); throw std::runtime_error("failed prediction"); }
                 const double t=time_chain ? ms() : 0;
-                projected=split->project(stages[3]->hidden,stages[3]->stream);
+                // Stage 3 already joined the D2H into this pinned row. The
+                // previous draw hints at work only, never the next draw's law.
+                auto* host=ranked ? reinterpret_cast<top_detail::Best*>(cdf_host) : nullptr;
+                projected=split->project_host(previous+width,host);
                 if (time_chain) head=ms()-t;
             }
             tentative=task.get();
@@ -840,6 +849,7 @@ struct Session {
     }
     int sample(double temp, double p, int k, uint64_t seed, double min_p) {
         if (device_winner>=0) {
+            const bool ready=split && std::exchange(split->ranked,false);
             if (!temp || k==1) return device_winner;
             // Restored checkpoints have host scores only. Never read a stale
             // projection, including the shared draft/target SplitHead buffers.
@@ -847,7 +857,7 @@ struct Session {
                 auto* host=reinterpret_cast<top_detail::Best*>(cdf_host);
                 auto& tail=*stages[3];
                 const cdf_detail::Shard shard{tail.device,tail.stream,tail.logits,top_buffer};
-                int id=split ? topk_detail::sample(split->shards(),host,scores,temp,p,k,seed,min_p)
+                int id=split ? topk_detail::sample(split->shards(),host,scores,temp,p,k,seed,min_p,ready)
                              : topk_detail::sample(std::array{shard},host,scores,temp,p,k,seed,min_p);
                 if (id>=0) return id;
             }
@@ -936,7 +946,7 @@ void serve(Session& session) {
                 (end(in) || (number(in,min_p) && end(in))) &&
                 min_p>=0 && min_p<=1 && std::isfinite(temp) && temp>=0 && p>0 && p<=1 && k>=0 && k<=vocab) {
                 int id=session.sample(temp,p,k,seed,min_p);
-                session.decode(id);
+                session.decode(id,topk_detail::enabled && temp>0 && k>=2 && k<=64);
                 std::cout<<"T "<<id;
                 if (report) std::cout<<" "<<(session.draft->attempts-attempts)<<" "<<(session.draft->accepted-accepted);
                 std::cout<<std::endl; continue;
