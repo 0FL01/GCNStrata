@@ -70,11 +70,10 @@ __global__ void choose(const float* scores, int* result, const top_detail::Best*
     if (!lane) *result=id;
 }
 
-// 8 KiB of tile masses + one ID cross PCIe. A negative return requests the
-// serial CPU oracle on the still-intact scores, with the original seed.
+// Masses are also a conservative certificate for the ranked nucleus path.
+// Local top-1 for an unsplit head is stored just beyond this scratch.
 template<size_t N>
-int sample(const std::array<Shard,N>& shards, double peak, double* host,
-           double temp, uint64_t seed) {
+double collect(const std::array<Shard,N>& shards, double peak, double* host, double temp) {
     static_assert(N==1 || N==4);
     constexpr int count=vocab/N/tile;
     const auto* local=N==1 ? shards[0].picks+count : nullptr;
@@ -92,6 +91,18 @@ int sample(const std::array<Shard,N>& shards, double peak, double* host,
     }
     double total=0;
     for (int b=0;b<vocab/tile;++b) host[b]=total+=host[b];
+    return total;
+}
+
+// 8 KiB of tile masses + one ID cross PCIe. A negative return requests the
+// serial CPU oracle on the still-intact scores, with the original seed.
+template<size_t N>
+int sample(const std::array<Shard,N>& shards, double peak, double* host,
+           double temp, uint64_t seed) {
+    static_assert(N==1 || N==4);
+    constexpr int count=vocab/N/tile;
+    const auto* local=N==1 ? shards[0].picks+count : nullptr;
+    const double total=collect(shards,peak,host,temp);
     if (!(total>=1 && total<=vocab)) return -1;
     const double draw=sampling_detail::uniform(seed)*total;
     int b=int(std::upper_bound(host,host+vocab/tile,draw)-host);
