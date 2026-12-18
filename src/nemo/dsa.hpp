@@ -110,61 +110,80 @@ __global__ __launch_bounds__(256) void score(const float* index, const float* q,
     }
 }
 
-// One wave scores two queries against 32 index keys. Each eight-lane
-// group keeps four keys' accumulators, sharing each query fragment across
-// them and each converted key across queries. Keep the original lane map,
-// i/j accumulation, butterfly and head order (including signed weights).
-__global__ __launch_bounds__(64) void score_tiled(const float* index, const float* q,
-                       const float* weights, unsigned* keys, int first, int rows) {
+// gfx906: only the leader of each octet consumes the reduction. A row
+// shift by four is XOR 4 for lanes 0..3 and 8..11 of each 16-lane row;
+// the two quad permutations only mix those surviving lanes with each other.
+__device__ __forceinline__ float sum_octet_leader(float v) {
+    v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0x104, 15, 15, false));
+    v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0x4e, 15, 15, false));
+    v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0xb1, 15, 15, false));
+    return v;
+}
+
+// Fixed 2 x 32 wave microtile, including ragged workspace chunks. Duplicate
+// the final valid query/key for padding, then predicate only the stores.
+__global__ __launch_bounds__(64) void score_tiled(const float* __restrict__ index,
+        const float* __restrict__ q, const float* __restrict__ weights,
+        unsigned* __restrict__ keys, int first, int rows) {
+    using Q4 = float __attribute__((ext_vector_type(4), aligned(4)));
     const int query = 2 * blockIdx.x, lane = threadIdx.x & 7;
     const int base = 32 * blockIdx.y + threadIdx.x / 8;
-    const int count = query+1 < rows ? 2 : 1;
-    const int limit = first + query + count - 1;
+    const int last = first + (query+1 < rows ? query+1 : query) - 1;
+    const int next = query+1 < rows ? ih*idim : 0;
+    q += query*ih*idim;
+    int offset[4];
+#pragma unroll
+    for (int r = 0; r < 4; ++r) {
+        const int row = base + 8*r;
+        offset[r] = (row < last ? row : last)*index_stride + lane*2*pair_slots;
+    }
     float dot[2][4][ih] = {};
-    // Bound live fragments to one step on gfx906.
 #pragma unroll 1
-    for (int i = lane * 4; i < idim; i += 32) {
-        float k[4][4];
+    for (int i = 0; i < idim; i += 32) {
+        Q4 k[4];
 #pragma unroll
         for (int r = 0; r < 4; ++r) {
-            const int row = base + 8*r;
-            const H4 v = row < limit ? load4(index + row*index_stride + i/2*pair_slots) : H4{};
+            const H4 v = load4(index + offset[r] + i/2*pair_slots);
 #pragma unroll
             for (int j = 0; j < 4; ++j) k[r][j] = float(v[j]);
         }
 #pragma unroll
         for (int a = 0; a < 2; ++a) {
-            if (a >= count) continue;
 #pragma unroll
             for (int h = 0; h < ih; ++h) {
-                const float* src = q + ((query+a)*ih+h)*idim + i;
+                Q4 x;
+                __builtin_memcpy(&x, q + a*next + h*idim + i + lane*4, sizeof(x));
 #pragma unroll
                 for (int j = 0; j < 4; ++j) {
-                    const float x = src[j];
 #pragma unroll
-                    for (int r = 0; r < 4; ++r) dot[a][r][h] += x * k[r][j];
+                    for (int r = 0; r < 4; ++r) dot[a][r][h] += x[j] * k[r][j];
                 }
             }
         }
     }
 #pragma unroll
     for (int a = 0; a < 2; ++a) {
-        if (a >= count) continue;
+        if (query+a >= rows) continue;
+        float value[4] = {};
+#pragma unroll
+        for (int h = 0; h < ih; ++h) {
+            const float scale = weights[(query+a)*ih+h] * 0.04419417382415922f;
+#pragma unroll
+            for (int r = 0; r < 4; ++r)
+                value[r] += fmaxf(sum_octet_leader(dot[a][r][h]), 0.f) * scale;
+        }
 #pragma unroll
         for (int r = 0; r < 4; ++r) {
-            float s = 0;
-#pragma unroll
-            for (int h = 0; h < ih; ++h)
-                s += fmaxf(sum<8>(dot[a][r][h]), 0.f) * (weights[(query+a)*ih+h] * 0.04419417382415922f);
             const int row = base + 8*r;
             if (!lane && row < first + query + a) {
-                unsigned u = __float_as_uint(s);
+                unsigned u = __float_as_uint(value[r]);
                 if ((u << 1) == 0) u = 0;
                 keys[(query+a)*gridDim.y*32 + row] = u ^ ((u >> 31) ? ~0u : 0x80000000u);
             }
         }
     }
 }
+
 
 // Four most-significant-byte passes find the exact kth score. No inter-block
 // ordering assumptions: each block owns a histogram, then one CTA selects.
@@ -222,6 +241,50 @@ __global__ void choose(const unsigned* hist, int blocks, unsigned* state, int sh
     if (end - count < rank && rank <= end) {
         state[0] = (shift == 24 ? 0u : state[0]) | (unsigned(bin) << shift);
         state[1] = rank - (end - count);
+    }
+}
+
+// Single long query: split the histogram rows over 16 wave64s. A lane
+// owns four adjacent bins; the final wave scans groups in descending order
+// and resolves the winning group locally. No cross-CTA synchronization.
+__global__ __launch_bounds__(1024) void choose_single(const unsigned* hist, int blocks,
+                                                       unsigned* state, int shift) {
+    using Four = unsigned __attribute__((ext_vector_type(4)));
+    __shared__ Four partial[16][64];
+    const int wave = threadIdx.x >> 6, lane = threadIdx.x & 63;
+    const int group = 63 - lane;
+    Four counts = {};
+#pragma unroll 4
+    for (int b = wave; b < blocks; b += 16) {
+        Four v;
+        __builtin_memcpy(&v, hist + b*256 + group*4, sizeof(v));
+        counts += v;
+    }
+    const unsigned rank = shift == 24 ? top : state[1];
+    partial[wave][lane] = counts;
+    __syncthreads();
+    if (wave) return;
+#pragma unroll
+    for (int w = 1; w < 16; ++w) counts += partial[w][lane];
+    const unsigned total = counts[0] + counts[1] + counts[2] + counts[3];
+    unsigned end = total;
+#pragma unroll
+    for (int i = 1; i < 64; i *= 2) {
+        const unsigned a = __shfl_up(end, i, 64);
+        if (lane >= i) end += a;
+    }
+    unsigned before = end - total;
+    if (before < rank && rank <= end) {
+#pragma unroll
+        for (int j = 3; j >= 0; --j) {
+            if (rank <= before + counts[j]) {
+                const unsigned bin = group*4 + j;
+                state[0] = (shift == 24 ? 0u : state[0]) | (bin << shift);
+                state[1] = rank - before;
+                break;
+            }
+            before += counts[j];
+        }
     }
 }
 
@@ -471,7 +534,10 @@ struct DSA {
         for (int shift = 24; shift >= 0; shift -= 8) {
             if (hot) histogram<8><<<dim3(blocks,rows),256,0,s>>>(keys, first, hist, state, shift, pitch);
             else histogram<1><<<dim3(blocks,rows),256,0,s>>>(keys, first, hist, state, shift, pitch);
-            choose<<<rows,256,0,s>>>(hist, blocks, state, shift);
+            if (rows == 1 && last >= 32768)
+                choose_single<<<1,1024,0,s>>>(hist, blocks, state, shift);
+            else
+                choose<<<rows,256,0,s>>>(hist, blocks, state, shift);
         }
         // Histogram storage is dead and has >=512 words per sparse row.
         const dim3 grid(256,rows);
