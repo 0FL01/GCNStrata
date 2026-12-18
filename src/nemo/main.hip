@@ -709,7 +709,7 @@ struct Session {
         else materialize();
         tokens.insert(tokens.end(),ids,ids+count);
     }
-    void decode(int id) {
+    void decode(int id, double temp, double p, int k, double min_p, const uint64_t* next) {
         if (!draft) return forward(&id,1);
         using Clock=std::chrono::steady_clock;
         const auto begin=time_chain ? Clock::now() : Clock::time_point{};
@@ -751,6 +751,13 @@ struct Session {
                 int guess;
                 try {
                     guess=draft->predict(previous,id,pos-1);
+                    // A hint affects only the unpublished proposal. The next
+                    // request can freely change the seed, filters, or prefix.
+                    if (next && split && topk_detail::enabled && temp>0 && k>=2 && k<=64) {
+                        auto* host=reinterpret_cast<top_detail::Best*>(cdf_host);
+                        const int hinted=topk_detail::sample(split->shards(),host,draft->scores,temp,p,k,*next,min_p);
+                        if (hinted>=0) guess=hinted;
+                    }
                 } catch (...) {
                     if (early_head) {
                         { std::lock_guard<std::mutex> g(lock); head_failed=true; }
@@ -930,13 +937,13 @@ void serve(Session& session) {
             } else std::cout<<"MORE "<<session.tokens.size()<<std::endl;
             continue;
         }
-        if (cmd=="S" && prompt_ready && !session.tokens.empty() && int(session.tokens.size())<session.ctx) {
-            double temp,p,min_p=0; int k; uint64_t seed;
-            if (number(in,temp) && number(in,p) && number(in,k) && number(in,seed) &&
+        if ((cmd=="S" || cmd=="H") && prompt_ready && !session.tokens.empty() && int(session.tokens.size())<session.ctx) {
+            double temp,p,min_p=0; int k; uint64_t seed,next;
+            if ((cmd!="H" || number(in,next)) && number(in,temp) && number(in,p) && number(in,k) && number(in,seed) &&
                 (end(in) || (number(in,min_p) && end(in))) &&
                 min_p>=0 && min_p<=1 && std::isfinite(temp) && temp>=0 && p>0 && p<=1 && k>=0 && k<=vocab) {
                 int id=session.sample(temp,p,k,seed,min_p);
-                session.decode(id);
+                session.decode(id,temp,p,k,min_p,cmd=="H" ? &next : nullptr);
                 std::cout<<"T "<<id;
                 if (report) std::cout<<" "<<(session.draft->attempts-attempts)<<" "<<(session.draft->accepted-accepted);
                 std::cout<<std::endl; continue;

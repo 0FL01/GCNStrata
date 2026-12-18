@@ -427,10 +427,12 @@ class Handler(BaseHTTPRequestHandler):
             prompt_s = time.monotonic() - started
             progress.prefilled(reused, previous, prompt_s)
             decode_s = 0.0
+            next_seed = rng.getrandbits(63)
             for count in range(1, limit + 1):
                 self.check()
                 started = time.monotonic()
-                token = engine.sample(temp, top_p, top_k, rng.getrandbits(63), min_p)
+                seed, next_seed = next_seed, rng.getrandbits(63)
+                token = engine.sample(temp, top_p, top_k, seed, min_p, next_seed)
                 now = time.monotonic()
                 decode_s += now - started
                 progress.sampled(count, decode_s, now, engine)

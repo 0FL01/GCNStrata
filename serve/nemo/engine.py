@@ -101,14 +101,14 @@ class Engine:
         answer = self._round_trip((line + '\n').encode('ascii'), COMMAND_TIMEOUT_S)
         fields = answer.split()
         # Legacy engines and non-MTP sessions reply with just T <token>.
-        extended = len(fields) == 4 and fields[0] == 'T' and line.startswith('S ')
+        extended = len(fields) == 4 and fields[0] == 'T' and line.startswith(('S ', 'H '))
         if (len(fields) != 2 and not extended) or any(not f.isdigit() or len(f) > 10 for f in fields[1:]):
             raise EngineError()
         if fields[0] == 'T':
             # None = first sample, False = legacy, True = stats (even 0 0).
             # P discards any proposal, so only later samples can verify one.
             first = self._stats_reply is None
-            if not line.startswith('S ') or (not first and extended != self._stats_reply):
+            if not line.startswith(('S ', 'H ')) or (not first and extended != self._stats_reply):
                 raise EngineError()
             if extended:
                 offered, accepted = map(int, fields[2:])
@@ -150,8 +150,9 @@ class Engine:
         self.position = len(ids)
         return value
 
-    def sample(self, temperature, top_p, top_k, seed, min_p=0.0):
-        command = f'S {temperature} {top_p} {top_k} {seed}'
+    def sample(self, temperature, top_p, top_k, seed, min_p=0.0, next_seed=None):
+        prefix = 'S' if next_seed is None else f'H {next_seed}'
+        command = f'{prefix} {temperature} {top_p} {top_k} {seed}'
         if min_p:
             command += f' {min_p}'
         kind, token = self._exchange(command)
