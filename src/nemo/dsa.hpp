@@ -166,6 +166,80 @@ __global__ __launch_bounds__(64) void score_tiled(const float* index, const floa
     }
 }
 
+// gfx906: only the leader of each octet consumes the reduction. A row
+// shift by four is XOR 4 for lanes 0..3 and 8..11 of each 16-lane row;
+// the two quad permutations only mix those surviving lanes with each other.
+__device__ __forceinline__ float leader57(float v) {
+    v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0x104, 15, 15, false));
+    v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0x4e, 15, 15, false));
+    v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0xb1, 15, 15, false));
+    return v;
+}
+
+// Fixed 2 x 32 wave microtile, including ragged workspace chunks. Duplicate
+// the final valid query/key for padding, then predicate only the stores.
+__global__ __launch_bounds__(64) void score57(const float* __restrict__ index,
+        const float* __restrict__ q, const float* __restrict__ weights,
+        unsigned* __restrict__ keys, int first, int rows) {
+    using Q4 = float __attribute__((ext_vector_type(4), aligned(4)));
+    const int query = 2 * blockIdx.x, lane = threadIdx.x & 7;
+    const int base = 32 * blockIdx.y + threadIdx.x / 8;
+    const int last = first + (query+1 < rows ? query+1 : query) - 1;
+    const int next = query+1 < rows ? ih*idim : 0;
+    q += query*ih*idim;
+    int offset[4];
+#pragma unroll
+    for (int r = 0; r < 4; ++r) {
+        const int row = base + 8*r;
+        offset[r] = (row < last ? row : last)*index_stride + lane*2*pair_slots;
+    }
+    float dot[2][4][ih] = {};
+#pragma unroll 1
+    for (int i = 0; i < idim; i += 32) {
+        Q4 k[4];
+#pragma unroll
+        for (int r = 0; r < 4; ++r) {
+            const H4 v = load4(index + offset[r] + i/2*pair_slots);
+#pragma unroll
+            for (int j = 0; j < 4; ++j) k[r][j] = float(v[j]);
+        }
+#pragma unroll
+        for (int a = 0; a < 2; ++a) {
+#pragma unroll
+            for (int h = 0; h < ih; ++h) {
+                Q4 x;
+                __builtin_memcpy(&x, q + a*next + h*idim + i + lane*4, sizeof(x));
+#pragma unroll
+                for (int j = 0; j < 4; ++j) {
+#pragma unroll
+                    for (int r = 0; r < 4; ++r) dot[a][r][h] += x[j] * k[r][j];
+                }
+            }
+        }
+    }
+#pragma unroll
+    for (int a = 0; a < 2; ++a) {
+        if (query+a >= rows) continue;
+        float value[4] = {};
+#pragma unroll
+        for (int h = 0; h < ih; ++h) {
+            const float scale = weights[(query+a)*ih+h] * 0.04419417382415922f;
+#pragma unroll
+            for (int r = 0; r < 4; ++r)
+                value[r] += fmaxf(leader57(dot[a][r][h]), 0.f) * scale;
+        }
+#pragma unroll
+        for (int r = 0; r < 4; ++r) {
+            const int row = base + 8*r;
+            if (!lane && row < first + query + a) {
+                unsigned u = __float_as_uint(value[r]);
+                if ((u << 1) == 0) u = 0;
+                keys[(query+a)*gridDim.y*32 + row] = u ^ ((u >> 31) ? ~0u : 0x80000000u);
+            }
+        }
+    }
+}
+
 // Four most-significant-byte passes find the exact kth score. No inter-block
 // ordering assumptions: each block owns a histogram, then one CTA selects.
 // Stripe hot bytes over LDS banks, then reduce locally before choose.
@@ -367,6 +441,7 @@ __global__ void merge(const float* partial, int max_tiles, float* out, int count
 #include "dsa_mqa.hpp"
 #include "dsa_projection.hpp"
 
+const bool use_score57 = std::getenv("NEMO_SCORE57") != nullptr;
 const bool tiled_score = std::getenv("NEMO_DSA_TILE") != nullptr;
 const bool striped_radix = std::getenv("NEMO_DSA_RADIX") != nullptr;
 } // namespace dsa_detail
@@ -460,7 +535,10 @@ struct DSA {
         using namespace dsa_detail;
         const int last = first + rows - 1;
         const int pitch = (last+31)/32 * 32;
-        if (tiled && rows > 1)
+        // rows is a workspace slice, not the original prefill microbatch.
+        if (use_score57 && rows >= 8 && last >= 65536)
+            score57<<<dim3((rows+1)/2,pitch/32),64,0,s>>>(index, iq, iw, keys, first, rows);
+        else if (tiled && rows > 1)
             score_tiled<<<dim3((rows+1)/2,pitch/32),64,0,s>>>(index, iq, iw, keys, first, rows);
         else
             score<<<dim3(rows,pitch/32),256,0,s>>>(index, iq, iw, keys, first);
