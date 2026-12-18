@@ -86,7 +86,8 @@ inline int sample_cpu(const std::vector<float>& scores, double temp, double p, i
         std::partial_sort(order.begin(),order.begin()+k,order.end(),better);
         // Every omitted score is <= its tile's last returned score. Require
         // strict separation before filtering or drawing; otherwise retry dense.
-        if (scores[order[k-1]]<=omitted_bound) return -1;
+        if (scores[order[k-1]]<=omitted_bound && !(min_p>0 &&
+            (double(omitted_bound)-scores[order[0]])/temp<std::log(min_p))) return -1;
         if (min_p>0) {
             const double peak=scores[order[0]], floor=std::log(min_p);
             while (k>1 && (double(scores[order[k-1]])-peak)/temp<floor) --k;
