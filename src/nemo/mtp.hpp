@@ -49,6 +49,8 @@ struct MTP {
     const void *proj;
     const float *eg, *hg, *attn_gain, *sc_gain, *ffn_gain, *head_gain;
     float *cat, *r, *x, *shortcut, *y, *work;
+    hipStream_t side{};
+    hipEvent_t ready{}, done{};
 
     explicit MTP(Layer& l) : dsa(l), moe(l) {
         // hidden is exactly the target LM-head input, after output_norm.
@@ -65,7 +67,17 @@ struct MTP {
         shortcut = l.alloc(width);
         y = l.alloc(width);
         work = l.workspace(tile_rows*3*width);
+        HIP_OK(hipStreamCreateWithFlags(&side, hipStreamNonBlocking));
+        HIP_OK(hipEventCreateWithFlags(&ready, hipEventDisableTiming));
+        HIP_OK(hipEventCreateWithFlags(&done, hipEventDisableTiming));
+        if (q8i::enabled) q8i::workspace(side);
     }
+    ~MTP() {
+        (void)hipStreamDestroy(side);
+        (void)hipEventDestroy(ready);
+        (void)hipEventDestroy(done);
+    }
+    MTP(const MTP&) = delete;
 
     void step(const float* hidden, const float* embed, int pos, bool predict, hipStream_t s) {
         using namespace mtp_detail;
@@ -77,9 +89,14 @@ struct MTP {
         // Router and latent experts see the pre-attention shortcut; only the
         // shared expert sees the post-attention FFN input.
         row_norm<<<1,256,0,s>>>(r, sc_gain, shortcut, nullptr);
+        // The route depends only on the shortcut: run it beside attention.
+        HIP_OK(hipEventRecord(ready, s));
+        HIP_OK(hipStreamWaitEvent(side, ready, 0));
+        moe.route(shortcut, side);
+        HIP_OK(hipEventRecord(done, side));
         dsa.run(x, y, pos, s);
         row_norm<<<1,256,0,s>>>(y, ffn_gain, x, r);
-        moe.run(shortcut, x, y, s);
+        moe.finish(x, y, s, done);
         row_norm<<<1,256,0,s>>>(y, head_gain, x, r);
     }
 

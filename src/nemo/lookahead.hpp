@@ -10,6 +10,7 @@ __global__ void unpack_rows(const QBlock* packed, float* x) {
 struct Lookahead {
     Stage &owner, &last;
     SplitHead* split;
+    DraftHead* draft_head;
     top_detail::Best* top_buffer=nullptr;
     int winner=-1;
     float *head_input;
@@ -26,7 +27,7 @@ struct Lookahead {
     hipStream_t stream{};
     uint64_t attempts=0,accepted=0;
     int window=0,hits=0,cooldown=0;
-    Lookahead(Model& model,int ctx,Stage& stage,Stage& tail,SplitHead* head):owner(stage),last(tail),split(head),layer(model,"mtp.",ctx,stage.scratch),
+    Lookahead(Model& model,int ctx,Stage& stage,Stage& tail,SplitHead* head,DraftHead* own=nullptr):owner(stage),last(tail),split(head),draft_head(own),layer(model,"mtp.",ctx,stage.scratch),
         mtp(layer),
         table(static_cast<const QBlock*>(model.data("token_embd.weight"))),
         rows(tile_rows*blocks),scores(vocab) {
@@ -65,6 +66,7 @@ struct Lookahead {
             hits=window=0;
         }
     }
+    bool enabled_next() const { return !cooldown; }
     bool enabled() {
         if (!cooldown) return true;
         --cooldown;
@@ -79,6 +81,11 @@ struct Lookahead {
     }
     void project(int pos) {
         HIP_OK(hipGetLastError());
+        if (draft_head) {
+            winner=draft_head->project(mtp.x,stream);
+            owner.select();
+            return;
+        }
         if (split) {
             winner=split->project(mtp.x,stream);
             owner.select();
@@ -107,11 +114,22 @@ struct Lookahead {
         HIP_OK(hipGetLastError());
         HIP_OK(hipStreamSynchronize(stream));
     }
+    // predict() = step() then pick(); the early draft runs them apart.
+    void step(const float* hidden,int id,int pos) {
+        prepare(hidden,&id,1);
+        mtp.step(h,e,pos,true,stream);
+    }
+    int pick(int pos) {
+        project(pos);
+        if (split || draft_head || (!trace && top_buffer)) return winner;
+        for (float f:scores) if (!std::isfinite(f)) throw std::runtime_error("nonfinite draft logits");
+        return int(std::max_element(scores.begin(),scores.end())-scores.begin());
+    }
     int predict(const float* hidden,int id,int pos) {
         prepare(hidden,&id,1);
         mtp.step(h,e,pos,true,stream);
         project(pos);
-        if (split || (!trace && top_buffer)) return winner;
+        if (split || draft_head || (!trace && top_buffer)) return winner;
         for (float f:scores) if (!std::isfinite(f)) throw std::runtime_error("nonfinite draft logits");
         return int(std::max_element(scores.begin(),scores.end())-scores.begin());
     }
