@@ -428,6 +428,57 @@ struct Stage {
     }
     // Proposal streams have joined. Publish only pending GDP branches and
     // their checkpoint views; the deferred block runs on committed state.
+    // Pipelined speculation over GDP bank rings (stages 0..2 only).
+    void ring_init() {
+        select();
+        for (auto& b:blocks) if (b->gdp) {
+            auto& g=*b->gdp;
+            g.ring=true;
+            g.bank_history[0]=g.history; g.bank_matrix[0]=g.matrix;
+            g.bank_history[1]=g.next_history; g.bank_matrix[1]=g.next_matrix;
+            g.bank_history[2]=global.alloc(b->l.states[0].count);
+            g.bank_matrix[2]=global.alloc(b->l.states[1].count);
+            g.committed=0;
+        }
+        slots=global.alloc(3*size_t(wide));
+    }
+    void speculate() { for (auto& b:blocks) if (b->gdp) b->gdp->ring_speculate(); }
+    // Blocks [first,last) of one single-token pass on a slot residual; the
+    // split stage is shared by two in-flight tokens, so passes serialize.
+    std::mutex busy;
+    float* slots=nullptr;
+    void range(int token, int pos, const float* input, float* output, int first, int last, bool spec) {
+        std::lock_guard<std::mutex> guard(busy);
+        select();
+        float* rb=slots+size_t(pos%3)*wide;
+        if (!first) move_rows(rb,input,wide,hipMemcpyHostToDevice,stream);
+        for (int i=first;i<last;++i) {
+            auto& b=blocks[i];
+            if (spec && b->gdp) b->gdp->ring_speculate();
+            else if (b->gdp && !b->gdp->spec.empty()) throw std::runtime_error("verified token over speculative banks");
+            b->run(rb,pos,1,stream,fork.get(),fused());
+            if (spec && b->gdp) b->gdp->speculative=false;
+        }
+        flush(rb,pending,stream);
+        if (last==int(blocks.size())) move_rows(output,rb,wide,hipMemcpyDeviceToHost,stream);
+        HIP_OK(hipGetLastError());
+        HIP_OK(hipStreamSynchronize(stream));
+        (void)token;
+    }
+    void settle() { for (auto& b:blocks) if (b->gdp) b->gdp->speculative=false; }
+    void commit_oldest() {
+        for (auto& b:blocks) if (b->gdp && !b->gdp->spec.empty()) {
+            auto& g=*b->gdp;
+            g.ring_commit();
+            b->l.states[0].ptr=g.history;
+            b->l.states[1].ptr=g.matrix;
+        }
+    }
+    void flush_spec() { for (auto& b:blocks) if (b->gdp) b->gdp->ring_flush(); }
+    bool clean() const {
+        for (auto& b:blocks) if (b->gdp && !b->gdp->spec.empty()) return false;
+        return true;
+    }
     void accept_branch() {
         for (auto& b:blocks) if (b->gdp && b->gdp->speculative) {
             auto& g=*b->gdp;
@@ -524,6 +575,11 @@ struct Session {
         int n=0;
     } times[2];
     int tentative=-1, depth=0;
+    // Three tokens in flight (NEMO_PIPE3): tentative = guess at tokens.size()
+    // (has passed stages 0..2), tentative2 = guess one later (passed stage 0).
+    const bool pipe3=chain && use_branch && split_head && use_mtp && !trace;
+    int tentative2=-1;
+    long p3n=0; double p3[7]={};
     Tokens tokens;
     std::vector<float> scores;
     std::deque<Checkpoint> snapshots;
@@ -547,6 +603,10 @@ struct Session {
             owner.select();
             if (pipe_kv) draft->mtp.work=draft->layer.alloc(tile_rows*3*width);
         }
+        if (pipe3) {
+            if (!draft || !draft_head) throw std::runtime_error("NEMO_PIPE3 needs NEMO_MTP and the split head");
+            for (int d=0;d<3;++d) stages[d]->ring_init();
+        }
         if (!split && (top_detail::enabled || cdf_detail::enabled || topk_detail::enabled)) {
             stages[3]->select();
             top_buffer=static_cast<top_detail::Best*>(stages[3]->global.reserve(topk_detail::scratch_bytes(vocab)));
@@ -562,6 +622,7 @@ struct Session {
     }
     ~Session() {
         if (pinned) (void)hipHostFree(pinned);
+        if (time_chain && p3n) std::cerr<<"pipe3 steady n="<<p3n<<" A: S3 "<<p3[0]/p3n<<" head "<<p3[1]/p3n<<" | B: S1 "<<p3[2]/p3n<<" S2 "<<p3[3]/p3n<<" | C: draft "<<p3[4]/p3n<<" S0 "<<p3[5]/p3n<<" | total "<<p3[6]/p3n<<'\n';
         if (time_chain) for (int h=0; h<2; ++h) {
             auto& t=times[h];
             if (t.n) std::cerr<<"chain_hit="<<h<<" n="<<t.n<<" mean_ms predict="<<t.predict/t.n
@@ -654,6 +715,11 @@ struct Session {
         snapshots.emplace_back(std::move(cp));
     }
     void discard() {
+        if (pipe3) {
+            for (int d=0;d<3;++d) stages[d]->flush_spec();
+            tentative=tentative2=-1;
+            return;
+        }
         if (tentative<0) return;
         for (int d=0;d<depth;++d) stages[d]->branch(true);
         tentative=-1;
@@ -785,6 +851,7 @@ struct Session {
     }
     void decode(int id, bool ranked) {
         if (!draft) return forward(&id,1);
+        if (pipe3) return decode3(id,ranked);
         using Clock=std::chrono::steady_clock;
         const auto begin=time_chain ? Clock::now() : Clock::time_point{};
         auto ms=[&] { return std::chrono::duration<double,std::milli>(Clock::now()-begin).count(); };
@@ -900,6 +967,132 @@ struct Session {
             return;
         }
         commit(&id,1);
+    }
+    float* slot_edge(int d, int position) { return pinned+size_t(d)*batch*wide+size_t(position%3)*wide; }
+    // The last five blocks of stage 2 run with the next cycle's verified token,
+    // balancing the three slots (measured 4/5/6: 159.0/160.8/160.5 t/s).
+    const int pipe_tail=5;
+    int split2() const { return int(stages[2]->blocks.size())-pipe_tail; }
+    void decode3(int id, bool ranked) {
+        const int pos=int(tokens.size());
+        const bool hit=tentative>=0 && tentative==id;
+        if (tentative>=0) draft->observe(hit);
+        const int next=tentative2; // in flight at pos+1 (stage 0 done) when hit
+        if (hit) for (int d=0;d<3;++d) stages[d]->commit_oldest();
+        else for (int d=0;d<3;++d) stages[d]->flush_spec();
+        tentative=tentative2=-1;
+        auto* host=ranked ? reinterpret_cast<top_detail::Best*>(cdf_host) : nullptr;
+        int projected=-1;
+        auto run=[&](int d, int token, int position, bool spec) {
+            stages[d]->select();
+            if (spec) stages[d]->speculate();
+            else if (!stages[d]->clean()) throw std::runtime_error("verified token over speculative banks");
+            stages[d]->step(&token,position,1,d?slot_edge(d-1,position):nullptr,
+                            d==3?previous+width:slot_edge(d,position),true);
+            if (spec) stages[d]->settle();
+        };
+        const bool speculate=draft->enabled() && pos+2<ctx;
+        if (hit && speculate && next>=0) {
+            // Steady: A = id finishes; B = next crosses stages 1..2; C is drafted
+            // from hidden[pos-1], id and B, and enters stage 0.
+            using Clock=std::chrono::steady_clock;
+            const auto t0=Clock::now();
+            auto since=[&]{ return std::chrono::duration<double,std::milli>(Clock::now()-t0).count(); };
+            double tb1=0,tb2=0,tc1=0,tc2=0,ta1=0,ta2=0;
+            auto b_task=std::async(std::launch::async,[&] {
+                run(1,next,pos+1,true); tb1=since();
+                if (pipe_tail) stages[2]->range(next,pos+1,slot_edge(1,pos+1),nullptr,0,split2(),true);
+                else run(2,next,pos+1,true);
+                tb2=since();
+            });
+            auto c_task=std::async(std::launch::async,[&] {
+                draft->step(previous,id,pos-1);
+                draft->chain(next,pos);
+                const int g=draft->pick(pos); tc1=since();
+                run(0,g,pos+2,true); tc2=since();
+                return g;
+            });
+            std::exception_ptr failure;
+            try {
+                if (pipe_tail) stages[2]->range(id,pos,nullptr,slot_edge(2,pos),split2(),int(stages[2]->blocks.size()),false);
+                run(3,id,pos,false); ta1=since();
+                projected=split->project_host(previous+width,host); ta2=since();
+            } catch (...) { failure=std::current_exception(); }
+            try { b_task.get(); } catch (...) { if (!failure) failure=std::current_exception(); }
+            int g=-1;
+            try { g=c_task.get(); } catch (...) { if (!failure) failure=std::current_exception(); }
+            if (failure) { discard(); std::rethrow_exception(failure); }
+            tentative=next; tentative2=g;
+            commit(&id,1,projected);
+            if (time_chain) { ++p3n; p3[0]+=ta1; p3[1]+=ta2; p3[2]+=tb1; p3[3]+=tb2; p3[4]+=tc1; p3[5]+=tc2; p3[6]+=since(); }
+            return;
+        }
+        if (hit) {
+            // Drafting paused: finish id (stages 0..2 done) and drop the one behind.
+            // MTP row pos-1 still holds the chained estimate: write the real pair.
+            stages[0]->flush_spec();
+            draft->append(previous,&id,pos-1,1);
+            if (pipe_tail) stages[2]->range(id,pos,nullptr,slot_edge(2,pos),split2(),int(stages[2]->blocks.size()),false);
+            run(3,id,pos,false);
+            commit(&id,1);
+            return;
+        }
+        if (!speculate) return forward(&id,1);
+        // Restart: id crosses every stage; B (fresh draft) follows it through
+        // stages 0..2; C (chained) follows B into stage 0.
+        std::mutex lock;
+        std::condition_variable changed;
+        int done=0, b_done=0;
+        bool drafted=false, failed=false;
+        int b_guess=-1;
+        auto wait=[&](auto pred) {
+            std::unique_lock<std::mutex> g(lock);
+            changed.wait(g,[&]{return failed || pred();});
+            return !failed;
+        };
+        auto mark=[&](auto fn) {
+            { std::lock_guard<std::mutex> g(lock); fn(); }
+            changed.notify_all();
+        };
+        auto b_task=std::async(std::launch::async,[&] {
+            try {
+                // Keep the draft off GPU 0 while the verified token's stage 0 runs.
+                if (!wait([&]{return done>0;})) return;
+                const int g=draft->predict(previous,id,pos-1);
+                mark([&]{ b_guess=g; drafted=true; });
+                for (int d=0;d<3;++d) {
+                    if (!wait([&]{return done>d;})) return;
+                    if (d==2 && pipe_tail) stages[2]->range(g,pos+1,slot_edge(1,pos+1),nullptr,0,split2(),true);
+                    else run(d,g,pos+1,true);
+                    mark([&]{ b_done=d+1; });
+                }
+            } catch (...) { mark([&]{ failed=true; }); throw; }
+        });
+        auto c_task=std::async(std::launch::async,[&] {
+            try {
+                if (!wait([&]{return drafted;})) return -1;
+                draft->chain(b_guess,pos);
+                const int g=draft->pick(pos);
+                if (!wait([&]{return b_done>0;})) return -1;
+                run(0,g,pos+2,true);
+                return g;
+            } catch (...) { mark([&]{ failed=true; }); throw; }
+        });
+        std::exception_ptr failure;
+        try {
+            for (int d=0;d<4;++d) {
+                if (d==2 && pipe_tail) stages[2]->range(id,pos,slot_edge(1,pos),slot_edge(2,pos),0,int(stages[2]->blocks.size()),false);
+                else run(d,id,pos,false);
+                mark([&]{ done=d+1; });
+            }
+            projected=split->project_host(previous+width,host);
+        } catch (...) { failure=std::current_exception(); mark([&]{ failed=true; }); }
+        try { b_task.get(); } catch (...) { if (!failure) failure=std::current_exception(); }
+        int g=-1;
+        try { g=c_task.get(); } catch (...) { if (!failure) failure=std::current_exception(); }
+        if (failure || failed) { discard(); if (failure) std::rethrow_exception(failure); throw std::runtime_error("pipelined draft failed"); }
+        tentative=b_guess; tentative2=g;
+        commit(&id,1,projected);
     }
     // One-time warm-up after load: the first integer-path prefill pays ~0.5 s
     // of lazy runtime setup. Leaves the session exactly as the R command does.

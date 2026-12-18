@@ -250,6 +250,31 @@ struct GDP {
     // Only speculative single-row launches write the inactive bank.
     bool speculative = false;
     float *next_history = nullptr, *next_matrix = nullptr;
+    // Pipelined speculation: a ring of banks; bank c is committed (history,
+    // matrix), spec lists the banks written by in-flight unverified tokens in
+    // position order. A speculative token reads the newest bank and writes a
+    // free one; commit promotes the oldest; flush drops them all.
+    bool ring = false;
+    float *bank_history[3] = {}, *bank_matrix[3] = {};
+    int committed = 0;
+    std::deque<int> spec;
+    float *read_history = nullptr, *read_matrix = nullptr;
+    void ring_speculate() {
+        const int r = spec.empty() ? committed : spec.back();
+        int w = 0;
+        while (w == committed || std::find(spec.begin(), spec.end(), w) != spec.end()) ++w;
+        if (w >= 3 || !bank_history[w]) throw std::runtime_error("GDP bank ring exhausted");
+        read_history = bank_history[r]; read_matrix = bank_matrix[r];
+        next_history = bank_history[w]; next_matrix = bank_matrix[w];
+        spec.push_back(w);
+        speculative = true;
+    }
+    void ring_commit() {
+        if (spec.empty()) throw std::runtime_error("no speculative GDP bank to commit");
+        committed = spec.front(); spec.pop_front();
+        history = bank_history[committed]; matrix = bank_matrix[committed];
+    }
+    void ring_flush() { spec.clear(); speculative = false; }
     float* scratch;
 
     explicit GDP(Layer& l) {
@@ -303,9 +328,11 @@ struct GDP {
             q8(wg, x, gate, 3072, nv, s);
         }
         if (speculative) {
+            const float* h = ring ? read_history : history;
+            float* m = ring ? read_matrix : matrix;
             prepare<false, true><<<conv_waves + 2, 64, 0, s>>>(
-                qkv, history, cq, ck, cv, decay, beta, a_log, dt_bias, nullptr, next_history);
-            decode<true>(matrix, qkv, decay, beta, output, next_matrix, s);
+                qkv, const_cast<float*>(h), cq, ck, cv, decay, beta, a_log, dt_bias, nullptr, next_history);
+            decode<true>(m, qkv, decay, beta, output, next_matrix, s);
         } else {
             prepare<false><<<conv_waves + 2, 64, 0, s>>>(
                 qkv, history, cq, ck, cv, decay, beta, a_log, dt_bias, nullptr, nullptr);
