@@ -114,6 +114,56 @@ __device__ __forceinline__ void store_tile(float (&acc)[Rows], float* y, int row
     }
 }
 
+// gfx906: unpack four signed bytes with one XOR, two byte permutes and
+// two packed adds. Flipping bit 7 gives u = q + 128. Half bits
+// 0x6400 | u represent 1024 + u exactly; subtract 1152 to recover q.
+// Byte 5 of the permute inputs is the high byte of the bias (0x64).
+__device__ __forceinline__ uint32_t unpack_two(uint32_t biased, uint32_t selector) {
+    constexpr uint32_t bias = 0x64806480u;
+    uint32_t pair = __builtin_amdgcn_perm(bias, biased, selector);
+    uint32_t result;
+    constexpr uint32_t negative_bias = 0xe480e480u;
+    asm("v_pk_add_f16 %0, %1, %2" : "=v"(result) : "v"(pair), "v"(negative_bias));
+    return result;
+}
+
+// Only src0 is half. Keep both X and the running dot in FP32, with the
+// original low-to-high sequence of fused roundings. No activation packing.
+template<bool High>
+__device__ __forceinline__ float mix_weight(uint32_t pair, float x, float acc) {
+    float result;
+    if constexpr (High)
+        asm("v_fma_mix_f32 %0, %1, %2, %3 op_sel:[1,0,0] op_sel_hi:[1,0,0]"
+            : "=v"(result) : "v"(pair), "v"(x), "v"(acc));
+    else
+        asm("v_fma_mix_f32 %0, %1, %2, %3 op_sel_hi:[1,0,0]"
+            : "=v"(result) : "v"(pair), "v"(x), "v"(acc));
+    return result;
+}
+
+__device__ __forceinline__ void dot_four(const Octet (&weights)[4], Inputs a,
+                                         float (&dot)[4]) {
+#pragma unroll
+    for (int j = 0; j < 8; j += 4) {
+        uint32_t lo[4], hi[4];
+#pragma unroll
+        for (int r = 0; r < 4; ++r) {
+            uint32_t word;
+            __builtin_memcpy(&word, reinterpret_cast<const unsigned char*>(&weights[r])+j, 4);
+            word ^= 0x80808080u;
+            lo[r] = unpack_two(word, 0x05010500u);
+            hi[r] = unpack_two(word, 0x05030502u);
+        }
+#pragma unroll
+        for (int r = 0; r < 4; ++r) {
+            dot[r] = mix_weight<false>(lo[r], a[j], dot[r]);
+            dot[r] = mix_weight<true>(lo[r], a[j+1], dot[r]);
+            dot[r] = mix_weight<false>(hi[r], a[j+2], dot[r]);
+            dot[r] = mix_weight<true>(hi[r], a[j+3], dot[r]);
+        }
+    }
+}
+
 // Four rows per wave. Keep the lookahead in raw form: no conversions
 // dependent on the new VMEM reads until the previous stripe is consumed.
 struct Stripe {
@@ -150,12 +200,7 @@ __device__ __forceinline__ void stream_four_rows(const Pair* __restrict__ q,
         // a workgroup barrier: the next stripe can still be in flight.
         __builtin_amdgcn_sched_barrier(0);
         float dot[4] = {};
-#pragma unroll
-        for (int j = 0; j < 8; ++j) {
-#pragma unroll
-            for (int r = 0; r < 4; ++r)
-                dot[r] = fmaf(float(current.v[r][j]), current.a[j], dot[r]);
-        }
+        dot_four(current.v, current.a, dot);
 #pragma unroll
         for (int r = 0; r < 4; ++r)
             acc[r] = fmaf(__half2float(current.scale[r]), dot[r], acc[r]);
@@ -192,13 +237,17 @@ __global__ void __launch_bounds__(256) tiled(const Pair* __restrict__ q,
 #pragma unroll
             for (int r = 0; r < Rows; ++r) scales[t][r] = __half2float(scale[r]);
         }
+        if constexpr (Rows == 4 && Steps == 1) {
+            dot_four(weights[0], a[0], dot[0]);
+        } else {
 #pragma unroll
-        for (int j = 0; j < 8; ++j) {
+            for (int j = 0; j < 8; ++j) {
 #pragma unroll
-            for (int t = 0; t < Steps; ++t) {
+                for (int t = 0; t < Steps; ++t) {
 #pragma unroll
-                for (int r = 0; r < Rows; ++r)
-                    dot[t][r] = fmaf(float(weights[t][r][j]), a[t][j], dot[t][r]);
+                    for (int r = 0; r < Rows; ++r)
+                        dot[t][r] = fmaf(float(weights[t][r][j]), a[t][j], dot[t][r]);
+                }
             }
         }
 #pragma unroll
