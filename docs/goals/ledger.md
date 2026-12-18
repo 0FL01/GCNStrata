@@ -34,6 +34,32 @@ MC release controls in [experiments.json](https://github.com/0FL01/strata-mi50-l
 
 25: raw 8192 prose, 882.56/882.44 → 926.75/927.81 t/s with 8-wave 16×8 GDP projections sharing alternating LDS panels; MX DPP alone 890/891. 28: wrapping two end blocks onto inner cards got 904/907 vs 882/883 but three fell to 859/862. Extra state ownership, synchronization and memory are not justified yet. 29: larger panel 882/883 → 667/668. These compare within each binary, not across unrelated kernels or prompt formats.
 
+### H-nemo-digits — reject dense INT8 substitution, retain native MX
+
+30 on actual MC weights: [two-digit activations](2026-12-17-nemo-gfx906.md#numerical-checks-at-the-sparse-transition-and-an-int8-alternative) improved 8K cold by 17% but lost 13.5% greedy decode; 4/4 both, TTCR indistinguishable and task trajectories changed. No hybrid batch switch. Revisit only with a cheaper single-row data path and rerun reasoning-length and solved-task controls.
+
+### H-nemo-placement — move banks, not data
+
+42: double-buffer additional Q8 shapes, raw 8K 882/883 → 927/928 GDP only → 959/960 t/s all eligible projections. 52: pipelining more loads instead reduced 960/961 → 913/914. Clean 44 vs 24: identical D/J and IDs, code 114.44 → 119.84 t/s. 51: move GDP+MoE blocks 12 and 31 inward, leave each stage's two DSA layers unchanged. 959.87/960.42 → 999.50/1000.18 with draft on stage 3 but code 119.48 → 109.59. Draft on stage 0: 999.02/1000.19 and 120.80 t/s. Original target digest interleaved caches with recurrent state **per stage**. Compare to the original cuts with logical-order hashing before accepting a new placement, not to the old digest.
+
+### H-nemo-exact-width and H-nemo-short-tail — advance to integration
+
+[Second optimization pass](https://github.com/0FL01/strata-mi50-lain/blob/master/artifacts/nemo-mc-20261217/README.md#second-optimization-pass-four-gfx906), MC on all four gfx906. A four-row GDP decode wave with pipelined Q8 reads (46) clears +5% on both greedy and seeded cases. A half-wave mapping (34) lost 26% on prefill. Ragged buffered Q8 plus bounding the small-request microtile to 64 (47) saved 1.99 s over 20 reset prose lengths. MX down reuse across eight waves (48) and a striped FP32 gate (49) each lifted 8K from ~883 to ~916 t/s. Test together, not additive. All four winners preserve committed target and MTP digests on their grids.
+
+Defer prompt-adaptive local draft heads (38): even the best greedy arm lost 74 hits at 512, and runs below the rescheduled full head. Also defer the async dispatch (33), MTP fork (32), extra overlap storage (50), parallel router (45), extra Q8 and digit variants (31/35/37/40) pending evidence on the new schedule. Isolated branches are not serving options. See the same receipt for raw times, candidate switches, regressions and control IDs.
+
+### H-nemo-placement + exact-width — combined schedule retained
+
+[Two paired tests](2026-12-17-nemo-gfx906.md#schedule-and-critical-path-on-real-mc-weights). Actual MC on four gfx906. Relative to the logical-hash control, `c5b7995c` improved raw 8K but lost 3.1% greedy in the first pair. `fffe2f91` vs `c5b7995c` in a fresh pair: 999 → 1115 raw 8K, 120.44 → 126.53 greedy, 106.70 → 112.22 seeded. Digests match. Retire a simple larger panel and unconditional stage rebalancing; stage busy times are now close. At the observed hit price, no proposal-only improvement suffices for 200 t/s.
+
+### H-nemo-sparse-tail — evaluate at capacity, not just a single block
+
+55 (`8e7b8b4a`), single-workgroup selector at 8192/16384: warm 102.78 → 103.19 / 93.94 → 94.03 t/s, insufficient evidence of value. 56 (`395ba9d0`) spreads the long single-row histogram over 16 waves; 57 (`be7c6559`) pads the two-query score microtile and reduces with DPP. At 350K: one-row selection 0.532 → 0.311 ms, 72-row selection 10.926 → 7.825 ms respectively, matching ordered IDs and score keys including ties. These are isolated HIP event medians; require real fill, tail and host oracle measurements before promotion.
+
+### H-nemo-sparse-tail — retain integrated 56 + 57
+
+[RC60](2026-12-17-nemo-gfx906.md#rc60--full-mc-measurements-on-four-gfx906), `221e916a` vs `fffe2f91` on MC: paid off at capacity, cold 348464 with MTP 367.666 → 352.535 s, last 237 draws 69.74 → 77.91 t/s. Same committed states. Not a short-context improvement (greedy 126.24 → 125.75 t/s). Conditional ds4 suffix: two near-threshold single-ID differences in 27 sets, six matching head argmaxes. Installed endpoint reached 350K twice. Keep exact selection; no evidence here for reducing context or top-k. At 16K speculative decode still 95.79 t/s. For the next architecture use the measured front and tail costs above, preserving FP32 recurrent state, matched task and reasoning budgets, and checking both sides of the sparse threshold.
+
 ## Qwen4 decision ledger (previous objective)
 
 

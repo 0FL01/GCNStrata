@@ -1,8 +1,15 @@
 # Deployment and recovery
 
-Installed control plane on amude: `/home/radneon/strata/stratactl`. Source main and the deployed ELF are separate identities. PP4 is the current baseline, not a requirement for the next architecture.
+Installed control plane on amude: `/home/radneon/strata/stratactl`. Source main and the deployed ELF are separate identities. Check `./stratactl status` and `docker ps` on the host before assuming a deployment snapshot is still live.
 
 ## Current production
+
+**2026-12-18 01:59 UTC — [NemoChonk Nano RC60](goals/2026-12-17-nemo-gfx906.md#rc60--full-mc-measurements-on-four-gfx906)**. [Text API](../serve/nemo/README.md), `mistral-5-nano`, context 350000, native chained MTP. Swift Vision requires a full rollback. The model name and request contract changed, including the reasoning settings. Use explicit output limits. One serialized slot, six in-lineage checkpoints, not a persistent multi-client prefix store.
+
+- Source `221e916a`. From `~/strata`, `tag=nemo-mc-feb1c807-20261217-v1`, `sha256sum -c "releases/gfx906-$tag/installed"`. Live `strata-nemo` SHA-256 `feb1c807c49283a4d6a2fd50ae7bb022830483e5600f2774467ad5e8661e59ab`; `configs/$tag.json` `cd57e378c0ec73a1656da71256bcd51d8c26aeed5e6f1e420c5eef8451c09dfc`; Compose `80bd398630ac30c2c5c7a051558550b009e46c19bda272b6894d10c551502e6a`. Preserve the mounted `serve` package, pinned image, host embedding lock, `vm.compact_unevictable_allowed=0` and NVMe GGUF. [Deployment receipt](https://github.com/0FL01/strata-mi50-lain/blob/master/artifacts/nemo-mc-20261217/rc60/production.json).
+- [Installed check and manual rollback](https://github.com/0FL01/strata-mi50-lain/blob/master/docs/RUNBOOK.md#текущий-прод-nemochonk-nano-mc-2026-12-18-utc). Under both locks, idle, preserve `~/strata-rd/nemo-night/rc60` with its verified `probe.py`. Returning to Horizon61 requires **both** `compose.yaml.before-$tag` and `stratactl.before-$tag`, not just Compose. Stop the service and verify KFD is free first. Verify Swift's manifest, `docker compose --env-file /home/radneon/llama/.env config -q`, loaded status, live SHA and authenticated image, text and tools. Do not apply a historical rollback command below directly from Nemo.
+
+### Previous — Swift Horizon61 (multimodal rollback)
 
 **2026-12-16 12:00 UTC — [Horizon61](goals/2026-12-16-flow61.md)**. Full Swift Q8 Orca v3 + EOS guard; `4136099a` on `77289d19` (Flow61). Relative to Floor60, enable `STRATA_SWIFT_TOPK_LONG=1 STRATA_QSA_OCTET=1 STRATA_GDN_STAGE=1 STRATA_Q8_DOWN4=1`. Keep Floor60 padding, sampled Philox TP4, cache6/16384/parking0, Dymoo and resident CPU Vision. Set `STRATA_DFLASH2_HORIZON=/home/radneon/models-nvme/swift-horizon61-99b0c20d-v1.bin` to price paired prefixes on the sampled profile. Keep this 2,992-byte sidecar (SHA-256 `99b0c20d84f44d77e548b8dde88edbfbbbbffc0aed1220975b70502de6bc8a08`) in the existing read-only model mount. Missing/wrong calibration prevents startup. No remote verifier loans, timing observer, sampler change or server patch.
 

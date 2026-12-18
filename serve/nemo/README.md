@@ -44,11 +44,15 @@ or unknown `NEMO_*` setting fails startup. Allow sufficient memlock for the
 - `POST /v1/chat/completions` accepts JSON with a Content-Length, up to 16 MiB.
   Supports text, `tools` (`auto` or `none`), tool history, `reasoning_effort`
   (`low`, `high` default, `max`), `temperature`, `top_p`, `top_k`, `min_p` (0–1, default 0), `seed`,
-  `stop`, `max_tokens` or `max_completion_tokens`, and `stream`. Nonzero `min_p` requires an engine
+  `stop`, `max_tokens` or `max_completion_tokens`, and `stream`. Omitting the token limit
+  permits the entire remaining context; a larger limit is clipped. Use
+  `reasoning_effort`, not Qwen thinking switches. Only neutral penalties
+  (repetition 1, frequency and presence 0) are supported.
+  Nonzero `min_p` requires an engine
   supporting the optional fifth sampling argument. Tools are
   advertised in the prompt, not executed or schema-constrained by the server.
   `parallel_tool_calls: false` ends output before a second tool call. Function
-  `strict: true` is rejected; unknown generated tool names are not emitted.
+  `strict: true` is rejected; an unadvertised generated name is an error (502), not a valid call.
   Without tools or with `tool_choice: "none"`, a native tool marker ends output
   without emitting a call. Stops apply within content, reasoning, function names
   and arguments. Only act on `finish_reason: "tool_calls"` after validating the
@@ -57,7 +61,10 @@ or unknown `NEMO_*` setting fails startup. Allow sufficient memlock for the
   reserializing JSON as the Python mistral-common tokenizer does. Returned
   tool IDs are nine alphanumeric characters; incoming IDs remain opaque.
 - Streaming sends SSE chat chunks, optional `stream_options.include_usage`,
-  and `[DONE]`. SSE keep-alive comments cover queueing, prefill and decode. Both `reasoning_content` and `reasoning` carry the same text;
+  and `[DONE]`. Cancellation returns 409 before streaming starts. Once SSE
+  has started, failures (including cancellation) can send an error object
+  followed by `[DONE]`; the sentinel alone does not establish success.
+  SSE keep-alive comments cover queueing, prefill and decode. Both `reasoning_content` and `reasoning` carry the same text;
   use **one**. Aggregate function arguments by tool index. Send back assistant
   messages and matching `tool_call_id` results on continuation. Assistant history
   accepts `tool_calls: null` and `thinking` parts with `closed: false` (omit
@@ -74,7 +81,8 @@ or unknown `NEMO_*` setting fails startup. Allow sufficient memlock for the
   half-close; streaming probes it with an SSE comment, but a non-streaming
   client that closes gracefully may still run to completion.
   Cancellation is checked between decode steps and at each native `MORE`
-  prefill boundary (default 1024 tokens, `NEMO_CHUNK` 1–16384, not a wall-clock deadline). The adapter
+  prefill boundary (`NEMO_CHUNK` 1–16384, standalone default 1024,
+  qualified service 8192; not a wall-clock deadline). The adapter
   sends `C` to continue or `X` and drains `OK 0` before releasing a cancelled
   session. Older engines without `MORE` still finish prefill before cancelling.
 - `GET /metrics` returns AgentOps-compatible activity and latest successful

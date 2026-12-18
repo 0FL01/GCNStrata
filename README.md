@@ -1,8 +1,8 @@
 # GCNStrata
 
-GCNStrata is an inference engine for **AMD Vega20 / gfx906**. Active development targets **Qwen4-35B-A3B text-first inference** on four 16 GiB GPUs, with all 10,240 experts resident, PP4 and 350K context. The objective is **≥200 generated tokens/s single-stream on correctly completed real AgentOps tasks**.
+GCNStrata runs **Mistral 5 NemoChonk Nano 95B-A7B** on four 16 GiB AMD Vega20 / gfx906 GPUs. The native text engine keeps routed experts in HBM, supports 350000 tokens including output, and uses the model's MTP head. The goal is lower **time to correct result** on single-stream English reasoning and coding with tools. 200 generated tokens/s remains a research target, not a measured release rate.
 
-Start with the [execution context](docs/goals/2026-12-09-qwen4-decode-frontier-gfx906.md) and [handover](docs/HANDOVER.md). The [full Swift Q8_0 Direct baseline](docs/goals/2026-12-13-q8-direct.md) targets lower time to correct results on sampled xhigh English reasoning and code. Check [deployment and rollback](docs/OPERATIONS.md) separately: the installed Q8 Direct J24 executable is pinned to `777e72e0`, with Q4 R23 retained for rollback.
+Start with [Nemo architecture, gates and results](docs/goals/2026-12-17-nemo-gfx906.md), [HTTP API](serve/nemo/README.md) and [handover](docs/HANDOVER.md). [Swift Qwen4 35B-A3B Horizon61](docs/goals/2026-12-16-flow61.md) is the separate multimodal fallback. Check [deployment and rollback](docs/OPERATIONS.md) against the host; a source revision alone does not identify the running service.
 
 ## Build
 
@@ -10,24 +10,24 @@ Start with the [execution context](docs/goals/2026-12-09-qwen4-decode-frontier-g
 cmake -S . -B build-gfx906 \
   -DSTRATA_HIP_GFX906=ON \
   -DCMAKE_HIP_ARCHITECTURES=gfx906 \
-  -DSTRATA_NATIVE_EXPERTS=ON \
-  -DSTRATA_GFX906_QWEN4_HC=ON \
+  -DSTRATA_BUILD_TESTS=OFF \
   -DCMAKE_BUILD_TYPE=Release
-cmake --build build-gfx906 --target strata --parallel 2
+cmake --build build-gfx906 --target strata-nemo --parallel 2
 ```
 
 A gfx906-capable HIP compiler and matching rocBLAS/hipBLAS libraries must already exist. See [installation](docs/INSTALL.md) and [HIP build details](docs/AMD_HIP.md) for the pinned GGML dependency and actual toolchain. CUDA-shaped `.cu` sources are part of this HIP implementation.
 
-`strata-poly` remains the separate [Inkling engine](docs/INKLING.md). Build it explicitly when working on Inkling or validating a shared dependency; its historical profiles are separate from Qwen4 development.
+For **Swift**, configure a separate build with `-DSTRATA_NATIVE_EXPERTS=ON -DSTRATA_GFX906_QWEN4_HC=ON` and build `--target strata`. `strata-poly` remains the separate [Inkling engine](docs/INKLING.md). Build it explicitly when working on Inkling or validating a shared dependency; its historical profiles are separate from Qwen4 development.
 
 ## Run, qualify and deploy
 
-- [Native benchmark](bench/qwen4_decode/README.md): one maintained `profile_native.py` entry point.
+- [Nemo qualification](docs/goals/2026-12-17-nemo-gfx906.md#qualification-contract): CPU graph, state, speculative execution, real context fill and matched task outcomes.
+- [Swift native benchmark](bench/qwen4_decode/README.md): one maintained `profile_native.py` entry point.
 - [Real task qualification](tools/agentops/README.md): the permanent harness, unchanged tasks and external oracles.
 - [Deployment and recovery](docs/OPERATIONS.md): the existing installed `stratactl` route.
-- [Runtime configuration](docs/RUNTIME_CONFIGURATION.md) and [prefix-cache regression](docs/PREFIX_CACHE_QUALIFICATION.md): ordinary serving requires working cache6 continuation.
+- Swift [runtime configuration](docs/RUNTIME_CONFIGURATION.md) and [prefix-cache regression](docs/PREFIX_CACHE_QUALIFICATION.md): ordinary serving requires working cache6 continuation.
 
-Native arithmetic changes are allowed. Keep resident CPU Vision, warm continuation and the original IQ4_NL Engram. Own numerical/state correctness and real task quality remain required; see [AGENTS.md](AGENTS.md).
+Native arithmetic changes are allowed. Keep warm continuation and preserve Swift’s resident CPU Vision and original IQ4_NL Engram for rollback. Own numerical/state correctness and real task quality remain required; see [AGENTS.md](AGENTS.md).
 
 ## Reference
 
