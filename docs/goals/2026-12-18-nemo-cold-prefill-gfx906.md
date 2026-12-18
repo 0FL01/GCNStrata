@@ -69,6 +69,23 @@ Closed after measurement:
 
 Bitwise agreement with D3 is no longer a constraint. A new arithmetic must be internally consistent (identical per-projection arithmetic in prefill, decode, MTP, prefix reuse and rollback) and keep decode, TTCR and task quality. Native integer paths are now in scope for dense Q8 (W8A8 / W8A16 two-digit) and MoE (single-digit activations, cheaper E2M1 decode). Prior evidence: `archive/nemo-digit-20261217` (`f75b0259`) used a separate `encode` launch per projection; +17% cold, −13.5% greedy decode. Parallel vectors: quality (fake-quant KL/top-1), prefill kernels, decode GEMV with in-register encoding, MoE.
 
+### Arithmetic results (four gfx906, same harness)
+
+| Commit / flags | Change | 8192 t/s | 16384 t/s |
+|---|---|---:|---:|
+| `8772ee68` | FP32-activation Q8, two-digit MoE (D3 arithmetic) | 1295.1 | 1292.2 |
+| `083bf838` + `NEMO_Q8I=1` | dense Q8 W8A8 G32 (sdot4), fused G32 GDP/DSA decode, warm-up | 1830.2 | 1820.0 |
+| + `NEMO_MICRO=256` | tile-size only (digests identical) | 1876.8 | 1867.7 |
+| `bab3b8ee` + `NEMO_MX_A8=1` | single-digit MoE activations | **2041.3** | **2029.1** |
+
+D3 → candidate: +76% cold prefill at 8–16K. Every arm passes bulk-vs-incremental state digests (n = 1, 3, 20, 16 increments vs one bulk prefill) and is deterministic across runs; flags unset reproduce D3-arithmetic digests.
+
+Canonical dense arithmetic (prefill = decode = MTP = replay): per 32 activations `q = rne(x·127/maxabs)`; per output row 32 lanes, lane L sums blocks L, L+32, … with `fmaf(float(int32 dot), w_scale·a_scale, acc)`, then xor butterfly 16..1. Weights converted once at load into a row-major split-int4 layout (34 B/block, no extra copy). The vocabulary head and embeddings are unchanged.
+
+Quality screens (teacher-forced 3×512 tokens vs FP32 logits; tails are chaotic, a 1e-6 scale perturbation already gives max KL 0.09): A16 median KL 2.9e-5; dense A8 3.8e-3 (fake-quant) / 3.9e-3 (real kernels), top-1 91–94%; MoE single digit 1.9e-3; both 3.7e-3. Error is spread across all projection groups (no single sensitive group). High AgentOps 4/4 on fake-quant A8, A16 and real dense A8 (D3 control reproduced exactly). Order choice: G8 was fastest for prefill but slowed n=1 decode by 12%; C1 (64 lanes) best for decode but 1.75 s vs 1.16 s prefill Q8 per 8K on GPU2; G32 is within 1.5% of both.
+
+Decode (native target-only 42/4096, lab harness): 82.7/88.4 → 89.7/85.9 t/s with fused G32 projections (−2.9% at 4K); without fusion it was 54/73.
+
 ## Routes (ranked by expected gain per effort; update after each probe)
 
 | # | Route | Mechanism and evidence | Expected | Next probe → kill criterion |
