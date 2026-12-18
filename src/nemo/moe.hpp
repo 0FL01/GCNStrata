@@ -517,6 +517,10 @@ struct BatchScratch {
     float rows[batch_capacity * picks * latent];
 #ifndef NEMO_MOE_FP32
     unsigned tiles[batch_capacity * picks];
+    // Expert-major tiles for the weight-stationary up projection.
+    unsigned group_tiles[batch_capacity * picks + experts];
+    int group_counts[batch_capacity * picks + experts];
+    int group_order[batch_capacity * picks];
     alignas(16) Packed packed[batch_capacity * picks * hidden / 32];
 #endif
 };
