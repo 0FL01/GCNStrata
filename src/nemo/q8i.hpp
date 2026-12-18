@@ -98,6 +98,62 @@ panel(const I* w, const F* x, float* y, int M, int n) {
     panel_rows<T, K, W>(w, x, y, M, n, blockIdx.x * (2 * W));
 }
 
+// Single token, prefetching variant: each lane loads its first P weight blocks
+// (and the input) before encoding the activation into LDS, so HBM latency
+// overlaps the encode and barrier. Same per-row arithmetic as panel.
+// Optional elementwise transform of each finished output row (decode only).
+struct Plain {
+    __device__ static float out(float v) { return v; }
+};
+template<int K, int W, int P, class Op = Plain>
+__global__ void __launch_bounds__(64 * W)
+prefetch(const I* __restrict__ w, const F* __restrict__ x, float* __restrict__ y, int M) {
+    constexpr int N = 64 * W, H = (8 * K + N - 1) / N;
+    __shared__ I a[2 * K];
+    __shared__ float sc[K];
+    const int id = threadIdx.x, l = id % 32, row = blockIdx.x * 2 * W + id / 32, S = M * K;
+    F v[H];
+    I lo[P + 1], hi[P + 1];
+    __half ds[P + 1];
+#pragma unroll
+    for (int h = 0; h < H; ++h) { const int i = id + h * N; if (i < 8 * K) v[h] = x[i]; }
+#pragma unroll
+    for (int p = 0; p < P; ++p) {
+        const int j = row * K + l + p * 32;
+        if (l + p * 32 < K) { lo[p] = w[j]; hi[p] = w[S + j]; ds[p] = reinterpret_cast<const __half*>(w + 2 * S)[j]; }
+    }
+#pragma unroll
+    for (int h = 0; h < H; ++h) {
+        const int i = id + h * N;
+        if (i < 8 * K) {
+            unsigned q; float sv;
+            digits(v[h], q, sv);
+            reinterpret_cast<unsigned*>(a)[i] = q;
+            if (!(i % 8)) sc[i / 8] = sv;
+        }
+    }
+    __syncthreads();
+    float z = 0;
+#pragma unroll
+    for (int p = 0; p < (K + 31) / 32; ++p) {
+        const int k = l + 32 * p;
+        if (k < K) {
+            const int j = row * K + k;
+            const I u = p < P ? lo[p] : w[j], b = p < P ? hi[p] : w[S + j];
+            const float dw = __half2float(p < P ? ds[p] : reinterpret_cast<const __half*>(w + 2 * S)[j]);
+            z = update(u, b, dw, a[2 * k], a[2 * k + 1], sc[k], z);
+        }
+    }
+#pragma unroll
+    for (int d = 16; d; d /= 2) z += __shfl_xor(z, d, 64);
+    if (!l) y[row] = Op::out(z);
+}
+template<int K, int W, int P, class Op = Plain>
+void launch_prefetch(const void* w, const float* x, float* y, int out, hipStream_t s) {
+    prefetch<K, W, P, Op><<<out / (2 * W), 64 * W, 0, s>>>(static_cast<const I*>(w), reinterpret_cast<const F*>(x), y, out);
+}
+const bool decode_prefetch = std::getenv("NEMO_Q8D") != nullptr;
+
 // Matrix selection is CTA-uniform. All lanes must participate in LDS packing,
 // including those in the last CTA that will not write a row.
 constexpr int fused_rows = 16;
@@ -212,8 +268,26 @@ void dispatch_tokens(const void* w, const float* x, float* y, int out, int n, hi
     return launch_panel<1, K, W>(w, x, y, out, n, s);
 }
 
+// Single-token projection with Op applied to each output. False: the caller
+// runs the plain projection and its own elementwise pass.
+template<class Op>
+bool project_out(const void* w, const float* x, float* y, int in, int out, hipStream_t s) {
+    if (!enabled || !decode_prefetch || in != 3072) return false;
+    if (out == 4096) { launch_prefetch<96, 4, 3, Op>(w, x, y, out, s); return true; }
+    if (out == 12288) { launch_prefetch<96, 8, 3, Op>(w, x, y, out, s); return true; }
+    return false;
+}
+
 void project(const void* w, const float* x, float* y, int in, int out, int n, hipStream_t s) {
     const int B = in / 32;
+    if (n == 1 && decode_prefetch) {
+        if (B == 96 && out == 4096) return launch_prefetch<96, 4, 3>(w, x, y, out, s);
+        if (B == 96 && out == 12288) return launch_prefetch<96, 8, 3>(w, x, y, out, s);
+        if (B == 96 && out == 768) return launch_prefetch<96, 8, 1>(w, x, y, out, s);
+        if (B == 128 && out % 8 == 0) return launch_prefetch<128, 4, 4>(w, x, y, out, s);
+        if (B == 48 && out % 8 == 0) return launch_prefetch<48, 4, 0>(w, x, y, out, s);
+        if (B == 24 && out % 32 == 0) return launch_prefetch<24, 16, 0>(w, x, y, out, s);
+    }
     if (n == 1 || n == 2) {
         // t=1 at n=2 means two CTAs along y, still one kernel launch.
         switch (B) {

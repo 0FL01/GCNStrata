@@ -21,6 +21,18 @@ __global__ void activate_rows(float* h) {
     h[i] = activate(h[i]);
 }
 
+// activate(up projection) in the single-token epilogue (elementwise on each
+// output row); otherwise the separate activate_rows pass.
+struct Activated {
+    __device__ static float out(float v) { return activate(v); }
+};
+inline void activated_up(const void* w, const float* x, float* h, int in, int out, hipStream_t s) {
+    if (q8i::project_out<Activated>(w, x, h, in, out, s)) return;
+    q8(w, x, h, in, out, s);
+    activate_rows<<<out/256, 256, 0, s>>>(h);
+    HIP_OK(hipGetLastError());
+}
+
 #include "gate.hpp"
 
 // One wave per raw FP32 router row. Both inputs have 16-byte aligned
@@ -101,11 +113,16 @@ __global__ void gate_logits_tile(const float* gate, const float* x, float* logit
 
 // One wave, eight candidates per lane. Bias only affects selection; resolve
 // equal scores toward the smaller expert id, also across different lanes.
-__global__ void select_experts(const float* logits, const float* bias, int* ids, float* weights) {
-    logits += blockIdx.x * experts;
-    ids += blockIdx.x * picks;
-    weights += blockIdx.x * picks;
-    int lane = threadIdx.x;
+// Coherent: the logits were just written by other CTAs of the same kernel;
+// read them from L2 (bypassing a possibly stale L1).
+template<bool Coherent>
+__device__ __forceinline__ float read_logit(const float* p) {
+    if constexpr (Coherent)
+        return __uint_as_float(__hip_atomic_load(reinterpret_cast<const unsigned*>(p), __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_AGENT));
+    else return *p;
+}
+template<bool Coherent>
+__device__ __forceinline__ void select_row(const float* logits, const float* bias, int* ids, float* weights, int lane) {
     // Contiguous ownership makes the first winning lane the lowest ID
     // group. Keep IDs out of the cross-lane max reduction entirely.
     static_assert(experts == 64 * 8);
@@ -113,7 +130,11 @@ __global__ void select_experts(const float* logits, const float* bias, int* ids,
     float score[8];
 #pragma unroll
     for (int j = 0; j < 2; ++j) {
-        Quad l = reinterpret_cast<const Quad*>(logits)[2*lane+j];
+        Quad l;
+        if constexpr (Coherent) {
+#pragma unroll
+            for (int i = 0; i < 4; ++i) l[i] = read_logit<true>(logits + 4*(2*lane+j) + i);
+        } else l = reinterpret_cast<const Quad*>(logits)[2*lane+j];
         Quad b = reinterpret_cast<const Quad*>(bias)[2*lane+j];
 #pragma unroll
         for (int i = 0; i < 4; ++i)
@@ -140,7 +161,7 @@ __global__ void select_experts(const float* logits, const float* bias, int* ids,
     }
     // One coalesced ID store and one logit gather for all ten winners.
     float logw = 0.f;
-    if (lane < picks) { ids[lane] = selected; logw = logits[selected]; }
+    if (lane < picks) { ids[lane] = selected; logw = read_logit<Coherent>(logits + selected); }
     // Stable normalization even if every selected sigmoid would underflow.
     logw = fminf(logw, 0.f) - log1pf(expf(-fabsf(logw)));
     float mx = lane < picks ? logw : -__builtin_inff();
@@ -151,6 +172,53 @@ __global__ void select_experts(const float* logits, const float* bias, int* ids,
     if (lane < picks) weights[lane] = 3.16f * w / total;
 }
 
+__global__ void select_experts(const float* logits, const float* bias, int* ids, float* weights) {
+    select_row<false>(logits + blockIdx.x * experts, bias, ids + blockIdx.x * picks,
+                      weights + blockIdx.x * picks, threadIdx.x);
+}
+
+// Single-token router: E experts per CTA reuse one gather of x (each expert
+// keeps gate_detail::logits' FMA chains and reduction tree); the last CTA to
+// finish selects the experts. counter is zero between launches.
+template<bool Compact, int E>
+__global__ void __launch_bounds__(256)
+route_logits(const float* __restrict__ gate, const float* __restrict__ x, float* logits,
+             const float* __restrict__ bias, int* ids, float* weights, unsigned* counter) {
+    using gate_detail::Quad;
+    __shared__ float partial[E][4];
+    __shared__ bool last;
+    const int t = threadIdx.x, base = blockIdx.x * E;
+    Quad v[3];
+#pragma unroll
+    for (int j = 0; j < 3; ++j) v[j] = gate_detail::gather(x, j*1024+t);
+#pragma unroll
+    for (int e = 0; e < E; ++e) {
+        float a = 0, b = 0;
+#pragma unroll
+        for (int j = 0; j < 3; ++j) {
+            const Quad w = gate_detail::read_gate<Compact>(gate, ((base+e)*3+j)*256+t);
+            a = fmaf(w[0], v[j][0], a);
+            b = fmaf(w[1], v[j][1], b);
+            a = fmaf(w[2], v[j][2], a);
+            b = fmaf(w[3], v[j][3], b);
+        }
+        const float r = gate_detail::reduce(a + b);
+        if (!(t & 63)) partial[e][t >> 6] = r;
+    }
+    __syncthreads();
+    if (t < E) {
+        const float* p = partial[t];
+        logits[base+t] = (p[0]+p[1]) + (p[2]+p[3]);
+    }
+    __threadfence();
+    __syncthreads();
+    if (!t) last = atomicAdd(counter, 1u) == gridDim.x - 1;
+    __syncthreads();
+    if (!last) return;
+    __threadfence();
+    if (t < 64) select_row<true>(logits, bias, ids, weights, t);
+    if (!t) *counter = 0;
+}
 // Each byte indexes the magnitude table with bits 0..2; bit 3 selects
 // two's-complement negative. GGUF E2M1 * 2 = {0,1,2,3,4,6,8,12}.
 __device__ __forceinline__ unsigned decode4(unsigned q) {
@@ -552,9 +620,7 @@ struct Dense {
 
     void run(const float* normalized_ffn, float* y, hipStream_t s) {
         using namespace moe_detail;
-        q8(up, normalized_ffn, h, embed, dense, s);
-        activate_rows<<<dense/256, 256, 0, s>>>(h);
-        HIP_OK(hipGetLastError());
+        activated_up(up, normalized_ffn, h, embed, dense, s);
         q8(down, h, y, dense, embed, s);
     }
 };
@@ -565,6 +631,8 @@ struct MoE {
     const void *compress, *expand, *up, *down, *shared_up, *shared_down;
     float *logits, *weights, *z, *h, *rows, *routed, *shared_h;
     int* ids;
+    unsigned* counter;
+    const bool fused_route = std::getenv("NEMO_ROUTE_FUSE") != nullptr;
     moe_detail::Packed* packed = nullptr;
     moe_detail::BatchScratch* scratch;
 
@@ -582,6 +650,7 @@ struct MoE {
         shared_down = l.get("ffn_down_shexp.weight");
         logits = l.alloc(experts);
         ids = reinterpret_cast<int*>(l.alloc(picks));
+        counter = reinterpret_cast<unsigned*>(l.alloc(1));
         weights = l.alloc(picks);
         z = l.alloc(latent);
         h = l.alloc(picks*hidden);
@@ -646,6 +715,12 @@ struct MoE {
 
     void route(const float* normalized_shortcut, hipStream_t s) {
         using namespace moe_detail;
+        if (gate_detail::enabled && fused_route) {
+            constexpr int E = 8;
+            auto kernel = compact_gate ? route_logits<true, E> : route_logits<false, E>;
+            kernel<<<experts/E, 256, 0, s>>>(gate, normalized_shortcut, logits, bias, ids, weights, counter);
+            HIP_OK(hipGetLastError());
+        } else {
         if (gate_detail::enabled)
             gate_detail::launch(gate, compact_gate, normalized_shortcut, logits, nullptr, 1, s);
         else
@@ -653,6 +728,7 @@ struct MoE {
         HIP_OK(hipGetLastError());
         select_experts<<<1, 64, 0, s>>>(logits, bias, ids, weights);
         HIP_OK(hipGetLastError());
+        }
         q8(compress, normalized_shortcut, z, embed, latent, s);
         auto pair = mx_plane ? project_pair<true> : project_pair<false>;
         pair(up, down, ids, z, packed, h, rows, 1, s);
@@ -662,13 +738,14 @@ struct MoE {
     }
 
     // A concurrent route is consumed only by add_route.
-    void finish(const float* normalized_ffn, float* y, hipStream_t s, hipEvent_t ready=nullptr) {
+    // add=false leaves y without the routed row; the caller folds it into the
+    // residual update (same float add as add_route). The stream still joins.
+    void finish(const float* normalized_ffn, float* y, hipStream_t s, hipEvent_t ready=nullptr, bool add=true) {
         using namespace moe_detail;
-        q8(shared_up, normalized_ffn, shared_h, embed, hidden, s);
-        activate_rows<<<hidden/256, 256, 0, s>>>(shared_h);
-        HIP_OK(hipGetLastError());
+        activated_up(shared_up, normalized_ffn, shared_h, embed, hidden, s);
         q8(shared_down, shared_h, y, hidden, embed, s);
         if (ready) HIP_OK(hipStreamWaitEvent(s,ready,0));
+        if (!add) return;
         add_route<<<embed/256, 256, 0, s>>>(routed, y);
         HIP_OK(hipGetLastError());
     }

@@ -161,12 +161,21 @@ __global__ void norm(const float* r, const float* read, const float* gain, float
 #pragma unroll
     for (int j=0; j<12; ++j) y[j*256+tid]=a[j]*inv*gain[j*256+tid];
 }
+// One residual lane update, shared by update and the fused decode update+norm.
+// Explicit contraction (the D4 code generation of the former expression):
+// x*(1 - 0.1*logistic(-retain)) fused over u*(2*logistic(write)).
+__device__ __forceinline__ float blend_with(float x, float u, float keep, float lw) {
+    return fmaf(x, keep, u * (lw + lw));
+}
+__device__ __forceinline__ float blend(float x, float u, float write, float retain) {
+    return blend_with(x, u, fmaf(logistic(-retain), -0.1f, 1.f), logistic(write));
+}
 __global__ void update(float* r, const float* u, const float* write, const float* retain) {
     int i=blockIdx.x*256+threadIdx.x;
     r+=blockIdx.y*wide; u+=blockIdx.y*width;
     for (int k=0; k<3; ++k) {
         float& x=r[k*width+i];
-        x = (1.f-0.1f*logistic(-retain[k]))*x + (2.f*logistic(write[k]))*u[i];
+        x = blend(x,u[i],write[k],retain[k]);
     }
 }
 #include "wide.hpp"
@@ -244,7 +253,36 @@ struct Block {
         }
         if (dense || moe) ffn=std::make_unique<Residual>(l,"ffn");
     }
-    void run(float* r, int pos, int n, hipStream_t s, Fork* fork) {
+    // Single-token path with deferred residual updates: each update is folded
+    // into the next norm of the same residual (possibly in the next block).
+    void step(float* r, int pos, hipStream_t s, Fork* fork, Pending& p) {
+        if (mixer) {
+            pending_norm(r,p,mixer->read,mixer->gain,x,moe?sc_read:nullptr,moe?sc_gain:nullptr,shortcut,s);
+            if (moe && fork) {
+                HIP_OK(hipGetLastError());
+                HIP_OK(hipEventRecord(fork->ready,s));
+                HIP_OK(hipStreamWaitEvent(fork->stream,fork->ready,0));
+                moe->route(shortcut,fork->stream);
+                HIP_OK(hipGetLastError());
+                HIP_OK(hipEventRecord(fork->done,fork->stream));
+            }
+            if (gdp) gdp->run(x,y,pos,s);
+            else dsa->run(x,y,pos,s);
+            HIP_OK(hipGetLastError());
+            p={y,nullptr,mixer->write,mixer->retain};
+        }
+        if (ffn) {
+            pending_norm(r,p,ffn->read,ffn->gain,x,nullptr,nullptr,nullptr,s);
+            const float* routed=nullptr;
+            if (dense) dense->run(x,y,s);
+            else if (fork) { moe->finish(x,y,s,fork->done,false); routed=moe->routed; }
+            else moe->run(shortcut,x,y,s);
+            HIP_OK(hipGetLastError());
+            p={y,routed,ffn->write,ffn->retain};
+        }
+    }
+    void run(float* r, int pos, int n, hipStream_t s, Fork* fork, Pending* p=nullptr) {
+        if (p && n==1 && use_wide) return step(r,pos,s,fork,*p);
         const bool dual = use_wide && moe;
         if (dual) wide_norm<true><<<n,256,0,s>>>(r,mixer->read,mixer->gain,x,sc_read,sc_gain,shortcut);
         else if (moe) norm<<<n,256,0,s>>>(r,sc_read,sc_gain,shortcut);
@@ -298,6 +336,10 @@ struct Stage {
     const bool fork_decode=std::getenv("NEMO_FORK")!=nullptr;
     std::unique_ptr<Fork> fork;
     std::vector<std::unique_ptr<Block>> blocks;
+    // Deferred single-token residual update (fused into the next norm).
+    const bool fuse=!trace && use_wide && std::getenv("NEMO_FUSE_UPDATE");
+    Pending pending;
+    Pending* fused() { return fuse ? &pending : nullptr; }
     float *r, *hidden=nullptr, *logits=nullptr;
     float *scratch=nullptr;
     std::vector<std::pair<Span,float*>> shadow;
@@ -357,14 +399,16 @@ struct Stage {
         for (size_t i=0;i+1<blocks.size();++i) {
             auto& b=blocks[i];
             if (b->gdp) b->gdp->speculative=true;
-            b->run(r,pos,1,stream,fork.get());
+            b->run(r,pos,1,stream,fork.get(),fused());
         }
+        flush(r,pending,stream);
         HIP_OK(hipGetLastError());
         HIP_OK(hipStreamSynchronize(stream));
     }
     void resume_last(int pos, float* output) {
         select();
-        blocks.back()->run(r,pos,1,stream,fork.get());
+        blocks.back()->run(r,pos,1,stream,fork.get(),fused());
+        flush(r,pending,stream);
         HIP_OK(hipGetLastError());
         HIP_OK(hipMemcpyAsync(output,r,wide*4,hipMemcpyDeviceToHost,stream));
         HIP_OK(hipStreamSynchronize(stream));
@@ -403,7 +447,8 @@ struct Stage {
             embedding<<<dim3(12,n),256,0,s>>>(table,ids,r);
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"embed",-1,r+t*wide,wide,s);
         } else HIP_OK(hipMemcpyAsync(r,input,n*wide*4,hipMemcpyHostToDevice,s));
-        for (auto& b : blocks) b->run(r,pos,n,s,n==1 ? fork.get() : nullptr);
+        for (auto& b : blocks) b->run(r,pos,n,s,n==1 ? fork.get() : nullptr,n==1 ? fused() : nullptr);
+        flush(r,pending,s);
         if (device!=3) HIP_OK(hipMemcpyAsync(output,r,n*wide*4,hipMemcpyDeviceToHost,s));
         else {
             if (output) {
