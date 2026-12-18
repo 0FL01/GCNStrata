@@ -152,7 +152,6 @@ template<int K, int W, int P, class Op = Plain>
 void launch_prefetch(const void* w, const float* x, float* y, int out, hipStream_t s) {
     prefetch<K, W, P, Op><<<out / (2 * W), 64 * W, 0, s>>>(static_cast<const I*>(w), reinterpret_cast<const F*>(x), y, out);
 }
-const bool decode_prefetch = std::getenv("NEMO_Q8D") != nullptr;
 
 // Matrix selection is CTA-uniform. All lanes must participate in LDS packing,
 // including those in the last CTA that will not write a row.
@@ -272,7 +271,7 @@ void dispatch_tokens(const void* w, const float* x, float* y, int out, int n, hi
 // runs the plain projection and its own elementwise pass.
 template<class Op>
 bool project_out(const void* w, const float* x, float* y, int in, int out, hipStream_t s) {
-    if (!enabled || !decode_prefetch || in != 3072) return false;
+    if (!enabled || in != 3072) return false;
     if (out == 4096) { launch_prefetch<96, 4, 3, Op>(w, x, y, out, s); return true; }
     if (out == 12288) { launch_prefetch<96, 8, 3, Op>(w, x, y, out, s); return true; }
     return false;
@@ -280,7 +279,7 @@ bool project_out(const void* w, const float* x, float* y, int in, int out, hipSt
 
 void project(const void* w, const float* x, float* y, int in, int out, int n, hipStream_t s) {
     const int B = in / 32;
-    if (n == 1 && decode_prefetch) {
+    if (n == 1) {
         if (B == 96 && out == 4096) return launch_prefetch<96, 4, 3>(w, x, y, out, s);
         if (B == 96 && out == 12288) return launch_prefetch<96, 8, 3>(w, x, y, out, s);
         if (B == 96 && out == 768) return launch_prefetch<96, 8, 1>(w, x, y, out, s);

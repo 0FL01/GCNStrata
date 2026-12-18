@@ -62,4 +62,17 @@ Inefficient GEMVs (n=1, achieved bandwidth): compress 3072→768 (24 CTAs) 26–
 
 ## Probe log
 
-- 2026-12-18 R0 baseline and traces above (`runs/b1`, `runs/tr`).
+- R0 baseline and traces above (`runs/b1`, `runs/tr`).
+- **R1 bitwise-exact decode fusions (D5a candidate)**, token digests identical to D4 in every arm:
+  - Residual update (+ routed row) folded into the next wide norm (`update_norm`). The former `update` expression was contracted by clang as `fma(x, keep, u·2σ(w))`; a helper changed that to `fma(u, ·, x·keep)` and moved tokens — now pinned with explicit `fmaf` (ISA verified). +2.6%.
+  - Prefetching n=1 W8A8 GEMV (weights issued before the LDS encode; agent G microbench: 3072→4096 57→20 µs, 3072→12288 93→52, 4096→3072 34→22) and `activate` in the up-projection epilogue. +9.5% / +1.5%.
+  - Router GEMV fused with expert selection (one wave per expert exactly as `gate_logits`, last CTA selects; coherent L2 loads). +1%.
+  - Matched 512-token fixed trajectories, D4 → D5a: MTP 42/8K/16K 126.3/117.6/97.8 → **142.7/132.9/111.1 t/s**; target-only 94.0/86.8 → 107.8/100.2; greedy 136.6/113.3 → 154.7/128.9. Hit 6.21 → 5.50 ms, miss 10.98 → 9.71 ms (42). Prefill and D/J state digests unchanged (8K 1879 t/s).
+- Negative/closed in R1 (kept in history, not runtime):
+  - `NEMO_GATE` compact BF16-exact router: decode +1.5% but cold 8K prefill 1879 → 1703 t/s (batch kernel). Not used.
+  - Folding `gate_norm` / `activate` into the GEMV **prologue**: every CTA recomputes sigmoid/tanh on the full input (384–768 CTAs) → 148 → 140 t/s.
+  - Prefetch variant inside the fused GDP/DSA input projection (1158 CTAs × 512): 148 → 134 t/s (VGPR/occupancy). Also a row-guarded device-function form of the standalone prefetch kernel cost ~6% vs the plain kernel.
+  - Enqueueing the mixer before the route on the host: neutral to −0.6%.
+- Chained depth-2 MTP (draft fed its own head input): after a hit, agrees with the fresh draft 69%, hits the target 63% (greedy, 42+8K). Too low to take predict off the hit path by speculative pre-start; revisit only with batched verification.
+- Gravedigger (FP8/INT8 KV, VRAM): exact host embedding frees 814 MiB on GPU 0 with identical trajectories; E4M3 KV frees 1476 MiB (mean KL .0028, 42/42 top-1 on a short panel) but no decode speed by itself; blind frequency-band draft vocab stays closed (historical exp. 27). Per-GPU headroom at 350K fill: 952/804/796/4003 MiB. Report: `amude:~/strata-rd/d5-20261218/V/`.
+- R1 hit-cycle anatomy (fu7): predict 1.00 ms (MTP layer 0.34, handoff 0.05, draft head 0.26–0.43 with GPU2's quarter slowed by the concurrent target stage 2, host 0.05), front done 5.21, tail done 4.97, head 0.45 → total 5.42 ms.

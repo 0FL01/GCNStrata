@@ -337,7 +337,7 @@ struct Stage {
     std::unique_ptr<Fork> fork;
     std::vector<std::unique_ptr<Block>> blocks;
     // Deferred single-token residual update (fused into the next norm).
-    const bool fuse=!trace && use_wide && std::getenv("NEMO_FUSE_UPDATE");
+    const bool fuse=!trace && use_wide;
     Pending pending;
     Pending* fused() { return fuse ? &pending : nullptr; }
     float *r, *hidden=nullptr, *logits=nullptr;
@@ -510,9 +510,6 @@ struct Session {
         int n=0;
     } times[2];
     int tentative=-1, depth=0;
-    const bool chain_stats=std::getenv("NEMO_CHAIN_STATS")!=nullptr;
-    int chained_guess=-1, pending_chained=-1;
-    long chain_n=0, chain_agree=0, chain_target_n=0, chain_target_hit=0;
     Tokens tokens;
     std::vector<float> scores;
     std::deque<Checkpoint> snapshots;
@@ -548,8 +545,6 @@ struct Session {
         if (draft || state_test) previous=pinned+3*batch*wide;
     }
     ~Session() {
-        if (chain_stats) std::cerr<<"chained n="<<chain_n<<" agree="<<chain_agree
-            <<" target_n="<<chain_target_n<<" target_hit="<<chain_target_hit<<'\n';
         if (pinned) (void)hipHostFree(pinned);
         if (time_chain) for (int h=0; h<2; ++h) {
             auto& t=times[h];
@@ -779,11 +774,7 @@ struct Session {
         auto ms=[&] { return std::chrono::duration<double,std::milli>(Clock::now()-begin).count(); };
         int pos=int(tokens.size());
         bool hit=tentative==id;
-        if (chain_stats && pending_chained>=0) {
-            // id is the token two positions after the one that made the chained guess
-            ++chain_target_n; chain_target_hit+=pending_chained==id; pending_chained=-1;
-        }
-        if (chain_stats && !hit) chained_guess=-1;
+
         const bool defer_last=chain && use_branch;
         if (tentative>=0) draft->observe(hit);
         if (!hit) discard();
@@ -871,19 +862,12 @@ struct Session {
                 if (time_chain) head=ms()-t;
             }
             tentative=task.get();
-            if (chain_stats) {
-                // previous chained guess vs this cycle's fresh draft (after a hit)
-                if (hit && chained_guess>=0) { ++chain_n; chain_agree+=chained_guess==tentative; pending_chained=chained_guess; }
-                else pending_chained=-1;
-            }
+
             // A prefix never writes the speculative edge slot.
             if (!defer_last) std::copy_n(edge(depth-1)+wide,wide,edge(depth-1));
             const double t=time_chain ? ms() : 0;
             commit(&id,1,projected);
-            if (chain_stats && tentative>=0) {
-                // Wait for the head's sampling inputs to settle: run after commit.
-                chained_guess=draft->predict_chained(tentative,pos);
-            }
+
             if (time_chain) {
                 const double end=ms();
                 auto& stats=times[hit];

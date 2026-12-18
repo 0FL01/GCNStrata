@@ -669,7 +669,6 @@ struct MoE {
     float *logits, *weights, *z, *h, *rows, *routed, *shared_h;
     int* ids;
     unsigned* counter;
-    const bool fused_route = std::getenv("NEMO_ROUTE_FUSE") != nullptr;
     moe_detail::Packed* packed = nullptr;
     moe_detail::BatchScratch* scratch;
 
@@ -752,22 +751,13 @@ struct MoE {
 
     void route(const float* normalized_shortcut, hipStream_t s) {
         using namespace moe_detail;
-        if (fused_route) {
-            if (gate_detail::enabled) {
-                constexpr int E = 4;
-                auto kernel = compact_gate ? route_logits<true, E> : route_logits<false, E>;
-                kernel<<<experts/E, 256, 0, s>>>(gate, normalized_shortcut, logits, bias, ids, weights, counter);
-            } else route_raw<<<experts/4, 256, 0, s>>>(gate, normalized_shortcut, logits, bias, ids, weights, counter);
-            HIP_OK(hipGetLastError());
-        } else {
-        if (gate_detail::enabled)
-            gate_detail::launch(gate, compact_gate, normalized_shortcut, logits, nullptr, 1, s);
-        else
-            gate_logits<<<experts, 64, 0, s>>>(gate, normalized_shortcut, logits);
+        // Router and expert selection in one launch.
+        if (gate_detail::enabled) {
+            constexpr int E = 4;
+            auto kernel = compact_gate ? route_logits<true, E> : route_logits<false, E>;
+            kernel<<<experts/E, 256, 0, s>>>(gate, normalized_shortcut, logits, bias, ids, weights, counter);
+        } else route_raw<<<experts/4, 256, 0, s>>>(gate, normalized_shortcut, logits, bias, ids, weights, counter);
         HIP_OK(hipGetLastError());
-        select_experts<<<1, 64, 0, s>>>(logits, bias, ids, weights);
-        HIP_OK(hipGetLastError());
-        }
         q8(compress, normalized_shortcut, z, embed, latent, s);
         auto pair = mx_plane ? project_pair<true> : project_pair<false>;
         pair(up, down, ids, z, packed, h, rows, 1, s);
