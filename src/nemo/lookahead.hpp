@@ -66,7 +66,6 @@ struct Lookahead {
             hits=window=0;
         }
     }
-    bool enabled_next() const { return !cooldown; }
     bool enabled() {
         if (!cooldown) return true;
         --cooldown;
@@ -113,17 +112,6 @@ struct Lookahead {
         } else mtp.append_batch(h,e,pos,n,stream);
         HIP_OK(hipGetLastError());
         HIP_OK(hipStreamSynchronize(stream));
-    }
-    // predict() = step() then pick(); the early draft runs them apart.
-    void step(const float* hidden,int id,int pos) {
-        prepare(hidden,&id,1);
-        mtp.step(h,e,pos,true,stream);
-    }
-    int pick(int pos) {
-        project(pos);
-        if (split || draft_head || (!trace && top_buffer)) return winner;
-        for (float f:scores) if (!std::isfinite(f)) throw std::runtime_error("nonfinite draft logits");
-        return int(std::max_element(scores.begin(),scores.end())-scores.begin());
     }
     int predict(const float* hidden,int id,int pos) {
         prepare(hidden,&id,1);

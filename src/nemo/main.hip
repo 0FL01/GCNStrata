@@ -329,6 +329,19 @@ const bool use_branch = [] {
 // expert bank inward from each end; the draft shares GPU 0 with the embedding.
 constexpr int cuts[] = {0,12,22,32,44}; // 6/8/8/6 routed banks
 const bool split_head=planes && !trace && std::getenv("NEMO_SPLIT_HEAD");
+// Single-token handoffs through pinned host memory with a kernel instead
+// of a copy-engine transfer (SDMA start latency dominates 36 KiB).
+__global__ void relay(float4* __restrict__ dst, const float4* __restrict__ src, int count) {
+    int i=blockIdx.x*256+threadIdx.x;
+    if (i<count) dst[i]=src[i];
+}
+inline void move_rows(float* dst, const float* src, size_t floats, hipMemcpyKind kind, hipStream_t s) {
+    if (floats<=size_t(wide) && !(floats%4)) {
+        const int count=int(floats/4);
+        relay<<<(count+255)/256,256,0,s>>>(reinterpret_cast<float4*>(dst),reinterpret_cast<const float4*>(src),count);
+        HIP_OK(hipGetLastError());
+    } else HIP_OK(hipMemcpyAsync(dst,src,floats*4,kind,s));
+}
 struct Stage {
     int device;
     hipStream_t stream{};
@@ -395,7 +408,7 @@ struct Stage {
     // Only executed GDP blocks have pending banks; discard clears their flags.
     void propose_prefix(int pos, const float* input) {
         select();
-        HIP_OK(hipMemcpyAsync(r,input,wide*4,hipMemcpyHostToDevice,stream));
+        move_rows(r,input,wide,hipMemcpyHostToDevice,stream);
         for (size_t i=0;i+1<blocks.size();++i) {
             auto& b=blocks[i];
             if (b->gdp) b->gdp->speculative=true;
@@ -410,7 +423,7 @@ struct Stage {
         blocks.back()->run(r,pos,1,stream,fork.get(),fused());
         flush(r,pending,stream);
         HIP_OK(hipGetLastError());
-        HIP_OK(hipMemcpyAsync(output,r,wide*4,hipMemcpyDeviceToHost,stream));
+        move_rows(output,r,wide,hipMemcpyDeviceToHost,stream);
         HIP_OK(hipStreamSynchronize(stream));
     }
     // Proposal streams have joined. Publish only pending GDP branches and
@@ -446,14 +459,14 @@ struct Stage {
             HIP_OK(hipMemcpyAsync(ids,tokens,n*sizeof(int),hipMemcpyHostToDevice,s));
             embedding<<<dim3(12,n),256,0,s>>>(table,ids,r);
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"embed",-1,r+t*wide,wide,s);
-        } else HIP_OK(hipMemcpyAsync(r,input,n*wide*4,hipMemcpyHostToDevice,s));
+        } else move_rows(r,input,size_t(n)*wide,hipMemcpyHostToDevice,s);
         for (auto& b : blocks) b->run(r,pos,n,s,n==1 ? fork.get() : nullptr,n==1 ? fused() : nullptr);
         flush(r,pending,s);
-        if (device!=3) HIP_OK(hipMemcpyAsync(output,r,n*wide*4,hipMemcpyDeviceToHost,s));
+        if (device!=3) move_rows(output,r,size_t(n)*wide,hipMemcpyDeviceToHost,s);
         else {
             if (output) {
                 wide_input(r,read,gain,hidden,s,n);
-                HIP_OK(hipMemcpyAsync(output,hidden,n*width*4,hipMemcpyDeviceToHost,s));
+                move_rows(output,hidden,size_t(n)*width,hipMemcpyDeviceToHost,s);
             }
             for (int t=trace?0:(last?n-1:n);t<n;++t) {
                 float* row=hidden+t*width;
@@ -511,12 +524,6 @@ struct Session {
         int n=0;
     } times[2];
     int tentative=-1, depth=0;
-    // Draft for pos+2, started once hidden[pos] exists and assuming the hit;
-    // its MTP layer overlaps the target head, its projection follows it.
-    const bool early_predict=std::getenv("NEMO_EARLY_PREDICT") && std::getenv("NEMO_DRAFT_HEAD");
-    std::future<int> early;
-    int known_guess=-1;
-    void join_early() { if (early.valid()) early.get(); }
     Tokens tokens;
     std::vector<float> scores;
     std::deque<Checkpoint> snapshots;
@@ -530,7 +537,8 @@ struct Session {
         if (n!=4) throw std::runtime_error("expected four visible GPUs");
         for (int d=0; d<4; ++d) stages[d]=std::make_unique<Stage>(m,d,ctx);
         if (split_head) split=std::make_unique<SplitHead>(m,stages);
-        if (split && std::getenv("NEMO_DRAFT_HEAD")) draft_head=std::make_unique<DraftHead>(m,stages);
+        // The draft projects over GPUs 0, 1 and 3; GPU 2 runs the target meanwhile.
+        if (split && use_mtp) draft_head=std::make_unique<DraftHead>(m,stages);
         if (use_mtp) {
             auto& owner=*stages[0];
             owner.select();
@@ -570,7 +578,6 @@ struct Session {
     // Commands run after all stage/prediction joins. Do not discard a proposal
     // or materialize device scores: either would change the next decode path.
     std::string state_digest(bool draft_only=false) {
-        join_early();
         struct FD { int fd; ~FD() { if (fd>=0) ::close(fd); } };
         sockaddr_alg addr{AF_ALG,"hash",0,0,"sha256"};
         FD alg{::socket(AF_ALG,SOCK_SEQPACKET|SOCK_CLOEXEC,0)};
@@ -633,7 +640,6 @@ struct Session {
         return hex;
     }
     void save() {
-        join_early();
         int pos=int(tokens.size());
         if (!pos || (!snapshots.empty() && snapshots.back().pos==pos)) return;
         if (snapshots.size()==6) snapshots.pop_front();
@@ -653,7 +659,6 @@ struct Session {
         tentative=-1;
     }
     void rewind(int common) {
-        join_early();
         discard();
         if (common>0 && common==int(tokens.size())) return;
         while (!snapshots.empty() && snapshots.back().pos>common) snapshots.pop_back();
@@ -675,7 +680,6 @@ struct Session {
     const bool balance=std::getenv("NEMO_BALANCE");
     const bool stage_stats=std::getenv("NEMO_STAGE_STATS");
     void forward(const int* ids, int count) {
-        join_early();
         // Bound pipeline drain on short continuations; keep earlier tiles
         // equal so hidden[row] and the KV consumer agree on the last row.
         int step=micro;
@@ -786,8 +790,6 @@ struct Session {
         auto ms=[&] { return std::chrono::duration<double,std::milli>(Clock::now()-begin).count(); };
         int pos=int(tokens.size());
         bool hit=tentative==id;
-        // Only the front waits for an early draft; the tail starts at once.
-        std::future<int> prior=std::move(early);
 
         const bool defer_last=chain && use_branch;
         if (tentative>=0) draft->observe(hit);
@@ -805,7 +807,6 @@ struct Session {
             stages[d]->step(&id,pos,1,d?edge(d-1):nullptr,d==3?previous+width:edge(d),true);
         };
         if ((hit && !chain) || !draft->enabled() || pos+1>=ctx || trace) {
-            if (prior.valid()) prior.get();
             if (!hit && !trace) return forward(&id,1);
             if (trace) draft->predict(previous,id,pos-1);
             else draft->append(previous,&id,pos-1,1);
@@ -824,9 +825,14 @@ struct Session {
             auto task=std::async(std::launch::async,[&] {
                 int guess;
                 try {
-                    const int ready=prior.valid() ? prior.get() : -1;
-                    guess=hit && ready>=0 ? ready : draft->predict(previous,id,pos-1);
-                    known_guess=guess;
+                    if (!hit) {
+                        // The guess cannot enter stage 0 before the target leaves it:
+                        // keep the draft off GPU 0 while the target's stage 0 runs.
+                        std::unique_lock<std::mutex> g(lock);
+                        changed.wait(g,[&]{return done<0 || done>0;});
+                        if (done<0) return -1;
+                    }
+                    guess=draft->predict(previous,id,pos-1);
                 } catch (...) {
                     if (early_head) {
                         { std::lock_guard<std::mutex> g(lock); head_failed=true; }
@@ -875,19 +881,7 @@ struct Session {
                 // Stage 3 already joined the D2H into this pinned row. The
                 // previous draw hints at work only, never the next draw's law.
                 auto* host=ranked ? reinterpret_cast<top_detail::Best*>(cdf_host) : nullptr;
-                std::promise<void> head_gate;
-                if (early_predict && draft->enabled_next() && pos+2<ctx) {
-                    const int g=known_guess, at=pos;
-                    auto gate=head_gate.get_future();
-                    early=std::async(std::launch::async,[this,g,at,gate=std::move(gate)]() mutable {
-                        draft->step(previous+width,g,at);
-                        gate.get();
-                        return draft->pick(at);
-                    });
-                }
-                try { projected=split->project_host(previous+width,host); }
-                catch (...) { head_gate.set_value(); throw; }
-                head_gate.set_value();
+                projected=split->project_host(previous+width,host);
                 if (time_chain) head=ms()-t;
             }
             tentative=task.get();

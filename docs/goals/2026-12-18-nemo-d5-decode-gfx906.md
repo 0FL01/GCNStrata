@@ -1,6 +1,6 @@
 # D5 — NemoChonk single-stream decode on four gfx906: map and routes
 
-Status: **opened 2026-12-18 UTC**, RECON. Production: D4 `nemo-mc-71ae2d18-20261218-d4` (ELF `71ae2d18…`, serving `29fa7be6`, native `b99f2bfe`). Parent goals: [Nemo gfx906](2026-12-17-nemo-gfx906.md), [cold prefill](2026-12-18-nemo-cold-prefill-gfx906.md). Works like GPS, not rails: every probe updates the position and re-ranks routes.
+Status: opened 2026-12-18 UTC. **D5a deployed 2026-12-18 21:15 UTC** (`566f2cde`, ELF `0fd11591`, outputs bitwise equal to D4); R2 in progress. Production: D4 `nemo-mc-71ae2d18-20261218-d4` (ELF `71ae2d18…`, serving `29fa7be6`, native `b99f2bfe`). Parent goals: [Nemo gfx906](2026-12-17-nemo-gfx906.md), [cold prefill](2026-12-18-nemo-cold-prefill-gfx906.md). Works like GPS, not rails: every probe updates the position and re-ranks routes.
 
 ## Assignment (owner, 2026-12-18, verbatim)
 
@@ -76,3 +76,11 @@ Inefficient GEMVs (n=1, achieved bandwidth): compress 3072→768 (24 CTAs) 26–
 - Chained depth-2 MTP (draft fed its own head input): after a hit, agrees with the fresh draft 69%, hits the target 63% (greedy, 42+8K). Too low to take predict off the hit path by speculative pre-start; revisit only with batched verification.
 - Gravedigger (FP8/INT8 KV, VRAM): exact host embedding frees 814 MiB on GPU 0 with identical trajectories; E4M3 KV frees 1476 MiB (mean KL .0028, 42/42 top-1 on a short panel) but no decode speed by itself; blind frequency-band draft vocab stays closed (historical exp. 27). Per-GPU headroom at 350K fill: 952/804/796/4003 MiB. Report: `amude:~/strata-rd/d5-20261218/V/`.
 - R1 hit-cycle anatomy (fu7): predict 1.00 ms (MTP layer 0.34, handoff 0.05, draft head 0.26–0.43 with GPU2's quarter slowed by the concurrent target stage 2, host 0.05), front done 5.21, tail done 4.97, head 0.45 → total 5.42 ms.
+
+### R2 (on top of D5a; all token digests identical to D4)
+
+- **Deployed D5a**: TTCR High seeds 1234/1235/1236 −9.2/−8.5/−8.4%, API −8.9%, Advanced solved −8.5%, decode 7.95 → 7.03 ms/token (High 1234), identical generated tokens and acceptance per pair (control-plane `artifacts/nemo-d5a-20261218`).
+- Host-timed hit cycle (no profiler; the rocprofv3 trace inflated hops to ~300 µs): front = predict 0.89 + S0 + S1-prefix ≈ 5.03 ms; tail = resume 0.31 + S2 2.03 + S3 2.14 + head 0.54 ≈ 5.09 ms — balanced. Miss: S0 2.63 (contended by the draft on GPU 0) + S1 2.12 + S2 2.10 + S3 2.18 + head 0.43.
+- Kept (D5b candidate): draft head over GPUs 0/1/3 only (exact Q8, same tie rule; +267/267/321 MiB) +1.8%; on a miss the draft waits until the target leaves stage 0 (miss 9.67 → 9.36 ms) +1.7%; kernel-driven single-token handoffs through pinned memory (`relay`) +2.3% at 42 / +1.8% at 8K with cold prefill unchanged. (`HSA_ENABLE_SDMA=0` gives the same decode gain but costs 8K prefill 1879 → 1830 t/s.)
+- Negative: fused GDP prepare+recurrence(+gate_norm) with one CTA per head (24 CTAs) slower than the two kernels; MTP route on a side stream neutral; early speculative draft during the target head (v1 blocked the tail, v2 slowed the head 0.45 → 0.61 ms; the cycle is tail-bound) −3 to −8%; deferring nothing in stage 1 (no `resume_last`) moves the bottleneck to the front −3%; spin host scheduling neutral; HIP stream priorities (route low, stage high) −1.6%.
+- Chained MTP (sampled T .6, 42+8K, 1041 chains): P(g1) .638, P(g2|g1) .589, P(g3|g1,g2) .501; greedy .665/.634/.610. A 3-in-flight pipeline would bottom out near the per-GPU cycle (~2.9 ms) but pays ~7 ms per flush; with these conditionals the model gives only ~+15% for a large state-management rewrite — WATCH, revisit if stage time or chained acceptance improves.
