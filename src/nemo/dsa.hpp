@@ -590,7 +590,10 @@ struct DSA {
         if (fuse_projection) {
             if (sparse) norm_query<<<1,256,0,s>>>(x, qn, qb, qin);
             const int count = append_only ? cache_rows : dense_rows + (sparse ? ih*idim + ih : 0);
-            project<append_only><<<(count+7)/8,256,0,s>>>(
+            if (q8i::enabled) {
+                project<append_only, true><<<(count+15)/16,512,0,s>>>(
+                    wk, wv, wik, wq, wiq, wiw, x, qin, kv, ik, q, iq, iw);
+            } else project<append_only><<<(count+7)/8,256,0,s>>>(
                 wk, wv, wik, wq, wiq, wiw, x, qin, kv, ik, q, iq, iw);
         } else {
             if (!append_only) q8(wq, x, q, width, heads*dim, s);

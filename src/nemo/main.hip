@@ -16,6 +16,7 @@
 #include <climits>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <deque>
 #include <fstream>
 #include <iostream>
@@ -50,6 +51,7 @@ const int tile_rows = [] {
     return planes && mode && std::string(mode)=="256" ? max_rows : default_rows;
 }();
 constexpr size_t scratch_words = 32000000;
+#include "q8i.hpp"
 struct Layer {
     Model& model;
     std::string prefix;
@@ -73,6 +75,13 @@ struct Layer {
         auto key = prefix + suffix;
         const size_t n = model.bytes(key);
         void* p = reserve(n);
+        if (q8i::enabled && model.is_q8(key) && key != "token_embd.weight" && key != "output.weight") {
+            const auto& shape = model.shape(key);
+            if (shape.size() != 2) throw std::runtime_error("expected Q8 matrix: " + key);
+            const auto v = q8i::convert(model.data(key), n, shape[0], shape[1]);
+            HIP_OK(hipMemcpy(p, v.data(), n, hipMemcpyHostToDevice));
+            return p;
+        }
         HIP_OK(hipMemcpy(p, model.data(key), n, hipMemcpyHostToDevice));
         if (planes && model.is_q8(key) && key != "token_embd.weight") {
             const auto& shape = model.shape(key);
@@ -120,6 +129,7 @@ __global__ void q8_rows(const QBlock* __restrict__ w, const float* __restrict__ 
 #include "q8_plane.hpp"
 #include "q8_batch.hpp"
 void q8(const void* w, const float* x, float* y, int in, int out, hipStream_t s) {
+    if (q8i::enabled && out != vocab) return q8i::project(w, x, y, in, out, 1, s);
     if (planes) return q8_plane(w,x,y,in,out,s);
     q8_rows<<<(out+3)/4,256,0,s>>>(static_cast<const QBlock*>(w),x,y,in/32,out);
 }
@@ -301,6 +311,7 @@ struct Stage {
         HIP_OK(hipGetDeviceProperties(&prop,d));
         if (std::string(prop.gcnArchName).substr(0,6)!="gfx906") throw std::runtime_error("expected gfx906");
         HIP_OK(hipStreamCreateWithFlags(&stream,hipStreamNonBlocking));
+        if (q8i::enabled) q8i::workspace(stream); // allocate before any request
         if (fork_decode) fork=std::make_unique<Fork>();
         r=global.alloc(tile_rows*wide);
         scratch=global.alloc(scratch_words);
@@ -819,6 +830,16 @@ struct Session {
         }
         commit(&id,1);
     }
+    // One-time warm-up after load: the first integer-path prefill pays ~0.5 s
+    // of lazy runtime setup. Leaves the session exactly as the R command does.
+    void warmup() {
+        Tokens ids(320);
+        for (int i=0;i<int(ids.size());++i) ids[i]=1000+(i*7919)%100000;
+        begin_prompt(ids);
+        while (!advance(ids)) {}
+        rewind(0);
+        if (draft) draft->reset_policy();
+    }
     int begin_prompt(const Tokens& ids) {
         int common=int(std::mismatch(tokens.begin(),tokens.end(),ids.begin(),ids.end()).first-tokens.begin());
         rewind(common);
@@ -961,6 +982,7 @@ int main(int argc,char** argv) try {
     if (ctx<=0 || ctx>350000) throw std::runtime_error("context outside 1..350000");
     nemo::Model model(argv[1]);
     nemo::Session session(model,ctx);
+    if (nemo::q8i::enabled) session.warmup();
     nemo::serve(session);
     return 0;
 } catch (const std::exception& e) {

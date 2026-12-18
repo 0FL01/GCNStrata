@@ -288,7 +288,11 @@ struct GDP {
     void run(const float* x, float* y, int /*pos*/, hipStream_t s) {
         using namespace gdp_detail;
         if (fuse_projection) {
-            if (plane_detail::fast_mode == 2) project_input<4>(x, s);
+            if (q8i::enabled) {
+                project<4, true><<<integer_rows / q8i::fused_rows, 512, 0, s>>>(
+                    wq, wk, wv, wd, wb, wg, reinterpret_cast<const plane_detail::Inputs*>(x),
+                    qkv, decay, beta, gate);
+            } else if (plane_detail::fast_mode == 2) project_input<4>(x, s);
             else project_input<2>(x, s);
         } else {
             q8(wq, x, qkv, 3072, nq, s);

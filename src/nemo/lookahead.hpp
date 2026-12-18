@@ -38,6 +38,7 @@ struct Lookahead {
         encoded=static_cast<QBlock*>(layer.reserve(rows.size()*sizeof(QBlock)));
         h=layer.alloc(tile_rows*width); e=layer.alloc(tile_rows*width);
         HIP_OK(hipStreamCreateWithFlags(&stream,hipStreamNonBlocking));
+        if (q8i::enabled) q8i::workspace(stream);
         size_t free,total;
         HIP_OK(hipMemGetInfo(&free,&total));
         std::cerr<<"mtp_gpu="<<owner.device<<" free_mib="<<(free>>20)<<'\n';
