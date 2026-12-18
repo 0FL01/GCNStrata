@@ -47,7 +47,7 @@ std::vector<int> reference_ids(int n, const Element* index, const float* iq, con
     return ids;
 }
 
-void probe(int first, int dense) {
+void probe(int first, int dense, bool mixed_tail = false) {
     constexpr int sparse = 3, width = heads*dim;
     const int rows = dense+sparse, last = first+rows-1;
     std::mt19937 rng(906);
@@ -68,6 +68,18 @@ void probe(int first, int dense) {
         index[i*idim] = 1024*(i-last+sparse+1);
     }
     for (int h = 0; h < 2*ih; ++h) iq[h*idim] = iw[h] > 0 ? 8 : -8;
+
+    if (mixed_tail) {
+        // Force mixed overflow in the first sparse row: all high halves
+        // equal, both low digits vary, and the threshold has repeated ties.
+        std::fill_n(iq.data(), ih*idim, 0.f);
+        iq[0] = 1.f;
+        iq[1] = 1.f/8192;
+        for (int i = 0; i < last; ++i) {
+            index[i*idim] = 1024 + i%8;
+            index[i*idim+1] = (i/8)%17;
+        }
+    }
 
     Device dev;
     auto* kv = reinterpret_cast<float*>(dev.upload(cache));
@@ -159,10 +171,10 @@ void benchmark() {
     hipEvent_t start, stop;
     HIP_OK(hipEventCreate(&start));
     HIP_OK(hipEventCreate(&stop));
-    for (int mode = 0; mode < 4; ++mode) {
-        const bool tiled = mode & 1, striped = mode & 2;
+    for (int mode = 0; mode < (tight_tail ? 5 : 4); ++mode) {
+        const bool tight = mode == 4, tiled = tight || (mode & 1), striped = tight || (mode & 2);
         auto run = [&] {
-            nemo::DSA::select_rows(idx, iq, iw, keys, hist, state, ids, first, rows, nullptr, tiled, striped);
+            nemo::DSA::select_rows(idx, iq, iw, keys, hist, state, ids, first, rows, nullptr, tiled, striped, tight);
         };
         // Distinct sentinels prevent missing stores from inheriting baseline data.
         HIP_OK(hipMemset(keys, mode, got.size()*sizeof(unsigned)));
@@ -190,8 +202,8 @@ void benchmark() {
         HIP_OK(hipEventSynchronize(stop));
         float ms;
         HIP_OK(hipEventElapsedTime(&ms, start, stop));
-        std::printf("select last=%d rows=%d tile=%d radix=%d %s ms=%.4f\n",
-                    last, rows, tiled, striped, mode ? "scores+ids=exact" : "baseline", ms/reps);
+        std::printf("select last=%d rows=%d tile=%d radix=%d tight=%d %s ms=%.4f\n",
+                    last, rows, tiled, striped, tight, mode ? "scores+ids=exact" : "baseline", ms/reps);
     }
     // Reuse the verified selected IDs, including cutoff ties. Time only
     // attention + merge, not retrieval, initialization or host transfers.
@@ -236,6 +248,7 @@ void benchmark() {
 
 int main(int argc, char** argv) try {
     probe(2047, 2);
+    if (tight_tail) probe(tail_words-2, 0, true);
     probe(65535, 0);
     probe(349998, 0);
     if (argc == 2 && std::string(argv[1]) == "--bench") benchmark();

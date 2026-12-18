@@ -290,12 +290,12 @@ __global__ __launch_bounds__(1024) void choose_single(const unsigned* hist, int 
 
 // Compact the two sets separately, each in position order. state[1] is
 // precisely the number of earliest threshold ties needed to complete top-k.
-template<bool emit>
+template<bool emit, int offset_stride = 512>
 __global__ void compact(const unsigned* keys, int n, const unsigned* state,
                         unsigned* offsets, int* selected, int pitch) {
     keys += blockIdx.y * pitch;
     state += blockIdx.y * 2;
-    offsets += blockIdx.y * 512;
+    offsets += blockIdx.y * offset_stride;
     selected += blockIdx.y * top;
     n += blockIdx.y;
     const int lane = threadIdx.x, b = blockIdx.x;
@@ -427,6 +427,7 @@ __global__ void merge(const float* partial, int max_tiles, float* out, int count
     out[h*dim+t] = a / denom;
 }
 
+#include "dsa_tail.hpp"
 #include "dsa_mqa.hpp"
 #include "dsa_projection.hpp"
 
@@ -519,7 +520,8 @@ struct DSA {
     static void select_rows(const float* index, const float* iq, const float* iw,
                             unsigned* keys, unsigned* hist, unsigned* state, int* selected,
                             int first, int rows, hipStream_t s,
-                            bool tiled = dsa_detail::tiled_score, bool striped = dsa_detail::striped_radix) {
+                            bool tiled = dsa_detail::tiled_score, bool striped = dsa_detail::striped_radix,
+                            bool tight = dsa_detail::tight_tail) {
         using namespace dsa_detail;
         const int last = first + rows - 1;
         const int pitch = (last+31)/32 * 32;
@@ -531,7 +533,10 @@ struct DSA {
         // and the serial sum in choose. Keep the existing scratch upper bound.
         const bool hot = striped && rows > 1 && last >= 65536;
         const int blocks = hot ? 64 : (last >= 65536 ? 256 : (last+255)/256);
-        for (int shift = 24; shift >= 0; shift -= 8) {
+        // The batch allocator reserves at least last words per row up to
+        // 65536, and 65536 thereafter. Decode always owns 65536 words.
+        const bool tail = tight && last >= tail_words;
+        for (int shift = 24; shift >= (tail ? 16 : 0); shift -= 8) {
             if (hot) histogram<8><<<dim3(blocks,rows),256,0,s>>>(keys, first, hist, state, shift, pitch);
             else histogram<1><<<dim3(blocks,rows),256,0,s>>>(keys, first, hist, state, shift, pitch);
             if (rows == 1 && last >= 32768)
@@ -541,6 +546,12 @@ struct DSA {
         }
         // Histogram storage is dead and has >=512 words per sparse row.
         const dim3 grid(256,rows);
+        if (tail) {
+            gather_tail<<<grid,64,0,s>>>(keys, first, state, hist, pitch);
+            resolve_tail<<<rows,256,0,s>>>(keys, first, state, hist, pitch);
+            compact<true, tail_words><<<grid,64,0,s>>>(keys, first, state, hist, selected, pitch);
+            return;
+        }
         compact<false><<<grid,64,0,s>>>(keys, first, state, hist, selected, pitch);
         prefix<<<rows,256,0,s>>>(hist, state);
         compact<true><<<grid,64,0,s>>>(keys, first, state, hist, selected, pitch);
