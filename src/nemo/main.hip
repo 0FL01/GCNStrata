@@ -39,7 +39,7 @@ void check(hipError_t err, const char* op) {
 // the logical token cursor; only the suffix can be overwritten after restore.
 struct Span { float* ptr; size_t count; };
 const bool planes = !std::getenv("NEMO_RAW_Q8");
-void repack_plane(void*,size_t);
+void repack_plane(void*,size_t,int);
 constexpr int default_rows = 128, max_rows = 256;
 // Keep the normal allocation footprint, including the independent MoE fork.
 const int tile_rows = [] {
@@ -71,7 +71,7 @@ struct Layer {
         const size_t n = model.bytes(key);
         void* p = reserve(n);
         HIP_OK(hipMemcpy(p, model.data(key), n, hipMemcpyHostToDevice));
-        if (planes && model.is_q8(key) && key!="token_embd.weight") repack_plane(p,n);
+        if (planes && model.is_q8(key) && key!="token_embd.weight") repack_plane(p,n,model.input_width(key));
         return p;
     }
     const float* f32(const std::string& suffix) { return static_cast<const float*>(get(suffix)); }

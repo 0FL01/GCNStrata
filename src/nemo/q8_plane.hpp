@@ -1,8 +1,54 @@
 // Included inside nemo after QBlock. Layout: all signed bytes, then all
-// original half scales, both in GGUF block order. No row padding.
+// original half scales. Both planes use the same row grouping, no padding.
 namespace plane_detail {
 using Octet = signed char __attribute__((ext_vector_type(8)));
 using Inputs = float __attribute__((ext_vector_type(8), aligned(16)));
+
+const bool paired = planes && [] {
+    const char* mode = std::getenv("NEMO_Q8_PAIR");
+    return mode && mode[0] == '1' && !mode[1];
+}();
+
+// A lane consumes one aligned 16-byte vector. Four adjacent lanes share
+// one 32-bit scale pair. Offsets below count octets per original row.
+using Pair = signed char __attribute__((ext_vector_type(16)));
+static_assert(sizeof(Pair) == 16 && alignof(Pair) >= 16 && sizeof(__half) == 2);
+
+__global__ void split_pairs(const QBlock* src, Pair* q, uint32_t* d,
+                            int blocks_per_row, int pairs) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= pairs) return;
+    int first = i + (i / blocks_per_row) * blocks_per_row;
+    const QBlock& a = src[first];
+    const QBlock& b = src[first + blocks_per_row];
+    const __half scales[2] = {a.d, b.d};
+    __builtin_memcpy(d+i, scales, sizeof(uint32_t));
+#pragma unroll
+    for (int j = 0; j < 4; ++j) {
+        Octet lo, hi;
+        __builtin_memcpy(&lo, a.q + 8*j, 8);
+        __builtin_memcpy(&hi, b.q + 8*j, 8);
+        Pair v;
+        v.lo = lo;
+        v.hi = hi;
+        q[4*i+j] = v;
+    }
+}
+
+template<int Rows>
+__device__ __forceinline__ void load_pairs(const Octet* q, const __half* d,
+        int n, int row, int k, Octet (&v)[Rows], __half (&scale)[Rows]) {
+    static_assert(Rows % 2 == 0);
+#pragma unroll
+    for (int r = 0; r < Rows; r += 2) {
+        int i = ((row+r)/2)*n + k;
+        Pair w = reinterpret_cast<const Pair*>(q)[i];
+        uint32_t s = reinterpret_cast<const uint32_t*>(d)[i/4];
+        v[r] = w.lo;
+        v[r+1] = w.hi;
+        __builtin_memcpy(scale+r, &s, sizeof(s));
+    }
+}
 
 __global__ void split(const QBlock* src, Octet* q, __half* d, int count) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
@@ -15,7 +61,7 @@ __global__ void split(const QBlock* src, Octet* q, __half* d, int count) {
 
 // Same eight products per lane, scale FMA and wave tree as q8_rows.
 // Share activation loads across two rows on large grids.
-template<int Rows, int Unroll>
+template<int Rows, int Unroll, bool Paired = false>
 __device__ __forceinline__ void project_rows(const Octet* __restrict__ q,
         const __half* __restrict__ d, const Inputs* __restrict__ x,
         float* __restrict__ y, int n, int row) {
@@ -24,14 +70,17 @@ __device__ __forceinline__ void project_rows(const Octet* __restrict__ q,
 #pragma unroll Unroll
     for (int k = lane; k < n; k += 64) {
         Inputs a = x[k];
+        Octet weights[Rows];
+        __half scales[Rows];
+        if constexpr (Paired) load_pairs(q, d, n, row, k, weights, scales);
 #pragma unroll
         for (int r = 0; r < Rows; ++r) {
             int i = (row+r)*n + k;
-            Octet v = q[i];
+            Octet v = Paired ? weights[r] : q[i];
             float dot = 0;
 #pragma unroll
             for (int j = 0; j < 8; ++j) dot = fmaf(float(v[j]), a[j], dot);
-            acc[r] = fmaf(__half2float(d[i/4]), dot, acc[r]);
+            acc[r] = fmaf(__half2float(Paired ? scales[r] : d[i/4]), dot, acc[r]);
         }
     }
 #pragma unroll
@@ -42,12 +91,12 @@ __device__ __forceinline__ void project_rows(const Octet* __restrict__ q,
     }
 }
 
-template<int Rows, int Unroll>
+template<int Rows, int Unroll, bool Paired = false>
 __global__ void rows(const Octet* __restrict__ q, const __half* __restrict__ d,
                      const Inputs* __restrict__ x, float* __restrict__ y, int n, int out) {
     int row = (blockIdx.x * 4 + threadIdx.x / 64) * Rows;
     if (row >= out) return;
-    project_rows<Rows, Unroll>(q, d, x, y, n, row);
+    project_rows<Rows, Unroll, Paired>(q, d, x, y, n, row);
 }
 
 const int fast_mode = [] {
@@ -86,11 +135,15 @@ struct Stripe {
     __half scale[4];
 };
 
-template<int N>
+template<int N, bool Paired = false>
 __device__ __forceinline__ Stripe fetch_stripe(const Octet* q, const __half* d,
         const Inputs* x, int k) {
     Stripe p;
     p.a = x[k];
+    if constexpr (Paired) {
+        load_pairs(q, d, N, 0, k, p.v, p.scale);
+        return p;
+    }
 #pragma unroll
     for (int r = 0; r < 4; ++r) p.v[r] = q[r*N + k];
 #pragma unroll
@@ -98,7 +151,7 @@ __device__ __forceinline__ Stripe fetch_stripe(const Octet* q, const __half* d,
     return p;
 }
 
-template<int N>
+template<int N, bool Paired = false>
 __device__ __forceinline__ void stream_four_rows(const Octet* __restrict__ q,
         const __half* __restrict__ d, const Inputs* __restrict__ x,
         float* __restrict__ y, int base) {
@@ -108,11 +161,11 @@ __device__ __forceinline__ void stream_four_rows(const Octet* __restrict__ q,
     q += row*N;
     d += row*(N/4);
     float acc[4] = {};
-    Stripe current = fetch_stripe<N>(q, d, x, lane);
+    Stripe current = fetch_stripe<N, Paired>(q, d, x, lane);
 #pragma unroll
     for (int k = 0; k < N; k += 64) {
         Stripe next;
-        if (k + 64 < N) next = fetch_stripe<N>(q, d, x, lane + k + 64);
+        if (k + 64 < N) next = fetch_stripe<N, Paired>(q, d, x, lane + k + 64);
         // Bound the scheduling window to two stripes. Not a waitcnt or
         // a workgroup barrier: the next stripe can still be in flight.
         __builtin_amdgcn_sched_barrier(0);
@@ -132,15 +185,15 @@ __device__ __forceinline__ void stream_four_rows(const Octet* __restrict__ q,
     store_tile(acc, y, row, lane);
 }
 
-template<int N>
+template<int N, bool Paired = false>
 __global__ void __launch_bounds__(256) streamed(const Octet* q, const __half* d,
         const Inputs* x, float* y) {
-    stream_four_rows<N>(q, d, x, y, blockIdx.x * 16);
+    stream_four_rows<N, Paired>(q, d, x, y, blockIdx.x * 16);
 }
 
 // Full tiles only. Trade two K steps x two rows for one x four: same
 // four independent dot chains, half the X loads but fewer waves per grid.
-template<int Rows, int Steps>
+template<int Rows, int Steps, bool Paired = false>
 __global__ void __launch_bounds__(256) tiled(const Octet* __restrict__ q,
         const __half* __restrict__ d, const Inputs* __restrict__ x,
         float* __restrict__ y, int n) {
@@ -155,6 +208,13 @@ __global__ void __launch_bounds__(256) tiled(const Octet* __restrict__ q,
         for (int t = 0; t < Steps; ++t) {
             int k = base + 64*t;
             a[t] = x[k+lane];
+            if constexpr (Paired) {
+                __half scale[Rows];
+                load_pairs(q, d, n, row, k+lane, weights[t], scale);
+#pragma unroll
+                for (int r = 0; r < Rows; ++r) scales[t][r] = __half2float(scale[r]);
+                continue;
+            }
 #pragma unroll
             for (int r = 0; r < Rows; ++r) {
                 int i = first + r*n + k;
@@ -182,10 +242,19 @@ __global__ void __launch_bounds__(256) tiled(const Octet* __restrict__ q,
 }
 } // namespace plane_detail
 
-void repack_plane(void* gpu_raw, size_t bytes) {
+void repack_plane(void* gpu_raw, size_t bytes, int in) {
     using namespace plane_detail;
     if (!bytes || bytes % sizeof(QBlock)) throw std::runtime_error("invalid Q8 plane size");
-    const size_t blocks = bytes / sizeof(QBlock), chunk = std::min(blocks, size_t(65536));
+    const size_t blocks = bytes / sizeof(QBlock);
+    size_t chunk = std::min(blocks, size_t(65536));
+    if (paired) {
+        // Never split a row pair between staging copies. All validated MC
+        // matrices (including each LM shard) have even output counts.
+        if (in <= 0 || in%32 || blocks % (2*(in/32)))
+            throw std::runtime_error("invalid paired Q8 shape");
+        chunk -= chunk % (2*(in/32));
+        if (!chunk) throw std::runtime_error("Q8 row pair exceeds staging buffer");
+    }
     void* tmp = nullptr;
     HIP_OK(hipMalloc(&tmp, chunk*sizeof(QBlock) + blocks*sizeof(__half)));
     std::unique_ptr<void, decltype(&hipFree)> guard(tmp, &hipFree);
@@ -198,13 +267,18 @@ void repack_plane(void* gpu_raw, size_t bytes) {
         int count = int(std::min(chunk, blocks-i));
         HIP_OK(hipMemcpy(staging, static_cast<QBlock*>(gpu_raw)+i,
                          count*sizeof(QBlock), hipMemcpyDeviceToDevice));
-        split<<<(count+255)/256,256>>>(staging, q+4*i, scales+i, count);
+        if (paired)
+            split_pairs<<<(count/2+255)/256,256>>>(staging, reinterpret_cast<Pair*>(q+4*i),
+                reinterpret_cast<uint32_t*>(scales+i), in/32, count/2);
+        else
+            split<<<(count+255)/256,256>>>(staging, q+4*i, scales+i, count);
         HIP_OK(hipGetLastError());
     }
     HIP_OK(hipMemcpy(q+4*blocks, scales, blocks*sizeof(__half), hipMemcpyDeviceToDevice));
 }
 
-void q8_plane(const void* w, const float* x, float* y, int in, int out, hipStream_t s) {
+template<bool Paired>
+void launch_plane(const void* w, const float* x, float* y, int in, int out, hipStream_t s) {
     using namespace plane_detail;
     auto* q = static_cast<const Octet*>(w);
     auto* d = reinterpret_cast<const __half*>(q + size_t(out)*(in/8));
@@ -212,18 +286,23 @@ void q8_plane(const void* w, const float* x, float* y, int in, int out, hipStrea
     if (fast_mode && out >= 128 && !(out%8) && !(in%1024)) {
         if (fast_mode == 2 && out >= 3072 && !(out%16)) {
             if (in == 3072)
-                streamed<3072/8><<<out/16,256,0,s>>>(q,d,a,y);
+                streamed<3072/8, Paired><<<out/16,256,0,s>>>(q,d,a,y);
             else if (in == 4096)
-                streamed<4096/8><<<out/16,256,0,s>>>(q,d,a,y);
+                streamed<4096/8, Paired><<<out/16,256,0,s>>>(q,d,a,y);
             else
-                tiled<4,1><<<out/16,256,0,s>>>(q,d,a,y,in/8);
+                tiled<4,1,Paired><<<out/16,256,0,s>>>(q,d,a,y,in/8);
         } else {
-            tiled<2,2><<<out/8,256,0,s>>>(q,d,a,y,in/8);
+            tiled<2,2,Paired><<<out/8,256,0,s>>>(q,d,a,y,in/8);
         }
         return;
     }
-    if (out>=128 && !(out%8))
-        rows<2,2><<<(out+7)/8,256,0,s>>>(q,d,a,y,in/8,out);
+    if (Paired || (out>=128 && !(out%8)))
+        rows<2,2,Paired><<<(out+7)/8,256,0,s>>>(q,d,a,y,in/8,out);
     else
         rows<1,3><<<(out+3)/4,256,0,s>>>(q,d,a,y,in/8,out);
+}
+
+void q8_plane(const void* w, const float* x, float* y, int in, int out, hipStream_t s) {
+    if (plane_detail::paired) launch_plane<true>(w,x,y,in,out,s);
+    else launch_plane<false>(w,x,y,in,out,s);
 }

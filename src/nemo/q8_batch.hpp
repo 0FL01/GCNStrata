@@ -16,7 +16,7 @@ enum class Tile { Guarded, Full, DoubleBuffered, Expand768 };
 template<Tile Mode>
 constexpr bool double_buffered = Mode == Tile::DoubleBuffered || Mode == Tile::Expand768;
 
-template<bool Dpp, int Rows, int Tokens, Tile Mode, bool PartialTokens = false>
+template<bool Paired, bool Dpp, int Rows, int Tokens, Tile Mode, bool PartialTokens = false>
 __global__ void __launch_bounds__(double_buffered<Mode> ? 512 : 256)
 project(const Octet* __restrict__ q,
         const __half* __restrict__ d, const Inputs* __restrict__ x,
@@ -41,12 +41,23 @@ project(const Octet* __restrict__ q,
         const int k = base + lane;
         Octet weights[Rows];
         float scales[Rows];
+        if constexpr (Paired) {
+            // A guarded wave may be outside the matrix, but it must still
+            // publish its panel and participate in the block barriers.
+            if (Full || (k < cols && row < out)) {
+                __half scale[Rows];
+                plane_detail::load_pairs(q, d, cols, row, k, weights, scale);
 #pragma unroll
-        for (int r = 0; r < Rows; ++r) {
-            if (Full || (k < cols && row+r < out)) {
-                int i = (row+r)*cols + k;
-                weights[r] = q[i];
-                scales[r] = __half2float(d[i/4]);
+                for (int r = 0; r < Rows; ++r) scales[r] = __half2float(scale[r]);
+            }
+        } else {
+#pragma unroll
+            for (int r = 0; r < Rows; ++r) {
+                if (Full || (k < cols && row+r < out)) {
+                    int i = (row+r)*cols + k;
+                    weights[r] = q[i];
+                    scales[r] = __half2float(d[i/4]);
+                }
             }
         }
         if constexpr (buffered) {
@@ -113,7 +124,7 @@ project(const Octet* __restrict__ q,
     }
 }
 
-template<bool Dpp>
+template<bool Paired, bool Dpp>
 void launch(const void* w, const float* x, float* y, int in, int out, int n, hipStream_t s) {
     const int cols = in/8;
     auto* q = static_cast<const Octet*>(w);
@@ -123,29 +134,37 @@ void launch(const void* w, const float* x, float* y, int in, int out, int n, hip
         const dim3 grid(out/16,(n+7)/8);
         if (in%512 == 0) {
             if (n%8)
-                project<true,2,8,Tile::DoubleBuffered,true><<<grid,512,0,s>>>(q,d,a,y,cols,out,n);
+                project<Paired,true,2,8,Tile::DoubleBuffered,true><<<grid,512,0,s>>>(q,d,a,y,cols,out,n);
             else
-                project<true,2,8,Tile::DoubleBuffered><<<grid,512,0,s>>>(q,d,a,y,cols,out,n);
+                project<Paired,true,2,8,Tile::DoubleBuffered><<<grid,512,0,s>>>(q,d,a,y,cols,out,n);
             return;
         }
         if (in == 768 && out == 3072) {
             if (n%8)
-                project<true,2,8,Tile::Expand768,true><<<grid,512,0,s>>>(q,d,a,y,cols,out,n);
+                project<Paired,true,2,8,Tile::Expand768,true><<<grid,512,0,s>>>(q,d,a,y,cols,out,n);
             else
-                project<true,2,8,Tile::Expand768><<<grid,512,0,s>>>(q,d,a,y,cols,out,n);
+                project<Paired,true,2,8,Tile::Expand768><<<grid,512,0,s>>>(q,d,a,y,cols,out,n);
             return;
         }
     }
     if (out >= 128 && cols%64 == 0 && out%8 == 0 && n%8 == 0) {
-        project<Dpp,2,8,Tile::Full><<<dim3(out/8,n/8),256,0,s>>>(q,d,a,y,cols,out,n);
+        project<Paired,Dpp,2,8,Tile::Full><<<dim3(out/8,n/8),256,0,s>>>(q,d,a,y,cols,out,n);
     } else {
-        project<Dpp,1,4,Tile::Guarded><<<dim3((out+3)/4,(n+3)/4),256,0,s>>>(q,d,a,y,cols,out,n);
+        constexpr int rows = Paired ? 2 : 1;
+        const dim3 grid((out+4*rows-1)/(4*rows),(n+3)/4);
+        project<Paired,Dpp,rows,4,Tile::Guarded><<<grid,256,0,s>>>(q,d,a,y,cols,out,n);
     }
+}
+
+template<bool Paired>
+void dispatch(const void* w, const float* x, float* y, int in, int out, int n, hipStream_t s) {
+    if (use_dpp) launch<Paired,true>(w,x,y,in,out,n,s);
+    else launch<Paired,false>(w,x,y,in,out,n,s);
 }
 } // namespace batch_detail
 
 void q8_batch(const void* w, const float* x, float* y, int in, int out, int n, hipStream_t s) {
     if (n == 1) return q8_plane(w,x,y,in,out,s);
-    if (batch_detail::use_dpp) batch_detail::launch<true>(w,x,y,in,out,n,s);
-    else batch_detail::launch<false>(w,x,y,in,out,n,s);
+    if (plane_detail::paired) batch_detail::dispatch<true>(w,x,y,in,out,n,s);
+    else batch_detail::dispatch<false>(w,x,y,in,out,n,s);
 }

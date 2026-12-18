@@ -10,7 +10,7 @@ constexpr int projection_rows = channels + heads + steps * heads + nv;
 static_assert(nq % 8 == 0 && nk % 8 == 0 && (steps * nv) % 8 == 0 &&
               heads % 8 == 0 && (steps * heads) % 8 == 0 && nv % 8 == 0);
 
-template<int Rows>
+template<int Rows, bool Paired>
 __global__ void project(const void* wq, const void* wk, const void* wv,
                         const void* wd, const void* wb, const void* wg,
                         const plane_detail::Inputs* __restrict__ x,
@@ -40,9 +40,9 @@ __global__ void project(const void* wq, const void* wk, const void* wv,
     const auto* q = static_cast<const Octet*>(w);
     const auto* d = reinterpret_cast<const __half*>(q + count * n);
     if constexpr (Rows == 4) {
-        stream_four_rows<n>(q, d, x, y, base);
+        stream_four_rows<n, Paired>(q, d, x, y, base);
     } else {
         const int row = base + (threadIdx.x / 64) * Rows;
-        project_rows<Rows, 2>(q, d, x, y, n, row);
+        project_rows<Rows, 2, Paired>(q, d, x, y, n, row);
     }
 }

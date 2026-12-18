@@ -23,6 +23,7 @@ struct Model {
         return file_.base + start + lookup(full_name).offset;
     }
     bool is_q8(const std::string& name) const { return lookup(name).type == 8; }
+    int input_width(const std::string& name) const { return int(lookup(name).shape.at(0)); }
     size_t bytes(const std::string& full_name) const {
         return strata::tensor_payload_bytes(lookup(full_name));
     }

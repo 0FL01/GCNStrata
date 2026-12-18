@@ -473,17 +473,24 @@ struct DSA {
         work = l.workspace(work_slots);
     }
 
+    template<bool append_only, bool Paired>
+    void project_fused(const float* x, bool sparse, hipStream_t s) {
+        using namespace dsa_detail;
+        // Unpaired append uses a full wave per row on the small cache grid.
+        constexpr int rows = append_only && !Paired ? 1 : 2;
+        const int count = append_only ? cache_rows : dense_rows + (sparse ? ih*idim + ih : 0);
+        project<append_only, rows, Paired><<<(count+4*rows-1)/(4*rows),256,0,s>>>(
+            wk, wv, wik, wq, wiq, wiw, x, qin, kv, ik, q, iq, iw);
+    }
+
     template<bool append_only>
     void project_cache(const float* x, int pos, hipStream_t s) {
         using namespace dsa_detail;
         const bool sparse = !append_only && pos >= top;
         if (fuse_projection) {
             if (sparse) norm_query<<<1,256,0,s>>>(x, qn, qb, qin);
-            // Give the small MTP cache-only grid a full wave per row.
-            constexpr int rows = append_only ? 1 : 2;
-            const int count = append_only ? cache_rows : dense_rows + (sparse ? ih*idim + ih : 0);
-            project<append_only, rows><<<(count+4*rows-1)/(4*rows),256,0,s>>>(
-                wk, wv, wik, wq, wiq, wiw, x, qin, kv, ik, q, iq, iw);
+            if (plane_detail::paired) project_fused<append_only, true>(x, sparse, s);
+            else project_fused<append_only, false>(x, sparse, s);
         } else {
             if (!append_only) q8(wq, x, q, width, heads*dim, s);
             q8(wk, x, kv, width, dim, s);
