@@ -211,15 +211,17 @@ template<int Blocks> struct ActivationRow {
     float scale[Blocks];
 };
 
+// Lab only: NEMO_FQ_MOE=1 drops the low digit (single-digit A8 activations).
+const int fq_moe_single = std::getenv("NEMO_FQ_MOE") != nullptr;
 template<int Blocks, bool plane>
-__global__ void pack(const float* x, Packed* dst) {
+__global__ void pack(const float* x, Packed* dst, int single) {
     int i = blockIdx.x * 64 + threadIdx.x;
     float v = x[i], m = fabsf(v);
 #pragma unroll
     for (int d = 16; d; d >>= 1) m = fmaxf(m, __shfl_xor(m, d, 64));
     float z = m > 0.f ? v * (127.f / m) : 0.f;
     float h = nearbyintf(z);
-    int l = int(nearbyintf((z - h) * 254.f));
+    int l = single ? 0 : int(nearbyintf((z - h) * 254.f));
     int shift = 8 * (i & 3);
     unsigned a = (unsigned(int(h)) & 255u) << shift;
     unsigned b = (unsigned(l) & 255u) << shift;
@@ -450,7 +452,7 @@ template<bool plane>
 void project_pair(const void* up, const void* down, const int* ids, const float* z,
                   Packed* p, float* h, float* rows, int n, hipStream_t s) {
 #ifndef NEMO_MOE_FP32
-    pack<latent/32, plane><<<n*latent/64, 64, 0, s>>>(z, p);
+    pack<latent/32, plane><<<n*latent/64, 64, 0, s>>>(z, p, fq_moe_single);
     HIP_OK(hipGetLastError());
     if (plane && n == 1) {
         mx_single::project_rows<true><<<dim3(hidden/mx_single::tile<true>, picks),
@@ -463,7 +465,7 @@ void project_pair(const void* up, const void* down, const int* ids, const float*
     }
     HIP_OK(hipGetLastError());
 #ifndef NEMO_MOE_FP32
-    pack<hidden/32, plane><<<n*picks*hidden/64, 64, 0, s>>>(h, p);
+    pack<hidden/32, plane><<<n*picks*hidden/64, 64, 0, s>>>(h, p, fq_moe_single);
     HIP_OK(hipGetLastError());
     if (plane && n == 1) {
         mx_single::project_rows<false><<<dim3(latent/mx_single::tile<false>, picks),

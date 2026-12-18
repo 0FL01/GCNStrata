@@ -117,9 +117,63 @@ __global__ void q8_rows(const QBlock* __restrict__ w, const float* __restrict__ 
     for (int d = 32; d; d >>= 1) acc += __shfl_down(acc, d, 64);
     if (!lane) out[row] = acc;
 }
+
+// Lab only: fake-quantize dense Q8 activations (quantize, dequantize, then the
+// unchanged FP32 kernels). NEMO_FQ=1 A8 G32, 2 two-digit A16 G32, 3 A8 G16,
+// 4 FP16, 5 BF16. Vocabulary head excluded.
+namespace fq_detail {
+const int mode = [] { const char* m = std::getenv("NEMO_FQ"); return m ? std::atoi(m) : 0; }();
+__global__ void apply(const float* __restrict__ x, float* __restrict__ y, int count, int mode) {
+    int i = blockIdx.x*256 + threadIdx.x;
+    float v = i < count ? x[i] : 0.f, m = fabsf(v);
+    const int group = mode == 3 ? 16 : 32;
+    for (int d = group/2; d; d >>= 1) m = fmaxf(m, __shfl_xor(m, d, 64));
+    float r = v;
+    if (mode == 1 || mode == 3) {
+        float z = m > 0.f ? v * (127.f / m) : 0.f;
+        r = nearbyintf(z) * (m / 127.f);
+    } else if (mode == 2) {
+        float z = m > 0.f ? v * (127.f / m) : 0.f, h = nearbyintf(z);
+        float l = nearbyintf((z - h) * 254.f);
+        r = (254.f*h + l) * (m / (127.f*254.f));
+    } else if (mode == 4) r = __half2float(__float2half_rn(v));
+    else if (mode == 6) r = __uint_as_float(__float_as_uint(v) & 0xffffff80u); // 16-bit mantissa control
+    else if (mode == 7) r = v * (1.f + 1e-6f); // tiny scale control
+    else if (mode == 5) { unsigned u = __float_as_uint(v); u = (u + 0x7fffu + ((u >> 16) & 1u)) & 0xffff0000u; r = __uint_as_float(u); }
+    if (i < count) y[i] = r;
+}
+std::mutex lock;
+std::vector<std::pair<hipStream_t,float*>> buffers;
+// Category bitmask by shape (NEMO_FQ_CATS, default all): 1 small out<=128,
+// 2 GDP main (3072->3072/4608/1536, 1536->3072), 4 MoE latent (768 in/out),
+// 8 wide (>=4096 in/out: shared expert, dense FFN), 16 DSA 512, 32 other.
+const int cats = [] { const char* m = std::getenv("NEMO_FQ_CATS"); return m ? std::atoi(m) : 63; }();
+int category(int in, int out) {
+    if (out <= 128) return 1;
+    if ((in == 3072 && (out == 3072 || out == 4608 || out == 1536)) || (in == 1536 && out == 3072)) return 2;
+    if (in == 768 || out == 768) return 4;
+    if (in >= 4096 || out >= 4096) return 8;
+    if (in == 512 || out == 512) return 16;
+    return 32;
+}
+const float* filter(const float* x, int in, int n, hipStream_t s, int out = 0) {
+    if (!mode || !(cats & category(in, out))) return x;
+    float* buf = nullptr;
+    {
+        std::lock_guard<std::mutex> g(lock);
+        for (auto& [st,b] : buffers) if (st == s) buf = b;
+        if (!buf) { if (hipMalloc(&buf, size_t(256)*12288*4) != hipSuccess) throw std::runtime_error("fq alloc"); buffers.push_back({s,buf}); }
+    }
+    int count = in*n;
+    if (count > 256*12288) throw std::runtime_error("fq size");
+    apply<<<(count+255)/256, 256, 0, s>>>(x, buf, count, mode);
+    return buf;
+}
+}
 #include "q8_plane.hpp"
 #include "q8_batch.hpp"
 void q8(const void* w, const float* x, float* y, int in, int out, hipStream_t s) {
+    if (out != vocab) x = fq_detail::filter(x, in, 1, s, out);
     if (planes) return q8_plane(w,x,y,in,out,s);
     q8_rows<<<(out+3)/4,256,0,s>>>(static_cast<const QBlock*>(w),x,y,in/32,out);
 }
@@ -178,6 +232,8 @@ struct Residual {
 const char* trace = std::getenv("NEMO_TRACE");
 void dump(int pos, const char* tag, int idx, const float* p, int n, hipStream_t s) {
     if (!trace) return;
+    static const char* only = std::getenv("NEMO_TRACE_TAGS");
+    if (only && !std::strstr(only, tag)) return;
     char name[80];
     if (idx<0) snprintf(name,sizeof name,"/p%03d_%s.f32",pos,tag);
     else snprintf(name,sizeof name,"/p%03d_%s%02d.f32",pos,tag,idx);

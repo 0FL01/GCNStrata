@@ -320,7 +320,7 @@ void mx_batch_pair(const void* up, const void* down, BatchScratch& b, int n, hip
     }
     // Always pack scratch in planes; Plane selects only the resident bank format.
     dim3 ug(hidden/32, limit), dg(latent/mx_down_rows, limit);
-    pack<latent/32, true><<<n*latent/64, 64, 0, s>>>(b.z, b.packed);
+    pack<latent/32, true><<<n*latent/64, 64, 0, s>>>(b.z, b.packed, fq_moe_single);
     HIP_OK(hipGetLastError());
     if constexpr (Plane) {
         const int glimit = group_bound(count);
@@ -330,7 +330,7 @@ void mx_batch_pair(const void* up, const void* down, BatchScratch& b, int n, hip
     } else
         mx_project_batch<true, Plane><<<ug, 128, 0, s>>>(up, b.tiles, b.packed, b.h);
     HIP_OK(hipGetLastError());
-    pack<hidden/32, true><<<count*hidden/64, 64, 0, s>>>(b.h, b.packed);
+    pack<hidden/32, true><<<count*hidden/64, 64, 0, s>>>(b.h, b.packed, fq_moe_single);
     HIP_OK(hipGetLastError());
     if constexpr (Plane)
         mx_ws_down<<<dim3(latent/mx_down_rows, group_bound(count)), mx_down_threads, 0, s>>>(

@@ -147,6 +147,7 @@ project(const Pair* __restrict__ q,
 // Packed planes only. In raw Q8 mode the scheduler runs scalar q8() per token.
 void q8_batch(const void* w, const float* x, float* y, int in, int out, int n, hipStream_t s) {
     using namespace batch_detail;
+    x = fq_detail::filter(x, in, n, s, out);
     if (n == 1) return q8_plane(w,x,y,in,out,s);
     const int cols = in/8;
     auto* q = static_cast<const Pair*>(w);
