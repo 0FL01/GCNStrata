@@ -300,6 +300,25 @@ class OracleTests(Fixture):
                     self.assertEqual(engine.sample(0, 1, 1, i), token)
                     self.assertEqual((engine.drafts_offered, engine.drafts_accepted), counters)
 
+    def test_capacity_replay(self):
+        from tools.nemo_oracle import retrieval
+
+        def run(rejection='ERR full', target='a', draft='b'):
+            reply = Mock(side_effect=['a'*64, 'b'*64, rejection, 'a'*64, 'b'*64,
+                                      target*64, draft*64])
+            exchange = Mock(side_effect=[('OK', 2), ('OK', 2)])
+            engine = SimpleNamespace(_round_trip=reply, _exchange=exchange)
+            with patch.dict(os.environ, NEMO_MTP='1'), patch.object(retrieval, 'report'):
+                retrieval.check_capacity(engine, [1, 2], [3, 4])
+            self.assertEqual([x.args[0] for x in exchange.call_args_list], ['P 1 2', 'P 1 2 3 4'])
+
+        run()
+        with self.assertRaisesRegex(RuntimeError, 'past capacity'):
+            run(rejection='T 3')
+        for change in ({'target': 'c'}, {'draft': 'c'}):
+            with self.assertRaisesRegex(RuntimeError, 'bulk tail'):
+                run(**change)
+
     def test_retrieval_segment_hashes(self):
         from tools.nemo_oracle import retrieval
 
@@ -307,7 +326,7 @@ class OracleTests(Fixture):
             a, b, follow = [1097, 2], [1098, 2], [1099, 2]
             segments = [a, b, sampled, sampled, a, follow]
             stream = chain(chain.from_iterable(segments), repeat(tail))
-            engine = SimpleNamespace(ctx=4096, sample=Mock(side_effect=stream))
+            engine = SimpleNamespace(ctx=4096, sample=Mock(side_effect=stream), drafts_accepted=0, drafts_offered=0)
             questions = [([i], answer) for i, answer in enumerate('abc')]
 
             def prefill(engine, name, ids, reused, cancel=False):

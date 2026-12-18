@@ -8,6 +8,8 @@ Supply enough UTF-8 English prose for the context. No cycling or downloads.
 One engine and one fill per invocation. Compare filled.sha256 across runs with
 NEMO_MTP, NEMO_CHAIN, NEMO_BRANCH and NEMO_SPLIT_HEAD set as desired. The
 hash covers all generated IDs, including reasoning, EOS and the capacity tail.
+Use --state to re-prefill the actual generated tail as a batch and compare
+committed target and draft digests. The extra digest reads are not timed.
 Timings are synchronous native protocol round trips including IPC, not GPU time.
 """
 
@@ -23,7 +25,7 @@ from time import perf_counter_ns
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from serve.nemo.chat import Output, render
-from serve.nemo.engine import Engine
+from serve.nemo.engine import COMMAND_TIMEOUT_S, Engine
 from serve.nemo.tekken import Tekken
 
 
@@ -123,6 +125,7 @@ def decode(engine, tok, name, limit, expected=None, failures=None, *, seeded=Fal
     ids, text = [], []
     start = perf_counter_ns()
     for i in range(limit):
+        before = engine.drafts_accepted
         token = engine.sample(0.7, 0.95, 40, 1729 + i, 0.01) if seeded else engine.sample(0, 1, 1, 0)
         ids.append(token)
         text.extend(d.get('content', '') for d in output.feed(token))
@@ -132,14 +135,36 @@ def decode(engine, tok, name, limit, expected=None, failures=None, *, seeded=Fal
     text.extend(d.get('content', '') for d in output.finish())
     answer = ''.join(text).strip()
     report(name, generated=len(ids), sha256=token_hash(ids), seconds=elapsed, tps=round(len(ids) / elapsed, 2),
-           eos=ids[-1] == tok.eos, expected=expected, content=answer[:96])
+           eos=ids[-1] == tok.eos, expected=expected, content=answer[:96],
+           offered=engine.drafts_offered, accepted=engine.drafts_accepted,
+           final_hit=engine.drafts_accepted > before)
     if expected is not None and (ids[-1] != tok.eos or answer != expected):
         failures.append(name)
     check(not output.stopped, f'{name}: unexpected tool call')
     return ids
 
 
-def probe(engine, tok, source, prefix, questions, cursor):
+def check_capacity(engine, prompt, tail):
+    def state():
+        def digest(command):
+            value = engine._round_trip(command, COMMAND_TIMEOUT_S).strip()
+            check(len(value) == 64 and all(c in '0123456789abcdef' for c in value), 'missing digest')
+            return value
+
+        return digest(b'D\n'), digest(b'J\n') if 'NEMO_MTP' in os.environ else None
+
+    decoded = state()
+    check(engine._round_trip(b'S 0 1 1 0\n', COMMAND_TIMEOUT_S).startswith('ERR '), 'accepted a sample past capacity')
+    check(state() == decoded, 'rejected sample changed committed state')
+    # Explicitly rewind first. Re-submitting the entire prefix at once would
+    # reuse every row and never recompute the speculative suffix in bulk.
+    prefill(engine, 'rewind_tail', prompt, len(prompt))
+    prefill(engine, 'bulk_tail', prompt + tail, len(prompt))
+    check(state() == decoded, 'bulk tail differs from single-row decode')
+    report('capacity_state', target=decoded[0], draft=decoded[1])
+
+
+def probe(engine, tok, source, prefix, questions, cursor, *, state=False):
     failures = []
     segments = []
 
@@ -190,6 +215,8 @@ def probe(engine, tok, source, prefix, questions, cursor):
     report('filled', prompt=len(prompt), output=len(tail), total=engine.ctx, failed_retrieval=failures,
            sha256=digest, capacity_sha256=token_hash(tail))
     check(not failures, f'retrieval failed: {failures}')
+    if state:
+        check_capacity(engine, prompt, tail)
     report('pass', sha256=digest)
 
 
@@ -199,7 +226,10 @@ def main():
     parser.add_argument('--model', required=True)
     parser.add_argument('--corpus', type=Path, required=True)
     parser.add_argument('--ctx', type=int, default=350000)
+    parser.add_argument('--state', action='store_true', help='compare terminal state against bulk replay')
     args = parser.parse_args()
+    if args.state:
+        os.environ['NEMO_STATE_TEST'] = '1'
     if not 4096 <= args.ctx <= 350000:
         parser.error('expected 4096 <= ctx <= 350000')
     tok = Tekken(args.model)
@@ -210,7 +240,7 @@ def main():
     report('input', ctx=args.ctx, corpus_sha256=hashlib.sha256(prose.encode()).hexdigest())
     prepared = document(tok, source, args.ctx)
     with closing(Engine(args.engine, args.model, args.ctx)) as engine:
-        probe(engine, tok, source, *prepared)
+        probe(engine, tok, source, *prepared, state=args.state)
 
 
 if __name__ == '__main__':
