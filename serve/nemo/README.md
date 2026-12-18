@@ -14,7 +14,8 @@ require `Authorization: Bearer …` or `X-Api-Key` (comma-separated keys are
 accepted). Prefer the environment over `--api-key` to avoid exposing a key in
 process listings. Non-loopback binding requires a key; use a TLS proxy for
 network traffic. `/health` is public and indicates subprocess liveness, not
-inference success. The adapter does not log requests or forward engine stderr.
+inference success. The adapter never logs request or response bodies, headers, raw native stderr
+or error details. See [progress](#operator-progress) for operational events.
 
 For production, run `python3 -m serve.nemo --config /configs/nemo.json` with
 one `STRATA_API_KEY` supplied by the service environment. No CLI overrides,
@@ -89,6 +90,37 @@ or unknown `NEMO_*` setting fails startup. Allow sufficient memlock for the
   token counts. Response `timings` measure synchronous P/C/S command round trips
   including IPC, not device-only execution. `usage.prompt_tokens_details.cached_tokens`
   reports the backend's reused count.
+
+## Operator progress
+
+`--config` enables request logs on stderr. On amude use `./stratactl logs --follow`
+or `./logs.sh --follow` from `~/strata`. For standalone `--model ... --engine ...`
+add `--log-progress` explicitly. Drain stderr when capturing it in a subprocess.
+A bounded background writer drops events if the sink stalls (256 queued
+lines); inference and cancellation never wait for the operator.
+
+- `[REQ] #N` is an admitted chat, with a process-local number (not an API ID).
+  `pending` counts other admitted jobs, including any running one. `[START]`
+  marks slot acquisition; `queue_s` excludes body parsing and tokenization.
+- `[PP] pos=X/Y` is the committed cursor at a native chunk boundary, **not**
+  fresh work. `chunk_tps` uses consecutive cursors. The engine first reports
+  exact reuse on completion: `[CACHE] mode=cold|continue|restore` and final
+  `[PP] pp_tps` (fresh input only, zero for full reuse). `restore` means a
+  saved ancestor rather than continuation at the previous cursor.
+- `[THINK]` and `[DECODE]` mark the current phase, first seen and then every
+  128 draws or 2 seconds at a draw boundary. `tg_tps` is cumulative target
+  draws divided by synchronous sampling time across both phases, **not**
+  accepted drafts added to output. `mtp` is accepted/offered. `reasoning`
+  counts the reasoning payload, excluding control markers.
+- `[DONE]`, `[CANCEL]` or `[ERROR]` terminates the record. `ttft_s` measures
+  handler entry to first native sample (not first visible text); zero if none.
+  For SSE, `first_delta_s` is time to the first successful payload delta
+  write (excluding role and heartbeat). `total_s` includes queueing and
+  response writes up to the event. Access
+  probes and requests rejected before admission are not logged.
+- Authenticated `GET /metrics` adds `live.progress` while a slot is occupied,
+  refreshed at chunk and phase boundaries and every 16 generated tokens.
+  `requests` still describes the last completed inference, not live work.
 
 ## Admission and recovery
 

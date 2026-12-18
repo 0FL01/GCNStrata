@@ -14,6 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from .chat import EngineError, Invalid, Output, dumps, render, require, tool_policy
 from .engine import Cancelled
+from .progress import Progress
 
 
 KEEPALIVE_S = 10.0
@@ -38,7 +39,8 @@ class Server(ThreadingHTTPServer):
         self.jobs = {}
         self.total = 0
         self.latest = None
-        self.active_prompt = None
+        self.progress = None
+        self.log_progress = None
         self.mutex = threading.Lock()
         self.stopping = threading.Event()
         super().__init__(address, Handler)
@@ -51,21 +53,21 @@ class Server(ThreadingHTTPServer):
                 'api_key': bool(self.keys), 'images': False}
 
     @contextmanager
-    def slot(self, size, check):
+    def slot(self, check, progress):
         with self.engine.session(check) as engine:
             with self.mutex:
-                self.active_prompt = size
+                self.progress = progress
             try:
                 yield engine
             finally:
                 with self.mutex:
-                    self.active_prompt = None
+                    self.progress = None
 
     def slots(self):
         if not self.health()['loaded']:
             return []
         with self.mutex:
-            size = self.active_prompt
+            size = self.progress.prompt if self.progress else None
             return [{'id': 0, 'n_ctx': self.engine.ctx, 'is_processing': size is not None,
                      'n_prompt_tokens': size if size is not None else (self.latest or {}).get('prompt_total', 0)}]
 
@@ -74,9 +76,11 @@ class Server(ThreadingHTTPServer):
         with self.mutex:
             admitted = len(self.jobs) + self.preparing
             running = int(self.engine.lock.locked())
+            live = {'state': 'busy' if admitted else 'idle', 'running': running, 'queued': admitted - running}
+            if self.progress:
+                live['progress'] = self.progress.live
             return {'engine': {'context': self.engine.ctx}, 'totals': {'requests': self.total},
-                    'live': {'state': 'busy' if admitted else 'idle', 'running': running,
-                             'queued': admitted - running},
+                    'live': live,
                     'requests': [self.latest] if self.latest else []}
 
     def process_request(self, request, client_address):
@@ -115,6 +119,9 @@ class Server(ThreadingHTTPServer):
         else:
             self.engine.proc.kill()
         super().server_close()
+        if self.log_progress is not None:
+            self.log_progress.close()
+            self.log_progress = None
 
     def handle_error(self, request, client_address):
         # Never dump raw request lines, headers, prompts or backend diagnostics.
@@ -270,9 +277,10 @@ class Handler(BaseHTTPRequestHandler):
         self.cancel = threading.Event()
         self.peer = select.poll()
         self.peer.register(self.connection, select.POLLIN if request.get('stream') else 0)
-        return ids, settings
+        return ids, settings, request.get('reasoning_effort') or 'high'
 
     def do_POST(self):
+        received = time.monotonic()
         if not self.authorized():
             return
         path = self.path.partition('?')[0]
@@ -298,7 +306,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.error(429, 'server busy')
                 return
             try:
-                ids, settings = self.prepare()
+                ids, settings, effort = self.prepare()
             except BaseException:
                 with self.server.mutex:
                     self.server.preparing -= 1
@@ -313,12 +321,25 @@ class Handler(BaseHTTPRequestHandler):
             self.server.preparing -= 1
             self.server.jobs[self.job_id] = self.cancel
             self.server.total += 1
+            number = self.server.total
+            pending = len(self.server.jobs) - 1
+        progress = Progress(number, received, len(ids), self.server.log_progress)
         try:
-            self.complete(ids, *settings)
+            finish = self.complete(ids, progress, effort, pending, *settings)
         except Cancelled:
+            progress.end('CANCEL', f'stage={progress.stage}')
             self.error(409, 'request cancelled')
         except EngineError:
+            progress.end('ERROR', f'stage={progress.stage} code=502')
             self.error(502, 'native engine failed')
+        except OSError:
+            progress.end('CANCEL', f'stage={progress.stage} cause=connection')
+            raise
+        except Exception:
+            progress.end('ERROR', f'stage={progress.stage} cause=internal')
+            raise
+        else:
+            progress.end('DONE', f'finish={finish}')
         finally:
             with self.server.mutex:
                 del self.server.jobs[self.job_id]
@@ -365,7 +386,10 @@ class Handler(BaseHTTPRequestHandler):
                 if self.peer.poll(10):
                     raise ConnectionAbortedError()
 
-    def complete(self, ids, limit, temp, top_p, top_k, min_p, rng, stops, stream, include_usage, allow_tools):
+    def complete(self, ids, progress, effort, pending, limit, temp, top_p, top_k, min_p, rng,
+                 stops, stream, include_usage, allow_tools):
+        progress.log('REQ', f'prompt={len(ids)} effort={effort} stream={int(stream)} '
+                            f'limit={limit} pending={pending}')
         base = {'id': self.job_id, 'model': self.server.model, 'created': int(time.time()),
                 'object': 'chat.completion.chunk' if stream else 'chat.completion'}
         content, reasoning, calls = [], [], []
@@ -376,6 +400,8 @@ class Handler(BaseHTTPRequestHandler):
                 choice = {'index': 0, 'delta': delta, 'finish_reason': finish}
                 with self.comment_lock:
                     self.event({**base, 'choices': [choice]})
+                    if progress.first_delta is None and delta and 'role' not in delta:
+                        progress.first_delta = time.monotonic() - progress.started
             elif 'content' in delta:
                 content.append(delta['content'])
             elif 'reasoning_content' in delta:
@@ -392,18 +418,26 @@ class Handler(BaseHTTPRequestHandler):
             self.comment_lock = threading.Lock()
             self.streaming = True
             emit({'role': 'assistant'})
-        with self.keepalive(), self.server.slot(len(ids), self.check) as engine:
+        queued_at = time.monotonic()
+        with self.keepalive(), self.server.slot(self.check, progress) as engine:
+            progress.start(queued_at)
+            previous = engine.position
             started = time.monotonic()
-            reused = engine.prefill(ids, self.check)
+            reused = engine.prefill(ids, self.check, progress.more)
             prompt_s = time.monotonic() - started
+            progress.prefilled(reused, previous, prompt_s)
             decode_s = 0.0
             for count in range(1, limit + 1):
                 self.check()
                 started = time.monotonic()
                 token = engine.sample(temp, top_p, top_k, rng.getrandbits(63), min_p)
-                decode_s += time.monotonic() - started
+                now = time.monotonic()
+                decode_s += now - started
+                progress.sampled(count, decode_s, now, engine)
                 self.check()
-                for delta in output.feed(token):
+                deltas = output.feed(token)
+                progress.decoded(output.mode == 'reasoning', output.reasoning_tokens, now)
+                for delta in deltas:
                     emit(delta)
                 if output.done:
                     break
@@ -418,6 +452,7 @@ class Handler(BaseHTTPRequestHandler):
                                       'engine_generated': count, 'output_tokens': count,
                                       'drafts_offered': offered, 'drafts_accepted': accepted,
                                       'reasoning_tokens': output.reasoning_tokens, 'reasoning_recoveries': 0}
+        progress.stage = 'response'
         timings = {'prompt_n': fresh, 'cache_n': reused, 'predicted_n': count,
                    'draft_n': offered, 'draft_n_accepted': accepted,
                    'prompt_ms': prompt_s * 1000, 'predicted_ms': decode_s * 1000,
@@ -440,3 +475,4 @@ class Handler(BaseHTTPRequestHandler):
                 message['tool_calls'] = calls
             choice = {'index': 0, 'message': message, 'finish_reason': finish}
             self.reply({**base, 'choices': [choice], 'usage': usage, 'timings': timings})
+        return finish

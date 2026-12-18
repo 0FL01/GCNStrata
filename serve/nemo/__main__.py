@@ -11,6 +11,7 @@ from contextlib import closing
 
 from .chat import EngineError
 from .engine import Engine
+from .progress import ProgressLog
 from .server import Server, unique_object
 from .tekken import Tekken
 
@@ -90,6 +91,7 @@ def parse_args(argv=None):
     parser.add_argument('--host')
     parser.add_argument('--port', type=int)
     parser.add_argument('--model-id')
+    parser.add_argument('--log-progress', action='store_true', help='emit content-free request progress to stderr')
     parser.add_argument('--api-key', help='comma-separated keys (prefer STRATA_API_KEY)')
     args = parser.parse_args(argv)
     if hasattr(args, 'config'):
@@ -106,6 +108,7 @@ def parse_args(argv=None):
             production_policy(os.environ)
         except ValueError as exc:
             parser.error(str(exc))
+        args.log_progress = True
         return args, [key]
 
     if not hasattr(args, 'model') or not hasattr(args, 'engine'):
@@ -144,6 +147,8 @@ def main():
         tok = Tekken(args.model)
         with closing(Engine(args.engine, args.model, args.ctx)) as engine:
             with StrataServer((args.host, args.port), engine, tok, args.model_id, keys) as server:
+                if getattr(args, 'log_progress', False):
+                    server.log_progress = ProgressLog()
                 print(f'NemoChonk ready on port {server.server_port}', file=sys.stderr, flush=True)
                 server.serve_forever()
     except KeyboardInterrupt:

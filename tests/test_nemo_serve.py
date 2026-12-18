@@ -637,7 +637,8 @@ class ConfigTests(Fixture):
             parse_args(self.argv)  # matching explicit options are also valid
         self.assertEqual(keys, ['fixture'])
         self.assertEqual(vars(args), dict(engine='/qualified-strata', model=str(self.model),
-                                         model_id='mistral-5-nano', ctx=350000, host='0.0.0.0', port=8080))
+                                         model_id='mistral-5-nano', ctx=350000, host='0.0.0.0', port=8080,
+                                         log_progress=True))
 
     def rejected(self, extra=(), key='fixture'):
         env = {} if key is None else {'STRATA_API_KEY': key}
@@ -648,7 +649,7 @@ class ConfigTests(Fixture):
     def test_config_exclusive_and_authenticated(self):
         for key in (None, '', '  ', 'a,b', 'a\nb'):
             self.rejected(key=key)
-        for extra in (self.argv, ['--port', '8080'], ['--api-key', 'fixture'], ['--model', '/other']):
+        for extra in (self.argv, ['--log-progress'], ['--port', '8080'], ['--api-key', 'fixture'], ['--model', '/other']):
             self.rejected(extra)
 
     def test_production_rejects_unqualified_native_options(self):

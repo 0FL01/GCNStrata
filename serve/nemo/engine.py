@@ -21,6 +21,7 @@ class Cancelled(Exception):
 class Engine:
     def __init__(self, binary, model, ctx):
         self.ctx = ctx
+        self.position = 0
         self.drafts_offered = self.drafts_accepted = 0
         self._stats_reply = None
         self.lock = threading.Lock()
@@ -129,12 +130,15 @@ class Engine:
             # The next P supplies a full prompt, allowing safe native prefix reuse.
             self.lock.release()
 
-    def prefill(self, ids, check):
+    def prefill(self, ids, check, progress=None):
         kind, value = self._exchange('P ' + ' '.join(map(str, ids)))
         while kind == 'MORE':
             # Native is parked waiting for C or X. Drain the reset reply before
             # releasing the session, including on disconnect or shutdown.
             try:
+                self.position = value
+                if progress is not None:
+                    progress(value)
                 check()
             except BaseException:
                 if self._exchange('X') != ('OK', 0):
@@ -143,6 +147,7 @@ class Engine:
             kind, value = self._exchange('C')
         if kind != 'OK' or value > len(ids):
             raise EngineError()
+        self.position = len(ids)
         return value
 
     def sample(self, temperature, top_p, top_k, seed, min_p=0.0):
@@ -152,4 +157,5 @@ class Engine:
         kind, token = self._exchange(command)
         if kind != 'T':
             raise EngineError()
+        self.position += 1
         return token
