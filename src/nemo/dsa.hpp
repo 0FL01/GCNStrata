@@ -225,6 +225,50 @@ __global__ void choose(const unsigned* hist, int blocks, unsigned* state, int sh
     }
 }
 
+// Single long query: split the histogram rows over 16 wave64s. A lane
+// owns four adjacent bins; the final wave scans groups in descending order
+// and resolves the winning group locally. No cross-CTA synchronization.
+__global__ __launch_bounds__(1024) void choose_long56(const unsigned* hist, int blocks,
+                                                     unsigned* state, int shift) {
+    using Four = unsigned __attribute__((ext_vector_type(4)));
+    __shared__ Four partial[16][64];
+    const int wave = threadIdx.x >> 6, lane = threadIdx.x & 63;
+    const int group = 63 - lane;
+    Four counts = {};
+#pragma unroll 4
+    for (int b = wave; b < blocks; b += 16) {
+        Four v;
+        __builtin_memcpy(&v, hist + b*256 + group*4, sizeof(v));
+        counts += v;
+    }
+    partial[wave][lane] = counts;
+    __syncthreads();
+    if (wave) return;
+#pragma unroll
+    for (int w = 1; w < 16; ++w) counts += partial[w][lane];
+    const unsigned total = counts[0] + counts[1] + counts[2] + counts[3];
+    unsigned end = total;
+#pragma unroll
+    for (int i = 1; i < 64; i *= 2) {
+        const unsigned a = __shfl_up(end, i, 64);
+        if (lane >= i) end += a;
+    }
+    const unsigned rank = shift == 24 ? top : state[1];
+    unsigned before = end - total;
+    if (before < rank && rank <= end) {
+#pragma unroll
+        for (int j = 3; j >= 0; --j) {
+            if (rank <= before + counts[j]) {
+                const unsigned bin = group*4 + j;
+                state[0] = (shift == 24 ? 0u : state[0]) | (bin << shift);
+                state[1] = rank - before;
+                break;
+            }
+            before += counts[j];
+        }
+    }
+}
+
 // Compact the two sets separately, each in position order. state[1] is
 // precisely the number of earliest threshold ties needed to complete top-k.
 template<bool emit>
@@ -368,6 +412,7 @@ __global__ void merge(const float* partial, int max_tiles, float* out, int count
 #include "dsa_projection.hpp"
 
 const bool tiled_score = std::getenv("NEMO_DSA_TILE") != nullptr;
+const bool long56 = std::getenv("NEMO_LONG56") != nullptr;
 const bool striped_radix = std::getenv("NEMO_DSA_RADIX") != nullptr;
 } // namespace dsa_detail
 
@@ -471,7 +516,10 @@ struct DSA {
         for (int shift = 24; shift >= 0; shift -= 8) {
             if (hot) histogram<8><<<dim3(blocks,rows),256,0,s>>>(keys, first, hist, state, shift, pitch);
             else histogram<1><<<dim3(blocks,rows),256,0,s>>>(keys, first, hist, state, shift, pitch);
-            choose<<<rows,256,0,s>>>(hist, blocks, state, shift);
+            if (long56 && rows == 1 && last >= 32768)
+                choose_long56<<<1,1024,0,s>>>(hist, blocks, state, shift);
+            else
+                choose<<<rows,256,0,s>>>(hist, blocks, state, shift);
         }
         // Histogram storage is dead and has >=512 words per sparse row.
         const dim3 grid(256,rows);
