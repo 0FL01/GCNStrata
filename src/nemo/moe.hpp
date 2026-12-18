@@ -177,6 +177,39 @@ __global__ void select_experts(const float* logits, const float* bias, int* ids,
                       weights + blockIdx.x * picks, threadIdx.x);
 }
 
+// Single-token raw FP32 router: one wave per expert exactly as gate_logits,
+// four experts per CTA; the last CTA to finish selects the experts.
+__global__ void __launch_bounds__(256)
+route_raw(const float* __restrict__ gate, const float* __restrict__ x, float* logits,
+          const float* __restrict__ bias, int* ids, float* weights, unsigned* counter) {
+    using gate_detail::Quad;
+    __shared__ bool last;
+    const int t = threadIdx.x, lane = t & 63, expert = blockIdx.x * 4 + (t >> 6);
+    const auto* w = reinterpret_cast<const Quad*>(gate + expert * embed);
+    const auto* v = reinterpret_cast<const Quad*>(x);
+    Quad a = {}, b = {};
+#pragma unroll
+    for (int j = 0; j < embed / 512; ++j) {
+        int i = j * 128 + lane;
+        Quad wa = w[i], wb = w[i+64], xa = v[i], xb = v[i+64];
+#pragma unroll
+        for (int c = 0; c < 4; ++c) {
+            a[c] = fmaf(wa[c], xa[c], a[c]);
+            b[c] = fmaf(wb[c], xb[c], b[c]);
+        }
+    }
+    float result = gate_detail::reduce_quads(a + b);
+    if (!lane) logits[expert] = result;
+    __threadfence();
+    __syncthreads();
+    if (!t) last = atomicAdd(counter, 1u) == gridDim.x - 1;
+    __syncthreads();
+    if (!last) return;
+    __threadfence();
+    if (t < 64) select_row<true>(logits, bias, ids, weights, t);
+    if (!t) *counter = 0;
+}
+
 // Single-token router: E experts per CTA reuse one gather of x (each expert
 // keeps gate_detail::logits' FMA chains and reduction tree); the last CTA to
 // finish selects the experts. counter is zero between launches.
@@ -188,7 +221,11 @@ route_logits(const float* __restrict__ gate, const float* __restrict__ x, float*
     __shared__ float partial[E][4];
     __shared__ bool last;
     const int t = threadIdx.x, base = blockIdx.x * E;
-    Quad v[3];
+    Quad v[3], g[E][3];
+#pragma unroll
+    for (int e = 0; e < E; ++e)
+#pragma unroll
+        for (int j = 0; j < 3; ++j) g[e][j] = gate_detail::read_gate<Compact>(gate, ((base+e)*3+j)*256+t);
 #pragma unroll
     for (int j = 0; j < 3; ++j) v[j] = gate_detail::gather(x, j*1024+t);
 #pragma unroll
@@ -196,7 +233,7 @@ route_logits(const float* __restrict__ gate, const float* __restrict__ x, float*
         float a = 0, b = 0;
 #pragma unroll
         for (int j = 0; j < 3; ++j) {
-            const Quad w = gate_detail::read_gate<Compact>(gate, ((base+e)*3+j)*256+t);
+            const Quad w = g[e][j];
             a = fmaf(w[0], v[j][0], a);
             b = fmaf(w[1], v[j][1], b);
             a = fmaf(w[2], v[j][2], a);
@@ -715,10 +752,12 @@ struct MoE {
 
     void route(const float* normalized_shortcut, hipStream_t s) {
         using namespace moe_detail;
-        if (gate_detail::enabled && fused_route) {
-            constexpr int E = 8;
-            auto kernel = compact_gate ? route_logits<true, E> : route_logits<false, E>;
-            kernel<<<experts/E, 256, 0, s>>>(gate, normalized_shortcut, logits, bias, ids, weights, counter);
+        if (fused_route) {
+            if (gate_detail::enabled) {
+                constexpr int E = 4;
+                auto kernel = compact_gate ? route_logits<true, E> : route_logits<false, E>;
+                kernel<<<experts/E, 256, 0, s>>>(gate, normalized_shortcut, logits, bias, ids, weights, counter);
+            } else route_raw<<<experts/4, 256, 0, s>>>(gate, normalized_shortcut, logits, bias, ids, weights, counter);
             HIP_OK(hipGetLastError());
         } else {
         if (gate_detail::enabled)

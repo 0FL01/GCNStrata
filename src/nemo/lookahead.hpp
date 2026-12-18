@@ -107,6 +107,22 @@ struct Lookahead {
         HIP_OK(hipGetLastError());
         HIP_OK(hipStreamSynchronize(stream));
     }
+    // Lab statistics: chain the MTP layer on its own head input (mtp.x) and
+    // the previous guess (row pos pairs the estimated hidden[pos] with the
+    // guess at pos+1). Writes the speculative MTP cache row pos, which
+    // the next committed append/predict overwrites.
+    int predict_chained(int guess,int pos) {
+        owner.select();
+        HIP_OK(hipMemcpyAsync(h,mtp.x,width*4,hipMemcpyDeviceToDevice,stream));
+        std::copy_n(table+size_t(guess)*blocks,blocks,rows.data());
+        HIP_OK(hipMemcpyAsync(encoded,rows.data(),blocks*sizeof(QBlock),hipMemcpyHostToDevice,stream));
+        unpack_rows<<<width/256,256,0,stream>>>(encoded,e);
+        mtp.step(h,e,pos,true,stream);
+        project(pos);
+        HIP_OK(hipStreamSynchronize(stream));
+        if (split || (!trace && top_buffer)) return winner;
+        return int(std::max_element(scores.begin(),scores.end())-scores.begin());
+    }
     int predict(const float* hidden,int id,int pos) {
         prepare(hidden,&id,1);
         mtp.step(h,e,pos,true,stream);

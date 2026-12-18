@@ -85,14 +85,23 @@ __global__ void update_norm(float* __restrict__ r, const float* __restrict__ u, 
     float keep[3], lw[3];
 #pragma unroll
     for (int k=0; k<3; ++k) { keep[k]=fmaf(logistic(-retain[k]),-0.1f,1.f); lw[k]=logistic(write[k]); }
+    // Issue every load before the first store (one CTA is latency-bound).
+    float lr[12][3], lu[12];
 #pragma unroll
     for (int j=0; j<12; ++j) {
         int i = j*256+tid;
-        float v = u[i];
-        if constexpr (Route) v += routed[i];
-        float x0=blend_with(r[i],v,keep[0],lw[0]);
-        float x1=blend_with(r[i+width],v,keep[1],lw[1]);
-        float x2=blend_with(r[i+2*width],v,keep[2],lw[2]);
+        lu[j] = u[i];
+        if constexpr (Route) lu[j] += routed[i];
+#pragma unroll
+        for (int k=0; k<3; ++k) lr[j][k] = r[i+k*width];
+    }
+#pragma unroll
+    for (int j=0; j<12; ++j) {
+        int i = j*256+tid;
+        float v = lu[j];
+        float x0=blend_with(lr[j][0],v,keep[0],lw[0]);
+        float x1=blend_with(lr[j][1],v,keep[1],lw[1]);
+        float x2=blend_with(lr[j][2],v,keep[2],lw[2]);
         r[i]=x0; r[i+width]=x1; r[i+2*width]=x2;
         a[j] = read[0]*x0+read[1]*x1+read[2]*x2;
         ss += a[j]*a[j];
