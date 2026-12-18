@@ -159,10 +159,17 @@ void benchmark() {
     hipEvent_t start, stop;
     HIP_OK(hipEventCreate(&start));
     HIP_OK(hipEventCreate(&stop));
-    for (int mode = 0; mode < 4; ++mode) {
-        const bool tiled = mode & 1, striped = mode & 2;
+    struct Mode { const char* label; bool tiled, striped, four; };
+    constexpr Mode modes[] = {
+        {"base", false, false, false}, {"q2x32", true, false, false},
+        {"base", false, true, false},  {"q2x32", true, true, false},
+        {"q4x16-lds", false, false, true}, {"q4x16-lds", false, true, true},
+    };
+    for (int mode = 0; mode < int(sizeof(modes)/sizeof(modes[0])); ++mode) {
+        const Mode m = modes[mode];
+        if (m.four && sizeof(Element) != 2) continue;
         auto run = [&] {
-            nemo::DSA::select_rows(idx, iq, iw, keys, hist, state, ids, first, rows, nullptr, tiled, striped);
+            nemo::DSA::select_rows(idx, iq, iw, keys, hist, state, ids, first, rows, nullptr, m.tiled, m.striped, m.four);
         };
         // Distinct sentinels prevent missing stores from inheriting baseline data.
         HIP_OK(hipMemset(keys, mode, got.size()*sizeof(unsigned)));
@@ -171,6 +178,12 @@ void benchmark() {
         HIP_OK(hipGetLastError());
         HIP_OK(hipMemcpy(got.data(), keys, got.size()*sizeof(unsigned), hipMemcpyDeviceToHost));
         HIP_OK(hipMemcpy(actual.data(), ids, actual.size()*sizeof(int), hipMemcpyDeviceToHost));
+        const unsigned sentinel = mode * 0x01010101u;
+        for (int r = 0; r < rows; ++r) {
+            if (!std::all_of(got.begin()+r*pitch+first+r, got.begin()+(r+1)*pitch,
+                             [=](unsigned u) { return u == sentinel; }))
+                throw std::runtime_error("masked score written mode="+std::to_string(mode)+" row="+std::to_string(r));
+        }
         if (!mode) {
             ref.swap(got);
             expected.swap(actual);
@@ -190,8 +203,8 @@ void benchmark() {
         HIP_OK(hipEventSynchronize(stop));
         float ms;
         HIP_OK(hipEventElapsedTime(&ms, start, stop));
-        std::printf("select last=%d rows=%d tile=%d radix=%d %s ms=%.4f\n",
-                    last, rows, tiled, striped, mode ? "scores+ids=exact" : "baseline", ms/reps);
+        std::printf("select last=%d rows=%d tile=%d radix=%d score=%s %s ms=%.4f\n",
+                    last, rows, m.tiled, m.striped, m.label, mode ? "scores+ids=exact" : "baseline", ms/reps);
     }
     // Reuse the verified selected IDs, including cutoff ties. Time only
     // attention + merge, not retrieval, initialization or host transfers.

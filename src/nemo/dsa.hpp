@@ -427,6 +427,7 @@ __global__ void merge(const float* partial, int max_tiles, float* out, int count
     out[h*dim+t] = a / denom;
 }
 
+#include "dsa_score4.hpp"
 #include "dsa_mqa.hpp"
 #include "dsa_projection.hpp"
 
@@ -519,11 +520,14 @@ struct DSA {
     static void select_rows(const float* index, const float* iq, const float* iw,
                             unsigned* keys, unsigned* hist, unsigned* state, int* selected,
                             int first, int rows, hipStream_t s,
-                            bool tiled = dsa_detail::tiled_score, bool striped = dsa_detail::striped_radix) {
+                            bool tiled = dsa_detail::tiled_score, bool striped = dsa_detail::striped_radix,
+                            bool four = dsa_detail::four_score) {
         using namespace dsa_detail;
         const int last = first + rows - 1;
         const int pitch = (last+31)/32 * 32;
-        if (tiled && rows > 1)
+        if (four && sizeof(Element) == 2 && rows > 1)
+            score_four<<<dim3((rows+3)/4,(pitch+63)/64),256,0,s>>>(index, iq, iw, keys, first, rows, pitch);
+        else if (tiled && rows > 1)
             score_tiled<<<dim3((rows+1)/2,pitch/32),64,0,s>>>(index, iq, iw, keys, first, rows);
         else
             score<<<dim3(rows,pitch/32),256,0,s>>>(index, iq, iw, keys, first);
