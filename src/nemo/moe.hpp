@@ -314,20 +314,153 @@ __global__ void project(const void* weights, const int* ids, const float* x,
     if (lane == 0) y[k*rows + row] = up ? activate(v) : v;
 }
 
+#ifndef NEMO_MOE_FP32
+// One token, split MX bank only. Keep the two projections separate so the
+// activated FP32 row goes through exactly the same base-254 pack as prefill.
+// A CTA stages the 68-byte activation blocks once for 32 Up or 8 Down rows.
+// Each lane reuses one LDS read across two independent output rows.
+namespace mx_single {
+// Two independent V_PERMs (the XOR identity from df222218, not its 4x2
+// batch tile). Selectors 8..11 sign-fill, 12 gives zero, 13..15 give FF.
+// Pre-complement the active table bytes to cancel the inactive table.
+__device__ __forceinline__ unsigned unpack(unsigned q) {
+    unsigned i = q & 0x0f0f0f0fu;
+    unsigned p = __builtin_amdgcn_perm(0xf3f7f904u, 0x030201ffu, i);
+    unsigned n = __builtin_amdgcn_perm(0x0b0705fcu, 0x0201ff00u, i ^ 0x08080808u);
+    return p ^ n;
+}
+
+// Only the first lane of each 8- or 64-lane group stores a result. The
+// live lanes use the same descending XOR tree as project, including XOR4
+// in both octets of each DPP row.
+template<int Lanes>
+__device__ __forceinline__ float reduce(float v) {
+    if constexpr (Lanes == 64) {
+        v += __shfl_xor(v, 32, 64);
+        v += __int_as_float(__builtin_amdgcn_ds_swizzle(__float_as_int(v), (16 << 10) | 31));
+        v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0x128, 15, 15, false));
+    }
+    v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0x104, 15, 15, false));
+    v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0x4e, 15, 15, false));
+    v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0xb1, 15, 15, false));
+    return v;
+}
+
+template<bool Up>
+constexpr int threads = Up ? 128 : 256;
+template<bool Up>
+constexpr int tile = 2 * threads<Up> / (Up ? 8 : 64);
+
+template<bool Up>
+__global__ void project_rows(const Words* __restrict__ bank, const int* __restrict__ ids,
+                             const Packed* __restrict__ packed, float* __restrict__ y) {
+    constexpr int rows = Up ? hidden : latent, blocks = (Up ? latent : hidden)/32;
+    constexpr int lanes = Up ? 8 : 64, steps = blocks/lanes;
+    static_assert(rows % tile<Up> == 0 && blocks % lanes == 0);
+    using Panel = ActivationRow<blocks>;
+    __shared__ Panel panel;
+    int t = threadIdx.x, k = blockIdx.y;
+    int lane = t % lanes, row = blockIdx.x * tile<Up> + 2*(t / lanes);
+    int base = (ids[k]*rows + row)*blocks + lane;
+    const auto& src = reinterpret_cast<const Panel*>(packed)[Up ? 0 : k];
+    const auto* scales = reinterpret_cast<const unsigned char*>(bank + bank_blocks);
+
+    // Keep input loads independent of the expert ID. Defer the LDS writes
+    // until the streaming payload and exponent loads have been issued.
+    Words first, second;
+    float activation_scale;
+    int plane = t/blocks, col = t%blocks;
+    if constexpr (Up) {
+        static_assert(threads<true> >= 4*latent/32);
+        if (t < 4*blocks) first = src.digit[plane][col];
+    } else {
+        static_assert(threads<false> == 2*hidden/32);
+        first = src.digit[plane][col];
+        second = src.digit[plane+2][col];
+    }
+    if (t < blocks) activation_scale = src.scale[t];
+
+    Words w[steps][2];
+    unsigned e[steps][2];
+#pragma unroll
+    for (int j = 0; j < steps; ++j) {
+#pragma unroll
+        for (int r = 0; r < 2; ++r) {
+            int i = base + r*blocks + j*lanes;
+            w[j][r] = bank[i];
+            e[j][r] = scales[i];
+        }
+    }
+    __builtin_amdgcn_sched_barrier(0);
+    if (t < 4*blocks) panel.digit[plane][col] = first;
+    if constexpr (!Up) panel.digit[plane+2][col] = second;
+    if (t < blocks) panel.scale[t] = activation_scale;
+    __syncthreads();
+    float v[2] = {};
+#pragma unroll
+    for (int j = 0; j < steps; ++j) {
+        int b = lane + j*lanes;
+        Words digit[4];
+#pragma unroll
+        for (int p = 0; p < 4; ++p) digit[p] = panel.digit[p][b];
+        float factor = panel.scale[b];
+        int hi[2] = {}, lo[2] = {};
+#pragma unroll
+        for (int q = 0; q < 8; ++q) {
+#pragma unroll
+            for (int r = 0; r < 2; ++r) {
+                unsigned a = unpack(w[j][r][q&3] >> (q >= 4 ? 4 : 0));
+                hi[r] = __builtin_amdgcn_sdot4(a, digit[q/4][q&3], hi[r], false);
+                lo[r] = __builtin_amdgcn_sdot4(a, digit[2+q/4][q&3], lo[r], false);
+            }
+        }
+#pragma unroll
+        for (int r = 0; r < 2; ++r) {
+            unsigned exponent = e[j][r];
+            float scale = __uint_as_float(exponent ? exponent << 23 : 0x00400000u);
+            float dot = float(hi[r]*254 + lo[r]) * factor;
+            v[r] += scale * (0.5f * dot);
+        }
+        if (j+1 < steps) __builtin_amdgcn_sched_barrier(0);
+    }
+#pragma unroll
+    for (int r = 0; r < 2; ++r) v[r] = reduce<lanes>(v[r]);
+    if (!lane) {
+#pragma unroll
+        for (int r = 0; r < 2; ++r) y[k*rows + row+r] = Up ? activate(v[r]) : v[r];
+    }
+}
+} // namespace mx_single
+#endif
+
 template<bool plane>
 void project_pair(const void* up, const void* down, const int* ids, const float* z,
                   Packed* p, float* h, float* rows, int n, hipStream_t s) {
 #ifndef NEMO_MOE_FP32
     pack<latent/32, plane><<<n*latent/64, 64, 0, s>>>(z, p);
     HIP_OK(hipGetLastError());
+    if (plane && n == 1) {
+        mx_single::project_rows<true><<<dim3(hidden/mx_single::tile<true>, picks),
+                                        mx_single::threads<true>, 0, s>>>(
+            static_cast<const Words*>(up), ids, p, h);
+    } else
 #endif
-    project<true, plane><<<dim3(hidden/16, picks, n), 128, 0, s>>>(up, ids, z, p, h);
+    {
+        project<true, plane><<<dim3(hidden/16, picks, n), 128, 0, s>>>(up, ids, z, p, h);
+    }
     HIP_OK(hipGetLastError());
 #ifndef NEMO_MOE_FP32
     pack<hidden/32, plane><<<n*picks*hidden/64, 64, 0, s>>>(h, p);
     HIP_OK(hipGetLastError());
+    if (plane && n == 1) {
+        mx_single::project_rows<false><<<dim3(latent/mx_single::tile<false>, picks),
+                                        mx_single::threads<false>, 0, s>>>(
+            static_cast<const Words*>(down), ids, p, rows);
+    } else
 #endif
-    project<false, plane><<<dim3(latent/2, picks, n), 128, 0, s>>>(down, ids, h, p, rows);
+    {
+        project<false, plane><<<dim3(latent/2, picks, n), 128, 0, s>>>(down, ids, h, p, rows);
+    }
     HIP_OK(hipGetLastError());
 }
 
