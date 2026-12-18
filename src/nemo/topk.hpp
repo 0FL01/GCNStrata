@@ -8,25 +8,31 @@ const bool enabled=[] {
     return value && value[0]=='1' && !value[1];
 }();
 constexpr int tile=512, keep=4;
-constexpr size_t host_bytes=vocab/tile*keep*sizeof(Best);
+constexpr int candidates=vocab/tile*keep;
+constexpr size_t host_bytes=candidates*sizeof(Best)+cdf_detail::host_bytes;
+bool supported(double temp, double p, int k, double min_p) {
+    return enabled && temp>0 && ((k>=2 && k<=64) || (!k && (min_p>0 || (p<1 && cdf_detail::enabled))));
+}
 size_t scratch_bytes(int rows) {
     return (rows/256+1+(enabled ? rows/tile*keep : 0))*sizeof(Best);
 }
 
-// One wave per tile. The completed top-1 pass already checked every logit
-// for finiteness. Defer subnormals to the host even on flush-to-zero builds.
+// One wave per tile. Also used instead of the target top-1 pass, so
+// signal nonfinite values as well as subnormals (even on FTZ builds).
 __global__ void shortlist(const float* scores, Best* out, int base) {
     int wave=blockIdx.x*4+threadIdx.x/64, lane=threadIdx.x%64;
     Best items[tile/64];
-    bool tiny=false;
+    bool special=false;
 #pragma unroll
     for (int j=0;j<tile/64;++j) {
-        int i=wave*tile+j*64+lane;
+        // Spread nearby token IDs over tiles while keeping each wave
+        // load contiguous. A crowded tile alone can force a dense retry.
+        int i=(j*gridDim.x*4+wave)*64+lane;
         items[j]={scores[i],base+i};
         unsigned bits=__float_as_uint(items[j].score)&0x7fffffffu;
-        tiny|=bits && bits<0x00800000u;
+        special|=bits>=0x7f800000u || (bits && bits<0x00800000u);
     }
-    if (__any(tiny)) {
+    if (__any(special)) {
         if (!lane) out[wave*keep].id=-1;
         return;
     }
@@ -44,8 +50,7 @@ __global__ void shortlist(const float* scores, Best* out, int base) {
 }
 
 template<size_t N>
-int sample(const std::array<cdf_detail::Shard,N>& shards, Best* host,
-           std::vector<float>& scores, double temp, double p, int k, uint64_t seed, double min_p) {
+void collect(const std::array<cdf_detail::Shard,N>& shards, Best* host) {
     constexpr int rows=vocab/N, count=rows/tile*keep;
     static_assert(rows%(4*tile)==0);
     for (int d=0;d<int(N);++d) {
@@ -60,17 +65,82 @@ int sample(const std::array<cdf_detail::Shard,N>& shards, Best* host,
         HIP_OK(hipSetDevice(s.device));
         HIP_OK(hipStreamSynchronize(s.stream));
     }
-    // Only these IDs are valid in the host mirror until materialize().
-    std::vector<int> order;
-    order.reserve(vocab/tile*keep);
-    float bound=-__builtin_inff();
-    for (int i=0;i<vocab/tile*keep;++i) {
-        int id=host[i].id;
-        if (id<0 || id>=vocab) return -1;
-        scores[id]=host[i].score;
-        order.push_back(id);
-        if (i%keep==keep-1) bound=std::max(bound,scores[id]);
+}
+
+// Uncapped top-p: determine the exact end of the sorted CPU prefix.
+// The full-vocabulary device mass only bounds the cutoff; it never enters
+// the sampled CDF. A tie with a missing ID or ambiguous boundary goes dense.
+template<size_t N>
+int nucleus(const std::array<cdf_detail::Shard,N>& shards, double* scratch,
+            const std::vector<float>& scores, std::vector<int>& order,
+            double peak, double temp, double p, uint64_t seed, float bound) {
+    constexpr int limit=128;
+    static_assert(limit<=candidates);
+    std::partial_sort(order.begin(),order.begin()+limit,order.end(),[&](int a,int b) {
+        return scores[a]!=scores[b] ? scores[a]>scores[b] : a<b;
+    });
+    // Same rounding envelope as sample_full: 262144 positive FP64 adds
+    // contribute ~2^-35 relative error. Reject very small temperatures
+    // to avoid dependence on device denormal handling in division.
+    if (temp<std::numeric_limits<double>::min()) return -1;
+    const double mass=cdf_detail::collect(shards,peak,scratch,temp);
+    if (!(mass>=1 && mass<=vocab)) return -1;
+    const double target=p*mass, guard=mass*0x1p-32;
+    double prefix=0, cdf[limit];
+    for (int i=0;i<limit;++i) {
+        if (scores[order[i]]<=bound) return -1;
+        cdf[i]=prefix+=std::exp((double(scores[order[i]])-peak)/temp);
+        if (prefix<target-guard) continue;
+        if (prefix<=target+guard) return -1;
+        double draw=sampling_detail::uniform(seed)*prefix;
+        return order[std::min(i,int(std::upper_bound(cdf,cdf+i+1,draw)-cdf))];
     }
+    return -1;
+}
+
+// The scratch also serves unfiltered sampling. Consume a previously
+// collected shortlist only for its own projection, otherwise refresh it.
+template<size_t N>
+int sample(const std::array<cdf_detail::Shard,N>& shards, Best* host,
+           std::vector<float>& scores, double temp, double p, int k, uint64_t seed,
+           double min_p, bool ready=false) {
+    if (!ready) collect(shards,host);
+    float peak=-__builtin_inff();
+    for (int i=0;i<candidates;i+=keep) {
+        if (host[i].id<0) return -1;
+        peak=std::max(peak,host[i].score);
+    }
+    const double floor=min_p>0 ? std::log(min_p) : -__builtin_inf();
+    auto excluded=[&](float x){return (double(x)-peak)/temp<floor;};
+    std::vector<int> order;
+    order.reserve(candidates);
+    float bound=-__builtin_inff();
+    for (int i=0;i<candidates;i+=keep) {
+        // A whole sorted tile can fail min-p. Don't scatter its scores
+        // into the host mirror or put its IDs through partial_sort.
+        if (excluded(host[i].score)) continue;
+        for (int j=0;j<keep;++j) {
+            auto x=host[i+j];
+            if (x.id<0 || x.id>=vocab) return -1;
+            if (excluded(x.score)) break;
+            scores[x.id]=x.score;
+            order.push_back(x.id);
+        }
+        bound=std::max(bound,host[i+keep-1].score);
+    }
+    if (!k && !min_p) {
+        // No floor: every tile contributed exactly keep candidates.
+        return nucleus(shards,reinterpret_cast<double*>(host+candidates),scores,order,peak,temp,p,seed,bound);
+    }
+    // Either every omitted logit fails the same strict min-p test,
+    // or the kth known score must strictly beat the omitted bound.
+    if (excluded(bound)) {
+        if (order.empty()) return -1;
+        if (order.size()==1) return order.front(); // never pass sparse k=1 to sample_cpu
+        bound=-__builtin_inff();
+        if (!k || k>int(order.size())) k=int(order.size());
+        if (k>256) return -1; // larger CPU selections require the full mirror
+    } else if (!k || int(order.size())<k) return -1;
     return sample_cpu(scores,temp,p,k,seed,min_p,std::move(order),bound);
 }
 } // namespace topk_detail
