@@ -133,10 +133,10 @@ void probe(int first, int dense) {
     }
 }
 
-void benchmark() {
+template<int rows, int last> void benchmark() {
     // Odd row count exercises the query tail; causal lengths cross tile boundaries.
-    constexpr int rows = 63, last = 350000, first = last-rows+1, pitch = (last+31)/32*32;
-    constexpr int reps = 10;
+    constexpr int first = last-rows+1, pitch = (last+31)/32*32;
+    constexpr int reps = rows == 1 ? 250 : 10;
     std::mt19937 rng(906);
     auto sample = [&] { return float(int(rng() >> 8)-8388608) / 8388608.f; };
     std::vector<Element> index(last*idim);
@@ -145,7 +145,7 @@ void benchmark() {
     for (auto& x : q) x = sample();
     for (auto& x : weights) x = sample();
     // Mix signed scores with all-equal rows (maximal histogram collisions).
-    for (int r = 0; r < rows; r += 8) std::fill_n(weights.data()+r*ih, ih, 0.f);
+    for (int r = 1; r < rows; r += 8) std::fill_n(weights.data()+r*ih, ih, 0.f);
     Device dev;
     auto* idx = reinterpret_cast<float*>(dev.upload(index));
     auto* iq = dev.upload(q);
@@ -159,10 +159,10 @@ void benchmark() {
     hipEvent_t start, stop;
     HIP_OK(hipEventCreate(&start));
     HIP_OK(hipEventCreate(&stop));
-    for (int mode = 0; mode < 4; ++mode) {
-        const bool tiled = mode & 1, striped = mode & 2;
+    for (int mode = 0; mode < 8; ++mode) {
+        const bool tiled = mode & 1, striped = true, tight = mode & 2, spread = mode & 4;
         auto run = [&] {
-            nemo::DSA::select_rows(idx, iq, iw, keys, hist, state, ids, first, rows, nullptr, tiled, striped);
+            nemo::DSA::select_rows(idx, iq, iw, keys, hist, state, ids, first, rows, nullptr, tiled, striped, tight, spread);
         };
         // Distinct sentinels prevent missing stores from inheriting baseline data.
         HIP_OK(hipMemset(keys, mode, got.size()*sizeof(unsigned)));
@@ -190,8 +190,8 @@ void benchmark() {
         HIP_OK(hipEventSynchronize(stop));
         float ms;
         HIP_OK(hipEventElapsedTime(&ms, start, stop));
-        std::printf("select last=%d rows=%d tile=%d radix=%d %s ms=%.4f\n",
-                    last, rows, tiled, striped, mode ? "scores+ids=exact" : "baseline", ms/reps);
+        std::printf("select last=%d rows=%d tile=%d tail=%d spread=%d %s ms=%.4f\n",
+                    last, rows, tiled, tight, spread, mode ? "scores+ids=exact" : "baseline", ms/reps);
     }
     // Reuse the verified selected IDs, including cutoff ties. Time only
     // attention + merge, not retrieval, initialization or host transfers.
@@ -205,8 +205,21 @@ void benchmark() {
     constexpr int available = rows*heads*(top/tile)*stride;
     auto* parts = dev.alloc<float>(available);
     std::vector<float> baseline(available+query.size()), result(baseline.size());
-    for (int group : {1, 2, 4}) {
+    for (int group : {0, 1, 2, 4, 8, 16, 32}) {
+        if (rows > 1 && (group > 4 || !group)) continue;
         auto run = [&] {
+            if (group == 0) {
+                attend<false><<<dim3(top/tile,heads),64>>>(dq, kv, ids, top, parts, out);
+                merge<<<heads,256>>>(parts, top/tile, out, top);
+                return;
+            }
+            if (group > 4) {
+                if (group == 8) attend<false><<<dim3(top/tile,heads),64>>>(dq, kv, ids, top, parts, out);
+                if (group == 16) attend_mqa<2><<<dim3(heads/2,top/tile),64>>>(dq, kv, ids, parts);
+                if (group == 32) attend_mqa<4><<<dim3(heads/4,top/tile),64>>>(dq, kv, ids, parts);
+                merge_full<<<heads*4,64>>>(parts,out);
+                return;
+            }
             nemo::DSA::attend_rows(dq, kv, ids, out, first, rows, parts, available, nullptr, group);
         };
         HIP_OK(hipMemset(parts, group, available*sizeof(float)));
@@ -215,7 +228,7 @@ void benchmark() {
         HIP_OK(hipGetLastError());
         HIP_OK(hipMemcpy(result.data(), parts, available*sizeof(float), hipMemcpyDeviceToHost));
         HIP_OK(hipMemcpy(result.data()+available, out, query.size()*sizeof(float), hipMemcpyDeviceToHost));
-        if (group == 1) baseline.swap(result);
+        if (group == (rows>1)) baseline.swap(result);
         else if (std::memcmp(result.data(), baseline.data(), result.size()*sizeof(float)))
             throw std::runtime_error("attention bits mismatch group="+std::to_string(group));
         run();
@@ -227,7 +240,7 @@ void benchmark() {
         float ms;
         HIP_OK(hipEventElapsedTime(&ms, start, stop));
         std::printf("attention last=%d rows=%d group=%d %s ms=%.4f\n", last, rows, group,
-                    group == 1 ? "baseline" : "partials+output=exact", ms/reps);
+                    group == (rows>1) ? "baseline" : "partials+output=exact", ms/reps);
     }
     HIP_OK(hipEventDestroy(start));
     HIP_OK(hipEventDestroy(stop));
@@ -238,7 +251,7 @@ int main(int argc, char** argv) try {
     probe(2047, 2);
     probe(65535, 0);
     probe(349998, 0);
-    if (argc == 2 && std::string(argv[1]) == "--bench") benchmark();
+    if (argc == 2 && std::string(argv[1]) == "--bench") { benchmark<1,2304>(); benchmark<1,8192>(); benchmark<1,16384>(); benchmark<1,350000>(); benchmark<63,350000>(); }
     return 0;
 } catch (const std::exception& e) {
     std::fprintf(stderr, "%s\n", e.what());
