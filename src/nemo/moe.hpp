@@ -211,15 +211,19 @@ template<int Blocks> struct ActivationRow {
     float scale[Blocks];
 };
 
+// NEMO_MX_A8=1: single-digit expert activations (low base-254 digit forced to
+// zero in pack, so every consumer computes the same integer sums). Hot
+// kernels skip the all-zero second sdot4 chain via their Single template.
+const bool mx_a8 = [] { const char* m = std::getenv("NEMO_MX_A8"); return m && m[0] == '1' && !m[1]; }();
 template<int Blocks, bool plane>
-__global__ void pack(const float* x, Packed* dst) {
+__global__ void pack(const float* x, Packed* dst, int single) {
     int i = blockIdx.x * 64 + threadIdx.x;
     float v = x[i], m = fabsf(v);
 #pragma unroll
     for (int d = 16; d; d >>= 1) m = fmaxf(m, __shfl_xor(m, d, 64));
     float z = m > 0.f ? v * (127.f / m) : 0.f;
     float h = nearbyintf(z);
-    int l = int(nearbyintf((z - h) * 254.f));
+    int l = single ? 0 : int(nearbyintf((z - h) * 254.f));
     int shift = 8 * (i & 3);
     unsigned a = (unsigned(int(h)) & 255u) << shift;
     unsigned b = (unsigned(l) & 255u) << shift;
@@ -364,7 +368,7 @@ constexpr int threads = Up ? 128 : 256;
 template<bool Up>
 constexpr int tile = 2 * threads<Up> / (Up ? 8 : 64);
 
-template<bool Up>
+template<bool Up, bool Single = false>
 __global__ void project_rows(const Words* __restrict__ bank, const int* __restrict__ ids,
                              const Packed* __restrict__ packed, float* __restrict__ y) {
     constexpr int rows = Up ? hidden : latent, blocks = (Up ? latent : hidden)/32;
@@ -424,7 +428,7 @@ __global__ void project_rows(const Words* __restrict__ bank, const int* __restri
             for (int r = 0; r < 2; ++r) {
                 unsigned a = unpack(w[j][r][q&3] >> (q >= 4 ? 4 : 0));
                 hi[r] = __builtin_amdgcn_sdot4(a, digit[q/4][q&3], hi[r], false);
-                lo[r] = __builtin_amdgcn_sdot4(a, digit[2+q/4][q&3], lo[r], false);
+                if constexpr (!Single) lo[r] = __builtin_amdgcn_sdot4(a, digit[2+q/4][q&3], lo[r], false);
             }
         }
 #pragma unroll
@@ -450,11 +454,11 @@ template<bool plane>
 void project_pair(const void* up, const void* down, const int* ids, const float* z,
                   Packed* p, float* h, float* rows, int n, hipStream_t s) {
 #ifndef NEMO_MOE_FP32
-    pack<latent/32, plane><<<n*latent/64, 64, 0, s>>>(z, p);
+    pack<latent/32, plane><<<n*latent/64, 64, 0, s>>>(z, p, mx_a8);
     HIP_OK(hipGetLastError());
     if (plane && n == 1) {
-        mx_single::project_rows<true><<<dim3(hidden/mx_single::tile<true>, picks),
-                                        mx_single::threads<true>, 0, s>>>(
+        auto kernel = mx_a8 ? mx_single::project_rows<true, true> : mx_single::project_rows<true, false>;
+        kernel<<<dim3(hidden/mx_single::tile<true>, picks), mx_single::threads<true>, 0, s>>>(
             static_cast<const Words*>(up), ids, p, h);
     } else
 #endif
@@ -463,11 +467,11 @@ void project_pair(const void* up, const void* down, const int* ids, const float*
     }
     HIP_OK(hipGetLastError());
 #ifndef NEMO_MOE_FP32
-    pack<hidden/32, plane><<<n*picks*hidden/64, 64, 0, s>>>(h, p);
+    pack<hidden/32, plane><<<n*picks*hidden/64, 64, 0, s>>>(h, p, mx_a8);
     HIP_OK(hipGetLastError());
     if (plane && n == 1) {
-        mx_single::project_rows<false><<<dim3(latent/mx_single::tile<false>, picks),
-                                        mx_single::threads<false>, 0, s>>>(
+        auto kernel = mx_a8 ? mx_single::project_rows<false, true> : mx_single::project_rows<false, false>;
+        kernel<<<dim3(latent/mx_single::tile<false>, picks), mx_single::threads<false>, 0, s>>>(
             static_cast<const Words*>(down), ids, p, rows);
     } else
 #endif

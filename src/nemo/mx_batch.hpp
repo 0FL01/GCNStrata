@@ -183,6 +183,7 @@ __global__ void mx_group_tiles(const int* ids, int* order, unsigned* tiles, int*
 // per tile, then streams the tile's picks one at a time. Per pick the int32
 // sdot4 chains, float conversion, block order per lane and 8-lane xor tree
 // equal mx_step / mx_project_batch, so outputs are bitwise identical.
+template<bool Single>
 __global__ void __launch_bounds__(128)
 mx_ws_up(const void* __restrict__ weights, const unsigned* __restrict__ tiles, const int* __restrict__ counts,
          const int* __restrict__ order, const Packed* __restrict__ packed, float* __restrict__ y) {
@@ -221,7 +222,7 @@ mx_ws_up(const void* __restrict__ weights, const unsigned* __restrict__ tiles, c
             const int b = lane + j*lanes;
             Words digit[4];
 #pragma unroll
-            for (int d = 0; d < 4; ++d) digit[d] = a.digit[d][b];
+            for (int d = 0; d < (Single ? 2 : 4); ++d) digit[d] = a.digit[d][b];
             const float factor = a.scale[b];
 #pragma unroll
             for (int r = 0; r < 2; ++r) {
@@ -229,7 +230,7 @@ mx_ws_up(const void* __restrict__ weights, const unsigned* __restrict__ tiles, c
 #pragma unroll
                 for (int k = 0; k < 8; ++k) {
                     hi = __builtin_amdgcn_sdot4(q[j][r][k], digit[k/4][k&3], hi, false);
-                    lo = __builtin_amdgcn_sdot4(q[j][r][k], digit[2+k/4][k&3], lo, false);
+                    if constexpr (!Single) lo = __builtin_amdgcn_sdot4(q[j][r][k], digit[2+k/4][k&3], lo, false);
                 }
                 float dot = float(hi*254 + lo) * factor;
                 v[r] += scale[j][r] * (0.5f * dot);
@@ -249,6 +250,7 @@ mx_ws_up(const void* __restrict__ weights, const unsigned* __restrict__ tiles, c
 // once per tile; picks stream from the packed hidden rows (8 waves share them
 // through L1). Per pick the arithmetic and 64-lane xor tree equal
 // mx_project_batch<false>, so outputs are bitwise identical.
+template<bool Single>
 __global__ void __launch_bounds__(mx_down_threads)
 mx_ws_down(const void* __restrict__ weights, const unsigned* __restrict__ tiles, const int* __restrict__ counts,
            const int* __restrict__ order, const Packed* __restrict__ packed, float* __restrict__ y) {
@@ -287,7 +289,7 @@ mx_ws_down(const void* __restrict__ weights, const unsigned* __restrict__ tiles,
             const int b = lane + j*lanes;
             Words digit[4];
 #pragma unroll
-            for (int d = 0; d < 4; ++d) digit[d] = a.digit[d][b];
+            for (int d = 0; d < (Single ? 2 : 4); ++d) digit[d] = a.digit[d][b];
             const float factor = a.scale[b];
 #pragma unroll
             for (int r = 0; r < 2; ++r) {
@@ -295,7 +297,7 @@ mx_ws_down(const void* __restrict__ weights, const unsigned* __restrict__ tiles,
 #pragma unroll
                 for (int k = 0; k < 8; ++k) {
                     hi = __builtin_amdgcn_sdot4(q[j][r][k], digit[k/4][k&3], hi, false);
-                    lo = __builtin_amdgcn_sdot4(q[j][r][k], digit[2+k/4][k&3], lo, false);
+                    if constexpr (!Single) lo = __builtin_amdgcn_sdot4(q[j][r][k], digit[2+k/4][k&3], lo, false);
                 }
                 float dot = float(hi*254 + lo) * factor;
                 v[r] += scale[j][r] * (0.5f * dot);
@@ -320,20 +322,20 @@ void mx_batch_pair(const void* up, const void* down, BatchScratch& b, int n, hip
     }
     // Always pack scratch in planes; Plane selects only the resident bank format.
     dim3 ug(hidden/32, limit), dg(latent/mx_down_rows, limit);
-    pack<latent/32, true><<<n*latent/64, 64, 0, s>>>(b.z, b.packed);
+    pack<latent/32, true><<<n*latent/64, 64, 0, s>>>(b.z, b.packed, mx_a8);
     HIP_OK(hipGetLastError());
     if constexpr (Plane) {
         const int glimit = group_bound(count);
         mx_group_tiles<<<1, experts, 0, s>>>(b.ids, b.group_order, b.group_tiles, b.group_counts, count, glimit);
         HIP_OK(hipGetLastError());
-        mx_ws_up<<<dim3(hidden/32, glimit), 128, 0, s>>>(up, b.group_tiles, b.group_counts, b.group_order, b.packed, b.h);
+        (mx_a8 ? mx_ws_up<true> : mx_ws_up<false>)<<<dim3(hidden/32, glimit), 128, 0, s>>>(up, b.group_tiles, b.group_counts, b.group_order, b.packed, b.h);
     } else
         mx_project_batch<true, Plane><<<ug, 128, 0, s>>>(up, b.tiles, b.packed, b.h);
     HIP_OK(hipGetLastError());
-    pack<hidden/32, true><<<count*hidden/64, 64, 0, s>>>(b.h, b.packed);
+    pack<hidden/32, true><<<count*hidden/64, 64, 0, s>>>(b.h, b.packed, mx_a8);
     HIP_OK(hipGetLastError());
     if constexpr (Plane)
-        mx_ws_down<<<dim3(latent/mx_down_rows, group_bound(count)), mx_down_threads, 0, s>>>(
+        (mx_a8 ? mx_ws_down<true> : mx_ws_down<false>)<<<dim3(latent/mx_down_rows, group_bound(count)), mx_down_threads, 0, s>>>(
             down, b.group_tiles, b.group_counts, b.group_order, b.packed, b.rows);
     else
         mx_project_batch<false, Plane><<<dg, mx_down_threads, 0, s>>>(down, b.tiles, b.packed, b.rows);
