@@ -4,6 +4,12 @@ Installed control plane on amude: `/home/radneon/strata/stratactl`. Source main 
 
 ## Current production
 
+**2026-12-18 06:44 UTC — NemoChonk Nano Log1**. Adapter `087c09c4` adds [operator progress](../serve/nemo/README.md#operator-progress) on `./stratactl logs --follow` and authenticated `/metrics` (`live.progress`). Same model, policy, JSON bytes and rebuilt RC60 ELF as below. Check the **launched config and mounted package**, not just the executable hash. From `~/strata`, `tag=nemo-mc-feb1c807-20261218-log1`, `sha256sum -c "releases/gfx906-$tag/installed"`; Compose `42ee778ba7a919482a4b56dd1259aa33c35e894e67cb80f9fb4b343d47c22f75`. Keep `~/strata-rd/nemo-night/logs61` and the previous RC60 lab. Verified 17429-token SSE, live rates and cancellation in the isolated container, then production health, authenticated and rejected requests, 51/51 restore, tool calls and filtered log stream.
+
+For **Log1 → RC60** only, idle under both locks, use `./stratactl rollback compose.yaml.before-nemo-mc-feb1c807-20261218-log1` and verify RC60 pins, loaded status, auth and reuse. For Swift, use the RC60-era **two** backup files in the [control-plane runbook](https://github.com/0FL01/strata-mi50-lain/blob/master/docs/RUNBOOK.md#текущий-прод-nemochonk-nano-mc-2026-12-18-utc), not the Log1 backup.
+
+### Previous — RC60 without progress
+
 **2026-12-18 01:59 UTC — [NemoChonk Nano RC60](goals/2026-12-17-nemo-gfx906.md#rc60--full-mc-measurements-on-four-gfx906)**. [Text API](../serve/nemo/README.md), `mistral-5-nano`, context 350000, native chained MTP. Swift Vision requires a full rollback. The model name and request contract changed, including the reasoning settings. Use explicit output limits. One serialized slot, six in-lineage checkpoints, not a persistent multi-client prefix store.
 
 - Source `221e916a`. From `~/strata`, `tag=nemo-mc-feb1c807-20261217-v1`, `sha256sum -c "releases/gfx906-$tag/installed"`. Live `strata-nemo` SHA-256 `feb1c807c49283a4d6a2fd50ae7bb022830483e5600f2774467ad5e8661e59ab`; `configs/$tag.json` `cd57e378c0ec73a1656da71256bcd51d8c26aeed5e6f1e420c5eef8451c09dfc`; Compose `80bd398630ac30c2c5c7a051558550b009e46c19bda272b6894d10c551502e6a`. Preserve the mounted `serve` package, pinned image, host embedding lock, `vm.compact_unevictable_allowed=0` and NVMe GGUF. [Deployment receipt](https://github.com/0FL01/strata-mi50-lain/blob/master/artifacts/nemo-mc-20261217/rc60/production.json).
