@@ -12,7 +12,21 @@ using Element = _Float16;
 #endif
 using H4 = Element __attribute__((ext_vector_type(4)));
 constexpr int pair_slots = 2 * sizeof(Element) / sizeof(float);
-constexpr int kv_stride = dim * pair_slots, index_stride = idim/2 * pair_slots;
+#ifndef NE_K8
+#define NE_K8 0
+#endif
+#ifndef NE_V8
+#define NE_V8 0
+#endif
+// Each compressed plane is 64 signed-byte words and eight FP32 scales.
+// A pair of adjacent dot lanes owns a group: channels 8*g+[0,8) in
+// each of the four 64-channel stripes. No padding in committed rows.
+constexpr int words8 = dim/4, slots8 = words8 + dim/32;
+constexpr int v_base = NE_K8 ? slots8 : dim/2 * pair_slots;
+constexpr int kv_stride = v_base + (NE_V8 ? slots8 : dim/2 * pair_slots);
+// One canonical cache span: 128 signed bytes followed by four FP32 scales.
+// Layer::cache hashes the entire valid prefix, with no padding or side tables.
+constexpr int index_groups = idim/32, index_stride = idim/4 + index_groups;
 
 __device__ __forceinline__ H4 load4(const float* p) {
     H4 v;
@@ -32,14 +46,86 @@ __device__ __forceinline__ float sum(float v) {
     return v;
 }
 
-// K and V are raw projections. Only the index key gets affine LayerNorm.
-__global__ void store(const float* k, const float* v, const float* raw, const float* w, const float* b,
-                      float* cache, float* index) {
+#if NE_K8 || NE_V8
+// One wave per projection. Q reuses its own FP32 scratch, with a second
+// signed base-254 digit so only K has appreciable rounding error.
+template<bool query>
+__device__ __forceinline__ void pack8(const float* src, float* dst) {
     const int lane = threadIdx.x;
+    float x[4], m = 0;
+#pragma unroll
+    for (int z = 0; z < 4; ++z) {
+        x[z] = src[4*lane+z];
+        m = fmaxf(m, fabsf(x[z]));
+    }
+    m = fmaxf(m, __shfl_xor(m, 1, 64));
+    m = fmaxf(m, __shfl_xor(m, 16, 64));
+    m = fmaxf(m, __shfl_xor(m, 32, 64));
+    const float inv = m > 0 ? 127.f/m : 0.f;
+    unsigned hi = 0, lo = 0;
+#pragma unroll
+    for (int z = 0; z < 4; ++z) {
+        const float a = x[z]*inv, h = nearbyintf(a);
+        hi |= (unsigned(int(h)) & 255u) << (8*z);
+        if constexpr (query) {
+            const int l = int(nearbyintf((a-h)*254.f));
+            lo |= (unsigned(l) & 255u) << (8*z);
+        }
+    }
+    if constexpr (query) __syncthreads(); // all in-place reads complete
+    __builtin_memcpy(dst+lane, &hi, sizeof(hi));
+    if constexpr (query) __builtin_memcpy(dst+words8+lane, &lo, sizeof(lo));
+    if (lane < 16 && !(lane & 1))
+        dst[(query ? 2 : 1)*words8 + lane/2] = m / (query ? 127.f*254.f : 127.f);
+}
+#endif
+
+// A wave packs one key or one query head. Each 16-lane subgroup owns
+// 32 channels, so a projection outlier only sets the step for its group.
+__device__ __forceinline__ void pack_index(float* dst, float a, float b) {
+    const int lane = threadIdx.x & 63;
+    float peak = fmaxf(fabsf(a), fabsf(b));
+#pragma unroll
+    for (int d = 8; d; d >>= 1) peak = fmaxf(peak, __shfl_xor(peak, d, 64));
+    const float mul = peak > 0.f ? 127.f / peak : 0.f;
+    const int x = int(nearbyintf(a * mul)), y = int(nearbyintf(b * mul));
+    const unsigned pair = (unsigned(x) & 255u) | ((unsigned(y) & 255u) << 8);
+    const unsigned word = pair | (__shfl_xor(pair, 1, 64) << 16);
+    if (!(lane & 1)) __builtin_memcpy(dst + lane/2, &word, sizeof(word));
+    if (!(lane & 15)) dst[idim/4 + lane/16] = peak * (1.f/127.f);
+}
+
+__global__ void pack_queries(const float* q, float* packed) {
+    const int head = blockIdx.x * ih + threadIdx.x/64;
+    const int i = head*idim + 2*(threadIdx.x & 63);
+    pack_index(packed + head*index_stride, q[i], q[i+1]);
+}
+
+// K and V are raw projections. Only the index key gets affine LayerNorm.
+// Append-only MTP launches just the first five blocks, without Q.
+constexpr int store_blocks = 5 + (NE_K8 ? heads : 0);
+__global__ void store(const float* k, const float* v, const float* raw, const float* w, const float* b,
+                      float* cache, float* index, float* q) {
+    const int lane = threadIdx.x;
+#if NE_K8
+    if (blockIdx.x >= 5) {
+        q += (blockIdx.y*heads + blockIdx.x-5)*dim;
+        pack8<true>(q, q);
+        return;
+    }
+#endif
     if (blockIdx.x < 4) {
-        const int i = blockIdx.x * 64 + lane;
-        const float* src = (i < dim/2 ? k : v) + blockIdx.y * dim + (2*i % dim);
-        pack(cache + blockIdx.y * kv_stride + i * pair_slots, src[0], src[1]);
+        const bool value = blockIdx.x >= 2;
+        const float* src = (value ? v : k) + blockIdx.y * dim;
+        float* dst = cache + blockIdx.y * kv_stride + (value ? v_base : 0);
+#if NE_K8 || NE_V8
+        if (value ? NE_V8 : NE_K8) {
+            if (!(blockIdx.x & 1)) pack8<false>(src, dst);
+            return;
+        }
+#endif
+        const int i = (blockIdx.x & 1)*64 + lane;
+        pack(dst + i*pair_slots, src[2*i], src[2*i+1]);
         return;
     }
     const int i = 2 * lane;
@@ -49,7 +135,7 @@ __global__ void store(const float* k, const float* v, const float* raw, const fl
     a -= mean;
     c -= mean;
     const float inv = rsqrtf(sum<64>(a*a + c*c) / idim + 1e-6f);
-    pack(index + blockIdx.y * index_stride + lane * pair_slots, a * inv * w[i] + b[i], c * inv * w[i+1] + b[i+1]);
+    pack_index(index + blockIdx.y * index_stride, a * inv * w[i] + b[i], c * inv * w[i+1] + b[i+1]);
 }
 
 __device__ __forceinline__ float sum256(float x, float* shared) {
@@ -81,109 +167,71 @@ __global__ void norm_query(const float* x, const float* w, const float* b, float
 
 // Eight keys per wave. Keep the four dot products independent until ReLU;
 // the index weights themselves are signed. Turn scores into monotone uints.
-__global__ __launch_bounds__(256) void score(const float* index, const float* q, const float* weights,
-                      unsigned* keys, int n) {
-    // Adjacent CTAs share the same 32 index keys across queries.
-    q += blockIdx.x * ih * idim;
-    weights += blockIdx.x * ih;
-    keys += blockIdx.x * gridDim.y * 32;
-    n += blockIdx.x;
-    const int t = blockIdx.y * 256 + threadIdx.x, row = t / 8, lane = t & 7;
-    float dot[ih] = {};
-#pragma unroll
-    for (int i = lane * 4; i < idim; i += 32) {
-        const H4 k = row < n ? load4(index + row * index_stride + i/2 * pair_slots) : H4{};
-#pragma unroll
-        for (int h = 0; h < ih; ++h) {
-#pragma unroll
-            for (int j = 0; j < 4; ++j) dot[h] += q[h*idim + i+j] * float(k[j]);
-        }
-    }
-    float s = 0;
-#pragma unroll
-    for (int h = 0; h < ih; ++h)
-        s += fmaxf(sum<8>(dot[h]), 0.f) * (weights[h] * 0.04419417382415922f);
-    if (!lane && row < n) {
-        unsigned u = __float_as_uint(s);
-        if ((u << 1) == 0) u = 0; // tie both signed zeros
-        keys[row] = u ^ ((u >> 31) ? ~0u : 0x80000000u);
-    }
+// A quad owns a key, one 32-channel group per lane. Keep int8 packed
+// through the eight signed dot4 operations; only scale the integer sum.
+struct IndexGroup {
+    int words[8];
+    float scale;
+};
+
+__device__ __forceinline__ IndexGroup load_group(const float* row, int lane) {
+    IndexGroup v;
+    __builtin_memcpy(v.words, row + lane*8, sizeof(v.words));
+    v.scale = row[idim/4 + lane];
+    return v;
 }
 
-// gfx906: only the leader of each octet consumes the reduction. A row
-// shift by four is XOR 4 for lanes 0..3 and 8..11 of each 16-lane row;
-// the two quad permutations only mix those surviving lanes with each other.
-__device__ __forceinline__ float sum_octet_leader(float v) {
-    v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0x104, 15, 15, false));
+__device__ __forceinline__ float index_dot(const IndexGroup& k, const IndexGroup& q) {
+    int dot = 0;
+#pragma unroll
+    for (int i = 0; i < 8; ++i)
+        dot = __builtin_amdgcn_sdot4(k.words[i], q.words[i], dot, false);
+    float v = float(dot) * (k.scale * q.scale);
     v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0x4e, 15, 15, false));
     v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0xb1, 15, 15, false));
     return v;
 }
 
-// Fixed 2 x 32 wave microtile, including ragged workspace chunks. Duplicate
-// the final valid query/key for padding, then predicate only the stores.
-__global__ __launch_bounds__(64) void score_tiled(const float* __restrict__ index,
+// Decode and tiled prefill use the same head order and reduction tree.
+// Two keys per quad; reuse both across queries and all four signed weights.
+template<int Queries>
+__global__ __launch_bounds__(64) void score(const float* __restrict__ index,
         const float* __restrict__ q, const float* __restrict__ weights,
         unsigned* __restrict__ keys, int first, int rows) {
-    using Q4 = float __attribute__((ext_vector_type(4), aligned(4)));
-    const int query = 2 * blockIdx.x, lane = threadIdx.x & 7;
-    const int base = 32 * blockIdx.y + threadIdx.x / 8;
-    const int last = first + (query+1 < rows ? query+1 : query) - 1;
-    const int next = query+1 < rows ? ih*idim : 0;
-    q += query*ih*idim;
-    int offset[4];
+    const int query = Queries * blockIdx.x, lane = threadIdx.x & 3;
+    const int base = 32 * blockIdx.y + threadIdx.x / 4;
+    const int end = query+Queries < rows ? query+Queries : rows;
+    const int last = first + end - 2;
+    IndexGroup k[2];
 #pragma unroll
-    for (int r = 0; r < 4; ++r) {
-        const int row = base + 8*r;
-        offset[r] = (row < last ? row : last)*index_stride + lane*2*pair_slots;
-    }
-    float dot[2][4][ih] = {};
-#pragma unroll 1
-    for (int i = 0; i < idim; i += 32) {
-        Q4 k[4];
-#pragma unroll
-        for (int r = 0; r < 4; ++r) {
-            const H4 v = load4(index + offset[r] + i/2*pair_slots);
-#pragma unroll
-            for (int j = 0; j < 4; ++j) k[r][j] = float(v[j]);
-        }
-#pragma unroll
-        for (int a = 0; a < 2; ++a) {
-#pragma unroll
-            for (int h = 0; h < ih; ++h) {
-                Q4 x;
-                __builtin_memcpy(&x, q + a*next + h*idim + i + lane*4, sizeof(x));
-#pragma unroll
-                for (int j = 0; j < 4; ++j) {
-#pragma unroll
-                    for (int r = 0; r < 4; ++r) dot[a][r][h] += x[j] * k[r][j];
-                }
-            }
-        }
+    for (int r = 0; r < 2; ++r) {
+        const int row = base + 16*r;
+        k[r] = load_group(index + (row < last ? row : last)*index_stride, lane);
     }
 #pragma unroll
-    for (int a = 0; a < 2; ++a) {
-        if (query+a >= rows) continue;
-        float value[4] = {};
+    for (int a = 0; a < Queries; ++a) {
+        if (query+a >= rows) break;
+        float value[2] = {};
 #pragma unroll
         for (int h = 0; h < ih; ++h) {
-            const float scale = weights[(query+a)*ih+h] * 0.04419417382415922f;
+            const int head = (query+a)*ih+h;
+            const IndexGroup x = load_group(q + head*index_stride, lane);
+            const float weight = weights[head] * 0.04419417382415922f;
 #pragma unroll
-            for (int r = 0; r < 4; ++r)
-                value[r] += fmaxf(sum_octet_leader(dot[a][r][h]), 0.f) * scale;
+            for (int r = 0; r < 2; ++r)
+                value[r] = fmaf(fmaxf(index_dot(k[r], x), 0.f), weight, value[r]);
         }
 #pragma unroll
-        for (int r = 0; r < 4; ++r) {
-            const int row = base + 8*r;
+        for (int r = 0; r < 2; ++r) {
+            const int row = base + 16*r;
             if (!lane && row < first + query + a) {
                 unsigned u = __float_as_uint(value[r]);
-                if ((u << 1) == 0) u = 0;
+                if ((u << 1) == 0) u = 0; // tie both signed zeros
                 keys[(query+a)*gridDim.y*32 + row] = u ^ ((u >> 31) ? ~0u : 0x80000000u);
             }
         }
     }
 }
-
 
 // Four most-significant-byte passes find the exact kth score. No inter-block
 // ordering assumptions: each block owns a histogram, then one CTA selects.
@@ -332,6 +380,58 @@ __global__ void prefix(unsigned* offsets, const unsigned* state) {
     offsets[256+t] = top - state[1] + scan(e, tmp) - e;
 }
 
+// Same lane-local product and reduction for dense, sparse and grouped MQA.
+template<int group>
+__device__ __forceinline__ void qk(const float* q, const float* k, int d, float (&dot)[group]) {
+#if NE_K8
+    int hi[group] = {}, lo[group] = {};
+#pragma unroll
+    for (int j = 0; j < 4; ++j) {
+        const int i = d/4 + 16*j;
+        int key;
+        __builtin_memcpy(&key, k+i, sizeof(key));
+#pragma unroll
+        for (int h = 0; h < group; ++h) {
+            int a, b;
+            __builtin_memcpy(&a, q+h*dim+i, sizeof(a));
+            __builtin_memcpy(&b, q+h*dim+words8+i, sizeof(b));
+            hi[h] = __builtin_amdgcn_sdot4(key, a, hi[h], false);
+            lo[h] = __builtin_amdgcn_sdot4(key, b, lo[h], false);
+        }
+    }
+#pragma unroll
+    for (int h = 0; h < group; ++h) {
+        const float scale = k[words8+d/8] * q[h*dim+2*words8+d/8];
+        dot[h] = float(254*hi[h] + lo[h]) * scale;
+    }
+#else
+#pragma unroll
+    for (int j = 0; j < 4; ++j) {
+        const int c = d + 64*j;
+        const H4 key = load4(k + c/2*pair_slots);
+#pragma unroll
+        for (int z = 0; z < 4; ++z) {
+#pragma unroll
+            for (int h = 0; h < group; ++h) dot[h] += q[h*dim+c+z] * float(key[z]);
+        }
+    }
+#endif
+}
+
+#if NE_V8
+using V4 = signed char __attribute__((ext_vector_type(4)));
+__device__ __forceinline__ V4 value4(const float* row, int c) {
+    V4 v;
+    __builtin_memcpy(&v, row+v_base+c/4, sizeof(v));
+    return v;
+}
+#else
+using V4 = H4;
+__device__ __forceinline__ V4 value4(const float* row, int c) {
+    return load4(row+v_base+c/2*pair_slots);
+}
+#endif
+
 // Split each head into 32-key tiles. A wave handles four keys at a time,
 // with 16 lanes covering all 256 channels. Emit unnormalized partials and
 // (maximum, mass) so the second pass can combine them without overflow.
@@ -357,16 +457,10 @@ __global__ __launch_bounds__(64) void attend(const float* q, const float* cache,
     for (int r = 0; r < tile/4; ++r) {
         const int i = start + 4*r;
         rows[r] = i < n ? (selected ? selected[i] : i) : 0;
-        float dot = 0;
-#pragma unroll
-        for (int j = 0; j < 4; ++j) {
-            const int c = d + 64*j;
-            const H4 k = load4(cache + rows[r]*kv_stride + c/2 * pair_slots);
-#pragma unroll
-            for (int z = 0; z < 4; ++z) dot += q[h*dim+c+z] * float(k[z]);
-        }
-        dot = sum<16>(dot);
-        logits[r] = i < n ? dot * 0.0625f : -3.402823466e38f;
+        float dot[1] = {};
+        qk<1>(q+h*dim, cache+rows[r]*kv_stride, d, dot);
+        const float score = sum<16>(dot[0]);
+        logits[r] = i < n ? score * 0.0625f : -3.402823466e38f;
         mx = fmaxf(mx, logits[r]);
     }
     mx = fmaxf(mx, __shfl_xor(mx, 16, 64));
@@ -374,11 +468,15 @@ __global__ __launch_bounds__(64) void attend(const float* q, const float* cache,
     float acc[16] = {}, mass = 0;
 #pragma unroll
     for (int r = 0; r < tile/4; ++r) {
-        const float p = start + 4*r < n ? expf(logits[r] - mx) : 0.f;
+        float p = start + 4*r < n ? expf(logits[r] - mx) : 0.f;
         mass += p;
+        const float* kv = cache + rows[r]*kv_stride;
+#if NE_V8
+        p *= kv[v_base+words8+d/8];
+#endif
 #pragma unroll
         for (int j = 0; j < 4; ++j) {
-            const H4 v = load4(cache + rows[r]*kv_stride + (dim/2 + d/2 + 32*j) * pair_slots);
+            const V4 v = value4(kv, d+64*j);
 #pragma unroll
             for (int z = 0; z < 4; ++z) acc[4*j+z] += p * float(v[z]);
         }
@@ -490,7 +588,9 @@ struct DSA {
             q8(wv, x, kv+dim, width, dim, s);
             q8(wik, x, ik, width, idim, s);
         }
-        store<<<5,64,0,s>>>(kv, kv+dim, ik, kn, kb, cache + pos*kv_stride, index + pos*index_stride);
+        constexpr int blocks = append_only ? 5 : store_blocks;
+        store<<<blocks,64,0,s>>>(kv, kv+dim, ik, kn, kb, cache + pos*kv_stride,
+                                 index + pos*index_stride, q);
         if (sparse && !fuse_projection) {
             norm_query<<<1,256,0,s>>>(x, qn, qb, qin);
             q8(wiq, qin, iq, width, ih*idim, s);
@@ -523,10 +623,14 @@ struct DSA {
         using namespace dsa_detail;
         const int last = first + rows - 1;
         const int pitch = (last+31)/32 * 32;
+        // Histogram scratch is idle until scoring finishes on this stream.
+        static_assert(ih*index_stride <= 256);
+        auto* packed = reinterpret_cast<float*>(hist);
+        pack_queries<<<rows,ih*64,0,s>>>(iq, packed);
         if (tiled && rows > 1)
-            score_tiled<<<dim3((rows+1)/2,pitch/32),64,0,s>>>(index, iq, iw, keys, first, rows);
+            score<2><<<dim3((rows+1)/2,pitch/32),64,0,s>>>(index, packed, iw, keys, first, rows);
         else
-            score<<<dim3(rows,pitch/32),256,0,s>>>(index, iq, iw, keys, first);
+            score<1><<<dim3(rows,pitch/32),64,0,s>>>(index, packed, iw, keys, first, rows);
         // Batched rows supply parallelism; fewer blocks cut histogram traffic
         // and the serial sum in choose. Keep the existing scratch upper bound.
         const bool hot = striped && rows > 1 && last >= 65536;
@@ -591,7 +695,8 @@ struct DSA {
         q8_batch(wk, x, bk, 3072, dim, n, s);
         q8_batch(wv, x, bv, 3072, dim, n, s);
         q8_batch(wik, x, bik, 3072, idim, n, s);
-        store<<<dim3(5,n),64,0,s>>>(bk, bv, bik, kn, kb, cache + pos*kv_stride, index + pos*index_stride);
+        store<<<dim3(store_blocks,n),64,0,s>>>(bk, bv, bik, kn, kb, cache + pos*kv_stride,
+                                               index + pos*index_stride, bq);
 
         const int dense = pos >= top ? 0 : (pos+n <= top ? n : top-pos);
         const int available = work_slots - int(scratch-work);

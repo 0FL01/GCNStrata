@@ -520,6 +520,7 @@ struct Session {
                 p+=n; words-=n;
             }
         };
+        // Cache spans count the entire row, including inline K8/V8 scales.
         if (draft_only) {
             // Row t-1 pairs hidden[t-1] with embed[t]. No BOS pair or stale suffix.
             int saved_device;

@@ -27,18 +27,9 @@ __global__ __launch_bounds__(64) void attend_mqa(const float* q, const float* ca
     for (int h = 0; h < group; ++h) mx[h] = -3.402823466e38f;
 #pragma unroll
     for (int r = 0; r < rounds; ++r) {
-        offsets[r] = ids[4*r]*kv_stride + d/2*pair_slots;
+        offsets[r] = ids[4*r]*kv_stride;
         float dot[group] = {};
-#pragma unroll
-        for (int j = 0; j < 4; ++j) {
-            const H4 k = load4(cache + offsets[r] + 32*j*pair_slots);
-#pragma unroll
-            for (int z = 0; z < 4; ++z) {
-                const float key = float(k[z]);
-#pragma unroll
-                for (int h = 0; h < group; ++h) dot[h] += q[h*dim+d+64*j+z] * key;
-            }
-        }
+        qk<group>(q, cache+offsets[r], d, dot);
 #pragma unroll
         for (int h = 0; h < group; ++h) {
             p[r][h] = sum<16>(dot[h]) * 0.0625f;
@@ -64,6 +55,15 @@ __global__ __launch_bounds__(64) void attend_mqa(const float* q, const float* ca
         }
     }
 
+#if NE_V8
+    // Fold each group's scale into the numerator only, once for all stripes.
+#pragma unroll
+    for (int r = 0; r < rounds; ++r) {
+        const float scale = cache[offsets[r]+v_base+words8+d/8];
+#pragma unroll
+        for (int h = 0; h < group; ++h) p[r][h] *= scale;
+    }
+#endif
     // Keep only four output channels per head live through the eight
     // gathers. Each gathered vector is loaded and widened once per wave.
 #pragma unroll 1
@@ -71,7 +71,7 @@ __global__ __launch_bounds__(64) void attend_mqa(const float* q, const float* ca
         float acc[group][4] = {};
 #pragma unroll
         for (int r = 0; r < rounds; ++r) {
-            const H4 v = load4(cache + offsets[r] + (dim/2 + 32*j)*pair_slots);
+            const V4 v = value4(cache + offsets[r], d+64*j);
 #pragma unroll
             for (int z = 0; z < 4; ++z) {
                 const float value = float(v[z]);
