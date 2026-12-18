@@ -133,10 +133,10 @@ void probe(int first, int dense) {
     }
 }
 
-void benchmark() {
+template<int rows, int last> void benchmark() {
     // Odd row count exercises the query tail; causal lengths cross tile boundaries.
-    constexpr int rows = 63, last = 350000, first = last-rows+1, pitch = (last+31)/32*32;
-    constexpr int reps = 10;
+    constexpr int first = last-rows+1, pitch = (last+31)/32*32;
+    constexpr int reps = 180;
     std::mt19937 rng(906);
     auto sample = [&] { return float(int(rng() >> 8)-8388608) / 8388608.f; };
     std::vector<Element> index(last*idim);
@@ -145,7 +145,7 @@ void benchmark() {
     for (auto& x : q) x = sample();
     for (auto& x : weights) x = sample();
     // Mix signed scores with all-equal rows (maximal histogram collisions).
-    for (int r = 0; r < rows; r += 8) std::fill_n(weights.data()+r*ih, ih, 0.f);
+    for (int r = (last & 1); r < rows; r += 8) std::fill_n(weights.data()+r*ih, ih, 0.f);
     Device dev;
     auto* idx = reinterpret_cast<float*>(dev.upload(index));
     auto* iq = dev.upload(q);
@@ -238,7 +238,7 @@ int main(int argc, char** argv) try {
     probe(2047, 2);
     probe(65535, 0);
     probe(349998, 0);
-    if (argc == 2 && std::string(argv[1]) == "--bench") benchmark();
+    if (argc == 2 && std::string(argv[1]) == "--bench") { benchmark<1,2049>(); benchmark<1,4056>(); benchmark<1,4089>(); benchmark<1,8191>(); benchmark<1,8192>(); benchmark<1,8193>(); benchmark<1,16383>(); }
     return 0;
 } catch (const std::exception& e) {
     std::fprintf(stderr, "%s\n", e.what());

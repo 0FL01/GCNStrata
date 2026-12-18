@@ -288,6 +288,97 @@ __global__ __launch_bounds__(1024) void choose_single(const unsigned* hist, int 
     }
 }
 
+// Unlike the long-row path, keep each key live across every radix pass
+// and the final two position-ordered scatters. Sixteen private wave spans;
+// only their packed (greater, equal) counts cross wave boundaries.
+template<int items>
+__global__ __launch_bounds__(1024) void resident(const unsigned* keys, int n, int* selected) {
+    static_assert(items*1024 < 65536 && top == 2048);
+    constexpr int stripes = 32;
+    __shared__ unsigned bins[257*stripes], sizes[512], tmp[16], cut, need;
+    const int t = threadIdx.x, wave = t >> 6, lane = t & 63;
+    const int base = wave * 64 * items + lane;
+    unsigned key[items];
+#pragma unroll
+    for (int j=0; j<items; ++j) key[j] = base + j*64 < n ? keys[base+j*64] : 0;
+    unsigned prefix = 0, rank = top;
+#pragma unroll 1
+    for (int shift = 24; shift >= 0; shift -= 8) {
+#pragma unroll
+        for (int i=t; i<257*stripes; i+=1024) bins[i] = 0;
+        __syncthreads();
+        const unsigned mask = 0xffffff00u << shift;
+#pragma unroll
+        for (int j=0; j<items; ++j) {
+            const unsigned v = key[j];
+            if (base+j*64 < n && (v & mask) == prefix)
+                atomicAdd(bins + (lane%stripes)*257 + ((v >> shift) & 255), 1u);
+        }
+        __syncthreads();
+        if (t < 256) {
+            const int bin = 255-t;
+            unsigned count = 0;
+#pragma unroll
+            for (int i=0; i<stripes; ++i) count += bins[i*257+bin];
+            unsigned end = count;
+#pragma unroll
+            for (int i=1; i<64; i*=2) {
+                const unsigned a = __shfl_up(end,i,64);
+                if (lane>=i) end += a;
+            }
+            if (lane==63) tmp[wave] = end;
+            // Broadcast to all waves after the inter-wave scan below.
+            sizes[t] = count;
+            sizes[256+t] = end;
+        }
+        __syncthreads();
+        if (t < 256) {
+            const unsigned count = sizes[t];
+            unsigned end = sizes[256+t];
+            for (int w=0;w<wave;++w) end += tmp[w];
+            if (end-count < rank && rank <= end) {
+                cut = prefix | ((255u-t) << shift);
+                need = rank-(end-count);
+            }
+        }
+        __syncthreads();
+        prefix = cut;
+        rank = need;
+        __syncthreads();
+    }
+    unsigned count = 0;
+#pragma unroll
+    for (int j=0; j<items; ++j) {
+        count += __popcll(__ballot(key[j] > prefix));
+        count += __popcll(__ballot(base+j*64 < n && key[j] == prefix)) << 16;
+    }
+    if (!lane) tmp[wave] = count;
+    __syncthreads();
+    if (!wave) {
+        unsigned v = tmp[lane & 15], before = v;
+#pragma unroll
+        for (int i=1; i<16; i*=2) {
+            const unsigned a = __shfl_up(before,i,64);
+            if (lane>=i) before += a;
+        }
+        if (lane<16) tmp[lane] = before-v;
+    }
+    __syncthreads();
+    unsigned a = tmp[wave] & 65535, e = top-rank + (tmp[wave]>>16);
+    const auto lower = (1ull << lane)-1;
+#pragma unroll
+    for (int j=0; j<items; ++j) {
+        const int i = base+j*64;
+        const auto gt = __ballot(key[j] > prefix), eq = __ballot(i < n && key[j] == prefix);
+        if (i<n && key[j]>=prefix) {
+            const unsigned pos = key[j] > prefix ? a + __popcll(gt & lower) : e + __popcll(eq & lower);
+            if (pos<top) selected[pos] = i;
+        }
+        a += __popcll(gt);
+        e += __popcll(eq);
+    }
+}
+
 // Compact the two sets separately, each in position order. state[1] is
 // precisely the number of earliest threshold ties needed to complete top-k.
 template<bool emit>
@@ -527,6 +618,12 @@ struct DSA {
             score_tiled<<<dim3((rows+1)/2,pitch/32),64,0,s>>>(index, iq, iw, keys, first, rows);
         else
             score<<<dim3(rows,pitch/32),256,0,s>>>(index, iq, iw, keys, first);
+        if (rows == 1 && last <= 16384 && striped) {
+            if (last <= 4096) resident<4><<<1,1024,0,s>>>(keys, last, selected);
+            else if (last <= 8192) resident<8><<<1,1024,0,s>>>(keys, last, selected);
+            else resident<16><<<1,1024,0,s>>>(keys, last, selected);
+            return;
+        }
         // Batched rows supply parallelism; fewer blocks cut histogram traffic
         // and the serial sum in choose. Keep the existing scratch upper bound.
         const bool hot = striped && rows > 1 && last >= 65536;
