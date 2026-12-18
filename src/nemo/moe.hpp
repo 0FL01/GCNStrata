@@ -23,24 +23,27 @@ __global__ void activate_rows(float* h) {
 
 #include "gate.hpp"
 
-// Four waves per router row. Keep the gate in F32, including its inputs.
-__global__ void gate_logits(const float* gate, const float* x, float* logits) {
-    __shared__ float partial[4];
-    int t = threadIdx.x;
-    gate += blockIdx.x * embed;
-    x += blockIdx.y * embed;
-    logits += blockIdx.y * experts;
-    float a = 0.f, b = 0.f;
+// One wave per raw FP32 router row. Both inputs have 16-byte aligned
+// bases and strides. Vectorize adjacent threads, not successive FMA terms.
+__global__ void gate_logits(const float* __restrict__ gate, const float* __restrict__ x,
+                            float* __restrict__ logits) {
+    using gate_detail::Quad;
+    int lane = threadIdx.x;
+    const auto* w = reinterpret_cast<const Quad*>(gate + blockIdx.x * embed);
+    const auto* v = reinterpret_cast<const Quad*>(x + blockIdx.y * embed);
+    Quad a = {}, b = {};
 #pragma unroll
     for (int j = 0; j < embed / 512; ++j) {
-        int i = j * 512 + t;
-        a = fmaf(gate[i], x[i], a);
-        b = fmaf(gate[i+256], x[i+256], b);
+        int i = j * 128 + lane;
+        Quad wa = w[i], wb = w[i+64], xa = v[i], xb = v[i+64];
+#pragma unroll
+        for (int c = 0; c < 4; ++c) {
+            a[c] = fmaf(wa[c], xa[c], a[c]);
+            b[c] = fmaf(wb[c], xb[c], b[c]);
+        }
     }
-    float v = sum_wave(a + b);
-    if (!(t & 63)) partial[t >> 6] = v;
-    __syncthreads();
-    if (!t) logits[blockIdx.x] = (partial[0]+partial[1]) + (partial[2]+partial[3]);
+    float result = gate_detail::reduce_quads(a + b);
+    if (!lane) logits[blockIdx.y * experts + blockIdx.x] = result;
 }
 
 // Reuse each router weight across four tokens and each input across four
@@ -103,31 +106,41 @@ __global__ void select_experts(const float* logits, const float* bias, int* ids,
     ids += blockIdx.x * picks;
     weights += blockIdx.x * picks;
     int lane = threadIdx.x;
-    float score[experts / 64];
+    // Contiguous ownership makes the first winning lane the lowest ID
+    // group. Keep IDs out of the cross-lane max reduction entirely.
+    static_assert(experts == 64 * 8);
+    using gate_detail::Quad;
+    float score[8];
 #pragma unroll
-    for (int i = 0; i < experts / 64; ++i) {
-        int e = i * 64 + lane;
-        score[i] = 1.f / (1.f + expf(-logits[e])) + bias[e];
+    for (int j = 0; j < 2; ++j) {
+        Quad l = reinterpret_cast<const Quad*>(logits)[2*lane+j];
+        Quad b = reinterpret_cast<const Quad*>(bias)[2*lane+j];
+#pragma unroll
+        for (int i = 0; i < 4; ++i)
+            score[4*j+i] = 1.f / (1.f + expf(-l[i])) + b[i];
     }
-    float logw = 0.f;
+    int selected = 0;
+#pragma unroll 1
     for (int k = 0; k < picks; ++k) {
-        float best = score[0];
-        int id = lane;
+        float lo = fmaxf(fmaxf(score[0], score[1]), fmaxf(score[2], score[3]));
+        float hi = fmaxf(fmaxf(score[4], score[5]), fmaxf(score[6], score[7]));
+        float best = fmaxf(lo, hi);
+        int slot = 7;
 #pragma unroll
-        for (int i = 1; i < experts / 64; ++i) {
-            if (score[i] > best) { best = score[i]; id = i * 64 + lane; }
-        }
+        for (int i = 6; i >= 0; --i)
+            if (score[i] == best) slot = i;
+        float top = gate_detail::wave_max(best);
+        // A last-lane sentinel keeps readlane in range even for all NaNs.
+        int owner = __ffsll(__ballot(best == top) | (1ull << 63)) - 1;
+        int id = __builtin_amdgcn_readlane(8*lane + slot, owner);
 #pragma unroll
-        for (int d = 32; d; d >>= 1) {
-            float v = __shfl_xor(best, d, 64);
-            int j = __shfl_xor(id, d, 64);
-            if (v > best || (v == best && j < id)) { best = v; id = j; }
-        }
-#pragma unroll
-        for (int i = 0; i < experts / 64; ++i)
-            if (id == i * 64 + lane) score[i] = -__builtin_inff();
-        if (lane == k) { ids[k] = id; logw = logits[id]; }
+        for (int i = 0; i < 8; ++i)
+            if (id == 8*lane+i) score[i] = -__builtin_inff();
+        if (lane == k) selected = id;
     }
+    // One coalesced ID store and one logit gather for all ten winners.
+    float logw = 0.f;
+    if (lane < picks) { ids[lane] = selected; logw = logits[selected]; }
     // Stable normalization even if every selected sigmoid would underflow.
     logw = fminf(logw, 0.f) - log1pf(expf(-fabsf(logw)));
     float mx = lane < picks ? logw : -__builtin_inff();
@@ -455,7 +468,7 @@ struct MoE {
                 gate_logits_tile<true><<<grid, 256, 0, s>>>(gate, normalized_shortcut, b.logits, n);
             }
         } else {
-            gate_logits<<<dim3(experts, n), 256, 0, s>>>(gate, normalized_shortcut, b.logits);
+            gate_logits<<<dim3(experts, n), 64, 0, s>>>(gate, normalized_shortcut, b.logits);
         }
         HIP_OK(hipGetLastError());
         select_experts<<<n, 64, 0, s>>>(b.logits, bias, b.ids, b.weights);
@@ -495,7 +508,7 @@ struct MoE {
         if (gate_detail::enabled)
             gate_detail::launch(gate, compact_gate, normalized_shortcut, logits, nullptr, 1, s);
         else
-            gate_logits<<<experts, 256, 0, s>>>(gate, normalized_shortcut, logits);
+            gate_logits<<<experts, 64, 0, s>>>(gate, normalized_shortcut, logits);
         HIP_OK(hipGetLastError());
         select_experts<<<1, 64, 0, s>>>(logits, bias, ids, weights);
         HIP_OK(hipGetLastError());
