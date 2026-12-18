@@ -1,5 +1,6 @@
 // Included inside nemo after QBlock. Layout: all signed bytes, then all
 // original half scales. Both planes use the same row grouping, no padding.
+namespace moe_detail { __device__ __forceinline__ float activate(float); }
 namespace plane_detail {
 using Octet = signed char __attribute__((ext_vector_type(8)));
 using Inputs = float __attribute__((ext_vector_type(8), aligned(16)));
@@ -131,7 +132,7 @@ __device__ __forceinline__ Stripe fetch_stripe(const Pair* q, const uint32_t* d,
     return p;
 }
 
-template<int N>
+template<int N, bool Activate=false>
 __device__ __forceinline__ void stream_four_rows(const Pair* __restrict__ q,
         const uint32_t* __restrict__ d, const Inputs* __restrict__ x,
         float* __restrict__ y, int base) {
@@ -162,13 +163,22 @@ __device__ __forceinline__ void stream_four_rows(const Pair* __restrict__ q,
         if (k + 128 < N) __builtin_amdgcn_sched_barrier(0);
         if (k + 64 < N) current = next;
     }
-    store_tile(acc, y, row, lane);
+    if constexpr (Activate) {
+        // Forward the four completed dots to four lanes, one tanh issue.
+        float value=0;
+#pragma unroll
+        for (int r=0;r<4;++r) {
+            float v=__shfl(reduce_first(acc[r]),0,64);
+            if (lane==r) value=v;
+        }
+        if (lane<4) y[row+lane]=moe_detail::activate(value);
+    } else store_tile(acc, y, row, lane);
 }
 
-template<int N>
+template<int N, bool Activate=false>
 __global__ void __launch_bounds__(256) streamed(const Pair* q, const uint32_t* d,
         const Inputs* x, float* y) {
-    stream_four_rows<N>(q, d, x, y, blockIdx.x * 16);
+    stream_four_rows<N,Activate>(q, d, x, y, blockIdx.x * 16);
 }
 
 // Full tiles only. Trade two K steps x two rows for one x four: same
