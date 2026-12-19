@@ -314,6 +314,7 @@ struct GDP {
 
     void run(const float* x, float* y, int /*pos*/, hipStream_t s) {
         using namespace gdp_detail;
+        SBTimer time_gdp_in("gdp_in",s);
         if (fuse_projection) {
             if (q8i::enabled) {
                 project<4, true><<<integer_rows / q8i::fused_rows, 512, 0, s>>>(
@@ -329,6 +330,8 @@ struct GDP {
             q8(wb, x, beta, 3072, steps * heads, s);
             q8(wg, x, gate, 3072, nv, s);
         }
+        time_gdp_in.stop();
+        SBTimer time_recur("recur",s);
         const float* h = speculative && ring ? read_history : history;
         float* m = speculative && ring ? read_matrix : matrix;
         if (speculative) {
@@ -348,7 +351,8 @@ struct GDP {
             else decode<false>(matrix, qkv, decay, beta, output, nullptr, s);
             gate_norm<<<heads, 64, 0, s>>>(output, gate, norm);
         }
-        q8(wo, output, y, nv, 3072, s);
+        time_recur.stop();
+        { SBTimer timer("gdp_out",s); q8(wo, output, y, nv, 3072, s); }
     }
 
     void batch(const float* x, float* y, int /*pos*/, int n, hipStream_t s) {
@@ -359,6 +363,7 @@ struct GDP {
         float* d = prepared + n * channels;
         float* b = d + n * heads;
         float* g = b + n * steps * heads;
+        SBTimer time_gdp_in("gdp_in",s);
         if(sb_window && n<=8 && q8i::enabled) {
 #define LAUNCH(T) case T: project<4,true,T><<<integer_rows/16,512,0,s>>>(wq,wk,wv,wd,wb,wg,reinterpret_cast<const plane_detail::Inputs*>(x),raw,d,b,g); break;
             switch(n) { SB_WIDTHS(LAUNCH) }
@@ -371,13 +376,16 @@ struct GDP {
         q8_batch(wb, x, b, 3072, steps * heads, n, s);
         q8_batch(wg, x, g, 3072, nv, n, s);
         }
+        time_gdp_in.stop();
+        SBTimer time_recur("recur",s);
         prepare<true><<<dim3(conv_waves + 2, n), 64, 0, s>>>(
             prepared, history, cq, ck, cv, d, b, a_log, dt_bias, raw, nullptr);
         finish_history<<<(channels + 255) / 256, 256, 0, s>>>(history, raw, n);
         float* out = raw; // Raw projections are dead after the history commit.
         if(sb_window) {
             quad_step<16,true,false,true><<<heads,1024,0,s>>>(matrix,prepared,d,b,out,matrix,g,norm,nullptr,n);
-            return q8_batch(wo,out,y,nv,3072,n,s);
+        time_recur.stop();
+            { SBTimer timer("gdp_out",s); return q8_batch(wo,out,y,nv,3072,n,s); }
         }
         if (batch_dpp)
             recur<true, true><<<nv, 64, 0, s>>>(matrix, prepared, d, b, out, n, nullptr);

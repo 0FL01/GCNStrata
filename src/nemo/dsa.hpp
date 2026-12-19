@@ -764,9 +764,14 @@ struct DSA {
 
     void run(const float* x, float* y, int pos, hipStream_t s) {
         using namespace dsa_detail;
+        SBTimer time_dsa_in("dsa_in",s);
         project_cache<false>(x, pos, s);
+        time_dsa_in.stop();
         const int n = pos + 1;
+        SBTimer time_select("select",s);
         if (n > top) select_rows(index, iq, iw, keys, hist, state, selected, n, 1, s);
+        time_select.stop();
+        SBTimer time_attention("attention",s);
         const int count = n > top ? top : n;
         const int tiles = (count + tile-1)/tile;
         if (n > top) {
@@ -777,7 +782,8 @@ struct DSA {
             attend<false><<<dim3(tiles,heads),64,0,s>>>(q, cache, nullptr, count, partial, o);
             if (tiles > 1) merge<<<heads,256,0,s>>>(partial, tiles, o, count);
         }
-        q8(wo, o, y, heads*dim, 3072, s);
+        time_attention.stop();
+        { SBTimer timer("dsa_out",s); q8(wo, o, y, heads*dim, 3072, s); }
     }
 
     // One radix/compaction launch sequence for the entire sparse suffix.
@@ -869,6 +875,7 @@ struct DSA {
         float* biq = bin + n*3072;
         float* biw = biq + n*ih*idim;
         float* scratch = biw + n*ih;
+        SBTimer time_dsa_in("dsa_in",s);
         q8_batch(wq, x, bq, 3072, heads*dim, n, s);
         q8_batch(wk, x, bk, 3072, dim, n, s);
         q8_batch(wv, x, bv, 3072, dim, n, s);
@@ -884,6 +891,7 @@ struct DSA {
             q8_batch(wiq, bin, biq, 3072, ih*idim, n-dense, s);
             q8_batch(wiw, suffix, biw, 3072, ih, n-dense, s);
 
+        time_dsa_in.stop();
             // Only selected positions survive selection. Reuse scores, histograms
             // and threshold storage for attention partials on the same stream.
             const int last = pos+n;
@@ -897,13 +905,17 @@ struct DSA {
                 float* parts = scratch + rows*top;
                 auto* scores = reinterpret_cast<unsigned*>(parts);
                 auto* bins_out = scores + rows*pitch;
+        SBTimer time_select("select",s);
                 select_rows(index, biq + (r-dense)*ih*idim, biw + (r-dense)*ih,
                             scores, bins_out, bins_out + rows*bins, ids, pos+r+1, rows, s,
                             tiled_score, striped_radix, false);
+        time_select.stop();
+        SBTimer time_attention("attention",s);
                 attend_rows(bq + r*heads*dim, cache, ids, bo + r*heads*dim,
                             pos+r+1, rows, parts, available - rows*top, s);
+        time_attention.stop();
             }
         }
-        q8_batch(wo, bo, y, heads*dim, 3072, n, s);
+        { SBTimer timer("dsa_out",s); q8_batch(wo, bo, y, heads*dim, 3072, n, s); }
     }
 };

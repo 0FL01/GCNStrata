@@ -641,6 +641,7 @@ template<bool plane>
 void project_pair(const void* up, const void* down, const int* ids, const float* z,
                   Packed* p, float* h, float* rows, int n, hipStream_t s) {
 #ifndef NEMO_MOE_FP32
+        SBTimer time_mx_up("mx_up",s);
     pack<latent/32, plane><<<n*latent/64, 64, 0, s>>>(z, p, mx_a8);
     HIP_OK(hipGetLastError());
     if (plane && n == 1) {
@@ -654,6 +655,8 @@ void project_pair(const void* up, const void* down, const int* ids, const float*
     }
     HIP_OK(hipGetLastError());
 #ifndef NEMO_MOE_FP32
+        time_mx_up.stop();
+        SBTimer time_mx_down("mx_down",s);
     pack<hidden/32, plane><<<n*picks*hidden/64, 64, 0, s>>>(h, p, mx_a8);
     HIP_OK(hipGetLastError());
     if (plane && n == 1) {
@@ -665,6 +668,7 @@ void project_pair(const void* up, const void* down, const int* ids, const float*
     {
         project<false, plane><<<dim3(latent/2, picks, n), 128, 0, s>>>(down, ids, h, p, rows);
     }
+        time_mx_down.stop();
     HIP_OK(hipGetLastError());
 }
 
@@ -757,25 +761,31 @@ struct MoE {
     void route_rows(const float* x,int n,hipStream_t s) {
         using namespace moe_detail;
         auto& b=*window;
+        SBTimer time_router("router",s);
         if(gate_detail::enabled) gate_detail::launch(gate,compact_gate,x,b.logits,b.h,n,s);
         else (gate_bf16?gate_logits<true>:gate_logits<false>)<<<dim3(experts,n),64,0,s>>>(gate,x,b.logits);
         select_experts<<<n,64,0,s>>>(b.logits,bias,b.ids,b.weights);
         mx_single::group_slots<<<1,128,0,s>>>(b.ids,b.groups,n*picks);
-        q8_batch(compress,x,b.z,embed,latent,n,s);
+        time_router.stop();
+        { SBTimer timer("compress",s); q8_batch(compress,x,b.z,embed,latent,n,s); }
+        SBTimer time_mx_up("mx_up",s);
         pack<latent/32,true><<<n*latent/64,64,0,s>>>(b.z,b.packed,mx_a8);
         auto u=mx_a8?mx_single::window<true,true>:mx_single::window<true,false>;
         u<<<dim3(hidden/mx_single::tile<true>,n*picks),128,0,s>>>(static_cast<const Words*>(up),b.groups,b.packed,b.h);
+        time_mx_up.stop();
+        SBTimer time_mx_down("mx_down",s);
         pack<hidden/32,true><<<n*picks*hidden/64,64,0,s>>>(b.h,b.packed,mx_a8);
         auto d=mx_a8?mx_single::window<false,true>:mx_single::window<false,false>;
         d<<<dim3(latent/mx_single::tile<false>,n*picks),256,0,s>>>(static_cast<const Words*>(down),b.groups,b.packed,b.rows);
+        time_mx_down.stop();
         mix_norm<<<n,256,0,s>>>(b.rows,b.weights,norm,b.z);
-        q8_batch(expand,b.z,b.expanded,latent,embed,n,s);
+        { SBTimer timer("expand",s); q8_batch(expand,b.z,b.expanded,latent,embed,n,s); }
     }
     void finish_rows(const float* x,float* y,int n,hipStream_t s,hipEvent_t done) {
         using namespace moe_detail;
-        q8_batch(shared_up,x,window->shared,embed,hidden,n,s);
+        { SBTimer timer("shared_up",s); q8_batch(shared_up,x,window->shared,embed,hidden,n,s); }
         activate_rows<<<n*hidden/256,256,0,s>>>(window->shared);
-        q8_batch(shared_down,window->shared,y,hidden,embed,n,s);
+        { SBTimer timer("shared_down",s); q8_batch(shared_down,window->shared,y,hidden,embed,n,s); }
         HIP_OK(hipStreamWaitEvent(s,done,0));
         add_route<<<n*embed/256,256,0,s>>>(window->expanded,y);
     }
@@ -884,6 +894,7 @@ struct MoE {
 
     void route(const float* normalized_shortcut, hipStream_t s) {
         using namespace moe_detail;
+        SBTimer time_router("router",s);
         // Router and expert selection in one launch.
         if (gate_detail::enabled) {
             constexpr int E = 4;
@@ -891,12 +902,13 @@ struct MoE {
             kernel<<<experts/E, 256, 0, s>>>(gate, normalized_shortcut, logits, bias, ids, weights, counter);
         } else (gate_bf16 ? route_raw<true> : route_raw<false>)<<<experts/4, 256, 0, s>>>(gate, normalized_shortcut, logits, bias, ids, weights, counter);
         HIP_OK(hipGetLastError());
-        q8(compress, normalized_shortcut, z, embed, latent, s);
+        time_router.stop();
+        { SBTimer timer("compress",s); q8(compress, normalized_shortcut, z, embed, latent, s); }
         auto pair = mx_plane ? project_pair<true> : project_pair<false>;
         pair(up, down, ids, z, packed, h, rows, 1, s);
         mix_norm<<<1, 256, 0, s>>>(rows, weights, norm, z);
         HIP_OK(hipGetLastError());
-        q8(expand, z, routed, latent, embed, s);
+        { SBTimer timer("expand",s); q8(expand, z, routed, latent, embed, s); }
     }
 
     // A concurrent route is consumed only by add_route.
@@ -904,8 +916,8 @@ struct MoE {
     // residual update (same float add as add_route). The stream still joins.
     void finish(const float* normalized_ffn, float* y, hipStream_t s, hipEvent_t ready=nullptr, bool add=true) {
         using namespace moe_detail;
-        activated_up(shared_up, normalized_ffn, shared_h, embed, hidden, s);
-        q8(shared_down, shared_h, y, hidden, embed, s);
+        { SBTimer timer("shared_up",s); activated_up(shared_up, normalized_ffn, shared_h, embed, hidden, s); }
+        { SBTimer timer("shared_down",s); q8(shared_down, shared_h, y, hidden, embed, s); }
         if (ready) HIP_OK(hipStreamWaitEvent(s,ready,0));
         if (!add) return;
         add_route<<<embed/256, 256, 0, s>>>(routed, y);

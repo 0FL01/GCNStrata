@@ -54,6 +54,32 @@ const int tile_rows = [] {
 constexpr size_t scratch_words = 32000000;
 // Research path, enabled only inside the SB replay command.
 inline thread_local bool sb_window=false;
+struct SBEvents {
+    struct Item { hipEvent_t a,b; const char* name; } items[64];
+    int used=0;
+    SBEvents() { for(auto& i:items) { HIP_OK(hipEventCreate(&i.a)); HIP_OK(hipEventCreate(&i.b)); } }
+    ~SBEvents() { for(auto& i:items) { hipEventDestroy(i.a); hipEventDestroy(i.b); } }
+    void print(int n) {
+        for(int i=0;i<used;i++) {
+            float ms; HIP_OK(hipEventElapsedTime(&ms,items[i].a,items[i].b));
+            std::cerr<<"C "<<n<<" "<<items[i].name<<" "<<ms*1000<<"\n";
+        }
+        used=0;
+    }
+};
+inline thread_local SBEvents* sb_events=nullptr;
+struct SBTimer {
+    SBEvents::Item* item=nullptr;
+    hipStream_t stream;
+    SBTimer(const char* name, hipStream_t s):stream(s) {
+        if(!sb_events) return;
+        if(sb_events->used==64) throw std::runtime_error("too many timers");
+        item=&sb_events->items[sb_events->used++]; item->name=name;
+        HIP_OK(hipEventRecord(item->a,s));
+    }
+    void stop() { if(item) HIP_OK(hipEventRecord(item->b,stream)); item=nullptr; }
+    ~SBTimer() { stop(); }
+};
 #include "q8i.hpp"
 struct Layer {
     Model& model;
@@ -285,6 +311,7 @@ struct Block {
         }
     }
     void run(float* r, int pos, int n, hipStream_t s, Fork* fork, Pending* p=nullptr) {
+        SBTimer block(idx==6?"block":idx==5?"dsa_block":"dense",s);
         if (p && n==1 && use_wide) return step(r,pos,s,fork,*p);
         const bool dual = use_wide && moe;
         if (dual) wide_norm<true><<<n,256,0,s>>>(r,mixer->read,mixer->gain,x,sc_read,sc_gain,shortcut);
@@ -516,7 +543,12 @@ struct Stage {
             embedding<<<dim3(12,n),256,0,s>>>(table,ids,r);
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"embed",-1,r+t*wide,wide,s);
         } else move_rows(r,input,size_t(n)*wide,hipMemcpyHostToDevice,s);
-        for (auto& b : blocks) b->run(r,pos,n,s,(n==1 || sb_window) ? fork.get() : nullptr,n==1 ? fused() : nullptr);
+        auto* profile=sb_events;
+        for (auto& b : blocks) {
+            sb_events=(b->idx==6 || b->idx==5 || b->idx==1) ? profile : nullptr;
+            b->run(r,pos,n,s,(n==1 || sb_window) ? fork.get() : nullptr,n==1 ? fused() : nullptr);
+        }
+        sb_events=profile;
         flush(r,pending,s);
         if (device!=3) move_rows(output,r,size_t(n)*wide,hipMemcpyDeviceToHost,s);
         else {
@@ -1356,6 +1388,7 @@ bool number(std::istringstream& in, T& value) {
     if (std::is_unsigned<T>::value && in.peek()=='-') return false;
     return (in>>value) && (in.eof() || std::isspace(char(in.peek()),in.getloc()));
 }
+#include "sb_replay.hpp"
 void serve(Session& session) {
     std::cout<<"READY"<<std::endl;
     std::string line;
@@ -1367,6 +1400,12 @@ void serve(Session& session) {
     const bool report=session.draft && std::getenv("NEMO_DRAFT_STATS");
     while (std::getline(std::cin,line)) {
         std::istringstream in(line); std::string cmd; in>>cmd;
+        if(cmd=="SB" && prompt_ready && std::getenv("NEMO_SB")) {
+            Tokens ids; int id;
+            while(in>>id) { if(id<0 || id>=vocab) throw std::runtime_error("SB token"); ids.push_back(id); }
+            sb_replay(session,ids);
+            std::cout<<"OK"<<std::endl; continue;
+        }
         if (cmd=="Q" && end(in)) break;
         if (cmd=="R" && end(in)) {
             pending.clear();
