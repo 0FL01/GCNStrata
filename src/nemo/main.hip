@@ -597,6 +597,47 @@ struct Session {
         for (int j=0;j<12;++j) h=h*16777619u+unsigned(p[j]);
         return (h^(h>>16))&((1u<<19)-1);
     }
+    struct Q { std::vector<float> q; int kind,copy,pos; bool full; } front,rear,fresh;
+    void snap(Q& a,int pos,int kind,int copy=-1) {
+        auto& h=*draft_head; a.full=h.restart || h.foreign; a.kind=kind; a.copy=copy; a.pos=pos;
+        int old=h.foreign; h.foreign=1;
+        if (!kind || !a.full) draft->pick(0);
+        h.foreign=old; a.q.resize(vocab);
+        for(int i=0;i<4;i++) {
+            bool moved=h.restart && h.host_of[i]!=i;
+            HIP_OK(hipSetDevice(moved?h.host_of[i]:i));
+            HIP_OK(hipMemcpy(a.q.data()+h.first[i],moved?h.extra[i].scores:h.part[i].scores,h.count[i]*4,hipMemcpyDeviceToHost));
+        }
+        draft->owner.select();
+    }
+    int mode=0;
+    void census(int y,uint64_t seed) {
+        int n=tokens.size();
+        if(tentative<0) {
+            mode=0; for(auto i=tokens.rbegin();i!=tokens.rend();i++) if(*i<1000){mode=*i==34;break;}
+        } else {
+            if(front.pos!=n || (front.kind!=1 && fresh.pos!=n)) throw std::runtime_error("position");
+            std::fprintf(stderr,"CS %d %d %d %d %d %d %d",n,y<1000?3:mode,front.kind,front.full,tentative==y,front.copy>=0,front.copy==y);
+            for(auto* a:{&front,front.kind==1?&front:&fresh}) for(int lex:{0,1}) {
+                auto& q=a->q; int m=-1,b=-1;
+                auto use=[&](int i){return !lex || draft_head->inlex[i];};
+                for(int i=0;i<vocab;i++) if(use(i)) {
+                    if(m<0 || q[i]>q[m]) {b=m;m=i;} else if(b<0 || q[i]>q[b]) b=i;
+                }
+                std::vector<double> c(vocab); double z=0;
+                for(int i=0;i<vocab;i++) c[i]=z+=use(i)?std::exp(double(q[i])-q[m]):0.;
+                double u=sampling_detail::uniform(seed)*z;
+                auto it=std::upper_bound(c.begin(),c.end(),u); int j=it-c.begin();
+                double lo=j?c[j-1]:0.,hi=c.at(j);
+                auto l=std::lower_bound(c.begin(),it,lo)-c.begin(),r=std::upper_bound(it,c.end(),hi)-c.begin();
+                int alt=lo>0 && (hi==z || u-lo<hi-u)?l:r;
+                std::fprintf(stderr," %d %d %d %d",m==y,j==y,b==y,alt==y);
+                if(a==&front && lex==!front.full && front.copy<0 && m!=tentative) throw std::runtime_error("winner");
+            }
+            std::fprintf(stderr,"\n");
+        }
+        if(y==34)mode=1; if(y==35 || y==9 || y==32)mode=0; if(y==2)mode=2;
+    }
     int ac_copy(int id,int next) {
         int n=int(tokens.size());
         if (n<80000) return -1;
@@ -1084,12 +1125,12 @@ struct Session {
             auto c_task=std::async(std::launch::async,[&] {
                 // Only the real pair at row pos-1 survives. The next cycle
                 // writes row pos with the verified pair on either hit or miss.
-                int g=ac_copy(id,next);
-                if (g<0) {
-                    draft->step(previous,id,pos-1);
-                    draft->chain(next,pos);
-                    g=draft->pick(pos);
-                } else draft->append(previous,&id,pos-1,1); // also fences the stream
+                int copy=ac_copy(id,next);
+                draft->step(previous,id,pos-1);
+                std::swap(front,rear); snap(fresh,pos+1,0);
+                draft->chain(next,pos);
+                int g=draft->pick(pos); snap(rear,pos+2,3,copy);
+                if(copy>=0) g=copy;
                 tc1=since();
                 run(0,g,pos+2,true); tc2=since();
                 return g;
@@ -1143,6 +1184,7 @@ struct Session {
                 // Restart picks run on GPUs 0 and 3, off the target token's path.
                 draft_head->restart=true;
                 const int g=draft->predict(previous,id,pos-1);
+                snap(front,pos+1,1);
                 mark([&]{ b_guess=g; drafted=true; });
                 for (int d=0;d<3;++d) {
                     if (!wait([&]{return done>d;})) return;
@@ -1158,7 +1200,7 @@ struct Session {
                 // would otherwise slow B's stage 0 on GPU 0 (restart -0.4 ms).
                 if (!wait([&]{return drafted && b_done>0;})) return -1;
                 draft->chain(b_guess,pos);
-                const int g=draft->pick(pos);
+                const int g=draft->pick(pos); snap(rear,pos+2,2);
                 run(0,g,pos+2,true);
                 return g;
             } catch (...) { mark([&]{ failed=true; }); throw; }
@@ -1385,6 +1427,7 @@ void serve(Session& session) {
                 // Reply before decoding: the client handles the token while
                 // the GPUs advance (every sampled token is decoded, as before;
                 // the next command is read once decode returns).
+                session.census(id,seed);
                 session.observe(id);
                 std::cout<<"T "<<id;
                 if (report) std::cout<<" "<<(session.draft->attempts-attempts)<<" "<<(session.draft->accepted-accepted);
