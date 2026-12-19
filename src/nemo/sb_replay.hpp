@@ -56,19 +56,29 @@ void sb_replay(Session& z,const Tokens& ids) {
     for(int n=1;n<=8;n++) {
         sb_window=n>1;
         int windows=std::min(40,int(ids.size())/n);
+        z.stages[0]->select();
+        auto& st0=*z.stages[0]; auto& b6=*st0.blocks[6]; auto s=st0.stream;
+        for(int r=0;r<12;r++) {
+            sb_events=&events;
+            { SBTimer t("empty",s); }
+            { SBTimer t("isolated_up",s); q8_batch(b6.moe->shared_up,b6.x,b6.y,3072,4096,n,s); }
+            { SBTimer t("isolated_down",s); q8_batch(b6.moe->shared_down,b6.y,b6.x,4096,3072,n,s); }
+            HIP_OK(hipStreamSynchronize(s)); sb_events=nullptr; events.print(n);
+        }
         for(int i=0;i<windows;i++) {
             int j=i*n;
             double times[5];
             auto edge=[&](int d){return z.pinned+d*z.batch*wide;};
             auto* out=z.previous+width;
-            bool profile=i>=windows-10;
+            bool profile=i>=windows-16;
+            sb_block_only=profile && i<windows-10;
             for(int d=0;d<4;d++) {
                 auto& st=*z.stages[d]; st.select();
                 if(profile && !d) sb_events=&events;
                 auto start=Clock::now();
                 st.step(ids.data()+j,base+j,n,d?edge(d-1):nullptr,d==3?out:edge(d),true);
                 times[d]=us(start);
-                if(sb_events) { events.print(n); sb_events=nullptr; }
+                if(sb_events) { events.print(sb_block_only?-n:n); sb_events=nullptr; }
             }
             auto start=Clock::now();
             for(int d=0;d<4;d++) {
@@ -106,6 +116,7 @@ void sb_replay(Session& z,const Tokens& ids) {
                 }
             }
         }
+        sb_block_only=false;
         z.tokens.push_back(ids[0]); // force restore even though replay bypasses commit()
         z.rewind(base);
     }

@@ -9,13 +9,13 @@ constexpr int cache_rows = 2*dim + idim, dense_rows = cache_rows + heads*dim;
 
 // The grid ends after index K (MTP append), Q (dense), or index weights
 // (sparse). Each matrix starts on a block boundary and owns its scale tail.
-template<bool append_only, bool Integer = false>
+template<bool append_only, bool Integer = false, int T=1>
 __global__ void project(const void* wk, const void* wv, const void* wik,
                         const void* wq, const void* wiq, const void* wiw,
                         const float* x, const float* qin, float* kv, float* ik,
                         float* q, float* iq, float* iw) {
     using namespace plane_detail;
-    constexpr int block = Integer ? q8i::fused_rows : 8, n = width/8;
+    constexpr int block = Integer && T==1 ? q8i::fused_rows : 8, n = width/8;
     static_assert(dim % block == 0 && idim % block == 0 && ih % 2 == 0);
     int base = blockIdx.x * block;
     const void* w;
@@ -24,7 +24,7 @@ __global__ void project(const void* wk, const void* wv, const void* wik,
     if (base < dim) {
         w = wk; y = kv; count = dim;
     } else if (base < 2*dim) {
-        w = wv; y = kv + dim; count = dim; base -= dim;
+        w = wv; y = kv + T*dim; count = dim; base -= dim;
     } else if (append_only || base < cache_rows) {
         w = wik; y = ik; count = idim; base -= 2*dim;
     } else if (base < dense_rows) {
@@ -36,7 +36,8 @@ __global__ void project(const void* wk, const void* wv, const void* wik,
         w = wiw; y = iw; count = ih; base -= dense_rows + ih*idim;
     }
     if constexpr (Integer) {
-        q8i::fused(w, x, y, count, base);
+        if constexpr(T==1) q8i::fused(w, x, y, count, base);
+        else q8i::narrow_rows<T>(static_cast<const q8i::I*>(w),reinterpret_cast<const q8i::I*>(x),y,96,count,base);
         return;
     }
     const int row = base + (threadIdx.x / 64)*2;

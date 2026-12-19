@@ -295,6 +295,10 @@ __global__ __launch_bounds__(128) void score_long(const float* __restrict__ inde
 template<int shift, int items>
 __global__ __launch_bounds__(256) void refine(const unsigned* keys, int n,
         unsigned* hist, unsigned* state) {
+    if(gridDim.y>1) {
+        keys+=blockIdx.y*((n+gridDim.y+30)/32*32);
+        hist+=blockIdx.y*1536; state+=blockIdx.y*2; n+=blockIdx.y;
+    }
     constexpr int stripes = 8, pass = (24-shift)/8;
     __shared__ unsigned bins[257*stripes], tmp[4], cut, need;
     const int t = threadIdx.x, b = blockIdx.x;
@@ -357,6 +361,10 @@ __global__ __launch_bounds__(256) void refine(const unsigned* keys, int n,
 template<int items>
 __global__ __launch_bounds__(64) void scatter_long(const unsigned* keys, int n,
         const unsigned* hist, const unsigned* state, int* selected) {
+    if(gridDim.y>1) {
+        keys+=blockIdx.y*((n+gridDim.y+30)/32*32);
+        hist+=blockIdx.y*1536; state+=blockIdx.y*2; selected+=blockIdx.y*top; n+=blockIdx.y;
+    }
     const int lane = threadIdx.x, b = blockIdx.x;
     const unsigned cut = state[0];
     unsigned a = 0, e = 0;
@@ -390,8 +398,8 @@ __global__ __launch_bounds__(64) void scatter_long(const unsigned* keys, int n,
 
 template<int items>
 inline void select_long(const unsigned* keys, int n, unsigned* hist, unsigned* state,
-                        int* selected, hipStream_t s) {
-    const int blocks = (n+256*items-1)/(256*items);
+                        int* selected, hipStream_t s, int rows=1) {
+    const dim3 blocks((n+rows-1+256*items-1)/(256*items),rows);
     refine<24,items><<<blocks,256,0,s>>>(keys,n,hist,state);
     refine<16,items><<<blocks,256,0,s>>>(keys,n,hist,state);
     refine<8,items><<<blocks,256,0,s>>>(keys,n,hist,state);
@@ -797,18 +805,29 @@ struct DSA {
         const int last = first + rows - 1;
         const int pitch = (last+31)/32 * 32;
         if (decode && striped && rows == 1 && last > 16384 && last <= 350000) {
+            SBTimer scoring("scores",s);
             score_long<<<(last+15)/16,128,0,s>>>(index,iq,iw,keys,hist,last);
+            scoring.stop();
             if (last <= 131072) select_long<2>(keys,last,hist,state,selected,s);
             else if (last <= 262144) select_long<4>(keys,last,hist,state,selected,s);
             else select_long<6>(keys,last,hist,state,selected,s);
             return;
         }
+        SBTimer scoring("scores",s);
         if(sb_window && rows==2)
             score_tiled<2><<<dim3(1,(pitch+63)/64),256,0,s>>>(index,iq,iw,keys,first,rows,pitch);
         else if ((sb_window || tiled) && rows > 1)
             score_tiled<4><<<dim3((rows+3)/4,(pitch+63)/64),256,0,s>>>(index, iq, iw, keys, first, rows, pitch);
         else
             score<<<dim3(rows,pitch/32),256,0,s>>>(index, iq, iw, keys, first);
+        scoring.stop();
+        if(sb_window && last>16384 && last<=350000) {
+            HIP_OK(hipMemsetAsync(hist,0,rows*1536*sizeof(unsigned),s));
+            if(last<=131072) select_long<2>(keys,first,hist,state,selected,s,rows);
+            else if(last<=262144) select_long<4>(keys,first,hist,state,selected,s,rows);
+            else select_long<6>(keys,first,hist,state,selected,s,rows);
+            return;
+        }
         if (rows == 1 && last <= 16384 && striped) {
             if (last <= 4096) resident<4><<<1,1024,0,s>>>(keys, last, selected);
             else if (last <= 8192) resident<8><<<1,1024,0,s>>>(keys, last, selected);
@@ -876,22 +895,36 @@ struct DSA {
         float* biw = biq + n*ih*idim;
         float* scratch = biw + n*ih;
         SBTimer time_dsa_in("dsa_in",s);
+        const bool narrow=sb_window && pos>=top;
+        if(narrow) {
+            norm_query<<<n,256,0,s>>>(x,qn,qb,bin);
+            unsigned* a=q8i::workspace(s);
+            unsigned* aq=a+n*96*9;
+            q8i::encode<<<n*6,128,0,s>>>(reinterpret_cast<const q8i::F*>(x),a,n*96);
+            q8i::encode<<<n*6,128,0,s>>>(reinterpret_cast<const q8i::F*>(bin),aq,n*96);
+#define PROJ(T) case T: project<false,true,T><<<(dense_rows+ih*idim+ih+7)/8,256,0,s>>>(wk,wv,wik,wq,wiq,wiw,reinterpret_cast<float*>(a),reinterpret_cast<float*>(aq),bk,bik,bq,biq,biw); break;
+            switch(n) { SB_WIDTHS(PROJ) }
+#undef PROJ
+        } else {
         q8_batch(wq, x, bq, 3072, heads*dim, n, s);
         q8_batch(wk, x, bk, 3072, dim, n, s);
         q8_batch(wv, x, bv, 3072, dim, n, s);
         q8_batch(wik, x, bik, 3072, idim, n, s);
+        }
         store<<<dim3(5,n),64,0,s>>>(bk, bv, bik, kn, kb, cache + pos*kv_stride, index + pos*index_stride);
 
         const int dense = pos >= top ? 0 : (pos+n <= top ? n : top-pos);
         const int available = work_slots - int(scratch-work);
         if (dense) attend_rows(bq, cache, nullptr, bo, pos+1, dense, scratch, available, s);
         if (dense < n) {
+            if(!narrow) {
             const float* suffix = x + dense*3072;
             norm_query<<<n-dense,256,0,s>>>(suffix, qn, qb, bin);
             q8_batch(wiq, bin, biq, 3072, ih*idim, n-dense, s);
             q8_batch(wiw, suffix, biw, 3072, ih, n-dense, s);
 
-        time_dsa_in.stop();
+            }
+            time_dsa_in.stop();
             // Only selected positions survive selection. Reuse scores, histograms
             // and threshold storage for attention partials on the same stream.
             const int last = pos+n;

@@ -68,11 +68,12 @@ struct SBEvents {
     }
 };
 inline thread_local SBEvents* sb_events=nullptr;
+inline thread_local bool sb_block_only=false;
 struct SBTimer {
     SBEvents::Item* item=nullptr;
     hipStream_t stream;
     SBTimer(const char* name, hipStream_t s):stream(s) {
-        if(!sb_events) return;
+        if(!sb_events || (sb_block_only && std::strcmp(name,"block") && std::strcmp(name,"dsa_block") && std::strcmp(name,"dense"))) return;
         if(sb_events->used==64) throw std::runtime_error("too many timers");
         item=&sb_events->items[sb_events->used++]; item->name=name;
         HIP_OK(hipEventRecord(item->a,s));
