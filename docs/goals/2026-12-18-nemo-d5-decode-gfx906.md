@@ -1,6 +1,6 @@
 # D5 — NemoChonk single-stream decode on four gfx906: map and routes
 
-Status: opened 2026-12-18 UTC. D5a deployed 21:15 UTC (`566f2cde`), D5b 23:15 UTC (`ea8f5a01`), **D5c deployed 2026-12-19 01:08 UTC** (`0a835902`, ELF `c99ef3b8`, three tokens in flight); outputs bitwise equal to D4. D5d candidate (four-way draft head, deferred restart chain, MoE G16 A8 → prefill >2000 t/s) in qualification.
+Status: opened 2026-12-18 UTC. D5a deployed 21:15 UTC (`566f2cde`), D5b 23:15 UTC (`ea8f5a01`), D5c 2026-12-19 01:08 UTC (`0a835902`, three tokens in flight), **D5e deployed 04:02 UTC** (`7c018ec4`, ELF `1a510b3f`); outputs bitwise equal to D4. D5f candidate (+BF16-exact router, quad recurrence) in qualification; MoE G16 A8 under multi-seed re-test.
 
 ## Continuation pointers (for a new session)
 
@@ -119,3 +119,10 @@ The depth-1 MTP chain keeps two tokens in flight; a hit cycle is bounded by (pre
 - **D5e candidate** = D5c + four-way draft head + restart chain after B's stage 0 + restart draft picks on GPUs 0/3 + prefill Q8 full-tile/MX unpack-DPP (arithmetic-preserving) + fence; D4 arithmetic, outputs expected identical to D5c.
 - D5e vs D5c3 (identical tokens and D/J digests): 42/8K/16K 159.9/144.6/128.4 → 168.5/153.6/136.0 t/s; cold prefill 1877/1867 → 1956/1946 t/s (D4 arithmetic).
 - Serve-loop timing (D5e): sample() 0.006 ms, gap between decodes (pipe IPC + Python) 0.176 ms, internal steady cycle ~3.75 ms, restart ~8.9 ms. Persistent worker threads instead of per-cycle std::async: neutral. Pre-starting the next cycle's slots during the IPC gap: modeled negative (on a miss the pre-started stage 0 blocks the restart on GPU 0 for up to ~2 ms; B-only pre-start ≤ +2.5%) — not built. API-default sampling (full-vocabulary CDF) costs no more per cycle than High; its higher per-token time comes from lower acceptance.
+
+### R5 — after D5e
+
+- Natural 2048-token sampled generations (identical tokens across releases): 42-token prompt D4/D5b/D5e 130.8/152.9/177.3 t/s, 8K prompt 116.0/133.9/150.5 t/s.
+- BF16-exact router storage (low halves verified zero; widened on load, unchanged reduction order) in route_raw/gate_logits/gate_logits_tile: decode +1.4–1.9%, prefill 1957/1946 → 1980/1970 t/s, identical token and D/J digests. Agent K quad recurrence (+gate_norm) re-measured on top: 42 neutral, 8K +0.6% — taken (exact).
+- G16 A8 multi-seed API re-test (seeds 1235–1239, same session): G16 4/4 on all five (TTCR 427.1 s, 48923 tokens) vs D5e 4/4 (426.0 s, 48186 tokens). With seed 1234 the API tally is 23/24 vs 24/24 and the admission loss looks seed-specific (both A8 variants failed that seed). Advanced (one seed) 2/4 vs 3/4 still needs more seeds before a decision.
+- Gravedigger round 3 (`V3/`): no single small change reaches 200 real-task t/s. Steady-only lexical draft vocabulary (131072 rows, full-vocab restarts and verification) +0.4–1.5% with unchanged acceptance on English/code (multilingual risk — WATCH). Ranked levers: stage efficiency (needs −0.25…−0.4 ms per stage, i.e. 14–19% faster stages, above the bandwidth floor but against ~8 dependent kernels per block), better chained proposals (+5–10 points would need a better MTP hidden estimate), IPC gap (≤0.18 ms). Combined research budget ≈ 4.97 ms/token (≈201 t/s).
