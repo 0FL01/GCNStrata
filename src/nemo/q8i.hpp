@@ -284,24 +284,31 @@ template<int T>
 __device__ __forceinline__ void narrow_rows(const I* __restrict__ w, const I* __restrict__ a,
                        float* __restrict__ y, int K, int M, int base) {
     int l=threadIdx.x%32, r=base+threadIdx.x/32;
-    if (r>=M) return;
+    __shared__ I panel[T][64];
+    __shared__ float scales[T][32];
     float z[T]={};
 #pragma unroll 1
-    for(int k=l;k<K;k+=32) {
-        int j=r*K+k;
+    for(int b=0;b<K;b+=32) {
+        int k=b+l;
+        int j=(r<M && k<K)?r*K+k:0;
         I lo=w[j], hi=w[j+M*K];
         float d=__half2float(reinterpret_cast<const __half*>(w+2*M*K)[j]);
 #pragma unroll
-        for(int t=0;t<T;t++) {
-            int i=t*K+k;
-            z[t]=update(lo,hi,d,a[2*i],a[2*i+1],reinterpret_cast<const float*>(a+2*K*T)[i],z[t]);
+        for(int t=threadIdx.x/32;t<T;t+=8) {
+            int i=t*K+(k<K?k:0);
+            panel[t][2*l]=a[2*i]; panel[t][2*l+1]=a[2*i+1];
+            scales[t][l]=reinterpret_cast<const float*>(a+2*K*T)[i];
         }
+        __syncthreads();
+#pragma unroll
+        for(int t=0;t<T;t++) if(k<K) z[t]=update(lo,hi,d,panel[t][2*l],panel[t][2*l+1],scales[t][l],z[t]);
+        __syncthreads();
     }
 #pragma unroll
     for(int t=0;t<T;t++) {
 #pragma unroll
         for(int d=16;d;d/=2) z[t]+=__shfl_xor(z[t],d,64);
-        if(!l) y[t*M+r]=z[t];
+        if(!l && r<M) y[t*M+r]=z[t];
     }
 }
 

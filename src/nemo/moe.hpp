@@ -764,6 +764,10 @@ struct MoE {
         auto& b=*window;
         SBTimer time_router("router",s);
         if(gate_detail::enabled) gate_detail::launch(gate,compact_gate,x,b.logits,b.h,n,s);
+        else if(n>=4) {
+            dim3 grid(gate_stripe,(n+3)/4,experts/(4*gate_stripe));
+            (gate_bf16?gate_logits_tile<true,true>:gate_logits_tile<true,false>)<<<grid,256,0,s>>>(gate,x,b.logits,n);
+        }
         else (gate_bf16?gate_logits<true>:gate_logits<false>)<<<dim3(experts,n),64,0,s>>>(gate,x,b.logits);
         select_experts<<<n,64,0,s>>>(b.logits,bias,b.ids,b.weights);
         mx_single::group_slots<<<1,128,0,s>>>(b.ids,b.groups,n*picks);

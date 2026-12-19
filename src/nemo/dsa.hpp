@@ -254,26 +254,35 @@ __device__ __forceinline__ unsigned scan(unsigned x, unsigned* tmp) {
 
 // Single decode query. Stage the 2 KiB Q panel once per block rather than
 // reloading it for each octet. Preserve score's lane and FMA order exactly.
+template<int T=1>
 __global__ __launch_bounds__(128) void score_long(const float* __restrict__ index,
         const float* __restrict__ q, const float* __restrict__ weights,
-        unsigned* __restrict__ keys, unsigned* hist, int n) {
+        unsigned* __restrict__ keys, unsigned* hist, int n, int rows=1, int pitch=0) {
     using Q4 = float __attribute__((ext_vector_type(4)));
-    __shared__ Q4 panel[128];
+    __shared__ Q4 panel[T][128];
+    const int first=blockIdx.y*T;
     const int t = threadIdx.x, lane = t & 7, row = blockIdx.x * 16 + t/8;
-    __builtin_memcpy(panel+t, q+t*4, sizeof(Q4));
-    if (blockIdx.x < 8) hist[blockIdx.x*128+t] = 0;
+#pragma unroll
+    for(int u=0;u<T;u++) {
+        int src=first+u<rows?first+u:first;
+        __builtin_memcpy(panel[u]+t,q+src*ih*idim+t*4,sizeof(Q4));
+        if(blockIdx.x<8 && first+u<rows) hist[(first+u)*1536+blockIdx.x*128+t]=0;
+    }
     H4 packed[4];
-    const float* k = index + (row < n ? row : n-1)*index_stride;
+    const float* k = index + (row < n+rows-1 ? row : n+rows-2)*index_stride;
 #pragma unroll
     for (int i=0; i<4; ++i) packed[i] = load4(k + (lane+8*i)*2*pair_slots);
     __syncthreads();
+#pragma unroll
+    for(int urow=0;urow<T;urow++) {
+    if(first+urow>=rows) break;
     float dot[ih] = {};
 #pragma unroll
     for (int i=0; i<4; ++i) {
         const Q4 v = __builtin_convertvector(packed[i], Q4);
 #pragma unroll
         for (int h=0; h<ih; ++h) {
-            const Q4 a = panel[h*32+lane+8*i];
+            const Q4 a = panel[urow][h*32+lane+8*i];
 #pragma unroll
             for (int j=0; j<4; ++j) dot[h] += a[j]*v[j];
         }
@@ -281,11 +290,12 @@ __global__ __launch_bounds__(128) void score_long(const float* __restrict__ inde
     float s = 0;
 #pragma unroll
     for (int h=0; h<ih; ++h)
-        s += fmaxf(sum_octet_leader(dot[h]), 0.f) * (weights[h]*0.04419417382415922f);
-    if (!lane && row < n) {
+        s += fmaxf(sum_octet_leader(dot[h]), 0.f) * (weights[(first+urow)*ih+h]*0.04419417382415922f);
+    if (!lane && row < n+first+urow) {
         unsigned u = __float_as_uint(s);
         if ((u << 1) == 0) u = 0;
-        keys[row] = u ^ ((u >> 31) ? ~0u : 0x80000000u);
+        keys[(first+urow)*pitch+row] = u ^ ((u >> 31) ? ~0u : 0x80000000u);
+    }
     }
 }
 
@@ -806,7 +816,7 @@ struct DSA {
         const int pitch = (last+31)/32 * 32;
         if (decode && striped && rows == 1 && last > 16384 && last <= 350000) {
             SBTimer scoring("scores",s);
-            score_long<<<(last+15)/16,128,0,s>>>(index,iq,iw,keys,hist,last);
+            score_long<1><<<(last+15)/16,128,0,s>>>(index,iq,iw,keys,hist,last);
             scoring.stop();
             if (last <= 131072) select_long<2>(keys,last,hist,state,selected,s);
             else if (last <= 262144) select_long<4>(keys,last,hist,state,selected,s);
@@ -814,15 +824,15 @@ struct DSA {
             return;
         }
         SBTimer scoring("scores",s);
-        if(sb_window && rows==2)
-            score_tiled<2><<<dim3(1,(pitch+63)/64),256,0,s>>>(index,iq,iw,keys,first,rows,pitch);
+        if(sb_window && last>16384 && last<=350000)
+            score_long<2><<<dim3((last+15)/16,(rows+1)/2),128,0,s>>>(index,iq,iw,keys,hist,first,rows,pitch);
         else if ((sb_window || tiled) && rows > 1)
             score_tiled<4><<<dim3((rows+3)/4,(pitch+63)/64),256,0,s>>>(index, iq, iw, keys, first, rows, pitch);
         else
             score<<<dim3(rows,pitch/32),256,0,s>>>(index, iq, iw, keys, first);
         scoring.stop();
         if(sb_window && last>16384 && last<=350000) {
-            HIP_OK(hipMemsetAsync(hist,0,rows*1536*sizeof(unsigned),s));
+
             if(last<=131072) select_long<2>(keys,first,hist,state,selected,s,rows);
             else if(last<=262144) select_long<4>(keys,first,hist,state,selected,s,rows);
             else select_long<6>(keys,first,hist,state,selected,s,rows);
