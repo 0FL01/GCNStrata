@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <future>
 #include <thread>
+#include <map>
 #include <mutex>
 #include <condition_variable>
 #include <csignal>
@@ -541,9 +542,41 @@ struct Stage {
 
 // A check point stores the whole recurrent state but no duplicate KV rows.
 // Snapshots belong to a single lineage. Trim descendants *before* appending.
+// Recurrent state of a checkpoint (~31 MiB) lives in pinned host memory so
+// save/rewind copies take the direct DMA path. Freed blocks are recycled by
+// size: at most a handful of distinct sizes (one per session) ever exist.
+template<typename T> struct PinnedAlloc {
+    using value_type=T;
+    PinnedAlloc()=default;
+    template<typename U> PinnedAlloc(const PinnedAlloc<U>&) {}
+    static std::mutex& lock() { static std::mutex m; return m; }
+    static std::multimap<size_t,void*>& pool() { static std::multimap<size_t,void*> p; return p; }
+    T* allocate(size_t n) {
+        {
+            std::lock_guard<std::mutex> g(lock());
+            auto it=pool().find(n*sizeof(T));
+            if (it!=pool().end()) { void* q=it->second; pool().erase(it); return static_cast<T*>(q); }
+        }
+        void* q=nullptr;
+        HIP_OK(hipHostMalloc(&q,n*sizeof(T),hipHostMallocPortable));
+        return static_cast<T*>(q);
+    }
+    void deallocate(T* q, size_t n) {
+        std::lock_guard<std::mutex> g(lock());
+        pool().emplace(n*sizeof(T),q);
+    }
+    // resize() default-initializes: no 31 MiB memset before the copy.
+    template<typename U, typename... A> void construct(U* q, A&&... a) {
+        if constexpr (sizeof...(A)==0) ::new(static_cast<void*>(q)) U;
+        else ::new(static_cast<void*>(q)) U(std::forward<A>(a)...);
+    }
+    template<typename U> bool operator==(const PinnedAlloc<U>&) const { return true; }
+    template<typename U> bool operator!=(const PinnedAlloc<U>&) const { return false; }
+};
 struct Checkpoint {
     int pos;
-    std::vector<float> state, scores, hidden;
+    std::vector<float,PinnedAlloc<float>> state;
+    std::vector<float> scores, hidden;
 };
 using Tokens = std::vector<int>;
 // Lab-only, in-process SHA-256 via Linux AF_ALG. No files or raw state IPC.
@@ -721,10 +754,13 @@ struct Session {
         if (device_winner>=0) materialize();
         Checkpoint cp{pos,{},scores,{}};
         if (previous) cp.hidden.assign(previous,previous+width);
-        cp.state.reserve(32*(1536*128+3*16896));
+        size_t total=0;
+        history([&](Span h) { total+=h.count; });
+        cp.state.resize(total); // one recycled pinned block per checkpoint
+        size_t k=0;
         history([&](Span h) {
-            auto k=cp.state.size(); cp.state.resize(k+h.count);
             HIP_OK(hipMemcpy(cp.state.data()+k,h.ptr,h.count*4,hipMemcpyDeviceToHost));
+            k+=h.count;
         });
         snapshots.emplace_back(std::move(cp));
     }
