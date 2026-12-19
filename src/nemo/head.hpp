@@ -33,7 +33,7 @@ __global__ void head_window(const plane_detail::Pair* q,const plane_detail::Inpu
     for(int t=0;t<T;t++) store_tile(sum[t],y+t*M,row,lane);
 }
 template<int T,bool Bound=false,int R=4>
-__global__ void head_stream(const plane_detail::Pair* __restrict__ q,
+__global__ __launch_bounds__(256,3) void head_stream(const plane_detail::Pair* __restrict__ q,
                             const plane_detail::Inputs* __restrict__ x,float* y) {
     using namespace plane_detail;
     constexpr int N=width/8,M=vocab/4;

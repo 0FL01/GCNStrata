@@ -39,6 +39,12 @@ void sb_replay(Session& z,const Tokens& ids) {
 #define NEW(T) resource("chunk",T,(q8i::chunked<T,384>),256); resource("fixed128",T,(q8i::fixed<T,128>),256); resource("fixed96",T,(q8i::fixed<T,96>),256); resource("stream",T,head_stream<T>,256);
     NEW(2) NEW(3) NEW(4)
 #undef NEW
+    resource("gate_window",2,(moe_detail::gate_window<2,true>),64);
+    resource("gate_window",3,(moe_detail::gate_window<3,true>),64);
+    resource("gate_window",4,(moe_detail::gate_window<4,true>),64);
+    resource("fixed48",2,(q8i::fixed<2,48>),256);
+    resource("fixed48",3,(q8i::fixed<3,48>),256);
+    resource("fixed48",4,(q8i::fixed<4,48>),256);
     resource("chain",1,moe_detail::mx_single::slot_chain<1>,1024);
     resource("chain",3,moe_detail::mx_single::slot_chain<3>,1024);
     resource("skinny",4,(head_stream<4,true,2>),256);

@@ -74,6 +74,36 @@ __global__ void gate_logits(const float* __restrict__ gate, const float* __restr
     if (!lane) logits[blockIdx.y * experts + blockIdx.x] = result;
 }
 
+// Keep two independent chains per coordinate, but fetch a weight quad
+// just once for all query rows. One wave per expert as in gate_logits.
+template<int T,bool Bf16>
+__global__ void gate_window(const float* gate,const float* x,float* logits) {
+    using gate_detail::Quad;
+    int l=threadIdx.x;
+    const float* w=gate+blockIdx.x*(Bf16?embed/2:embed);
+    Quad a[T]={},b[T]={};
+#pragma unroll 1
+    for(int j=0;j<embed/512;j++) {
+        int i=j*128+l;
+        Quad u=gate_quad<Bf16>(w,i),v=gate_quad<Bf16>(w,i+64);
+#pragma unroll
+        for(int t=0;t<T;t++) {
+            auto* p=reinterpret_cast<const Quad*>(x+t*embed);
+            Quad xa=p[i],xb=p[i+64];
+#pragma unroll
+            for(int c=0;c<4;c++) {
+                a[t][c]=fmaf(u[c],xa[c],a[t][c]);
+                b[t][c]=fmaf(v[c],xb[c],b[t][c]);
+            }
+        }
+    }
+#pragma unroll
+    for(int t=0;t<T;t++) {
+        float z=gate_detail::reduce_quads(a[t]+b[t]);
+        if(!l) logits[t*experts+blockIdx.x]=z;
+    }
+}
+
 // Reuse each router weight across four tokens and each input across four
 // experts. Keep gate_logits' two independent FMA chains and both reductions.
 const bool gate_tile = std::getenv("NEMO_GATE_TILE") != nullptr;
@@ -848,7 +878,12 @@ struct MoE {
         using namespace moe_detail;
         auto& b=*window;
         SBTimer time_router("router",s);
-        if((sb_mode&32768) && !gate_detail::enabled) {
+        if((sb_mode&4194304) && !gate_detail::enabled && n<=4) {
+#define GATE(T) case T: (gate_bf16?gate_window<T,true>:gate_window<T,false>)<<<experts,64,0,s>>>(gate,x,b.logits); break;
+            switch(n) { GATE(2) GATE(3) GATE(4) }
+#undef GATE
+            select_experts<<<n,64,0,s>>>(b.logits,bias,b.ids,b.weights);
+        } else if((sb_mode&32768) && !gate_detail::enabled) {
             (gate_bf16?route_raw<true>:route_raw<false>)<<<dim3(experts/4,n),256,0,s>>>(gate,x,b.logits,bias,b.ids,b.weights,b.counters);
         } else {
         if(gate_detail::enabled) gate_detail::launch(gate,compact_gate,x,b.logits,b.h,n,s);
@@ -860,7 +895,7 @@ struct MoE {
         select_experts<<<n,64,0,s>>>(b.logits,bias,b.ids,b.weights);
         }
         int* order=(sb_mode&1024)?b.order:nullptr;
-        if(order || (sb_mode&3)!=3 || mx_a8 || !(sb_mode&32768))
+        if(order || (sb_mode&3)!=3 || mx_a8 || !(sb_mode&(32768|4194304)))
         mx_single::group_slots<<<1,128,0,s>>>(b.ids,b.groups,n*picks,order);
         time_router.stop();
         { SBTimer timer("compress",s); q8_batch(compress,x,b.z,embed,latent,n,s); }

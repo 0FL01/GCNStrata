@@ -316,7 +316,7 @@ __device__ __forceinline__ void narrow_rows(const I* __restrict__ w, const I* __
 // 384 CTAs. Issue all four stripes before waiting on a single LDS panel.
 template<int T,int K>
 __global__ void fixed(const I* __restrict__ w,const I* __restrict__ a,float* y,int M) {
-    constexpr int P=K/32;
+    constexpr int P=(K+31)/32;
     __shared__ I panel[2*K*T];
     __shared__ float sc[K*T];
     int tid=threadIdx.x,l=tid%32,r=blockIdx.x*8+tid/32;
@@ -324,6 +324,7 @@ __global__ void fixed(const I* __restrict__ w,const I* __restrict__ a,float* y,i
 #pragma unroll
     for(int j=0;j<P;j++) {
         int i=r*K+l+32*j;
+        if(l+32*j>=K) continue;
         lo[j]=w[i]; hi[j]=w[M*K+i]; d[j]=reinterpret_cast<const __half*>(w+2*M*K)[i];
     }
 #pragma unroll
@@ -338,6 +339,7 @@ __global__ void fixed(const I* __restrict__ w,const I* __restrict__ a,float* y,i
 #pragma unroll
         for(int j=0;j<P;j++) {
             int k=t*K+l+32*j;
+            if(l+32*j>=K) continue;
             z=update(lo[j],hi[j],__half2float(d[j]),panel[2*k],panel[2*k+1],sc[k],z);
         }
 #pragma unroll
@@ -405,6 +407,7 @@ void project(const void* w, const float* x, float* y, int in, int out, int n, hi
 #define CHUNK(T) case T: chunked<T,384><<<out/8,256,0,s>>>(static_cast<const I*>(w),reinterpret_cast<I*>(a),y,out); return;
         if((sb_mode&512) && B==384 && out%8==0) switch(n) { CHUNK(2) CHUNK(3) CHUNK(4) }
 #undef CHUNK
+        if((sb_mode&2097152) && B==48 && out%8==0) switch(n) { FIX(2,48) FIX(3,48) FIX(4,48) }
 #undef FIX
 #define LAUNCH(T) case T: narrow<T><<<(out+7)/8,256,0,s>>>(static_cast<const I*>(w),reinterpret_cast<I*>(a),y,B,out); return;
         switch(n) { SB_WIDTHS(LAUNCH) }
