@@ -688,6 +688,13 @@ class ConfigTests(Fixture):
             parse_args([*self.argv, *extra])
         self.assertEqual(exc.exception.code, 2)
 
+    def test_optional_vision(self):
+        self.path.write_text(json.dumps({**self.cfg, 'vision': '/models/vision.safetensors'}))
+        with patch.dict(os.environ, {'STRATA_API_KEY': 'fixture'}, clear=True):
+            self.assertEqual(parse_args(self.argv)[0].vision, '/models/vision.safetensors')
+        self.path.write_text(json.dumps({**self.cfg, 'vision': 'relative'}))
+        self.rejected()
+
     def test_config_exclusive_and_authenticated(self):
         for key in (None, '', '  ', 'a,b', 'a\nb'):
             self.rejected(key=key)

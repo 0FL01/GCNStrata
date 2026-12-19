@@ -101,7 +101,10 @@ class Vision:
             x += attention(q, k, v, rotation) @ weight('attention.wo')
             t = norm(x, weight('ffn_norm'))
             gate = t @ weight('feed_forward.w1')
-            x += ((gate/(1+np.exp(-gate))) * (t @ weight('feed_forward.w3'))) @ weight('feed_forward.w2')
+            # Large negative gates round to zero in FP32 SiLU.
+            with np.errstate(over='ignore'):
+                gate = gate/(1+np.exp(-gate))
+            x += (gate * (t @ weight('feed_forward.w3'))) @ weight('feed_forward.w2')
         x = norm(x, weights['pre_mm_projector_norm.weight'])
         # torch.nn.functional.unfold: channel before the two spatial axes.
         x = x.reshape(h, 2, w, 2, 2048).transpose(0, 2, 4, 1, 3).reshape(-1, 8192)

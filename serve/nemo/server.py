@@ -51,7 +51,7 @@ class Server(ThreadingHTTPServer):
         loaded = self.engine.proc.poll() is None and not self.stopping.is_set()
         return {'status': 'ok' if loaded else 'unavailable', 'loaded': loaded,
                 'model': self.model, 'max_context': self.engine.ctx,
-                'api_key': bool(self.keys), 'images': False}
+                'api_key': bool(self.keys), 'images': self.vision is not None}
 
     @contextmanager
     def slot(self, check, progress):
