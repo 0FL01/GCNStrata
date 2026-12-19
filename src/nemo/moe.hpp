@@ -320,43 +320,6 @@ template<int Blocks> struct ActivationRow {
 // zero in pack, so every consumer computes the same integer sums). Hot
 // kernels skip the all-zero second sdot4 chain via their Single template.
 const bool mx_a8 = [] { const char* m = std::getenv("NEMO_MX_A8"); return m && m[0] == '1' && !m[1]; }();
-// Independent per-projection selection, identical for all row counts.
-int mx_mode(const char* key) {
-    const char* v = std::getenv(key);
-    if (!v) v = std::getenv("NEMO_MX_MODE");
-    if (!v) return mx_plane && !mx_a8 ? 2 : mx_a8; // G16 A8 is the default plane arithmetic
-    if (!strcmp(v,"d4")) return 0;
-    if (!strcmp(v,"g32")) return 1;
-    if (mx_plane && !strcmp(v,"g16")) return 2;
-    throw std::runtime_error("invalid MX mode or G16 without NEMO_MX_PLANE");
-}
-const int mx_u = mx_mode("NEMO_MX_UP"), mx_d = mx_mode("NEMO_MX_DOWN");
-template<int Blocks> struct HalfRow {
-    Words digit[2][Blocks];
-    float scale[2*Blocks];
-};
-template<int Blocks, bool Split> using MXRow = typename std::conditional<Split,HalfRow<Blocks>,ActivationRow<Blocks>>::type;
-template<int Blocks>
-__global__ void pack16(const float* x, Packed* dst, int) {
-    static_assert(Blocks % 2 == 0 && sizeof(HalfRow<Blocks>) <= Blocks*sizeof(Packed));
-    int i = blockIdx.x * 64 + threadIdx.x;
-    float v = x[i], m = fabsf(v);
-#pragma unroll
-    for (int d=8; d; d>>=1) m = fmaxf(m,__shfl_xor(m,d,64));
-    // Tiny groups (127/m would overflow) encode as zero with a zero scale.
-    if (!(m >= 0x1p-100f)) m = 0.f;
-    float z = m > 0.f ? v*(127.f/m) : 0.f;
-    unsigned a = (unsigned(int(nearbyintf(z))) & 255u) << (8*(i&3));
-#pragma unroll
-    for (int d=2; d; d>>=1) a |= __shfl_xor(a,d,64);
-    auto& row = reinterpret_cast<HalfRow<Blocks>*>(dst)[i/(32*Blocks)];
-    int col = (i/32)%Blocks, half = (i/16)&1;
-    if (!(i&3)) reinterpret_cast<unsigned*>(&row.digit[half][col])[(i/4)&3] = a;
-    if (!(i&15)) row.scale[col+half*Blocks] = m/127.f;
-}
-__device__ __forceinline__ float split_dot(int a, int b, float s, float t) {
-    return fmaf(float(b), t, float(a)*s);
-}
 template<int Blocks, bool plane>
 __global__ void pack(const float* x, Packed* dst, int single) {
     int i = blockIdx.x * 64 + threadIdx.x;
@@ -510,18 +473,18 @@ constexpr int threads = Up ? 128 : 256;
 template<bool Up>
 constexpr int tile = 2 * threads<Up> / (Up ? 8 : 64);
 
-template<bool Up, bool Single = false, bool Split = false>
+template<bool Up, bool Single = false>
 __global__ void project_rows(const Words* __restrict__ bank, const int* __restrict__ ids,
                              const Packed* __restrict__ packed, float* __restrict__ y) {
     constexpr int rows = Up ? hidden : latent, blocks = (Up ? latent : hidden)/32;
     constexpr int lanes = Up ? 8 : 64, steps = blocks/lanes;
     static_assert(rows % tile<Up> == 0 && blocks % lanes == 0);
-    using Panel = MXRow<blocks, Split>;
+    using Panel = ActivationRow<blocks>;
     __shared__ Panel panel;
-    int t = threadIdx.x, k = blockIdx.y + picks*blockIdx.z;
+    int t = threadIdx.x, k = blockIdx.y;
     int lane = t % lanes, row = blockIdx.x * tile<Up> + 2*(t / lanes);
     int base = (ids[k]*rows + row)*blocks + lane;
-    const auto& src = reinterpret_cast<const Panel*>(packed)[Up ? k/picks : k];
+    const auto& src = reinterpret_cast<const Panel*>(packed)[Up ? 0 : k];
     const auto* scales = reinterpret_cast<const unsigned char*>(bank + bank_blocks);
 
     // Keep input loads independent of the expert ID. Defer the LDS writes
@@ -531,13 +494,13 @@ __global__ void project_rows(const Words* __restrict__ bank, const int* __restri
     int plane = t/blocks, col = t%blocks;
     if constexpr (Up) {
         static_assert(threads<true> >= 4*latent/32);
-        if (t < (Split ? 2 : 4)*blocks) first = src.digit[plane][col];
+        if (t < 4*blocks) first = src.digit[plane][col];
     } else {
         static_assert(threads<false> == 2*hidden/32);
         first = src.digit[plane][col];
-        if constexpr (!Split) second = src.digit[plane+2][col];
+        second = src.digit[plane+2][col];
     }
-    if (t < (Split ? 2 : 1)*blocks) activation_scale = src.scale[t];
+    if (t < blocks) activation_scale = src.scale[t];
 
     Words w[steps][2];
     unsigned e[steps][2];
@@ -551,9 +514,9 @@ __global__ void project_rows(const Words* __restrict__ bank, const int* __restri
         }
     }
     __builtin_amdgcn_sched_barrier(0);
-    if (t < (Split ? 2 : 4)*blocks) panel.digit[plane][col] = first;
-    if constexpr (!Up && !Split) panel.digit[plane+2][col] = second;
-    if (t < (Split ? 2 : 1)*blocks) panel.scale[t] = activation_scale;
+    if (t < 4*blocks) panel.digit[plane][col] = first;
+    if constexpr (!Up) panel.digit[plane+2][col] = second;
+    if (t < blocks) panel.scale[t] = activation_scale;
     __syncthreads();
     float v[2] = {};
 #pragma unroll
@@ -561,7 +524,7 @@ __global__ void project_rows(const Words* __restrict__ bank, const int* __restri
         int b = lane + j*lanes;
         Words digit[4];
 #pragma unroll
-        for (int p = 0; p < (Split ? 2 : 4); ++p) digit[p] = panel.digit[p][b];
+        for (int p = 0; p < 4; ++p) digit[p] = panel.digit[p][b];
         float factor = panel.scale[b];
         int hi[2] = {}, lo[2] = {};
 #pragma unroll
@@ -569,8 +532,7 @@ __global__ void project_rows(const Words* __restrict__ bank, const int* __restri
 #pragma unroll
             for (int r = 0; r < 2; ++r) {
                 unsigned a = unpack(w[j][r][q&3] >> (q >= 4 ? 4 : 0));
-                if (Split && q >= 4) lo[r] = __builtin_amdgcn_sdot4(a, digit[1][q&3], lo[r], false);
-                else hi[r] = __builtin_amdgcn_sdot4(a, digit[q/4][q&3], hi[r], false);
+                hi[r] = __builtin_amdgcn_sdot4(a, digit[q/4][q&3], hi[r], false);
                 if constexpr (!Single) lo[r] = __builtin_amdgcn_sdot4(a, digit[2+q/4][q&3], lo[r], false);
             }
         }
@@ -578,7 +540,7 @@ __global__ void project_rows(const Words* __restrict__ bank, const int* __restri
         for (int r = 0; r < 2; ++r) {
             unsigned exponent = e[j][r];
             float scale = __uint_as_float(exponent ? exponent << 23 : 0x00400000u);
-            float dot = Split ? split_dot(hi[r],lo[r],factor,panel.scale[b+blocks]) : float(hi[r]*254 + lo[r]) * factor;
+            float dot = float(hi[r]*254 + lo[r]) * factor;
             v[r] += scale * (0.5f * dot);
         }
         if (j+1 < steps) __builtin_amdgcn_sched_barrier(0);
@@ -595,13 +557,13 @@ __global__ void project_rows(const Words* __restrict__ bank, const int* __restri
 
 template<bool plane>
 void project_pair(const void* up, const void* down, const int* ids, const float* z,
-                  Packed* p, float* h, float* rows, int n, hipStream_t s, int mu = mx_u, int md = mx_d) {
+                  Packed* p, float* h, float* rows, int n, hipStream_t s) {
 #ifndef NEMO_MOE_FP32
-    (mu == 2 ? pack16<latent/32> : pack<latent/32, plane>)<<<n*latent/64, 64, 0, s>>>(z, p, mu == 1);
+    pack<latent/32, plane><<<n*latent/64, 64, 0, s>>>(z, p, mx_a8);
     HIP_OK(hipGetLastError());
-    if (plane && (n == 1 || mu == 2)) {
-        auto kernel = mu == 2 ? mx_single::project_rows<true, true, true> : mu ? mx_single::project_rows<true, true> : mx_single::project_rows<true, false>;
-        kernel<<<dim3(hidden/mx_single::tile<true>, picks, n), mx_single::threads<true>, 0, s>>>(
+    if (plane && n == 1) {
+        auto kernel = mx_a8 ? mx_single::project_rows<true, true> : mx_single::project_rows<true, false>;
+        kernel<<<dim3(hidden/mx_single::tile<true>, picks), mx_single::threads<true>, 0, s>>>(
             static_cast<const Words*>(up), ids, p, h);
     } else
 #endif
@@ -610,11 +572,11 @@ void project_pair(const void* up, const void* down, const int* ids, const float*
     }
     HIP_OK(hipGetLastError());
 #ifndef NEMO_MOE_FP32
-    (md == 2 ? pack16<hidden/32> : pack<hidden/32, plane>)<<<n*picks*hidden/64, 64, 0, s>>>(h, p, md == 1);
+    pack<hidden/32, plane><<<n*picks*hidden/64, 64, 0, s>>>(h, p, mx_a8);
     HIP_OK(hipGetLastError());
-    if (plane && (n == 1 || md == 2)) {
-        auto kernel = md == 2 ? mx_single::project_rows<false, true, true> : md ? mx_single::project_rows<false, true> : mx_single::project_rows<false, false>;
-        kernel<<<dim3(latent/mx_single::tile<false>, picks, n), mx_single::threads<false>, 0, s>>>(
+    if (plane && n == 1) {
+        auto kernel = mx_a8 ? mx_single::project_rows<false, true> : mx_single::project_rows<false, false>;
+        kernel<<<dim3(latent/mx_single::tile<false>, picks), mx_single::threads<false>, 0, s>>>(
             static_cast<const Words*>(down), ids, p, rows);
     } else
 #endif
@@ -707,8 +669,6 @@ struct MoE {
     float *logits, *weights, *z, *h, *rows, *routed, *shared_h;
     int* ids;
     unsigned* counter;
-    // MX arithmetic per projection; the MTP draft may keep its own (NEMO_MX_MTP).
-    int mu = moe_detail::mx_u, md = moe_detail::mx_d;
     moe_detail::Packed* packed = nullptr;
     moe_detail::BatchScratch* scratch;
 
@@ -727,7 +687,6 @@ struct MoE {
         logits = l.alloc(experts);
         ids = reinterpret_cast<int*>(l.alloc(picks));
         counter = reinterpret_cast<unsigned*>(l.alloc(1));
-        if (l.prefix.rfind("mtp.", 0) == 0 && std::getenv("NEMO_MX_MTP")) mu = md = moe_detail::mx_mode("NEMO_MX_MTP");
         weights = l.alloc(picks);
         z = l.alloc(latent);
         h = l.alloc(picks*hidden);
@@ -767,12 +726,12 @@ struct MoE {
         Packed* p = b.packed;
         if (mx_batch && n >= 64) {
             auto pair = mx_plane ? mx_batch_pair<true> : mx_batch_pair<false>;
-            pair(up, down, b, n, s, mu, md);
+            pair(up, down, b, n, s);
         } else
 #endif
         {
             auto pair = mx_plane ? project_pair<true> : project_pair<false>;
-            pair(up, down, b.ids, b.z, p, b.h, b.rows, n, s, mu, md);
+            pair(up, down, b.ids, b.z, p, b.h, b.rows, n, s);
         }
         mix_norm<<<n, 256, 0, s>>>(b.rows, b.weights, norm, b.z);
         HIP_OK(hipGetLastError());
@@ -801,7 +760,7 @@ struct MoE {
         HIP_OK(hipGetLastError());
         q8(compress, normalized_shortcut, z, embed, latent, s);
         auto pair = mx_plane ? project_pair<true> : project_pair<false>;
-        pair(up, down, ids, z, packed, h, rows, 1, s, mu, md);
+        pair(up, down, ids, z, packed, h, rows, 1, s);
         mix_norm<<<1, 256, 0, s>>>(rows, weights, norm, z);
         HIP_OK(hipGetLastError());
         q8(expand, z, routed, latent, embed, s);
