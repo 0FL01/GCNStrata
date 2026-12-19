@@ -123,15 +123,16 @@ struct SplitHead {
     }
 };
 
-// Draft-only greedy projection over GPUs 0, 1 and 3: in a hit cycle GPU 2 runs
-// the target's stage while the draft predicts. Exact Q8 rows and the same
-// earliest-ID tie rule as SplitHead, so the proposal is unchanged.
+// Draft-only greedy projection with its own weights, buffers and streams (the
+// target's live scores are never shared). Four equal shards: with three
+// tokens in flight stage 2 is split and GPU 2 has slack. Exact Q8 rows and
+// the same earliest-ID tie rule as SplitHead, so the proposal is unchanged.
 struct DraftHead {
-    static constexpr int parts=3;
-    static constexpr int device[parts]={0,1,3};
-    static constexpr int first[parts]={0,81920,163840};
-    static constexpr int count[parts]={81920,81920,98304};
-    static_assert(first[2]+count[2]==vocab && count[0]%16384==0 && count[2]%16384==0);
+    static constexpr int parts=4;
+    static constexpr int device[parts]={0,1,2,3};
+    static constexpr int first[parts]={0,65536,131072,196608};
+    static constexpr int count[parts]={65536,65536,65536,65536};
+    static_assert(first[3]+count[3]==vocab);
     struct Part {
         hipStream_t stream{};
         void* w=nullptr;
@@ -177,8 +178,7 @@ struct DraftHead {
             q8_plane(p.w,p.input,p.scores,width,count[i],p.stream);
             top_detail::reduce<<<count[i]/1024,256,0,p.stream>>>(p.scores,p.picks);
             auto* result=p.picks+count[i]/256;
-            if (count[i]==81920) top_detail::finish<81920><<<1,64,0,p.stream>>>(p.picks,result);
-            else top_detail::finish<98304><<<1,64,0,p.stream>>>(p.picks,result);
+            top_detail::finish<65536><<<1,64,0,p.stream>>>(p.picks,result);
             HIP_OK(hipGetLastError());
             HIP_OK(hipMemcpyAsync(best+i,result,sizeof(*best),hipMemcpyDeviceToHost,p.stream));
         }

@@ -1071,10 +1071,11 @@ struct Session {
         });
         auto c_task=std::async(std::launch::async,[&] {
             try {
-                if (!wait([&]{return drafted;})) return -1;
+                // Chain after B leaves stage 0: the chained MTP and its projection
+                // would otherwise slow B's stage 0 on GPU 0 (restart -0.4 ms).
+                if (!wait([&]{return drafted && b_done>0;})) return -1;
                 draft->chain(b_guess,pos);
                 const int g=draft->pick(pos);
-                if (!wait([&]{return b_done>0;})) return -1;
                 run(0,g,pos+2,true);
                 return g;
             } catch (...) { mark([&]{ failed=true; }); throw; }
