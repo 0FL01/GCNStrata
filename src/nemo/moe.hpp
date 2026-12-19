@@ -35,19 +35,35 @@ inline void activated_up(const void* w, const float* x, float* h, int in, int ou
 
 #include "gate.hpp"
 
+// Router rows are BF16-exact in the GGUF (low 16 bits zero); storing the high
+// halves and widening on load reads half the bytes with identical values,
+// so every reduction below is unchanged.
+template<bool Bf16> __device__ __forceinline__ float gate_at(const float* g, int i) {
+    if constexpr (Bf16) return __uint_as_float(unsigned(reinterpret_cast<const unsigned short*>(g)[i]) << 16);
+    else return g[i];
+}
+template<bool Bf16> __device__ __forceinline__ gate_detail::Quad gate_quad(const float* g, int i) {
+    if constexpr (Bf16) {
+        const ushort4 h = reinterpret_cast<const ushort4*>(g)[i];
+        return gate_detail::Quad{__uint_as_float(unsigned(h.x) << 16), __uint_as_float(unsigned(h.y) << 16),
+                                 __uint_as_float(unsigned(h.z) << 16), __uint_as_float(unsigned(h.w) << 16)};
+    } else return reinterpret_cast<const gate_detail::Quad*>(g)[i];
+}
+
 // One wave per raw FP32 router row. Both inputs have 16-byte aligned
 // bases and strides. Vectorize adjacent threads, not successive FMA terms.
+template<bool Bf16>
 __global__ void gate_logits(const float* __restrict__ gate, const float* __restrict__ x,
                             float* __restrict__ logits) {
     using gate_detail::Quad;
     int lane = threadIdx.x;
-    const auto* w = reinterpret_cast<const Quad*>(gate + blockIdx.x * embed);
+    const float* w = gate + (Bf16 ? blockIdx.x * embed / 2 : blockIdx.x * embed);
     const auto* v = reinterpret_cast<const Quad*>(x + blockIdx.y * embed);
     Quad a = {}, b = {};
 #pragma unroll
     for (int j = 0; j < embed / 512; ++j) {
         int i = j * 128 + lane;
-        Quad wa = w[i], wb = w[i+64], xa = v[i], xb = v[i+64];
+        Quad wa = gate_quad<Bf16>(w, i), wb = gate_quad<Bf16>(w, i+64), xa = v[i], xb = v[i+64];
 #pragma unroll
         for (int c = 0; c < 4; ++c) {
             a[c] = fmaf(wa[c], xa[c], a[c]);
@@ -66,7 +82,7 @@ constexpr int gate_side = 4;
 constexpr int gate_stripe = 32 / gate_side;
 static_assert(experts % (gate_stripe*gate_side) == 0);
 
-template<bool Striped>
+template<bool Striped, bool Bf16>
 __global__ void gate_logits_tile(const float* gate, const float* x, float* logits, int n) {
     constexpr int side = gate_side;
     static_assert(experts % side == 0);
@@ -82,7 +98,7 @@ __global__ void gate_logits_tile(const float* gate, const float* x, float* logit
             float w[side], v[side];
 #pragma unroll
             for (int r = 0; r < side; ++r) {
-                w[r] = gate[(base+r)*embed + i];
+                w[r] = gate_at<Bf16>(gate, (base+r)*embed + i);
                 // Duplicate a valid input for discarded tail outputs only.
                 v[r] = x[(first+r < n ? first+r : first)*embed + i];
             }
@@ -179,19 +195,20 @@ __global__ void select_experts(const float* logits, const float* bias, int* ids,
 
 // Single-token raw FP32 router: one wave per expert exactly as gate_logits,
 // four experts per CTA; the last CTA to finish selects the experts.
+template<bool Bf16>
 __global__ void __launch_bounds__(256)
 route_raw(const float* __restrict__ gate, const float* __restrict__ x, float* logits,
           const float* __restrict__ bias, int* ids, float* weights, unsigned* counter) {
     using gate_detail::Quad;
     __shared__ bool last;
     const int t = threadIdx.x, lane = t & 63, expert = blockIdx.x * 4 + (t >> 6);
-    const auto* w = reinterpret_cast<const Quad*>(gate + expert * embed);
+    const float* w = gate + (Bf16 ? expert * embed / 2 : expert * embed);
     const auto* v = reinterpret_cast<const Quad*>(x);
     Quad a = {}, b = {};
 #pragma unroll
     for (int j = 0; j < embed / 512; ++j) {
         int i = j * 128 + lane;
-        Quad wa = w[i], wb = w[i+64], xa = v[i], xb = v[i+64];
+        Quad wa = gate_quad<Bf16>(w, i), wb = gate_quad<Bf16>(w, i+64), xa = v[i], xb = v[i+64];
 #pragma unroll
         for (int c = 0; c < 4; ++c) {
             a[c] = fmaf(wa[c], xa[c], a[c]);
@@ -664,6 +681,23 @@ struct Dense {
 
 struct MoE {
     bool compact_gate = false;
+    bool gate_bf16 = false;
+    // Raw router rows as BF16 high halves when every low half is zero.
+    static const float* load_gate(Layer& l, bool& bf16) {
+        const auto key = l.prefix + "ffn_gate_inp.weight";
+        constexpr size_t count = size_t(moe_detail::experts) * moe_detail::embed;
+        if (l.model.bytes(key) != count*sizeof(float)) throw std::runtime_error("invalid gate size");
+        const auto* src = static_cast<const unsigned*>(l.model.data(key));
+        unsigned bits = 0;
+        for (size_t i = 0; i < count; ++i) bits |= src[i];
+        bf16 = !(bits & 0xffffu);
+        if (!bf16) return l.f32("ffn_gate_inp.weight");
+        std::vector<unsigned short> high(count);
+        for (size_t i = 0; i < count; ++i) high[i] = (unsigned short)(src[i] >> 16);
+        auto* out = static_cast<float*>(l.reserve(count*sizeof(unsigned short)));
+        HIP_OK(hipMemcpy(out, high.data(), count*sizeof(unsigned short), hipMemcpyHostToDevice));
+        return out;
+    }
     const float *gate, *bias, *norm;
     const void *compress, *expand, *up, *down, *shared_up, *shared_down;
     float *logits, *weights, *z, *h, *rows, *routed, *shared_h;
@@ -675,7 +709,7 @@ struct MoE {
     explicit MoE(Layer& l) {
         using namespace moe_detail;
         scratch = reinterpret_cast<BatchScratch*>(l.workspace(sizeof(BatchScratch)/sizeof(float)));
-        gate = gate_detail::enabled ? gate_detail::load(l, compact_gate) : l.f32("ffn_gate_inp.weight");
+        gate = gate_detail::enabled ? gate_detail::load(l, compact_gate) : load_gate(l, gate_bf16);
         bias = static_cast<const float*>(l.get("ffn_exp_probs_b"));
         norm = static_cast<const float*>(l.get("moe_up_norm.weight"));
         compress = l.get("moe_down_proj.weight");
@@ -708,13 +742,13 @@ struct MoE {
             int groups = (n+gate_side-1)/gate_side;
             if (gate_tile) { // Explicit request for the original unstriped tile.
                 dim3 grid(experts/gate_side, groups);
-                gate_logits_tile<false><<<grid, 256, 0, s>>>(gate, normalized_shortcut, b.logits, n);
+                (gate_bf16 ? gate_logits_tile<false,true> : gate_logits_tile<false,false>)<<<grid, 256, 0, s>>>(gate, normalized_shortcut, b.logits, n);
             } else {
                 dim3 grid(gate_stripe, groups, experts/(gate_stripe*gate_side));
-                gate_logits_tile<true><<<grid, 256, 0, s>>>(gate, normalized_shortcut, b.logits, n);
+                (gate_bf16 ? gate_logits_tile<true,true> : gate_logits_tile<true,false>)<<<grid, 256, 0, s>>>(gate, normalized_shortcut, b.logits, n);
             }
         } else {
-            gate_logits<<<dim3(experts, n), 64, 0, s>>>(gate, normalized_shortcut, b.logits);
+            (gate_bf16 ? gate_logits<true> : gate_logits<false>)<<<dim3(experts, n), 64, 0, s>>>(gate, normalized_shortcut, b.logits);
         }
         HIP_OK(hipGetLastError());
         select_experts<<<n, 64, 0, s>>>(b.logits, bias, b.ids, b.weights);
@@ -756,7 +790,7 @@ struct MoE {
             constexpr int E = 4;
             auto kernel = compact_gate ? route_logits<true, E> : route_logits<false, E>;
             kernel<<<experts/E, 256, 0, s>>>(gate, normalized_shortcut, logits, bias, ids, weights, counter);
-        } else route_raw<<<experts/4, 256, 0, s>>>(gate, normalized_shortcut, logits, bias, ids, weights, counter);
+        } else (gate_bf16 ? route_raw<true> : route_raw<false>)<<<experts/4, 256, 0, s>>>(gate, normalized_shortcut, logits, bias, ids, weights, counter);
         HIP_OK(hipGetLastError());
         q8(compress, normalized_shortcut, z, embed, latent, s);
         auto pair = mx_plane ? project_pair<true> : project_pair<false>;
