@@ -1229,6 +1229,33 @@ struct Session {
     }
 };
 
+// zlib-compatible checksums of the engine's kept token prefix (int32 LE bytes),
+// matching zlib.crc32/zlib.adler32 in the adapter's K command.
+static_assert(sizeof(int)==4, "K checksums hash int32 token IDs");
+uint32_t crc32_bytes(const unsigned char* p, size_t n) {
+    static const auto table=[] {
+        std::array<uint32_t,256> t{};
+        for (uint32_t i=0;i<256;++i) {
+            uint32_t c=i;
+            for (int k=0;k<8;++k) c=c&1 ? 0xEDB88320u^(c>>1) : c>>1;
+            t[i]=c;
+        }
+        return t;
+    }();
+    uint32_t c=0xFFFFFFFFu;
+    for (size_t i=0;i<n;++i) c=table[(c^p[i])&255]^(c>>8);
+    return c^0xFFFFFFFFu;
+}
+uint32_t adler32_bytes(const unsigned char* p, size_t n) {
+    uint32_t a=1,b=0;
+    while (n) {
+        size_t m=std::min<size_t>(n,5552);
+        n-=m;
+        while (m--) { a+=*p++; b+=a; }
+        a%=65521; b%=65521;
+    }
+    return (b<<16)|a;
+}
 bool end(std::istringstream& in) { return in.eof() || (in>>std::ws).eof(); }
 // Formatted extraction alone accepts adjacent fields (1+2, 42.5 as
 // seed 42 and min_p .5) and wraps negative unsigned integers.
@@ -1268,12 +1295,33 @@ void serve(Session& session) {
             std::cout<<session.state_digest(true)<<std::endl;
             continue;
         }
+        // K keep crc32 adler32 [ids...]: the prompt is the first `keep` tokens
+        // of the engine's own list plus the given suffix. Both checksums of the
+        // kept prefix must match, else STALE <tokens> and the adapter resends P.
+        long long delta_keep=0;
+        if (cmd=="K") {
+            uint32_t crc=0, adl=0; long long keep=0;
+            if (!number(in,keep) || !number(in,crc) || !number(in,adl) ||
+                keep<1 || keep>(long long)session.tokens.size() || keep>=session.ctx) {
+                std::cout<<"ERR invalid command or context"<<std::endl; continue;
+            }
+            const auto* bytes=reinterpret_cast<const unsigned char*>(session.tokens.data());
+            const size_t n=size_t(keep)*sizeof(int);
+            if (crc32_bytes(bytes,n)!=crc || adler32_bytes(bytes,n)!=adl) {
+                std::cout<<"STALE "<<session.tokens.size()<<std::endl; continue;
+            }
+            delta_keep=keep;
+            cmd="P";
+        }
         if (cmd=="P") {
             Tokens ids; int id;
+            if (delta_keep) ids.assign(session.tokens.begin(),session.tokens.begin()+delta_keep);
+            bool valid=true;
             while (!end(in)) {
-                if (!number(in,id) || id<0 || id>=vocab || int(ids.size())>=session.ctx) { ids.clear(); break; }
+                if (!number(in,id) || id<0 || id>=vocab || int(ids.size())>=session.ctx) { valid=false; break; }
                 ids.push_back(id);
             }
+            if (!valid) ids.clear();
             if (!ids.empty()) {
                 prompt_ready=false;
                 args_saved=false;
