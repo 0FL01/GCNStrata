@@ -134,3 +134,17 @@ Cost model `acc·4.07 + (1−acc)·9.75` ≈ 6.1 ms/token at .64 (matches ~164 t
 - Exact paired probe (5 real prompts, 5115 speculative positions, real target samples and seeds, full and lexical draft reprojection, FP64 CDF): current policy 63.71% → coupled + copy 63.36% (−0.35 pp). Fresh full MTP argmax 69.60% vs coupled 69.15%; chained 62.17% vs 61.19%; copy-covered positions copy 93.9% vs coupled 68.7%. Top-2 argmax coverage 74.82%; adding the coupled pick as a third candidate 76.25%.
 - **Rejected:** the miss is draft–target mismatch (and chain degradation), not sampling noise; shared uniforms do not align distributions whose cumulative masses diverge across token IDs. Evidence `~/strata-rd/d7-20261219/CS/`, branch `research/nemo-d7-coupled` (local, retired).
 - Also adopted into the D7 candidate: D5 agent SK's exact GDP early loads (`8067de92`, never shipped) → `c3e49ca4`.
+
+### C1 — combined candidate d7a (ELF `c665405c` = D6c + head sharing + sibling gap 1.5 + small-chunk fix), 2 rounds, API 1024, identical digests
+
+| ctx | D6c t/s | d7a t/s |
+|---|---:|---:|
+| 42 | 191.6 | 190.5 |
+| 8192 | 135.3 | 134.9 |
+| 89218 | 158.7 | 161.3 |
+| 90287 | 162.0 | 163.0 |
+| 117607 | 159.0 | 159.4 |
+| 125061 | 155.7 | 157.2 |
+| 137886 | 159.9 | 161.8 |
+
+Long-context mean 159.05 → 160.56 t/s (+0.95%); short −0.3…−0.6%.
