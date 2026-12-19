@@ -98,6 +98,15 @@ class DeltaPromptTests(unittest.TestCase):
         self.engine.prefill(prompt + [1300, 1301], lambda: None)
         self.assertEqual(self.commands()[-1], 'K 11 1')
 
+    def test_engine_reset_behind_the_adapter_is_stale(self):
+        # A raw R (as lab tools send) clears the engine's tokens behind the mirror.
+        prompt = list(range(1000, 1010))
+        self.engine.prefill(prompt, lambda: None)
+        self.engine.sample(1.0, 1.0, 0, 1)
+        self.engine._round_trip(b'P 1 2\n', 5)
+        self.engine.prefill(prompt + [1300], lambda: None)
+        self.assertEqual(self.commands()[-2:], ['K-stale', 'P 11'])
+
     def test_short_or_unrelated_prompts_use_full_prompt(self):
         self.engine.prefill([1000, 1001, 1002], lambda: None)       # no mirror yet
         self.engine.prefill([1000, 1001, 1002, 1003], lambda: None)  # mirror shorter than the threshold

@@ -1333,13 +1333,14 @@ void serve(Session& session) {
         long long delta_keep=0;
         if (cmd=="K") {
             uint32_t crc=0, adl=0; long long keep=0;
-            if (!number(in,keep) || !number(in,crc) || !number(in,adl) ||
-                keep<1 || keep>(long long)session.tokens.size() || keep>=session.ctx) {
+            if (!number(in,keep) || !number(in,crc) || !number(in,adl) || keep<1 || keep>=session.ctx) {
                 std::cout<<"ERR invalid command or context"<<std::endl; continue;
             }
+            // A longer keep than the engine holds is a stale mirror (e.g. after
+            // R), not a protocol error: the adapter falls back to P.
             const auto* bytes=reinterpret_cast<const unsigned char*>(session.tokens.data());
             const size_t n=size_t(keep)*sizeof(int);
-            if (crc32_bytes(bytes,n)!=crc || adler32_bytes(bytes,n)!=adl) {
+            if (keep>(long long)session.tokens.size() || crc32_bytes(bytes,n)!=crc || adler32_bytes(bytes,n)!=adl) {
                 std::cout<<"STALE "<<session.tokens.size()<<std::endl; continue;
             }
             delta_keep=keep;
