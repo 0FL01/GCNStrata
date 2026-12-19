@@ -712,6 +712,23 @@ __global__ void merge(const float* partial, int max_tiles, float* out, int count
     out[h*dim+t] = a / denom;
 }
 
+// Use the original cache position as a direct-address deduplication key.
+// Rank order matters: only remap addresses, never sort the attention list.
+__global__ void mark_selected(const int* ids,int* map) {
+    int i=blockIdx.x*256+threadIdx.x;
+    atomicMin(map+ids[i],i);
+}
+__global__ void gather_selected(int* ids,const int* map,const float* cache,float* packed) {
+    int i=blockIdx.x,key=ids[i],rank=map[key];
+    // Load the key wave-uniformly before lane zero replaces it.
+    __syncthreads();
+    if(!threadIdx.x) ids[i]=rank;
+    if(i!=rank) return;
+    using V=float __attribute__((ext_vector_type(4)));
+    for(int j=threadIdx.x;j<kv_stride/4;j+=64)
+        reinterpret_cast<V*>(packed)[rank*(kv_stride/4)+j]=reinterpret_cast<const V*>(cache)[key*(kv_stride/4)+j];
+}
+
 #include "dsa_mqa.hpp"
 #include "dsa_projection.hpp"
 
@@ -832,7 +849,10 @@ struct DSA {
             return;
         }
         SBTimer scoring("scores",s);
-        if(sb_window && last>16384 && last<=350000)
+        if(sb_window && (sb_mode&2048) && rows>=3 && rows<=4 && last>16384 && last<=350000) {
+            if(rows==3) score_long<3><<<(last+15)/16,128,0,s>>>(index,iq,iw,keys,hist,first,rows,pitch);
+            else score_long<4><<<(last+15)/16,128,0,s>>>(index,iq,iw,keys,hist,first,rows,pitch);
+        } else if(sb_window && last>16384 && last<=350000)
             score_long<2><<<dim3((last+15)/16,(rows+1)/2),128,0,s>>>(index,iq,iw,keys,hist,first,rows,pitch);
         else if ((sb_window || tiled) && rows > 1)
             score_tiled<4><<<dim3((rows+3)/4,(pitch+63)/64),256,0,s>>>(index, iq, iw, keys, first, rows, pitch);
@@ -963,8 +983,19 @@ struct DSA {
                             tiled_score, striped_radix, false);
         time_select.stop();
         SBTimer time_attention("attention",s);
-                attend_rows(bq + r*heads*dim, cache, ids, bo + r*heads*dim,
-                            pos+r+1, rows, parts, available - rows*top, s,
+                const float* source=cache;
+                int space=available-rows*top;
+                if(narrow && (sb_mode&4096)) {
+                    const int payload=rows*top*kv_stride;
+                    if(space<payload+pitch+heads*(top/tile)*stride) throw std::runtime_error("SB gather space");
+                    auto* map=reinterpret_cast<int*>(parts+payload);
+                    HIP_OK(hipMemsetAsync(map,0x7f,pitch*sizeof(int),s));
+                    mark_selected<<<rows*top/256,256,0,s>>>(ids,map);
+                    gather_selected<<<rows*top,64,0,s>>>(ids,map,cache,parts);
+                    source=parts; parts+=payload; space-=payload;
+                }
+                attend_rows(bq + r*heads*dim, source, ids, bo + r*heads*dim,
+                            pos+r+1, rows, parts, space, s,
                             narrow && (sb_mode&16) ? 2 : mqa_heads);
         time_attention.stop();
             }

@@ -493,7 +493,7 @@ constexpr int tile = 2 * threads<Up> / (Up ? 8 : 64);
 struct Group { int count, expert, slots[8]; };
 template<bool Up, bool Single = false, bool Grouped = false>
 __global__ void project_rows(const Words* __restrict__ bank, const int* __restrict__ ids,
-                             const Packed* __restrict__ packed, float* __restrict__ y, const Group* groups=nullptr) {
+                             const Packed* __restrict__ packed, float* __restrict__ y, const int* order=nullptr) {
     constexpr int rows = Up ? hidden : latent, blocks = (Up ? latent : hidden)/32;
     constexpr int lanes = Up ? 8 : 64, steps = blocks/lanes;
     static_assert(rows % tile<Up> == 0 && blocks % lanes == 0);
@@ -501,10 +501,19 @@ __global__ void project_rows(const Words* __restrict__ bank, const int* __restri
     __shared__ Panel panel;
     int t = threadIdx.x, k = blockIdx.y;
     int lane = t % lanes, row = blockIdx.x * tile<Up> + 2*(t / lanes);
-    // Match decode's tile on singletons. Duplicate groups run one CTA
-    // per slot here: test whether the faster tile pays for repeated reads.
+    // Tile-major dispatch within a run of equal experts: adjacent CTAs
+    // issue identical weight reads but keep independent LDS panels.
     int slot=k;
-    int base = (ids[k]*rows + row)*blocks + lane;
+    if constexpr(Grouped) {
+        if(order) {
+            int linear=blockIdx.y*gridDim.x+blockIdx.x;
+            int first=order[k*3], size=order[k*3+1];
+            int offset=linear-first*gridDim.x;
+            slot=order[(first+offset%size)*3+2];
+            row=offset/size*tile<Up>+2*(t/lanes);
+        }
+    }
+    int base = (ids[slot]*rows + row)*blocks + lane;
     const auto& src = reinterpret_cast<const Panel*>(packed)[Up ? slot/picks : slot];
     const auto* scales = reinterpret_cast<const unsigned char*>(bank + bank_blocks);
     // Keep input loads independent of the expert ID. Defer the LDS writes
@@ -576,7 +585,7 @@ __global__ void project_rows(const Words* __restrict__ bank, const int* __restri
 // One list per first occurrence. Source slots retain token-major order;
 // the final weighted sum therefore uses the original router order.
 
-__global__ void group_slots(const int* ids, Group* groups, int count) {
+__global__ void group_slots(const int* ids, Group* groups, int count, int* order) {
     int i=threadIdx.x;
     if(i>=count) return;
     int e=ids[i], size=0;
@@ -586,6 +595,17 @@ __global__ void group_slots(const int* ids, Group* groups, int count) {
     }
     groups[i].expert=e;
     groups[i].count=size;
+    if(order) {
+        int first=0,rank=0,len=0;
+        for(int j=0;j<count;j++) {
+            first+=ids[j]<e;
+            rank+=ids[j]==e && j<i;
+            len+=ids[j]==e;
+        }
+        order[3*(first+rank)]=first;
+        order[3*(first+rank)+1]=len;
+        order[3*(first+rank)+2]=i;
+    }
 }
 
 template<bool Up, bool Single>
@@ -757,7 +777,7 @@ struct Dense {
 struct WindowRoute {
     float logits[8*512], weights[80], z[8*768], h[80*4096], rows[80*768];
     float expanded[8*3072], shared[8*4096];
-    int ids[80];
+    int ids[80], order[240];
     moe_detail::mx_single::Group groups[80];
     alignas(16) moe_detail::Packed packed[80*4096/32];
 };
@@ -774,14 +794,15 @@ struct MoE {
         }
         else (gate_bf16?gate_logits<true>:gate_logits<false>)<<<dim3(experts,n),64,0,s>>>(gate,x,b.logits);
         select_experts<<<n,64,0,s>>>(b.logits,bias,b.ids,b.weights);
-        mx_single::group_slots<<<1,128,0,s>>>(b.ids,b.groups,n*picks);
+        int* order=(sb_mode&1024)?b.order:nullptr;
+        mx_single::group_slots<<<1,128,0,s>>>(b.ids,b.groups,n*picks,order);
         time_router.stop();
         { SBTimer timer("compress",s); q8_batch(compress,x,b.z,embed,latent,n,s); }
         SBTimer time_mx_up("mx_up",s);
         pack<latent/32,true><<<n*latent/64,64,0,s>>>(b.z,b.packed,mx_a8);
         if((sb_mode&1) && !mx_a8)
             mx_single::project_rows<true,false,true><<<dim3(hidden/mx_single::tile<true>,n*picks),mx_single::threads<true>,0,s>>>(
-                static_cast<const Words*>(up),b.ids,b.packed,b.h,b.groups);
+                static_cast<const Words*>(up),b.ids,b.packed,b.h,order);
         else {
         auto u=mx_a8?mx_single::window<true,true>:mx_single::window<true,false>;
         u<<<dim3(2*hidden/mx_single::tile<true>,n*picks),128,0,s>>>(static_cast<const Words*>(up),b.groups,b.packed,b.h);
@@ -791,7 +812,7 @@ struct MoE {
         pack<hidden/32,true><<<n*picks*hidden/64,64,0,s>>>(b.h,b.packed,mx_a8);
         if((sb_mode&2) && !mx_a8)
             mx_single::project_rows<false,false,true><<<dim3(latent/mx_single::tile<false>,n*picks),mx_single::threads<false>,0,s>>>(
-                static_cast<const Words*>(down),b.ids,b.packed,b.rows,b.groups);
+                static_cast<const Words*>(down),b.ids,b.packed,b.rows,order);
         else {
         auto d=mx_a8?mx_single::window<false,true>:mx_single::window<false,false>;
         d<<<dim3(2*latent/mx_single::tile<false>,n*picks),256,0,s>>>(static_cast<const Words*>(down),b.groups,b.packed,b.rows);

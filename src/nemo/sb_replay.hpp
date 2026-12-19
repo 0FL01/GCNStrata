@@ -38,6 +38,9 @@ void sb_replay(Session& z,const Tokens& ids) {
 #define NEW(T) resource("chunk",T,(q8i::chunked<T,384>),256); resource("fixed128",T,(q8i::fixed<T,128>),256); resource("fixed96",T,(q8i::fixed<T,96>),256); resource("stream",T,head_stream<T>,256);
     NEW(2) NEW(3) NEW(4)
 #undef NEW
+    resource("gather",0,dsa_detail::gather_selected,64);
+    resource("scores",3,dsa_detail::score_long<3>,128);
+    resource("scores",4,dsa_detail::score_long<4>,128);
     resource("scores",2,dsa_detail::score_long<2>,128);
     resource("mqa",2,dsa_detail::attend_mqa<2>,64);
     resource("radix",2,(dsa_detail::refine<16,2,2>),256);
@@ -75,6 +78,14 @@ void sb_replay(Session& z,const Tokens& ids) {
             { SBTimer t("empty",s); }
             { SBTimer t("isolated_up",s); q8_batch(b6.moe->shared_up,b6.x,b6.y,3072,4096,n,s); }
             { SBTimer t("isolated_down",s); q8_batch(b6.moe->shared_down,b6.y,b6.x,4096,3072,n,s); }
+            if(n<=4) {
+                SBTimer timer("isolated_head",s);
+                auto* q=static_cast<const plane_detail::Pair*>(z.split->part[0].w);
+                auto* a=reinterpret_cast<const plane_detail::Inputs*>(b6.x);
+#define BENCH(T) case T: if(sb_mode&8) head_stream<T><<<M/16,256,0,s>>>(q,a,scores[0]); else head_window<T><<<M/8,256,0,s>>>(q,a,scores[0]); break;
+                switch(n) { case 1: q8_plane(q,b6.x,scores[0],width,M,s); break; BENCH(2) BENCH(3) BENCH(4) }
+#undef BENCH
+            }
             HIP_OK(hipStreamSynchronize(s)); sb_events=nullptr; events.print(n);
         }
         for(int i=0;i<windows;i++) {
