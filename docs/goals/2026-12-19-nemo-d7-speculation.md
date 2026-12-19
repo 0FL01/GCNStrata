@@ -148,3 +148,8 @@ Cost model `acc·4.07 + (1−acc)·9.75` ≈ 6.1 ms/token at .64 (matches ~164 t
 | 137886 | 159.9 | 161.8 |
 
 Long-context mean 159.05 → 160.56 t/s (+0.95%); short −0.3…−0.6%.
+
+### R9 — stage efficiency (agent ST, negative; `~/strata-rd/d7-20261219/ST/`, local branch `research/nemo-d7-stage`)
+
+- rocprofv3, d7b, S0 GDP+MoE block (median of 359 concurrent / 252 serialized): concurrent block **221.8 µs** (serialized 275.0); nominal payload ≈136 MB per block → ≈165 µs at 830 GB/s, i.e. the block runs at ≈74% of the bandwidth floor. GDP input projection 60.5 MB at 804 GB/s isolated / 669 concurrent (floor 72.9 µs vs 90.4); MX up/down, shared up/down 480–650 GB/s; small kernels (norms, prepare, quad_step, packs, router selection) are latency-bound. S0 = 126 launches (78 main + 48 route), kernel-union gaps 94 µs, mostly six fork/join pairs (7–8 µs each).
+- Tried (all identical digests): precomputed residual coefficients (±0, inconsistent), three-block weight prefetch in the fused projection (GDP 90 → 129 µs, −3%), eight-row GDP CTA (GDP 90 → 83 µs but router 48 → 88 and shared down 22 → 36 µs through interference with the concurrent route, −1.4%). **No candidate.** The stage is a bandwidth-sharing problem between the main stream and the route; local kernel speedups move contention rather than remove bytes.
