@@ -666,7 +666,7 @@ class ConfigTests(Fixture):
     def setUp(self):
         super().setUp()
         self.cfg = {'arch': 'nemo', 'exe': '/qualified-strata', 'model_name': 'mistral-5-nano',
-                    'model': str(self.model), 'context': 350000, 'bind': '0.0.0.0', 'port': 8080}
+                    'model': str(self.model), 'context': 500000, 'bind': '0.0.0.0', 'port': 8080}
         self.path = self.model.with_suffix('.json')
         self.path.write_text(json.dumps(self.cfg))
         self.argv = ['--config', str(self.path)]
@@ -679,7 +679,7 @@ class ConfigTests(Fixture):
             parse_args(self.argv)  # matching explicit options are also valid
         self.assertEqual(keys, ['fixture'])
         self.assertEqual(vars(args), dict(engine='/qualified-strata', model=str(self.model),
-                                         model_id='mistral-5-nano', ctx=350000, host='0.0.0.0', port=8080,
+                                         model_id='mistral-5-nano', ctx=500000, host='0.0.0.0', port=8080,
                                          log_progress=True))
 
     def rejected(self, extra=(), key='fixture'):
@@ -705,7 +705,7 @@ class ConfigTests(Fixture):
             self.path.write_text(json.dumps({k: v for k, v in self.cfg.items() if k != name}))
             self.rejected()
         for name, value in [('arch', 'other'), ('exe', '/other'), ('model_name', 'alias'),
-                            ('context', 8192), ('context', 350000.0), ('port', 8080.0), ('port', 80),
+                            ('context', 8192), ('context', 500000.0), ('port', 8080.0), ('port', 80),
                             ('bind', '127.0.0.1'), ('args', []), ('tokenizer', '/other'), ('env', {}),
                             ('model', 123), ('model', 'relative'), ('model', '/a/../b'), ('model', '/a\0')]:
             with self.subTest(name=name, value=value):

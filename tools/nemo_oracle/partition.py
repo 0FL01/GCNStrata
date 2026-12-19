@@ -2,7 +2,7 @@
 
 From the repo root, with a UTF-8 book containing at least 65793 tokens:
   python3 -B tools/nemo_oracle/partition.py --engine ./native/strata-nemo \
-      --model "$p" --corpus book --ctx 350000
+      --model "$p" --corpus book --ctx 500000
 
 One engine, one long fill. Force MTP, state digests and striped radix; inherit
 other fast paths. Compare committed target and draft bytes, not proposal counts.
@@ -98,10 +98,10 @@ def main():
     parser.add_argument('--engine', required=True)
     parser.add_argument('--model', required=True)
     parser.add_argument('--corpus', type=Path, required=True)
-    parser.add_argument('--ctx', type=int, default=350000)
+    parser.add_argument('--ctx', type=int, default=500000)
     args = parser.parse_args()
-    if not END + len(DRAWS) <= args.ctx <= 350000:
-        parser.error(f'expected {END + len(DRAWS)} <= ctx <= 350000')
+    if not END + len(DRAWS) <= args.ctx <= 500000:
+        parser.error(f'expected {END + len(DRAWS)} <= ctx <= 500000')
     micro = int(os.getenv('NEMO_MICRO', '128'))
     chunk = int(os.getenv('NEMO_CHUNK', '1024'))
     if 'NEMO_RAW_Q8' in os.environ or not (3 <= micro <= 128 or micro == 256):

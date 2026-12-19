@@ -233,7 +233,7 @@ struct Block {
     int idx;
     Layer l;
     std::unique_ptr<GDP> gdp;
-    std::unique_ptr<DSA> dsa;
+    std::unique_ptr<TargetDSA> dsa;
     std::unique_ptr<MoE> moe;
     std::unique_ptr<Dense> dense;
     std::unique_ptr<Residual> mixer, ffn;
@@ -245,7 +245,7 @@ struct Block {
         else {
             mixer=std::make_unique<Residual>(l,"attn");
             if (i==5 || i==9 || i==14 || i==19 || i==24 || i==29 || i==34 || i==38)
-                dsa=std::make_unique<DSA>(l);
+                dsa=std::make_unique<TargetDSA>(l);
             else gdp=std::make_unique<GDP>(l);
             if (i>=5 && i<=39 && i!=8 && i!=13 && i!=18 && i!=23 && i!=28 && i!=33 && i!=37) {
                 moe=std::make_unique<MoE>(l);
@@ -646,7 +646,7 @@ struct Session {
             auto copy=[&](float* ptr,int stride){
                 HIP_OK(hipMemcpyAsync(ptr+(pos+save)*stride,ptr+(pos+!save)*stride,stride*sizeof(float),hipMemcpyDeviceToDevice,st.stream));
             };
-            copy(b->dsa->cache,kv_stride); copy(b->dsa->index,index_stride);
+            copy(b->dsa->cache,b->l.caches.front().count); copy(b->dsa->index,index_stride);
         }
         HIP_OK(hipStreamSynchronize(st.stream));
     }
@@ -1459,7 +1459,7 @@ int main(int argc,char** argv) try {
     std::string cap=argv[2];
     if (cap.find_first_not_of("0123456789")!=std::string::npos) throw std::runtime_error("expected decimal context");
     int ctx=std::stoi(cap);
-    if (ctx<=0 || ctx>350000) throw std::runtime_error("context outside 1..350000");
+    if (ctx<=0 || ctx>500000) throw std::runtime_error("context outside 1..500000");
     nemo::Model model(argv[1]);
     nemo::Session session(model,ctx);
     if (nemo::q8i::enabled) session.warmup();

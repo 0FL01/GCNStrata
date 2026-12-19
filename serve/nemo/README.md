@@ -31,11 +31,13 @@ or unknown `NEMO_*` setting fails startup. Allow sufficient memlock for the
   "exe": "/qualified-strata",
   "model_name": "mistral-5-nano",
   "model": "/home/radneon/models-nvme/nemo.gguf",
-  "context": 350000,
+  "context": 500000,
   "bind": "0.0.0.0",
   "port": 8080
 }
 ```
+
+For OpenCode set `limit.context` to `500000` after deployment. This includes both input and generation; reserve output space when constructing prompts. Use the matching engine, adapter and a new profile JSON together; do not edit the previous release profile.
 
 - Public `GET /health` reports `status`, `loaded`, `model`, `max_context`,
   `api_key` (boolean only) and `images: false`. It returns 503 during shutdown

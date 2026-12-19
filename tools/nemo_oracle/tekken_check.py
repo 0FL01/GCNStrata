@@ -64,7 +64,7 @@ def main():
         tok = Tekken(args.model)
         raw = tok.raw[tok.count:]
         text = (list(tok.encode(s)) for s in samples())
-        chat = (render(tok, d, 350000) for d in dialogs())
+        chat = (render(tok, d, 500000) for d in dialogs())
     result = {}
     for name, rows in (('ranks', raw), ('text', text), ('chat', chat)):
         h = hashlib.sha256()

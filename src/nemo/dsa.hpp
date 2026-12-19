@@ -32,14 +32,64 @@ __device__ __forceinline__ float sum(float v) {
     return v;
 }
 
+// Trunk: two 128-channel groups each for K and V, followed by four
+// FP32 scales. MTP keeps the original uncompressed representation.
+template<bool compressed>
+constexpr int row_slots = compressed ? 132 : kv_stride;
+
+// E4M3FN: subnormal spacing 2^-9, largest finite magnitude 448.
+// Round the significand once; carry into the exponent is intentional.
+__device__ __forceinline__ unsigned e4m3(float x) {
+    unsigned u = __float_as_uint(x), a = u & 0x7fffffffu;
+    unsigned mag = a < 0x3c800000u ? unsigned(__float2int_rn(fabsf(x)*512.f))
+        : ((a + 0x7ffffu + ((a>>20)&1u)) >> 20) - 960u;
+    return ((u >> 24) & 128u) | min(mag,126u);
+}
+
+using KV4 = float __attribute__((ext_vector_type(4)));
+template<bool compressed>
+__device__ __forceinline__ KV4 read_kv(const float* cache, int row, int channel) {
+    const float* p = cache + row*row_slots<compressed>;
+    if constexpr (!compressed) return __builtin_convertvector(load4(p+channel/2*pair_slots), KV4);
+    unsigned word;
+    __builtin_memcpy(&word,p+channel/4,4);
+    const float scale = p[128+channel/128];
+    KV4 result;
+#pragma unroll
+    for (int j=0; j<4; ++j) {
+        unsigned b = (word>>(8*j))&255u;
+        // Binary16 with exponent bias increased by eight, including subnormals.
+        unsigned short bits = ((b&128u)<<8) | ((b&127u)<<7);
+        _Float16 h;
+        __builtin_memcpy(&h,&bits,2);
+        result[j] = float(h)*(256.f*scale);
+    }
+    return result;
+}
+
 // K and V are raw projections. Only the index key gets affine LayerNorm.
+template<bool compressed = false>
 __global__ void store(const float* k, const float* v, const float* raw, const float* w, const float* b,
                       float* cache, float* index) {
     const int lane = threadIdx.x;
     if (blockIdx.x < 4) {
         const int i = blockIdx.x * 64 + lane;
         const float* src = (i < dim/2 ? k : v) + blockIdx.y * dim + (2*i % dim);
-        pack(cache + blockIdx.y * kv_stride + i * pair_slots, src[0], src[1]);
+        if constexpr (compressed) {
+            float peak = fmaxf(fabsf(src[0]),fabsf(src[1]));
+#pragma unroll
+            for (int j=32; j; j/=2) peak = fmaxf(peak,__shfl_xor(peak,j,64));
+            // ceil_pow2(peak/448) by comparing mantissas against 1.75.
+            int exp = int(__float_as_uint(peak)>>23)-127-8;
+            exp += (__float_as_uint(peak)&0x7fffffu)>0x600000u;
+            exp = max(-126,exp);
+            float scale = peak ? __uint_as_float(unsigned(exp+127)<<23) : 0.f;
+            float inv = peak ? __uint_as_float(unsigned(127-exp)<<23) : 0.f;
+            unsigned short pair = e4m3(src[0]*inv) | (e4m3(src[1]*inv)<<8);
+            float* row = cache + blockIdx.y*row_slots<true>;
+            __builtin_memcpy(reinterpret_cast<unsigned char*>(row)+2*i,&pair,2);
+            if (!lane) row[128+blockIdx.x] = scale;
+        } else pack(cache + blockIdx.y * kv_stride + i * pair_slots, src[0], src[1]);
         return;
     }
     const int i = 2 * lane;
@@ -391,6 +441,7 @@ template<int items>
 inline void select_long(const unsigned* keys, int n, unsigned* hist, unsigned* state,
                         int* selected, hipStream_t s) {
     const int blocks = (n+256*items-1)/(256*items);
+    if (blocks>256) throw std::runtime_error("DSA scatter prefix overflow");
     refine<24,items><<<blocks,256,0,s>>>(keys,n,hist,state);
     refine<16,items><<<blocks,256,0,s>>>(keys,n,hist,state);
     refine<8,items><<<blocks,256,0,s>>>(keys,n,hist,state);
@@ -593,7 +644,7 @@ __global__ void prefix(unsigned* offsets, const unsigned* state) {
 // Split each head into 32-key tiles. A wave handles four keys at a time,
 // with 16 lanes covering all 256 channels. Emit unnormalized partials and
 // (maximum, mass) so the second pass can combine them without overflow.
-template<bool batched>
+template<bool batched, bool compressed = false>
 __global__ __launch_bounds__(64) void attend(const float* q, const float* cache, const int* selected,
                        int n, float* partial, float* out) {
     // Schedule all MQA heads together, and dense queries together per KV tile.
@@ -619,7 +670,7 @@ __global__ __launch_bounds__(64) void attend(const float* q, const float* cache,
 #pragma unroll
         for (int j = 0; j < 4; ++j) {
             const int c = d + 64*j;
-            const H4 k = load4(cache + rows[r]*kv_stride + c/2 * pair_slots);
+            const auto k = read_kv<compressed>(cache,rows[r],c);
 #pragma unroll
             for (int z = 0; z < 4; ++z) dot += q[h*dim+c+z] * float(k[z]);
         }
@@ -636,7 +687,7 @@ __global__ __launch_bounds__(64) void attend(const float* q, const float* cache,
         mass += p;
 #pragma unroll
         for (int j = 0; j < 4; ++j) {
-            const H4 v = load4(cache + rows[r]*kv_stride + (dim/2 + d/2 + 32*j) * pair_slots);
+            const auto v = read_kv<compressed>(cache,rows[r],dim+d+64*j);
 #pragma unroll
             for (int z = 0; z < 4; ++z) acc[4*j+z] += p * float(v[z]);
         }
@@ -692,7 +743,8 @@ const bool tiled_score = std::getenv("NEMO_DSA_TILE") != nullptr;
 const bool striped_radix = std::getenv("NEMO_DSA_RADIX") != nullptr;
 } // namespace dsa_detail
 
-struct DSA {
+template<bool compressed>
+struct BasicDSA {
     const void *wq, *wk, *wv, *wo, *wiq, *wik, *wiw;
     const float *qn, *qb, *kn, *kb;
     float *q, *kv, *o, *qin, *iq, *ik, *iw, *cache, *index, *partial;
@@ -701,7 +753,7 @@ struct DSA {
     float* work;
     static constexpr int work_slots = 32000000;
 
-    explicit DSA(Layer& l) {
+    explicit BasicDSA(Layer& l) {
         using namespace dsa_detail;
         wq = l.get("attn_q.weight");
         wk = l.get("attn_k.weight");
@@ -721,7 +773,7 @@ struct DSA {
         iq = l.alloc(ih*idim);
         ik = l.alloc(idim);
         iw = l.alloc(ih);
-        cache = l.cache(kv_stride);
+        cache = l.cache(row_slots<compressed>);
         index = l.cache(index_stride);
         partial = l.alloc(heads * (top/tile) * stride);
         keys = reinterpret_cast<unsigned*>(l.alloc(l.ctx));
@@ -749,7 +801,7 @@ struct DSA {
             q8(wv, x, kv+dim, width, dim, s);
             q8(wik, x, ik, width, idim, s);
         }
-        store<<<5,64,0,s>>>(kv, kv+dim, ik, kn, kb, cache + pos*kv_stride, index + pos*index_stride);
+        store<compressed><<<5,64,0,s>>>(kv, kv+dim, ik, kn, kb, cache + pos*row_slots<compressed>, index + pos*index_stride);
         if (sparse && !fuse_projection) {
             norm_query<<<1,256,0,s>>>(x, qn, qb, qin);
             q8(wiq, qin, iq, width, ih*idim, s);
@@ -773,7 +825,7 @@ struct DSA {
             // across the same group of heads as batched prefill.
             attend_rows(q, cache, selected, o, n, 1, partial, heads*(top/tile)*stride, s);
         } else {
-            attend<false><<<dim3(tiles,heads),64,0,s>>>(q, cache, nullptr, count, partial, o);
+            attend<false,compressed><<<dim3(tiles,heads),64,0,s>>>(q, cache, nullptr, count, partial, o);
             if (tiles > 1) merge<<<heads,256,0,s>>>(partial, tiles, o, count);
         }
         q8(wo, o, y, heads*dim, 3072, s);
@@ -789,11 +841,14 @@ struct DSA {
         using namespace dsa_detail;
         const int last = first + rows - 1;
         const int pitch = (last+31)/32 * 32;
-        if (decode && striped && rows == 1 && last > 16384 && last <= 350000) {
+        if (decode && striped && rows == 1 && last > 16384) {
             score_long<<<(last+15)/16,128,0,s>>>(index,iq,iw,keys,hist,last);
             if (last <= 131072) select_long<2>(keys,last,hist,state,selected,s);
             else if (last <= 262144) select_long<4>(keys,last,hist,state,selected,s);
-            else select_long<6>(keys,last,hist,state,selected,s);
+            // scatter_long scans at most 4*64 preceding CTA counts. Each
+            // packed half-counter covers one CTA only (<=2048 positions).
+            else if (last <= 393216) select_long<6>(keys,last,hist,state,selected,s);
+            else select_long<8>(keys,last,hist,state,selected,s);
             return;
         }
         if (tiled && rows > 1)
@@ -842,12 +897,12 @@ struct DSA {
             const int* selected = ids ? ids+r*top : nullptr;
             float* dst = out + r*heads*dim;
             if (selected && group == 2)
-                attend_mqa<2><<<dim3(heads/2,tiles,size),64,0,s>>>(query, cache, selected, parts);
+                attend_mqa<2,compressed><<<dim3(heads/2,tiles,size),64,0,s>>>(query, cache, selected, parts);
             else if (selected && group == 4)
-                attend_mqa<4><<<dim3(heads/4,tiles,size),64,0,s>>>(query, cache, selected, parts);
+                attend_mqa<4,compressed><<<dim3(heads/4,tiles,size),64,0,s>>>(query, cache, selected, parts);
             else {
                 const dim3 grid = ids ? dim3(heads,tiles,size) : dim3(heads,size,tiles);
-                attend<true><<<grid,64,0,s>>>(query, cache, selected, count, parts, dst);
+                attend<true,compressed><<<grid,64,0,s>>>(query, cache, selected, count, parts, dst);
             }
             if (tiles > 1) merge<<<dim3(heads,size),256,0,s>>>(parts, tiles, dst, count);
         }
@@ -870,7 +925,7 @@ struct DSA {
         q8_batch(wk, x, bk, 3072, dim, n, s);
         q8_batch(wv, x, bv, 3072, dim, n, s);
         q8_batch(wik, x, bik, 3072, idim, n, s);
-        store<<<dim3(5,n),64,0,s>>>(bk, bv, bik, kn, kb, cache + pos*kv_stride, index + pos*index_stride);
+        store<compressed><<<dim3(5,n),64,0,s>>>(bk, bv, bik, kn, kb, cache + pos*row_slots<compressed>, index + pos*index_stride);
 
         const int dense = pos >= top ? 0 : (pos+n <= top ? n : top-pos);
         const int available = work_slots - int(scratch-work);
@@ -904,3 +959,10 @@ struct DSA {
         q8_batch(wo, bo, y, heads*dim, 3072, n, s);
     }
 };
+
+using DSA = BasicDSA<false>;
+#ifdef NEMO_DSA_FP32
+using TargetDSA = DSA;
+#else
+using TargetDSA = BasicDSA<true>;
+#endif
