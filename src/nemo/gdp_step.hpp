@@ -11,6 +11,14 @@ __global__ void quad_step(const float* state, const float* __restrict__ qkv,
     l=dpp_column(l);
 #endif
     const int i=row*dk+l;
+    // Fetch gate operands before the recurrence's dependent FMA chains.
+    float gv=0, gw=0;
+    if constexpr(Gate) {
+        if(threadIdx.x<64) {
+            int j=h*64+threadIdx.x;
+            gv=gate[j]; gw=weight[j];
+        }
+    }
     float a[8];
 #pragma unroll
     for(int j=0;j<8;j++) a[j]=state[i+16*j]*decay[h];
@@ -47,8 +55,8 @@ __global__ void quad_step(const float* state, const float* __restrict__ qkv,
         __syncthreads();
         if(threadIdx.x<64) {
             int j=h*64+threadIdx.x;
-            float z=rows[threadIdx.x]*(gate[j]*sigmoid(gate[j]));
-            output[j]=z*rsqrtf(sum64(z*z)/64+1e-5f)*weight[j];
+            float z=rows[threadIdx.x]*(gv*sigmoid(gv));
+            output[j]=z*rsqrtf(sum64(z*z)/64+1e-5f)*gw;
         }
     } else if(!l) output[row]=out;
 }

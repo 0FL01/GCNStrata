@@ -65,17 +65,18 @@ __global__ void finish_history(float* history, const float* raw, int n) {
 
 // One wave per Q/K vector or V vector. Two more waves prepare all scalar gates.
 template<bool batch, bool branch = false>
-__global__ void prepare(float* qkv, float* history, const float* qw, const float* kw,
-                        const float* vw, float* decay, float* beta,
-                        const float* a_log, const float* dt_bias, const float* raw,
-                        float* alternate) {
+__global__ void prepare(float* __restrict__ qkv, float* __restrict__ history, const float* __restrict__ qw, const float* __restrict__ kw,
+                        const float* __restrict__ vw, float* __restrict__ decay, float* __restrict__ beta,
+                        const float* __restrict__ a_log, const float* __restrict__ dt_bias, const float* __restrict__ raw,
+                        float* __restrict__ alternate) {
     float* dst = branch ? alternate : history;
     const int t = blockIdx.y;
     const Frames frames{raw, history, int(gridDim.y)};
     qkv += t * channels;
     decay += t * heads;
     beta += t * steps * heads;
-    const int wave = blockIdx.x, lane = threadIdx.x;
+    // Dispatch the long scalar gate path first in single-token decode.
+    const int wave = batch ? int(blockIdx.x) : (blockIdx.x < 2 ? int(blockIdx.x)+conv_waves : int(blockIdx.x)-2), lane = threadIdx.x;
     if (wave < qk_waves) {
         const int i = wave * dk + lane;
         const float* w = wave < heads ? qw + 4 * i : kw + 4 * (i - nq);
