@@ -43,3 +43,17 @@ Restart. Разбери на уровне GPU timeline, зависимостей
 - Replay A/B method: seed from SHA-256 of the stripped request body (lab-only `NEMO_LAB_SEED` patch in `eng/ab_*` adapter copies); all replies must match the capture.
 
 ## Log
+
+### B0 — D6c baseline (2026-12-19 15:00–15:19 UTC, prod stopped, `~/strata-rd/d7-20261219/base/`)
+
+Real OpenCode prompts from three independent sessions, API sampling (T=1), 1024 tokens each, `NEMO_CHAIN_TIMES=1`:
+
+| prompt | ctx | t/s | acceptance | steady total (A / B / C) ms | restart ms (S0 / S1 / S2 / S3 / head cumulative) |
+|---|---:|---:|---:|---|---|
+| run1/0010 | 90287 | 161.9 | .648 | 4.04 (4.02 / 3.72 / 3.46) | 9.67 (2.28 / 4.61 / 6.91 / 9.25 / 9.66) |
+| run1/0013 | 137886 | 160.1 | .659 | 4.13 (4.11 / 3.77 / 3.88) | 9.86 |
+| run2/0008 | 117607 | 159.1 | .634 | 4.05 (4.04 / 3.72 / 3.75) | 9.73 |
+| run3/0030 | 125061 | 155.9 | .617 | 4.09 (4.07 / 3.76 / 3.76) | 9.75 |
+| run3/0093 | 89218 | 158.7 | .628 | 4.06 (4.04 / 3.72 / 3.63) | 9.66 |
+
+Cost model `acc·4.07 + (1−acc)·9.75` ≈ 6.1 ms/token at .64 (matches ~164 t/s). Per steady cycle GPU 0 is busy ≈4.0 of 4.07 ms (MTP 1.1–1.4 + S0 2.3–2.5 + head share), GPUs 1–3 idle ≈1.3 ms; during a restart each GPU is busy ≈2.3 of ≈9.7 ms. An alternative hit priced like a hit saves ≈5.7 ms; +5.8 points at 25% activation ⇒ ≈0.33 ms/token gain, ≈1.3 ms budget per activation.
