@@ -585,28 +585,42 @@ const bool state_test=[] {
     return p && p[0]=='1' && !p[1];
 }();
 struct Session {
-    // Copy drafts at long context: the most recent continuation of the last
-    // 12 tokens (context + id + B's draft) replaces the steady chained MTP
-    // proposal when it exists. Direct-mapped table: a collision only loses an
-    // opportunity, the 12-token equality check rules out false matches.
-    // Proposals only; every token is still verified by the unchanged sampler.
+    // Session-local proposal state. The source of a copy in B is not
+    // committed until B becomes A and the sampled id agrees. C can look
+    // ahead one more row, but is discarded with B on any divergence.
+    static constexpr int suffix=8;
     std::vector<int> ac_last=std::vector<int>(1<<19,-1);
-    int ac_indexed=12;
+    int ac_indexed=suffix, ac_front=-1, ac_rear=-1;
+    bool ac_args=false;
     static unsigned ac_key(const int* p) {
         unsigned h=0;
-        for (int j=0;j<12;++j) h=h*16777619u+unsigned(p[j]);
+        for (int j=0;j<suffix;++j) h=h*16777619u+unsigned(p[j]);
         return (h^(h>>16))&((1u<<19)-1);
     }
-    int ac_copy(int id,int next) {
-        int n=int(tokens.size());
-        if (n<80000) return -1;
+    void ac_index(int n) {
         for (;ac_indexed<n;++ac_indexed)
-            ac_last[ac_key(tokens.data()+ac_indexed-12)]=ac_indexed;
-        int k[12];
-        std::copy_n(tokens.data()+n-10,10,k);
-        k[10]=id; k[11]=next;
-        int i=ac_last[ac_key(k)];
-        return i>=12 && i<n && std::equal(k,k+12,tokens.data()+i-12) ? tokens[i] : -1;
+            ac_last[ac_key(tokens.data()+ac_indexed-suffix)]=ac_indexed;
+    }
+    int ac_copy(int id,int next,int source) {
+        const int n=int(tokens.size());
+        if (n<suffix || (n<80000 && !ac_args)) return -1;
+        // Both in-flight guesses are conditional on all earlier guesses.
+        // Never read beyond the committed prefix, even for overlapping runs.
+        if (source>=0 && source+2<n && tokens[source]==id && tokens[source+1]==next) {
+            ac_front=source+1;
+            ac_rear=source+2;
+        } else if (ac_front>=0 && ac_front+1<n && tokens[ac_front]==next) {
+            ac_rear=ac_front+1;
+        } else {
+            ac_index(n);
+            int k[suffix];
+            std::copy_n(tokens.data()+n-suffix+2,suffix-2,k);
+            k[suffix-2]=id; k[suffix-1]=next;
+            const int i=ac_last[ac_key(k)];
+            if (i<suffix || i>=n || !std::equal(k,k+suffix,tokens.data()+i-suffix)) return -1;
+            ac_rear=i;
+        }
+        return tokens[ac_rear];
     }
 
     int ctx;
@@ -808,6 +822,7 @@ struct Session {
         if (pipe3) {
             for (int d=0;d<3;++d) stages[d]->flush_spec();
             tentative=tentative2=sibling=-1;check_next=false;
+            ac_front=ac_rear=-1;
             return;
         }
         if (tentative<0) return;
@@ -816,6 +831,7 @@ struct Session {
     }
     void rewind(int common) {
         discard();
+        ac_front=ac_rear=-1; ac_args=false;
         if (common>0 && common==int(tokens.size())) return;
         while (!snapshots.empty() && snapshots.back().pos>common) snapshots.pop_back();
         Checkpoint* cp=snapshots.empty()?nullptr:&snapshots.back();
@@ -828,7 +844,7 @@ struct Session {
         for (auto& stage:stages) { stage->select(); HIP_OK(hipDeviceSynchronize()); }
         device_winner=-1;
         tokens.resize(cp?cp->pos:0);
-        if (ac_indexed>12) { ac_indexed=12; std::fill(ac_last.begin(),ac_last.end(),-1); }
+        if (ac_indexed>suffix) { ac_indexed=suffix; std::fill(ac_last.begin(),ac_last.end(),-1); }
         if (cp) {
             scores=cp->scores;
             if (previous) std::copy(cp->hidden.begin(),cp->hidden.end(),previous);
@@ -1069,6 +1085,10 @@ struct Session {
         const int pos=int(tokens.size());
         const bool hit=tentative>=0 && tentative==id;
         if (tentative>=0 && !std::exchange(observed,false)) draft->observe(hit);
+        const int source=hit ? ac_front : -1;
+        ac_front=hit ? ac_rear : -1;
+        ac_rear=-1;
+        if (id==args_id) ac_args=true;
         const int next=tentative2; // in flight at pos+1 (stage 0 done) when hit
         bool recover=sibling>=0 && sibling==id && pos+2<ctx;
         if (sibling>=0 && hit) {backup_primary(pos,false);++kept;}
@@ -1114,7 +1134,7 @@ struct Session {
             auto c_task=std::async(std::launch::async,[&] {
                 // Only the real pair at row pos-1 survives. The next cycle
                 // writes row pos with the verified pair on either hit or miss.
-                int g=ac_copy(id,next);
+                int g=ac_copy(id,next,source);
                 if (g<0) {
                     draft->step(previous,id,pos-1);
                     if(check){
@@ -1282,7 +1302,7 @@ struct Session {
             if (tokens.size()%16384==0) save();
         }
         if (tokens.size()<ids.size()) return false;
-        if (pipe3 && tokens.size()>=80000) (void)ac_copy(-1,-1);
+        if (pipe3 && tokens.size()>=80000) ac_index(int(tokens.size()));
         save();
         return true;
     }
