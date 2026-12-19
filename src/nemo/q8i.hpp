@@ -179,7 +179,7 @@ __device__ __forceinline__ float scatter(float* v, int l) {
         for (int i = 0; i < H / 2; ++i) {
             const bool b = l & (G / 2);
             const float send = b ? v[i] : v[i + H / 2];
-            v[i] = (b ? v[i + H / 2] : v[i]) + __shfl_xor(send, G / 2, 64);
+            v[i] = (b ? v[i + H / 2] : v[i]) + __int_as_float(__builtin_amdgcn_ds_swizzle(__float_as_int(send), ((G / 2) << 10) | 31));
         }
         return scatter<G / 2, H / 2>(v, l);
     } else {
@@ -191,6 +191,7 @@ __device__ __forceinline__ float scatter(float* v, int l) {
 }
 
 constexpr int batch_rows = 2, batch_tokens = 16, batch_threads = 256;
+template<bool Full>
 __global__ void __launch_bounds__(batch_threads)
 batch(const I* __restrict__ w, const I* __restrict__ a, float* __restrict__ y, int B, int M, int n) {
     constexpr int G = 32, R = batch_rows, T = batch_tokens, N = batch_threads, H = T * G, U = R * T;
@@ -206,7 +207,7 @@ batch(const I* __restrict__ w, const I* __restrict__ a, float* __restrict__ y, i
 #pragma unroll
         for (int r = 0; r < R; ++r) {
             int j = (row + r) * B + b + l;
-            const bool valid = b + l < B;
+            const bool valid = Full || b + l < B;
             if (!valid) j = 0;
             u[r] = w[j];
             v[r] = w[j + S];
@@ -217,8 +218,8 @@ batch(const I* __restrict__ w, const I* __restrict__ a, float* __restrict__ y, i
             const int i = id + j * N;
             if (i < H) {
                 const int t = ft + i / G;
-                int k = (t < n ? t : ft) * B + b + l;
-                if (b + l >= B) k = 0;
+                int k = (Full || t < n ? t : ft) * B + b + l;
+                if (!Full && b + l >= B) k = 0;
                 xx[0][i] = a[2 * k];
                 xx[1][i] = a[2 * k + 1];
                 sc[i] = reinterpret_cast<const float*>(a + 2 * Z)[k];
@@ -235,7 +236,7 @@ batch(const I* __restrict__ w, const I* __restrict__ a, float* __restrict__ y, i
     }
     const float z = scatter<G, U>(sum, l);
     const int t = ft + l / R;
-    if (t < n) y[t * M + row + l % R] = z;
+    if (Full || t < n) y[t * M + row + l % R] = z;
 }
 
 struct Workspace { hipStream_t stream; unsigned* ptr; };
@@ -312,7 +313,7 @@ void project(const void* w, const float* x, float* y, int in, int out, int n, hi
     if (n >= 16 && out % (batch_rows * batch_threads / 32) == 0 && n <= max_rows && in <= 12288) {
         unsigned* a = workspace(s);
         encode<<<(n * B + 15) / 16, 128, 0, s>>>(reinterpret_cast<const F*>(x), a, n * B);
-        batch<<<dim3(out / (batch_rows * batch_threads / 32), (n + batch_tokens - 1) / batch_tokens), batch_threads, 0, s>>>(
+        (B % 32 == 0 && n % batch_tokens == 0 ? batch<true> : batch<false>)<<<dim3(out / (batch_rows * batch_threads / 32), (n + batch_tokens - 1) / batch_tokens), batch_threads, 0, s>>>(
             static_cast<const I*>(w), reinterpret_cast<const I*>(a), y, B, out, n);
         return;
     }

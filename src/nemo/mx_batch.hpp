@@ -209,7 +209,7 @@ mx_ws_up(const void* __restrict__ weights, const unsigned* __restrict__ tiles, c
             unsigned e = raw[16*bank_blocks + index];
             scale[j][r] = __uint_as_float(e ? e << 23 : 0x00400000u);
 #pragma unroll
-            for (int k = 0; k < 8; ++k) q[j][r][k] = decode4(payload[k&3] >> (k >= 4 ? 4 : 0));
+            for (int k = 0; k < 8; ++k) q[j][r][k] = mx_single::unpack(payload[k&3] >> (k >= 4 ? 4 : 0));
         }
     const Panel* x = reinterpret_cast<const Panel*>(packed);
 #pragma unroll 1
@@ -239,9 +239,7 @@ mx_ws_up(const void* __restrict__ weights, const unsigned* __restrict__ tiles, c
         }
 #pragma unroll
         for (int r = 0; r < 2; ++r) {
-            float sum = v[r];
-#pragma unroll
-            for (int d = lanes/2; d; d >>= 1) sum += __shfl_xor(sum, d, 64);
+            float sum = mx_single::reduce<lanes>(v[r]);
             if (!lane) y[slot*rows + row+r] = activate(sum);
         }
     }
@@ -277,7 +275,7 @@ mx_ws_down(const void* __restrict__ weights, const unsigned* __restrict__ tiles,
             unsigned e = raw[16*bank_blocks + index];
             scale[j][r] = __uint_as_float(e ? e << 23 : 0x00400000u);
 #pragma unroll
-            for (int k = 0; k < 8; ++k) q[j][r][k] = decode4(payload[k&3] >> (k >= 4 ? 4 : 0));
+            for (int k = 0; k < 8; ++k) q[j][r][k] = mx_single::unpack(payload[k&3] >> (k >= 4 ? 4 : 0));
         }
     const Panel* x = reinterpret_cast<const Panel*>(packed);
 #pragma unroll 1
@@ -307,9 +305,7 @@ mx_ws_down(const void* __restrict__ weights, const unsigned* __restrict__ tiles,
         }
 #pragma unroll
         for (int r = 0; r < 2; ++r) {
-            float sum = v[r];
-#pragma unroll
-            for (int d = lanes/2; d; d >>= 1) sum += __shfl_xor(sum, d, 64);
+            float sum = mx_single::reduce<lanes>(v[r]);
             if (!lane) y[slot*rows + row+r] = sum;
         }
     }

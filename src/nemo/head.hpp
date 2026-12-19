@@ -141,6 +141,12 @@ struct DraftHead {
     } part[parts];
     float* pinned=nullptr;
     top_detail::Best* best=nullptr;
+    // Restart layout: quarters 0-1 on GPU 0 and 2-3 on GPU 3, which are idle
+    // while a restarting target token crosses stages 1 and 2. Extra copies of
+    // quarter 1 (GPU 0) and quarter 2 (GPU 3) use the host parts' inputs.
+    struct Extra { void* w=nullptr; float* scores=nullptr; top_detail::Best* picks=nullptr; } extra[parts];
+    static constexpr int host_of[parts]={0,0,3,3};
+    bool restart=false; // set by the session around picks made during a restart
     DraftHead(Model& model, std::array<std::unique_ptr<Stage>,4>& stages) {
         constexpr size_t row=width/32*sizeof(QBlock);
         if (model.bytes("output.weight")!=size_t(vocab)*row) throw std::runtime_error("invalid head");
@@ -158,6 +164,17 @@ struct DraftHead {
             p.picks=static_cast<top_detail::Best*>(stage.global.reserve((count[i]/256+1)*sizeof(top_detail::Best)));
             HIP_OK(hipStreamCreateWithFlags(&p.stream,hipStreamNonBlocking));
         }
+        for (int i:{1,2}) {
+            auto& stage=*stages[host_of[i]];
+            stage.select();
+            auto& x=extra[i];
+            const size_t bytes=size_t(count[i])*row;
+            x.w=stage.global.reserve(bytes);
+            HIP_OK(hipMemcpy(x.w,raw+size_t(first[i])*row,bytes,hipMemcpyHostToDevice));
+            repack_plane(x.w,bytes,width,count[i]);
+            x.scores=stage.global.alloc(count[i]);
+            x.picks=static_cast<top_detail::Best*>(stage.global.reserve((count[i]/256+1)*sizeof(top_detail::Best)));
+        }
         HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),width*4+parts*sizeof(*best),hipHostMallocPortable));
         best=reinterpret_cast<top_detail::Best*>(pinned+width);
     }
@@ -171,21 +188,30 @@ struct DraftHead {
     int project(const float* hidden, hipStream_t source) {
         HIP_OK(hipMemcpyAsync(pinned,hidden,width*4,hipMemcpyDeviceToHost,source));
         HIP_OK(hipStreamSynchronize(source));
-        for (int i=0;i<parts;++i) {
-            HIP_OK(hipSetDevice(device[i]));
-            auto& p=part[i];
-            HIP_OK(hipMemcpyAsync(p.input,pinned,width*4,hipMemcpyHostToDevice,p.stream));
-            q8_plane(p.w,p.input,p.scores,width,count[i],p.stream);
-            top_detail::reduce<<<count[i]/1024,256,0,p.stream>>>(p.scores,p.picks);
-            auto* result=p.picks+count[i]/256;
-            top_detail::finish<65536><<<1,64,0,p.stream>>>(p.picks,result);
+        constexpr int order[parts]={0,3,1,2}; // host parts load their input first
+        for (int i:order) {
+            const bool moved=restart && host_of[i]!=device[i];
+            const int at=moved ? host_of[i] : i;
+            auto& p=part[at];
+            HIP_OK(hipSetDevice(device[at]));
+            void* w=moved ? extra[i].w : part[i].w;
+            float* scores=moved ? extra[i].scores : part[i].scores;
+            top_detail::Best* picks=moved ? extra[i].picks : part[i].picks;
+            if (!moved) HIP_OK(hipMemcpyAsync(p.input,pinned,width*4,hipMemcpyHostToDevice,p.stream));
+            q8_plane(w,p.input,scores,width,count[i],p.stream);
+            top_detail::reduce<<<count[i]/1024,256,0,p.stream>>>(scores,picks);
+            auto* result=picks+count[i]/256;
+            top_detail::finish<65536><<<1,64,0,p.stream>>>(picks,result);
             HIP_OK(hipGetLastError());
             HIP_OK(hipMemcpyAsync(best+i,result,sizeof(*best),hipMemcpyDeviceToHost,p.stream));
         }
-        int winner=0;
         for (int i=0;i<parts;++i) {
+            if (restart && host_of[i]!=device[i]) continue;
             HIP_OK(hipSetDevice(device[i]));
             HIP_OK(hipStreamSynchronize(part[i].stream));
+        }
+        int winner=0;
+        for (int i=0;i<parts;++i) {
             if (best[i].id<0 || best[i].id>=count[i]) throw std::runtime_error("invalid draft scores");
             if (best[i].score>best[winner].score) winner=i;
         }

@@ -579,7 +579,7 @@ struct Session {
     // (has passed stages 0..2), tentative2 = guess one later (passed stage 0).
     const bool pipe3=chain && use_branch && split_head && use_mtp && !trace;
     int tentative2=-1;
-    long p3n=0; double p3[7]={};
+    long p3n=0; double p3[7]={}; long rsn=0; double rs[6]={};
     Tokens tokens;
     std::vector<float> scores;
     std::deque<Checkpoint> snapshots;
@@ -623,6 +623,7 @@ struct Session {
     }
     ~Session() {
         if (pinned) (void)hipHostFree(pinned);
+        if (time_chain && rsn) std::cerr<<"pipe3 restart n="<<rsn<<" x: S0 "<<rs[0]/rsn<<" S1 "<<rs[1]/rsn<<" S2 "<<rs[2]/rsn<<" S3 "<<rs[3]/rsn<<" head "<<rs[4]/rsn<<" total "<<rs[5]/rsn<<'\n';
         if (time_chain && p3n) std::cerr<<"pipe3 steady n="<<p3n<<" A: S3 "<<p3[0]/p3n<<" head "<<p3[1]/p3n<<" | B: S1 "<<p3[2]/p3n<<" S2 "<<p3[3]/p3n<<" | C: draft "<<p3[4]/p3n<<" S0 "<<p3[5]/p3n<<" | total "<<p3[6]/p3n<<'\n';
         if (time_chain) for (int h=0; h<2; ++h) {
             auto& t=times[h];
@@ -1059,6 +1060,8 @@ struct Session {
             try {
                 // Keep the draft off GPU 0 while the verified token's stage 0 runs.
                 if (!wait([&]{return done>0;})) return;
+                // Restart picks run on GPUs 0 and 3, off the target token's path.
+                draft_head->restart=true;
                 const int g=draft->predict(previous,id,pos-1);
                 mark([&]{ b_guess=g; drafted=true; });
                 for (int d=0;d<3;++d) {
@@ -1081,20 +1084,28 @@ struct Session {
             } catch (...) { mark([&]{ failed=true; }); throw; }
         });
         std::exception_ptr failure;
+        const auto r0=std::chrono::steady_clock::now();
+        auto rms=[&]{ return std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-r0).count(); };
+        double rt[6]={};
         try {
             for (int d=0;d<4;++d) {
                 if (d==2 && pipe_tail) stages[2]->range(id,pos,slot_edge(1,pos),slot_edge(2,pos),0,int(stages[2]->blocks.size()),false);
                 else run(d,id,pos,false);
+                rt[d]=rms();
                 mark([&]{ done=d+1; });
             }
             projected=split->project_host(previous+width,host);
+            rt[4]=rms();
         } catch (...) { failure=std::current_exception(); mark([&]{ failed=true; }); }
         try { b_task.get(); } catch (...) { if (!failure) failure=std::current_exception(); }
         int g=-1;
         try { g=c_task.get(); } catch (...) { if (!failure) failure=std::current_exception(); }
+        draft_head->restart=false;
         if (failure || failed) { discard(); if (failure) std::rethrow_exception(failure); throw std::runtime_error("pipelined draft failed"); }
+        draft_head->restart=false;
         tentative=b_guess; tentative2=g;
         commit(&id,1,projected);
+        if (time_chain) { rt[5]=rms(); ++rsn; for (int i=0;i<6;++i) rs[i]+=rt[i]; }
     }
     // One-time warm-up after load: the first integer-path prefill pays ~0.5 s
     // of lazy runtime setup. Leaves the session exactly as the R command does.
