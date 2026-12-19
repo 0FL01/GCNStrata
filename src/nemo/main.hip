@@ -169,7 +169,15 @@ __device__ __forceinline__ float blend_with(float x, float u, float keep, float 
     return fmaf(x, keep, u * (lw + lw));
 }
 __device__ __forceinline__ float blend(float x, float u, float write, float retain) {
-    return blend_with(x, u, fmaf(logistic(-retain), -0.1f, 1.f), logistic(write));
+    return blend_with(x, u, retain, write);
+}
+// Residual owns fresh private copies, constant across all tokens and branches.
+__global__ void prepare_blend(float* write, float* retain) {
+    const int k = threadIdx.x;
+    if (k < 3) {
+        write[k] = logistic(write[k]);
+        retain[k] = fmaf(logistic(-retain[k]), -0.1f, 1.f);
+    }
 }
 __global__ void update(float* r, const float* u, const float* write, const float* retain) {
     int i=blockIdx.x*256+threadIdx.x;
@@ -184,7 +192,10 @@ struct Residual {
     const float *read, *gain, *write, *retain;
     Residual(Layer& l, const std::string& stem):
         read(wide_read(l,stem+"_read.weight")), gain(l.f32(stem+"_norm.weight")),
-        write(l.f32(stem+"_write.weight")), retain(l.f32(stem+"_retain.weight")) {}
+        write(l.f32(stem+"_write.weight")), retain(l.f32(stem+"_retain.weight")) {
+        prepare_blend<<<1,64>>>(const_cast<float*>(write), const_cast<float*>(retain));
+        HIP_OK(hipGetLastError());
+    }
     void input(const float* r, float* x, hipStream_t s, int n) { wide_input(r,read,gain,x,s,n); }
     void add(float* r, const float* y, hipStream_t s, int n) { update<<<dim3(12,n),256,0,s>>>(r,y,write,retain); }
 };

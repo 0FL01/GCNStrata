@@ -84,12 +84,14 @@ __global__ void update_norm(float* __restrict__ r, const float* __restrict__ u, 
     float a[12], b[12], ss=0, sc=0;
     float keep[3], lw[3];
 #pragma unroll
-    for (int k=0; k<3; ++k) { keep[k]=fmaf(logistic(-retain[k]),-0.1f,1.f); lw[k]=logistic(write[k]); }
+    for (int k=0; k<3; ++k) { keep[k]=retain[k]; lw[k]=write[k]; }
     // Issue every load before the first store (one CTA is latency-bound).
-    float lr[12][3], lu[12];
+    float lr[12][3], lu[12], g[12], sg[12];
 #pragma unroll
     for (int j=0; j<12; ++j) {
         int i = j*256+tid;
+        g[j] = gain[i];
+        if constexpr (Dual) sg[j] = sc_gain[i];
         lu[j] = u[i];
         if constexpr (Route) lu[j] += routed[i];
 #pragma unroll
@@ -125,8 +127,8 @@ __global__ void update_norm(float* __restrict__ r, const float* __restrict__ u, 
 #pragma unroll
     for (int j=0; j<12; ++j) {
         int i = j*256+tid;
-        y[i]=a[j]*inv*gain[i];
-        if constexpr (Dual) shortcut[i]=b[j]*sc_inv*sc_gain[i];
+        y[i]=a[j]*inv*g[j];
+        if constexpr (Dual) shortcut[i]=b[j]*sc_inv*sg[j];
     }
 }
 // Routed rows are added by update_norm or flush; the plain update reads u only.
