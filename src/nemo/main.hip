@@ -579,6 +579,13 @@ struct Session {
     // (has passed stages 0..2), tentative2 = guess one later (passed stage 0).
     const bool pipe3=chain && use_branch && split_head && use_mtp && !trace;
     int tentative2=-1;
+    // The serve loop replies with a sampled token before decoding it; the
+    // draft verdict for that token is recorded first, so counters still
+    // describe every verified token in the reply that returns it.
+    bool observed=false;
+    void observe(int id) {
+        if (draft && tentative>=0) { draft->observe(tentative==id); observed=true; }
+    }
     long p3n=0; double p3[7]={}; long rsn=0; double rs[6]={};
     Tokens tokens;
     std::vector<float> scores;
@@ -862,7 +869,7 @@ struct Session {
         bool hit=tentative==id;
 
         const bool defer_last=chain && use_branch;
-        if (tentative>=0) draft->observe(hit);
+        if (tentative>=0 && !std::exchange(observed,false)) draft->observe(hit);
         if (!hit) discard();
         else if (use_branch) for (int d=0;d<depth;++d) stages[d]->accept_branch();
         tentative=-1;
@@ -979,7 +986,7 @@ struct Session {
     void decode3(int id, bool ranked) {
         const int pos=int(tokens.size());
         const bool hit=tentative>=0 && tentative==id;
-        if (tentative>=0) draft->observe(hit);
+        if (tentative>=0 && !std::exchange(observed,false)) draft->observe(hit);
         const int next=tentative2; // in flight at pos+1 (stage 0 done) when hit
         if (hit) for (int d=0;d<3;++d) stages[d]->commit_oldest();
         else for (int d=0;d<3;++d) stages[d]->flush_spec();
@@ -1250,10 +1257,15 @@ void serve(Session& session) {
                 (end(in) || (number(in,min_p) && end(in))) &&
                 min_p>=0 && min_p<=1 && std::isfinite(temp) && temp>=0 && p>0 && p<=1 && k>=0 && k<=vocab) {
                 int id=session.sample(temp,p,k,seed,min_p);
-                session.decode(id,topk_detail::supported(temp,p,k,min_p));
+                // Reply before decoding: the client handles the token while
+                // the GPUs advance (every sampled token is decoded, as before;
+                // the next command is read once decode returns).
+                session.observe(id);
                 std::cout<<"T "<<id;
                 if (report) std::cout<<" "<<(session.draft->attempts-attempts)<<" "<<(session.draft->accepted-accepted);
-                std::cout<<std::endl; continue;
+                std::cout<<std::endl;
+                session.decode(id,topk_detail::supported(temp,p,k,min_p));
+                continue;
             }
         }
         std::cout<<"ERR invalid command or context"<<std::endl;
