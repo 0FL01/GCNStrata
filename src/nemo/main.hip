@@ -681,7 +681,7 @@ struct Session {
             stages[3]->select();
             top_buffer=static_cast<top_detail::Best*>(stages[3]->global.reserve(topk_detail::scratch_bytes(vocab)));
         }
-        batch=std::max(2,chunk);
+        batch=std::max(pipe3 ? 3 : 2,chunk); // slot_edge uses position % 3
         const size_t words=3*batch*wide+(draft?(batch+1)*width:(state_test?width:0));
         const size_t extra=topk_detail::enabled ? topk_detail::host_bytes :
                            cdf_detail::enabled ? cdf_detail::host_bytes : 0;
