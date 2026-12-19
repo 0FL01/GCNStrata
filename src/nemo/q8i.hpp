@@ -105,13 +105,13 @@ panel(const I* w, const F* x, float* y, int M, int n) {
 struct Plain {
     __device__ static float out(float v) { return v; }
 };
-template<int K, int W, int P, class Op = Plain, bool Tail = false>
-__device__ __forceinline__ void prefetch_rows(const I* __restrict__ w, const F* __restrict__ x,
-                                               float* __restrict__ y, int M, int base) {
+template<int K, int W, int P, class Op = Plain>
+__global__ void __launch_bounds__(64 * W)
+prefetch(const I* __restrict__ w, const F* __restrict__ x, float* __restrict__ y, int M) {
     constexpr int N = 64 * W, H = (8 * K + N - 1) / N;
     __shared__ I a[2 * K];
     __shared__ float sc[K];
-    const int id = threadIdx.x, l = id % 32, row = base + id / 32, S = M * K;
+    const int id = threadIdx.x, l = id % 32, row = blockIdx.x * 2 * W + id / 32, S = M * K;
     F v[H];
     I lo[P + 1], hi[P + 1];
     __half ds[P + 1];
@@ -120,7 +120,7 @@ __device__ __forceinline__ void prefetch_rows(const I* __restrict__ w, const F* 
 #pragma unroll
     for (int p = 0; p < P; ++p) {
         const int j = row * K + l + p * 32;
-        if ((!Tail || row < M) && l + p * 32 < K) { lo[p] = w[j]; hi[p] = w[S + j]; ds[p] = reinterpret_cast<const __half*>(w + 2 * S)[j]; }
+        if (l + p * 32 < K) { lo[p] = w[j]; hi[p] = w[S + j]; ds[p] = reinterpret_cast<const __half*>(w + 2 * S)[j]; }
     }
 #pragma unroll
     for (int h = 0; h < H; ++h) {
@@ -133,7 +133,6 @@ __device__ __forceinline__ void prefetch_rows(const I* __restrict__ w, const F* 
         }
     }
     __syncthreads();
-    if (Tail && row >= M) return;
     float z = 0;
 #pragma unroll
     for (int p = 0; p < (K + 31) / 32; ++p) {
@@ -149,11 +148,6 @@ __device__ __forceinline__ void prefetch_rows(const I* __restrict__ w, const F* 
     for (int d = 16; d; d /= 2) z += __shfl_xor(z, d, 64);
     if (!l) y[row] = Op::out(z);
 }
-template<int K, int W, int P, class Op>
-__global__ void __launch_bounds__(64 * W)
-prefetch(const I* w, const F* x, float* y, int M) {
-    prefetch_rows<K, W, P, Op>(w, x, y, M, blockIdx.x * 2 * W);
-}
 template<int K, int W, int P, class Op = Plain>
 void launch_prefetch(const void* w, const float* x, float* y, int out, hipStream_t s) {
     prefetch<K, W, P, Op><<<out / (2 * W), 64 * W, 0, s>>>(static_cast<const I*>(w), reinterpret_cast<const F*>(x), y, out);
@@ -163,7 +157,7 @@ void launch_prefetch(const void* w, const float* x, float* y, int out, hipStream
 // including those in the last CTA that will not write a row.
 constexpr int fused_rows = 16;
 __device__ __forceinline__ void fused(const void* w, const void* x, float* y, int M, int base) {
-    prefetch_rows<96, fused_rows / 2, 3, Plain, true>(static_cast<const I*>(w), static_cast<const F*>(x), y, M, base);
+    panel_rows<1, 96, fused_rows / 2>(static_cast<const I*>(w), static_cast<const F*>(x), y, M, 1, base);
 }
 
 // Batch path: encode once into a per-stream workspace, then 32 lanes x
