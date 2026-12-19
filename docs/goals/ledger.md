@@ -86,6 +86,18 @@ Against combined `db1ef266`, reject shared activation `94816655`, grouped GDP sc
 
 [Cold-prefill map](2026-12-18-nemo-cold-prefill-gfx906.md). Bitwise-preserving kernels first (`bd52772d` weight-stationary MX up, `a3f68cb7` Q8 reduce-scatter epilogue, `8772ee68` weight-stationary MX down): 8192 cold 1159 → 1295 t/s with D3 digests. Then the owner reset arithmetic: dense Q8 W8A8 G32 (`083bf838`, per-32 activation int8, `sdot4`, one canonical 32-lane order for prefill/decode/MTP/replay, fused G32 GDP/DSA decode, load-time row-major split layout) → 1830; `NEMO_MICRO=256` (digest-invariant) → 1877 t/s; 348464 cold 333 → 220 s. D4 `29fa7be6`, ELF `71ae2d18`: High 4/4 115.8 → 98.0 s, API 4/4 110.9 → 111.8 s, Advanced 3/4 like D3; decode per generated token +4–4.5%. Teacher-forced KL vs FP32 median 3.9e-3 (A16 2.9e-5), error spread over all projection groups. G8 order fastest for prefill but slowed n=1 decode 12%; C1 64 lanes best for decode but prefill 1.75 vs 1.16 s; G32 within 1.5% of both. `NEMO_MX_A8` (single-digit MoE, `bab3b8ee`) +8.8% more (2041 t/s) but lost API-default `admission` (3/4): kept off. Closed: Q8 register prefetch (VGPR cliff), LDS-staged MX down, tile ramps (balanced stages: only the last tile's latency matters), separate-encode decode (archive digit), fake-quant screen `archive/nemo-fq-20261218`. Next: decode n=1 kernel parity, MoE arithmetic with A16-level error, stage balance, overlap between chunk forwards.
 
+### H-nemo-d6-args-checkpoint — root cause of lost warm reuse, fixed
+
+[D6 goal](2026-12-19-nemo-d6-opencode.md). Reproduced with OpenCode 2.6.4 max reasoning through a lab capture proxy: reasoning and content come back verbatim, tool-call arguments are re-serialized (`{"path": "x"}` → `{"path":"x"}`), so the next prompt matches the engine's live tokens through the whole reply and diverges inside the first argument; rewind could only reach the previous prompt end, so every tool-call reply was re-prefilled (offline: 21787 of 175345 fresh tokens in one 37-request run; the original profile had 27953 generated tokens before tool calls vs 53237 fresh). Checkpoint at the first `[ARGS]` of each reply (`63a54ac5`): on real OpenCode traffic every restore lands 2 tokens before the true LCP; save 16–30 ms, rewind ~13 ms. No model-context change (re-rendering generated argument spelling would change context; rejected).
+
+### H-nemo-d6-render-cache — POST → first token CPU path
+
+Python Tekken BPE re-tokenized the whole history per request (render 0.05–0.8 s at 6K–182K). Exact-text LRU of block encodings, 16 MiB per tokenizer (`5e250910`): 32 captured bodies up to 234K tokens bitwise identical; 90–138K median render 328.5 → 52.7 ms, POST → first S entry 417.6 → 118.1 ms. On real OpenCode traffic TTFT − PP fell from 0.41 to 0.04 s per request. P framing (~60 ms: getline 21, parse 26, format 14) kept.
+
+### H-nemo-d6-long-dsa — selection latency dominates long-context stage growth
+
+D5h, real OpenCode prompts 90K/138K, API sampling: stage 2.02 → 2.45 ms, MTP draft 1.18 → 1.67 ms, steady cycle 3.62 → 4.42 ms, restart 8.7 → 10.28 ms. Isolated single-row top-2048 selection 0.129 ms at 110K (0.324 at 350K) in 12 dependent launches; index scoring ~30–35 µs. Striped histogram for single long rows (Gravedigger `gd6_rank`) exact but only +0.25–0.5% end to end. `sample()` with the full-vocabulary CDF at T=1: 0.10 ms per token (not a lever). Gravedigger D6: G16 A8 Down-only / layer subset WATCH, Up-only and prefill-only KEEP CLOSED, INT8 index REFRAME (numerical), E4M3 KV KEEP CLOSED standalone, seed coupling / four in flight / replace-on-disagree / pre-start KEEP CLOSED, top-2 WATCH.
+
 ## Qwen4 decision ledger (previous objective)
 
 
