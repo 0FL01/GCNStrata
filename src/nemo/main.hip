@@ -585,6 +585,30 @@ const bool state_test=[] {
     return p && p[0]=='1' && !p[1];
 }();
 struct Session {
+    // Copy drafts at long context: the most recent continuation of the last
+    // 12 tokens (context + id + B's draft) replaces the steady chained MTP
+    // proposal when it exists. Direct-mapped table: a collision only loses an
+    // opportunity, the 12-token equality check rules out false matches.
+    // Proposals only; every token is still verified by the unchanged sampler.
+    std::vector<int> ac_last=std::vector<int>(1<<19,-1);
+    int ac_indexed=12;
+    static unsigned ac_key(const int* p) {
+        unsigned h=0;
+        for (int j=0;j<12;++j) h=h*16777619u+unsigned(p[j]);
+        return (h^(h>>16))&((1u<<19)-1);
+    }
+    int ac_copy(int id,int next) {
+        int n=int(tokens.size());
+        if (n<80000) return -1;
+        for (;ac_indexed<n;++ac_indexed)
+            ac_last[ac_key(tokens.data()+ac_indexed-12)]=ac_indexed;
+        int k[12];
+        std::copy_n(tokens.data()+n-10,10,k);
+        k[10]=id; k[11]=next;
+        int i=ac_last[ac_key(k)];
+        return i>=12 && i<n && std::equal(k,k+12,tokens.data()+i-12) ? tokens[i] : -1;
+    }
+
     int ctx;
     std::array<std::unique_ptr<Stage>,4> stages;
     int batch = 1024;
@@ -788,6 +812,7 @@ struct Session {
         for (auto& stage:stages) { stage->select(); HIP_OK(hipDeviceSynchronize()); }
         device_winner=-1;
         tokens.resize(cp?cp->pos:0);
+        if (ac_indexed>12) { ac_indexed=12; std::fill(ac_last.begin(),ac_last.end(),-1); }
         if (cp) {
             scores=cp->scores;
             if (previous) std::copy(cp->hidden.begin(),cp->hidden.end(),previous);
@@ -1057,9 +1082,15 @@ struct Session {
                 tb2=since();
             });
             auto c_task=std::async(std::launch::async,[&] {
-                draft->step(previous,id,pos-1);
-                draft->chain(next,pos);
-                const int g=draft->pick(pos); tc1=since();
+                // Only the real pair at row pos-1 survives. The next cycle
+                // writes row pos with the verified pair on either hit or miss.
+                int g=ac_copy(id,next);
+                if (g<0) {
+                    draft->step(previous,id,pos-1);
+                    draft->chain(next,pos);
+                    g=draft->pick(pos);
+                } else draft->append(previous,&id,pos-1,1); // also fences the stream
+                tc1=since();
                 run(0,g,pos+2,true); tc2=since();
                 return g;
             });
@@ -1196,6 +1227,7 @@ struct Session {
             if (tokens.size()%16384==0) save();
         }
         if (tokens.size()<ids.size()) return false;
+        if (pipe3 && tokens.size()>=80000) (void)ac_copy(-1,-1);
         save();
         return true;
     }
