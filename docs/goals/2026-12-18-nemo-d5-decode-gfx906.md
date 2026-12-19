@@ -1,6 +1,6 @@
 # D5 — NemoChonk single-stream decode on four gfx906: map and routes
 
-Status: opened 2026-12-18 UTC. D5a deployed 21:15 UTC (`566f2cde`), D5b 23:15 UTC (`ea8f5a01`), D5c 2026-12-19 01:08 UTC (`0a835902`, three tokens in flight), **D5e deployed 04:02 UTC** (`7c018ec4`, ELF `1a510b3f`); outputs bitwise equal to D4. D5f candidate (+BF16-exact router, quad recurrence) in qualification; MoE G16 A8 under multi-seed re-test.
+Status: opened 2026-12-18 UTC. D5a deployed 21:15 UTC (`566f2cde`), D5b 23:15 UTC (`ea8f5a01`), D5c 2026-12-19 01:08 UTC (`0a835902`, three tokens in flight), D5e 04:02 UTC (`7c018ec4`), **D5h deployed 06:52 UTC** (`dd731f2d`, ELF `76776445`, tag `nemo-mc-76776445-20261219-d5h`); outputs bitwise equal to D4. Real High decode 5.11–5.23 ms/token (191–196 t/s). Next candidate D5i = D5h + `8067de92` (early gate loads, +0.2/+0.6%).
 
 ## Continuation pointers (for a new session)
 
@@ -133,3 +133,13 @@ The depth-1 MTP chain keeps two tokens in flight; a hit cycle is bounded by (pre
 - rocprofv3 traces need the orderly exit: set NEMO_CHAIN_TIMES=1 (fast `_Exit` drops the trace buffers).
 - Steady slot balance (no profiler): A 3.62 (S2 tail 1.23 + S3 2.04 + head 0.36), B 3.22, C 3.19 ms; per-token work ≈ 10 ms / 3 in flight = 3.33 ms ideal. GPUs are busy 2.4–2.5 ms of a 3.7 ms cycle (GPU 0 ~3.5): the cycle is dependency-bound, not bandwidth-bound.
 - Lexical half-vocabulary for steady draft proposals (Gravedigger 3 lead, now built from the GGUF token table): +2.9/+1.3/+0.5% at 42/8K/16K, API +2.1/+0.4%, identical digests and acceptance. Coverage: code 99.7%, Russian runbook 89.6%, Chinese 43% → adaptive fallback to the full vocabulary for 64 tokens after any token outside the half.
+
+### R6 — D5h (deployed 06:52 UTC)
+
+- **Early reply** (`dd731f2d`): the engine answered `S` only after decoding the sampled token, so the adapter's per-token work (detokenize, SSE, progress) and the pipe round trip sat between GPU cycles. Replying first, then decoding: fixed trajectories +2.2/+2.5% (42/8K), real serve High decode 5.60/5.48/5.48 → 5.23/5.11/5.11 ms/token (−6.6%), API 5.88 → 5.52, identical tokens and counters. The serve gap was ≈0.37 ms per token, twice the earlier 0.18 ms estimate.
+- D5h = D5f + adaptive lexical drafts + early reply; gates on the D5h binary: speculation 1408/32, partition, 350K (VRAM 15929/15916/15924/12918 MiB), prefill 1980/1969 with identical D/J, Advanced 3/4 (spec-journal BoundaryError as on D5c/D5e) TTCR 213.1 → 195.9 s.
+- Cumulative vs D4 (High 1234, identical trajectory): 7.95 → 5.23 ms/token (−34%), TTCR 98.93 → 72.81 s (−26%). vs D5b: High TTCR 87.56/89.68/108.01 → 72.81/73.92/86.59 s.
+- Pipe tail re-measured on D5g: 4/5/6 blocks 169.3/173.4/168.5 t/s (42) → 5 stays.
+- Agent SK (stage critical path): early gate/weight loads in GDP prepare/quad_step +0.2/+0.6% exact (`8067de92`, not yet shipped); a 1024-thread striped update_norm was slower and changed digests (rejected).
+- NEMO_MICRO only accepts ≤128 or 256 — no cheap prefill pipeline-fill knob.
+- Remaining limits: hit cycle ≈3.6 ms is bounded by slot A (S2 tail 1.23 + S3 2.04 + head 0.36) — dependency-bound with GPUs idle ~1/3 of the cycle; misses ≈8.9 ms (4 serial stages); stage kernels ≈80% of bandwidth. 200+ t/s on real tasks now needs ≈−0.2 ms/token more: stage kernel efficiency, better chained acceptance, or a cheaper restart.
