@@ -127,3 +127,10 @@ Cost model `acc·4.07 + (1−acc)·9.75` ≈ 6.1 ms/token at .64 (matches ~164 t
 - **Lossy MTP experts:** only 10/512 experts are active per layer (≈32 MiB, MX pair ≈75 µs); Q2/IQ2 would save ≤0.08 ms per chain, worth ≤0.006 ms/token, while −0.1 acceptance point costs 0.006. **CLOSED standalone.**
 - **CPU predictors:** exact Copy12 collision repair 30 opportunities, 3 wins vs MTP (≈0.003 ms/token); generic backoff variants net ≈0. **CLOSED.**
 - Verdict: no direction in the map closes the ≈0.55 ms/token gap to 180 t/s; the per-stage floor is dominated by context-independent GDP, experts and FFN.
+
+### R8 — same-draw (coupled) drafts (agent CS, negative)
+
+- Idea: real clients sample at T=1/p=1 (ID-ordered inverse CDF, `u=uniform(seed)`, adapter seed stream deterministic), so the draft could pick the token that the target's own `u` selects in the draft distribution.
+- Exact paired probe (5 real prompts, 5115 speculative positions, real target samples and seeds, full and lexical draft reprojection, FP64 CDF): current policy 63.71% → coupled + copy 63.36% (−0.35 pp). Fresh full MTP argmax 69.60% vs coupled 69.15%; chained 62.17% vs 61.19%; copy-covered positions copy 93.9% vs coupled 68.7%. Top-2 argmax coverage 74.82%; adding the coupled pick as a third candidate 76.25%.
+- **Rejected:** the miss is draft–target mismatch (and chain degradation), not sampling noise; shared uniforms do not align distributions whose cumulative masses diverge across token IDs. Evidence `~/strata-rd/d7-20261219/CS/`, branch `research/nemo-d7-coupled` (local, retired).
+- Also adopted into the D7 candidate: D5 agent SK's exact GDP early loads (`8067de92`, never shipped) → `c3e49ca4`.
