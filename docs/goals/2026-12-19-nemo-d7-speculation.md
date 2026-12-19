@@ -37,6 +37,13 @@ Restart. Разбери на уровне GPU timeline, зависимостей
 
 Я ушёл спать. Вопросов не задавай, принимай инженерные решения самостоятельно. Не заканчивай на RECON, плане или первом успешном ускорении. Продолжай исследование и реализацию, пока остаются содержательные гипотезы. В финале оставь лучший проверенный healthy прод, воспроизводимые измерения, артефакты и оценку оставшихся фундаментальных ограничений.
 
+## Additional hypothesis map (verbatim, added 2026-12-19 ~16:30 UTC)
+
+p='docs/goals/2026-12-19-nemo-d7-speculation.md'; s=open(p).read()
+amap=open('/dev/stdin').read()
+s=s.replace('\n## Recovery pointers','\n## Additional hypothesis map (verbatim, added 2026-12-19 ~16:30 UTC)\n\n'+amap.strip()+'\n\n## Recovery pointers',1)
+open(p,'w').write(s)
+
 ## Recovery pointers
 
 - Lab: `amude:~/strata-rd/d5-20261218/` (build.sh, abdec.sh, dec.py with `cap:` prompts and `APIMODE=1`, gpujob, stop.sh/restore.sh, rel*/switch), D6 data `~/strata-rd/d6-20261219/` (captures `cap/run1..3`, AC census `AC/census/probe.jsonl(.eng)` with per-position records, analyzer `AC/analyze.py`, replay harness `AB/replay/` with the 32-request capture `AB/cap_d5h`). D7 lab dir `~/strata-rd/d7-20261219/`.
@@ -78,3 +85,9 @@ Cost model `acc·4.07 + (1−acc)·9.75` ≈ 6.1 ms/token at .64 (matches ~164 t
 - Hardware prices: dense Q8 two-row shared-weight GEMV 143 vs 117 µs single (+22%); exact runner-up head ≈ single; full S0 sibling state 7.96 MB.
 - Five prototypes, all with identical digests, none positive (API, 1024 tokens, D6c → candidate): post-C two-block sibling 90K 161.52 → 160.22, 89K 158.45 → 156.97; GPU3 four-block replica 159.04 / 155.86; pre-return four-block (restart B only) 160.88 / 157.61 — alternative-hit recovery 9.43 vs 9.87 ms miss but failed issue costs; clean pre-return two-block 161.74 vs 162.18. GPU-3 on-demand state return costs more than a miss (≈10.03 ms).
 - Conclusion with R1/R2: extra speculative work only pays if it replaces low-value work already on the critical resource (as the R2 sibling does with C's descendant); a full second branch needs ≈1.3 ms per activation of free capacity that the pipeline does not have on GPU 0.
+
+### Map triage (coordinator, against R1–R3)
+
+- The restart wall is the corrected token's serial four-stage path (≈9.3 ms + head); preparing B′/C′ elsewhere does not shorten it (they already finish at 9.3/9.55 ms). Restart only shortens when the token skips stages (an alternative already through S0, −2.4 ms).
+- What MTP replication / a CPU draft can really buy is GPU 0 time in the steady cycle (MTP step+chain+pick ≈1.1–1.4 ms): enough to run an S0 alternative **without** sacrificing B's descendant (R2's sibling sacrifices it). Census estimate ≈0.24 activation × 0.23 alternative hit × 2.4 ms ≈ 0.13 ms/token if the S0 pass is free.
+- An MTP replica fits GPU 3 without freeing memory (≈2163 of 3450 MiB). Head-quarter sharing (204 MiB per GPU) is exact and implemented as `hs1` (under test).
