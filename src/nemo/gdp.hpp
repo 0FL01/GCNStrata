@@ -239,6 +239,7 @@ __global__ void gate_norm(float* output, const float* gate, const float* weight)
     output[i] = z * inv * weight[i % nv];
 }
 
+#include "gdp_step.hpp"
 #include "gdp_projection.hpp"
 } // namespace gdp_detail
 
@@ -327,18 +328,25 @@ struct GDP {
             q8(wb, x, beta, 3072, steps * heads, s);
             q8(wg, x, gate, 3072, nv, s);
         }
+        const float* h = speculative && ring ? read_history : history;
+        float* m = speculative && ring ? read_matrix : matrix;
         if (speculative) {
-            const float* h = ring ? read_history : history;
-            float* m = ring ? read_matrix : matrix;
             prepare<false, true><<<conv_waves + 2, 64, 0, s>>>(
                 qkv, const_cast<float*>(h), cq, ck, cv, decay, beta, a_log, dt_bias, nullptr, next_history);
-            decode<true>(m, qkv, decay, beta, output, next_matrix, s);
         } else {
             prepare<false><<<conv_waves + 2, 64, 0, s>>>(
                 qkv, history, cq, ck, cv, decay, beta, a_log, dt_bias, nullptr, nullptr);
-            decode<false>(matrix, qkv, decay, beta, output, nullptr, s);
         }
-        gate_norm<<<heads, 64, 0, s>>>(output, gate, norm);
+        if (!fast_decode) {
+            // Four rows per wave and the head's gate_norm in the same kernel
+            // (bitwise equal to recur<false> + gate_norm; agent K).
+            quad_step<16,true><<<heads,1024,0,s>>>(m, qkv, decay, beta, output,
+                                                   speculative ? next_matrix : matrix, gate, norm);
+        } else {
+            if (speculative) decode<true>(m, qkv, decay, beta, output, next_matrix, s);
+            else decode<false>(matrix, qkv, decay, beta, output, nullptr, s);
+            gate_norm<<<heads, 64, 0, s>>>(output, gate, norm);
+        }
         q8(wo, output, y, nv, 3072, s);
     }
 
