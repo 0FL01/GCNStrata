@@ -218,8 +218,8 @@ struct Fork {
     hipEvent_t ready{}, done{};
     Fork() {
         HIP_OK(hipStreamCreateWithFlags(&stream,hipStreamNonBlocking));
-        HIP_OK(hipEventCreateWithFlags(&ready,hipEventDisableTiming));
-        HIP_OK(hipEventCreateWithFlags(&done,hipEventDisableTiming));
+        HIP_OK(hipEventCreateWithFlags(&ready,hipEventDisableTiming | hipEventDisableSystemFence));
+        HIP_OK(hipEventCreateWithFlags(&done,hipEventDisableTiming | hipEventDisableSystemFence));
     }
     ~Fork() {
         (void)hipStreamDestroy(stream);
