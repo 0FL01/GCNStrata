@@ -122,14 +122,15 @@ __device__ __forceinline__ float sum_octet_leader(float v) {
 
 // Four waves share a 4-query (8 KiB) panel. Each wave computes 4 x 16
 // scores, with two keys per octet. Keep K, not all 32 dots, across heads.
+template<int T=4>
 __global__ __launch_bounds__(256) void score_tiled(const float* __restrict__ index,
         const float* __restrict__ q, const float* __restrict__ weights,
         unsigned* __restrict__ keys, int first, int rows, int pitch) {
     using Q4 = float __attribute__((ext_vector_type(4)));
     constexpr int vectors = idim/4, stripes = vectors/8;
-    __shared__ Q4 panel[4][ih][vectors];
-    const int t = threadIdx.x, lane = t & 7, query = 4*blockIdx.x;
-    const int end = query+4 < rows ? query+4 : rows;
+    __shared__ Q4 panel[T][ih][vectors];
+    const int t = threadIdx.x, lane = t & 7, query = T*blockIdx.x;
+    const int end = query+T < rows ? query+T : rows;
     const int last = first + end - 2; // inclusive; don't read invalid cache capacity
     const int base = 64*blockIdx.y + 16*(t >> 6) + ((t >> 3) & 7);
 
@@ -137,7 +138,7 @@ __global__ __launch_bounds__(256) void score_tiled(const float* __restrict__ ind
     // publishing Q. Even a partial query group fills the whole panel.
     Q4 x[2];
 #pragma unroll
-    for (int i = 0; i < 2; ++i) {
+    for (int i = 0; i < T/2; ++i) {
         const int a = query + (t >> 7) + 2*i;
         const int src = a < end ? a : end-1;
         __builtin_memcpy(&x[i], q + src*ih*idim + (t & 127)*4, sizeof(Q4));
@@ -154,7 +155,7 @@ __global__ __launch_bounds__(256) void score_tiled(const float* __restrict__ ind
             packed[i][r] = load4(k + (lane + 8*i)*2*pair_slots);
     }
 #pragma unroll
-    for (int i = 0; i < 2; ++i)
+    for (int i = 0; i < T/2; ++i)
         panel[(t >> 7) + 2*i][(t >> 5) & 3][t & 31] = x[i];
     __syncthreads();
 
@@ -165,27 +166,27 @@ __global__ __launch_bounds__(256) void score_tiled(const float* __restrict__ ind
         for (int r = 0; r < 2; ++r)
             k[i][r] = __builtin_convertvector(packed[i][r], Q4);
 
-    float value[4][2] = {};
+    float value[T][2] = {};
 #pragma unroll 1
     for (int h = 0; h < ih; ++h) {
-        float dot[4][2] = {};
+        float dot[T][2] = {};
 #pragma unroll
         for (int i = 0; i < stripes; ++i) {
             // Eight octets broadcast the same eight float4s from LDS.
-            Q4 v[4];
+            Q4 v[T];
 #pragma unroll
-            for (int a = 0; a < 4; ++a) v[a] = panel[a][h][8*i+lane];
+            for (int a = 0; a < T; ++a) v[a] = panel[a][h][8*i+lane];
 #pragma unroll
             for (int j = 0; j < 4; ++j) {
 #pragma unroll
-                for (int a = 0; a < 4; ++a) {
+                for (int a = 0; a < T; ++a) {
 #pragma unroll
                     for (int r = 0; r < 2; ++r) dot[a][r] += v[a][j] * k[i][r][j];
                 }
             }
         }
 #pragma unroll
-        for (int a = 0; a < 4; ++a) {
+        for (int a = 0; a < T; ++a) {
             const int src = query+a < end ? query+a : end-1;
             const float scale = weights[src*ih+h] * 0.04419417382415922f;
 #pragma unroll
@@ -194,7 +195,7 @@ __global__ __launch_bounds__(256) void score_tiled(const float* __restrict__ ind
         }
     }
 #pragma unroll
-    for (int a = 0; a < 4; ++a) {
+    for (int a = 0; a < T; ++a) {
 #pragma unroll
         for (int r = 0; r < 2; ++r) {
             const int row = base + 8*r;
@@ -796,8 +797,10 @@ struct DSA {
             else select_long<6>(keys,last,hist,state,selected,s);
             return;
         }
-        if (tiled && rows > 1)
-            score_tiled<<<dim3((rows+3)/4,(pitch+63)/64),256,0,s>>>(index, iq, iw, keys, first, rows, pitch);
+        if(sb_window && rows==2)
+            score_tiled<2><<<dim3(1,(pitch+63)/64),256,0,s>>>(index,iq,iw,keys,first,rows,pitch);
+        else if ((sb_window || tiled) && rows > 1)
+            score_tiled<4><<<dim3((rows+3)/4,(pitch+63)/64),256,0,s>>>(index, iq, iw, keys, first, rows, pitch);
         else
             score<<<dim3(rows,pitch/32),256,0,s>>>(index, iq, iw, keys, first);
         if (rows == 1 && last <= 16384 && striped) {

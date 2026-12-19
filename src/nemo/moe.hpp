@@ -569,6 +569,71 @@ __global__ void project_rows(const Words* __restrict__ bank, const int* __restri
         for (int r = 0; r < 2; ++r) y[k*rows + row+r] = Up ? activate(v[r]) : v[r];
     }
 }
+// One list per first occurrence. Source slots retain token-major order;
+// the final weighted sum therefore uses the original router order.
+struct Group { int count, expert, slots[8]; };
+__global__ void group_slots(const int* ids, Group* groups, int count) {
+    int i=threadIdx.x;
+    if(i>=count) return;
+    int e=ids[i], size=0;
+    for(int k=0;k<count;k++) if(ids[k]==e) {
+        if(k<i) break;
+        groups[i].slots[size++]=k;
+    }
+    groups[i].expert=e;
+    groups[i].count=size;
+}
+
+template<bool Up, bool Single>
+__global__ void window(const Words* __restrict__ bank, const Group* groups,
+                       const Packed* __restrict__ packed, float* __restrict__ y) {
+    constexpr int rows=Up?hidden:latent, blocks=(Up?latent:hidden)/32;
+    constexpr int lanes=Up?8:64, steps=blocks/lanes;
+    auto& group=groups[blockIdx.y];
+    int count=group.count;
+    if(!count) return;
+    int lane=threadIdx.x%lanes, row=blockIdx.x*tile<Up>+2*(threadIdx.x/lanes);
+    auto* scales=reinterpret_cast<const unsigned char*>(bank+bank_blocks);
+    Words decoded[steps][2][2];
+    float scale[steps][2];
+#pragma unroll
+    for(int j=0;j<steps;j++) {
+#pragma unroll
+        for(int r=0;r<2;r++) {
+            int i=(group.expert*rows+row+r)*blocks+lane+j*lanes;
+            Words w=bank[i]; unsigned e=scales[i];
+            scale[j][r]=__uint_as_float(e ? e<<23 : 0x00400000u);
+#pragma unroll
+            for(int q=0;q<8;q++) decoded[j][r][q/4][q%4]=unpack(w[q%4]>>(q>=4?4:0));
+        }
+    }
+#pragma unroll 1
+    for(int t=0;t<count;t++) {
+        int slot=group.slots[t];
+        auto& a=reinterpret_cast<const ActivationRow<blocks>*>(packed)[Up?slot/picks:slot];
+        float v[2]={};
+#pragma unroll
+        for(int j=0;j<steps;j++) {
+            int b=lane+j*lanes;
+#pragma unroll
+            for(int r=0;r<2;r++) {
+                int hi=0,lo=0;
+#pragma unroll
+                for(int q=0;q<8;q++) {
+                    unsigned u=decoded[j][r][q/4][q%4];
+                    hi=__builtin_amdgcn_sdot4(u,a.digit[q/4][b][q%4],hi,false);
+                    if constexpr(!Single) lo=__builtin_amdgcn_sdot4(u,a.digit[2+q/4][b][q%4],lo,false);
+                }
+                v[r]+=scale[j][r]*(0.5f*(float(hi*254+lo)*a.scale[b]));
+            }
+        }
+#pragma unroll
+        for(int r=0;r<2;r++) {
+            float z=reduce<lanes>(v[r]);
+            if(!lane) y[slot*rows+row+r]=Up?activate(z):z;
+        }
+    }
+}
 } // namespace mx_single
 #endif
 
@@ -679,7 +744,41 @@ struct Dense {
     }
 };
 
+// Dedicated per-stage storage: GDP and DSA both alias Layer::workspace.
+struct WindowRoute {
+    float logits[8*512], weights[80], z[8*768], h[80*4096], rows[80*768];
+    float expanded[8*3072], shared[8*4096];
+    int ids[80];
+    moe_detail::mx_single::Group groups[80];
+    alignas(16) moe_detail::Packed packed[80*4096/32];
+};
 struct MoE {
+    WindowRoute* window=nullptr;
+    void route_rows(const float* x,int n,hipStream_t s) {
+        using namespace moe_detail;
+        auto& b=*window;
+        if(gate_detail::enabled) gate_detail::launch(gate,compact_gate,x,b.logits,b.h,n,s);
+        else (gate_bf16?gate_logits<true>:gate_logits<false>)<<<dim3(experts,n),64,0,s>>>(gate,x,b.logits);
+        select_experts<<<n,64,0,s>>>(b.logits,bias,b.ids,b.weights);
+        mx_single::group_slots<<<1,128,0,s>>>(b.ids,b.groups,n*picks);
+        q8_batch(compress,x,b.z,embed,latent,n,s);
+        pack<latent/32,true><<<n*latent/64,64,0,s>>>(b.z,b.packed,mx_a8);
+        auto u=mx_a8?mx_single::window<true,true>:mx_single::window<true,false>;
+        u<<<dim3(hidden/mx_single::tile<true>,n*picks),128,0,s>>>(static_cast<const Words*>(up),b.groups,b.packed,b.h);
+        pack<hidden/32,true><<<n*picks*hidden/64,64,0,s>>>(b.h,b.packed,mx_a8);
+        auto d=mx_a8?mx_single::window<false,true>:mx_single::window<false,false>;
+        d<<<dim3(latent/mx_single::tile<false>,n*picks),256,0,s>>>(static_cast<const Words*>(down),b.groups,b.packed,b.rows);
+        mix_norm<<<n,256,0,s>>>(b.rows,b.weights,norm,b.z);
+        q8_batch(expand,b.z,b.expanded,latent,embed,n,s);
+    }
+    void finish_rows(const float* x,float* y,int n,hipStream_t s,hipEvent_t done) {
+        using namespace moe_detail;
+        q8_batch(shared_up,x,window->shared,embed,hidden,n,s);
+        activate_rows<<<n*hidden/256,256,0,s>>>(window->shared);
+        q8_batch(shared_down,window->shared,y,hidden,embed,n,s);
+        HIP_OK(hipStreamWaitEvent(s,done,0));
+        add_route<<<n*embed/256,256,0,s>>>(window->expanded,y);
+    }
     bool compact_gate = false;
     bool gate_bf16 = false;
     // Raw router rows as BF16 high halves when every low half is zero.

@@ -278,8 +278,43 @@ bool project_out(const void* w, const float* x, float* y, int in, int out, hipSt
     return false;
 }
 
+// Pre-encode once for the stream. Each half wave owns one output and
+// keeps T independent dot chains; K may exceed the LDS panel capacity.
+template<int T>
+__global__ void narrow(const I* __restrict__ w, const I* __restrict__ a,
+                       float* __restrict__ y, int K, int M) {
+    int l=threadIdx.x%32, r=blockIdx.x*8+threadIdx.x/32;
+    if (r>=M) return;
+    float z[T]={};
+#pragma unroll 1
+    for(int k=l;k<K;k+=32) {
+        int j=r*K+k;
+        I lo=w[j], hi=w[j+M*K];
+        float d=__half2float(reinterpret_cast<const __half*>(w+2*M*K)[j]);
+#pragma unroll
+        for(int t=0;t<T;t++) {
+            int i=t*K+k;
+            z[t]=update(lo,hi,d,a[2*i],a[2*i+1],reinterpret_cast<const float*>(a+2*K*T)[i],z[t]);
+        }
+    }
+#pragma unroll
+    for(int t=0;t<T;t++) {
+#pragma unroll
+        for(int d=16;d;d/=2) z[t]+=__shfl_xor(z[t],d,64);
+        if(!l) y[t*M+r]=z[t];
+    }
+}
+
+#define SB_WIDTHS(F) F(2) F(3) F(4) F(5) F(6) F(7) F(8)
 void project(const void* w, const float* x, float* y, int in, int out, int n, hipStream_t s) {
     const int B = in / 32;
+    if (sb_window && n>=2 && n<=8) {
+        unsigned* a=workspace(s);
+        encode<<<(n*B+15)/16,128,0,s>>>(reinterpret_cast<const F*>(x),a,n*B);
+#define LAUNCH(T) case T: narrow<T><<<(out+7)/8,256,0,s>>>(static_cast<const I*>(w),reinterpret_cast<I*>(a),y,B,out); return;
+        switch(n) { SB_WIDTHS(LAUNCH) }
+#undef LAUNCH
+    }
     if (n == 1) {
         if (B == 96 && out == 4096) return launch_prefetch<96, 4, 3>(w, x, y, out, s);
         if (B == 96 && out == 12288) return launch_prefetch<96, 8, 3>(w, x, y, out, s);

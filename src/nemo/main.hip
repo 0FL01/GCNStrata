@@ -52,6 +52,8 @@ const int tile_rows = [] {
     return planes && mode && std::string(mode)=="256" ? max_rows : default_rows;
 }();
 constexpr size_t scratch_words = 32000000;
+// Research path, enabled only inside the SB replay command.
+inline thread_local bool sb_window=false;
 #include "q8i.hpp"
 struct Layer {
     Model& model;
@@ -291,7 +293,8 @@ struct Block {
             HIP_OK(hipGetLastError());
             HIP_OK(hipEventRecord(fork->ready,s));
             HIP_OK(hipStreamWaitEvent(fork->stream,fork->ready,0));
-            moe->route(shortcut,fork->stream);
+            if(n>1) moe->route_rows(shortcut,n,fork->stream);
+            else moe->route(shortcut,fork->stream);
             HIP_OK(hipGetLastError());
             HIP_OK(hipEventRecord(fork->done,fork->stream));
         }
@@ -313,6 +316,7 @@ struct Block {
                 else if (fork) moe->finish(x,y,s,fork->done);
                 else moe->run(shortcut,x,y,s);
             } else if (dense) dense->batch(x,y,n,s);
+            else if(fork) moe->finish_rows(x,y,n,s,fork->done);
             else moe->batch(shortcut,x,y,n,s);
             HIP_OK(hipGetLastError());
             ffn->add(r,y,s,n);
@@ -512,7 +516,7 @@ struct Stage {
             embedding<<<dim3(12,n),256,0,s>>>(table,ids,r);
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"embed",-1,r+t*wide,wide,s);
         } else move_rows(r,input,size_t(n)*wide,hipMemcpyHostToDevice,s);
-        for (auto& b : blocks) b->run(r,pos,n,s,n==1 ? fork.get() : nullptr,n==1 ? fused() : nullptr);
+        for (auto& b : blocks) b->run(r,pos,n,s,(n==1 || sb_window) ? fork.get() : nullptr,n==1 ? fused() : nullptr);
         flush(r,pending,s);
         if (device!=3) move_rows(output,r,size_t(n)*wide,hipMemcpyDeviceToHost,s);
         else {

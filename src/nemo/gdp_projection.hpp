@@ -16,7 +16,7 @@ constexpr int beta_span = ((steps * heads + 15) / 16) * 16;
 constexpr int integer_rows = channels + decay_span + beta_span + nv;
 static_assert(nq % 32 == 0 && nk % 32 == 0 && (steps * nv) % 32 == 0 && nv % 32 == 0);
 
-template<int Rows, bool Integer = false>
+template<int Rows, bool Integer = false, int T = 1>
 __global__ void project(const void* wq, const void* wk, const void* wv,
                         const void* wd, const void* wb, const void* wg,
                         const plane_detail::Inputs* __restrict__ x,
@@ -32,9 +32,9 @@ __global__ void project(const void* wq, const void* wk, const void* wv,
     if (base < nq) {
         w = wq; y = qkv; count = nq;
     } else if (base < nq + nk) {
-        w = wk; y = qkv + nq; count = nk; base -= nq;
+        w = wk; y = qkv + T*nq; count = nk; base -= nq;
     } else if (base < channels) {
-        w = wv; y = qkv + nq + nk; count = steps * nv; base -= nq + nk;
+        w = wv; y = qkv + T*(nq + nk); count = steps * nv; base -= nq + nk;
     } else if (base < channels + decay_rows) {
         w = wd; y = decay; count = heads; base -= channels;
     } else if (base < channels + decay_rows + beta_rows) {
@@ -44,7 +44,8 @@ __global__ void project(const void* wq, const void* wk, const void* wv,
     }
 
     if constexpr (Integer) {
-        q8i::fused(w, x, y, count, base);
+        if constexpr(T==1) q8i::fused(w, x, y, count, base);
+        else q8i::panel_rows<T,96,8>(static_cast<const q8i::I*>(w),reinterpret_cast<const q8i::F*>(x),y,count,T,base);
         return;
     }
     // Each matrix has its own scale tail; base is now matrix-relative.

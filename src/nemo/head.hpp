@@ -5,6 +5,33 @@
 // stays local: neither the arithmetic nor the finite/tie policy changes.
 // A single owner alternates draft and target; no subsequent prediction may
 // start until the target score has been consumed or snapshotted.
+// The head uses FP32 activations, not q8i. Hoist pair decode over T
+// independent scale-FMA chains, retaining six stripes per wave.
+template<int T>
+__global__ void head_window(const plane_detail::Pair* q,const plane_detail::Inputs* x,float* y) {
+    using namespace plane_detail;
+    constexpr int N=width/8, M=vocab/4;
+    int lane=threadIdx.x%64, row=blockIdx.x*8+2*(threadIdx.x/64);
+    float sum[T][2]={};
+#pragma unroll 1
+    for(int k=lane;k<N;k+=64) {
+        Octet w[2]; __half scales[2];
+        load_pairs(q,scale_tail(q,M,N),N,row,k,w,scales);
+#pragma unroll
+        for(int t=0;t<T;t++) {
+            Inputs a=x[t*N+k];
+#pragma unroll
+            for(int r=0;r<2;r++) {
+                float v=0;
+#pragma unroll
+                for(int j=0;j<8;j++) v=fmaf(float(w[r][j]),a[j],v);
+                sum[t][r]=fmaf(__half2float(scales[r]),v,sum[t][r]);
+            }
+        }
+    }
+#pragma unroll
+    for(int t=0;t<T;t++) store_tile(sum[t],y+t*M,row,lane);
+}
 struct SplitHead {
     static constexpr int rows=vocab/4;
     static_assert(vocab % 4 == 0 && rows % 1024 == 0 && width % 32 == 0);

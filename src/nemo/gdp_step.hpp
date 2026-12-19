@@ -1,9 +1,9 @@
 #pragma once
 // Include inside gdp_detail after gate_norm. Launch nv/(4*W) blocks of W*64.
-template<int W=16, bool Gate=true, bool Audit=false>
+template<int W=16, bool Gate=true, bool Audit=false, bool Window=false>
 __global__ void quad_step(const float* state, const float* __restrict__ qkv,
                           const float* decay, const float* beta, float* output,
-                          float* dst, const float* gate, const float* weight, float* raw=nullptr) {
+                          float* dst, const float* gate, const float* weight, float* raw=nullptr, int n=1) {
     static_assert(!Gate || W==16);
     const int r=threadIdx.x/16, row=blockIdx.x*(4*W)+r, h=row/64;
     int l=threadIdx.x%16;
@@ -11,6 +11,10 @@ __global__ void quad_step(const float* state, const float* __restrict__ qkv,
     l=dpp_column(l);
 #endif
     const int i=row*dk+l;
+    float a[8];
+#pragma unroll
+    for(int j=0;j<8;j++) a[j]=state[i+16*j];
+    for(int token=0;token<(Window?n:1);token++) {
     // Fetch gate operands before the recurrence's dependent FMA chains.
     float gv=0, gw=0;
     if constexpr(Gate) {
@@ -19,9 +23,8 @@ __global__ void quad_step(const float* state, const float* __restrict__ qkv,
             gv=gate[j]; gw=weight[j];
         }
     }
-    float a[8];
 #pragma unroll
-    for(int j=0;j<8;j++) a[j]=state[i+16*j]*decay[h];
+    for(int j=0;j<8;j++) a[j]*=decay[h];
     float out=0;
 #pragma unroll
     for(int u=0;u<=steps;u++) {
@@ -47,8 +50,7 @@ __global__ void quad_step(const float* state, const float* __restrict__ qkv,
             for(int j=0;j<8;j++) a[j]=fmaf(k[j],d,a[j]);
         }
     }
-#pragma unroll
-    for(int j=0;j<8;j++) dst[i+16*j]=a[j];
+
     if constexpr(Gate) {
         __shared__ float rows[64];
         if(!l) {rows[r]=out; if constexpr(Audit) raw[row]=out;}
@@ -59,4 +61,11 @@ __global__ void quad_step(const float* state, const float* __restrict__ qkv,
             output[j]=z*rsqrtf(sum64(z*z)/64+1e-5f)*gw;
         }
     } else if(!l) output[row]=out;
+    if constexpr(Window) {
+        __syncthreads(); // rows[] must not be overwritten before the gate reads it
+        qkv+=channels; decay+=heads; beta+=heads*steps; gate+=nv; output+=nv;
+    }
+    }
+#pragma unroll
+    for(int j=0;j<8;j++) dst[i+16*j]=a[j];
 }
