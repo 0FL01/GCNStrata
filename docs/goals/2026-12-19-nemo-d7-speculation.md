@@ -37,11 +37,20 @@ Restart. Разбери на уровне GPU timeline, зависимостей
 
 Я ушёл спать. Вопросов не задавай, принимай инженерные решения самостоятельно. Не заканчивай на RECON, плане или первом успешном ускорении. Продолжай исследование и реализацию, пока остаются содержательные гипотезы. В финале оставь лучший проверенный healthy прод, воспроизводимые измерения, артефакты и оценку оставшихся фундаментальных ограничений.
 
-## Additional hypothesis map (verbatim, added 2026-12-19 ~16:30 UTC)
+## Additional hypothesis map (verbatim summary, added 2026-12-19 ~16:30 UTC)
 
-p='docs/goals/2026-12-19-nemo-d7-speculation.md'; s=open(p).read()
-amap=open('/dev/stdin').read()
-s=s.replace('\n## Recovery pointers','\n## Additional hypothesis map (verbatim, added 2026-12-19 ~16:30 UTC)\n\n'+amap.strip()+'\n\n## Recovery pointers',1)
+Дополнительная карта гипотез для D7. Продолжай текущий R&D, интегрируй эти направления в исследование. Архитектуру исполнения, размещение весов, scheduler и арифметику draft менять рекомендуется.
+
+Ключевая идея: пересмотреть распределение вычислений и памяти всей системы целиком. GPU0 насыщен, остальные GPU имеют свободные окна, host RAM практически не используется вычислительным движком. Попробуй конвертировать эти ресурсы в ускорение decode.
+
+1. Архитектура MTP и speculative execution — несколько резидентных копий MTP, phase-specific placement, параллельное продвижение независимых веток и их потомков; на restart hidden[pos−1] и подтверждённый id доступны до окончания S0 — подготовить B′/C′ на другой карте и использовать освободившийся ресурс GPU0 для полезной спекуляции; две полные копии GPU0/3, гетерогенные replicas, распределение компонентов, вплоть до четырёх копий при доказанной пользе (D5 V2: перенос MTP на GPU3 и GD_EARLY без самостоятельного выигрыша; новая предпосылка — репликация вместе с изменением scheduler, ownership, draft head, S0 и архитектуры веток).
+2. Освобождение VRAM и смешанная точность MTP — MTP: routed MXFP4 UP/DOWN по 816 MiB, dense Q8_0 78.5 MiB, FP32 6.1 MiB, router BF16-exact; 1716.6 MiB весов + 427 MiB FP16 KV+index при 350K ≈ 2163 MiB; свободно на D6c при 350K ≈ 439/452/444/3450 MiB. SplitHead и DraftHead дублируют full-vocabulary quarters (204 MiB/карту, 816 MiB всего); exact host embedding ≈814 MiB GPU0. MTP proposal-only: компактная/дешёвая draft arithmetic, mixed precision по экспертам, UP/DOWN, по чувствительности и частоте маршрутов; lossy draft допустим при точной seeded target-траектории. Ориентиры routed experts: MXFP4 1632, Q3_K 1320, Q2_K 1008, IQ2_XXS 792, mixed 128 MXFP4 + 384 Q2_K = 1164 MiB. Композиция оригинального MTP и компактных реплик; комплементарность ошибок.
+3. FP8 KV с новой целью — официальный params.json (revision 8b1fcd46…): dsa.fp8_indexer=true, dsa.fp8_kv_cache=true, mtp.dsa.fp8_indexer=true, mtp.dsa.fp8_kv_cache=false; у нас FP16 KV и index; D5 V/fp E4M3 ≈1476 MiB, KL .002805, top1 42/42; D2 joint INT8 1656 MiB без стабильного TTCR. Использовать память под более эффективную архитектуру; изменение target arithmetic квалифицировать отдельно; сначала capacity-relaxed прототипы (уменьшенный ctx допустим), прод сохраняет 350K.
+4. Host RAM и CPU — Xeon E5-2698B v3 16C/32T AVX2, 121 GiB (≈115 GiB свободно), MI50 на PCIe 3.0 x8; асинхронный CPU predictor, разгружающий GPU0. Предварительно на 55175 reasoning-позициях после 80K (run1/0031, run2/0013, run3/0030, causal, без двух последних позиций): direct-mapped Copy12 1536 совпадений / 1368 правильных; exact index +91 / +84; backoff 10/8/6 с двумя одинаковыми последними продолжениями +872 / +727 (83.4%). Multi-length suffix index, несколько продолжений и частоты, confidence, multi-token proposals, асинхронная подготовка альтернатив; изоляция сессий, causal lookup, корректный rewind. Композиция: уверенный CPU draft → только committed MTP append вместо step+chain+pick, освобождая GPU0; конвертировать это время в более глубокую альтернативную ветку или сокращение refill.
+
+Поручить @general независимое исследование и Gravedigger-аудит; координировать GPU-окна; главная цель — минимальный wall/TTCR, не метрики ресурсов; оценивать механизмы и композицию; отрицательный standalone не закрывает композицию; сохранить execution contract D7.
+
+## Recovery pointers','\n## Additional hypothesis map (verbatim, added 2026-12-19 ~16:30 UTC)\n\n'+amap.strip()+'\n\n## Recovery pointers',1)
 open(p,'w').write(s)
 
 ## Recovery pointers
