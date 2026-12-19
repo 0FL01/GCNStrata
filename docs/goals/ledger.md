@@ -110,6 +110,14 @@ Real OpenCode reasoning at 90–138K, T=1 (3565 positions): accepted .624; targe
 
 Live OpenCode runs cannot be paired: the server's random tool-call ids enter the next request body, and client tools are themselves nondeterministic (a parallel grep returned identical lines in a different order at request 3). Method that works: capture one run's request bodies, derive the seed from the body (lab-only `NEMO_LAB_SEED`, ids stripped) and replay the sequence against each build; bitwise-identical engines regenerate exactly the captured replies, so restores, caches and delta prompts behave as live and the time difference is server speed only.
 
+### H-nemo-d7-speculation — selective sibling deployed, speculation near its limits
+
+[D7 goal](2026-12-19-nemo-d7-speculation.md). Deployed D7 (`1368b6e1`, ELF `debf3bfa`): selective fresh sibling in slot C for uncertain proposals (miss recovery 9.9 → 7.4 ms), head-quarter sharing (+204 MiB/GPU), small exact fixes; outputs identical to D6c; long-context API +1.2–1.5%, 32-request OpenCode replay 328.7 → 325.5 s (−1.0%). Rejected: pre-tail, Top-2 prototypes, coupled draws, suffix/backoff copy, frozen copy cursor, FP8 index, lossy MTP, MTP placement, stage kernel rescheduling.
+
+### H-nemo-d7-batched-verify — exact small-batch kernels, below break-even
+
+Specialised n=2..8 kernels (branch `research/nemo-d7-smallbatch`) are bitwise exact vs sequential decode; best forward ratios 1.30/1.52/1.75× for n=2/3/4 at 90K vs a pipelined +8% break-even of ≤1.15–1.17× for n=2. Generic path was 2.08×. Copy-burst hybrids ≈+2.5% ceiling on the 32-request workload. Resume criteria in the D7 goal.
+
 ## Qwen4 decision ledger (previous objective)
 
 

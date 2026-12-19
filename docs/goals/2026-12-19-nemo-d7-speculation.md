@@ -229,3 +229,47 @@ Long-context mean 159.05 → 160.56 t/s (+0.95%); short −0.3…−0.6%.
 - Second-row cost per stage (90K, µs): S0 +628, S1 +749, S2 +749, S3 +632; GDP+MoE blocks +280…+420 each (route and main streams compete: recurrence 47→81, GDP output 20→34, router 54→77, MX up/down 44→64/46→72), DSA blocks +185…+225. Concurrency preserved; no large exposed join gap.
 - Tried: paired radix histogram (neutral), two-query shared-LDS attention (107→161 µs, spills), explicit MX up→act→down fusion per routed slot (n=2 forward 12.0→17.9 ms), shared router gate weights + GDP output specialisation (moves contention), spill-free batched head (n=2/3/4 shard 327/403/488 µs, 653/530/439 GB/s).
 - Remaining to the +8% pipelined break-even: −1.18…−1.37 ms per n=2 forward, −1.95…−2.32 ms per n=3.
+
+## Outcome (round closed 2026-12-19 22:20 UTC; R&D paused by the owner)
+
+**Deployed: D7, tag `nemo-mc-debf3bfa-20261219-d7`, source `1368b6e1`, ELF `debf3bfa…`** = D6c + selective fresh sibling (`ea584a05`, gap 1.5) + DraftHead/SplitHead head-quarter sharing (`cebce36d`, +204 MiB per GPU) + three edge slots for small chunks (`7fe9a5c3`) + GDP early loads (`c3e49ca4`) + draft-head read ordering (`1368b6e1`). Outputs bitwise identical to D6c (tokens, D/J state, replies).
+
+| Qualification (d7c vs D6c) | D6c | D7 |
+|---|---:|---:|
+| Real prompts 89/90/118/125/138K, API, 1024 tok × 2 (C1 + SB A/B) | 159.1 t/s mean | 161.4 (+1.2–1.5%) |
+| 90K / 138K, 512 tok, chain times | 176.6 / 159.4 | 177.3 / 161.3 |
+| 42 / 8192 / 16384 native | 178.5 / 161.6 / 145.9 | 178.2 / 161.9 / 145.6 |
+| Cold PP 8192 / 16384 (D/J identical) | 1984 / 1970 | 1985 / 1970 |
+| 32-request OpenCode replay (2 paired rounds, all replies = capture) | 328.90 / 328.58 s | **325.41 / 325.57 s (−0.99%)** |
+
+speculation 1408/32, partition 350K, real 350K fill + rewind (`capacity_state` pass), High 1234–1236 and API PASS, Advanced = D6c (same `spec-journal` BoundaryError on an identical 21951-token trajectory; `batch-plan` harness-nondeterministic), `[ARGS]` restore tests (agent runs) pass. Installed: healthy, live ELF, auth/reasoning/warm reuse/MTP/tool probe PASS, telemetry validated, AWG and nginx `/health` 200.
+
+### Decode performance map (D7, real OpenCode prompts 89–138K, API sampling)
+
+- ≈6.2 ms/token = acc·cycle + (1−acc)·restart with acc ≈ .62–.66, steady cycle ≈4.05 ms, restart ≈9.7 ms (sibling recovery 7.4 ms on ≈30% of the gated misses).
+- Steady cycle = max of three ≈4 ms slots on disjoint GPUs (A: S2 tail + S3 + head 4.02–4.11, B: S1 + S2 head 3.72–3.77, C: draft + S0 3.46–3.88), balanced within ≈0.3 ms; GPU 0 is saturated (MTP + S0), GPUs 1–3 idle ≈1.3 ms per cycle.
+- Stage ≈2.3 ms (12/10/10/12 blocks); a GDP+MoE block ≈222 µs concurrent vs a ≈165 µs payload floor (≈74%); GDP ≈45% of a stage and context-independent; from 8K to 138K only DSA index scoring grows (+82 µs per S0).
+- Acceptance ceiling at T=1: target argmax would reach .862; fresh MTP .69, chained .62; copy drafts 94% on 6–8% of reasoning positions, 88% acceptance on tool arguments.
+- Prefill: ≈1985 t/s cold at 8–16K, ~1300–1750 t/s at 96–224K (only DSA scales); warm reuse via `[ARGS]` checkpoints and delta K prompts (D6).
+
+### Architectural limits established
+
+1. **Amdahl on the speculative pipeline:** any added work on the saturated GPU 0 or on the balanced slots loses (R3 Top-2 prototypes, R6 pre-tail, R7 placement); rescheduling moves the bottleneck between slots. Only replacing existing work pays (sibling: +1%).
+2. **Restart is the serial four-stage path** of the corrected token (≈9.3 ms + head); preparing descendants elsewhere cannot shorten it; skipping S0 via an alternative saves ≤2.4 ms (S0-only ceiling ≈0.13 ms/token).
+3. **Acceptance is bounded by draft–target mismatch, not sampling noise** (coupled draws −0.35 pp, R8); suffix/backoff predictors add ≈0 on real speculative positions (R4/R7); the frozen copy cursor adds no reliable gain (BV3).
+4. **Stage efficiency** is a bandwidth-sharing problem between the main stream and the concurrent route (R9); local kernel speedups move contention.
+5. **Batched verification:** specialised exact small-batch kernels bring the two-row stage to 1.30× (three rows 1.52×, four 1.75×), but the pipelined +8% break-even is ≤1.15–1.17×; MTP chains decay (depth 2|1 62–67%, restart positions 58–62%); on the representative workload coverage, not kernel cost, limits even copy bursts (≈+2.5% ceiling).
+
+Reaching 180–190 t/s on long reasoning needs acc ≈ .735 at today's costs, or a stage ≈20% closer to the payload floor, or a different execution model; none was available as an exact change in D7.
+
+### Negative results (kept in history/branches)
+
+R3 Top-2 prototypes; R1 restart-aware Copy8 and elastic frontier; pipe-tail 4/6; R6 cross-cycle pre-tail (−0.5%); R4 exact multi-length suffix/backoff copy (+0.05 pp); R7 FP8 index (E4M3 slower), lossy MTP experts, MTP placement/replication standalone; R8 coupled draws; R9 GDP prefetch / eight-row CTA / precomputed coefficients; sibling margin cutoff 0.25; BV1/BV2 generic batched verification and restart batching; SB explicit MX fusion, shared-LDS two-query attention, deduplicated KV gather; BV3 frozen Copy8 cursor (branch `research/nemo-d7-copycursor` `86e48fb5`: long mean 161.47 → 161.17 t/s, replay gain from one request).
+
+### Next-generation directions (when R&D resumes)
+
+- **Batched verification** — resume when a multi-row stage reaches ≤1.15–1.17× of one row for n=2 (≤1.27–1.31× for n=3), or when a predictor yields long verified spans on the representative workload (tool-heavy sessions, frozen-source copy runs ≥16 tokens), or when the draft improves chain acceptance substantially. Kernels, replay harness, CSVs and the resume criteria: branch `research/nemo-d7-smallbatch` (`docs/goals/nemo-d7-sb-README.md`).
+- **INT8 index scoring** (coalesced layout, 0.014–0.042 ms/token, needs a separate target qualification) and exact long-row selection improvements.
+- **A better draft** (draft–target mismatch is the acceptance limit: target-argmax ceiling .862 vs fresh MTP .69) — e.g. a trained/fine-tuned draft head or multi-layer drafter, evaluated by acceptance on real reasoning.
+- **Dual-owner scheduler** (MTP replica on GPU 3 + useful alternate S0 on GPU 0), only with joint execution that replaces scheduled low-value work (ceiling ≈0.13 ms/token).
+- **Different execution model** for the main stream/route bandwidth sharing (e.g. expert-parallel MoE across GPUs or stage re-cuts with route/GDP separation) to approach the ≈165 µs block floor.
