@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from io import StringIO
 from itertools import chain, repeat
@@ -74,6 +75,47 @@ class TokenizerTests(Fixture):
             ids = list(self.tok.encode(text))
             self.assertTrue(all(i >= 1000 for i in ids))
             self.assertEqual(b''.join(self.tok.raw[i] for i in ids).decode(), text)
+
+    def test_block_cache_exact_and_local(self):
+        request = chat('abcde [INST] 😀 ')
+        expected = render(self.tok, request, 512)
+        with patch.object(self.tok, 'encode', wraps=self.tok.encode) as encode:
+            render(self.tok, request, 512).clear()
+            self.assertEqual(render(self.tok, request, 512), expected)
+            encode.assert_not_called()
+            self.assertNotEqual(render(self.tok, chat('abcde [INST] 😀'), 512), expected)
+            encode.assert_called_once_with('abcde [INST] 😀')
+        other = Tekken(self.model)
+        self.assertFalse(other._blocks)
+        self.assertEqual(render(other, request, 512), expected)
+
+    def test_block_cache_context(self):
+        request = chat('abcde ' * 40)
+        with self.assertRaisesRegex(Invalid, 'context length exceeded'):
+            render(self.tok, request, 64)
+        expected = render(Tekken(self.model), request, 512)
+        self.assertEqual(render(self.tok, request, len(expected) + 1), expected)
+        with self.assertRaisesRegex(Invalid, 'context length exceeded'):
+            render(self.tok, request, len(expected))
+        with self.assertRaisesRegex(Invalid, 'context length exceeded'):
+            render(self.tok, chat('abcde ' * 40 + '\ud800'), 64)
+        with self.assertRaises(UnicodeEncodeError):
+            render(self.tok, chat('abcde ' * 40 + '\ud800'), 512)
+
+    def test_block_cache_eviction_and_concurrency(self):
+        tok = self.tok
+        tok._cache_budget = 2 * tok._cost('x', (1000,))
+        for text in 'xyxz':
+            self.assertEqual(tok.encode_block(text, 8), tuple(byte_ids(text)))
+        self.assertEqual(list(tok._blocks), ['x', 'z'])
+        tok.encode_block('z' * 512, 1024)
+        self.assertEqual(list(tok._blocks), ['x', 'z'])
+        texts = ['x', 'abcde', '😀', 'a', 'abcde'] * 30
+        with ThreadPoolExecutor(2) as pool:
+            actual = list(pool.map(lambda text: tok.encode_block(text, 512), texts))
+        self.assertEqual(actual, [tuple(tok.encode(t)) for t in texts])
+        self.assertLessEqual(tok._block_bytes, tok._cache_budget)
+        self.assertEqual(tok._block_bytes, sum(tok._cost(k, v) for k, v in tok._blocks.items()))
 
     def test_template(self):
         req = chat('a')
