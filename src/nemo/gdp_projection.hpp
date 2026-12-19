@@ -11,8 +11,8 @@ static_assert(nq % 8 == 0 && nk % 8 == 0 && (steps * nv) % 8 == 0 &&
               heads % 8 == 0 && (steps * heads) % 8 == 0 && nv % 8 == 0);
 
 // Pad the two short matrices so a 16-row CTA never straddles matrices.
-constexpr int decay_span = heads;
-constexpr int beta_span = steps * heads;
+constexpr int decay_span = ((heads + 15) / 16) * 16;
+constexpr int beta_span = ((steps * heads + 15) / 16) * 16;
 constexpr int integer_rows = channels + decay_span + beta_span + nv;
 static_assert(nq % 32 == 0 && nk % 32 == 0 && (steps * nv) % 32 == 0 && nv % 32 == 0);
 
@@ -25,7 +25,7 @@ __global__ void project(const void* wq, const void* wk, const void* wv,
     static_assert(Rows == 2 || Rows == 4);
     constexpr int decay_rows = Integer ? decay_span : heads;
     constexpr int beta_rows = Integer ? beta_span : steps * heads;
-    int base = blockIdx.x * (8);
+    int base = blockIdx.x * (Integer ? q8i::fused_rows : 8);
     const void* w;
     float* y;
     int count;
@@ -44,7 +44,7 @@ __global__ void project(const void* wq, const void* wk, const void* wv,
     }
 
     if constexpr (Integer) {
-        q8i::panel_rows<1,96,4>(static_cast<const q8i::I*>(w), reinterpret_cast<const q8i::F*>(x), y, count, 1, base);
+        q8i::fused(w, x, y, count, base);
         return;
     }
     // Each matrix has its own scale tail; base is now matrix-relative.

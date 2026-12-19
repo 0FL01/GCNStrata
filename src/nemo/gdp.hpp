@@ -316,7 +316,7 @@ struct GDP {
         using namespace gdp_detail;
         if (fuse_projection) {
             if (q8i::enabled) {
-                project<4, true><<<integer_rows / 8, 256, 0, s>>>(
+                project<4, true><<<integer_rows / q8i::fused_rows, 512, 0, s>>>(
                     wq, wk, wv, wd, wb, wg, reinterpret_cast<const plane_detail::Inputs*>(x),
                     qkv, decay, beta, gate);
             } else if (plane_detail::fast_mode == 2) project_input<4>(x, s);
