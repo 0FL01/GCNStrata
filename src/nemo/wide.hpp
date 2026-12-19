@@ -79,6 +79,9 @@ __global__ void update_norm(float* __restrict__ r, const float* __restrict__ u, 
                             const float* __restrict__ read, const float* __restrict__ gain, float* __restrict__ y,
                             const float* __restrict__ sc_read, const float* __restrict__ sc_gain,
                             float* __restrict__ shortcut) {
+    r+=blockIdx.x*wide; u+=blockIdx.x*width; y+=blockIdx.x*width;
+    if constexpr(Route) routed+=blockIdx.x*width;
+    if constexpr(Dual) shortcut+=blockIdx.x*width;
     __shared__ float sums[4], sc_sums[4];
     int tid = threadIdx.x;
     float a[12], b[12], ss=0, sc=0;
@@ -132,27 +135,28 @@ __global__ void update_norm(float* __restrict__ r, const float* __restrict__ u, 
 // Routed rows are added by update_norm or flush; the plain update reads u only.
 __global__ void update_route(float* r, const float* u, const float* routed, const float* write, const float* retain) {
     int i=blockIdx.x*256+threadIdx.x;
+    r+=blockIdx.y*wide; u+=blockIdx.y*width; routed+=blockIdx.y*width;
     float v=u[i]+routed[i];
     for (int k=0; k<3; ++k) r[k*width+i]=blend(r[k*width+i],v,write[k],retain[k]);
 }
-void flush(float* r, Pending& p, hipStream_t s) {
+void flush(float* r, Pending& p, hipStream_t s, int n=1) {
     if (!p) return;
-    if (p.routed) update_route<<<12,256,0,s>>>(r,p.u,p.routed,p.write,p.retain);
-    else update<<<dim3(12,1),256,0,s>>>(r,p.u,p.write,p.retain);
+    if (p.routed) update_route<<<dim3(12,n),256,0,s>>>(r,p.u,p.routed,p.write,p.retain);
+    else update<<<dim3(12,n),256,0,s>>>(r,p.u,p.write,p.retain);
     p=Pending{};
 }
 // Norm the residual for the next consumer, folding any pending update.
 void pending_norm(float* r, Pending& p, const float* read, const float* gain, float* y,
-                  const float* sc_read, const float* sc_gain, float* shortcut, hipStream_t s) {
+                  const float* sc_read, const float* sc_gain, float* shortcut, hipStream_t s, int n=1) {
     const bool dual = sc_read;
     if (!p) {
-        if (dual) wide_norm<true><<<1,256,0,s>>>(r,read,gain,y,sc_read,sc_gain,shortcut);
-        else wide_norm<false><<<1,256,0,s>>>(r,read,gain,y,nullptr,nullptr,nullptr);
+        if (dual) wide_norm<true><<<n,256,0,s>>>(r,read,gain,y,sc_read,sc_gain,shortcut);
+        else wide_norm<false><<<n,256,0,s>>>(r,read,gain,y,nullptr,nullptr,nullptr);
         return;
     }
     auto k = dual ? (p.routed ? update_norm<true,true> : update_norm<true,false>)
                   : (p.routed ? update_norm<false,true> : update_norm<false,false>);
-    k<<<1,256,0,s>>>(r,p.u,p.routed,p.write,p.retain,read,gain,y,sc_read,sc_gain,shortcut);
+    k<<<n,256,0,s>>>(r,p.u,p.routed,p.write,p.retain,read,gain,y,sc_read,sc_gain,shortcut);
     p=Pending{};
 }
 

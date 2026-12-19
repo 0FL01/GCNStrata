@@ -365,7 +365,9 @@ struct GDP {
         float* g = b + n * steps * heads;
         SBTimer time_gdp_in("gdp_in",s);
         if(sb_window && n<=8 && q8i::enabled) {
-#define LAUNCH(T) case T: project<4,true,T><<<integer_rows/16,512,0,s>>>(wq,wk,wv,wd,wb,wg,reinterpret_cast<const plane_detail::Inputs*>(x),raw,d,b,g); break;
+            unsigned* a=q8i::workspace(s);
+            q8i::encode<<<n*6,128,0,s>>>(reinterpret_cast<const q8i::F*>(x),a,n*96);
+#define LAUNCH(T) case T: project<4,true,T><<<integer_rows/8,256,0,s>>>(wq,wk,wv,wd,wb,wg,reinterpret_cast<const plane_detail::Inputs*>(a),raw,d,b,g); break;
             switch(n) { SB_WIDTHS(LAUNCH) }
 #undef LAUNCH
         } else {

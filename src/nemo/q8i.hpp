@@ -281,9 +281,9 @@ bool project_out(const void* w, const float* x, float* y, int in, int out, hipSt
 // Pre-encode once for the stream. Each half wave owns one output and
 // keeps T independent dot chains; K may exceed the LDS panel capacity.
 template<int T>
-__global__ void narrow(const I* __restrict__ w, const I* __restrict__ a,
-                       float* __restrict__ y, int K, int M) {
-    int l=threadIdx.x%32, r=blockIdx.x*8+threadIdx.x/32;
+__device__ __forceinline__ void narrow_rows(const I* __restrict__ w, const I* __restrict__ a,
+                       float* __restrict__ y, int K, int M, int base) {
+    int l=threadIdx.x%32, r=base+threadIdx.x/32;
     if (r>=M) return;
     float z[T]={};
 #pragma unroll 1
@@ -305,6 +305,10 @@ __global__ void narrow(const I* __restrict__ w, const I* __restrict__ a,
     }
 }
 
+template<int T>
+__global__ void narrow(const I* w,const I* a,float* y,int K,int M) {
+    narrow_rows<T>(w,a,y,K,M,blockIdx.x*8);
+}
 #define SB_WIDTHS(F) F(2) F(3) F(4) F(5) F(6) F(7) F(8)
 void project(const void* w, const float* x, float* y, int in, int out, int n, hipStream_t s) {
     const int B = in / 32;

@@ -25,7 +25,7 @@ __global__ void project(const void* wq, const void* wk, const void* wv,
     static_assert(Rows == 2 || Rows == 4);
     constexpr int decay_rows = Integer ? decay_span : heads;
     constexpr int beta_rows = Integer ? beta_span : steps * heads;
-    int base = blockIdx.x * (Integer ? q8i::fused_rows : 8);
+    int base = blockIdx.x * (Integer && T==1 ? q8i::fused_rows : 8);
     const void* w;
     float* y;
     int count;
@@ -45,7 +45,7 @@ __global__ void project(const void* wq, const void* wk, const void* wv,
 
     if constexpr (Integer) {
         if constexpr(T==1) q8i::fused(w, x, y, count, base);
-        else q8i::panel_rows<T,96,8>(static_cast<const q8i::I*>(w),reinterpret_cast<const q8i::F*>(x),y,count,T,base);
+        else q8i::narrow_rows<T>(static_cast<const q8i::I*>(w),reinterpret_cast<const q8i::I*>(x),y,96,count,base);
         return;
     }
     // Each matrix has its own scale tail; base is now matrix-relative.

@@ -58,7 +58,7 @@ struct SBEvents {
     struct Item { hipEvent_t a,b; const char* name; } items[64];
     int used=0;
     SBEvents() { for(auto& i:items) { HIP_OK(hipEventCreate(&i.a)); HIP_OK(hipEventCreate(&i.b)); } }
-    ~SBEvents() { for(auto& i:items) { hipEventDestroy(i.a); hipEventDestroy(i.b); } }
+    ~SBEvents() { for(auto& i:items) { (void)hipEventDestroy(i.a); (void)hipEventDestroy(i.b); } }
     void print(int n) {
         for(int i=0;i<used;i++) {
             float ms; HIP_OK(hipEventElapsedTime(&ms,items[i].a,items[i].b));
@@ -312,6 +312,27 @@ struct Block {
     }
     void run(float* r, int pos, int n, hipStream_t s, Fork* fork, Pending* p=nullptr) {
         SBTimer block(idx==6?"block":idx==5?"dsa_block":"dense",s);
+        if(sb_window && p && use_wide && fork) {
+            if(mixer) {
+                pending_norm(r,*p,mixer->read,mixer->gain,x,moe?sc_read:nullptr,moe?sc_gain:nullptr,shortcut,s,n);
+                if(moe) {
+                    HIP_OK(hipEventRecord(fork->ready,s));
+                    HIP_OK(hipStreamWaitEvent(fork->stream,fork->ready,0));
+                    moe->route_rows(shortcut,n,fork->stream);
+                    HIP_OK(hipEventRecord(fork->done,fork->stream));
+                }
+                if(gdp) gdp->batch(x,y,pos,n,s);
+                else dsa->batch(x,y,pos,n,s);
+                *p={y,nullptr,mixer->write,mixer->retain};
+            }
+            if(ffn) {
+                pending_norm(r,*p,ffn->read,ffn->gain,x,nullptr,nullptr,nullptr,s,n);
+                if(dense) dense->batch(x,y,n,s);
+                else moe->finish_rows(x,y,n,s,fork->done,false);
+                *p={y,dense?nullptr:moe->window->expanded,ffn->write,ffn->retain};
+            }
+            return;
+        }
         if (p && n==1 && use_wide) return step(r,pos,s,fork,*p);
         const bool dual = use_wide && moe;
         if (dual) wide_norm<true><<<n,256,0,s>>>(r,mixer->read,mixer->gain,x,sc_read,sc_gain,shortcut);
@@ -546,10 +567,10 @@ struct Stage {
         auto* profile=sb_events;
         for (auto& b : blocks) {
             sb_events=(b->idx==6 || b->idx==5 || b->idx==1) ? profile : nullptr;
-            b->run(r,pos,n,s,(n==1 || sb_window) ? fork.get() : nullptr,n==1 ? fused() : nullptr);
+            b->run(r,pos,n,s,(n==1 || sb_window) ? fork.get() : nullptr,(n==1 || sb_window) ? fused() : nullptr);
         }
         sb_events=profile;
-        flush(r,pending,s);
+        flush(r,pending,s,n);
         if (device!=3) move_rows(output,r,size_t(n)*wide,hipMemcpyDeviceToHost,s);
         else {
             if (output) {

@@ -592,14 +592,14 @@ __global__ void window(const Words* __restrict__ bank, const Group* groups,
     auto& group=groups[blockIdx.y];
     int count=group.count;
     if(!count) return;
-    int lane=threadIdx.x%lanes, row=blockIdx.x*tile<Up>+2*(threadIdx.x/lanes);
+    int lane=threadIdx.x%lanes, row=blockIdx.x*(tile<Up>/2)+threadIdx.x/lanes;
     auto* scales=reinterpret_cast<const unsigned char*>(bank+bank_blocks);
-    Words decoded[steps][2][2];
-    float scale[steps][2];
+    Words decoded[steps][1][2];
+    float scale[steps][1];
 #pragma unroll
     for(int j=0;j<steps;j++) {
 #pragma unroll
-        for(int r=0;r<2;r++) {
+        for(int r=0;r<1;r++) {
             int i=(group.expert*rows+row+r)*blocks+lane+j*lanes;
             Words w=bank[i]; unsigned e=scales[i];
             scale[j][r]=__uint_as_float(e ? e<<23 : 0x00400000u);
@@ -611,12 +611,13 @@ __global__ void window(const Words* __restrict__ bank, const Group* groups,
     for(int t=0;t<count;t++) {
         int slot=group.slots[t];
         auto& a=reinterpret_cast<const ActivationRow<blocks>*>(packed)[Up?slot/picks:slot];
-        float v[2]={};
+        float v[1]={};
 #pragma unroll
         for(int j=0;j<steps;j++) {
             int b=lane+j*lanes;
 #pragma unroll
-            for(int r=0;r<2;r++) {
+            for(int r=0;r<1;r++) {
+                __builtin_amdgcn_sched_barrier(0);
                 int hi=0,lo=0;
 #pragma unroll
                 for(int q=0;q<8;q++) {
@@ -628,7 +629,7 @@ __global__ void window(const Words* __restrict__ bank, const Group* groups,
             }
         }
 #pragma unroll
-        for(int r=0;r<2;r++) {
+        for(int r=0;r<1;r++) {
             float z=reduce<lanes>(v[r]);
             if(!lane) y[slot*rows+row+r]=Up?activate(z):z;
         }
@@ -771,23 +772,23 @@ struct MoE {
         SBTimer time_mx_up("mx_up",s);
         pack<latent/32,true><<<n*latent/64,64,0,s>>>(b.z,b.packed,mx_a8);
         auto u=mx_a8?mx_single::window<true,true>:mx_single::window<true,false>;
-        u<<<dim3(hidden/mx_single::tile<true>,n*picks),128,0,s>>>(static_cast<const Words*>(up),b.groups,b.packed,b.h);
+        u<<<dim3(2*hidden/mx_single::tile<true>,n*picks),128,0,s>>>(static_cast<const Words*>(up),b.groups,b.packed,b.h);
         time_mx_up.stop();
         SBTimer time_mx_down("mx_down",s);
         pack<hidden/32,true><<<n*picks*hidden/64,64,0,s>>>(b.h,b.packed,mx_a8);
         auto d=mx_a8?mx_single::window<false,true>:mx_single::window<false,false>;
-        d<<<dim3(latent/mx_single::tile<false>,n*picks),256,0,s>>>(static_cast<const Words*>(down),b.groups,b.packed,b.rows);
+        d<<<dim3(2*latent/mx_single::tile<false>,n*picks),256,0,s>>>(static_cast<const Words*>(down),b.groups,b.packed,b.rows);
         time_mx_down.stop();
         mix_norm<<<n,256,0,s>>>(b.rows,b.weights,norm,b.z);
         { SBTimer timer("expand",s); q8_batch(expand,b.z,b.expanded,latent,embed,n,s); }
     }
-    void finish_rows(const float* x,float* y,int n,hipStream_t s,hipEvent_t done) {
+    void finish_rows(const float* x,float* y,int n,hipStream_t s,hipEvent_t done,bool add=true) {
         using namespace moe_detail;
         { SBTimer timer("shared_up",s); q8_batch(shared_up,x,window->shared,embed,hidden,n,s); }
         activate_rows<<<n*hidden/256,256,0,s>>>(window->shared);
         { SBTimer timer("shared_down",s); q8_batch(shared_down,window->shared,y,hidden,embed,n,s); }
         HIP_OK(hipStreamWaitEvent(s,done,0));
-        add_route<<<n*embed/256,256,0,s>>>(window->expanded,y);
+        if(add) add_route<<<n*embed/256,256,0,s>>>(window->expanded,y);
     }
     bool compact_gate = false;
     bool gate_bf16 = false;

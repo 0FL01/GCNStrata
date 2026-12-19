@@ -8,6 +8,7 @@ void sb_replay(Session& z,const Tokens& ids) {
        !moe_detail::mx_plane || base+ids.size()>=size_t(z.ctx) || ids.size()<64)
         throw std::runtime_error("SB prerequisites");
     z.discard(); z.save();
+    std::cerr<<"SBFLAGS "<<z.stages[0]->fuse<<" "<<use_wide<<" "<<moe_detail::mx_a8<<" "<<moe_detail::gate_detail::enabled<<"\n";
     float *inputs[4],*scores[4];
     top_detail::Best* picks[4];
     for(int d=0;d<4;d++) {
@@ -24,7 +25,7 @@ void sb_replay(Session& z,const Tokens& ids) {
         HIP_OK(hipOccupancyMaxActiveBlocksPerMultiprocessor(&blocks,kernel,threads,0));
         std::cerr<<"RSC "<<name<<" "<<n<<" "<<a.numRegs<<" "<<a.sharedSizeBytes<<" "<<a.localSizeBytes<<" "<<blocks*threads/64<<"\n";
     };
-#define RES(T) resource("q8",T,q8i::narrow<T>,256); resource("head",T,head_window<T>,256); resource("gdp",T,(gdp_detail::project<4,true,T>),512);
+#define RES(T) resource("q8",T,q8i::narrow<T>,256); resource("head",T,head_window<T>,256); resource("gdp",T,(gdp_detail::project<4,true,T>),256);
     SB_WIDTHS(RES)
 #undef RES
     resource("gdp",1,(gdp_detail::project<4,true>),512);
