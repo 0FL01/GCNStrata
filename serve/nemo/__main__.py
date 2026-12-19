@@ -88,6 +88,7 @@ def parse_args(argv=None):
                                      allow_abbrev=False, argument_default=argparse.SUPPRESS)
     parser.add_argument('--config', action='append', help='production JSON; use alone')
     parser.add_argument('--model')
+    parser.add_argument('--vision', help='pinned Pixtral safetensors (CPU)')
     parser.add_argument('--engine')
     parser.add_argument('--ctx', type=int)
     parser.add_argument('--host')
@@ -149,6 +150,9 @@ def main():
         tok = Tekken(args.model)
         with closing(Engine(args.engine, args.model, args.ctx)) as engine:
             with StrataServer((args.host, args.port), engine, tok, args.model_id, keys) as server:
+                if getattr(args, 'vision', None):
+                    from .vision import Vision
+                    server.vision = Vision(args.vision)
                 if getattr(args, 'log_progress', False):
                     server.log_progress = ProgressLog()
                 print(f'NemoChonk ready on port {server.server_port}', file=sys.stderr, flush=True)

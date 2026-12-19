@@ -72,7 +72,7 @@ def tools_for(request):
     return result if choice == 'auto' else []
 
 
-def chunks(message, assistant):
+def chunks(message, assistant, vision=False):
     for key in ('reasoning_content', 'reasoning'):
         require(message.get(key) is None or (assistant and isinstance(message[key], str)))
     require(assistant or message.get('tool_calls') is None, 'tool calls require assistant role')
@@ -94,6 +94,9 @@ def chunks(message, assistant):
     for part in content:
         require(isinstance(part, dict))
         kind = part.get('type')
+        if vision and kind == 'image_url':
+            yield kind, part.get(kind)
+            continue
         require(kind == 'text' or (assistant and not reasoning and kind == 'thinking'),
                 'unsupported content part; text only')
         require(isinstance(part.get(kind), str))
@@ -130,7 +133,7 @@ def assistant_chunks(batch, prefix):
         yield 'text', value.rstrip(' ') if prefix and plain else value
 
 
-def render(tok, request, ctx):
+def render(tok, request, ctx, images=None):
     messages = request.get('messages')
     require(isinstance(messages, list) and messages and all(isinstance(m, dict) for m in messages))
     continuing = request.get('continue_final_message', False)
@@ -185,8 +188,22 @@ def render(tok, request, ctx):
                     block('AVAILABLE_TOOLS', dumps(tools))
                 block('MODEL_SETTINGS', dumps({'reasoning_effort': effort}))
                 first = False
-            turns = (''.join(v for _, v in chunks(m, False)) for m in batch)
-            block('INST', '\n\n'.join(filter(None, turns)))
+            ids.append(tok.special['[INST]'])
+            parts = []
+            for m in batch:
+                turn = [(k, v) for k, v in chunks(m, False, images is not None) if k != 'text' or v]
+                if turn and parts:
+                    parts.append(('text', '\n\n'))
+                parts.extend(turn)
+            for kind, values in groupby(parts, key=lambda p: p[0]):
+                if kind == 'text':
+                    text(''.join(v for _, v in values))
+                else:
+                    from .vision import parse
+                    for _, value in values:
+                        ids.extend(parse(value, len(ids), images))
+                        require(len(ids) < ctx, 'context length exceeded')
+            ids.append(tok.special['[/INST]'])
         elif role == 'assistant':
             prefix = continuing and batch[-1] is messages[-1]
             calls = []

@@ -109,6 +109,7 @@ struct Lookahead {
     }
     void append(const float* hidden,const int* ids,int pos,int n) {
         prepare(hidden,ids,n);
+        owner.visual.overlay(e,pos+1,n,1,stream);
         if (trace) {
             for (int i=0;i<n;++i) {
                 mtp.step(h+i*width,e+i*width,pos+i,true,stream);
