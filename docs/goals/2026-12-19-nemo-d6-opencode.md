@@ -1,6 +1,6 @@
 # D6 — wall time / TTCR of real OpenCode work (max reasoning, 80–140K+)
 
-Status: opened 2026-12-19 08:15 UTC. Baseline: production D5h (`dd731f2d`, ELF `76776445`). Branch `research/nemo-d6`.
+Status: opened 2026-12-19 08:15 UTC. Baseline: production D5h (`dd731f2d`, ELF `76776445`). **D6b deployed 10:53 UTC** (`73d4689d`, ELF `0f3d86eb`, tag `nemo-mc-0f3d86eb-20261219-d6b`; outputs bitwise identical to D5h). Branch `research/nemo-d6`.
 
 ## Assignment (verbatim summary)
 
@@ -31,3 +31,10 @@ Run 1 on production D5h: 37 requests, 647 s first request → last response (tas
 - **Fused long-row DSA selection (`7206f964`, agent DK):** oracle 45/45 exact 16K–350K; select incl. scoring 110K 133 → 68 µs, 350K 310 → 158 µs (12 → 7 launches); decode 82K +5.05%, 140K +6.22% with identical token/acceptance/D-J digests; short decode and cold prefill unchanged.
 - **Short warm continuations at 138K (negative for tiling):** 17/64/128/377/1024 tokens cost 0.18/0.26/0.30/0.49/0.89 s. Per-stage cost is the cold-prefill rate (~0.5 ms per token per stage); short continuations pay four serial stages plus fixed P IPC (~60 ms), save and rewind. `NEMO_BALANCE` tiling helps (without it 0.27/0.38/0.69/1.05 s) — kept.
 - **Long-context prefill degrades with position:** median chunk throughput ~1750 t/s below 96K, ~1490 at 96–128K, ~1440 at 128–160K, ~1300 at 160–224K (only the DSA part scales with context); investigated by agent PF.
+
+## R2 results (10:00–12:20 UTC)
+
+- **D6b qualification** (= D6a + pinned checkpoints + fused long-row DSA selection): speculation, partition, 350K, native 42/8K/16K digests identical (178.4/161.5/145.5 t/s vs D5h 178.0/161.4/142.4), prefill D/J identical (1985/1971), High 1234–1236 / API outputs and acceptance identical to D5h; Advanced identical except the harness-nondeterministic `batch-plan` task (it also varies between bitwise-identical D5c/D5e). Real OpenCode prompts, API sampling: 90K 154.6 → 163.3 t/s, 138K 149.8 → 159.4 t/s.
+- **Restore exactness at `[ARGS]`:** greedy decode to the first `[ARGS]` (6.7K prompt: 84 tokens; 90K prompt: 3298 tokens), then a prompt that keeps the reply up to `[ARGS]` and continues differently: restored exactly to the checkpoint, state digest and 64-token greedy continuation equal to a cold prefill of the same prompt in a fresh process.
+- **Long-context batched DSA prefill (agent PF): rejected.** Exact candidate (6-query register tiles, unrolled histogram) only +0.39% at 131K and +0.49% at 225K. Isolated per-batch timings: scoring is 80–81% of long-context selection and compute-bound in FP32 (220K, 98 rows: score 4.68 ms, radix 0.74, compact 0.33, attention 1.73); larger tiles regress. A real gain needs packed FP16 dot products (numerical contract change).
+- **Run 3 (production D6b, same task):** OpenCode compacted the context once (#118 cold 253K, new context from 8K) and from #134 (136–245K) the model repeated an almost identical ~6833-token reasoning each turn with new shell calls (MTP acceptance 83–90% from copying), never finishing; stopped at 139 requests. The restore exactness test rules out the checkpoint path; this is a model/agent loop under T=1 server-default sampling at very long context.
