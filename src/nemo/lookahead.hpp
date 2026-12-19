@@ -115,15 +115,37 @@ struct Lookahead {
                 project(pos+i);
             }
         } else mtp.append_batch(h,e,pos,n,stream);
+        if ((!mtpc_init || mtpc) && n<=8) for (int i=0;i<n;++i) {
+            if (!mtpc_init) { mtpc_init=true; if (const char* f=std::getenv("NEMO_MTPC_DUMP")) mtpc=std::fopen(f,"wb"); mtpc_x.resize(width); }
+            if (!mtpc) break;
+            int head[3]={3,pos+i,ids[i]}; std::fwrite(head,4,3,mtpc);
+            std::fwrite(hidden+size_t(i)*width,4,width,mtpc);
+            static const std::vector<float> zero(width,0.f); std::fwrite(zero.data(),4,width,mtpc);
+        }
         HIP_OK(hipGetLastError());
         HIP_OK(hipStreamSynchronize(stream));
     }
     // Pipelined drafting: step() on a target hidden, chain() on the MTP head
     // input itself (row pos pairs the estimated hidden[pos] with token pos+1),
     // pick() projects the last step. predict() = step() + pick().
+    // D8 C lab dump: NEMO_MTPC_DUMP=file records (kind,pos,id,hidden,mtp.x)
+    // for fresh steps (kind 0, hidden = target hidden[pos]) and chained steps
+    // (kind 1, hidden unused) so mtp.x can be paired offline with the target
+    // hidden of the next position. Diagnostic only.
+    FILE* mtpc=nullptr; bool mtpc_init=false; std::vector<float> mtpc_x;
+    void mtpc_dump(int kind,int pos,int id,const float* hidden) {
+        if (!mtpc_init) { mtpc_init=true; if (const char* f=std::getenv("NEMO_MTPC_DUMP")) mtpc=std::fopen(f,"wb"); mtpc_x.resize(width); }
+        if (!mtpc) return;
+        HIP_OK(hipMemcpyAsync(mtpc_x.data(),mtp.x,width*4,hipMemcpyDeviceToHost,stream));
+        HIP_OK(hipStreamSynchronize(stream));
+        int head[3]={kind,pos,id}; std::fwrite(head,4,3,mtpc);
+        static const std::vector<float> zero(width,0.f);
+        std::fwrite(hidden?hidden:zero.data(),4,width,mtpc); std::fwrite(mtpc_x.data(),4,width,mtpc);
+    }
     void step(const float* hidden,int id,int pos) {
         prepare(hidden,&id,1);
         mtp.step(h,e,pos,true,stream);
+        mtpc_dump(0,pos,id,hidden);
     }
     void chain(int id,int pos) {
         owner.select();
@@ -132,6 +154,7 @@ struct Lookahead {
         HIP_OK(hipMemcpyAsync(encoded,rows.data(),blocks*sizeof(QBlock),hipMemcpyHostToDevice,stream));
         unpack_rows<<<width/256,256,0,stream>>>(encoded,e);
         mtp.step(h,e,pos,true,stream);
+        mtpc_dump(1,pos,id,nullptr);
     }
     int pick(int pos) {
         project(pos);
@@ -142,6 +165,7 @@ struct Lookahead {
     int predict(const float* hidden,int id,int pos) {
         prepare(hidden,&id,1);
         mtp.step(h,e,pos,true,stream);
+        mtpc_dump(2,pos,id,hidden);
         project(pos);
         if (split || draft_head || (!trace && top_buffer)) return winner;
         for (float f:scores) if (!std::isfinite(f)) throw std::runtime_error("nonfinite draft logits");
