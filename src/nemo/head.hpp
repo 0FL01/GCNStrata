@@ -260,10 +260,19 @@ struct DraftHead {
             HIP_OK(hipSetDevice(device[at]));
             void* w=moved ? extra[i].w : part[i].w;
             float* scores=moved ? extra[i].scores : part[i].scores;
-            top_detail::Best* picks=moved ? extra[i].picks : part[i].picks;
             if (!moved) HIP_OK(hipMemcpyAsync(p.input,pinned,width*4,hipMemcpyHostToDevice,p.stream));
             if (!full) w=shortw[i];
             q8_plane(w,p.input,scores,width,n,p.stream);
+        }
+        // Match SplitHead: issue every shard's weight read before queuing
+        // reductions and host receipts. Moved quarters share a host stream.
+        for (int i:order) {
+            const bool moved=restart && host_of[i]!=device[i];
+            const int at=moved ? host_of[i] : i;
+            auto& p=part[at];
+            HIP_OK(hipSetDevice(device[at]));
+            float* scores=moved ? extra[i].scores : part[i].scores;
+            top_detail::Best* picks=moved ? extra[i].picks : part[i].picks;
             top_detail::reduce<<<n/1024,256,0,p.stream>>>(scores,picks);
             auto* result=picks+n/256;
             if(pair){
