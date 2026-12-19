@@ -14,7 +14,7 @@ struct Model {
             throw std::runtime_error("Nemo: expected GGUF v3");
         const auto count = h.read<uint64_t>();
         if (count != 1139) throw std::runtime_error("Nemo: expected 1139 tensors");
-        metadata(h, ascii_);
+        metadata(h, ascii_, args_);
         directory(h, count);
         validate_shapes();
     }
@@ -22,6 +22,8 @@ struct Model {
     // Tokens whose GPT-2 byte-level string decodes to ASCII bytes only
     // (special tokens count as ASCII), as tools/nemo_oracle Tekken.raw.
     const std::vector<uint8_t>& ascii_tokens() const { return ascii_; }
+    // Control token that opens tool-call arguments ("[ARGS]").
+    int args_token() const { return args_; }
     const void* data(const std::string& full_name) const {
         return file_.base + start + lookup(full_name).offset;
     }
@@ -81,6 +83,7 @@ private:
     };
 
     std::vector<uint8_t> ascii_;
+    int args_ = -1;
     // Inverse GPT-2 bytes_to_unicode: code points 33..126 are themselves,
     // 256..289 stand for bytes 0..32 and 127; everything else is >= 128.
     static bool ascii_token(std::string_view s) {
@@ -98,7 +101,7 @@ private:
         }
         return true;
     }
-    static void metadata(Header& h, std::vector<uint8_t>& ascii) {
+    static void metadata(Header& h, std::vector<uint8_t>& ascii, int& args) {
         using Type = strata::MetaType;
         struct Strings { uint64_t count; };
         using Value = std::variant<uint32_t, float, std::string_view, Strings>;
@@ -174,6 +177,7 @@ private:
                 if (ok) for (size_t j = 0; j < n; ++j) {
                     const auto text = h.str();
                     if (tokens && j >= 1000) ascii[j] = ascii_token(text);
+                    if (tokens && j < 1000 && text == "[ARGS]") args = int(j);
                 }
             }
             if (!ok) throw std::runtime_error("Nemo: incompatible " + std::string(key));

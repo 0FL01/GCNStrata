@@ -590,7 +590,12 @@ struct Session {
     Tokens tokens;
     std::vector<float> scores;
     std::deque<Checkpoint> snapshots;
-    explicit Session(Model& m, int cap): ctx(cap), scores(vocab) {
+    // Tool-call arguments are where agent clients re-serialize the model's
+    // output (compact JSON). The first [ARGS] of a reply gets a checkpoint so
+    // the next prompt restores past the reasoning instead of to the previous
+    // prompt end.
+    int args_id=-1;
+    explicit Session(Model& m, int cap): ctx(cap), scores(vocab), args_id(m.args_token()) {
         if (std::getenv("NEMO_CHUNK")) chunk=std::stoi(std::getenv("NEMO_CHUNK"));
         if (chunk<1 || chunk>16384) throw std::runtime_error("invalid NEMO_CHUNK");
         if (planes && std::getenv("NEMO_MICRO")) micro=std::stoi(std::getenv("NEMO_MICRO"));
@@ -1202,6 +1207,7 @@ void serve(Session& session) {
     std::string line;
     Tokens pending;
     bool prompt_ready=false;
+    bool args_saved=false; // one argument checkpoint per reply
     int reused=0;
     uint64_t attempts=0, accepted=0;
     const bool report=session.draft && std::getenv("NEMO_DRAFT_STATS");
@@ -1211,12 +1217,13 @@ void serve(Session& session) {
         if (cmd=="R" && end(in)) {
             pending.clear();
             prompt_ready=false;
+            args_saved=false;
             session.rewind(0);
             if (session.draft) session.draft->reset_policy();
             std::cout<<"OK"<<std::endl;
             continue;
         }
-        if (cmd=="X" && end(in)) { prompt_ready=false; pending.clear(); std::cout<<"OK 0"<<std::endl; continue; }
+        if (cmd=="X" && end(in)) { prompt_ready=false; args_saved=false; pending.clear(); std::cout<<"OK 0"<<std::endl; continue; }
         if (state_test && cmd=="D" && end(in) && pending.empty() && !session.tokens.empty()) {
             std::cout<<session.state_digest()<<std::endl;
             continue;
@@ -1233,6 +1240,7 @@ void serve(Session& session) {
             }
             if (!ids.empty()) {
                 prompt_ready=false;
+                args_saved=false;
                 reused=session.begin_prompt(ids);
                 // Only verified guesses count. Keep the adaptive window across prompts.
                 if (report) {
@@ -1265,6 +1273,7 @@ void serve(Session& session) {
                 if (report) std::cout<<" "<<(session.draft->attempts-attempts)<<" "<<(session.draft->accepted-accepted);
                 std::cout<<std::endl;
                 session.decode(id,topk_detail::supported(temp,p,k,min_p));
+                if (id==session.args_id && !std::exchange(args_saved,true)) session.save();
                 continue;
             }
         }
