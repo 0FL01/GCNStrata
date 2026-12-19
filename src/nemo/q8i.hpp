@@ -346,6 +346,49 @@ __global__ void fixed(const I* __restrict__ w,const I* __restrict__ a,float* y,i
     }
 }
 
+template<int T,int K>
+__global__ void chunked(const I* __restrict__ w,const I* __restrict__ a,float* y,int M) {
+    constexpr int P=3;
+    __shared__ I panel[2*96*T];
+    __shared__ float sc[96*T];
+    int tid=threadIdx.x,l=tid%32,r=blockIdx.x*8+tid/32;
+    float sum[T]={};
+#pragma unroll 1
+    for(int b=0;b<K;b+=96) {
+    I lo[P],hi[P]; __half d[P];
+#pragma unroll
+    for(int j=0;j<P;j++) {
+        int i=r*K+b+l+32*j;
+        lo[j]=w[i]; hi[j]=w[M*K+i]; d[j]=reinterpret_cast<const __half*>(w+2*M*K)[i];
+    }
+#pragma unroll
+    for(int i=tid;i<96*T;i+=256) {
+        int h=i/96*K+b+i%96;
+        panel[2*i]=a[2*h]; panel[2*i+1]=a[2*h+1];
+        sc[i]=reinterpret_cast<const float*>(a+2*K*T)[h];
+    }
+    __syncthreads();
+#pragma unroll
+    for(int t=0;t<T;t++) {
+        float z=sum[t];
+#pragma unroll
+        for(int j=0;j<P;j++) {
+            int k=t*96+l+32*j;
+            z=update(lo[j],hi[j],__half2float(d[j]),panel[2*k],panel[2*k+1],sc[k],z);
+        }
+        sum[t]=z;
+    }
+    __syncthreads();
+    }
+#pragma unroll
+    for(int t=0;t<T;t++) {
+        float z=sum[t];
+#pragma unroll
+        for(int b=16;b;b/=2) z+=__shfl_xor(z,b,64);
+        if(!l) y[t*M+r]=z;
+    }
+}
+
 template<int T>
 __global__ void narrow(const I* w,const I* a,float* y,int K,int M) {
     narrow_rows<T>(w,a,y,K,M,blockIdx.x*8);
@@ -359,6 +402,9 @@ void project(const void* w, const float* x, float* y, int in, int out, int n, hi
 #define FIX(T,K) case T: fixed<T,K><<<out/8,256,0,s>>>(static_cast<const I*>(w),reinterpret_cast<I*>(a),y,out); return;
         if((sb_mode&4) && B==128 && out%8==0) switch(n) { FIX(2,128) FIX(3,128) FIX(4,128) }
         if((sb_mode&64) && B==96 && out%8==0) switch(n) { FIX(2,96) FIX(3,96) FIX(4,96) }
+#define CHUNK(T) case T: chunked<T,384><<<out/8,256,0,s>>>(static_cast<const I*>(w),reinterpret_cast<I*>(a),y,out); return;
+        if((sb_mode&512) && B==384 && out%8==0) switch(n) { CHUNK(2) CHUNK(3) CHUNK(4) }
+#undef CHUNK
 #undef FIX
 #define LAUNCH(T) case T: narrow<T><<<(out+7)/8,256,0,s>>>(static_cast<const I*>(w),reinterpret_cast<I*>(a),y,B,out); return;
         switch(n) { SB_WIDTHS(LAUNCH) }

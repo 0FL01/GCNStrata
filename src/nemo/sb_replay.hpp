@@ -35,12 +35,12 @@ void sb_replay(Session& z,const Tokens& ids) {
     resource("mx_down",0,(moe_detail::mx_a8?moe_detail::mx_single::window<false,true>:moe_detail::mx_single::window<false,false>),256);
     resource("pair_up",0,(moe_detail::mx_single::project_rows<true,false,true>),128);
     resource("pair_down",0,(moe_detail::mx_single::project_rows<false,false,true>),256);
-#define NEW(T) resource("fixed128",T,(q8i::fixed<T,128>),256); resource("fixed96",T,(q8i::fixed<T,96>),256); resource("stream",T,head_stream<T>,256);
+#define NEW(T) resource("chunk",T,(q8i::chunked<T,384>),256); resource("fixed128",T,(q8i::fixed<T,128>),256); resource("fixed96",T,(q8i::fixed<T,96>),256); resource("stream",T,head_stream<T>,256);
     NEW(2) NEW(3) NEW(4)
 #undef NEW
     resource("scores",2,dsa_detail::score_long<2>,128);
     resource("mqa",2,dsa_detail::attend_mqa<2>,64);
-    resource("radix",6,(dsa_detail::refine<16,6>),256);
+    resource("radix",2,(dsa_detail::refine<16,2,2>),256);
     z.stages[0]->select(); SBEvents events;
     std::vector<float> logits(8*vocab),gold(8*vocab),hidden(8*width);
     std::vector<std::vector<float>> states(9);

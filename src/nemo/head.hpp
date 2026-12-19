@@ -39,7 +39,7 @@ __global__ void head_stream(const plane_detail::Pair* __restrict__ q,
     constexpr int N=width/8,M=vocab/4;
     int lane=threadIdx.x%64,row=blockIdx.x*16+4*(threadIdx.x/64);
     float sum[T][4]={};
-#pragma unroll
+#pragma unroll 1
     for(int b=0;b<N;b+=64) {
         Octet w[4]; __half scales[4];
         load_pairs(q,scale_tail(q,M,N),N,row,b+lane,w,scales);
@@ -55,7 +55,7 @@ __global__ void head_stream(const plane_detail::Pair* __restrict__ q,
 #pragma unroll
             for(int r=0;r<4;r++) sum[t][r]=fmaf(__half2float(scales[r]),v[r],sum[t][r]);
         }
-        __builtin_amdgcn_sched_barrier(0);
+
     }
 #pragma unroll
     for(int t=0;t<T;t++) store_tile(sum[t],y+t*M,row,lane);

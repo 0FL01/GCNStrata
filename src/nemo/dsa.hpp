@@ -302,14 +302,14 @@ __global__ __launch_bounds__(128) void score_long(const float* __restrict__ inde
 // The previous pass left a single global histogram. Every CTA independently
 // resolves its digit, avoiding both a separate reduction launch and any
 // assumptions about simultaneous residency. Each pass owns disjoint bins.
-template<int shift, int items>
+template<int shift, int items, int stripes=8>
 __global__ __launch_bounds__(256) void refine(const unsigned* keys, int n,
         unsigned* hist, unsigned* state) {
     if(gridDim.y>1) {
         keys+=blockIdx.y*((n+gridDim.y+30)/32*32);
         hist+=blockIdx.y*1536; state+=blockIdx.y*2; n+=blockIdx.y;
     }
-    constexpr int stripes = 8, pass = (24-shift)/8;
+    constexpr int pass = (24-shift)/8;
     __shared__ unsigned bins[257*stripes], tmp[4], cut, need;
     const int t = threadIdx.x, b = blockIdx.x;
     unsigned v[items];
@@ -410,11 +410,19 @@ template<int items>
 inline void select_long(const unsigned* keys, int n, unsigned* hist, unsigned* state,
                         int* selected, hipStream_t s, int rows=1) {
     const dim3 blocks((n+rows-1+256*items-1)/(256*items),rows);
-    refine<24,items><<<blocks,256,0,s>>>(keys,n,hist,state);
-    refine<16,items><<<blocks,256,0,s>>>(keys,n,hist,state);
-    refine<8,items><<<blocks,256,0,s>>>(keys,n,hist,state);
-    refine<0,items><<<blocks,256,0,s>>>(keys,n,hist,state);
-    refine<-8,items><<<blocks,256,0,s>>>(keys,n,hist,state);
+    if(rows>1 && (sb_mode&32)) {
+        refine<24,items><<<blocks,256,0,s>>>(keys,n,hist,state);
+        refine<16,items,2><<<blocks,256,0,s>>>(keys,n,hist,state);
+        refine<8,items,2><<<blocks,256,0,s>>>(keys,n,hist,state);
+        refine<0,items,2><<<blocks,256,0,s>>>(keys,n,hist,state);
+        refine<-8,items,2><<<blocks,256,0,s>>>(keys,n,hist,state);
+    } else {
+        refine<24,items><<<blocks,256,0,s>>>(keys,n,hist,state);
+        refine<16,items><<<blocks,256,0,s>>>(keys,n,hist,state);
+        refine<8,items><<<blocks,256,0,s>>>(keys,n,hist,state);
+        refine<0,items><<<blocks,256,0,s>>>(keys,n,hist,state);
+        refine<-8,items><<<blocks,256,0,s>>>(keys,n,hist,state);
+    }
     scatter_long<items><<<blocks,64,0,s>>>(keys,n,hist,state,selected);
 }
 
@@ -833,7 +841,7 @@ struct DSA {
         scoring.stop();
         if(sb_window && last>16384 && last<=350000) {
 
-            if(sb_mode&32) select_long<6>(keys,first,hist,state,selected,s,rows);
+            if(sb_mode&256) select_long<6>(keys,first,hist,state,selected,s,rows);
             else if(last<=131072) select_long<2>(keys,first,hist,state,selected,s,rows);
             else if(last<=262144) select_long<4>(keys,first,hist,state,selected,s,rows);
             else select_long<6>(keys,first,hist,state,selected,s,rows);
@@ -954,19 +962,6 @@ struct DSA {
                             scores, bins_out, bins_out + rows*bins, ids, pos+r+1, rows, s,
                             tiled_score, striped_radix, false);
         time_select.stop();
-                if(sb_events && sb_block_only && rows>1 && !sb_mode) {
-                    std::vector<int> v(rows*top);
-                    HIP_OK(hipMemcpyAsync(v.data(),ids,v.size()*sizeof(int),hipMemcpyDeviceToHost,s));
-                    HIP_OK(hipStreamSynchronize(s));
-                    for(int t=1;t<rows;t++) {
-                        int overlap=0,same=0;
-                        for(int j=0;j<top;j++) {
-                            int x=v[t*top+j]; auto a=v.begin()+(t-1)*top;
-                            same+=a[j]==x; overlap+=std::find(a,a+top,x)!=a+top;
-                        }
-                        std::cerr<<"OVERLAP "<<rows<<" "<<overlap<<" "<<same<<"\n";
-                    }
-                }
         SBTimer time_attention("attention",s);
                 attend_rows(bq + r*heads*dim, cache, ids, bo + r*heads*dim,
                             pos+r+1, rows, parts, available - rows*top, s,

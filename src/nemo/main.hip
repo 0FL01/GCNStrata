@@ -298,6 +298,7 @@ struct Block {
                 HIP_OK(hipGetLastError());
                 HIP_OK(hipEventRecord(fork->done,fork->stream));
             }
+            if (moe && fork && (sb_mode&128)) HIP_OK(hipStreamWaitEvent(s,fork->done,0));
             if (gdp) gdp->run(x,y,pos,s);
             else dsa->run(x,y,pos,s);
             HIP_OK(hipGetLastError());
@@ -324,6 +325,7 @@ struct Block {
                     moe->route_rows(shortcut,n,fork->stream);
                     HIP_OK(hipEventRecord(fork->done,fork->stream));
                 }
+                if(moe && (sb_mode&128)) HIP_OK(hipStreamWaitEvent(s,fork->done,0));
                 if(gdp) gdp->batch(x,y,pos,n,s);
                 else dsa->batch(x,y,pos,n,s);
                 *p={y,nullptr,mixer->write,mixer->retain};

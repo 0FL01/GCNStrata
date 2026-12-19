@@ -501,30 +501,12 @@ __global__ void project_rows(const Words* __restrict__ bank, const int* __restri
     __shared__ Panel panel;
     int t = threadIdx.x, k = blockIdx.y;
     int lane = t % lanes, row = blockIdx.x * tile<Up> + 2*(t / lanes);
-    int count=Grouped ? groups[k].count : 1;
-    if(!count) return;
-    int expert=Grouped ? groups[k].expert : ids[k];
-    int base = (expert*rows + row)*blocks + lane;
-    const auto* scales = reinterpret_cast<const unsigned char*>(bank + bank_blocks);
-
-    Words w[steps][2];
-    unsigned e[steps][2];
-#pragma unroll
-    for (int j = 0; j < steps; ++j) {
-#pragma unroll
-        for (int r = 0; r < 2; ++r) {
-            int i = base + r*blocks + j*lanes;
-            w[j][r] = bank[i];
-            e[j][r] = scales[i];
-        }
-    }
-    // Two output rows per lane. Hold the packed payload across matches;
-    // stage one activation at a time rather than spilling decoded weights.
-#pragma unroll 1
-    for(int m=0;m<count;m++) {
-    int slot=Grouped ? groups[k].slots[m] : k;
+    // Match decode's tile on singletons. Duplicate groups run one CTA
+    // per slot here: test whether the faster tile pays for repeated reads.
+    int slot=k;
+    int base = (ids[k]*rows + row)*blocks + lane;
     const auto& src = reinterpret_cast<const Panel*>(packed)[Up ? slot/picks : slot];
-    if(m) __syncthreads();
+    const auto* scales = reinterpret_cast<const unsigned char*>(bank + bank_blocks);
     // Keep input loads independent of the expert ID. Defer the LDS writes
     // until the streaming payload and exponent loads have been issued.
     Words first, second;
@@ -540,6 +522,17 @@ __global__ void project_rows(const Words* __restrict__ bank, const int* __restri
     }
     if (t < blocks) activation_scale = src.scale[t];
 
+    Words w[steps][2];
+    unsigned e[steps][2];
+#pragma unroll
+    for (int j = 0; j < steps; ++j) {
+#pragma unroll
+        for (int r = 0; r < 2; ++r) {
+            int i = base + r*blocks + j*lanes;
+            w[j][r] = bank[i];
+            e[j][r] = scales[i];
+        }
+    }
     __builtin_amdgcn_sched_barrier(0);
     if (t < 4*blocks) panel.digit[plane][col] = first;
     if constexpr (!Up) panel.digit[plane+2][col] = second;
@@ -579,7 +572,7 @@ __global__ void project_rows(const Words* __restrict__ bank, const int* __restri
         for (int r = 0; r < 2; ++r) y[slot*rows + row+r] = Up ? activate(v[r]) : v[r];
     }
 }
-}
+
 // One list per first occurrence. Source slots retain token-major order;
 // the final weighted sum therefore uses the original router order.
 
@@ -788,7 +781,7 @@ struct MoE {
         pack<latent/32,true><<<n*latent/64,64,0,s>>>(b.z,b.packed,mx_a8);
         if((sb_mode&1) && !mx_a8)
             mx_single::project_rows<true,false,true><<<dim3(hidden/mx_single::tile<true>,n*picks),mx_single::threads<true>,0,s>>>(
-                static_cast<const Words*>(up),nullptr,b.packed,b.h,b.groups);
+                static_cast<const Words*>(up),b.ids,b.packed,b.h,b.groups);
         else {
         auto u=mx_a8?mx_single::window<true,true>:mx_single::window<true,false>;
         u<<<dim3(2*hidden/mx_single::tile<true>,n*picks),128,0,s>>>(static_cast<const Words*>(up),b.groups,b.packed,b.h);
@@ -798,7 +791,7 @@ struct MoE {
         pack<hidden/32,true><<<n*picks*hidden/64,64,0,s>>>(b.h,b.packed,mx_a8);
         if((sb_mode&2) && !mx_a8)
             mx_single::project_rows<false,false,true><<<dim3(latent/mx_single::tile<false>,n*picks),mx_single::threads<false>,0,s>>>(
-                static_cast<const Words*>(down),nullptr,b.packed,b.rows,b.groups);
+                static_cast<const Words*>(down),b.ids,b.packed,b.rows,b.groups);
         else {
         auto d=mx_a8?mx_single::window<false,true>:mx_single::window<false,false>;
         d<<<dim3(2*latent/mx_single::tile<false>,n*picks),256,0,s>>>(static_cast<const Words*>(down),b.groups,b.packed,b.rows);
