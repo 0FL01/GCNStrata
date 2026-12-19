@@ -1112,7 +1112,7 @@ struct Session {
         while (!advance(short_ids)) {}
         for (int i=0;i<4;++i) decode(sample(0,1,0,7,0),false);
         rewind(0);
-        if (draft) draft->reset_policy();
+        if (draft) { draft->reset_policy(); draft->attempts=draft->accepted=0; }
     }
     int begin_prompt(const Tokens& ids) {
         int common=int(std::mismatch(tokens.begin(),tokens.end(),ids.begin(),ids.end()).first-tokens.begin());
