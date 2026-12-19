@@ -636,6 +636,21 @@ struct Session {
     // (has passed stages 0..2), tentative2 = guess one later (passed stage 0).
     const bool pipe3=chain && use_branch && split_head && use_mtp && !trace;
     int tentative2=-1;
+    const float cutoff=std::getenv("NEMO_SIBLING_GAP")?std::atof(std::getenv("NEMO_SIBLING_GAP")):1.5f;
+    int sibling=-1; bool check_next=false;
+    double alt_t=0; int checks=0, dis=0, wins=0, kept=0;
+    void backup_primary(int pos,bool save) {
+        using namespace dsa_detail;
+        auto& st=*stages[0]; st.select();
+        for(auto& b:st.blocks) if(b->dsa){
+            auto copy=[&](float* ptr,int stride){
+                HIP_OK(hipMemcpyAsync(ptr+(pos+save)*stride,ptr+(pos+!save)*stride,stride*sizeof(float),hipMemcpyDeviceToDevice,st.stream));
+            };
+            copy(b->dsa->cache,kv_stride); copy(b->dsa->index,index_stride);
+        }
+        HIP_OK(hipStreamSynchronize(st.stream));
+    }
+
     // The serve loop replies with a sampled token before decoding it; the
     // draft verdict for that token is recorded first, so counters still
     // describe every verified token in the reply that returns it.
@@ -691,6 +706,7 @@ struct Session {
         if (draft || state_test) previous=pinned+3*batch*wide;
     }
     ~Session() {
+        std::cerr<<"GD checks="<<checks<<" dis="<<dis<<" wins="<<wins<<" kept="<<kept<<" alt_ms="<<alt_t/std::max(1,wins)<<"\n";
         if (pinned) (void)hipHostFree(pinned);
         if (time_chain && rsn) std::cerr<<"pipe3 restart n="<<rsn<<" x: S0 "<<rs[0]/rsn<<" S1 "<<rs[1]/rsn<<" S2 "<<rs[2]/rsn<<" S3 "<<rs[3]/rsn<<" head "<<rs[4]/rsn<<" total "<<rs[5]/rsn<<'\n';
         if (time_chain && p3n) std::cerr<<"pipe3 steady n="<<p3n<<" A: S3 "<<p3[0]/p3n<<" head "<<p3[1]/p3n<<" | B: S1 "<<p3[2]/p3n<<" S2 "<<p3[3]/p3n<<" | C: draft "<<p3[4]/p3n<<" S0 "<<p3[5]/p3n<<" | total "<<p3[6]/p3n<<'\n';
@@ -791,7 +807,7 @@ struct Session {
     void discard() {
         if (pipe3) {
             for (int d=0;d<3;++d) stages[d]->flush_spec();
-            tentative=tentative2=-1;
+            tentative=tentative2=sibling=-1;check_next=false;
             return;
         }
         if (tentative<0) return;
@@ -1054,6 +1070,16 @@ struct Session {
         const bool hit=tentative>=0 && tentative==id;
         if (tentative>=0 && !std::exchange(observed,false)) draft->observe(hit);
         const int next=tentative2; // in flight at pos+1 (stage 0 done) when hit
+        bool recover=sibling>=0 && sibling==id && pos+2<ctx;
+        if (sibling>=0 && hit) {backup_primary(pos,false);++kept;}
+        if (recover) {
+            ++wins;
+            std::copy_n(slot_edge(0,pos+1),wide,slot_edge(0,pos));
+            for(auto& b:stages[0]->blocks) if(b->gdp)b->gdp->spec.pop_front();
+            stages[0]->commit_oldest();
+        }
+        sibling=-1;
+        const bool check=std::exchange(check_next,false) && pos>=80000;
         if (hit) for (int d=0;d<3;++d) stages[d]->commit_oldest();
         else for (int d=0;d<3;++d) stages[d]->flush_spec();
         tentative=tentative2=-1;
@@ -1068,6 +1094,7 @@ struct Session {
             if (spec) stages[d]->settle();
         };
         const bool speculate=draft->enabled() && pos+2<ctx;
+        bool do_check=false;
         if (hit && speculate && next>=0) {
             // Steady: A = id finishes; B = next crosses stages 1..2; C is drafted
             // from hidden[pos-1], id and B, and enters stage 0.
@@ -1087,8 +1114,29 @@ struct Session {
                 int g=ac_copy(id,next);
                 if (g<0) {
                     draft->step(previous,id,pos-1);
+                    if(check){
+                        ++checks;
+                        const int alt=draft->pick(pos-1);
+                        if(alt!=next){
+                            ++dis;
+                            backup_primary(pos+1,true);
+                            for(auto& b:stages[0]->blocks) if(b->gdp){
+                                auto& u=*b->gdp;
+                                if(u.spec.size()!=1)throw std::runtime_error("expected B");
+                                u.ring_speculate(); // reserve remaining bank but read parent
+                                u.read_history=u.history;u.read_matrix=u.matrix;
+                            }
+                            tc1=since();
+                            stages[0]->step(&alt,pos+1,1,nullptr,slot_edge(0,pos+2),true);
+                            stages[0]->settle(); tc2=since();sibling=alt;
+                            return -1;
+                        }
+                    }
+                    draft_head->pair=true;
                     draft->chain(next,pos);
                     g=draft->pick(pos);
+                    draft_head->pair=false;
+                    do_check=draft_head->gap<cutoff;
                 } else draft->append(previous,&id,pos-1,1); // also fences the stream
                 tc1=since();
                 run(0,g,pos+2,true); tc2=since();
@@ -1104,7 +1152,7 @@ struct Session {
             int g=-1;
             try { g=c_task.get(); } catch (...) { if (!failure) failure=std::current_exception(); }
             if (failure) { discard(); std::rethrow_exception(failure); }
-            tentative=next; tentative2=g;
+            tentative=next; tentative2=g;check_next=do_check;
             commit(&id,1,projected);
             if (time_chain) { ++p3n; p3[0]+=ta1; p3[1]+=ta2; p3[2]+=tb1; p3[3]+=tb2; p3[4]+=tc1; p3[5]+=tc2; p3[6]+=since(); }
             return;
@@ -1124,7 +1172,7 @@ struct Session {
         // stages 0..2; C (chained) follows B into stage 0.
         std::mutex lock;
         std::condition_variable changed;
-        int done=0, b_done=0;
+        int done=int(recover), b_done=0;
         bool drafted=false, failed=false;
         int b_guess=-1;
         auto wait=[&](auto pred) {
@@ -1158,7 +1206,10 @@ struct Session {
                 // would otherwise slow B's stage 0 on GPU 0 (restart -0.4 ms).
                 if (!wait([&]{return drafted && b_done>0;})) return -1;
                 draft->chain(b_guess,pos);
+                draft_head->pair=true;
                 const int g=draft->pick(pos);
+                draft_head->pair=false;
+                do_check=draft_head->gap<cutoff;
                 run(0,g,pos+2,true);
                 return g;
             } catch (...) { mark([&]{ failed=true; }); throw; }
@@ -1168,7 +1219,7 @@ struct Session {
         auto rms=[&]{ return std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-r0).count(); };
         double rt[6]={};
         try {
-            for (int d=0;d<4;++d) {
+            for (int d=int(recover);d<4;++d) {
                 if (d==2 && pipe_tail) stages[2]->range(id,pos,slot_edge(1,pos),slot_edge(2,pos),0,int(stages[2]->blocks.size()),false);
                 else run(d,id,pos,false);
                 rt[d]=rms();
@@ -1183,7 +1234,8 @@ struct Session {
         draft_head->restart=false;
         if (failure || failed) { discard(); if (failure) std::rethrow_exception(failure); throw std::runtime_error("pipelined draft failed"); }
         draft_head->restart=false;
-        tentative=b_guess; tentative2=g;
+        if(recover)alt_t+=rms();
+        tentative=b_guess; tentative2=g;check_next=do_check;
         commit(&id,1,projected);
         if (time_chain) { rt[5]=rms(); ++rsn; for (int i=0;i<6;++i) rs[i]+=rt[i]; }
     }
@@ -1414,6 +1466,7 @@ int main(int argc,char** argv) try {
     // reports print from destructors, so keep the orderly path for them.
     if (!session.time_chain) {
         // The Lookahead destructor's final counters (speculation.py checks them).
+        std::cerr<<"GD checks="<<session.checks<<" dis="<<session.dis<<" wins="<<session.wins<<" kept="<<session.kept<<"\n";
         if (session.draft) std::cerr<<"mtp_verified="<<session.draft->attempts<<" accepted="<<session.draft->accepted<<'\n';
         std::cerr.flush();
         std::fflush(stdout);

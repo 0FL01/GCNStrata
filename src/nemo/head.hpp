@@ -127,7 +127,25 @@ struct SplitHead {
 // target's live scores are never shared). Four equal shards: with three
 // tokens in flight stage 2 is split and GPU 2 has slack. Exact Q8 rows and
 // the same earliest-ID tie rule as SplitHead, so the proposal is unchanged.
+// Exact runner-up: each wave produced one winner. Only that winning
+// wave could hide a better runner-up than the other waves' maxima.
+namespace top_detail {
+template<int Size> __global__ void finish_pair(const float* raw,const Best* parts,Best* result){
+    int t=threadIdx.x;
+    Best first=parts[t];
+    for(int i=64;i<Size/256;i+=64) first=better(first,parts[i+t]);
+    first=fold(first);
+    Best next{-__builtin_inff(),vocab};
+    for(int i=t;i<Size/256;i+=64) if(parts[i].id!=first.id) next=better(next,parts[i]);
+    int base=(first.id&~1023)+(first.id&192)+t;
+    if(first.id>=0) for(int j=base;j<base+1024;j+=256) if(j!=first.id) next=better(next,{raw[j],j});
+    next=fold(next);
+    if(!t){ result[0]=first; result[1]=next; }
+}
+}
 struct DraftHead {
+    int second=-1; float gap=0;
+    bool pair=false;
     static constexpr int lexical=131072; // steady proposals score this many IDs
     static constexpr int parts=4;
     static constexpr int device[parts]={0,1,2,3};
@@ -205,7 +223,7 @@ struct DraftHead {
             }
             p.input=stage.global.alloc(width);
             p.scores=stage.global.alloc(count[i]);
-            p.picks=static_cast<top_detail::Best*>(stage.global.reserve((count[i]/256+1)*sizeof(top_detail::Best)));
+            p.picks=static_cast<top_detail::Best*>(stage.global.reserve((count[i]/256+2)*sizeof(top_detail::Best)));
             HIP_OK(hipStreamCreateWithFlags(&p.stream,hipStreamNonBlocking));
         }
         for (int i:{1,2}) {
@@ -217,9 +235,9 @@ struct DraftHead {
             HIP_OK(hipMemcpy(x.w,raw+size_t(first[i])*row,bytes,hipMemcpyHostToDevice));
             repack_plane(x.w,bytes,width,count[i]);
             x.scores=stage.global.alloc(count[i]);
-            x.picks=static_cast<top_detail::Best*>(stage.global.reserve((count[i]/256+1)*sizeof(top_detail::Best)));
+            x.picks=static_cast<top_detail::Best*>(stage.global.reserve((count[i]/256+2)*sizeof(top_detail::Best)));
         }
-        HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),width*4+parts*sizeof(*best),hipHostMallocPortable));
+        HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),width*4+2*parts*sizeof(*best),hipHostMallocPortable));
         best=reinterpret_cast<top_detail::Best*>(pinned+width);
     }
     ~DraftHead() {
@@ -248,10 +266,13 @@ struct DraftHead {
             q8_plane(w,p.input,scores,width,n,p.stream);
             top_detail::reduce<<<n/1024,256,0,p.stream>>>(scores,picks);
             auto* result=picks+n/256;
-            if (full) top_detail::finish<65536><<<1,64,0,p.stream>>>(picks,result);
+            if(pair){
+                if(full) top_detail::finish_pair<65536><<<1,64,0,p.stream>>>(scores,picks,result);
+                else top_detail::finish_pair<small><<<1,64,0,p.stream>>>(scores,picks,result);
+            } else if (full) top_detail::finish<65536><<<1,64,0,p.stream>>>(picks,result);
             else top_detail::finish<small><<<1,64,0,p.stream>>>(picks,result);
             HIP_OK(hipGetLastError());
-            HIP_OK(hipMemcpyAsync(best+i,result,sizeof(*best),hipMemcpyDeviceToHost,p.stream));
+            HIP_OK(hipMemcpyAsync(best+2*i,result,(pair?2:1)*sizeof(*best),hipMemcpyDeviceToHost,p.stream));
         }
         for (int i=0;i<parts;++i) {
             if (restart && host_of[i]!=device[i]) continue;
@@ -260,10 +281,16 @@ struct DraftHead {
         }
         int winner=0;
         for (int i=0;i<parts;++i) {
-            if (best[i].id<0 || best[i].id>=n) throw std::runtime_error("invalid draft scores");
-            if (best[i].score>best[winner].score) winner=i;
+            if (best[2*i].id<0 || best[2*i].id>=n) throw std::runtime_error("invalid draft scores");
+            if (best[2*i].score>best[2*winner].score) winner=i;
         }
-        if (!full) return lex[size_t(winner)*small+best[winner].id];
-        return first[winner]+best[winner].id;
+        if(pair){
+            int k=2*winner+1;
+            for(int j=0;j<parts;++j) if(j!=winner && (best[2*j].score>best[k].score || (best[2*j].score==best[k].score && 2*j<k))) k=2*j;
+            second=full ? first[k/2]+best[k].id : lex[size_t(k/2)*small+best[k].id];
+            gap=best[2*winner].score-best[k].score;
+        }
+        if (!full) return lex[size_t(winner)*small+best[2*winner].id];
+        return first[winner]+best[2*winner].id;
     }
 };
