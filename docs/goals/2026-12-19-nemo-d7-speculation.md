@@ -222,3 +222,10 @@ Long-context mean 159.05 → 160.56 t/s (+0.95%); short −0.3…−0.6%.
 - Copy spans (causal exact most-recent-match, Copy12): 32 OpenCode replies 36.9K positions → 4398 offers, 4063 correct; reasoning 356 offers (median correct run 4), tool calls 4011 (median run 9, max 132; 2650 tokens in runs ≥16). **Freezing the source cursor** after a match instead of re-resolving the suffix every token extends correct spans to 531 tokens (shell calls) / 213 (CP 0010). Copy12→8→6: 4063→5239→6192 correct, precision 92.4→89.5→84.7%. RAM is not a constraint (≈22 MB per 350K request).
 - Workload projection (32 replies, optimistic bursts): Copy12 6.05, Copy8 6.04 ms/token (+2.5–2.7%). Restart-only batching would need below-single-row stage prices for +8% → closed. +8% on the representative workload is limited by coverage, not kernel cost.
 - Gravedigger: depth-2/3 MTP chains stay closed (conditional decay unchanged); R3 Top-2 reopens only as a cheap composition; **frozen-source traversal reopens** (generic one-token suffix substitution stays closed); R1/R6 scheduling constraints still bind.
+
+### SB3 — kernel iteration 3 (agent SB, `2248e65c`, final)
+
+- Best forward ratios at 90K: **n=2 1.298×, n=3 1.522×, n=4 1.749×** (9.22/11.97/14.03/16.13 ms; windows incl. head 9.65/12.51/14.65/16.83); 138K 1.307/1.532/1.768×. 87 more first-window comparisons bitwise exact.
+- Second-row cost per stage (90K, µs): S0 +628, S1 +749, S2 +749, S3 +632; GDP+MoE blocks +280…+420 each (route and main streams compete: recurrence 47→81, GDP output 20→34, router 54→77, MX up/down 44→64/46→72), DSA blocks +185…+225. Concurrency preserved; no large exposed join gap.
+- Tried: paired radix histogram (neutral), two-query shared-LDS attention (107→161 µs, spills), explicit MX up→act→down fusion per routed slot (n=2 forward 12.0→17.9 ms), shared router gate weights + GDP output specialisation (moves contention), spill-free batched head (n=2/3/4 shard 327/403/488 µs, 653/530/439 GB/s).
+- Remaining to the +8% pipelined break-even: −1.18…−1.37 ms per n=2 forward, −1.95…−2.32 ms per n=3.
