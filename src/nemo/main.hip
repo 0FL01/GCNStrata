@@ -1080,6 +1080,9 @@ struct Session {
         }
         sibling=-1;
         const bool check=std::exchange(check_next,false) && pos>=80000;
+        // A chained proposal is checked one cycle later. Below the gate,
+        // project only the winner (also when the cutoff disables siblings).
+        const bool need_gap=pos+1>=80000 && cutoff>0;
         if (hit) for (int d=0;d<3;++d) stages[d]->commit_oldest();
         else for (int d=0;d<3;++d) stages[d]->flush_spec();
         tentative=tentative2=-1;
@@ -1132,11 +1135,11 @@ struct Session {
                             return -1;
                         }
                     }
-                    draft_head->pair=true;
+                    draft_head->pair=need_gap;
                     draft->chain(next,pos);
                     g=draft->pick(pos);
                     draft_head->pair=false;
-                    do_check=draft_head->gap<cutoff;
+                    do_check=need_gap && draft_head->gap<cutoff;
                 } else draft->append(previous,&id,pos-1,1); // also fences the stream
                 tc1=since();
                 run(0,g,pos+2,true); tc2=since();
@@ -1206,10 +1209,10 @@ struct Session {
                 // would otherwise slow B's stage 0 on GPU 0 (restart -0.4 ms).
                 if (!wait([&]{return drafted && b_done>0;})) return -1;
                 draft->chain(b_guess,pos);
-                draft_head->pair=true;
+                draft_head->pair=need_gap;
                 const int g=draft->pick(pos);
                 draft_head->pair=false;
-                do_check=draft_head->gap<cutoff;
+                do_check=need_gap && draft_head->gap<cutoff;
                 run(0,g,pos+2,true);
                 return g;
             } catch (...) { mark([&]{ failed=true; }); throw; }
