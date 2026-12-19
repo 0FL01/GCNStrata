@@ -1,6 +1,6 @@
 # D5 — NemoChonk single-stream decode on four gfx906: map and routes
 
-Status: opened 2026-12-18 UTC. D5a deployed 21:15 UTC (`566f2cde`), D5b 23:15 UTC (`ea8f5a01`), D5c 2026-12-19 01:08 UTC (`0a835902`, three tokens in flight), D5e 04:02 UTC (`7c018ec4`), **D5h deployed 06:52 UTC** (`dd731f2d`, ELF `76776445`, tag `nemo-mc-76776445-20261219-d5h`); outputs bitwise equal to D4. Real High decode 5.11–5.23 ms/token (191–196 t/s). Next candidate D5i = D5h + `8067de92` (early gate loads, +0.2/+0.6%).
+Status: opened 2026-12-18 UTC. D5a deployed 21:15 UTC (`566f2cde`), D5b 23:15 UTC (`ea8f5a01`), D5c 2026-12-19 01:08 UTC (`0a835902`, three tokens in flight), D5e 04:02 UTC (`7c018ec4`), **D5h deployed 06:52 UTC** (`dd731f2d`, ELF `76776445`, tag `nemo-mc-76776445-20261219-d5h`); outputs bitwise equal to D4. Real High decode 5.11–5.23 ms/token (191–196 t/s). Production restored on D5h 06:59 UTC after the last lab window.
 
 ## Continuation pointers (for a new session)
 
@@ -143,3 +143,4 @@ The depth-1 MTP chain keeps two tokens in flight; a hit cycle is bounded by (pre
 - Agent SK (stage critical path): early gate/weight loads in GDP prepare/quad_step +0.2/+0.6% exact (`8067de92`, not yet shipped); a 1024-thread striped update_norm was slower and changed digests (rejected).
 - NEMO_MICRO only accepts ≤128 or 256 — no cheap prefill pipeline-fill knob.
 - Remaining limits: hit cycle ≈3.6 ms is bounded by slot A (S2 tail 1.23 + S3 2.04 + head 0.36) — dependency-bound with GPUs idle ~1/3 of the cycle; misses ≈8.9 ms (4 serial stages); stage kernels ≈80% of bandwidth. 200+ t/s on real tasks now needs ≈−0.2 ms/token more: stage kernel efficiency, better chained acceptance, or a cheaper restart.
+- Re-measured on D5h (2 alternating rounds): D5i = D5h + early gate loads 178.1/161.8 → 178.3/162.0 t/s (noise; kept on `research/nemo-d5`, not shipped); kernel relay instead of SDMA for the head inputs, draft/target picks and top-k shortlist copies +0.5% at 42, 0% at 8K (noise; not committed).
