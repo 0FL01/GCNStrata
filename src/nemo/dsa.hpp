@@ -833,7 +833,8 @@ struct DSA {
         scoring.stop();
         if(sb_window && last>16384 && last<=350000) {
 
-            if(last<=131072) select_long<2>(keys,first,hist,state,selected,s,rows);
+            if(sb_mode&32) select_long<6>(keys,first,hist,state,selected,s,rows);
+            else if(last<=131072) select_long<2>(keys,first,hist,state,selected,s,rows);
             else if(last<=262144) select_long<4>(keys,first,hist,state,selected,s,rows);
             else select_long<6>(keys,first,hist,state,selected,s,rows);
             return;
@@ -953,9 +954,23 @@ struct DSA {
                             scores, bins_out, bins_out + rows*bins, ids, pos+r+1, rows, s,
                             tiled_score, striped_radix, false);
         time_select.stop();
+                if(sb_events && sb_block_only && rows>1 && !sb_mode) {
+                    std::vector<int> v(rows*top);
+                    HIP_OK(hipMemcpyAsync(v.data(),ids,v.size()*sizeof(int),hipMemcpyDeviceToHost,s));
+                    HIP_OK(hipStreamSynchronize(s));
+                    for(int t=1;t<rows;t++) {
+                        int overlap=0,same=0;
+                        for(int j=0;j<top;j++) {
+                            int x=v[t*top+j]; auto a=v.begin()+(t-1)*top;
+                            same+=a[j]==x; overlap+=std::find(a,a+top,x)!=a+top;
+                        }
+                        std::cerr<<"OVERLAP "<<rows<<" "<<overlap<<" "<<same<<"\n";
+                    }
+                }
         SBTimer time_attention("attention",s);
                 attend_rows(bq + r*heads*dim, cache, ids, bo + r*heads*dim,
-                            pos+r+1, rows, parts, available - rows*top, s);
+                            pos+r+1, rows, parts, available - rows*top, s,
+                            narrow && (sb_mode&16) ? 2 : mqa_heads);
         time_attention.stop();
             }
         }

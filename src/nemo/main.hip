@@ -54,6 +54,8 @@ const int tile_rows = [] {
 constexpr size_t scratch_words = 32000000;
 // Research path, enabled only inside the SB replay command.
 inline thread_local bool sb_window=false;
+// Replay ablations: grouped MX up/down, fixed Q8, streamed head, MQA, radix.
+inline thread_local int sb_mode=0;
 struct SBEvents {
     struct Item { hipEvent_t a,b; const char* name; } items[64];
     int used=0;

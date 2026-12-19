@@ -312,6 +312,40 @@ __device__ __forceinline__ void narrow_rows(const I* __restrict__ w, const I* __
     }
 }
 
+// For 128 blocks the dynamic loop takes four pairs of barriers and only
+// 384 CTAs. Issue all four stripes before waiting on a single LDS panel.
+template<int T,int K>
+__global__ void fixed(const I* __restrict__ w,const I* __restrict__ a,float* y,int M) {
+    constexpr int P=K/32;
+    __shared__ I panel[2*K*T];
+    __shared__ float sc[K*T];
+    int tid=threadIdx.x,l=tid%32,r=blockIdx.x*8+tid/32;
+    I lo[P],hi[P]; __half d[P];
+#pragma unroll
+    for(int j=0;j<P;j++) {
+        int i=r*K+l+32*j;
+        lo[j]=w[i]; hi[j]=w[M*K+i]; d[j]=reinterpret_cast<const __half*>(w+2*M*K)[i];
+    }
+#pragma unroll
+    for(int i=tid;i<K*T;i+=256) {
+        panel[2*i]=a[2*i]; panel[2*i+1]=a[2*i+1];
+        sc[i]=reinterpret_cast<const float*>(a+2*K*T)[i];
+    }
+    __syncthreads();
+#pragma unroll
+    for(int t=0;t<T;t++) {
+        float z=0;
+#pragma unroll
+        for(int j=0;j<P;j++) {
+            int k=t*K+l+32*j;
+            z=update(lo[j],hi[j],__half2float(d[j]),panel[2*k],panel[2*k+1],sc[k],z);
+        }
+#pragma unroll
+        for(int b=16;b;b/=2) z+=__shfl_xor(z,b,64);
+        if(!l) y[t*M+r]=z;
+    }
+}
+
 template<int T>
 __global__ void narrow(const I* w,const I* a,float* y,int K,int M) {
     narrow_rows<T>(w,a,y,K,M,blockIdx.x*8);
@@ -322,6 +356,10 @@ void project(const void* w, const float* x, float* y, int in, int out, int n, hi
     if (sb_window && n>=2 && n<=8) {
         unsigned* a=workspace(s);
         encode<<<(n*B+15)/16,128,0,s>>>(reinterpret_cast<const F*>(x),a,n*B);
+#define FIX(T,K) case T: fixed<T,K><<<out/8,256,0,s>>>(static_cast<const I*>(w),reinterpret_cast<I*>(a),y,out); return;
+        if((sb_mode&4) && B==128 && out%8==0) switch(n) { FIX(2,128) FIX(3,128) FIX(4,128) }
+        if((sb_mode&64) && B==96 && out%8==0) switch(n) { FIX(2,96) FIX(3,96) FIX(4,96) }
+#undef FIX
 #define LAUNCH(T) case T: narrow<T><<<(out+7)/8,256,0,s>>>(static_cast<const I*>(w),reinterpret_cast<I*>(a),y,B,out); return;
         switch(n) { SB_WIDTHS(LAUNCH) }
 #undef LAUNCH

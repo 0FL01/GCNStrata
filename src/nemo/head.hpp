@@ -32,6 +32,34 @@ __global__ void head_window(const plane_detail::Pair* q,const plane_detail::Inpu
 #pragma unroll
     for(int t=0;t<T;t++) store_tile(sum[t],y+t*M,row,lane);
 }
+template<int T>
+__global__ void head_stream(const plane_detail::Pair* __restrict__ q,
+                            const plane_detail::Inputs* __restrict__ x,float* y) {
+    using namespace plane_detail;
+    constexpr int N=width/8,M=vocab/4;
+    int lane=threadIdx.x%64,row=blockIdx.x*16+4*(threadIdx.x/64);
+    float sum[T][4]={};
+#pragma unroll
+    for(int b=0;b<N;b+=64) {
+        Octet w[4]; __half scales[4];
+        load_pairs(q,scale_tail(q,M,N),N,row,b+lane,w,scales);
+#pragma unroll
+        for(int t=0;t<T;t++) {
+            Inputs a=x[t*N+b+lane];
+            float v[4]={};
+#pragma unroll
+            for(int j=0;j<8;j++) {
+#pragma unroll
+                for(int r=0;r<4;r++) v[r]=fmaf(float(w[r][j]),a[j],v[r]);
+            }
+#pragma unroll
+            for(int r=0;r<4;r++) sum[t][r]=fmaf(__half2float(scales[r]),v[r],sum[t][r]);
+        }
+        __builtin_amdgcn_sched_barrier(0);
+    }
+#pragma unroll
+    for(int t=0;t<T;t++) store_tile(sum[t],y+t*M,row,lane);
+}
 struct SplitHead {
     static constexpr int rows=vocab/4;
     static_assert(vocab % 4 == 0 && rows % 1024 == 0 && width % 32 == 0);

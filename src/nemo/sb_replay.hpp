@@ -33,6 +33,14 @@ void sb_replay(Session& z,const Tokens& ids) {
     resource("head",1,plane_detail::streamed<384>,256);
     resource("mx_up",0,(moe_detail::mx_a8?moe_detail::mx_single::window<true,true>:moe_detail::mx_single::window<true,false>),128);
     resource("mx_down",0,(moe_detail::mx_a8?moe_detail::mx_single::window<false,true>:moe_detail::mx_single::window<false,false>),256);
+    resource("pair_up",0,(moe_detail::mx_single::project_rows<true,false,true>),128);
+    resource("pair_down",0,(moe_detail::mx_single::project_rows<false,false,true>),256);
+#define NEW(T) resource("fixed128",T,(q8i::fixed<T,128>),256); resource("fixed96",T,(q8i::fixed<T,96>),256); resource("stream",T,head_stream<T>,256);
+    NEW(2) NEW(3) NEW(4)
+#undef NEW
+    resource("scores",2,dsa_detail::score_long<2>,128);
+    resource("mqa",2,dsa_detail::attend_mqa<2>,64);
+    resource("radix",6,(dsa_detail::refine<16,6>),256);
     z.stages[0]->select(); SBEvents events;
     std::vector<float> logits(8*vocab),gold(8*vocab),hidden(8*width);
     std::vector<std::vector<float>> states(9);
@@ -53,7 +61,11 @@ void sb_replay(Session& z,const Tokens& ids) {
     };
     using Clock=std::chrono::steady_clock;
     auto us=[](auto t){return std::chrono::duration<double,std::micro>(Clock::now()-t).count();};
-    for(int n=1;n<=8;n++) {
+    const char* modes=std::getenv("NEMO_SB_MODES");
+    std::istringstream variants(modes?modes:"0");
+    while(variants>>sb_mode) {
+    std::cerr<<"MODE "<<sb_mode<<"\n";
+    for(int n=1;n<=(modes?4:8);n++) {
         sb_window=n>1;
         int windows=std::min(40,int(ids.size())/n);
         z.stages[0]->select();
@@ -86,7 +98,10 @@ void sb_replay(Session& z,const Tokens& ids) {
                 HIP_OK(hipMemcpyAsync(inputs[d],out,n*width*4,hipMemcpyHostToDevice,s));
                 if(n==1) q8_plane(p.w,inputs[d],scores[d],width,M,s);
 #define HEAD(T) case T: head_window<T><<<M/8,256,0,s>>>(static_cast<const plane_detail::Pair*>(p.w),reinterpret_cast<const plane_detail::Inputs*>(inputs[d]),scores[d]); break;
+#define STREAM(T) case T: head_stream<T><<<M/16,256,0,s>>>(static_cast<const plane_detail::Pair*>(p.w),reinterpret_cast<const plane_detail::Inputs*>(inputs[d]),scores[d]); break;
+                else if((sb_mode&8) && n<=4) switch(n) { STREAM(2) STREAM(3) STREAM(4) }
                 else switch(n) { SB_WIDTHS(HEAD) }
+#undef STREAM
 #undef HEAD
             }
             auto* best=reinterpret_cast<top_detail::Best*>(edge(0));
@@ -120,5 +135,7 @@ void sb_replay(Session& z,const Tokens& ids) {
         z.tokens.push_back(ids[0]); // force restore even though replay bypasses commit()
         z.rewind(base);
     }
+    }
+    sb_mode=0;
     sb_window=false;
 }
