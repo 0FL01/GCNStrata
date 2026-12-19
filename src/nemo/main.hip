@@ -606,6 +606,7 @@ struct Session {
         if (pipe3) {
             if (!draft || !draft_head) throw std::runtime_error("NEMO_PIPE3 needs NEMO_MTP and the split head");
             for (int d=0;d<3;++d) stages[d]->ring_init();
+            draft->backoff=false; // 16K: 114.9 -> 128.3 t/s, identical tokens
         }
         if (!split && (top_detail::enabled || cdf_detail::enabled || topk_detail::enabled)) {
             stages[3]->select();

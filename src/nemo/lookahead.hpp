@@ -59,8 +59,13 @@ struct Lookahead {
         std::cerr<<"mtp_verified="<<attempts<<" accepted="<<accepted<<'\n';
     }
     void reset_policy() { window=hits=cooldown=0; }
+    // Cooldown pauses drafting when the miss path costs more than plain
+    // decode. With three tokens in flight a restart (~9.7 ms) is no dearer
+    // than a non-speculative step (~10.3 ms): the session turns it off.
+    bool backoff=true;
     void observe(bool hit) {
         ++attempts; accepted+=hit; hits+=hit;
+        if (!backoff) return;
         if (++window==16) {
             if (hits<6) cooldown=64;
             hits=window=0;
