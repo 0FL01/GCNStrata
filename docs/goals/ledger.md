@@ -98,6 +98,18 @@ Python Tekken BPE re-tokenized the whole history per request (render 0.05–0.8 
 
 D5h, real OpenCode prompts 90K/138K, API sampling: stage 2.02 → 2.45 ms, MTP draft 1.18 → 1.67 ms, steady cycle 3.62 → 4.42 ms, restart 8.7 → 10.28 ms. Isolated single-row top-2048 selection 0.129 ms at 110K (0.324 at 350K) in 12 dependent launches; index scoring ~30–35 µs. Striped histogram for single long rows (Gravedigger `gd6_rank`) exact but only +0.25–0.5% end to end. `sample()` with the full-vocabulary CDF at T=1: 0.10 ms per token (not a lever). Gravedigger D6: G16 A8 Down-only / layer subset WATCH, Up-only and prefill-only KEEP CLOSED, INT8 index REFRAME (numerical), E4M3 KV KEEP CLOSED standalone, seed coupling / four in flight / replace-on-disagree / pre-start KEEP CLOSED, top-2 WATCH.
 
+### H-nemo-d6-delta-prompt — send only the suffix (deployed in D6c)
+
+`ca142c22` + `839cd26a`: the adapter mirrors the engine's committed tokens and sends `K <keep> <crc32> <adler32> <suffix>` for a common prefix ≥ 4096; mismatch or a longer keep than the engine holds → `STALE` → full P. 138K prompt continuation 0.375 → 0.313 s with identical state digest and sampled continuation; STALE fallback 0.343 s. Qualification caught the first version answering ERR (fatal in the adapter) after a raw `R` from lab tools.
+
+### H-nemo-d6-acceptance — where reasoning drafts miss, and copy drafts
+
+Real OpenCode reasoning at 90–138K, T=1 (3565 positions): accepted .624; target-argmax ceiling .862 (13.8 points pure sampling noise); fresh MTP .690 (16.9-point gap to the target argmax is draft-model quality, not addressable without changing the MTP); chained vs fresh 6.6 points; lexical half 0.06; top-2/4 coverage .744/.842; second candidate only where the MTP margin < 1 (25% of positions) would add ~5.8 points but needs an extra branch (WATCH). Copy drafts at ≥ 80K (`579c4523`): continuation of the most recent earlier 12-token match replaces the steady chained proposal: real 90K 155.8 → 161.7 t/s in 1024-token pairs and 162.9 → 176.9 t/s (acceptance .667 → .736) in 512-token qualification, 138K neutral-to-+0.6%, short contexts unchanged, identical digests. Deployed in D6c.
+
+### H-nemo-d6-ab-method — comparing releases on real OpenCode work
+
+Live OpenCode runs cannot be paired: the server's random tool-call ids enter the next request body, and client tools are themselves nondeterministic (a parallel grep returned identical lines in a different order at request 3). Method that works: capture one run's request bodies, derive the seed from the body (lab-only `NEMO_LAB_SEED`, ids stripped) and replay the sequence against each build; bitwise-identical engines regenerate exactly the captured replies, so restores, caches and delta prompts behave as live and the time difference is server speed only.
+
 ## Qwen4 decision ledger (previous objective)
 
 
