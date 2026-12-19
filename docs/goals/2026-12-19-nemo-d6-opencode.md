@@ -1,6 +1,6 @@
 # D6 — wall time / TTCR of real OpenCode work (max reasoning, 80–140K+)
 
-Status: opened 2026-12-19 08:15 UTC. Baseline: production D5h (`dd731f2d`, ELF `76776445`). **D6b deployed 10:53 UTC** (`73d4689d`, ELF `0f3d86eb`, tag `nemo-mc-0f3d86eb-20261219-d6b`; outputs bitwise identical to D5h). Branch `research/nemo-d6`.
+Status: opened 2026-12-19 08:15 UTC. Baseline: production D5h (`dd731f2d`, ELF `76776445`). D6b deployed 10:53 UTC (`73d4689d`, ELF `0f3d86eb`); **D6c deployed 14:12 UTC** (`839cd26a`, ELF `f680ffc3`, tag `nemo-mc-f680ffc3-20261219-d6c`: + delta prompts, copy drafts); outputs bitwise identical to D5h. Branch `research/nemo-d6`.
 
 ## Assignment (verbatim summary)
 
