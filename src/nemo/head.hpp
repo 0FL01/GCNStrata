@@ -128,6 +128,7 @@ struct SplitHead {
 // tokens in flight stage 2 is split and GPU 2 has slack. Exact Q8 rows and
 // the same earliest-ID tie rule as SplitHead, so the proposal is unchanged.
 struct DraftHead {
+    static constexpr int lexical=131072; // steady proposals score this many IDs
     static constexpr int parts=4;
     static constexpr int device[parts]={0,1,2,3};
     static constexpr int first[parts]={0,65536,131072,196608};
@@ -147,15 +148,51 @@ struct DraftHead {
     struct Extra { void* w=nullptr; float* scores=nullptr; top_detail::Best* picks=nullptr; } extra[parts];
     static constexpr int host_of[parts]={0,0,3,3};
     bool restart=false; // set by the session around picks made during a restart
+    // Steady (chained) proposals score a lexical half of the vocabulary: every
+    // ASCII token first, then the others by ID (priority i vs 8i), 131072 IDs
+    // in ascending order, a quarter per GPU. Restarts keep the full vocabulary;
+    // verification and the target are untouched. Any committed token outside
+    // the half (other scripts: Cyrillic, CJK, ...) switches steady proposals
+    // back to the full vocabulary for the next `window` tokens.
+    static constexpr int small=lexical/4, window=64;
+    std::vector<int> lex;
+    std::vector<unsigned char> inlex;
+    int foreign=window;
+    void note(const int* ids, int n) {
+        for (int i=0;i<n;++i) {
+            if (ids[i]<0 || ids[i]>=vocab || !inlex[ids[i]]) foreign=window;
+            else if (foreign) --foreign;
+        }
+    }
+    void* shortw[parts]={};
     DraftHead(Model& model, std::array<std::unique_ptr<Stage>,4>& stages) {
         constexpr size_t row=width/32*sizeof(QBlock);
         if (model.bytes("output.weight")!=size_t(vocab)*row) throw std::runtime_error("invalid head");
         auto* raw=static_cast<const unsigned char*>(model.data("output.weight"));
+        {
+            const auto& ascii=model.ascii_tokens();
+            if (ascii.size()!=size_t(vocab)) throw std::runtime_error("missing token table");
+            std::vector<int> order(vocab);
+            std::iota(order.begin(),order.end(),0);
+            auto key=[&](int i){ return ascii[i] ? int64_t(i) : int64_t(i)*8; };
+            std::stable_sort(order.begin(),order.end(),[&](int a,int b){ return key(a)<key(b); });
+            lex.assign(order.begin(),order.begin()+lexical);
+            std::sort(lex.begin(),lex.end());
+            inlex.assign(vocab,0);
+            for (int id:lex) inlex[id]=1;
+        }
         for (int i=0;i<parts;++i) {
             auto& stage=*stages[device[i]];
             stage.select();
             auto& p=part[i];
             const size_t bytes=size_t(count[i])*row;
+            {
+                std::vector<unsigned char> data(size_t(small)*row);
+                for (int j=0;j<small;++j) std::memcpy(data.data()+size_t(j)*row,raw+size_t(lex[i*small+j])*row,row);
+                shortw[i]=stage.global.reserve(data.size());
+                HIP_OK(hipMemcpy(shortw[i],data.data(),data.size(),hipMemcpyHostToDevice));
+                repack_plane(shortw[i],data.size(),width,small);
+            }
             p.w=stage.global.reserve(bytes);
             HIP_OK(hipMemcpy(p.w,raw+size_t(first[i])*row,bytes,hipMemcpyHostToDevice));
             repack_plane(p.w,bytes,width,count[i]);
@@ -188,6 +225,8 @@ struct DraftHead {
     int project(const float* hidden, hipStream_t source) {
         HIP_OK(hipMemcpyAsync(pinned,hidden,width*4,hipMemcpyDeviceToHost,source));
         HIP_OK(hipStreamSynchronize(source));
+        const bool full=restart || foreign>0;
+        const int n=full ? count[0] : small;
         constexpr int order[parts]={0,3,1,2}; // host parts load their input first
         for (int i:order) {
             const bool moved=restart && host_of[i]!=device[i];
@@ -198,10 +237,12 @@ struct DraftHead {
             float* scores=moved ? extra[i].scores : part[i].scores;
             top_detail::Best* picks=moved ? extra[i].picks : part[i].picks;
             if (!moved) HIP_OK(hipMemcpyAsync(p.input,pinned,width*4,hipMemcpyHostToDevice,p.stream));
-            q8_plane(w,p.input,scores,width,count[i],p.stream);
-            top_detail::reduce<<<count[i]/1024,256,0,p.stream>>>(scores,picks);
-            auto* result=picks+count[i]/256;
-            top_detail::finish<65536><<<1,64,0,p.stream>>>(picks,result);
+            if (!full) w=shortw[i];
+            q8_plane(w,p.input,scores,width,n,p.stream);
+            top_detail::reduce<<<n/1024,256,0,p.stream>>>(scores,picks);
+            auto* result=picks+n/256;
+            if (full) top_detail::finish<65536><<<1,64,0,p.stream>>>(picks,result);
+            else top_detail::finish<small><<<1,64,0,p.stream>>>(picks,result);
             HIP_OK(hipGetLastError());
             HIP_OK(hipMemcpyAsync(best+i,result,sizeof(*best),hipMemcpyDeviceToHost,p.stream));
         }
@@ -212,9 +253,10 @@ struct DraftHead {
         }
         int winner=0;
         for (int i=0;i<parts;++i) {
-            if (best[i].id<0 || best[i].id>=count[i]) throw std::runtime_error("invalid draft scores");
+            if (best[i].id<0 || best[i].id>=n) throw std::runtime_error("invalid draft scores");
             if (best[i].score>best[winner].score) winner=i;
         }
+        if (!full) return lex[size_t(winner)*small+best[winner].id];
         return first[winner]+best[winner].id;
     }
 };

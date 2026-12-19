@@ -14,11 +14,14 @@ struct Model {
             throw std::runtime_error("Nemo: expected GGUF v3");
         const auto count = h.read<uint64_t>();
         if (count != 1139) throw std::runtime_error("Nemo: expected 1139 tensors");
-        metadata(h);
+        metadata(h, ascii_);
         directory(h, count);
         validate_shapes();
     }
 
+    // Tokens whose GPT-2 byte-level string decodes to ASCII bytes only
+    // (special tokens count as ASCII), as tools/nemo_oracle Tekken.raw.
+    const std::vector<uint8_t>& ascii_tokens() const { return ascii_; }
     const void* data(const std::string& full_name) const {
         return file_.base + start + lookup(full_name).offset;
     }
@@ -77,7 +80,25 @@ private:
         }
     };
 
-    static void metadata(Header& h) {
+    std::vector<uint8_t> ascii_;
+    // Inverse GPT-2 bytes_to_unicode: code points 33..126 are themselves,
+    // 256..289 stand for bytes 0..32 and 127; everything else is >= 128.
+    static bool ascii_token(std::string_view s) {
+        for (size_t i = 0; i < s.size();) {
+            const unsigned char c = s[i];
+            uint32_t cp; int n;
+            if (c < 0x80) { cp = c; n = 1; }
+            else if ((c >> 5) == 6) { cp = c & 0x1f; n = 2; }
+            else if ((c >> 4) == 14) { cp = c & 0x0f; n = 3; }
+            else { cp = c & 0x07; n = 4; }
+            if (i + n > s.size()) return false;
+            for (int k = 1; k < n; ++k) cp = (cp << 6) | (static_cast<unsigned char>(s[i+k]) & 0x3f);
+            i += n;
+            if (!((cp >= 33 && cp <= 126) || (cp >= 256 && cp <= 289))) return false;
+        }
+        return true;
+    }
+    static void metadata(Header& h, std::vector<uint8_t>& ascii) {
         using Type = strata::MetaType;
         struct Strings { uint64_t count; };
         using Value = std::variant<uint32_t, float, std::string_view, Strings>;
@@ -148,7 +169,12 @@ private:
             else {
                 const auto n = std::get<Strings>(v).count;
                 ok = type == Type::ARRAY && h.read<Type>() == Type::STRING && h.read<uint64_t>() == n;
-                if (ok) for (size_t j = 0; j < n; ++j) h.str();
+                const bool tokens = key == "tokenizer.ggml.tokens";
+                if (ok && tokens) ascii.assign(n, 1);
+                if (ok) for (size_t j = 0; j < n; ++j) {
+                    const auto text = h.str();
+                    if (tokens && j >= 1000) ascii[j] = ascii_token(text);
+                }
             }
             if (!ok) throw std::runtime_error("Nemo: incompatible " + std::string(key));
             expected.erase(it);

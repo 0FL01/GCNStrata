@@ -850,6 +850,7 @@ struct Session {
         else if (top_buffer) device_winner=top_detail::argmax(stages[3]->logits,top_buffer,stages[3]->stream);
         else materialize();
         tokens.insert(tokens.end(),ids,ids+count);
+        if (draft_head) draft_head->note(ids,count);
     }
     void decode(int id, bool ranked) {
         if (!draft) return forward(&id,1);
