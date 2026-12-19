@@ -100,3 +100,8 @@ Cost model `acc·4.07 + (1−acc)·9.75` ≈ 6.1 ms/token at .64 (matches ~164 t
 - The restart wall is the corrected token's serial four-stage path (≈9.3 ms + head); preparing B′/C′ elsewhere does not shorten it (they already finish at 9.3/9.55 ms). Restart only shortens when the token skips stages (an alternative already through S0, −2.4 ms).
 - What MTP replication / a CPU draft can really buy is GPU 0 time in the steady cycle (MTP step+chain+pick ≈1.1–1.4 ms): enough to run an S0 alternative **without** sacrificing B's descendant (R2's sibling sacrifices it). Census estimate ≈0.24 activation × 0.23 alternative hit × 2.4 ms ≈ 0.13 ms/token if the S0 pass is free.
 - An MTP replica fits GPU 3 without freeing memory (≈2163 of 3450 MiB). Head-quarter sharing (204 MiB per GPU) is exact and implemented as `hs1` (under test).
+
+### R4 — memory and CPU drafts (coordinator)
+
+- **Head-quarter sharing (`hs1`, committed):** DraftHead reuses SplitHead's identical full quarters: +204 MiB free per GPU (GPU 0 after the draft head 660 → 864 MiB), digests and speed identical (42/8K/90K 194.0/130.7/177.1 vs 194.3/130.6/177.0 t/s).
+- **Exact multi-length suffix index with backoff (negative on speculative positions):** seeded D6c trajectories with per-step draft outcomes (5 real prompts × 1024 tokens, `CP/traj.jsonl`), steady chained positions at ≥80K: 2081 positions, MTP acceptance .692; exact 12-gram candidates 359 (339 correct, already used by Copy12); backoff 10/8/6 with two agreeing continuations 93 candidates, 69 correct (74%), but MTP was already right on most of them: +15 / −14 positions → **+0.05 points**. The offline coverage figures (83% precision) overstate the value because they ignore MTP outcomes. Not pursued.
