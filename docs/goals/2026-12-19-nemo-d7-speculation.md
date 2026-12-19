@@ -209,3 +209,9 @@ Long-context mean 159.05 → 160.56 t/s (+0.95%); short −0.3…−0.6%.
 - **Bitwise exact** vs sequential n=1 for windows n=2..8 at 90K and 138K (normalized hidden, all 262144 logits per row, recurrent state, committed KV suffix).
 - Full window (4 stages + transfers + head), 90K ms (138K): n=1 9.68 (9.77), **n=2 13.74 (14.04)**, n=3 16.19 (16.60), n=4 18.94 (19.40), n=6 24.17, n=8 30.24 (31.15); generic path was 19.95/29.35/32.65 for n=2/3/4. Nominal payload floors at 830 GB/s: 5.99/6.73/7.37/7.94 for n=1..4.
 - Stage ratio n=2/n=1 ≈1.42 (break-even for +8% pipelined ≈1.15–1.17). Biggest excesses at n=2 (90K, µs n=1→2): grouped MX down 45→122, MX up 45→81, DSA selection 121→170, attention 68→108, shared down 28→48; head per shard runs at 217 GB/s (n=4 987 µs vs floor 258). Route union recount confirms 17.2/26.0/31.8/44.7% savings for n=2/3/4/8.
+
+### SB2 — kernel iteration 2 (agent SB, `43c8ac0b`)
+
+- Two-row forward ratio **1.42 → 1.305×** (90K: n=1 9.20, n=2 12.01, n=3 14.26 (1.55×), n=4 16.56 ms (1.80×); window incl. head 9.63/12.59/14.99/17.57; 138K identical ratios). 102 first-window comparisons bitwise exact (hidden, all logits, recurrent state, KV suffix).
+- What worked: MX via the decode two-output LDS tile per routed slot (n=2 down 122 → 82 µs, up 80 → 65; dynamic grouping spilled); fixed Q8 K128 panels with one barrier (shared down 48 → 31); dense 96-block chunks; thinner radix bins (selection 172 → 160); head 556 GB/s at n=2. Negative: rank-preserving deduplicated KV gather (adjacent selections overlap 67% but only 26 at equal rank; attention 102 → 130 µs), wider scoring. The main/route concurrency is intact (serialising costs +25%).
+- Remaining for the +8% pipelined threshold at 90K: −1.24…−1.42 ms per n=2 forward, −2.2…−2.6 ms per n=3. Open: joint radix for causal row pairs, explicit MX up/act/down fusion, n≥3 head.
