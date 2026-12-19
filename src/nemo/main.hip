@@ -56,14 +56,21 @@ constexpr size_t scratch_words = 32000000;
 inline thread_local bool sb_window=false;
 // Replay ablations: grouped MX up/down, fixed Q8, streamed head, MQA, radix.
 inline thread_local int sb_mode=0;
+inline thread_local int sb_detail=0,sb_idx=-1;
 struct SBEvents {
-    struct Item { hipEvent_t a,b; const char* name; } items[64];
+    struct Item { hipEvent_t a,b; const char* name; int idx; } items[64];
     int used=0;
     SBEvents() { for(auto& i:items) { HIP_OK(hipEventCreate(&i.a)); HIP_OK(hipEventCreate(&i.b)); } }
     ~SBEvents() { for(auto& i:items) { (void)hipEventDestroy(i.a); (void)hipEventDestroy(i.b); } }
     void print(int n) {
         for(int i=0;i<used;i++) {
             float ms; HIP_OK(hipEventElapsedTime(&ms,items[i].a,items[i].b));
+            if(sb_detail) {
+                float offset;
+                HIP_OK(hipEventElapsedTime(&offset,items[0].a,items[i].a));
+                std::cerr<<"L "<<n<<" "<<items[i].idx<<" "<<items[i].name<<" "<<offset*1000<<" "<<ms*1000<<"\n";
+                continue;
+            }
             std::cerr<<"C "<<n<<" "<<items[i].name<<" "<<ms*1000<<"\n";
         }
         used=0;
@@ -75,9 +82,9 @@ struct SBTimer {
     SBEvents::Item* item=nullptr;
     hipStream_t stream;
     SBTimer(const char* name, hipStream_t s):stream(s) {
-        if(!sb_events || (sb_block_only && std::strcmp(name,"block") && std::strcmp(name,"dsa_block") && std::strcmp(name,"dense"))) return;
+        if(!sb_events || (!sb_detail && !std::strcmp(name,"norm")) || (sb_block_only && std::strcmp(name,"block") && std::strcmp(name,"dsa_block") && std::strcmp(name,"dense"))) return;
         if(sb_events->used==64) throw std::runtime_error("too many timers");
-        item=&sb_events->items[sb_events->used++]; item->name=name;
+        item=&sb_events->items[sb_events->used++]; item->name=name; item->idx=sb_idx;
         HIP_OK(hipEventRecord(item->a,s));
     }
     void stop() { if(item) HIP_OK(hipEventRecord(item->b,stream)); item=nullptr; }
@@ -289,7 +296,7 @@ struct Block {
     // into the next norm of the same residual (possibly in the next block).
     void step(float* r, int pos, hipStream_t s, Fork* fork, Pending& p) {
         if (mixer) {
-            pending_norm(r,p,mixer->read,mixer->gain,x,moe?sc_read:nullptr,moe?sc_gain:nullptr,shortcut,s);
+            { SBTimer t(sb_detail?"mixer_norm":"norm",s); pending_norm(r,p,mixer->read,mixer->gain,x,moe?sc_read:nullptr,moe?sc_gain:nullptr,shortcut,s); }
             if (moe && fork) {
                 HIP_OK(hipGetLastError());
                 HIP_OK(hipEventRecord(fork->ready,s));
@@ -305,7 +312,7 @@ struct Block {
             p={y,nullptr,mixer->write,mixer->retain};
         }
         if (ffn) {
-            pending_norm(r,p,ffn->read,ffn->gain,x,nullptr,nullptr,nullptr,s);
+            { SBTimer t(sb_detail?"ffn_norm":"norm",s); pending_norm(r,p,ffn->read,ffn->gain,x,nullptr,nullptr,nullptr,s); }
             const float* routed=nullptr;
             if (dense) dense->run(x,y,s);
             else if (fork) { moe->finish(x,y,s,fork->done,false); routed=moe->routed; }
@@ -318,7 +325,7 @@ struct Block {
         SBTimer block(idx==6?"block":idx==5?"dsa_block":"dense",s);
         if(sb_window && p && use_wide && fork) {
             if(mixer) {
-                pending_norm(r,*p,mixer->read,mixer->gain,x,moe?sc_read:nullptr,moe?sc_gain:nullptr,shortcut,s,n);
+                { SBTimer t(sb_detail?"mixer_norm":"norm",s); pending_norm(r,*p,mixer->read,mixer->gain,x,moe?sc_read:nullptr,moe?sc_gain:nullptr,shortcut,s,n); }
                 if(moe) {
                     HIP_OK(hipEventRecord(fork->ready,s));
                     HIP_OK(hipStreamWaitEvent(fork->stream,fork->ready,0));
@@ -331,7 +338,7 @@ struct Block {
                 *p={y,nullptr,mixer->write,mixer->retain};
             }
             if(ffn) {
-                pending_norm(r,*p,ffn->read,ffn->gain,x,nullptr,nullptr,nullptr,s,n);
+                { SBTimer t(sb_detail?"ffn_norm":"norm",s); pending_norm(r,*p,ffn->read,ffn->gain,x,nullptr,nullptr,nullptr,s,n); }
                 if(dense) dense->batch(x,y,n,s);
                 else moe->finish_rows(x,y,n,s,fork->done,false);
                 *p={y,dense?nullptr:moe->window->expanded,ffn->write,ffn->retain};
@@ -571,7 +578,8 @@ struct Stage {
         } else move_rows(r,input,size_t(n)*wide,hipMemcpyHostToDevice,s);
         auto* profile=sb_events;
         for (auto& b : blocks) {
-            sb_events=(b->idx==6 || b->idx==5 || b->idx==1) ? profile : nullptr;
+            if(profile && sb_detail) sb_idx=b->idx;
+            sb_events=(sb_detail==1 || (sb_detail==2 ? b->idx==6 : b->idx==6 || b->idx==5 || b->idx==1)) ? profile : nullptr;
             b->run(r,pos,n,s,(n==1 || sb_window) ? fork.get() : nullptr,(n==1 || sb_window) ? fused() : nullptr);
         }
         sb_events=profile;

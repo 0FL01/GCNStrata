@@ -39,6 +39,9 @@ void sb_replay(Session& z,const Tokens& ids) {
 #define NEW(T) resource("chunk",T,(q8i::chunked<T,384>),256); resource("fixed128",T,(q8i::fixed<T,128>),256); resource("fixed96",T,(q8i::fixed<T,96>),256); resource("stream",T,head_stream<T>,256);
     NEW(2) NEW(3) NEW(4)
 #undef NEW
+    resource("chain",1,moe_detail::mx_single::slot_chain<1>,1024);
+    resource("chain",3,moe_detail::mx_single::slot_chain<3>,1024);
+    resource("skinny",4,(head_stream<4,true,2>),256);
     resource("hist_pair",2,dsa_detail::pair_hist<2>,256);
     resource("att_pair",2,dsa_detail::pair_attend,512);
     resource("gate_pair",2,moe_detail::route_raw<true>,256);
@@ -53,6 +56,8 @@ void sb_replay(Session& z,const Tokens& ids) {
     z.stages[0]->select(); SBEvents events;
     std::vector<float> logits(8*vocab),gold(8*vocab),hidden(8*width);
     std::vector<std::vector<float>> states(9);
+    std::array<std::unique_ptr<SBEvents>,4> traces;
+    for(int d=0;d<4;d++) { z.stages[d]->select(); traces[d]=std::make_unique<SBEvents>(); }
     auto snapshot=[&](int count) {
         std::vector<float> v;
         for(auto& stage:z.stages) {
@@ -88,7 +93,7 @@ void sb_replay(Session& z,const Tokens& ids) {
                 SBTimer timer("isolated_head",s);
                 auto* q=static_cast<const plane_detail::Pair*>(z.split->part[0].w);
                 auto* a=reinterpret_cast<const plane_detail::Inputs*>(b6.x);
-#define BENCH(T) case T: if(sb_mode&65536) head_stream<T,true><<<M/16,256,0,s>>>(q,a,scores[0]); else if(sb_mode&8) head_stream<T><<<M/16,256,0,s>>>(q,a,scores[0]); else head_window<T><<<M/8,256,0,s>>>(q,a,scores[0]); break;
+#define BENCH(T) case T: if((sb_mode&524288) && T==4) head_stream<T,true,2><<<M/8,256,0,s>>>(q,a,scores[0]); else if(sb_mode&65536) head_stream<T,true><<<M/16,256,0,s>>>(q,a,scores[0]); else if(sb_mode&8) head_stream<T><<<M/16,256,0,s>>>(q,a,scores[0]); else head_window<T><<<M/8,256,0,s>>>(q,a,scores[0]); break;
                 switch(n) { case 1: q8_plane(q,b6.x,scores[0],width,M,s); break; BENCH(2) BENCH(3) BENCH(4) }
 #undef BENCH
             }
@@ -103,11 +108,15 @@ void sb_replay(Session& z,const Tokens& ids) {
             sb_block_only=profile && i<windows-10;
             for(int d=0;d<4;d++) {
                 auto& st=*z.stages[d]; st.select();
-                if(profile && !d) sb_events=&events;
+                if((sb_mode&1048576) && profile && n<=2) {
+                    sb_detail=sb_block_only?1:2;
+                    if(!d || sb_block_only) sb_events=traces[d].get();
+                } else if(profile && !d) sb_events=&events;
                 auto start=Clock::now();
                 st.step(ids.data()+j,base+j,n,d?edge(d-1):nullptr,d==3?out:edge(d),true);
                 times[d]=us(start);
-                if(sb_events) { events.print(sb_block_only?-n:n); sb_events=nullptr; }
+                if(sb_events) { sb_events->print(sb_block_only?-n:n); sb_events=nullptr; }
+                sb_detail=0;
             }
             auto start=Clock::now();
             for(int d=0;d<4;d++) {
@@ -116,6 +125,7 @@ void sb_replay(Session& z,const Tokens& ids) {
                 if(n==1) q8_plane(p.w,inputs[d],scores[d],width,M,s);
 #define HEAD(T) case T: head_window<T><<<M/8,256,0,s>>>(static_cast<const plane_detail::Pair*>(p.w),reinterpret_cast<const plane_detail::Inputs*>(inputs[d]),scores[d]); break;
 #define STREAM(T) case T: if(sb_mode&65536) head_stream<T,true><<<M/16,256,0,s>>>(static_cast<const plane_detail::Pair*>(p.w),reinterpret_cast<const plane_detail::Inputs*>(inputs[d]),scores[d]); else head_stream<T><<<M/16,256,0,s>>>(static_cast<const plane_detail::Pair*>(p.w),reinterpret_cast<const plane_detail::Inputs*>(inputs[d]),scores[d]); break;
+                else if((sb_mode&524288) && n==4) head_stream<4,true,2><<<M/8,256,0,s>>>(static_cast<const plane_detail::Pair*>(p.w),reinterpret_cast<const plane_detail::Inputs*>(inputs[d]),scores[d]);
                 else if((sb_mode&8) && n<=4) switch(n) { STREAM(2) STREAM(3) STREAM(4) }
                 else switch(n) { SB_WIDTHS(HEAD) }
 #undef STREAM
@@ -153,6 +163,8 @@ void sb_replay(Session& z,const Tokens& ids) {
         z.rewind(base);
     }
     }
+    for(int d=0;d<4;d++) { z.stages[d]->select(); traces[d].reset(); }
+    z.stages[0]->select();
     sb_mode=0;
     sb_window=false;
 }

@@ -661,6 +661,64 @@ __global__ void window(const Words* __restrict__ bank, const Group* groups,
         }
     }
 }
+// A slot owns the entire intermediate, so activation and the exact G32
+// base-254 conversion never leave LDS. Replication trades up traffic for
+// more active CUs; down rows are disjoint across replicas.
+template<int Replicas>
+__global__ void slot_chain(const Words* up,const Words* down,const int* ids,
+                           const Packed* input,float* out) {
+    __shared__ float h[hidden];
+    __shared__ ActivationRow<hidden/32> panel;
+    int t=threadIdx.x,slot=blockIdx.y,e=ids[slot];
+#pragma unroll 1
+    for(int row=t/8;row<hidden;row+=128) {
+        float v=0;
+#pragma unroll
+        for(int j=0;j<3;j++) {
+            int b=t%8+8*j;
+            v+=block_dot<24,true>(up,(e*hidden+row)*24+b,nullptr,input,slot/picks,b);
+        }
+        v=reduce<8>(v);
+        if(t%8==0) h[row]=activate(v);
+    }
+    __syncthreads();
+#pragma unroll 1
+    for(int i=t;i<hidden;i+=1024) {
+    float v = h[i], m = fabsf(v);
+#pragma unroll
+    for (int d = 16; d; d >>= 1) m = fmaxf(m, __shfl_xor(m, d, 64));
+    float z = m > 0.f ? v * (127.f / m) : 0.f;
+    float rounded = nearbyintf(z);
+    int l = int(nearbyintf((z - rounded) * 254.f));
+    int shift = 8 * (i & 3);
+    unsigned a = (unsigned(int(rounded)) & 255u) << shift;
+    unsigned b = (unsigned(l) & 255u) << shift;
+#pragma unroll
+    for (int d = 2; d; d >>= 1) {
+        a |= __shfl_xor(a, d, 64);
+        b |= __shfl_xor(b, d, 64);
+    }
+        int col=i/32,half=(i/16)&1,word=(i/4)&3;
+        if(!(i&3)) {
+            reinterpret_cast<unsigned*>(&panel.digit[half][col])[word]=a;
+            reinterpret_cast<unsigned*>(&panel.digit[half+2][col])[word]=b;
+        }
+        if(!(i&31)) panel.scale[col]=m/(127.f*254.f);
+    }
+    __syncthreads();
+#pragma unroll 1
+    for(int row=blockIdx.x*16+t/64;row<latent;row+=16*Replicas) {
+        float v=0;
+#pragma unroll
+        for(int j=0;j<2;j++) {
+            int b=t%64+64*j;
+            v+=block_dot<128,true>(down,(e*latent+row)*128+b,nullptr,
+                   reinterpret_cast<const Packed*>(&panel),0,b);
+        }
+        v=reduce<64>(v);
+        if(t%64==0) out[slot*latent+row]=v;
+    }
+}
 } // namespace mx_single
 #endif
 
@@ -808,6 +866,13 @@ struct MoE {
         { SBTimer timer("compress",s); q8_batch(compress,x,b.z,embed,latent,n,s); }
         SBTimer time_mx_up("mx_up",s);
         pack<latent/32,true><<<n*latent/64,64,0,s>>>(b.z,b.packed,mx_a8);
+        if((sb_mode&131072) && !mx_a8) {
+            int replicas=(sb_mode&262144)?3:1;
+            auto kernel=replicas==3?mx_single::slot_chain<3>:mx_single::slot_chain<1>;
+            kernel<<<dim3(replicas,n*picks),1024,0,s>>>(static_cast<const Words*>(up),
+                static_cast<const Words*>(down),b.ids,b.packed,b.rows);
+            time_mx_up.stop();
+        } else {
         if((sb_mode&1) && !mx_a8)
             mx_single::project_rows<true,false,true><<<dim3(hidden/mx_single::tile<true>,n*picks),mx_single::threads<true>,0,s>>>(
                 static_cast<const Words*>(up),b.ids,b.packed,b.h,order);
@@ -826,6 +891,7 @@ struct MoE {
         d<<<dim3(2*latent/mx_single::tile<false>,n*picks),256,0,s>>>(static_cast<const Words*>(down),b.groups,b.packed,b.rows);
         }
         time_mx_down.stop();
+        }
         mix_norm<<<n,256,0,s>>>(b.rows,b.weights,norm,b.z);
         { SBTimer timer("expand",s); q8_batch(expand,b.z,b.expanded,latent,embed,n,s); }
     }
