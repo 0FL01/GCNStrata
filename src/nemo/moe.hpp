@@ -200,6 +200,8 @@ __global__ void __launch_bounds__(256)
 route_raw(const float* __restrict__ gate, const float* __restrict__ x, float* logits,
           const float* __restrict__ bias, int* ids, float* weights, unsigned* counter) {
     using gate_detail::Quad;
+    x+=blockIdx.y*embed; logits+=blockIdx.y*experts;
+    ids+=blockIdx.y*picks; weights+=blockIdx.y*picks; counter+=blockIdx.y;
     __shared__ bool last;
     const int t = threadIdx.x, lane = t & 63, expert = blockIdx.x * 4 + (t >> 6);
     const float* w = gate + (Bf16 ? expert * embed / 2 : expert * embed);
@@ -778,6 +780,7 @@ struct WindowRoute {
     float logits[8*512], weights[80], z[8*768], h[80*4096], rows[80*768];
     float expanded[8*3072], shared[8*4096];
     int ids[80], order[240];
+    unsigned counters[8];
     moe_detail::mx_single::Group groups[80];
     alignas(16) moe_detail::Packed packed[80*4096/32];
 };
@@ -787,6 +790,9 @@ struct MoE {
         using namespace moe_detail;
         auto& b=*window;
         SBTimer time_router("router",s);
+        if((sb_mode&32768) && !gate_detail::enabled) {
+            (gate_bf16?route_raw<true>:route_raw<false>)<<<dim3(experts/4,n),256,0,s>>>(gate,x,b.logits,bias,b.ids,b.weights,b.counters);
+        } else {
         if(gate_detail::enabled) gate_detail::launch(gate,compact_gate,x,b.logits,b.h,n,s);
         else if(n>=4) {
             dim3 grid(gate_stripe,(n+3)/4,experts/(4*gate_stripe));
@@ -794,7 +800,9 @@ struct MoE {
         }
         else (gate_bf16?gate_logits<true>:gate_logits<false>)<<<dim3(experts,n),64,0,s>>>(gate,x,b.logits);
         select_experts<<<n,64,0,s>>>(b.logits,bias,b.ids,b.weights);
+        }
         int* order=(sb_mode&1024)?b.order:nullptr;
+        if(order || (sb_mode&3)!=3 || mx_a8 || !(sb_mode&32768))
         mx_single::group_slots<<<1,128,0,s>>>(b.ids,b.groups,n*picks,order);
         time_router.stop();
         { SBTimer timer("compress",s); q8_batch(compress,x,b.z,embed,latent,n,s); }

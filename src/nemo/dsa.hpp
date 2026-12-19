@@ -406,12 +406,47 @@ __global__ __launch_bounds__(64) void scatter_long(const unsigned* keys, int n,
     }
 }
 
+// Two distinct score vectors on neighboring causal prefixes. A single
+// CTA traverses the same position range for both; bins never mix ranks.
+template<int items>
+__global__ void pair_hist(const unsigned* keys,int n,int rows,unsigned* hist) {
+    __shared__ unsigned bins[2][8][257];
+    int t=threadIdx.x, first=2*blockIdx.y, pitch=(n+rows+30)/32*32;
+    unsigned v[2][items];
+#pragma unroll
+    for(int r=0;r<2;r++) {
+#pragma unroll
+        for(int j=0;j<items;j++) {
+            int k=(blockIdx.x*items+j)*256+t;
+            v[r][j]=first+r<rows && k<n+first+r ? keys[(first+r)*pitch+k] : 0;
+        }
+#pragma unroll
+        for(int j=0;j<8;j++) bins[r][j][t]=0;
+    }
+    __syncthreads();
+#pragma unroll
+    for(int j=0;j<items;j++) {
+#pragma unroll
+        for(int r=0;r<2;r++) if(first+r<rows && (blockIdx.x*items+j)*256+t<n+first+r)
+            atomicAdd(&bins[r][t%8][v[r][j]>>24],1u);
+    }
+    __syncthreads();
+#pragma unroll
+    for(int r=0;r<2;r++) if(first+r<rows) {
+        unsigned total=0;
+#pragma unroll
+        for(int j=0;j<8;j++) total+=bins[r][j][t];
+        if(total) atomicAdd(hist+(first+r)*1536+t,total);
+    }
+}
+
 template<int items>
 inline void select_long(const unsigned* keys, int n, unsigned* hist, unsigned* state,
                         int* selected, hipStream_t s, int rows=1) {
     const dim3 blocks((n+rows-1+256*items-1)/(256*items),rows);
     if(rows>1 && (sb_mode&32)) {
-        refine<24,items><<<blocks,256,0,s>>>(keys,n,hist,state);
+        if(sb_mode&8192) pair_hist<items><<<dim3(blocks.x,(rows+1)/2),256,0,s>>>(keys,n,rows,hist);
+        else refine<24,items><<<blocks,256,0,s>>>(keys,n,hist,state);
         refine<16,items,2><<<blocks,256,0,s>>>(keys,n,hist,state);
         refine<8,items,2><<<blocks,256,0,s>>>(keys,n,hist,state);
         refine<0,items,2><<<blocks,256,0,s>>>(keys,n,hist,state);
@@ -729,6 +764,84 @@ __global__ void gather_selected(int* ids,const int* map,const float* cache,float
         reinterpret_cast<V*>(packed)[rank*(kv_stride/4)+j]=reinterpret_cast<const V*>(cache)[key*(kv_stride/4)+j];
 }
 
+// Pair adjacent query tiles without reordering either list. All heads in
+// the CTA share a K/V fetch. Equal positions in the other tile alias LDS.
+__global__ void pair_attend(const float* q,const float* cache,const int* ids,float* partial,int size) {
+    constexpr int n=top,tiles=top/tile;
+    __shared__ float panel[2*tile*kv_stride];
+    int t=threadIdx.x,part=blockIdx.y,first=2*blockIdx.z;
+    int local=t%64;
+    int id=first+local/tile<size ? ids[(first+local/tile)*top+part*tile+local%tile] : -1;
+    int target=local;
+#pragma unroll
+    for(int k=0;k<tile;k++) {
+        int other=__shfl(id,k,64);
+        if(local>=tile && other==id) target=k;
+    }
+    using V=float __attribute__((ext_vector_type(4)));
+    for(int j=t;j<2*tile*kv_stride/4;j+=512) {
+        int pos=j/(kv_stride/4);
+        int src=__shfl(id,pos,64),dest=__shfl(target,pos,64);
+        if(dest==pos && src>=0)
+            reinterpret_cast<V*>(panel)[j]=reinterpret_cast<const V*>(cache)[src*(kv_stride/4)+j%(kv_stride/4)];
+    }
+    __syncthreads();
+    int row=first+t/256,offset=t/256*tile,h=blockIdx.x*4+(t/64)%4;
+    if(row>=size) return;
+    q+=row*heads*dim;
+    partial+=row*heads*tiles*stride;
+    int lane=t%64,d=(lane&15)*4,start=part*tile+(lane>>4);
+    float logits[tile/4], mx = -3.402823466e38f;
+    int rows[tile/4];
+#pragma unroll
+    for (int r = 0; r < tile/4; ++r) {
+        const int i = start + 4*r;
+        rows[r] = __shfl(target,(i%tile)+offset,64);
+        float dot = 0;
+#pragma unroll
+        for (int j = 0; j < 4; ++j) {
+            const int c = d + 64*j;
+            const H4 k = load4(panel + rows[r]*kv_stride + c/2 * pair_slots);
+#pragma unroll
+            for (int z = 0; z < 4; ++z) dot += q[h*dim+c+z] * float(k[z]);
+        }
+        dot = sum<16>(dot);
+        logits[r] = i < n ? dot * 0.0625f : -3.402823466e38f;
+        mx = fmaxf(mx, logits[r]);
+    }
+    mx = fmaxf(mx, __shfl_xor(mx, 16, 64));
+    mx = fmaxf(mx, __shfl_xor(mx, 32, 64));
+    float acc[16] = {}, mass = 0;
+#pragma unroll
+    for (int r = 0; r < tile/4; ++r) {
+        const float p = start + 4*r < n ? expf(logits[r] - mx) : 0.f;
+        mass += p;
+#pragma unroll
+        for (int j = 0; j < 4; ++j) {
+            const H4 v = load4(panel + rows[r]*kv_stride + (dim/2 + d/2 + 32*j) * pair_slots);
+#pragma unroll
+            for (int z = 0; z < 4; ++z) acc[4*j+z] += p * float(v[z]);
+        }
+    }
+    mass += __shfl_xor(mass, 16, 64);
+    mass += __shfl_xor(mass, 32, 64);
+    float* dst = partial + (h * tiles + part) * stride;
+    if (!lane && tiles > 1) {
+        dst[dim] = mx;
+        dst[dim+1] = mass;
+    }
+#pragma unroll
+    for (int i = 0; i < 16; ++i) {
+        float a = acc[i];
+        a += __shfl_xor(a, 16, 64);
+        a += __shfl_xor(a, 32, 64);
+        if (lane < 16) {
+            const int c = d + 64*(i/4) + (i & 3);
+            dst[c] = a;
+        }
+    }
+}
+
 #include "dsa_mqa.hpp"
 #include "dsa_projection.hpp"
 
@@ -908,7 +1021,9 @@ struct DSA {
             const float* query = q + r*heads*dim;
             const int* selected = ids ? ids+r*top : nullptr;
             float* dst = out + r*heads*dim;
-            if (selected && group == 2)
+            if (selected && sb_window && (sb_mode&16384))
+                pair_attend<<<dim3(heads/4,tiles,(size+1)/2),512,0,s>>>(query,cache,selected,parts,size);
+            else if (selected && group == 2)
                 attend_mqa<2><<<dim3(heads/2,tiles,size),64,0,s>>>(query, cache, selected, parts);
             else if (selected && group == 4)
                 attend_mqa<4><<<dim3(heads/4,tiles,size),64,0,s>>>(query, cache, selected, parts);

@@ -32,7 +32,7 @@ __global__ void head_window(const plane_detail::Pair* q,const plane_detail::Inpu
 #pragma unroll
     for(int t=0;t<T;t++) store_tile(sum[t],y+t*M,row,lane);
 }
-template<int T>
+template<int T,bool Bound=false>
 __global__ void head_stream(const plane_detail::Pair* __restrict__ q,
                             const plane_detail::Inputs* __restrict__ x,float* y) {
     using namespace plane_detail;
@@ -45,6 +45,7 @@ __global__ void head_stream(const plane_detail::Pair* __restrict__ q,
         load_pairs(q,scale_tail(q,M,N),N,row,b+lane,w,scales);
 #pragma unroll
         for(int t=0;t<T;t++) {
+            if constexpr(Bound) __builtin_amdgcn_sched_barrier(0);
             Inputs a=x[t*N+b+lane];
             float v[4]={};
 #pragma unroll
