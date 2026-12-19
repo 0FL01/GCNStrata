@@ -663,7 +663,7 @@ struct Session {
         for (int d=0; d<4; ++d) stages[d]=std::make_unique<Stage>(m,d,ctx);
         if (split_head) split=std::make_unique<SplitHead>(m,stages);
         // The draft projects over GPUs 0, 1 and 3; GPU 2 runs the target meanwhile.
-        if (split && use_mtp) draft_head=std::make_unique<DraftHead>(m,stages);
+        if (split && use_mtp) draft_head=std::make_unique<DraftHead>(m,stages,split.get());
         if (use_mtp) {
             auto& owner=*stages[0];
             owner.select();

@@ -165,7 +165,10 @@ struct DraftHead {
         }
     }
     void* shortw[parts]={};
-    DraftHead(Model& model, std::array<std::unique_ptr<Stage>,4>& stages) {
+    // `target` (the SplitHead) already holds every full quarter on its own GPU
+    // with the identical repack; share those immutable weights (separate
+    // streams, inputs, scores and picks) instead of a second 204 MiB copy.
+    DraftHead(Model& model, std::array<std::unique_ptr<Stage>,4>& stages, const SplitHead* target=nullptr) {
         constexpr size_t row=width/32*sizeof(QBlock);
         if (model.bytes("output.weight")!=size_t(vocab)*row) throw std::runtime_error("invalid head");
         auto* raw=static_cast<const unsigned char*>(model.data("output.weight"));
@@ -193,9 +196,13 @@ struct DraftHead {
                 HIP_OK(hipMemcpy(shortw[i],data.data(),data.size(),hipMemcpyHostToDevice));
                 repack_plane(shortw[i],data.size(),width,small);
             }
-            p.w=stage.global.reserve(bytes);
-            HIP_OK(hipMemcpy(p.w,raw+size_t(first[i])*row,bytes,hipMemcpyHostToDevice));
-            repack_plane(p.w,bytes,width,count[i]);
+            if (target && count[i]==SplitHead::rows && first[i]==device[i]*SplitHead::rows) {
+                p.w=target->part[device[i]].w;
+            } else {
+                p.w=stage.global.reserve(bytes);
+                HIP_OK(hipMemcpy(p.w,raw+size_t(first[i])*row,bytes,hipMemcpyHostToDevice));
+                repack_plane(p.w,bytes,width,count[i]);
+            }
             p.input=stage.global.alloc(width);
             p.scores=stage.global.alloc(count[i]);
             p.picks=static_cast<top_detail::Best*>(stage.global.reserve((count[i]/256+1)*sizeof(top_detail::Best)));
