@@ -251,6 +251,154 @@ __device__ __forceinline__ unsigned scan(unsigned x, unsigned* tmp) {
     return x;
 }
 
+// Single decode query. Stage the 2 KiB Q panel once per block rather than
+// reloading it for each octet. Preserve score's lane and FMA order exactly.
+__global__ __launch_bounds__(128) void score_long(const float* __restrict__ index,
+        const float* __restrict__ q, const float* __restrict__ weights,
+        unsigned* __restrict__ keys, unsigned* hist, int n) {
+    using Q4 = float __attribute__((ext_vector_type(4)));
+    __shared__ Q4 panel[128];
+    const int t = threadIdx.x, lane = t & 7, row = blockIdx.x * 16 + t/8;
+    __builtin_memcpy(panel+t, q+t*4, sizeof(Q4));
+    if (blockIdx.x < 8) hist[blockIdx.x*128+t] = 0;
+    H4 packed[4];
+    const float* k = index + (row < n ? row : n-1)*index_stride;
+#pragma unroll
+    for (int i=0; i<4; ++i) packed[i] = load4(k + (lane+8*i)*2*pair_slots);
+    __syncthreads();
+    float dot[ih] = {};
+#pragma unroll
+    for (int i=0; i<4; ++i) {
+        const Q4 v = __builtin_convertvector(packed[i], Q4);
+#pragma unroll
+        for (int h=0; h<ih; ++h) {
+            const Q4 a = panel[h*32+lane+8*i];
+#pragma unroll
+            for (int j=0; j<4; ++j) dot[h] += a[j]*v[j];
+        }
+    }
+    float s = 0;
+#pragma unroll
+    for (int h=0; h<ih; ++h)
+        s += fmaxf(sum_octet_leader(dot[h]), 0.f) * (weights[h]*0.04419417382415922f);
+    if (!lane && row < n) {
+        unsigned u = __float_as_uint(s);
+        if ((u << 1) == 0) u = 0;
+        keys[row] = u ^ ((u >> 31) ? ~0u : 0x80000000u);
+    }
+}
+
+// The previous pass left a single global histogram. Every CTA independently
+// resolves its digit, avoiding both a separate reduction launch and any
+// assumptions about simultaneous residency. Each pass owns disjoint bins.
+template<int shift, int items>
+__global__ __launch_bounds__(256) void refine(const unsigned* keys, int n,
+        unsigned* hist, unsigned* state) {
+    constexpr int stripes = 8, pass = (24-shift)/8;
+    __shared__ unsigned bins[257*stripes], tmp[4], cut, need;
+    const int t = threadIdx.x, b = blockIdx.x;
+    unsigned v[items];
+#pragma unroll
+    for (int j=0; j<items; ++j) {
+        const int i = (b*items+j)*256+t;
+        v[j] = i<n ? keys[i] : 0;
+    }
+    unsigned prefix = 0, rank = top;
+    if constexpr (pass > 0) {
+        const unsigned count = hist[(pass-1)*256+255-t];
+        if constexpr (pass > 1) {
+            prefix = hist[1024+2*(pass-2)];
+            rank = hist[1025+2*(pass-2)];
+        }
+        const unsigned end = scan(count,tmp);
+        if (end-count < rank && rank <= end) {
+            cut = prefix | ((255u-t) << (shift+8));
+            need = rank-(end-count);
+        }
+        __syncthreads();
+        prefix = cut;
+        rank = need;
+        if (!b && !t) {
+            hist[1024+2*(pass-1)] = prefix;
+            hist[1025+2*(pass-1)] = rank;
+            if constexpr (shift < 0) { state[0] = prefix; state[1] = rank; }
+        }
+    }
+    if constexpr (shift >= 0) {
+#pragma unroll
+        for (int j=0; j<stripes; ++j) bins[j*257+t] = 0;
+        __syncthreads();
+#pragma unroll
+        for (int j=0; j<items; ++j) {
+            if ((b*items+j)*256+t<n && (v[j] & (0xffffff00u << shift)) == prefix)
+                atomicAdd(bins+(t%stripes)*257+((v[j]>>shift)&255),1u);
+        }
+        __syncthreads();
+        unsigned total = 0;
+#pragma unroll
+        for (int j=0; j<stripes; ++j) total += bins[j*257+t];
+        if (total) atomicAdd(hist+pass*256+t,total);
+    } else {
+        unsigned count = 0;
+#pragma unroll
+        for (int j=0; j<items; ++j) {
+            count += __popcll(__ballot(v[j] > prefix));
+            count += __popcll(__ballot((b*items+j)*256+t<n && v[j] == prefix)) << 16;
+        }
+        if (!(t&63)) bins[t>>6] = count;
+        __syncthreads();
+        if (!t) hist[1280+b] = bins[0]+bins[1]+bins[2]+bins[3];
+    }
+}
+
+// Each wave emits one contiguous chunk. Scan preceding CTA counts locally;
+// equal counts may exceed 16 bits across CTAs, so unpack before adding.
+template<int items>
+__global__ __launch_bounds__(64) void scatter_long(const unsigned* keys, int n,
+        const unsigned* hist, const unsigned* state, int* selected) {
+    const int lane = threadIdx.x, b = blockIdx.x;
+    const unsigned cut = state[0];
+    unsigned a = 0, e = 0;
+#pragma unroll
+    for (int j=0; j<4; ++j) {
+        const int i = j*64+lane;
+        const unsigned c = i<b ? hist[1280+i] : 0;
+        a += c&65535;
+        e += c>>16;
+    }
+#pragma unroll
+    for (int j=32; j; j/=2) {
+        a += __shfl_xor(a,j,64);
+        e += __shfl_xor(e,j,64);
+    }
+    e += top-state[1];
+    const auto lower = (1ull<<lane)-1;
+#pragma unroll
+    for (int j=0; j<4*items; ++j) {
+        const int i = (b*4*items+j)*64+lane;
+        const unsigned k = i<n ? keys[i] : 0;
+        const auto gt = __ballot(k>cut), eq = __ballot(i<n && k==cut);
+        if (i<n && k>=cut) {
+            const unsigned pos = k>cut ? a+__popcll(gt&lower) : e+__popcll(eq&lower);
+            if (pos<top) selected[pos] = i;
+        }
+        a += __popcll(gt);
+        e += __popcll(eq);
+    }
+}
+
+template<int items>
+inline void select_long(const unsigned* keys, int n, unsigned* hist, unsigned* state,
+                        int* selected, hipStream_t s) {
+    const int blocks = (n+256*items-1)/(256*items);
+    refine<24,items><<<blocks,256,0,s>>>(keys,n,hist,state);
+    refine<16,items><<<blocks,256,0,s>>>(keys,n,hist,state);
+    refine<8,items><<<blocks,256,0,s>>>(keys,n,hist,state);
+    refine<0,items><<<blocks,256,0,s>>>(keys,n,hist,state);
+    refine<-8,items><<<blocks,256,0,s>>>(keys,n,hist,state);
+    scatter_long<items><<<blocks,64,0,s>>>(keys,n,hist,state,selected);
+}
+
 __global__ void choose(const unsigned* hist, int blocks, unsigned* state, int shift) {
     __shared__ unsigned tmp[4];
     hist += blockIdx.x * blocks * 256;
@@ -636,10 +784,18 @@ struct DSA {
     static void select_rows(const float* index, const float* iq, const float* iw,
                             unsigned* keys, unsigned* hist, unsigned* state, int* selected,
                             int first, int rows, hipStream_t s,
-                            bool tiled = dsa_detail::tiled_score, bool striped = dsa_detail::striped_radix) {
+                            bool tiled = dsa_detail::tiled_score, bool striped = dsa_detail::striped_radix,
+                            bool decode = true) {
         using namespace dsa_detail;
         const int last = first + rows - 1;
         const int pitch = (last+31)/32 * 32;
+        if (decode && striped && rows == 1 && last > 16384 && last <= 350000) {
+            score_long<<<(last+15)/16,128,0,s>>>(index,iq,iw,keys,hist,last);
+            if (last <= 131072) select_long<2>(keys,last,hist,state,selected,s);
+            else if (last <= 262144) select_long<4>(keys,last,hist,state,selected,s);
+            else select_long<6>(keys,last,hist,state,selected,s);
+            return;
+        }
         if (tiled && rows > 1)
             score_tiled<<<dim3((rows+3)/4,(pitch+63)/64),256,0,s>>>(index, iq, iw, keys, first, rows, pitch);
         else
@@ -739,7 +895,8 @@ struct DSA {
                 auto* scores = reinterpret_cast<unsigned*>(parts);
                 auto* bins_out = scores + rows*pitch;
                 select_rows(index, biq + (r-dense)*ih*idim, biw + (r-dense)*ih,
-                            scores, bins_out, bins_out + rows*bins, ids, pos+r+1, rows, s);
+                            scores, bins_out, bins_out + rows*bins, ids, pos+r+1, rows, s,
+                            tiled_score, striped_radix, false);
                 attend_rows(bq + r*heads*dim, cache, ids, bo + r*heads*dim,
                             pos+r+1, rows, parts, available - rows*top, s);
             }
