@@ -75,6 +75,10 @@ struct RamCache {
         if(!hash) throw std::runtime_error("RAM cache requires XXH3");
         limit=size_t(mib)<<20;
         s.history([&](Span h){words+=h.count;});
+        // D8 warmup only fills one pool slot. Register all six active slots
+        // plus the transient parking tip before READY, never on a switch.
+        std::array<std::vector<float,PinnedAlloc<float>>,7> pool;
+        for(auto& slot:pool) slot.resize(words);
     }
     Memory allocate(size_t n,const Entry& donor) {
         while(used+((n+4095)&~size_t(4095))>limit) {
