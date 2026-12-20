@@ -21,7 +21,7 @@ from unittest.mock import Mock, patch
 
 from serve.nemo.__main__ import parse_args
 from serve.nemo.chat import EngineError, Invalid, Output, render, tool_policy
-from serve.nemo.engine import Engine
+from serve.nemo.engine import Cancelled, Engine
 from serve.nemo.server import Server
 from serve.nemo.tekken import Tekken, pieces
 
@@ -64,6 +64,15 @@ class Fixture(unittest.TestCase):
         self.model = Path(tmp.name) / 'fixture.gguf'
         gguf(self.model)
         self.tok = Tekken(self.model)
+
+    def start_engine(self):
+        mock = self.model.with_suffix('.py')
+        mock.write_text(MOCK)
+        mock.chmod(0o700)
+        with patch.dict(os.environ, STRATA_API_KEY='fixture'):
+            engine = Engine(mock, self.model, 512)
+        self.addCleanup(engine.close)
+        return engine
 
 
 class TokenizerTests(Fixture):
@@ -248,24 +257,42 @@ class TokenizerTests(Fixture):
 
 
 MOCK = '''#!/usr/bin/env python3
-import os, sys, time
+import os, struct, sys, time
 assert 'STRATA_API_KEY' not in os.environ and sys.argv[2] == '512'
 def raw(text): return [1000 + i for i in text.encode()]
 print('READY', flush=True)
-for line in sys.stdin:
-    fields = line.split()
+pipe = sys.stdin.buffer
+space = None
+rows = []
+ram = int(os.getenv('NEMO_RAM_MIB', '0'))
+for line in pipe:
+    fields = line.decode().split()
     if fields[0] == 'Q': break
     if fields[0] == 'N':
         assert len(fields) == 2 and len(bytes.fromhex(fields[1])) == 32
+        space = fields[1]
+        rows = []
         print('OK 0', flush=True)
+        continue
+    if fields[0] == 'V':
+        rows = [struct.unpack_from('<i', pipe.read(12292))[0] for _ in range(int(fields[1]))]
+        print('OK', len(rows), flush=True)
+        continue
+    if fields[0] == 'M':
+        assert ram == 32768 and space is not None and not seeds
+        if ids[-2] == 1035:
+            print('RAM 2 1 1 0 0 0 0 0 0 0 0 0', flush=True)
+        else:
+            print('RAM', 1 if rows else 2, 1, 1, len(ids)-1, 10, 20, 30, 4096, 0, 0, 0, 1, flush=True)
         continue
     if fields[0] == 'P':
         ids = list(map(int, fields[1:]))
+        assert rows == [i for i, t in enumerate(ids) if t == 10]
         assert ids[0] == 1 and ids[-1] in (4, 8)
         if ids[-2] == 1064:
             for progress in (10, 20):
                 print('MORE', progress, flush=True)
-                cmd = sys.stdin.readline().strip()
+                cmd = pipe.readline().decode().strip()
                 if cmd == 'X':
                     print('OK 0', flush=True)
                     break
@@ -328,6 +355,7 @@ class OracleTests(Fixture):
     def test_sample_transcripts(self):
         from tools.nemo_oracle.speculation import sample_reply
 
+        engine = self.start_engine()
         legacy, zero = 'T 12', 'T 12 0 0'
         for replies, valid in (([legacy, legacy], True),
                                ([zero, zero, 'T 12 1 1', 'T 12 1 1', 'T 12 2 1'], True),
@@ -335,7 +363,6 @@ class OracleTests(Fixture):
                                ([zero, legacy], False), ([legacy, zero], False),
                                ([zero, 'T 12 2 1'], False), ([zero, 'T 12 0 1'], False)):
             with self.subTest(replies=replies):
-                engine = Engine.__new__(Engine)
                 engine._round_trip = Mock(side_effect=['OK 0', *replies])
                 engine.prefill([1], lambda: None)
                 counters = (0, 0)
@@ -399,16 +426,10 @@ class OracleTests(Fixture):
         self.assertNotEqual(run([1097, 2], 1099), original)
 
 
-class ServingTests(Fixture):
-    def setUp(self):
-        super().setUp()
-        mock = self.model.with_suffix('.py')
-        mock.write_text(MOCK)
-        mock.chmod(0o700)
-        with patch.dict(os.environ, STRATA_API_KEY='fixture'):
-            engine = Engine(mock, self.model, 512)
-        self.addCleanup(engine.close)
-        self.server = Server(('127.0.0.1', 0), engine, self.tok, 'nemo', ['fixture'])
+class HttpFixture(Fixture):
+    def start_server(self, keys=('fixture',)):
+        engine = self.start_engine()
+        self.server = Server(('127.0.0.1', 0), engine, self.tok, 'nemo', keys)
         worker = threading.Thread(target=self.server.serve_forever, args=(0.01,))
         worker.start()
         self.addCleanup(self.server.server_close)
@@ -423,6 +444,12 @@ class ServingTests(Fixture):
         resp = conn.getresponse()
         self.addCleanup(resp.close)
         return resp
+
+
+class ServingTests(HttpFixture):
+    def setUp(self):
+        super().setUp()
+        self.start_server()
 
     def test_operator_contract(self):
         health = {'status': 'ok', 'loaded': True, 'model': 'nemo', 'max_context': 512,
@@ -671,7 +698,7 @@ class ServingTests(Fixture):
         self.assertEqual(self.request(chat()).status, 200)
 
 
-class ConfigTests(Fixture):
+class ConfigTests(HttpFixture):
     def setUp(self):
         super().setUp()
         self.cfg = {'arch': 'nemo', 'exe': '/qualified-strata', 'model_name': 'mistral-5-nano',
@@ -683,8 +710,8 @@ class ConfigTests(Fixture):
     def test_production(self):
         with patch.dict(os.environ, {'STRATA_API_KEY': 'fixture'}, clear=True):
             args, keys = parse_args(self.argv)
-            self.assertEqual(os.environ['NEMO_MTP'], '1')
-            self.assertEqual(os.environ['NEMO_LOCK_EMBED'], '1')
+            self.assertEqual({k: v for k, v in os.environ.items() if k.startswith('NEMO_')},
+                             {'NEMO_MTP': '1', 'NEMO_LOCK_EMBED': '1'})
             parse_args(self.argv)  # matching explicit options are also valid
         self.assertEqual(keys, ['fixture'])
         self.assertEqual(vars(args), dict(engine='/qualified-strata', model=str(self.model),
@@ -696,6 +723,54 @@ class ConfigTests(Fixture):
         with patch.dict(os.environ, env, clear=True), patch('sys.stderr'), self.assertRaises(SystemExit) as exc:
             parse_args([*self.argv, *extra])
         self.assertEqual(exc.exception.code, 2)
+
+    def test_ram_budget(self):
+        for mib in (-1, 49153, True, 1.5, '1', None):
+            self.path.write_text(json.dumps({**self.cfg, 'ram_cache_mib': mib}))
+            self.rejected()
+        for mib in (0, 49152):
+            self.path.write_text(json.dumps({**self.cfg, 'ram_cache_mib': mib}))
+            with patch.dict(os.environ, {'STRATA_API_KEY': 'fixture'}, clear=True):
+                parse_args(self.argv)
+                self.assertEqual(os.environ.get('NEMO_RAM_MIB'), str(mib) if mib else None)
+
+    def test_ram_pipe_and_recovery(self):
+        self.path.write_text(json.dumps({**self.cfg, 'ram_cache_mib': 32768}))
+        with patch.dict(os.environ, {'STRATA_API_KEY': 'fixture'}, clear=True):
+            parse_args(self.argv)
+            self.start_server()
+        engine = self.server.engine
+        lines = []
+        with patch.object(engine, '_round_trip', wraps=engine._round_trip) as ipc, \
+                patch.object(self.server, 'log_progress', lines.append):
+            ok = json.load(self.request(chat('@', max_tokens=1)))
+            self.assertEqual(ok['timings']['cache_n'], 1)
+            cache, = [line for line in lines if line.startswith('[CACHE]')]
+            self.assertIn('mode=ram', cache)
+            self.assertIn('allocation_failures=1', cache)
+            bad = self.request(chat('#'))  # M disagrees with OK and prompt size
+            self.assertEqual(bad.status, 502)
+            self.assertIsNone(engine.ram_stats)
+            self.assertIsNone(engine._mirror)
+            self.assertEqual(self.request(chat(max_tokens=1)).status, 200)
+            self.assertEqual([c.args[0][:1].decode() for c in ipc.call_args_list], list('NPCCMSPMPMS'))
+
+    def test_cancel_ram_prefill_drains_before_next_session(self):
+        with patch.dict(os.environ, NEMO_RAM_MIB='32768'):
+            engine = self.start_engine()
+        ids = render(self.tok, chat('@'), engine.ctx)
+        space = bytes(32)
+        with patch.object(engine, '_round_trip', wraps=engine._round_trip) as ipc:
+            with self.assertRaises(Cancelled), engine.session(lambda: None):
+                engine.bind_space(space)
+                engine.prefill(ids, Mock(side_effect=Cancelled))
+            self.assertFalse(engine.lock.locked())
+            self.assertIsNone(engine._mirror)
+            self.assertIsNone(engine.ram_stats)
+            with engine.session(lambda: None):
+                self.assertFalse(engine.bind_space(space))
+                self.assertEqual(engine.prefill(ids, lambda: None), 1)
+            self.assertEqual([c.args[0][:1].decode() for c in ipc.call_args_list], list('NPXPCCM'))
 
     def test_optional_vision(self):
         self.path.write_text(json.dumps({**self.cfg, 'vision': '/models/vision.safetensors'}))
@@ -711,7 +786,8 @@ class ConfigTests(Fixture):
             self.rejected(extra)
 
     def test_production_rejects_unqualified_native_options(self):
-        for name, value in [('NEMO_TRACE', '/tmp'), ('NEMO_MTP', '0'), ('NEMO_CHUNK', '2')]:
+        for name, value in [('NEMO_TRACE', '/tmp'), ('NEMO_MTP', '0'), ('NEMO_CHUNK', '8192'),
+                            ('NEMO_MICRO', '256'), ('NEMO_RAM_MIB', '32768'), ('NEMO_LOCK_EMBED', '0')]:
             with self.subTest(name=name), patch.dict(os.environ, {'STRATA_API_KEY': 'fixture',
                     name: value}, clear=True), patch('sys.stderr'), self.assertRaises(SystemExit):
                 parse_args(self.argv)

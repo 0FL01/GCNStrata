@@ -35,11 +35,6 @@ class ProgressTests(unittest.TestCase):
             self.assertRegex(line, rf'^\[[A-Z]+\] {request_id}(?: |$)')
         return text
 
-    def test_ram_restore_above_previous(self):
-        self.server.engine.cache_source = 2
-        json.load(self.request(fixtures.chat('sentinel')))
-        self.assertIn('mode=ram', self.progress('high'))
-
     def test_tool_progress(self):
         body = json.load(self.request(fixtures.chat('sentinel@', tools=fixtures.TOOLS)))
         usage = body['usage']

@@ -2,7 +2,6 @@
 
 import os
 import select
-import sys
 import zlib
 from array import array
 import subprocess
@@ -15,6 +14,8 @@ from .chat import EngineError
 
 STARTUP_TIMEOUT_S = 600
 COMMAND_TIMEOUT_S = 300
+RAM_FIELDS = ('source', 'lcp', 'installed', 'computed', 'save_us', 'restore_us', 'replay_us',
+              'bytes', 'budget_evictions', 'expired', 'pressure', 'allocation_failures')
 # Below this common prefix a full P is cheap enough; above it, K sends only the
 # suffix with checksums of the kept prefix (verified natively, else STALE).
 DELTA_MIN_KEEP = 4096
@@ -41,16 +42,17 @@ class Cancelled(Exception):
 
 
 class Engine:
-    _mirror = None  # see __init__; also the default for instances built without it
+    """Within a session: [N] [V] (P | K [STALE → P]) C* [M] S*.
+
+    MORE parks native prefill until C or X. Only complete prompts and sampled
+    tokens can seed K; X abandons the pending suffix, not the native prefix.
+    """
+
     def __init__(self, binary, model, ctx):
         self.ctx = ctx
-        self.position = 0
-        self.drafts_offered = self.drafts_accepted = 0
-        self._stats_reply = None
-        # The engine's committed token list as far as this process knows it:
-        # the last completed prompt plus every sampled (and therefore decoded)
-        # token. None whenever that knowledge is uncertain.
-        self._mirror = None
+        self._space = None
+        self.visual = ()
+        self._reset_prompt()
         self.lock = threading.Lock()
         env = os.environ.copy()
         self.ram_enabled = bool(int(env.get('NEMO_RAM_MIB', '0')))
@@ -69,6 +71,13 @@ class Engine:
             self.close()
             raise
 
+    def _reset_prompt(self):
+        self.position = 0
+        self._mirror = None
+        self.ram_stats = None
+        self.drafts_offered = self.drafts_accepted = 0
+        self._stats_reply = None
+
     def close(self):
         try:
             if self.proc.poll() is None:
@@ -76,6 +85,9 @@ class Engine:
         except (OSError, UnicodeError, subprocess.TimeoutExpired):
             self.proc.kill()
         finally:
+            self._reset_prompt()
+            self._space = None
+            self.visual = ()
             self.proc.wait()
             self.proc.stdin.close()
             self.proc.stdout.close()
@@ -103,9 +115,11 @@ class Engine:
             fd = self.proc.stdout.fileno()
             poller.register(fd, select.POLLIN)
             reply = bytearray()
+            # M can contain twelve 64-bit counters; other replies are short.
+            limit = 256 if command == b'M\n' else 128
             while True:
                 wait()
-                chunk = os.read(fd, 128 - len(reply))
+                chunk = os.read(fd, limit - len(reply))
                 if not chunk:
                     raise EOFError()
                 reply.extend(chunk)
@@ -113,7 +127,7 @@ class Engine:
                     if reply.index(b'\n') != len(reply) - 1:
                         raise EngineError()
                     return reply.decode('ascii')
-                if len(reply) == 128:
+                if len(reply) == limit:
                     raise EngineError()
         except (OSError, EOFError, UnicodeError, EngineError) as exc:
             # Never reuse a possibly desynchronized pipe. Standalone service_actions
@@ -124,8 +138,7 @@ class Engine:
     def _exchange(self, line):
         # Native counters are relative to P, including manually stepped P/C/X.
         if line.startswith(('P ', 'K ')):
-            self.drafts_offered = self.drafts_accepted = 0
-            self._stats_reply = None
+            self._reset_prompt()
         answer = self._round_trip((line + '\n').encode('ascii'), COMMAND_TIMEOUT_S)
         fields = answer.split()
         # Legacy engines and non-MTP sessions reply with just T <token>.
@@ -155,39 +168,54 @@ class Engine:
             yield self
         finally:
             # Always consume a command's response before checking cancellation.
-            # The next P supplies a full prompt, allowing safe native prefix reuse.
+            # A parked prefill has already been drained by _abort_prefill.
             self.lock.release()
 
-    _space = None
-
-    def bind_space(self, space):
-        if self._space == space:
-            return False
-        if not isinstance(space, bytes) or len(space) != 32:
-            raise EngineError()
-        self._mirror = None
-        self.position = 0
-        self._visual = ()
-        if self._round_trip(b'N ' + space.hex().encode('ascii') + b'\n', COMMAND_TIMEOUT_S) != 'OK 0\n':
+    def _abort_prefill(self):
+        # X retains the committed cursor and binding, never the pending suffix.
+        try:
+            if self._exchange('X') != ('OK', 0):
+                raise EngineError()
+        except EngineError:
             self.proc.kill()
-            raise EngineError()
-        self._space = space
-        return True
+            raise
 
-    def bind_visual(self, identity, payload, count):
-        # Only called inside session(). A changed digest or position invalidates
-        # both mirrors, even when every placeholder ID is identical.
-        self._mirror = None
-        self.position = 0
+    def _replace_binding(self, payload, count):
+        # N and V both discard the outgoing prompt, not just its token mirror.
+        self._reset_prompt()
         if self._round_trip(payload, COMMAND_TIMEOUT_S) != f'OK {count}\n':
             self.proc.kill()
             raise EngineError()
-        self._visual = identity
+
+    def bind_space(self, space):
+        if not isinstance(space, bytes) or len(space) != 32:
+            raise EngineError()
+        if self._space == space:
+            return False
+        self._replace_binding(b'N ' + space.hex().encode('ascii') + b'\n', 0)
+        self._space = space
+        self.visual = ()
+        return True
+
+    def bind_visual(self, identity, payload, count):
+        self._replace_binding(payload, count)
+        self.visual = identity
+
+    def _read_ram(self, reused, size):
+        fields = self._round_trip(b'M\n', COMMAND_TIMEOUT_S).split()
+        if (len(fields) != len(RAM_FIELDS) + 1 or fields[0] != 'RAM' or
+                not all(v.isdigit() for v in fields[1:])):
+            raise EngineError()
+        stats = dict(zip(RAM_FIELDS, map(int, fields[1:])))
+        if (stats['source'] not in (0, 1, 2) or stats['installed'] != reused or
+                stats['computed'] != size - reused):
+            raise EngineError()
+        return stats
 
     def _begin(self, ids):
         # Send only the suffix when most of the prompt is already the engine's
         # token list; the engine checks both checksums of what it keeps.
-        mirror, self._mirror = self._mirror, None
+        mirror = self._mirror
         target = array('i', ids)
         if mirror is not None and len(mirror) >= DELTA_MIN_KEEP:
             keep = common_prefix(mirror, target)
@@ -207,25 +235,20 @@ class Engine:
             # Native is parked waiting for C or X. Drain the reset reply before
             # releasing the session, including on disconnect or shutdown.
             try:
+                if not self.position < value < len(ids):
+                    raise EngineError()
                 self.position = value
                 if progress is not None:
                     progress(value)
                 check()
             except BaseException:
-                if self._exchange('X') != ('OK', 0):
-                    raise EngineError()
+                self._abort_prefill()
                 raise
             kind, value = self._exchange('C')
         if kind != 'OK' or value > len(ids):
             raise EngineError()
-        if getattr(self, 'ram_enabled', False):
-            fields = self._round_trip(b'M\n', COMMAND_TIMEOUT_S).split()
-            names = ('source', 'lcp', 'installed', 'computed', 'save_us', 'restore_us', 'replay_us',
-                     'bytes', 'budget_evictions', 'expired', 'pressure', 'allocation_failures')
-            if len(fields) != len(names)+1 or fields[0] != 'RAM' or not all(v.isdigit() for v in fields[1:]):
-                raise EngineError()
-            self.cache_source = int(fields[1])
-            print('nemo_ram', *(f'{k}={v}' for k, v in zip(names, fields[1:])), file=sys.stderr, flush=True)
+        if self.ram_enabled:
+            self.ram_stats = self._read_ram(value, len(ids))
         self.position = len(ids)
         self._mirror = target
         return value
@@ -236,7 +259,7 @@ class Engine:
             command += f' {min_p}'
         mirror, self._mirror = self._mirror, None
         kind, token = self._exchange(command)
-        if kind != 'T':
+        if kind != 'T' or token >= 262144:
             raise EngineError()
         self.position += 1
         if mirror is not None:

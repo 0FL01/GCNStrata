@@ -155,10 +155,14 @@ class Vision:
                 gate = gate/(1+np.exp(-gate))
             x += (gate * (t @ weight('feed_forward.w3'))) @ weight('feed_forward.w2')
 
+    def clear(self):
+        self.cache.clear()
+        self.used = 0
+
     def bind(self, engine, images, check):
         identity = tuple(i[:4] for i in images)
         count = sum(w*h for _, _, w, h in identity)
-        if identity == getattr(engine, '_visual', ()):
+        if identity == engine.visual:
             return count, len(images), 0.0
         payload = bytearray(f'V {count}\n', 'ascii')
         hits, seconds = 0, 0.0

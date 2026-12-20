@@ -434,17 +434,16 @@ class Handler(BaseHTTPRequestHandler):
             started = time.monotonic()
             # A single credential is already partitioned by process lifetime.
             # Never silently downgrade multi-key engines to an unscoped pipe.
-            if len(self.server.keys) > 1 or getattr(engine, 'ram_enabled', False):
+            if len(self.server.keys) > 1 or engine.ram_enabled:
                 if engine.bind_space(self.space) and self.server.vision:
-                    self.server.vision.cache.clear()
-                    self.server.vision.used = 0
+                    self.server.vision.clear()
             visual = hits = ms = 0
             if self.server.vision:
                 visual, hits, ms = self.server.vision.bind(engine, self.images, self.check)
             previous = engine.position
             reused = engine.prefill(ids, self.check, progress.more)
             prompt_s = time.monotonic() - started
-            progress.prefilled(reused, previous, prompt_s, getattr(engine, 'cache_source', None))
+            progress.prefilled(reused, previous, prompt_s, engine.ram_stats)
             decode_s = 0.0
             for count in range(1, limit + 1):
                 self.check()
@@ -464,8 +463,7 @@ class Handler(BaseHTTPRequestHandler):
                 for delta in output.finish():
                     emit(delta)
             fresh = len(ids) - reused
-            offered = getattr(engine, 'drafts_offered', 0)
-            accepted = getattr(engine, 'drafts_accepted', 0)
+            offered, accepted = progress.offered, progress.accepted
             with self.server.mutex:
                 self.server.latest = {'prompt_total': len(ids), 'prompt_read': fresh, 'reused': reused,
                                       'engine_generated': count, 'output_tokens': count,

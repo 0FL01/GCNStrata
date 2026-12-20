@@ -77,13 +77,16 @@ class Progress:
         self.live = {'phase': 'prefill', 'prompt': self.prompt, 'position': position}
         self.log('PP', f'pos={position}/{self.prompt} elapsed_s={now - self.pp_start:.2f}{speed}')
 
-    def prefilled(self, reused, previous, seconds, source=None):
+    def prefilled(self, reused, previous, seconds, ram):
         fresh = self.prompt - reused
         # Native rewind can only reuse the full cursor or a saved ancestor.
         mode = 'cold' if not reused else 'restore' if reused < previous else 'continue'
-        if source == 2:
+        if ram and ram['source'] == 2:
             mode = 'ram'
-        self.log('CACHE', f'reused={reused} fresh={fresh} mode={mode}')
+        detail = f'reused={reused} fresh={fresh} mode={mode}'
+        if ram:
+            detail += ' nemo_ram ' + ' '.join(f'{k}={v}' for k, v in ram.items())
+        self.log('CACHE', detail)
         self.pp_rate = rate(fresh, seconds)
         self.log('PP', f'pos={self.prompt}/{self.prompt} fresh={fresh} pp_tps={self.pp_rate} pp_s={seconds:.3f}')
         self.stage = 'decode'

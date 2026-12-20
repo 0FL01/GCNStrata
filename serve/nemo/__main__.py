@@ -16,34 +16,8 @@ from .server import Server, unique_object
 from .tekken import Tekken
 
 
-# Fixed execution policy for --config only. Most native toggles check
-# presence, so even "0" is an override, not a way of disabling a feature.
-QUALIFIED = {
-    'NEMO_BALANCE': '1',
-    'NEMO_BRANCH': '1',
-    'NEMO_CDF': '1',
-    'NEMO_CHAIN': '1',
-    'NEMO_CHUNK': '8192',
-    'NEMO_DSA_FUSE': '1',
-    'NEMO_DSA_MQA': '4',
-    'NEMO_DSA_RADIX': '1',
-    'NEMO_DSA_TILE': '1',
-    'NEMO_EARLY_HEAD': '1',
-    'NEMO_FORK': '1',
-    'NEMO_GDP_FUSE': '1',
-    'NEMO_LOCK_EMBED': '1',
-    'NEMO_MICRO': '256',
-    'NEMO_MTP': '1',
-    'NEMO_MX_BATCH': '1',
-    'NEMO_MX_PLANE': '1',
-    'NEMO_PIPE_KV': '1',
-    'NEMO_Q8I': '1',
-    'NEMO_Q8_FAST': '2',
-    'NEMO_SPLIT_HEAD': '1',
-    'NEMO_TOP1': '1',
-    'NEMO_TOPK': '1',
-    'NEMO_WIDE': '1',
-}
+# D10 specializes the D9 graph in native code. RAM is a separate JSON budget.
+QUALIFIED = {'NEMO_MTP': '1', 'NEMO_LOCK_EMBED': '1'}
 
 
 def production_policy(env):
@@ -70,19 +44,17 @@ def production_config(path):
         cfg = json.load(file, object_pairs_hook=unique_object)
     fixed = {'arch': 'nemo', 'exe': '/qualified-strata', 'model_name': 'mistral-5-nano',
              'context': 500000, 'bind': '0.0.0.0', 'port': 8080}
+    if not isinstance(cfg, dict):
+        raise ValueError('invalid fields')
+    mib = cfg.pop('ram_cache_mib', 0)
+    if type(mib) is not int or not 0 <= mib <= 49152:
+        raise ValueError('invalid RAM budget')
     optional = {}
-    if isinstance(cfg, dict) and 'ram_cache_mib' in cfg:
-        mib = cfg.pop('ram_cache_mib')
-        if type(mib) is not int or not 0 <= mib <= 49152:
-            raise ValueError('invalid RAM budget')
-        optional_mib = mib
-    else:
-        optional_mib = 0
-    if isinstance(cfg, dict) and 'vision' in cfg:
+    if 'vision' in cfg:
         optional['vision'] = cfg.pop('vision')
-    if 'vision' in optional and 'vision_gpu' in cfg:
-        optional['vision_gpu'] = cfg.pop('vision_gpu')
-    if not isinstance(cfg, dict) or cfg.keys() != fixed.keys() | {'model'}:
+        if 'vision_gpu' in cfg:
+            optional['vision_gpu'] = cfg.pop('vision_gpu')
+    if cfg.keys() != fixed.keys() | {'model'}:
         raise ValueError('invalid fields')
     for name, value in fixed.items():
         if type(cfg[name]) is not type(value) or cfg[name] != value:
@@ -92,8 +64,10 @@ def production_config(path):
         if (not isinstance(path, str) or not os.path.isabs(path) or path.startswith('//')
                 or path == '/' or os.path.normpath(path) != path or not path.isprintable()):
             raise ValueError('invalid model path')
+    if mib:
+        optional['ram_cache_mib'] = mib
     return argparse.Namespace(model=model, engine=cfg['exe'], model_id=cfg['model_name'],
-                              ctx=cfg['context'], host=cfg['bind'], port=cfg['port'], **optional, **({'ram_cache_mib': optional_mib} if optional_mib else {}))
+                              ctx=cfg['context'], host=cfg['bind'], port=cfg['port'], **optional)
 
 
 def parse_args(argv=None):

@@ -19,11 +19,19 @@ or error details. See [progress](#operator-progress) for operational events.
 
 For production, run `python3 -m serve.nemo --config /configs/nemo.json` with
 one `STRATA_API_KEY` supplied by the service environment. No CLI overrides,
-duplicate or extra fields are allowed. `--config` selects the exact `QUALIFIED` native options in
-`__main__.py` (including MTP, split projection and memory locking); a conflicting
-or unknown `NEMO_*` setting fails startup. Allow sufficient memlock for the
-816 MiB host embedding table. Use explicit `--engine` and `--model` instead of
-`--config` for diagnostic switches or target-only experiments. Only the absolute GGUF path varies:
+duplicate or extra fields are allowed. D10 builds the D9 production graph and
+its 8192-token chunks / 256-token microbatches into the native engine. Use the
+matching D10 binary and adapter together; a D9 binary still depends on the old
+switches. Roll back the pair, not just the executable.
+
+`--config` sets only `NEMO_MTP=1` and `NEMO_LOCK_EMBED=1` as execution policy.
+Only those exact `NEMO_*` settings may already be present. Even old switches
+with matching values fail startup. Allow sufficient memlock for the 816 MiB
+host embedding table. The adapter requests sample counters privately via
+`NEMO_DRAFT_STATS=1`. The D9 RAM budget is a separate optional JSON integer
+`ram_cache_mib` (0–49152 MiB, omitted or zero disables RAM, not GPU reuse).
+A positive budget sets `NEMO_RAM_MIB` internally; never export it for `--config`.
+For diagnostic runs use explicit `--engine` and `--model` instead.
 
 ```json
 {
@@ -32,6 +40,7 @@ or unknown `NEMO_*` setting fails startup. Allow sufficient memlock for the
   "model_name": "mistral-5-nano",
   "model": "/home/radneon/models-nvme/nemo.gguf",
   "context": 500000,
+  "ram_cache_mib": 32768,
   "bind": "0.0.0.0",
   "port": 8080
 }
@@ -84,14 +93,34 @@ For OpenCode set `limit.context` to `500000` after deployment. This includes bot
   half-close; streaming probes it with an SSE comment, but a non-streaming
   client that closes gracefully may still run to completion.
   Cancellation is checked between decode steps and at each native `MORE`
-  prefill boundary (`NEMO_CHUNK` 1–16384, standalone default 1024,
-  qualified service 8192; not a wall-clock deadline). The adapter
+  prefill boundary (not a wall-clock deadline). The adapter
   sends `C` to continue or `X` and drains `OK 0` before releasing a cancelled
-  session. Older engines without `MORE` still finish prefill before cancelling.
+  session.
 - `GET /metrics` returns AgentOps-compatible activity and latest successful
-  token counts. Response `timings` measure synchronous P/C/S command round trips
-  including IPC, not device-only execution. `usage.prompt_tokens_details.cached_tokens`
+  token counts. Response `timings` include IPC and any
+  namespace, image and RAM work during prefill, not just device execution. `usage.prompt_tokens_details.cached_tokens`
   reports the backend's reused count.
+
+## Private session protocol
+
+One lock covers the full request, including image encoding. For RAM or multiple
+credentials, `N` selects a random process-local 32-byte namespace on first use
+and each credential change. No key is sent to native. A change drops the token
+mirror, visual binding and Python embedding LRU. `V` then binds images if needed.
+
+`P` sends all rendered IDs. Within an unchanged binding, `K` can send just the
+suffix after at least 4096 mirrored IDs; native checks CRC32 and Adler32 and
+`STALE` retries once with `P`. `MORE` requires `C` or a drained `X`. Only after
+`OK reused` (and `M` with RAM enabled) does the adapter install the new mirror.
+`S` appends every returned token, even if a stop or cancellation prevents HTTP
+output. No command is abandoned mid-reply. After cancellation during prefill,
+the next full `P` can still reuse the committed native prefix.
+
+With RAM enabled, `M` reports the installed prefix and computed suffix plus
+cache counters. An allocation failure counter is not an inference error. A
+malformed or inconsistent report fails the request before sampling, without
+publishing a mirror. A failed binding or cancellation acknowledgement closes
+the engine rather than risking reuse in an unknown state.
 
 ## Operator progress
 
@@ -106,9 +135,12 @@ lines); inference and cancellation never wait for the operator.
   marks slot acquisition; `queue_s` excludes body parsing and tokenization.
 - `[PP] pos=X/Y` is the committed cursor at a native chunk boundary, **not**
   fresh work. `chunk_tps` uses consecutive cursors. The engine first reports
-  exact reuse on completion: `[CACHE] mode=cold|continue|restore` and final
+  exact reuse on completion: `[CACHE] mode=cold|continue|restore|ram` and final
   `[PP] pp_tps` (fresh input only, zero for full reuse). `restore` means a
-  saved ancestor rather than continuation at the previous cursor.
+  saved ancestor rather than continuation at the previous cursor. `ram` marks
+  a RAM donor. With RAM enabled the same bounded `[CACHE]` event includes
+  `nemo_ram` counters (times in microseconds, resident cache bytes, evictions,
+  expiry, pressure and allocation failures).
 - `[THINK]` and `[DECODE]` mark the current phase, first seen and then every
   128 draws or 2 seconds at a draw boundary. `tg_tps` is cumulative target
   draws divided by synchronous sampling time across both phases, **not**
@@ -144,7 +176,7 @@ successfully. Use a supervisor policy that restarts on failure only.
 CPU-only tests (generated metadata, mock process and real loopback HTTP):
 
 ```sh
-python3 -B -m unittest discover -s tests -p 'test_nemo_serv*.py'
+python3 -B -m unittest discover -s tests -p 'test_nemo*.py'
 ```
 
 ## Optional resident Pixtral vision

@@ -23,6 +23,10 @@ for line in sys.stdin:
     f = line.split()
     if f[0] == 'Q': break
     if f[0] == 'STALE_NEXT': stale = True; print('OK 0', flush=True); continue
+    if f[0] == 'N':
+        tokens.clear()
+        log.write('N\n'); log.flush()
+        print('OK 0', flush=True); continue
     if f[0] == 'K':
         keep, crc, adl = map(int, f[1:4])
         kept = array('i', tokens[:keep]).tobytes()
@@ -106,6 +110,14 @@ class DeltaPromptTests(unittest.TestCase):
         self.engine._round_trip(b'P 1 2\n', 5)
         self.engine.prefill(prompt + [1300], lambda: None)
         self.assertEqual(self.commands()[-2:], ['K-stale', 'P 11'])
+
+    def test_namespace_change_never_sends_delta(self):
+        ids = list(range(1000, 1010))
+        for key, changed in [(b'a', True), (b'a', False), (b'b', True), (b'a', True)]:
+            with self.engine.session(lambda: None) as engine:
+                self.assertEqual(engine.bind_space(key * 32), changed)
+                self.assertEqual(engine.prefill(ids, lambda: None), 0 if changed else len(ids))
+        self.assertEqual(self.commands(), ['N', 'P 10', 'K 10 0', 'N', 'P 10', 'N', 'P 10'])
 
     def test_short_or_unrelated_prompts_use_full_prompt(self):
         self.engine.prefill([1000, 1001, 1002], lambda: None)       # no mirror yet

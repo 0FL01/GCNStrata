@@ -2,12 +2,14 @@
 import base64
 from collections import OrderedDict
 import io
+import json
+import os
 import struct
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from serve.nemo.chat import Invalid
-from serve.nemo.engine import Engine
+from tests import test_nemo_serve as fixtures
 
 try:
     import numpy as np
@@ -25,7 +27,7 @@ def part(color, size=(55, 33), fmt='PNG'):
 
 
 @unittest.skipUnless(Vision, 'requires vision venv')
-class VisionTest(unittest.TestCase):
+class VisionTest(fixtures.HttpFixture):
     def test_grid(self):
         oracle = ImageEncoder(ImageConfig(14, 1540, 2), SpecialImageIDs(10, 12, 13))
         for size, fmt in [((55, 33), 'JPEG'), ((1700, 201), 'WEBP'), ((1, 2000), 'PNG')]:
@@ -50,7 +52,7 @@ class VisionTest(unittest.TestCase):
         v = Vision.__new__(Vision)
         v.cache, v.used = OrderedDict(), 0
         v.encode = Mock(return_value=np.zeros((4, 3072), np.float32))
-        e = Engine.__new__(Engine)
+        e = self.start_engine()
         e._round_trip = Mock(return_value='OK 4\n')
         for index, (color, offset, hits, changes) in enumerate([
                 ('red', 7, 0, 1), ('red', 7, 1, 1), ('blue', 7, 0, 2),
@@ -67,4 +69,27 @@ class VisionTest(unittest.TestCase):
         self.assertEqual(v.encode.call_count, 2)
         e._round_trip.return_value = 'OK 0\n'
         v.bind(e, [], lambda: None)
-        self.assertEqual(e._visual, ())
+        self.assertEqual(e.visual, ())
+
+    def test_credentials_rebind_and_return_to_text(self):
+        with patch.dict(os.environ, NEMO_RAM_MIB='32768'):
+            self.start_server(['fixture', 'other'])
+        engine = self.server.engine
+        v = self.server.vision = Vision.__new__(Vision)
+        v.cache, v.used = OrderedDict(), 0
+        v.encode = Mock(return_value=np.zeros((4, 3072), np.float32))
+        image = fixtures.chat([{'type': 'image_url', 'image_url': part('red')}], max_tokens=1)
+        with patch.object(engine, '_round_trip', wraps=engine._round_trip) as ipc:
+            for key, hits in [('fixture', 0), ('fixture', 1), ('other', 0), ('fixture', 0)]:
+                body = json.load(self.request(image, auth={'X-Api-Key': key}))
+                self.assertEqual(body['timings']['vision_cache_hits'], hits)
+                self.assertEqual(body['usage']['prompt_tokens_details']['image_tokens'], 4)
+                self.assertEqual(v.used, 4*3072*4)
+            self.assertEqual(self.request(fixtures.chat(max_tokens=1)).status, 200)
+            commands = [c.args[0] for c in ipc.call_args_list]
+            self.assertEqual([c[:1].decode() for c in commands], list('NVPMSPMSNVPMSNVPMSVPMS'))
+            namespaces = [c for c in commands if c.startswith(b'N ')]
+            self.assertNotEqual(namespaces[0], namespaces[1])
+            self.assertEqual(namespaces[0], namespaces[2])
+            self.assertEqual(commands[-4], b'V 0\n')
+            self.assertEqual(v.encode.call_count, 3)
