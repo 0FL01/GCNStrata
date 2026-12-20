@@ -45,6 +45,15 @@ int main(){
         assert(c.begin(ids)==0 && c.entries.empty());
     }
 
+    for(bool corrupt_row:{true,false}) {
+        c.clear(); s.tokens.assign(8192,1000); c.park({}); s.tokens.clear();
+        auto& b=*c.entries.front();
+        (corrupt_row?b.rows.back()->data:b.points.front().data)->p[0]^=1;
+        bool failed=false;
+        try { c.begin(Tokens(8192,1000)); } catch(const std::runtime_error&) {failed=true;}
+        assert(failed && s.tokens.empty());
+    }
+    c.clear();
     s.tokens.assign(8192,1000);
     c.memory_probe=[](){return size_t(6000000)*1024;}; c.park({}); assert(!c.used);
     c.memory_probe=[](){return 14*RamCache::GiB;}; c.park({}); assert(!c.used);
