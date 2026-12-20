@@ -67,6 +67,11 @@ class Fixture(unittest.TestCase):
 
 
 class TokenizerTests(Fixture):
+    def test_multi_space_bypasses_blocks(self):
+        with Server(('127.0.0.1', 0), type('Stub', (), {'lock': threading.Lock()})(), self.tok, 'nemo', ['a', 'b']):
+            self.tok.encode_block('shared', 100)
+            self.assertFalse(self.tok._blocks)
+
     def test_pretokenize_and_bpe(self):
         self.assertEqual(list(pieces('Hi HTTPServer 1234567!\n')), ['Hi', ' HTTPServer', ' ', '1', '234', '567', '!\n'])
         self.assertEqual(list(self.tok.encode('abcdez')), [1097, 1256, 1258, 1122])

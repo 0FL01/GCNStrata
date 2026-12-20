@@ -60,6 +60,11 @@ int main(){
     c.park({}); size_t retained=c.used; assert(retained>64*1024*1024);
     s.tokens.push_back(1); c.park({}); assert(c.used==retained && c.entries.size()==1);
     s.snapshots.clear(); s.tokens.assign(100,33); c.park({}); assert(c.used==retained);
+    c.clear(); s.tokens.assign(500,11); s.st.visual.rows={1};
+    c.transition_ms=12; assert(c.begin(s.tokens)==500 && c.source==1 && c.lcp==500 && c.save_ms==12);
+    s.st.visual.rows.clear(); c.transition(); assert(c.transition_ms>0);
+    c.entries.front()->touched-=std::chrono::hours(3); c.maintain(); assert(!c.used);
+    c.memory_probe=[](){return 6*RamCache::GiB;}; s.tokens.assign(100,1); c.transition(); assert(!c.used);
     s.pipe3=false; bool rejected=false;
     try {RamCache unsupported(s);} catch(const std::runtime_error&) {rejected=true;}
     assert(rejected);

@@ -224,6 +224,7 @@ class Engine:
                      'bytes', 'budget_evictions', 'expired', 'pressure')
             if len(fields) != len(names)+1 or fields[0] != 'RAM' or not all(v.isdigit() for v in fields[1:]):
                 raise EngineError()
+            self.cache_source = int(fields[1])
             print('nemo_ram', *(f'{k}={v}' for k, v in zip(names, fields[1:])), file=sys.stderr, flush=True)
         self.position = len(ids)
         self._mirror = target

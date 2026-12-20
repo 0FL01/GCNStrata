@@ -7,6 +7,7 @@
 #include <sys/socket.h>
 #include <linux/if_alg.h>
 #include <unistd.h>
+#include <poll.h>
 #include <algorithm>
 #include <future>
 #include <thread>
@@ -1402,7 +1403,16 @@ void serve(Session& session) {
     double replay_ms=0;
     uint64_t attempts=0, accepted=0;
     const bool report=session.draft && std::getenv("NEMO_DRAFT_STATS");
-    while (std::getline(std::cin,line)) {
+    // The adapter waits for each reply. Check buffered input first, and
+    // bound the poll even for pipelined lab input already held by stdio.
+    auto next_command=[&] {
+        if(ram.limit && !ram.entries.empty() && !std::cin.rdbuf()->in_avail()) {
+            pollfd input{STDIN_FILENO,POLLIN,0};
+            while(!ram.entries.empty() && ::poll(&input,1,30000)==0) ram.maintain();
+        }
+        return bool(std::getline(std::cin,line));
+    };
+    while (next_command()) {
         std::istringstream in(line); std::string cmd; in>>cmd;
         if (cmd=="Q" && end(in)) break;
         // V count LF, then count little-endian (int32 position, float32[3072]) records.
@@ -1418,7 +1428,7 @@ void serve(Session& session) {
             if (!(in>>space) || !snapshot::digest(space) || !end(in))
                 throw std::runtime_error("invalid namespace");
             pending.clear(); prompt_ready=args_saved=false;
-            ram.park({}); session.rewind(0);
+            ram.transition();
             session.stages[0]->visual.rows.clear();
             if(session.draft) session.draft->reset_policy();
             if(session.draft_head) session.draft_head->foreign=DraftHead::window;
@@ -1440,8 +1450,7 @@ void serve(Session& session) {
             }
             pending.clear();
             prompt_ready=args_saved=false;
-            ram.park({});
-            session.rewind(0);
+            ram.transition();
             session.stages[0]->visual=std::move(next);
             if(session.draft_head) session.draft_head->foreign=DraftHead::window;
             std::cout<<"OK "<<count<<std::endl;
@@ -1512,9 +1521,6 @@ void serve(Session& session) {
             if (!ids.empty()) {
                 prompt_ready=false;
                 args_saved=false;
-                if(!session.stages[0]->visual.rows.empty()) {
-                    ram.lcp=ram.source=0; ram.save_ms=ram.restore_ms=0;
-                }
                 reused=ram.begin(ids);
                 replay_ms=0;
                 session.anchors.clear();

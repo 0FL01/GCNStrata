@@ -44,7 +44,7 @@ struct RamCache {
     Session& s;
     std::string space;
     size_t evicted=0,expired=0,pressure=0;
-    double save_ms=0,restore_ms=0;
+    double save_ms=0,restore_ms=0,transition_ms=0;
     int lcp=0,source=0;
     RamRadix<Branch> radix;
     void clear() { radix.roots.clear(); entries.clear(); }
@@ -279,6 +279,12 @@ struct RamCache {
             if(it!=entries.end()) {radix.erase(*it); entries.erase(it);}
         }
     }
+    void transition() {
+        auto start=Clock::now();
+        park({});
+        s.rewind(0);
+        transition_ms+=1000*snapshot::elapsed(start);
+    }
     void policy() {
         // Reconstruct the exact finite lexical window from committed IDs.
         int n=std::min(int(s.tokens.size()),DraftHead::window);
@@ -287,10 +293,17 @@ struct RamCache {
     }
     int begin(const Tokens& ids) {
         maintain();
-        if(!limit || !s.stages[0]->visual.rows.empty()) return s.begin_prompt(ids);
-        save_ms=restore_ms=0; source=0;
+        if(!limit) return s.begin_prompt(ids);
+        save_ms=std::exchange(transition_ms,0.); restore_ms=0; source=0;
         int common=std::mismatch(s.tokens.begin(),s.tokens.end(),ids.begin(),ids.end()).first-s.tokens.begin();
         lcp=common;
+        if(!s.stages[0]->visual.rows.empty()) {
+            auto start=Clock::now();
+            int reused=s.begin_prompt(ids);
+            restore_ms=1000*snapshot::elapsed(start);
+            source=reused?1:0;
+            return reused;
+        }
         if(common==int(s.tokens.size()) && common && common==int(ids.size())) {
             source=1; return s.begin_prompt(ids);
         }
@@ -309,7 +322,7 @@ struct RamCache {
         }
         auto start=Clock::now();
         if(donor || active!=int(s.tokens.size())) park(donor);
-        save_ms=snapshot::elapsed(start)*1000;
+        save_ms+=snapshot::elapsed(start)*1000;
         start=Clock::now();
         source=donor?2:active?1:0;
         if(!donor) {

@@ -35,6 +35,8 @@ class Server(ThreadingHTTPServer):
         self.tok = tok
         self.model = model
         self.keys = keys
+        if len(keys) > 1:
+            tok.cache_blocks = False
         self.spaces = [secrets.token_bytes(32) for _ in keys or (None,)]
         self.connections = set()
         self.connection_lock = threading.RLock()
@@ -429,6 +431,7 @@ class Handler(BaseHTTPRequestHandler):
         queued_at = time.monotonic()
         with self.keepalive(), self.server.slot(self.check, progress) as engine:
             progress.start(queued_at)
+            started = time.monotonic()
             # A single credential is already partitioned by process lifetime.
             # Never silently downgrade multi-key engines to an unscoped pipe.
             if len(self.server.keys) > 1 or getattr(engine, 'ram_enabled', False):
@@ -439,10 +442,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.server.vision:
                 visual, hits, ms = self.server.vision.bind(engine, self.images, self.check)
             previous = engine.position
-            started = time.monotonic()
             reused = engine.prefill(ids, self.check, progress.more)
             prompt_s = time.monotonic() - started
-            progress.prefilled(reused, previous, prompt_s)
+            progress.prefilled(reused, previous, prompt_s, getattr(engine, 'cache_source', None))
             decode_s = 0.0
             for count in range(1, limit + 1):
                 self.check()

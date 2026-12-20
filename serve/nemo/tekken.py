@@ -100,6 +100,7 @@ class Tekken:
         if len(self.ranks) != len(tokens) - self.count or any(bytes([i]) not in self.ranks for i in range(256)):
             raise ValueError('incomplete or duplicate Tekken byte ranks')
 
+        self.cache_blocks = True
         self._blocks = OrderedDict()
         self._block_bytes = 0
         self._block_lock = threading.Lock()
@@ -110,6 +111,8 @@ class Tekken:
 
     def encode_block(self, text, limit):
         """Return at most limit IDs; never publish a truncated block."""
+        if not self.cache_blocks:
+            return tuple(islice(self.encode(text), limit))
         with self._block_lock:
             hit = self._blocks.get(text)
             if hit is not None:
