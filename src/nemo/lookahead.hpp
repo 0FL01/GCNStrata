@@ -7,6 +7,22 @@ __global__ void unpack_rows(const QBlock* packed, float* x) {
     int i=blockIdx.x*256+threadIdx.x;
     x[i]=__half2float(packed[i/32].d)*packed[i/32].q[i%32];
 }
+
+// D8 C lab: low-rank residual correction of the chained MTP input,
+// h = x + c + ((x - mu) Vt^T) M, loaded from NEMO_MTPC_W (rank NEMO_MTPC_R).
+__global__ void mtpc_down(const float* x,const float* mu,const float* vt,float* z,int w) {
+    const int r=blockIdx.x; float acc=0;
+    for (int i=threadIdx.x;i<w;i+=blockDim.x) acc+=(x[i]-mu[i])*vt[size_t(r)*w+i];
+    __shared__ float red[256]; red[threadIdx.x]=acc; __syncthreads();
+    for (int o=128;o>0;o>>=1) { if (threadIdx.x<o) red[threadIdx.x]+=red[threadIdx.x+o]; __syncthreads(); }
+    if (!threadIdx.x) z[r]=red[0];
+}
+__global__ void mtpc_up(const float* x,const float* z,const float* m,const float* c,float* h,int w,int rank) {
+    const int i=blockIdx.x*blockDim.x+threadIdx.x; if (i>=w) return;
+    float acc=x[i]+c[i];
+    for (int r=0;r<rank;++r) acc+=z[r]*m[size_t(r)*w+i];
+    h[i]=acc;
+}
 struct Lookahead {
     Stage &owner, &last;
     SplitHead* split;
@@ -147,8 +163,25 @@ struct Lookahead {
         mtp.step(h,e,pos,true,stream);
         mtpc_dump(0,pos,id,hidden);
     }
+    float *mtpc_w=nullptr,*mtpc_z=nullptr; int mtpc_rank=0; bool mtpc_loaded=false;
+    void mtpc_load() {
+        mtpc_loaded=true; const char* f=std::getenv("NEMO_MTPC_W"); if (!f) return;
+        mtpc_rank=std::atoi(std::getenv("NEMO_MTPC_R")?std::getenv("NEMO_MTPC_R"):"64");
+        std::vector<float> w(size_t(width)*(2+2*mtpc_rank));
+        FILE* fp=std::fopen(f,"rb"); if (!fp || std::fread(w.data(),4,w.size(),fp)!=w.size()) throw std::runtime_error("bad NEMO_MTPC_W");
+        std::fclose(fp);
+        mtpc_w=static_cast<float*>(layer.reserve(w.size()*4)); mtpc_z=layer.alloc(mtpc_rank);
+        HIP_OK(hipMemcpy(mtpc_w,w.data(),w.size()*4,hipMemcpyHostToDevice));
+        std::fprintf(stderr,"mtpc rank=%d\n",mtpc_rank);
+    }
     void chain(int id,int pos) {
         owner.select();
+        if (!mtpc_loaded) mtpc_load();
+        if (mtpc_w) {
+            const float *mu=mtpc_w,*vt=mtpc_w+width,*m=vt+size_t(mtpc_rank)*width,*c=m+size_t(mtpc_rank)*width;
+            mtpc_down<<<mtpc_rank,256,0,stream>>>(mtp.x,mu,vt,mtpc_z,width);
+            mtpc_up<<<width/256,256,0,stream>>>(mtp.x,mtpc_z,m,c,h,width,mtpc_rank);
+        } else
         HIP_OK(hipMemcpyAsync(h,mtp.x,width*4,hipMemcpyDeviceToDevice,stream));
         std::copy_n(table+size_t(id)*blocks,blocks,rows.data());
         HIP_OK(hipMemcpyAsync(encoded,rows.data(),blocks*sizeof(QBlock),hipMemcpyHostToDevice,stream));
