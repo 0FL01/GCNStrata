@@ -52,6 +52,26 @@ snapshot.hpp::plan, dsa.hpp, gdp.hpp, mtp.hpp and lookahead.hpp):
   separately from CPs for D8-style continuation; do not infer a unique
   speculative trajectory from row equality. Test alternate donor vs active
   rewind explicitly; no unqualified policy sharing across auth boundaries.
+
+amude d9-arch/evidence/log, job d526657e4eb7fe237640e75bc8d27f80, build
+48a6f371 from 83f93fc5, 4 MI50 (16 GT/s x16 downstream, 8 GT/s x8 upstream
+per card). All 18 spans equal through 8201 tokens (8200 pairs), all next
+rows differ. A 8238 cold 4.347s; B 8461 reused 4017 in 2.947s excluding
+first 4017. No pswpin/out delta. 90k decimal GB/s isolated -> simultaneous:
+  page H2D 6.92 6.94 6.89 6.93 -> 6.70 6.47 6.50 6.51
+  page D2H 7.11 7.10 7.11 7.10 -> 6.75 6.47 6.46 6.44
+  pin  H2D 6.96 6.93 6.96 6.94 -> 6.71 6.50 6.51 6.51
+  pin  D2H 7.14 7.12 7.13 7.12 -> 6.78 6.49 6.48 6.49
+Max device median ms, concurrent, missing interval only (one run per span):
+             256   2048   90000   138000   500000   GDP
+  page H2D  .363  1.222   38.27    58.74   213.59  3.08
+  page D2H  .320  1.192   38.00    58.08   211.11  3.02
+  pin  H2D  .281   .969   38.22    58.55   211.91  1.37
+  pin  D2H  .292   .966   37.82    57.83   209.25  1.34
+GDP here packs history+matrix per layer; D8 does not. 2K immutable logical
+blocks should share contiguous slabs for coalesced runs. 500K fragmented
+into 245 runs projects ~237 ms pinned H2D, vs 212 ms contiguous. Never
+multiply sustained peak rate by four to predict a switch; GPU0 dominates.
 """
 import ctypes as c
 import hashlib
