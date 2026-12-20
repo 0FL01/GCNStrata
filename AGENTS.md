@@ -24,7 +24,7 @@ Read the [goal map](docs/goals/README.md), relevant [ledger](docs/goals/ledger.m
 
 ## Execution and validation
 
-Use `cmake --build <build> --target strata-nemo` for Nemo, [model gates](docs/goals/2026-12-17-nemo-gfx906.md) (or the [Qwen4 benchmark](bench/qwen4_decode/README.md) for Swift), the unchanged [permanent AgentOps harness](tools/agentops/README.md), and the [installed deployment route](docs/OPERATIONS.md).
+On amude, build lab engines with `tools/lab/push-build NAME` (clean tree incl. local edits → `~/strata-rd/builds/NAME`, shared ggml, path-independent ELF, `BUILD.json` identity) and run benchmarks with the installed `tools/nemo_bench` runners (`ab-decode`, `pp`, `live`, `dec2.py`) inside `stratactl lab run` jobs; inputs come from `~/strata-rd/inputs`, experiments live in `~/strata-rd/exp` (`labctl`). Never copy an old lab to start a new one. Use `cmake --build <build> --target strata-nemo` for Nemo, [model gates](docs/goals/2026-12-17-nemo-gfx906.md) (or the [Qwen4 benchmark](bench/qwen4_decode/README.md) for Swift), the unchanged [permanent AgentOps harness](tools/agentops/README.md), and the [installed deployment route](docs/OPERATIONS.md).
 
 Current profiler checks describe the measured PP4 baseline; they do not impose PP4 on future runtime designs. Adapt the existing profiler when a replacement needs different ownership accounting. Do not create another research or qualification framework. Previous EP/TP and speculative implementations remain useful architectural evidence; a failed implementation is not a permanent ban on its architecture.
 
