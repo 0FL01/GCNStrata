@@ -133,10 +133,10 @@ void probe(int first, int dense) {
     }
 }
 
-void benchmark() {
+template<int rows, int last> void benchmark() {
     // Odd row count exercises the query tail; causal lengths cross tile boundaries.
-    constexpr int rows = 63, last = 350000, first = last-rows+1, pitch = (last+31)/32*32;
-    constexpr int reps = 10;
+    constexpr int first = last-rows+1, pitch = (last+31)/32*32;
+    constexpr int reps = rows == 1 ? 250 : 10;
     std::mt19937 rng(906);
     auto sample = [&] { return float(int(rng() >> 8)-8388608) / 8388608.f; };
     std::vector<Element> index(last*idim);
@@ -145,7 +145,7 @@ void benchmark() {
     for (auto& x : q) x = sample();
     for (auto& x : weights) x = sample();
     // Mix signed scores with all-equal rows (maximal histogram collisions).
-    for (int r = 0; r < rows; r += 8) std::fill_n(weights.data()+r*ih, ih, 0.f);
+    for (int r = 1; r < rows; r += 8) std::fill_n(weights.data()+r*ih, ih, 0.f);
     Device dev;
     auto* idx = reinterpret_cast<float*>(dev.upload(index));
     auto* iq = dev.upload(q);
@@ -205,8 +205,16 @@ void benchmark() {
     constexpr int available = rows*heads*(top/tile)*stride;
     auto* parts = dev.alloc<float>(available);
     std::vector<float> baseline(available+query.size()), result(baseline.size());
-    for (int group : {1, 2, 4}) {
+    for (int group : {1, 2, 4, 8, 16, 32}) {
+        if (rows > 1 && group > 4) continue;
         auto run = [&] {
+            if (group > 4) {
+                if (group == 8) attend<false><<<dim3(top/tile,heads),64>>>(dq, kv, ids, top, parts, out);
+                if (group == 16) attend_mqa<2><<<dim3(heads/2,top/tile),64>>>(dq, kv, ids, parts);
+                if (group == 32) attend_mqa<4><<<dim3(heads/4,top/tile),64>>>(dq, kv, ids, parts);
+                merge_full<<<heads*4,64>>>(parts,out);
+                return;
+            }
             nemo::DSA::attend_rows(dq, kv, ids, out, first, rows, parts, available, nullptr, group);
         };
         HIP_OK(hipMemset(parts, group, available*sizeof(float)));
@@ -238,7 +246,7 @@ int main(int argc, char** argv) try {
     probe(2047, 2);
     probe(65535, 0);
     probe(349998, 0);
-    if (argc == 2 && std::string(argv[1]) == "--bench") benchmark();
+    if (argc == 2 && std::string(argv[1]) == "--bench") { benchmark<1,8192>(); benchmark<1,350000>(); benchmark<63,350000>(); }
     return 0;
 } catch (const std::exception& e) {
     std::fprintf(stderr, "%s\n", e.what());

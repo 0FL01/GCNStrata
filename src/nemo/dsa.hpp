@@ -120,16 +120,17 @@ __device__ __forceinline__ float sum_octet_leader(float v) {
     return v;
 }
 
-// Fixed 2 x 32 wave microtile, including ragged workspace chunks. Duplicate
+// Fixed 1/2 x 32 wave microtile, including ragged workspace chunks. Duplicate
 // the final valid query/key for padding, then predicate only the stores.
+template<int queries>
 __global__ __launch_bounds__(64) void score_tiled(const float* __restrict__ index,
         const float* __restrict__ q, const float* __restrict__ weights,
         unsigned* __restrict__ keys, int first, int rows) {
     using Q4 = float __attribute__((ext_vector_type(4), aligned(4)));
-    const int query = 2 * blockIdx.x, lane = threadIdx.x & 7;
+    const int query = queries * blockIdx.x, lane = threadIdx.x & 7;
     const int base = 32 * blockIdx.y + threadIdx.x / 8;
-    const int last = first + (query+1 < rows ? query+1 : query) - 1;
-    const int next = query+1 < rows ? ih*idim : 0;
+    const int last = first + (queries == 2 && query+1 < rows ? query+1 : query) - 1;
+    const int next = queries == 2 && query+1 < rows ? ih*idim : 0;
     q += query*ih*idim;
     int offset[4];
 #pragma unroll
@@ -137,8 +138,8 @@ __global__ __launch_bounds__(64) void score_tiled(const float* __restrict__ inde
         const int row = base + 8*r;
         offset[r] = (row < last ? row : last)*index_stride + lane*2*pair_slots;
     }
-    float dot[2][4][ih] = {};
-#pragma unroll 1
+    float dot[queries][4][ih] = {};
+#pragma unroll 2
     for (int i = 0; i < idim; i += 32) {
         Q4 k[4];
 #pragma unroll
@@ -148,7 +149,7 @@ __global__ __launch_bounds__(64) void score_tiled(const float* __restrict__ inde
             for (int j = 0; j < 4; ++j) k[r][j] = float(v[j]);
         }
 #pragma unroll
-        for (int a = 0; a < 2; ++a) {
+        for (int a = 0; a < queries; ++a) {
 #pragma unroll
             for (int h = 0; h < ih; ++h) {
                 Q4 x;
@@ -162,7 +163,7 @@ __global__ __launch_bounds__(64) void score_tiled(const float* __restrict__ inde
         }
     }
 #pragma unroll
-    for (int a = 0; a < 2; ++a) {
+    for (int a = 0; a < queries; ++a) {
         if (query+a >= rows) continue;
         float value[4] = {};
 #pragma unroll
@@ -427,6 +428,30 @@ __global__ void merge(const float* partial, int max_tiles, float* out, int count
     out[h*dim+t] = a / denom;
 }
 
+// A decode row has just 16 heads. Give each wave its own 64 columns,
+// duplicating the softmax normalization to avoid a serial 16-CTA merge.
+// A full tile set means no inactive lanes and a fixed 64-term FMA chain.
+__global__ __launch_bounds__(64) void merge_full(const float* __restrict__ partial, float* out) {
+    static_assert(top/tile == 64 && dim == 256);
+    const int t = threadIdx.x, head = blockIdx.x/4, column = (blockIdx.x%4)*64+t;
+    partial += head*64*stride;
+    const float m = partial[t*stride+dim];
+    const float mass = partial[t*stride+dim+1];
+    float mx = m;
+#pragma unroll
+    for (int i = 32; i; i >>= 1) mx = fmaxf(mx, __shfl_xor(mx, i, 64));
+    const float p = expf(m-mx);
+    // Use wave leader's result exactly as in merge().
+    const float denom = __shfl(sum<64>(p * mass), 0, 64);
+    __shared__ float scale[64];
+    scale[t] = p;
+    __syncthreads();
+    float acc = 0;
+#pragma unroll
+    for (int i = 0; i < 64; ++i) acc += scale[i] * partial[i*stride+column];
+    out[head*dim+column] = acc/denom;
+}
+
 #include "dsa_mqa.hpp"
 #include "dsa_projection.hpp"
 
@@ -509,8 +534,13 @@ struct DSA {
         if (n > top) select_rows(index, iq, iw, keys, hist, state, selected, n, 1, s);
         const int count = n > top ? top : n;
         const int tiles = (count + tile-1)/tile;
-        attend<false><<<dim3(tiles,heads),64,0,s>>>(q, cache, n > top ? selected : nullptr, count, partial, o);
-        if (tiles > 1) merge<<<heads,256,0,s>>>(partial, tiles, o, count);
+        if (n > top) {
+            attend_mqa<2><<<dim3(heads/2,tiles),64,0,s>>>(q, cache, selected, partial);
+            merge_full<<<heads*4,64,0,s>>>(partial, o);
+        } else {
+            attend<false><<<dim3(tiles,heads),64,0,s>>>(q, cache, nullptr, count, partial, o);
+            if (tiles > 1) merge<<<heads,256,0,s>>>(partial, tiles, o, count);
+        }
         q8(wo, o, y, heads*dim, 3072, s);
     }
 
@@ -524,7 +554,9 @@ struct DSA {
         const int last = first + rows - 1;
         const int pitch = (last+31)/32 * 32;
         if (tiled && rows > 1)
-            score_tiled<<<dim3((rows+1)/2,pitch/32),64,0,s>>>(index, iq, iw, keys, first, rows);
+            score_tiled<2><<<dim3((rows+1)/2,pitch/32),64,0,s>>>(index, iq, iw, keys, first, rows);
+        else if (tiled && rows == 1)
+            score_tiled<1><<<dim3(1,pitch/32),64,0,s>>>(index, iq, iw, keys, first, 1);
         else
             score<<<dim3(rows,pitch/32),256,0,s>>>(index, iq, iw, keys, first);
         // Batched rows supply parallelism; fewer blocks cut histogram traffic
