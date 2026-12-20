@@ -17,6 +17,7 @@ int main(int argc,char** argv) try {
     if (!session.time_chain) {
         // The Lookahead destructor's final counters (speculation.py checks them).
         std::cerr<<"GD checks="<<session.checks<<" dis="<<session.dis<<" wins="<<session.wins<<" kept="<<session.kept<<"\n";
+        if (nemo::state_test) std::cerr<<"ac_copies="<<session.copies<<'\n';
         if (session.draft) std::cerr<<"mtp_verified="<<session.draft->attempts<<" accepted="<<session.draft->accepted<<'\n';
         std::cerr.flush();
         std::fflush(stdout);

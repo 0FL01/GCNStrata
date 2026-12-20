@@ -31,7 +31,7 @@ def prompt(ids, expected):
     start = time.monotonic()
     reused = e.prefill(ids, lambda: None)
     elapsed = time.monotonic() - start
-    print(json.dumps(dict(n=len(ids), reused=reused, elapsed=elapsed, **resources())), flush=True)
+    print(json.dumps(dict(n=len(ids), reused=reused, elapsed=elapsed, ram=getattr(e, 'ram_stats', None), **resources())), flush=True)
     with progress.open('a') as f:
         print(len(ids), reused, file=f)
     if expected is not None:

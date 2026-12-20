@@ -79,7 +79,10 @@ inline void Session::decode(int id,bool ranked) {
                 g=draft->pick(pos);
                 draft_head->pair=false;
                 do_check=need_gap && draft_head->gap<cutoff;
-            } else draft->append(previous,&id,pos-1,1); // also fences the stream
+            } else {
+                ++copies;
+                draft->append(previous,&id,pos-1,1); // also fences the stream
+            }
             tc1=since();
             run(0,g,pos+2,true); tc2=since();
             return g;
@@ -142,7 +145,7 @@ inline void Session::decode(int id,bool ranked) {
             }
         } catch (...) { mark([&]{ failed=true; }); throw; }
     });
-    auto c_task=std::async(std::launch::async,[&] {
+    auto chain=[&] {
         try {
             // Chain after B leaves stage 0: the chained MTP and its projection
             // would otherwise slow B's stage 0 on GPU 0 (restart -0.4 ms).
@@ -155,7 +158,12 @@ inline void Session::decode(int id,bool ranked) {
             run(0,g,pos+2,true);
             return g;
         } catch (...) { mark([&]{ failed=true; }); throw; }
-    });
+    };
+    // B waits for the caller to publish done. If spawning C fails, wake B
+    // before b_task's destructor joins it, even on a sibling restart.
+    std::future<int> c_task;
+    try { c_task=std::async(std::launch::async,chain); }
+    catch (...) { mark([&]{ failed=true; }); throw; }
     std::exception_ptr failure;
     const auto r0=std::chrono::steady_clock::now();
     auto rms=[&]{ return std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-r0).count(); };

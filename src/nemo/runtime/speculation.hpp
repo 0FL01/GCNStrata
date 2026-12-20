@@ -16,7 +16,7 @@ struct SpeculativeSlots : DraftProposal {
     const bool pipe3=split_head && use_mtp;
     const bool time_chain=std::getenv("NEMO_CHAIN_TIMES")!=nullptr;
     double alt_t=0; int checks=0, dis=0, wins=0, kept=0;
-    long p3n=0; double p3[7]={}; long rsn=0; double rs[6]={};
+    long copies=0, p3n=0; double p3[7]={}; long rsn=0; double rs[6]={};
     int batch=0;
     float* pinned=nullptr;
     float* slot_edge(int d, int position) { return pinned+size_t(d)*batch*wide+size_t(position%3)*wide; }
