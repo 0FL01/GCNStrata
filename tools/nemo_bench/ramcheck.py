@@ -1,4 +1,5 @@
 """Private lab job: compare cold and switched state, verdict sequence and continuation."""
+import json
 import os
 import sys
 import time
@@ -12,14 +13,25 @@ assert __debug__ and os.environ['NEMO_STATE_TEST'] == '1'
 e = Engine('./native/strata-nemo', os.environ['p'], 500000)
 
 
+def resources():
+    root = Path('/proc') / str(e.proc.pid)
+    stat = (root / 'stat').read_text().split()
+    status = {line.split(':')[0]: int(line.split()[1]) for line in (root / 'status').read_text().splitlines()
+              if line.startswith(('VmRSS:', 'VmSwap:'))}
+    vram = [int(p.read_text()) for p in sorted(Path('/sys/class/drm').glob('card*/device/mem_info_vram_used'))]
+    return dict(**status, minor=int(stat[9]), major=int(stat[11]), ticks=int(stat[13])+int(stat[14]), vram=vram)
+
+
 def prompt(ids, expected):
     start = time.monotonic()
     reused = e.prefill(ids, lambda: None)
     elapsed = time.monotonic() - start
-    print(len(ids), reused, round(elapsed, 4), flush=True)
+    print(json.dumps(dict(n=len(ids), reused=reused, elapsed=elapsed, **resources())), flush=True)
     with progress.open('a') as f:
         print(len(ids), reused, file=f)
-    assert reused == expected, (reused, expected)
+    if expected is not None:
+        assert reused == expected, (reused, expected)
+    return reused
 
 
 def state():
@@ -44,6 +56,17 @@ try:
         b = [500, 600, 700] * 765
         c = [111, 222] * 1000
         prompt(a, 0)
+        if os.getenv('RAM_PRESSURE'):
+            # Increasing working set with a small configured cap; the hot
+            # parent must survive interleaved short probationary requests.
+            for count in (2, 4, 8, 12):
+                for j in range(1, count):
+                    prompt([j+300]+a[1:], None)
+                prompt(a, None)
+                for j in range(4):
+                    prompt([j+500]*600, None)
+                    prompt(a, n)
+            continue
         ref = continuation()
         prompt(b, 0)
         prompt(a, n)
@@ -58,6 +81,9 @@ try:
         prompt(b, len(b))
         prompt(tail, len(tail))
         assert state() == committed
+        for _ in range(int(os.getenv('RAM_SWITCHES', '0'))):
+            prompt(b, len(b))
+            prompt(tail, len(tail))
         prompt(a + [234, 567], n)
         fork = continuation()
         assert e._round_trip(b'R\n', 30) == 'OK\n'
