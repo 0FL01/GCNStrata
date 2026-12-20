@@ -150,8 +150,9 @@ def render(tok, request, ctx):
     ids = [tok.bos]
 
     def text(value):
-        for token in tok.encode(value):
-            ids.append(token)
+        block_ids = tok.encode_block(value, max(1, ctx - len(ids)))
+        if block_ids:
+            ids.extend(block_ids)
             require(len(ids) < ctx, 'context length exceeded')
 
     def block(tag, value):

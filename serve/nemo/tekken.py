@@ -2,6 +2,10 @@
 
 import heapq
 import struct
+import sys
+import threading
+from collections import OrderedDict
+from itertools import islice
 
 import regex
 
@@ -68,6 +72,10 @@ def metadata(file):
 
 
 class Tekken:
+    # Per vocabulary; IDs already live in ranks. Charge the retained string,
+    # tuple of references and an allowance for each OrderedDict entry.
+    _cache_budget = 16 * 1024 * 1024
+
     def __init__(self, path):
         with open(path, 'rb') as file:
             meta = metadata(file)
@@ -91,6 +99,35 @@ class Tekken:
         self.ranks = {self.raw[i]: i for i in range(self.count, len(tokens))}
         if len(self.ranks) != len(tokens) - self.count or any(bytes([i]) not in self.ranks for i in range(256)):
             raise ValueError('incomplete or duplicate Tekken byte ranks')
+
+        self._blocks = OrderedDict()
+        self._block_bytes = 0
+        self._block_lock = threading.Lock()
+
+    @staticmethod
+    def _cost(text, ids):
+        return sys.getsizeof(text) + sys.getsizeof(ids) + 256
+
+    def encode_block(self, text, limit):
+        """Return at most limit IDs; never publish a truncated block."""
+        with self._block_lock:
+            hit = self._blocks.get(text)
+            if hit is not None:
+                self._blocks.move_to_end(text)
+                return hit[:limit]
+
+        # Keep BPE outside the lock. Stop exactly where render would reject
+        # an overlong request, even if a later character is invalid UTF-8.
+        ids = tuple(islice(self.encode(text), limit))
+        cost = self._cost(text, ids)
+        if len(ids) < limit and cost <= self._cache_budget:
+            with self._block_lock:
+                if text not in self._blocks:
+                    while self._block_bytes + cost > self._cache_budget:
+                        self._block_bytes -= self._cost(*self._blocks.popitem(last=False))
+                    self._blocks[text] = ids
+                    self._block_bytes += cost
+        return ids
 
     def encode(self, text):
         # Never interpret a literal special-token spelling inside untrusted text.
