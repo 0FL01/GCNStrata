@@ -214,43 +214,11 @@ void dump(int pos, const char* tag, int idx, const float* p, int n, hipStream_t 
 // must be materialized before the mixer mutates the three residual lanes.
 // A stage owns a pair of events because it issues blocks in order and joins
 // every branch before beginning the next one.
-// Lab knobs (D8 D): optional CU masks / priorities for the main and routed
-// streams. NEMO_CU_MAIN / NEMO_CU_ROUTE take "first-last" CU ranges joined by
-// ','; NEMO_PRIO_MAIN / NEMO_PRIO_ROUTE take "hi" or "lo". Unset = default.
-inline hipStream_t make_stream(const char* mask_env,const char* prio_env,const char* tag) {
-    hipStream_t s{};
-    const char* m=std::getenv(mask_env);
-    const char* pr=std::getenv(prio_env);
-    if (m && *m) {
-        std::vector<uint32_t> bits(2,0);
-        std::string spec(m);
-        size_t at=0;
-        while (at<spec.size()) {
-            size_t end=spec.find(',',at); if (end==std::string::npos) end=spec.size();
-            std::string part=spec.substr(at,end-at); size_t dash=part.find('-');
-            int a=std::stoi(part.substr(0,dash)), b=dash==std::string::npos?a:std::stoi(part.substr(dash+1));
-            for (int c=a;c<=b && c<64;++c) bits[c/32]|=1u<<(c%32);
-            at=end+1;
-        }
-        HIP_OK(hipExtStreamCreateWithCUMask(&s,uint32_t(bits.size()),bits.data()));
-        std::vector<uint32_t> back(2,0);
-        HIP_OK(hipExtStreamGetCUMask(s,uint32_t(back.size()),back.data()));
-        static int said=0;
-        if (said++<8) std::fprintf(stderr,"cu_mask %s req=%08x%08x got=%08x%08x\n",tag,bits[1],bits[0],back[1],back[0]);
-    } else if (pr && *pr) {
-        int lo,hi; HIP_OK(hipDeviceGetStreamPriorityRange(&lo,&hi));
-        HIP_OK(hipStreamCreateWithPriority(&s,hipStreamNonBlocking,std::string(pr)=="hi"?hi:lo));
-        static int said=0;
-        if (said++<8) std::fprintf(stderr,"prio %s=%s range lo=%d hi=%d\n",tag,pr,lo,hi);
-    } else HIP_OK(hipStreamCreateWithFlags(&s,hipStreamNonBlocking));
-    return s;
-}
-
 struct Fork {
     hipStream_t stream{};
     hipEvent_t ready{}, done{};
     Fork() {
-        stream=make_stream("NEMO_CU_ROUTE","NEMO_PRIO_ROUTE","route");
+        HIP_OK(hipStreamCreateWithFlags(&stream,hipStreamNonBlocking));
         HIP_OK(hipEventCreateWithFlags(&ready,hipEventDisableTiming | hipEventDisableSystemFence));
         HIP_OK(hipEventCreateWithFlags(&done,hipEventDisableTiming | hipEventDisableSystemFence));
     }
@@ -411,7 +379,7 @@ struct Stage {
         hipDeviceProp_t prop{};
         HIP_OK(hipGetDeviceProperties(&prop,d));
         if (std::string(prop.gcnArchName).substr(0,6)!="gfx906") throw std::runtime_error("expected gfx906");
-        stream=make_stream("NEMO_CU_MAIN","NEMO_PRIO_MAIN","main");
+        HIP_OK(hipStreamCreateWithFlags(&stream,hipStreamNonBlocking));
         if (q8i::enabled) q8i::workspace(stream); // allocate before any request
         if (fork_decode) fork=std::make_unique<Fork>();
         r=global.alloc(tile_rows*wide);
