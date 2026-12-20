@@ -73,6 +73,8 @@ def production_config(path):
     optional = {}
     if isinstance(cfg, dict) and 'vision' in cfg:
         optional['vision'] = cfg.pop('vision')
+    if 'vision' in optional and 'vision_gpu' in cfg:
+        optional['vision_gpu'] = cfg.pop('vision_gpu')
     if not isinstance(cfg, dict) or cfg.keys() != fixed.keys() | {'model'}:
         raise ValueError('invalid fields')
     for name, value in fixed.items():
@@ -92,6 +94,7 @@ def parse_args(argv=None):
                                      allow_abbrev=False, argument_default=argparse.SUPPRESS)
     parser.add_argument('--config', action='append', help='production JSON; use alone')
     parser.add_argument('--model')
+    parser.add_argument('--vision-gpu', help='trusted local Pixtral HIP shared library')
     parser.add_argument('--vision', help='pinned Pixtral safetensors (CPU)')
     parser.add_argument('--engine')
     parser.add_argument('--ctx', type=int)
@@ -118,6 +121,8 @@ def parse_args(argv=None):
         args.log_progress = True
         return args, [key]
 
+    if hasattr(args, 'vision_gpu') and not hasattr(args, 'vision'):
+        parser.error('--vision-gpu requires --vision')
     if not hasattr(args, 'model') or not hasattr(args, 'engine'):
         parser.error('provide --model and --engine or --config')
     defaults = dict(ctx=8192, host='127.0.0.1', port=8080, model_id='mistral-5-nano',
@@ -158,7 +163,7 @@ def main():
                     from .vision import Vision
                     if [tok.special[k] for k in ('[IMG]', '[IMG_BREAK]', '[IMG_END]')] != [10, 12, 13]:
                         raise ValueError('incompatible image tokens')
-                    server.vision = Vision(args.vision)
+                    server.vision = Vision(args.vision, getattr(args, 'vision_gpu', None))
                 if getattr(args, 'log_progress', False):
                     server.log_progress = ProgressLog()
                 print(f'NemoChonk ready on port {server.server_port}', file=sys.stderr, flush=True)

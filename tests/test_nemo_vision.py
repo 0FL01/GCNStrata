@@ -35,6 +35,17 @@ class VisionTest(unittest.TestCase):
             with self.assertRaises(Invalid):
                 parse({'url': url}, 1, [])
 
+    def test_offload_cancel_and_fallback(self):
+        v = Vision.__new__(Vision)
+        v.ptrs = None
+        x = np.zeros((4, 2048), np.float32)
+        v.gpu = lambda *args: -2
+        self.assertFalse(v.offload(x, 1, lambda: None))
+        v.gpu = lambda *args: -3 if args[4]() else 0
+        with self.assertRaises(InterruptedError):
+            v.offload(x, 1, Mock(side_effect=InterruptedError))
+        self.assertTrue(v.offload(x, 1, lambda: None))
+
     def test_bind(self):
         v = Vision.__new__(Vision)
         v.cache, v.used = OrderedDict(), 0

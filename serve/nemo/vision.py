@@ -1,5 +1,6 @@
-"""Optional resident CPU Pixtral tower. Imported only with --vision."""
+"""Optional resident Pixtral tower. Imported only with --vision."""
 import base64
+import ctypes as ct
 from collections import OrderedDict
 import hashlib
 from io import BytesIO
@@ -11,7 +12,7 @@ import numpy as np
 from PIL import Image
 from mistral_common.tokens.tokenizers.image import transform_image
 
-from .chat import Invalid, require
+from .chat import EngineError, Invalid, require
 
 SHA = '5eb0a9dbca72dbd8364ab90de951b0520884a5f26895bf6b3e005c5e605eddd1'
 PROFILE = b'Pixtral:14x2:1540:mistral-common-1.13.1:' + SHA.encode()
@@ -64,7 +65,10 @@ def attention(q, k, v, rotation):
 
 
 class Vision:
-    def __init__(self, path):
+    def __init__(self, path, gpu=None):
+        self.gpu = ct.CDLL(gpu).pixtral if gpu else None
+        self.memory = None
+        self.threshold = 16
         self.cache = OrderedDict()
         self.used = 0
         self.weights = {}
@@ -77,9 +81,41 @@ class Vision:
             for key, desc in meta.items():
                 a, b = desc['data_offsets']
                 f.seek(start+a)
-                bits = np.fromfile(f, '<u2', (b-a)//2).astype('<u4')
-                bits <<= 16
-                self.weights[key] = bits.view('<f4').reshape(desc['shape'])
+                bits = np.fromfile(f, '<u2', (b-a)//2).reshape(desc['shape'])
+                self.weights[key] = bits if '.transformer.' in key else self.expand(bits)
+        order = ('attention_norm', 'attention.wq', 'attention.wk', 'attention.wv', 'attention.wo',
+                 'ffn_norm', 'feed_forward.w1', 'feed_forward.w3', 'feed_forward.w2')
+        self.ptrs = (ct.c_void_p*270)(*(
+            self.weights[f'vision_encoder.transformer.layers.{i}.{k}.weight'].ctypes.data
+            for i in range(30) for k in order))
+
+    @staticmethod
+    def expand(bits):
+        buf = bits.astype('<u4')
+        buf <<= 16
+        return buf.view('<f4')
+
+    def offload(self, x, w, check):
+        errors = []
+        @ct.CFUNCTYPE(ct.c_int)
+        def cancel():
+            try:
+                check()
+                return 0
+            except BaseException as exc:
+                errors.append(exc)
+                return 1
+        mem = (ct.c_size_t*4)()
+        assert x.flags.c_contiguous and x.dtype == np.float32
+        rc = self.gpu(ct.c_void_p(x.ctypes.data), len(x), 2*w, self.ptrs, cancel, mem)
+        self.memory = [v >> 20 for v in mem]
+        if errors:
+            raise errors[0]
+        if rc == -2:  # workspace admission failed before any change to x
+            return False
+        if rc:
+            raise EngineError(f'Pixtral GPU error {rc}')
+        return True
 
     def encode(self, raw, w, h, check):
         with Image.open(BytesIO(raw)) as im:
@@ -88,6 +124,19 @@ class Vision:
         weights = self.weights
         x = patch @ weights['vision_encoder.patch_conv.weight'].reshape(2048, -1).T
         x = norm(x, weights['vision_encoder.ln_pre.weight'])
+        check()
+        if not (self.gpu and w*h >= self.threshold and self.offload(x, w, check)):
+            self.cpu(x, w, h, check)
+        check()
+        x = norm(x, weights['pre_mm_projector_norm.weight'])
+        # torch.nn.functional.unfold: channel before the two spatial axes.
+        x = x.reshape(h, 2, w, 2, 2048).transpose(0, 2, 4, 1, 3).reshape(-1, 8192)
+        x = x @ weights['patch_merger.merging_layer.weight'].T
+        x = x @ weights['vision_language_adapter.w_in.weight'].T
+        x = .5*x*(1+np.tanh(.7978845608028654*(x+.044715*x*x*x)))
+        return x @ weights['vision_language_adapter.w_out.weight'].T
+
+    def cpu(self, x, w, h, check):
         freq = 10000.0**(-np.arange(64, dtype=np.float32)/64)
         y, z = np.indices((h*2, w*2), dtype=np.float32).reshape(2, -1, 1)
         rotation = np.exp(1j*np.concatenate((y*freq[::2], z*freq[1::2]), axis=1))[:, None, :]
@@ -95,7 +144,7 @@ class Vision:
             check()
             prefix = f'vision_encoder.transformer.layers.{i}.'
             def weight(name):
-                return weights[prefix+name+'.weight'].T
+                return self.expand(self.weights[prefix+name+'.weight']).T
             t = norm(x, weight('attention_norm'))
             q, k, v = (t @ weight('attention.w'+s) for s in 'qkv')
             x += attention(q, k, v, rotation) @ weight('attention.wo')
@@ -105,13 +154,6 @@ class Vision:
             with np.errstate(over='ignore'):
                 gate = gate/(1+np.exp(-gate))
             x += (gate * (t @ weight('feed_forward.w3'))) @ weight('feed_forward.w2')
-        x = norm(x, weights['pre_mm_projector_norm.weight'])
-        # torch.nn.functional.unfold: channel before the two spatial axes.
-        x = x.reshape(h, 2, w, 2, 2048).transpose(0, 2, 4, 1, 3).reshape(-1, 8192)
-        x = x @ weights['patch_merger.merging_layer.weight'].T
-        x = x @ weights['vision_language_adapter.w_in.weight'].T
-        x = .5*x*(1+np.tanh(.7978845608028654*(x+.044715*x*x*x)))
-        return x @ weights['vision_language_adapter.w_out.weight'].T
 
     def bind(self, engine, images, check):
         identity = tuple(i[:4] for i in images)
@@ -130,7 +172,7 @@ class Vision:
             else:
                 hits += 1
             self.cache[key] = rows
-            while self.used > 128 << 20:
+            while self.used > 64 << 20:
                 self.used -= self.cache.popitem(last=False)[1].nbytes
             for i, row in enumerate(rows):
                 payload.extend(struct.pack('<i', offset+i+i//w))
