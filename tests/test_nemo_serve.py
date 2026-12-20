@@ -67,6 +67,11 @@ class Fixture(unittest.TestCase):
 
 
 class TokenizerTests(Fixture):
+    def test_multi_space_bypasses_blocks(self):
+        with Server(('127.0.0.1', 0), type('Stub', (), {'lock': threading.Lock()})(), self.tok, 'nemo', ['a', 'b']):
+            self.tok.encode_block('shared', 100)
+            self.assertFalse(self.tok._blocks)
+
     def test_pretokenize_and_bpe(self):
         self.assertEqual(list(pieces('Hi HTTPServer 1234567!\n')), ['Hi', ' HTTPServer', ' ', '1', '234', '567', '!\n'])
         self.assertEqual(list(self.tok.encode('abcdez')), [1097, 1256, 1258, 1122])
@@ -250,6 +255,10 @@ print('READY', flush=True)
 for line in sys.stdin:
     fields = line.split()
     if fields[0] == 'Q': break
+    if fields[0] == 'N':
+        assert len(fields) == 2 and len(bytes.fromhex(fields[1])) == 32
+        print('OK 0', flush=True)
+        continue
     if fields[0] == 'P':
         ids = list(map(int, fields[1:]))
         assert ids[0] == 1 and ids[-1] in (4, 8)

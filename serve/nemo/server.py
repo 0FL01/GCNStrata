@@ -4,6 +4,7 @@ import hmac
 import json
 import math
 import random
+import secrets
 import select
 import socket
 import threading
@@ -34,6 +35,9 @@ class Server(ThreadingHTTPServer):
         self.tok = tok
         self.model = model
         self.keys = keys
+        if len(keys) > 1:
+            tok.cache_blocks = False
+        self.spaces = [secrets.token_bytes(32) for _ in keys or (None,)]
         self.connections = set()
         self.connection_lock = threading.RLock()
         self.preparing = 0
@@ -223,8 +227,10 @@ class Handler(BaseHTTPRequestHandler):
         given = self.headers.get('x-api-key', '').strip()
         if len(auth) == 2 and auth[0].lower() == 'bearer':
             given = auth[1].strip()
-        if not self.server.keys or any(hmac.compare_digest(given.encode(), key.encode()) for key in self.server.keys):
-            return True
+        for i, key in enumerate(self.server.keys or (None,)):
+            if key is None or hmac.compare_digest(given.encode(), key.encode()):
+                self.space = self.server.spaces[i]
+                return True
         self.error(401, 'unauthorized')
         return False
 
@@ -425,14 +431,20 @@ class Handler(BaseHTTPRequestHandler):
         queued_at = time.monotonic()
         with self.keepalive(), self.server.slot(self.check, progress) as engine:
             progress.start(queued_at)
+            started = time.monotonic()
+            # A single credential is already partitioned by process lifetime.
+            # Never silently downgrade multi-key engines to an unscoped pipe.
+            if len(self.server.keys) > 1 or getattr(engine, 'ram_enabled', False):
+                if engine.bind_space(self.space) and self.server.vision:
+                    self.server.vision.cache.clear()
+                    self.server.vision.used = 0
             visual = hits = ms = 0
             if self.server.vision:
                 visual, hits, ms = self.server.vision.bind(engine, self.images, self.check)
             previous = engine.position
-            started = time.monotonic()
             reused = engine.prefill(ids, self.check, progress.more)
             prompt_s = time.monotonic() - started
-            progress.prefilled(reused, previous, prompt_s)
+            progress.prefilled(reused, previous, prompt_s, getattr(engine, 'cache_source', None))
             decode_s = 0.0
             for count in range(1, limit + 1):
                 self.check()

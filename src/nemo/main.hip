@@ -2,9 +2,12 @@
 #include <hip/hip_runtime.h>
 #include <hip/hip_fp16.h>
 #include <sys/mman.h>
+#include <dlfcn.h>
+#include <sys/statvfs.h>
 #include <sys/socket.h>
 #include <linux/if_alg.h>
 #include <unistd.h>
+#include <poll.h>
 #include <algorithm>
 #include <future>
 #include <thread>
@@ -559,34 +562,7 @@ struct Stage {
 // Recurrent state of a checkpoint (~31 MiB) lives in pinned host memory so
 // save/rewind copies take the direct DMA path. Freed blocks are recycled by
 // size: at most a handful of distinct sizes (one per session) ever exist.
-template<typename T> struct PinnedAlloc {
-    using value_type=T;
-    PinnedAlloc()=default;
-    template<typename U> PinnedAlloc(const PinnedAlloc<U>&) {}
-    static std::mutex& lock() { static std::mutex m; return m; }
-    static std::multimap<size_t,void*>& pool() { static std::multimap<size_t,void*> p; return p; }
-    T* allocate(size_t n) {
-        {
-            std::lock_guard<std::mutex> g(lock());
-            auto it=pool().find(n*sizeof(T));
-            if (it!=pool().end()) { void* q=it->second; pool().erase(it); return static_cast<T*>(q); }
-        }
-        void* q=nullptr;
-        HIP_OK(hipHostMalloc(&q,n*sizeof(T),hipHostMallocPortable));
-        return static_cast<T*>(q);
-    }
-    void deallocate(T* q, size_t n) {
-        std::lock_guard<std::mutex> g(lock());
-        pool().emplace(n*sizeof(T),q);
-    }
-    // resize() default-initializes: no 31 MiB memset before the copy.
-    template<typename U, typename... A> void construct(U* q, A&&... a) {
-        if constexpr (sizeof...(A)==0) ::new(static_cast<void*>(q)) U;
-        else ::new(static_cast<void*>(q)) U(std::forward<A>(a)...);
-    }
-    template<typename U> bool operator==(const PinnedAlloc<U>&) const { return true; }
-    template<typename U> bool operator!=(const PinnedAlloc<U>&) const { return false; }
-};
+#include "pinned_alloc.hpp"
 struct Checkpoint {
     int pos;
     std::vector<float,PinnedAlloc<float>> state;
@@ -680,8 +656,10 @@ struct Session {
     // output (compact JSON). The first [ARGS] of a reply gets a checkpoint so
     // the next prompt restores past the reasoning instead of to the previous
     // prompt end.
-    int args_id=-1;
-    explicit Session(Model& m, int cap): ctx(cap), scores(vocab), args_id(m.args_token()) {
+    int args_id=-1,inst_end=-1,tool_end=-1;
+    int early_anchor=0;
+    PromptAnchors anchors;
+    explicit Session(Model& m, int cap): ctx(cap), scores(vocab), args_id(m.args_token()),inst_end(m.inst_end()),tool_end(m.tool_end()) {
         if (std::getenv("NEMO_CHUNK")) chunk=std::stoi(std::getenv("NEMO_CHUNK"));
         if (chunk<1 || chunk>16384) throw std::runtime_error("invalid NEMO_CHUNK");
         if (planes && std::getenv("NEMO_MICRO")) micro=std::stoi(std::getenv("NEMO_MICRO"));
@@ -689,7 +667,18 @@ struct Session {
         int n=0;
         HIP_OK(hipGetDeviceCount(&n));
         if (n!=4) throw std::runtime_error("expected four visible GPUs");
-        for (int d=0; d<4; ++d) stages[d]=std::make_unique<Stage>(m,d,ctx);
+        // TB: NEMO_PAR_LOAD=1 builds the four stages concurrently (one host
+        // thread per GPU: independent PCIe links, per-thread device context).
+        // Weights and their device layout are identical to the serial path.
+        if (std::getenv("NEMO_PAR_LOAD")) {
+            std::array<std::exception_ptr,4> err{};
+            std::vector<std::thread> threads;
+            for (int d=0; d<4; ++d) threads.emplace_back([&,d] {
+                try { stages[d]=std::make_unique<Stage>(m,d,ctx); } catch (...) { err[d]=std::current_exception(); }
+            });
+            for (auto& t:threads) t.join();
+            for (auto& e:err) if (e) std::rethrow_exception(e);
+        } else for (int d=0; d<4; ++d) stages[d]=std::make_unique<Stage>(m,d,ctx);
         if (split_head) split=std::make_unique<SplitHead>(m,stages);
         // The draft projects over GPUs 0, 1 and 3; GPU 2 runs the target meanwhile.
         if (split && use_mtp) draft_head=std::make_unique<DraftHead>(m,stages,split.get());
@@ -801,10 +790,15 @@ struct Session {
         }
         return hex;
     }
-    void save() {
+    void save(bool parking=false) {
         int pos=int(tokens.size());
         if (!pos || (!snapshots.empty() && snapshots.back().pos==pos)) return;
-        if (snapshots.size()==6) snapshots.pop_front();
+        // The temporary parking tip must not evict the planned rewind point.
+        if (!parking && snapshots.size()==6) {
+            if (early_anchor && snapshots.front().pos==early_anchor)
+                snapshots.erase(snapshots.begin()+1);
+            else snapshots.pop_front();
+        }
         if (device_winner>=0) materialize();
         Checkpoint cp{pos,{},scores,{}};
         if (previous) cp.hidden.assign(previous,previous+width);
@@ -842,6 +836,7 @@ struct Session {
         for (auto& stage:stages) { stage->select(); HIP_OK(hipDeviceSynchronize()); }
         device_winner=-1;
         tokens.resize(cp?cp->pos:0);
+        if(early_anchor>int(tokens.size())) early_anchor=0;
         if (ac_indexed>12) { ac_indexed=12; std::fill(ac_last.begin(),ac_last.end(),-1); }
         if (cp) {
             scores=cp->scores;
@@ -1292,8 +1287,10 @@ struct Session {
             // preceding tiles to micro so the KV pipeline ends on a full row.
             if (n==remaining && n<chunk && n>1024)
                 n=n<=2048 ? 1024 : ((n-1024+micro-1)/micro)*micro;
+            auto anchor=std::upper_bound(anchors.begin(),anchors.end(),pos);
+            if(anchor!=anchors.end()) n=std::min(n,*anchor-pos);
             forward(ids.data()+pos,n);
-            if (tokens.size()%16384==0) save();
+            if (tokens.size()%16384==0 || (anchor!=anchors.end() && *anchor==pos+n)) save();
         }
         if (tokens.size()<ids.size()) return false;
         if (pipe3 && tokens.size()>=80000) (void)ac_copy(-1,-1);
@@ -1366,20 +1363,45 @@ bool number(std::istringstream& in, T& value) {
     if (std::is_unsigned<T>::value && in.peek()=='-') return false;
     return (in>>value) && (in.eof() || std::isspace(char(in.peek()),in.getloc()));
 }
+#include "snapshot.hpp"
+#include "ram_cache.hpp"
+#include "command_input.hpp"
 void serve(Session& session) {
+    RamCache ram(session);
     std::cout<<"READY"<<std::endl;
     std::string line;
     Tokens pending;
     bool prompt_ready=false;
     bool args_saved=false; // one argument checkpoint per reply
     int reused=0;
+    double replay_ms=0;
     uint64_t attempts=0, accepted=0;
     const bool report=session.draft && std::getenv("NEMO_DRAFT_STATS");
-    while (std::getline(std::cin,line)) {
+    CommandInput input(STDIN_FILENO);
+    while (input.line(line,[&]{ram.maintain();})) {
         std::istringstream in(line); std::string cmd; in>>cmd;
         if (cmd=="Q" && end(in)) break;
         // V count LF, then count little-endian (int32 position, float32[3072]) records.
         // Only the trusted adapter writes this pipe. Fail closed on framing errors.
+        if (cmd=="M" && end(in) && prompt_ready && ram.limit) {
+            std::cout<<"RAM "<<ram.source<<' '<<ram.lcp<<' '<<reused<<' '<<session.tokens.size()-reused
+                     <<' '<<long(ram.save_ms*1000)<<' '<<long(ram.restore_ms*1000)<<' '<<long(replay_ms*1000)
+                     <<' '<<ram.used<<' '<<ram.evicted<<' '<<ram.expired<<' '<<ram.pressure<<' '<<ram.alloc_failures<<std::endl;
+            continue;
+        }
+        if (cmd=="N") {
+            std::string space;
+            if (!(in>>space) || !snapshot::digest(space) || !end(in))
+                throw std::runtime_error("invalid namespace");
+            pending.clear(); prompt_ready=args_saved=false;
+            ram.transition();
+            session.stages[0]->visual.rows.clear();
+            if(session.draft) session.draft->reset_policy();
+            if(session.draft_head) session.draft_head->foreign=DraftHead::window;
+            ram.space=space;
+            std::cout<<"OK 0"<<std::endl;
+            continue;
+        }
         if (cmd=="V") {
             int count;
             if (!number(in,count) || !end(in) || count<0 || count>16384 || count>=session.ctx)
@@ -1387,19 +1409,35 @@ void serve(Session& session) {
             VisualRows next;
             for (int i=0;i<count;++i) {
                 int pos;
-                if (!std::cin.read(reinterpret_cast<char*>(&pos),4) || pos<1 || pos>=session.ctx ||
+                if (!input.read(reinterpret_cast<char*>(&pos),4) || pos<1 || pos>=session.ctx ||
                     !next.rows.emplace(pos,std::array<float,width>{}).second ||
-                    !std::cin.read(reinterpret_cast<char*>(next.rows.at(pos).data()),width*4))
+                    !input.read(reinterpret_cast<char*>(next.rows.at(pos).data()),width*4))
                     throw std::runtime_error("invalid visual row");
             }
             pending.clear();
             prompt_ready=args_saved=false;
-            session.rewind(0);
+            ram.transition();
             session.stages[0]->visual=std::move(next);
+            if(session.draft_head) session.draft_head->foreign=DraftHead::window;
             std::cout<<"OK "<<count<<std::endl;
             continue;
         }
+        if (state_test && (cmd=="SW" || cmd=="SL") && pending.empty()) {
+            std::string key, ids;
+            const bool load=cmd=="SL";
+            bool ok=(in>>key>>ids) && end(in) && (load || prompt_ready) &&
+                snapshot::transfer(session,load,key,ids,args_saved);
+            if (ok && load) {
+                ram.completed=0; // lab snapshots do not encode the P boundary
+                prompt_ready=true;
+                attempts=session.draft->attempts;
+                accepted=session.draft->accepted;
+            }
+            std::cout<<(ok?"OK ":"MISS ")<<session.tokens.size()<<std::endl;
+            continue;
+        }
         if (cmd=="R" && end(in)) {
+            ram.clear(); ram.completed=0;
             pending.clear();
             prompt_ready=false;
             args_saved=false;
@@ -1450,7 +1488,28 @@ void serve(Session& session) {
             if (!ids.empty()) {
                 prompt_ready=false;
                 args_saved=false;
-                reused=session.begin_prompt(ids);
+                reused=ram.begin(ids);
+                ram.completed=0; // partial P/C and X never imply generated output
+                replay_ms=0;
+                session.anchors.clear();
+                // Off-grid checkpoints split the large prefill tiles. Keep
+                // D8's aligned schedule on long cold inputs; take adaptive
+                // anchors on shorter OCM prompts only, not active appends.
+                if(ram.limit && !reused && ids.size()<=32768 && session.stages[0]->visual.rows.empty() && ids.size()>1024) {
+                    bool first=true;
+                    int last=reused;
+                    for(int i=0;i<int(ids.size())-256;++i) {
+                        if(ids[i]==session.inst_end && first) {
+                            first=false;
+                            if(i-128>last+512) {
+                                session.early_anchor=i-128;
+                                session.anchors.push_back(last=i-128);
+                            }
+                        }
+                        if((ids[i]==session.tool_end || ids[i]==session.inst_end) && i-last>=8192)
+                            session.anchors.push_back(last=i+1);
+                    }
+                }
                 // Only verified guesses count. Keep the adaptive window across prompts.
                 if (report) {
                     attempts=session.draft->attempts;
@@ -1461,7 +1520,14 @@ void serve(Session& session) {
             }
         }
         if (cmd=="C" && end(in) && !pending.empty()) {
-            if (session.advance(pending)) {
+            auto start=snapshot::Clock::now();
+            bool finished=session.advance(pending);
+            replay_ms+=1000*snapshot::elapsed(start);
+            if (finished) {
+                ram.completed=int(pending.size());
+                if(ram.limit && session.stages[0]->visual.rows.empty())
+                    std::fprintf(stderr,"ram source=%d lcp=%d installed=%d computed=%zu save_ms=%.3f restore_ms=%.3f replay_ms=%.3f bytes=%zu budget_evictions=%zu expired=%zu pressure=%zu allocation_failures=%zu\n",
+                        ram.source,ram.lcp,reused,pending.size()-reused,ram.save_ms,ram.restore_ms,replay_ms,ram.used,ram.evicted,ram.expired,ram.pressure,ram.alloc_failures);
                 prompt_ready=true;
                 pending.clear();
                 std::cout<<"OK "<<reused<<std::endl;
