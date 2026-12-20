@@ -1392,6 +1392,7 @@ bool number(std::istringstream& in, T& value) {
 }
 #include "snapshot.hpp"
 #include "ram_cache.hpp"
+#include "command_input.hpp"
 void serve(Session& session) {
     RamCache ram(session);
     std::cout<<"READY"<<std::endl;
@@ -1403,16 +1404,8 @@ void serve(Session& session) {
     double replay_ms=0;
     uint64_t attempts=0, accepted=0;
     const bool report=session.draft && std::getenv("NEMO_DRAFT_STATS");
-    // The adapter waits for each reply. Check buffered input first, and
-    // bound the poll even for pipelined lab input already held by stdio.
-    auto next_command=[&] {
-        if(ram.limit && !ram.entries.empty() && !std::cin.rdbuf()->in_avail()) {
-            pollfd input{STDIN_FILENO,POLLIN,0};
-            while(!ram.entries.empty() && ::poll(&input,1,30000)==0) ram.maintain();
-        }
-        return bool(std::getline(std::cin,line));
-    };
-    while (next_command()) {
+    CommandInput input(STDIN_FILENO);
+    while (input.line(line,[&]{ram.maintain();})) {
         std::istringstream in(line); std::string cmd; in>>cmd;
         if (cmd=="Q" && end(in)) break;
         // V count LF, then count little-endian (int32 position, float32[3072]) records.
@@ -1420,7 +1413,7 @@ void serve(Session& session) {
         if (cmd=="M" && end(in) && prompt_ready && ram.limit) {
             std::cout<<"RAM "<<ram.source<<' '<<ram.lcp<<' '<<reused<<' '<<session.tokens.size()-reused
                      <<' '<<long(ram.save_ms*1000)<<' '<<long(ram.restore_ms*1000)<<' '<<long(replay_ms*1000)
-                     <<' '<<ram.used<<' '<<ram.evicted<<' '<<ram.expired<<' '<<ram.pressure<<std::endl;
+                     <<' '<<ram.used<<' '<<ram.evicted<<' '<<ram.expired<<' '<<ram.pressure<<' '<<ram.alloc_failures<<std::endl;
             continue;
         }
         if (cmd=="N") {
@@ -1443,9 +1436,9 @@ void serve(Session& session) {
             VisualRows next;
             for (int i=0;i<count;++i) {
                 int pos;
-                if (!std::cin.read(reinterpret_cast<char*>(&pos),4) || pos<1 || pos>=session.ctx ||
+                if (!input.read(reinterpret_cast<char*>(&pos),4) || pos<1 || pos>=session.ctx ||
                     !next.rows.emplace(pos,std::array<float,width>{}).second ||
-                    !std::cin.read(reinterpret_cast<char*>(next.rows.at(pos).data()),width*4))
+                    !input.read(reinterpret_cast<char*>(next.rows.at(pos).data()),width*4))
                     throw std::runtime_error("invalid visual row");
             }
             pending.clear();
@@ -1554,8 +1547,8 @@ void serve(Session& session) {
             replay_ms+=1000*snapshot::elapsed(start);
             if (finished) {
                 if(ram.limit && session.stages[0]->visual.rows.empty())
-                    std::fprintf(stderr,"ram source=%d lcp=%d installed=%d computed=%zu save_ms=%.3f restore_ms=%.3f replay_ms=%.3f bytes=%zu budget_evictions=%zu expired=%zu pressure=%zu\n",
-                        ram.source,ram.lcp,reused,pending.size()-reused,ram.save_ms,ram.restore_ms,replay_ms,ram.used,ram.evicted,ram.expired,ram.pressure);
+                    std::fprintf(stderr,"ram source=%d lcp=%d installed=%d computed=%zu save_ms=%.3f restore_ms=%.3f replay_ms=%.3f bytes=%zu budget_evictions=%zu expired=%zu pressure=%zu allocation_failures=%zu\n",
+                        ram.source,ram.lcp,reused,pending.size()-reused,ram.save_ms,ram.restore_ms,replay_ms,ram.used,ram.evicted,ram.expired,ram.pressure,ram.alloc_failures);
                 prompt_ready=true;
                 pending.clear();
                 std::cout<<"OK "<<reused<<std::endl;

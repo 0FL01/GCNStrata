@@ -221,7 +221,7 @@ class Engine:
         if getattr(self, 'ram_enabled', False):
             fields = self._round_trip(b'M\n', COMMAND_TIMEOUT_S).split()
             names = ('source', 'lcp', 'installed', 'computed', 'save_us', 'restore_us', 'replay_us',
-                     'bytes', 'budget_evictions', 'expired', 'pressure')
+                     'bytes', 'budget_evictions', 'expired', 'pressure', 'allocation_failures')
             if len(fields) != len(names)+1 or fields[0] != 'RAM' or not all(v.isdigit() for v in fields[1:]):
                 raise EngineError()
             self.cache_source = int(fields[1])

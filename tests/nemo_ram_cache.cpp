@@ -2,6 +2,17 @@
 #include <bits/stdc++.h>
 #include <sys/mman.h>
 #include <dlfcn.h>
+#include <poll.h>
+#include "../src/nemo/command_input.hpp"
+static thread_local int fail_at=-1;
+void* operator new(size_t n) {
+    if(fail_at>=0 && fail_at--==0) throw std::bad_alloc();
+    if(auto p=std::malloc(n)) return p;
+    throw std::bad_alloc();
+}
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete(void* p,size_t) noexcept { std::free(p); }
+
 using Tokens=std::vector<int>;
 template<class T> using PinnedAlloc=std::allocator<T>;
 namespace snapshot {
@@ -32,9 +43,39 @@ struct Session {
 };
 #define HIP_OK(x) ((void)0)
 #include "../src/nemo/ram_cache.hpp"
+static int id_hashes;
+static RamCache::Hash real_hash;
+static uint64_t count_hash(const void* ptr,size_t n) {
+    if(n==32768) ++id_hashes;
+    return real_hash(ptr,n);
+}
 int main(){
+    int fds[2]; assert(!pipe(fds));
+    CommandInput input(fds[0]); std::string cmd;
+    auto idle=[](){assert(false);};
+    const char cmds[]="V 1\nA\0\nB C\nX\n";
+    assert(write(fds[1],cmds,sizeof(cmds)-1)==sizeof(cmds)-1);
+    assert(input.line(cmd,idle,10) && cmd=="V 1");
+    char payload[4]; assert(input.read(payload,4) && !memcmp(payload,"A\0\nB",4));
+    assert(input.line(cmd,idle,10) && cmd==" C");
+    assert(input.line(cmd,idle,10) && cmd=="X");
+    close(fds[0]); close(fds[1]);
     setenv("NEMO_RAM_MIB","65",1);
     Session s; float data[10000]={}; Block block; block.l.caches.push_back({data,1}); s.st.blocks.push_back(&block); RamCache c(s); c.memory_probe=[](){return 40*RamCache::GiB;};
+    s.tokens.assign(8192,1000); c.park({});
+    real_hash=c.hash; c.hash=count_hash;
+    fail_at=0; assert(c.lookup(s.tokens).donor && id_hashes==1); fail_at=-1; c.hash=real_hash;
+    // Force a replacement. Every failed planning/mapping/index allocation
+    // must leave the previous checkpoint and index usable.
+    Tokens old=s.tokens; auto old_used=c.used; c.limit=old_used;
+    s.tokens.assign(8192,2000);
+    int failures=0;
+    for(int i=0;i<150;++i) {
+        auto count=c.alloc_failures; fail_at=i; c.park({}); fail_at=-1;
+        if(c.alloc_failures==count) break;
+        ++failures; assert(c.lookup(old).donor && c.used==old_used && c.entries.size()==1);
+    }
+    assert(failures>15 && c.lookup(s.tokens).donor); c.limit=65<<20; c.clear();
     for(int fault=0;fault<4;++fault){
         c.clear(); s.tokens.assign(8192,1000); c.park({}); s.tokens.clear();
         auto& b=*c.entries.front(); Tokens ids(8192,1000);

@@ -43,21 +43,25 @@ struct RamCache {
     using Entry=std::shared_ptr<Branch>;
     Session& s;
     std::string space;
-    size_t evicted=0,expired=0,pressure=0;
+    size_t evicted=0,expired=0,pressure=0,alloc_failures=0;
     double save_ms=0,restore_ms=0,transition_ms=0;
     int lcp=0,source=0;
     RamRadix<Branch> radix;
     void clear() { radix.roots.clear(); entries.clear(); }
     uint64_t identity(const Branch& b) const {
-        std::vector<uint64_t> meta={uint64_t(b.n),hash(b.space.data(),b.space.size()),
-                                    hash(b.ids->p,b.ids->bytes),uint64_t(b.hits),b.points.size()};
-        for(auto& cp:b.points) {meta.push_back(cp.pos); meta.push_back(cp.sum);}
-        for(auto& r:b.rows) {
-            meta.push_back(r->lo); meta.push_back(r->hi);
-            meta.insert(meta.end(),r->offset.begin(),r->offset.end());
-            meta.insert(meta.end(),r->sum.begin(),r->sum.end());
+        uint64_t header[]={uint64_t(b.n),hash(b.space.data(),b.space.size()),
+                           hash(b.ids->p,b.ids->bytes),uint64_t(b.hits),b.points.size(),b.rows.size()};
+        uint64_t seal=hash(header,sizeof(header));
+        for(auto& cp:b.points) {
+            uint64_t point[]={seal,uint64_t(cp.pos),cp.sum};
+            seal=hash(point,sizeof(point));
         }
-        return hash(meta.data(),meta.size()*sizeof(uint64_t));
+        for(auto& r:b.rows) {
+            uint64_t row[]={seal,uint64_t(r->lo),uint64_t(r->hi),
+                            hash(r->offset.data(),sizeof(r->offset)),hash(r->sum.data(),sizeof(r->sum))};
+            seal=hash(row,sizeof(row));
+        }
+        return seal;
     }
     bool valid(const Branch& b) const {
         return b.n>0 && size_t(b.n)<=b.ids->bytes/4 && b.seal==identity(b);
@@ -71,7 +75,8 @@ struct RamCache {
                    std::equal(ids.begin(),ids.begin()+n,e->tokens());
         };
         if((m.parent && !exact(m.parent,m.common)) ||
-           (m.donor && (m.index>=m.donor->points.size() || !exact(m.donor,m.donor->points[m.index].pos)))) {
+           (m.donor && (m.index>=m.donor->points.size() || m.donor->points[m.index].pos>m.common ||
+                        (m.donor!=m.parent && !exact(m.donor,m.donor->points[m.index].pos))))) {
             clear(); return decltype(m){};
         }
         return m;
@@ -101,7 +106,7 @@ struct RamCache {
         return free;
     }
     size_t (*memory_probe)()=available;
-    void maintain() {
+    void maintain() try {
         if(!limit) return;
         auto free=memory_probe();
         paused=free<(paused?16:12)*GiB;
@@ -114,6 +119,8 @@ struct RamCache {
                 radix.erase(*it); it=entries.erase(it); ++expired;
             } else ++it;
         }
+    } catch(const std::bad_alloc&) {
+        ++alloc_failures; paused=true; headroom=0;
     }
     size_t used=0,limit=0,words=0;
     std::deque<Entry> entries;
@@ -138,10 +145,11 @@ struct RamCache {
     }
     static size_t rounded(size_t n) {return (n+4095)&~size_t(4095);}
     Memory allocate(size_t n) {
-        if(rounded(n)>limit-used) throw std::bad_alloc();
+        // Reserve virtual address space only. Pages are populated after
+        // all mappings and the replacement index have been reserved.
         return std::make_shared<Slab>(n,used);
     }
-    bool admit(const Entry& b,const Entry& parent,const Entry& donor,size_t need) {
+    bool admit(const Entry& b,const Entry& parent,const Entry& donor,size_t need,std::vector<Entry>& victims) {
         if(paused || need>limit || need>headroom) return false;
         if(used+need<=limit) return true;
         auto now=Clock::now();
@@ -151,7 +159,6 @@ struct RamCache {
         };
         // Simulate releases before changing the store. Only count exclusively
         // owned slabs; shared spans and protected branches are never credited.
-        std::vector<Entry> victims;
         for(auto& e:entries) if(e!=parent && e!=donor && value(e)<=value(b)) victims.push_back(e);
         std::sort(victims.begin(),victims.end(),[&](auto& x,auto& y){return value(x)<value(y);});
         size_t released=0,count=0;
@@ -164,10 +171,7 @@ struct RamCache {
             if(used+need<=limit+released) break;
         }
         if(used+need>limit+released) return false;
-        for(size_t i=0;i<count;++i) {
-            radix.erase(victims[i]);
-            entries.erase(std::find(entries.begin(),entries.end(),victims[i])); ++evicted;
-        }
+        victims.resize(count);
         return true;
     }
     // MTP row i-1 belongs to target position i. Split on target positions,
@@ -176,10 +180,9 @@ struct RamCache {
         for(auto& b:s.stages[d]->blocks) for(auto h:b->l.caches) f(h,lo,hi);
         if(!d) for(auto h:s.draft->layer.caches) f(h,std::max(0,lo-1),std::max(0,hi-1));
     }
-    void transfer(Branch& b,int from,int end,bool load) {
+    void transfer(Branch& b,int from,int end,bool load,bool serial=false) {
         if(from>=end) return;
-        std::array<std::future<void>,4> jobs;
-        for(int d=0;d<4;++d) jobs[d]=std::async(std::launch::async,[&,d]{
+        auto copy=[&](int d){
             HIP_OK(hipSetDevice(d));
             for(auto& block:b.rows) {
                 auto& r=*block;
@@ -203,10 +206,16 @@ struct RamCache {
                 });
                 if(!load) r.sum[d]=hash(base,bytes);
             }
-        });
+        };
+        if(serial) {
+            for(int d=0;d<4;++d) copy(d);
+            return;
+        }
+        std::array<std::future<void>,4> jobs;
+        for(int d=0;d<4;++d) jobs[d]=std::async(std::launch::async,copy,d);
         for(auto& job:jobs) job.get();
     }
-    void park(const Entry& donor) {
+    void park(const Entry& donor) try {
         maintain();
         if(!limit || paused || s.tokens.empty() || !s.stages[0]->visual.rows.empty()) return;
         s.discard();
@@ -255,29 +264,50 @@ struct RamCache {
         }
         for(auto& cp:b->points) if(!cp.data) need+=rounded(bytes);
         if(parent) b->uses=backed==parent->n?parent->uses:0;
-        if(!admit(b,parent,donor,need)) return;
-        try {
-            b->ids=allocate(4*b->n);
-            std::memcpy(b->ids->p,s.tokens.data(),4*b->n);
-            for(auto& point:b->points) if(!point.data) {
-                auto& cp=*std::find_if(s.snapshots.begin(),s.snapshots.end(),[&](auto& p){return p.pos==point.pos;});
-                auto mem=allocate(bytes);
-                std::memcpy(mem->p,cp.state.data(),4*words);
-                std::memcpy(mem->p+4*words,cp.scores.data(),4*vocab);
-                std::memcpy(mem->p+4*(words+vocab),cp.hidden.data(),4*width);
-                point.data=mem; point.sum=hash(mem->p,bytes);
-            }
-            for(auto& r:b->rows) if(!r->data) r->data=allocate(r->offset[4]);
-            transfer(*b,start,b->n,false);
-        } catch(const std::bad_alloc&) { return; } // unpublished
-        // Allocation failure while mutating the index is fatal, not a miss.
-        b->seal=identity(*b);
-        radix.insert(b);
-        entries.push_back(b);
-        if(parent && backed==parent->n) {
-            auto it=std::find(entries.begin(),entries.end(),parent);
-            if(it!=entries.end()) {radix.erase(*it); entries.erase(it);}
+        std::vector<Entry> victims;
+        if(!admit(b,parent,donor,need,victims)) return;
+        b->ids=allocate(4*b->n);
+        for(auto& point:b->points) if(!point.data) point.data=allocate(bytes);
+        for(auto& r:b->rows) if(!r->data) r->data=allocate(r->offset[4]);
+        std::memcpy(b->ids->p,s.tokens.data(),4*b->n);
+        // Build privately. No live edge ever borrows an unpublished ID slab.
+        // Commit with non-allocating swaps only after all copies succeed.
+        std::deque<Entry> next;
+        RamRadix<Branch> index;
+        for(auto& e:entries) {
+            if((e==parent && backed==parent->n) ||
+               std::find(victims.begin(),victims.end(),e)!=victims.end()) continue;
+            if(!valid(*e)) {clear();return;}
+            next.push_back(e);
+            index.insert(e);
         }
+        next.push_back(b);
+        index.insert(b);
+        // All admission allocations are complete. Release selected slabs
+        // before first-touch of the large payloads, keeping the live cap.
+        bool replacing=!victims.empty();
+        if(replacing) {
+            RamRadix<Branch> survivors;
+            for(auto& e:entries) if(std::find(victims.begin(),victims.end(),e)==victims.end()) survivors.insert(e);
+            radix.roots.swap(survivors.roots);
+            for(auto& victim:victims) entries.erase(std::find(entries.begin(),entries.end(),victim));
+            evicted+=victims.size(); victims.clear();
+        }
+        for(auto& point:b->points) if(point.data.use_count()==1) {
+            auto& cp=*std::find_if(s.snapshots.begin(),s.snapshots.end(),[&](auto& p){return p.pos==point.pos;});
+            auto mem=point.data;
+            std::memcpy(mem->p,cp.state.data(),4*words);
+            std::memcpy(mem->p+4*words,cp.scores.data(),4*vocab);
+            std::memcpy(mem->p+4*(words+vocab),cp.hidden.data(),4*width);
+            point.sum=hash(mem->p,bytes);
+        }
+        // Avoid allocating async jobs after committing a forced eviction.
+        transfer(*b,start,b->n,false,replacing);
+        b->seal=identity(*b);
+        radix.roots.swap(index.roots);
+        entries.swap(next);
+    } catch(const std::bad_alloc&) {
+        ++alloc_failures;
     }
     void transition() {
         auto start=Clock::now();
@@ -320,6 +350,24 @@ struct RamCache {
             double us=(best.pos-active)*510.-std::max(0,best.pos-common)*0.424-2500.;
             if(us>0) donor=match.donor->shared_from_this();
         }
+        // Allocate all rewind storage before changing the GPU. An allocation
+        // miss here is safe to retry via the active path; post-install errors
+        // remain fatal because some GPU rows may already have changed.
+        std::unique_ptr<std::deque<Checkpoint>> prepared;
+        if(donor) try {
+            size_t bytes=4*(words+vocab+width);
+            if(hash(best.data->p,bytes)!=best.sum) throw std::runtime_error("RAM point integrity");
+            prepared=std::make_unique<std::deque<Checkpoint>>();
+            prepared->emplace_back(); auto& cp=prepared->back();
+            auto p=reinterpret_cast<const float*>(best.data->p);
+            cp.pos=best.pos;
+            cp.state.assign(p,p+words); p+=words;
+            cp.scores.assign(p,p+vocab); p+=vocab;
+            cp.hidden.assign(p,p+width);
+            s.tokens.reserve(best.pos);
+        } catch(const std::bad_alloc&) {
+            ++alloc_failures; donor.reset(); prepared.reset();
+        }
         auto start=Clock::now();
         if(donor || active!=int(s.tokens.size())) park(donor);
         save_ms+=snapshot::elapsed(start)*1000;
@@ -329,17 +377,10 @@ struct RamCache {
             s.rewind(common);
             if(!active) s.draft->reset_policy();
         } else {
-            size_t bytes=4*(words+vocab+width);
-            if(hash(best.data->p,bytes)!=best.sum) throw std::runtime_error("RAM point integrity");
             donor->touched=Clock::now(); ++donor->uses;
-            s.discard(); s.snapshots.clear();
+            s.discard();
             transfer(*donor,common,best.pos,true);
-            auto p=reinterpret_cast<const float*>(best.data->p);
-            s.snapshots.emplace_back(); auto& cp=s.snapshots.back();
-            cp.pos=best.pos;
-            cp.state.assign(p,p+words); p+=words;
-            cp.scores.assign(p,p+vocab); p+=vocab;
-            cp.hidden.assign(p,p+width);
+            s.snapshots.swap(*prepared);
             s.tokens.clear(); // force recurrent restore even at equal lengths
             s.rewind(best.pos);
             std::copy_n(ids.begin(),best.pos,s.tokens.begin());

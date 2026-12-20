@@ -45,12 +45,13 @@ template<class Branch> struct RamRadix {
         while(node->end<e->n) {
             path.push_back(node);
             node=node->children.at(e->tokens()[node->end]).get();
-            node->points.erase(e.get());
+
         }
         while(!path.empty()) {
             auto parent=path.back(); path.pop_back();
             int key=e->tokens()[parent->end];
             auto& edge=parent->children.at(key);
+            edge->points.erase(e.get());
             edge->sample=edge->representative();
             if(!edge->sample) parent->children.erase(key);
             else if(edge->points.empty() && edge->children.size()==1) {
