@@ -71,6 +71,13 @@ def production_config(path):
     fixed = {'arch': 'nemo', 'exe': '/qualified-strata', 'model_name': 'mistral-5-nano',
              'context': 500000, 'bind': '0.0.0.0', 'port': 8080}
     optional = {}
+    if isinstance(cfg, dict) and 'ram_cache_mib' in cfg:
+        mib = cfg.pop('ram_cache_mib')
+        if type(mib) is not int or not 0 <= mib <= 49152:
+            raise ValueError('invalid RAM budget')
+        optional_mib = mib
+    else:
+        optional_mib = 0
     if isinstance(cfg, dict) and 'vision' in cfg:
         optional['vision'] = cfg.pop('vision')
     if 'vision' in optional and 'vision_gpu' in cfg:
@@ -86,7 +93,7 @@ def production_config(path):
                 or path == '/' or os.path.normpath(path) != path or not path.isprintable()):
             raise ValueError('invalid model path')
     return argparse.Namespace(model=model, engine=cfg['exe'], model_id=cfg['model_name'],
-                              ctx=cfg['context'], host=cfg['bind'], port=cfg['port'], **optional)
+                              ctx=cfg['context'], host=cfg['bind'], port=cfg['port'], **optional, **({'ram_cache_mib': optional_mib} if optional_mib else {}))
 
 
 def parse_args(argv=None):
@@ -116,6 +123,8 @@ def parse_args(argv=None):
             parser.error('production requires one nonempty STRATA_API_KEY')
         try:
             production_policy(os.environ)
+            if getattr(args, 'ram_cache_mib', 0):
+                os.environ['NEMO_RAM_MIB'] = str(args.ram_cache_mib)
         except ValueError as exc:
             parser.error(str(exc))
         args.log_progress = True

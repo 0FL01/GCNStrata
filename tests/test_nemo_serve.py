@@ -250,6 +250,10 @@ print('READY', flush=True)
 for line in sys.stdin:
     fields = line.split()
     if fields[0] == 'Q': break
+    if fields[0] == 'N':
+        assert len(fields) == 2 and len(bytes.fromhex(fields[1])) == 32
+        print('OK 0', flush=True)
+        continue
     if fields[0] == 'P':
         ids = list(map(int, fields[1:]))
         assert ids[0] == 1 and ids[-1] in (4, 8)

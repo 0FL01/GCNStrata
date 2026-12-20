@@ -2,6 +2,7 @@
 
 import os
 import select
+import sys
 import zlib
 from array import array
 import subprocess
@@ -52,6 +53,7 @@ class Engine:
         self._mirror = None
         self.lock = threading.Lock()
         env = os.environ.copy()
+        self.ram_enabled = bool(int(env.get('NEMO_RAM_MIB', '0')))
         env.pop('STRATA_API_KEY', None)
         env['NEMO_DRAFT_STATS'] = '1'
         self.proc = subprocess.Popen([binary, model, str(ctx)], stdin=subprocess.PIPE,
@@ -156,6 +158,22 @@ class Engine:
             # The next P supplies a full prompt, allowing safe native prefix reuse.
             self.lock.release()
 
+    _space = None
+
+    def bind_space(self, space):
+        if self._space == space:
+            return False
+        if not isinstance(space, bytes) or len(space) != 32:
+            raise EngineError()
+        self._mirror = None
+        self.position = 0
+        self._visual = ()
+        if self._round_trip(b'N ' + space.hex().encode('ascii') + b'\n', COMMAND_TIMEOUT_S) != 'OK 0\n':
+            self.proc.kill()
+            raise EngineError()
+        self._space = space
+        return True
+
     def bind_visual(self, identity, payload, count):
         # Only called inside session(). A changed digest or position invalidates
         # both mirrors, even when every placeholder ID is identical.
@@ -200,6 +218,13 @@ class Engine:
             kind, value = self._exchange('C')
         if kind != 'OK' or value > len(ids):
             raise EngineError()
+        if getattr(self, 'ram_enabled', False):
+            fields = self._round_trip(b'M\n', COMMAND_TIMEOUT_S).split()
+            names = ('source', 'lcp', 'installed', 'computed', 'save_us', 'restore_us', 'replay_us',
+                     'bytes', 'budget_evictions', 'expired', 'pressure')
+            if len(fields) != len(names)+1 or fields[0] != 'RAM' or not all(v.isdigit() for v in fields[1:]):
+                raise EngineError()
+            print('nemo_ram', *(f'{k}={v}' for k, v in zip(names, fields[1:])), file=sys.stderr, flush=True)
         self.position = len(ids)
         self._mirror = target
         return value

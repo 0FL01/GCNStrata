@@ -28,6 +28,9 @@ struct RamCache {
         uint64_t sum;
     };
     struct Branch {
+        std::string space;
+        Clock::time_point touched=Clock::now();
+        int uses=0;
         Memory ids;
         int n=0;
         std::vector<std::shared_ptr<Rows>> rows;
@@ -40,6 +43,23 @@ struct RamCache {
     };
     using Entry=std::shared_ptr<Branch>;
     Session& s;
+    std::string space;
+    size_t evicted=0,expired=0,pressure=0;
+    double save_ms=0,restore_ms=0;
+    int lcp=0,source=0;
+    void maintain() {
+        auto now=Clock::now();
+        for(auto it=entries.begin();it!=entries.end();) {
+            if(now-(*it)->touched>std::chrono::hours(2)) {it=entries.erase(it); ++expired;}
+            else ++it;
+        }
+        std::ifstream mem("/proc/meminfo");
+        std::string key,unit; size_t kb;
+        while(mem>>key>>kb>>unit) if(key=="MemAvailable:") {
+            if(kb<(12u<<20)) {pressure+=entries.size(); entries.clear();}
+            break;
+        }
+    }
     size_t used=0,limit=0,words=0;
     std::deque<Entry> entries;
     using Hash=uint64_t(*)(const void*,size_t);
@@ -58,9 +78,17 @@ struct RamCache {
     }
     Memory allocate(size_t n,const Entry& donor) {
         while(used+((n+4095)&~size_t(4095))>limit) {
-            auto it=std::find_if(entries.begin(),entries.end(),[&](auto& e){return e!=donor;});
+            // Probationary short requests first; within a segment prefer
+            // retaining recently reused branches with expensive replay.
+            auto it=entries.end();
+            auto value=[](auto& e) {
+                auto age=std::chrono::duration<double>(Clock::now()-e->touched).count();
+                return (e->uses || e->n>=4096 ? 1e9 : 0.)+e->n*(1.+std::min(e->uses,4))/(1.+age);
+            };
+            for(auto i=entries.begin();i!=entries.end();++i)
+                if(*i!=donor && (it==entries.end() || value(*i)<value(*it))) it=i;
             if(it==entries.end()) throw std::bad_alloc();
-            entries.erase(it);
+            entries.erase(it); ++evicted;
         }
         return std::make_shared<Slab>(n,used);
     }
@@ -105,10 +133,12 @@ struct RamCache {
         s.discard();
         s.save();
         auto b=std::make_shared<Branch>();
+        b->space=space;
         b->n=s.tokens.size(); b->hits=s.draft->hits;
         int backed=0;
         Entry parent;
         for(auto& e:entries) {
+            if(e->space!=space) continue;
             int k=e->common(s.tokens);
             if(k>backed) {parent=e; backed=k;}
         }
@@ -161,27 +191,38 @@ struct RamCache {
     }
     int begin(const Tokens& ids) {
         if(!limit || !s.stages[0]->visual.rows.empty()) return s.begin_prompt(ids);
+        save_ms=restore_ms=0; source=0;
         int common=std::mismatch(s.tokens.begin(),s.tokens.end(),ids.begin(),ids.end()).first-s.tokens.begin();
-        if(common==int(s.tokens.size()) && common) return s.begin_prompt(ids);
-        int active=0;
-        for(auto& cp:s.snapshots) if(cp.pos<=common) active=cp.pos;
+        lcp=common;
+        if(common==int(s.tokens.size()) && common && common==int(ids.size())) {
+            source=1; return s.begin_prompt(ids);
+        }
+        maintain();
+        int active=common==int(s.tokens.size())?common:0;
+        for(auto& cp:s.snapshots) if(cp.pos<=common) active=std::max(active,cp.pos);
         Entry donor;
         Point best{};
         double gain=0;
         for(auto& e:entries) {
-            int k=e->common(ids);
+            if(e->space!=space) continue;
+            int k=e->common(ids); lcp=std::max(lcp,k);
             for(auto& p:e->points) if(p.pos<=k) {
                 double us=(p.pos-active)*510.-std::max(0,p.pos-common)*0.424-2500.;
                 if(us>gain) {gain=us; best=p; donor=e;}
             }
         }
-        park(donor);
+        auto start=Clock::now();
+        if(donor || active!=int(s.tokens.size())) park(donor);
+        save_ms=snapshot::elapsed(start)*1000;
+        start=Clock::now();
+        source=donor?2:active?1:0;
         if(!donor) {
             s.rewind(common);
             if(!active) s.draft->reset_policy();
         } else {
             size_t bytes=4*(words+vocab+width);
             if(hash(best.data->p,bytes)!=best.sum) throw std::runtime_error("RAM point integrity");
+            donor->touched=Clock::now(); ++donor->uses;
             s.discard(); s.snapshots.clear();
             transfer(*donor,common,best.pos,true);
             auto p=reinterpret_cast<const float*>(best.data->p);
@@ -196,6 +237,7 @@ struct RamCache {
             s.draft->reset_policy(); s.draft->hits=donor->hits;
             s.split->ranked=false; s.observed=false;
         }
+        restore_ms=snapshot::elapsed(start)*1000;
         policy();
         return int(s.tokens.size());
     }

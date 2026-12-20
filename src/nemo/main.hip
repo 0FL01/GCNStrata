@@ -682,8 +682,9 @@ struct Session {
     // output (compact JSON). The first [ARGS] of a reply gets a checkpoint so
     // the next prompt restores past the reasoning instead of to the previous
     // prompt end.
-    int args_id=-1;
-    explicit Session(Model& m, int cap): ctx(cap), scores(vocab), args_id(m.args_token()) {
+    int args_id=-1,inst_end=-1,tool_end=-1;
+    std::vector<int> anchors;
+    explicit Session(Model& m, int cap): ctx(cap), scores(vocab), args_id(m.args_token()),inst_end(m.inst_end()),tool_end(m.tool_end()) {
         if (std::getenv("NEMO_CHUNK")) chunk=std::stoi(std::getenv("NEMO_CHUNK"));
         if (chunk<1 || chunk>16384) throw std::runtime_error("invalid NEMO_CHUNK");
         if (planes && std::getenv("NEMO_MICRO")) micro=std::stoi(std::getenv("NEMO_MICRO"));
@@ -1305,8 +1306,10 @@ struct Session {
             // preceding tiles to micro so the KV pipeline ends on a full row.
             if (n==remaining && n<chunk && n>1024)
                 n=n<=2048 ? 1024 : ((n-1024+micro-1)/micro)*micro;
+            auto anchor=std::upper_bound(anchors.begin(),anchors.end(),pos);
+            if(anchor!=anchors.end()) n=std::min(n,*anchor-pos);
             forward(ids.data()+pos,n);
-            if (tokens.size()%16384==0) save();
+            if (tokens.size()%16384==0 || (anchor!=anchors.end() && *anchor==pos+n)) save();
         }
         if (tokens.size()<ids.size()) return false;
         if (pipe3 && tokens.size()>=80000) (void)ac_copy(-1,-1);
@@ -1389,6 +1392,7 @@ void serve(Session& session) {
     bool prompt_ready=false;
     bool args_saved=false; // one argument checkpoint per reply
     int reused=0;
+    double replay_ms=0;
     uint64_t attempts=0, accepted=0;
     const bool report=session.draft && std::getenv("NEMO_DRAFT_STATS");
     while (std::getline(std::cin,line)) {
@@ -1396,6 +1400,25 @@ void serve(Session& session) {
         if (cmd=="Q" && end(in)) break;
         // V count LF, then count little-endian (int32 position, float32[3072]) records.
         // Only the trusted adapter writes this pipe. Fail closed on framing errors.
+        if (cmd=="M" && end(in) && prompt_ready && ram.limit) {
+            std::cout<<"RAM "<<ram.source<<' '<<ram.lcp<<' '<<reused<<' '<<session.tokens.size()-reused
+                     <<' '<<long(ram.save_ms*1000)<<' '<<long(ram.restore_ms*1000)<<' '<<long(replay_ms*1000)
+                     <<' '<<ram.used<<' '<<ram.evicted<<' '<<ram.expired<<' '<<ram.pressure<<std::endl;
+            continue;
+        }
+        if (cmd=="N") {
+            std::string space;
+            if (!(in>>space) || !snapshot::digest(space) || !end(in))
+                throw std::runtime_error("invalid namespace");
+            pending.clear(); prompt_ready=args_saved=false;
+            ram.park({}); session.rewind(0);
+            session.stages[0]->visual.rows.clear();
+            if(session.draft) session.draft->reset_policy();
+            if(session.draft_head) session.draft_head->foreign=DraftHead::window;
+            ram.space=space;
+            std::cout<<"OK 0"<<std::endl;
+            continue;
+        }
         if (cmd=="V") {
             int count;
             if (!number(in,count) || !end(in) || count<0 || count>16384 || count>=session.ctx)
@@ -1410,8 +1433,10 @@ void serve(Session& session) {
             }
             pending.clear();
             prompt_ready=args_saved=false;
+            ram.park({});
             session.rewind(0);
             session.stages[0]->visual=std::move(next);
+            if(session.draft_head) session.draft_head->foreign=DraftHead::window;
             std::cout<<"OK "<<count<<std::endl;
             continue;
         }
@@ -1480,7 +1505,24 @@ void serve(Session& session) {
             if (!ids.empty()) {
                 prompt_ready=false;
                 args_saved=false;
+                if(!session.stages[0]->visual.rows.empty()) {
+                    ram.lcp=ram.source=0; ram.save_ms=ram.restore_ms=0;
+                }
                 reused=ram.begin(ids);
+                replay_ms=0;
+                session.anchors.clear();
+                if(ram.limit && session.stages[0]->visual.rows.empty() && int(ids.size())-reused>1024) {
+                    bool first=true;
+                    int last=reused;
+                    for(int i=0;i<int(ids.size())-256;++i) {
+                        if(ids[i]==session.inst_end && first) {
+                            first=false;
+                            if(i-128>last+512) session.anchors.push_back(last=i-128);
+                        }
+                        if((ids[i]==session.tool_end || ids[i]==session.inst_end) && i-last>=8192)
+                            session.anchors.push_back(last=i+1);
+                    }
+                }
                 // Only verified guesses count. Keep the adaptive window across prompts.
                 if (report) {
                     attempts=session.draft->attempts;
@@ -1491,7 +1533,13 @@ void serve(Session& session) {
             }
         }
         if (cmd=="C" && end(in) && !pending.empty()) {
-            if (session.advance(pending)) {
+            auto start=snapshot::Clock::now();
+            bool finished=session.advance(pending);
+            replay_ms+=1000*snapshot::elapsed(start);
+            if (finished) {
+                if(ram.limit && session.stages[0]->visual.rows.empty())
+                    std::fprintf(stderr,"ram source=%d lcp=%d installed=%d computed=%zu save_ms=%.3f restore_ms=%.3f replay_ms=%.3f bytes=%zu budget_evictions=%zu expired=%zu pressure=%zu\n",
+                        ram.source,ram.lcp,reused,pending.size()-reused,ram.save_ms,ram.restore_ms,replay_ms,ram.used,ram.evicted,ram.expired,ram.pressure);
                 prompt_ready=true;
                 pending.clear();
                 std::cout<<"OK "<<reused<<std::endl;
