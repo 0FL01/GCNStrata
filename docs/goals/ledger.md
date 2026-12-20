@@ -122,6 +122,10 @@ Specialised n=2..8 kernels (branch `research/nemo-d7-smallbatch`) are bitwise ex
 
 [D9 goal](2026-12-20-nemo-d9.md). Engine-side multi-session RAM state cache (radix over token streams, shared 2K fragments, sparse checkpoints, cost planner, credential-scoped namespace), 32 GiB budget. Deployed `nemo-mc-d98f9e15-20261220-d9` (`4a228342`). OCM-21 replay computed tokens −43.6%, prefill 102.0 → 62.7 s, TTFT p50 4.39 → 2.70 s; cold paths equal to D8; 350K switch 0.92 s, live OpenCode return 35–55 ms; outputs identical to D8. D8 (`a307dabe`, 500K E4M3 KV + native vision) precedes it, see [D8 goal](2026-12-20-nemo-d8.md).
 
+### H-nemo-mc-fidelity — selective C7, qualification in progress
+
+[Control-plane evidence](https://github.com/0FL01/strata-mi50-lain/tree/master/artifacts/mc-fidelity-h1). D9 `4a228342` ELF `d98f9e15`, 4×gfx906, 500K, RAM 32768 MiB, low/max only. H1 `ef31740b` replaces 53 complete Q8_0 residual writers, no requantization or loader change. Exact all-gap equality vs MC `dd96f7cb`; the donor offset is +2 at blocks 11..31. Identical all-zero shared-FFN columns are not a layout failure; require equal zero masks. H1 sampled teacher KL 0.01075 nats (797 prefixes, 40 documents) and PPL 10.467 → 10.417. Blinded direct refusals 28 → 1/32, substantive delivery 3 → 27, not necessarily truthful. Low exact 187 → 179/192 across 48 items × 4 seeds, concentrated in 5 Russian tasks; separate 48 matched translations per language give 45 → 46 in **each** language. Do not equate 4 trials on one task with 4 independent tasks. Max 46 → 47/48. H2 `3ae1e4bf` (attention outputs only) retains many refusals; not equivalent to training a guarded attention LoRA. H3 `d0572844` restores the shared FFN donor changes but leaves all 16 latent MoE projections original. Do not mix donors, use weights across snapshot namespaces, infer agentic equivalence from language modeling, or treat a staged profile as deployed.
+
 ## Qwen4 decision ledger (previous objective)
 
 
