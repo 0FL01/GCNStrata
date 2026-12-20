@@ -131,7 +131,13 @@ struct RamCache {
     void park(const Entry& donor) {
         if(!limit || s.tokens.empty() || !s.stages[0]->visual.rows.empty()) return;
         s.discard();
-        s.save();
+        const size_t count=s.snapshots.size();
+        s.save(true);
+        struct TipGuard {
+            Session& session;
+            size_t count;
+            ~TipGuard() { if(session.snapshots.size()>count) session.snapshots.pop_back(); }
+        } guard{s,count};
         auto b=std::make_shared<Branch>();
         b->space=space;
         b->n=s.tokens.size(); b->hits=s.draft->hits;

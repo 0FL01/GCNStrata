@@ -683,6 +683,7 @@ struct Session {
     // the next prompt restores past the reasoning instead of to the previous
     // prompt end.
     int args_id=-1,inst_end=-1,tool_end=-1;
+    int early_anchor=0;
     std::vector<int> anchors;
     explicit Session(Model& m, int cap): ctx(cap), scores(vocab), args_id(m.args_token()),inst_end(m.inst_end()),tool_end(m.tool_end()) {
         if (std::getenv("NEMO_CHUNK")) chunk=std::stoi(std::getenv("NEMO_CHUNK"));
@@ -815,10 +816,15 @@ struct Session {
         }
         return hex;
     }
-    void save() {
+    void save(bool parking=false) {
         int pos=int(tokens.size());
         if (!pos || (!snapshots.empty() && snapshots.back().pos==pos)) return;
-        if (snapshots.size()==6) snapshots.pop_front();
+        // The temporary parking tip must not evict the planned rewind point.
+        if (!parking && snapshots.size()==6) {
+            if (early_anchor && snapshots.front().pos==early_anchor)
+                snapshots.erase(snapshots.begin()+1);
+            else snapshots.pop_front();
+        }
         if (device_winner>=0) materialize();
         Checkpoint cp{pos,{},scores,{}};
         if (previous) cp.hidden.assign(previous,previous+width);
@@ -856,6 +862,7 @@ struct Session {
         for (auto& stage:stages) { stage->select(); HIP_OK(hipDeviceSynchronize()); }
         device_winner=-1;
         tokens.resize(cp?cp->pos:0);
+        if(early_anchor>int(tokens.size())) early_anchor=0;
         if (ac_indexed>12) { ac_indexed=12; std::fill(ac_last.begin(),ac_last.end(),-1); }
         if (cp) {
             scores=cp->scores;
@@ -1517,7 +1524,10 @@ void serve(Session& session) {
                     for(int i=0;i<int(ids.size())-256;++i) {
                         if(ids[i]==session.inst_end && first) {
                             first=false;
-                            if(i-128>last+512) session.anchors.push_back(last=i-128);
+                            if(i-128>last+512) {
+                                session.early_anchor=i-128;
+                                session.anchors.push_back(last=i-128);
+                            }
                         }
                         if((ids[i]==session.tool_end || ids[i]==session.inst_end) && i-last>=8192)
                             session.anchors.push_back(last=i+1);

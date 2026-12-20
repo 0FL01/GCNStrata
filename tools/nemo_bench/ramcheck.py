@@ -35,6 +35,9 @@ def continuation():
 
 
 try:
+    for i, expected in [(1, 0), (2, 0), (1, 2049)]:
+        assert e.bind_space(bytes([i])*32)
+        prompt([1111]*2049, expected)
     for n in map(int, sys.argv[1:] or [8193]):
         assert e._round_trip(b'R\n', 30) == 'OK\n'
         a = [1000 + (i*7919) % 100000 for i in range(n)]
