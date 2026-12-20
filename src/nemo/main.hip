@@ -689,7 +689,18 @@ struct Session {
         int n=0;
         HIP_OK(hipGetDeviceCount(&n));
         if (n!=4) throw std::runtime_error("expected four visible GPUs");
-        for (int d=0; d<4; ++d) stages[d]=std::make_unique<Stage>(m,d,ctx);
+        // TB: NEMO_PAR_LOAD=1 builds the four stages concurrently (one host
+        // thread per GPU: independent PCIe links, per-thread device context).
+        // Weights and their device layout are identical to the serial path.
+        if (std::getenv("NEMO_PAR_LOAD")) {
+            std::array<std::exception_ptr,4> err{};
+            std::vector<std::thread> threads;
+            for (int d=0; d<4; ++d) threads.emplace_back([&,d] {
+                try { stages[d]=std::make_unique<Stage>(m,d,ctx); } catch (...) { err[d]=std::current_exception(); }
+            });
+            for (auto& t:threads) t.join();
+            for (auto& e:err) if (e) std::rethrow_exception(e);
+        } else for (int d=0; d<4; ++d) stages[d]=std::make_unique<Stage>(m,d,ctx);
         if (split_head) split=std::make_unique<SplitHead>(m,stages);
         // The draft projects over GPUs 0, 1 and 3; GPU 2 runs the target meanwhile.
         if (split && use_mtp) draft_head=std::make_unique<DraftHead>(m,stages,split.get());
