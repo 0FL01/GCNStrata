@@ -3,10 +3,6 @@
 // Included inside nemo after top1.hpp. Only an unfiltered draw uses token-ID
 // intervals. Keep the RNG on the host, identical to sampling_detail::sample_full.
 namespace cdf_detail {
-const bool enabled=[] {
-    const char* value=std::getenv("NEMO_CDF");
-    return value && value[0]=='1' && !value[1];
-}();
 constexpr int tile=256;
 constexpr size_t host_bytes=(vocab/tile)*sizeof(double);
 static_assert(sizeof(top_detail::Best)==sizeof(double) && vocab%(4*tile*4)==0);

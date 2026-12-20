@@ -1,8 +1,14 @@
+#pragma once
 // Included after Session. One cache per serving graph: model, arithmetic,
 // layout and device ownership cannot change during its lifetime.
 #include "ram_radix.hpp"
+#include "state/layout.hpp"
 struct RamCache {
-    using Clock=snapshot::Clock;
+    using Layout=StateLayout<Session>;
+    using Clock=std::chrono::steady_clock;
+    static double ms(Clock::time_point start) {
+        return std::chrono::duration<double,std::milli>(Clock::now()-start).count();
+    }
     struct Slab {
         char* p;
         size_t bytes;
@@ -124,7 +130,7 @@ struct RamCache {
     }
     size_t used=0,limit=0,words=0;
     std::deque<Entry> entries;
-    using Hash=uint64_t(*)(const void*,size_t);
+    using Hash=StateHash;
     Hash hash=nullptr;
     explicit RamCache(Session& session):s(session) {
         auto opt=std::getenv("NEMO_RAM_MIB");
@@ -133,11 +139,10 @@ struct RamCache {
         if(mib<0 || mib>49152) throw std::runtime_error("invalid RAM budget");
         if(!mib) return;
         if(!s.pipe3) throw std::runtime_error("NEMO_RAM_MIB requires pipe3");
-        static auto lib=dlopen("libxxhash.so.0",RTLD_NOW|RTLD_LOCAL);
-        if(lib) hash=reinterpret_cast<Hash>(dlsym(lib,"XXH3_64bits"));
+        hash=state_hash();
         if(!hash) throw std::runtime_error("RAM cache requires XXH3");
         limit=size_t(mib)<<20;
-        s.history([&](Span h){words+=h.count;});
+        words=Layout{s}.words();
         // D8 warmup only fills one pool slot. Register all six active slots
         // plus donor and transient parking tip before READY.
         std::array<std::vector<float,PinnedAlloc<float>>,PinnedAlloc<float>::capacity> pool;
@@ -174,12 +179,6 @@ struct RamCache {
         victims.resize(count);
         return true;
     }
-    // MTP row i-1 belongs to target position i. Split on target positions,
-    // including the BOS exception, even for an interior cut in a shared slab.
-    template<class F> void spans(int d,int lo,int hi,F f) {
-        for(auto& b:s.stages[d]->blocks) for(auto h:b->l.caches) f(h,lo,hi);
-        if(!d) for(auto h:s.draft->layer.caches) f(h,std::max(0,lo-1),std::max(0,hi-1));
-    }
     void transfer(Branch& b,int from,int end,bool load,bool serial=false) {
         if(from>=end) return;
         auto copy=[&](int d){
@@ -191,18 +190,15 @@ struct RamCache {
                 size_t bytes=r.offset[d+1]-r.offset[d];
                 if(load && hash(base,bytes)!=r.sum[d]) throw std::runtime_error("RAM row integrity");
                 char* p=base;
-                spans(d,r.lo,r.hi,[&](Span h,int lo,int hi){
-                    // MTP coordinates are shifted by one, except at BOS.
-                    int shift=r.hi-hi;
-                    int first=std::max(lo,from-shift),last=std::min(hi,end-shift);
-                    if(last>first) {
-                        auto gpu=h.ptr+first*h.count;
-                        auto cpu=p+(first-lo)*h.count*4;
-                        size_t n=(last-first)*h.count*4;
+                const int first=std::max(r.lo,from),last=std::min(r.hi,end);
+                Layout{s}.rows(d,[&](Layout::Rows rows){
+                    if(size_t n=rows.bytes(first,last)) {
+                        auto gpu=rows.at(first);
+                        auto cpu=p+rows.bytes(r.lo,first);
                         if(load) { HIP_OK(hipMemcpy(gpu,cpu,n,hipMemcpyHostToDevice)); }
                         else { HIP_OK(hipMemcpy(cpu,gpu,n,hipMemcpyDeviceToHost)); }
                     }
-                    p+=(hi-lo)*h.count*4;
+                    p+=rows.bytes(r.lo,r.hi);
                 });
                 if(!load) r.sum[d]=hash(base,bytes);
             }
@@ -255,13 +251,13 @@ struct RamCache {
         }
         std::sort(b->points.begin(),b->points.end(),[](auto& x,auto& y){return x.pos<y.pos;});
         while(b->points.size()>8) b->points.erase(b->points.begin()+1);
-        size_t need=rounded(4*b->n),bytes=4*(words+vocab+width);
+        size_t need=rounded(4*b->n),bytes=Layout::point_bytes(words);
         for(int lo=start;lo<b->n;) {
             auto r=std::make_shared<Rows>();
             r->lo=lo; r->hi=std::min(b->n,(lo/2048+1)*2048);
             for(int d=0;d<4;++d) {
                 size_t size=0;
-                spans(d,lo,r->hi,[&](Span h,int i,int j){size+=4*h.count*(j-i);});
+                Layout{s}.rows(d,[&](Layout::Rows rows){size+=rows.bytes(lo,r->hi);});
                 r->offset[d+1]=r->offset[d]+size;
             }
             need+=rounded(r->offset[4]);
@@ -300,11 +296,9 @@ struct RamCache {
         }
         for(auto& point:b->points) if(point.data.use_count()==1) {
             auto& cp=*std::find_if(s.snapshots.begin(),s.snapshots.end(),[&](auto& p){return p.pos==point.pos;});
-            auto mem=point.data;
-            std::memcpy(mem->p,cp.state.data(),4*words);
-            std::memcpy(mem->p+4*words,cp.scores.data(),4*vocab);
-            std::memcpy(mem->p+4*(words+vocab),cp.hidden.data(),4*width);
-            point.sum=hash(mem->p,bytes);
+            char* p=point.data->p;
+            Layout::point(cp,[&](const float* src,size_t n){std::memcpy(p,src,n); p+=n;});
+            point.sum=hash(point.data->p,bytes);
         }
         // Avoid allocating async jobs after committing a forced eviction.
         transfer(*b,start,b->n,false,replacing);
@@ -318,13 +312,7 @@ struct RamCache {
         auto start=Clock::now();
         park({});
         s.rewind(0); completed=0;
-        transition_ms+=1000*snapshot::elapsed(start);
-    }
-    void policy() {
-        // Reconstruct the exact finite lexical window from committed IDs.
-        int n=std::min(int(s.tokens.size()),DraftHead::window);
-        s.draft_head->foreign=DraftHead::window;
-        if(n) s.draft_head->note(s.tokens.data()+s.tokens.size()-n,n);
+        transition_ms+=ms(start);
     }
     int begin(const Tokens& ids) {
         maintain();
@@ -335,7 +323,7 @@ struct RamCache {
         if(!s.stages[0]->visual.rows.empty()) {
             auto start=Clock::now();
             int reused=s.begin_prompt(ids);
-            restore_ms=1000*snapshot::elapsed(start);
+            restore_ms=ms(start);
             source=reused?1:0;
             return reused;
         }
@@ -361,21 +349,19 @@ struct RamCache {
         auto prepare_start=Clock::now();
         std::unique_ptr<std::deque<Checkpoint>> prepared;
         if(donor) try {
-            size_t bytes=4*(words+vocab+width);
+            size_t bytes=Layout::point_bytes(words);
             if(hash(best.data->p,bytes)!=best.sum) throw std::runtime_error("RAM point integrity");
             prepared=std::make_unique<std::deque<Checkpoint>>();
             prepared->emplace_back(); auto& cp=prepared->back();
-            auto p=reinterpret_cast<const float*>(best.data->p);
-            cp.pos=best.pos;
-            cp.state.assign(p,p+words); p+=words;
-            cp.scores.assign(p,p+vocab); p+=vocab;
-            cp.hidden.assign(p,p+width);
+            Layout::prepare(cp,best.pos,words);
+            const char* p=best.data->p;
+            Layout::point(cp,[&](float* dst,size_t n){std::memcpy(dst,p,n); p+=n;});
             s.tokens.reserve(best.pos);
         } catch(const std::bad_alloc&) {
             ++alloc_failures; donor.reset(); prepared.reset();
         }
         auto start=Clock::now();
-        double prepare_ms=1000*snapshot::elapsed(prepare_start);
+        double prepare_ms=ms(prepare_start);
         // Adapter turns typically rewind the final generated suffix to a
         // prompt/ARGS point and extend it. No independent lineage leaves
         // the GPU. Keep substantial forks and rollbacks, not transient tails.
@@ -383,7 +369,7 @@ struct RamCache {
                           int(s.tokens.size())-active<=1024 && int(ids.size())>active;
         if(donor || (!continuation && active!=int(s.tokens.size()))) {
             park(donor);
-            save_ms+=snapshot::elapsed(start)*1000;
+            save_ms+=ms(start);
         }
         start=Clock::now();
         source=donor?2:active?1:0;
@@ -398,11 +384,10 @@ struct RamCache {
             s.tokens.clear(); // force recurrent restore even at equal lengths
             s.rewind(best.pos);
             std::copy_n(ids.begin(),best.pos,s.tokens.begin());
-            s.draft->reset_policy(); s.draft->hits=donor->hits;
-            s.split->ranked=false; s.observed=false;
+            Layout{s}.restore_policy(donor->hits);
         }
-        restore_ms=prepare_ms+snapshot::elapsed(start)*1000;
-        policy();
+        restore_ms=prepare_ms+ms(start);
+        Layout{s}.lexical_window();
         return int(s.tokens.size());
     }
 };

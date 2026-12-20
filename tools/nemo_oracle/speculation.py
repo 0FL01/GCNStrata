@@ -3,28 +3,28 @@
   python3 -B tools/nemo_oracle/speculation.py --engine ./strata-nemo \
       --model /path/model.gguf [--ctx 4096] [--tokens 128]
 
-Two sequential processes, same arithmetic flags. Decode timings include IPC,
-not model loading, prompt processing or checkpoint creation. Summary rates
-remain greedy-only; seeded timings are in the individual events. The native MTP
-destructor counters cover the whole process. With NEMO_CHAIN set, require
-adjacent verified hit/hit and hit/miss transitions within requests. Compare
-pass.sha256 across invocations to test split-head and branch settings.
---extended adds mixed sampling replay and multi-tile sibling overwrite. It
-forces CDF, TOPK and PIPE_KV off for the reference and on for the MTP process.
---state compares committed target SHA-256 after prompts, cancel and decode
-segments, and draft cache SHA-256 across equivalent boundaries within MTP.
-Requires Linux AF_ALG sha256. Digest work is outside timings.
---malformed with --state also checks command rejection and unchanged digests.
+D10 target-only and Pipe3 are separate cold processes. --d9-engine adds
+an independent D9 Pipe3 control (old src/native/strata-nemo and its own
+adapter). Compare IDs, committed D and valid draft J, not policy counters.
+--extended adds mixed sampling replay and multi-tile sibling overwrite.
+--state requires Linux AF_ALG sha256. Digest work is outside timings.
+--malformed also checks command rejection and unchanged digests.
+--snapshot-dir requires --state and STRATA_MODEL_SHA256 from lab env.sh;
+use private expendable scratch. SW/SL never crosses ELF boundaries.
+Summary timings include IPC and count greedy segments only.
 """
 
+import ast
 import argparse
 import hashlib
 import json
 import os
 import re
+import struct
 import subprocess
 import sys
 import tempfile
+from contextlib import nullcontext
 from pathlib import Path
 from time import perf_counter
 
@@ -42,9 +42,36 @@ def check(ok, message):
         raise RuntimeError(message)
 
 
-def prompts(tok, ctx):
+def native_env(mtp, state, d9_engine=None):
+    # Never inherit scheduler overrides, RAM state, tracing or snapshot keys.
+    env = {k: v for k, v in os.environ.items() if not k.startswith('NEMO_') and k != 'STRATA_API_KEY'}
+    if d9_engine:
+        adapter = Path(d9_engine).resolve().parents[1] / 'serve/nemo/__main__.py'
+        module = ast.parse(adapter.read_text(encoding='utf-8'))
+        policy, = (ast.literal_eval(node.value) for node in module.body if isinstance(node, ast.Assign)
+                   and any(isinstance(t, ast.Name) and t.id == 'QUALIFIED' for t in node.targets))
+        check(policy.get('NEMO_Q8I') == '1' and policy.get('NEMO_MTP') == '1'
+              and all(k.startswith('NEMO_') and v.isdecimal() for k, v in policy.items()),
+              'expected D9 build with original qualified adapter')
+        env.update(policy)
+        env.pop('NEMO_LOCK_EMBED', None)  # lab memlock limit
+    if mtp:
+        env.update(NEMO_MTP='1', NEMO_DRAFT_STATS='1')
+    else:
+        env.pop('NEMO_MTP', None)
+    if state:
+        env['NEMO_STATE_TEST'] = '1'
+    return env
+
+
+def elf_hash(binary):
+    with open(binary, 'rb') as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def prompts(tok, ctx, effort='low'):
     def user(text):
-        return render(tok, {'reasoning_effort': 'low', 'messages': [
+        return render(tok, {'reasoning_effort': effort, 'messages': [
             {'role': 'user', 'content': text}]}, ctx)
 
     a = user('Write a Python function that merges sorted iterators using a heap. '
@@ -76,7 +103,8 @@ def sample_reply(reply, previous, *, stats, first):
     return int(fields[1]), (offered, accepted), bool(hits) if attempts else None
 
 
-def exercise(proc, tok, inputs, limit, reference, *, extended=False, states=None, malformed=False):
+def exercise(proc, tok, inputs, limit, reference, *, extended=False, states=None,
+             malformed=False, draft_control=None, snapshot=False):
     mode = 'off' if reference is None else 'on'
     outputs = {}
     seconds = 0.0
@@ -118,6 +146,8 @@ def exercise(proc, tok, inputs, limit, reference, *, extended=False, states=None
             if name in equivalent:
                 prior = equivalent[name]
                 check(draft_states[prior] == draft, f'{name} vs {prior}: draft cache mismatch')
+            if draft_control is not None:
+                check(draft_control.setdefault(name, draft) == draft, f'{name}: D9/D10 draft mismatch')
             draft_states[name] = draft
 
     def reject_invalid():
@@ -197,6 +227,10 @@ def exercise(proc, tok, inputs, limit, reference, *, extended=False, states=None
     if malformed:
         reject_invalid()
     check(first != [tok.eos], 'need a nonempty completion')
+    if snapshot:
+        saved = a + first
+        digest = hashlib.sha256(struct.pack(f'<{len(saved)}i', *saved)).hexdigest()
+        check(exchange(f'SW {digest} {digest}') == f'OK {len(saved)}', 'snapshot write failed')
     prompt('checkpoint', a + first, len(a)+1)
     original = first + decode('tail', limit-1)
     prompt('branch_b', b, len(prefix))
@@ -207,10 +241,7 @@ def exercise(proc, tok, inputs, limit, reference, *, extended=False, states=None
 
     history = a + replay
     follow = history + ([] if replay[-1] == tok.eos else [tok.eos]) + turn
-    # Exact chunks have no MORE. Omit the final marker only from the
-    # cancelled request so that the resumed workload is chunk-independent.
-    exact = len(follow) - len(history) == int(os.getenv('NEMO_CHUNK', '1024'))
-    committed = prompt('cancel', follow[:-1] if exact else follow, len(history), cancel=True)
+    committed = prompt('cancel', follow, len(history), cancel=True)
     # Checkpoint the exact X cursor, overwrite the first pending row, then
     # rewind to it. The original suffix must match an uninterrupted run.
     prompt('cancel_cursor', follow[:committed], committed)
@@ -218,9 +249,9 @@ def exercise(proc, tok, inputs, limit, reference, *, extended=False, states=None
     prompt('diverge', follow[:committed] + [other], committed)
     if extended:
         prompt('rewind_single', follow[:committed], committed)
-        # One forward() with two complete microtiles and a one-row tail.
+        # Cross two maximum-size microtiles and include a one-row tail.
         # The sibling may run past the end of the pending suffix.
-        rows = 2 * int(os.getenv('NEMO_MICRO', '128')) + 1
+        rows = 2 * 256 + 1
         prompt('diverge_tiles', follow[:committed] + [other] * rows, committed)
     prompt('resume', follow, committed)
     continuation = decode('continuation', limit)
@@ -246,27 +277,35 @@ def exercise(proc, tok, inputs, limit, reference, *, extended=False, states=None
         compare('mixed replay', decode('repeat_mixed', limit, mixed=True), mixed)
     if reference is not None:
         report('transitions', hit_miss=transitions[0], hit_hit=transitions[1])
-        if 'NEMO_CHAIN' in os.environ:
-            check(all(transitions), 'need consecutive hit/miss and hit/hit; increase --tokens')
+        check(all(transitions), 'need consecutive hit/miss and hit/hit; increase --tokens')
+    if snapshot:
+        check(exchange('R') == 'OK', 'snapshot reset failed')
+        check(exchange(f'SL {digest} {digest}') == f'OK {len(saved)}', 'snapshot load failed')
+        check(exchange('D') == states['first'] and exchange('J') == draft_states['first'],
+              'snapshot committed state mismatch')
+        # SL restores a live proposal, unlike a fresh P. Compare its next draw.
+        token, _, _ = sample_reply(exchange('S 0 1 1 0'), (0, 0), stats=True, first=False)
+        check(token == original[1], 'snapshot continuation mismatch')
+        report('snapshot', restored=len(saved), next_id=token)
     return outputs, seconds
 
 
-def run(args, tok, inputs, reference=None, *, states=None):
-    env = os.environ.copy()
-    for key in ('STRATA_API_KEY', 'NEMO_TRACE', 'NEMO_MTP', 'NEMO_STATE_TEST'):
-        env.pop(key, None)  # Presence alone enables tracing/MTP, even with value 0.
-    if states is not None:
-        env['NEMO_STATE_TEST'] = '1'
-    if reference is not None:
-        env['NEMO_MTP'] = '1'
-        env['NEMO_DRAFT_STATS'] = '1'
-    if args.extended:
-        for key in ('NEMO_CDF', 'NEMO_TOPK', 'NEMO_PIPE_KV'):
-            if reference is None:
-                env.pop(key, None)
-            else:
-                env[key] = '1'
-    cmd = [args.engine, args.model, str(args.ctx)]
+def run(args, tok, inputs, reference=None, *, states=None, draft_control=None, d9=False):
+    binary = args.d9_engine if d9 else args.engine
+    mtp = reference is not None
+    env = native_env(mtp, states is not None, binary if d9 else None)
+    sha = elf_hash(binary)
+    report('arm', engine='D9' if d9 else 'D10', mtp=mtp, elf_sha256=sha)
+    snapshot = bool(args.snapshot_dir and mtp and not d9)
+    scratch = tempfile.TemporaryDirectory(dir=args.snapshot_dir) if snapshot else nullcontext()
+    with scratch as root:
+        if snapshot:
+            env.update(NEMO_SNAP_DIR=root, NEMO_SNAP_MODEL=env['STRATA_MODEL_SHA256'], NEMO_SNAP_ARITH=sha)
+        cmd = [binary, args.model, str(args.ctx)]
+        return launch(cmd, env, args, tok, inputs, reference, states, draft_control, snapshot)
+
+
+def launch(cmd, env, args, tok, inputs, reference, states, draft_control, snapshot):
     # serve.nemo.Engine discards stderr; capture the destructor counters without
     # blocking on a full pipe, and require a clean shutdown before the next run.
     with tempfile.TemporaryFile() as log, subprocess.Popen(
@@ -275,7 +314,8 @@ def run(args, tok, inputs, reference=None, *, states=None):
         try:
             check(proc.stdout.readline() == 'READY\n', 'engine not ready')
             outputs, elapsed = exercise(proc, tok, inputs, args.tokens, reference,
-                                        extended=args.extended, states=states, malformed=args.malformed)
+                                        extended=args.extended, states=states, malformed=args.malformed,
+                                        draft_control=draft_control, snapshot=snapshot)
             proc.communicate('Q\n', timeout=60)
             check(proc.returncode == 0, f'engine exit {proc.returncode}')
         finally:
@@ -291,45 +331,56 @@ def run(args, tok, inputs, reference=None, *, states=None):
     if counters:
         verified, accepted = map(int, counters[0])
         total = sum(map(len, outputs.values()))
-        check(0 < accepted < verified <= total, f'need hits and rejections: {counters}')
+        check(0 < accepted < verified <= total + int(snapshot), f'need hits and rejections: {counters}')
         report('yield', verified=verified, accepted=accepted, rejected=verified-accepted,
-               acceptance=accepted/verified, accepted_per_token=accepted/total)
+               acceptance=accepted/verified, accepted_per_token=accepted/(total + int(snapshot)))
     return outputs, elapsed
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--engine', required=True)
+    parser.add_argument('--d9-engine')
+    parser.add_argument('--snapshot-dir')
+    parser.add_argument('--effort', choices=('low', 'max'), default='low')
     parser.add_argument('--model', required=True)
     parser.add_argument('--ctx', type=int, default=4096)
     parser.add_argument('--tokens', type=int, default=128)
-    parser.add_argument('--extended', action='store_true', help='check mixed CDF replay and PIPE_KV overwrite')
+    parser.add_argument('--extended', action='store_true', help='check mixed replay and sibling overwrite')
     parser.add_argument('--state', action='store_true', help='compare target state and MTP cache digests')
     parser.add_argument('--malformed', action='store_true', help='test invalid commands (requires --state)')
     args = parser.parse_args()
+    if args.d9_engine and elf_hash(args.d9_engine) == elf_hash(args.engine):
+        parser.error('D9 control must be a different ELF')
+    if args.snapshot_dir and (not args.state or not re.fullmatch('[0-9a-f]{64}', os.getenv('STRATA_MODEL_SHA256', ''))):
+        parser.error('--snapshot-dir requires --state and STRATA_MODEL_SHA256')
     if args.malformed and not args.state:
         parser.error('--malformed requires --state')
     if args.tokens < 2 or not 2048 < args.ctx <= 500000:
         parser.error('need tokens >= 2 and 2048 < ctx <= 500000')
     tok = Tekken(args.model)
-    inputs = prompts(tok, args.ctx)
+    inputs = prompts(tok, args.ctx, args.effort)
     if len(inputs[1]) + 2*args.tokens + 1 + len(inputs[3]) > args.ctx:
         parser.error('increase --ctx or reduce --tokens for the follow-up')
     if args.extended:
-        micro = int(os.getenv('NEMO_MICRO', '128'))
-        if args.tokens < 5 or 'NEMO_RAW_Q8' in os.environ or not (2 <= micro <= 128 or micro == 256):
-            parser.error('--extended needs >=5 tokens, plane Q8 and NEMO_MICRO in 2..128 or 256')
-        if int(os.getenv('NEMO_CHUNK', '1024')) <= 2 * micro:
-            parser.error('--extended needs NEMO_CHUNK > 2 * NEMO_MICRO')
+        micro = 256
+        if args.tokens < 5:
+            parser.error('--extended needs >=5 tokens')
         if len(inputs[1]) + args.tokens + 1 + len(inputs[3]) + 2 * micro > args.ctx:
             parser.error('increase --ctx for the multi-tile sibling')
     report('input', **{k: v for k, v in vars(args).items() if k not in ('extended', 'state', 'malformed') or v})
     states = {} if args.state else None
     reference, off = run(args, tok, inputs, states=states)
-    _, on = run(args, tok, inputs, reference, states=states)
+    drafts = {} if args.state else None
+    _, on = run(args, tok, inputs, reference, states=states, draft_control=drafts)
+    if args.d9_engine:
+        run(args, tok, inputs, reference, states=states, draft_control=drafts, d9=True)
     if states is not None:
-        report('state', identical_boundaries=len(states))
+        check(len(states) == len(drafts) and (not args.extended or len(states) == 32), 'missing boundaries')
+        report('state', identical_boundaries=len(states), draft_boundaries=len(drafts))
     total = sum(map(len, reference.values()))
+    if args.extended and args.tokens == 128:
+        check(total == 1408, f'early EOS: only {total}/1408 IDs covered')
     greedy = sum(len(ids) for name, ids in reference.items() if not name.endswith(('seeded', 'mixed')))
     digest = hashlib.sha256(json.dumps(reference, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     report('pass', sha256=digest, identical_ids=total, greedy_ids=greedy,

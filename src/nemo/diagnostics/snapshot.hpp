@@ -1,5 +1,7 @@
+#pragma once
 // Included inside nemo, after Session. Trusted single-owner, immutable file-backed mappings.
 namespace snapshot {
+using Layout=StateLayout<Session>;
 using Clock=std::chrono::steady_clock;
 double elapsed(Clock::time_point t) { return std::chrono::duration<double>(Clock::now()-t).count(); }
 struct FD { int fd; ~FD(){if(fd>=0) ::close(fd);} };
@@ -34,10 +36,10 @@ std::string layout(Session& s) {
     for(int cut:cuts) o<<':'<<cut;
     for(auto& stage:s.stages) for(auto& b:stage->blocks){
         o<<'/'<<b->l.prefix;
-        for(auto h:b->l.states)o<<'s'<<h.count;
-        for(auto h:b->l.caches)o<<'c'<<h.count;
+        Layout::recurrent(b->l,[&](Span h){o<<'s'<<h.count;});
+        Layout::target(b->l,[&](Layout::Rows r){o<<'c'<<r.row.count;});
     }
-    for(auto h:s.draft->layer.caches)o<<'m'<<h.count;
+    Layout{s}.mtp([&](Layout::Rows r){o<<'m'<<r.row.count;});
     std::map<std::string,int> flags;
     for(char** p=::environ;*p;++p){
         std::string_view v(*p);
@@ -51,12 +53,13 @@ struct Part {
     std::vector<Region> spans;
     size_t size=0,offset=0;
     void add(void* ptr,size_t n){if(n){spans.push_back({ptr,n});size+=n;}}
-    void copy(char* p,int d,bool load,bool pinned){
+    void add(Span h){add(h.ptr,h.count*sizeof(float));}
+    static constexpr size_t block=8<<20;
+    std::vector<char,PinnedAlloc<char>> bounce;
+    void copy(char* p,int d,bool load){
         p+=offset;
         const auto start=Clock::now();
-        constexpr size_t block=8<<20;
-        std::vector<char,PinnedAlloc<char>> bounce;
-        if(d<4){HIP_OK(hipSetDevice(d)); if(pinned)bounce.resize(block);}
+        if(d<4) HIP_OK(hipSetDevice(d));
         for(auto r:spans){
             auto q=static_cast<char*>(r.data);
             while(r.size){
@@ -76,41 +79,47 @@ struct Part {
         std::fprintf(stderr,"snap part=%d bytes=%zu seconds=%.6f\n",d,size,elapsed(start));
     }
 };
-template<class F> void parallel(F f){
+template<class F> void parallel(F f,Session* installing=nullptr){
+    // Launch every worker before mutation. On launch failure the promise
+    // breaks before jobs are joined, so no worker can start a partial SL.
     std::array<std::future<void>,5> jobs;
-    for(int i=0;i<5;i++) jobs[i]=std::async(std::launch::async,f,i);
+    std::promise<void> start;
+    auto ready=start.get_future().share();
+    for(int i=0;i<5;i++) jobs[i]=std::async(std::launch::async,[&,ready,i]{ready.get(); f(i);});
+    if(installing) installing->discard();
+    start.set_value();
     for(auto& job:jobs)job.get();
 }
 // Reconstruct logical banks in canonical order, independent of prior rotations.
-void plan(Session& s,const Header& h,Part* parts,bool load,bool install){
+struct Ring { GDP* g; decltype(GDP::spec) banks; };
+void plan(Session& s,const Header& h,Part* parts,bool load,std::vector<Ring>& rings){
     const bool b=h.first>=0, c=h.second>=0 || h.sibling>=0;
     for(int d=0;d<4;++d){
         auto& st=*s.stages[d]; auto& part=parts[d];
         for(int i=0;i<int(st.blocks.size());++i){
             auto& block=*st.blocks[i];
             int extra=!b?0:d==0?1+int(c):d==1 || (d==2 && i<s.split2())?1:0;
-            for(auto span:block.l.caches) part.add(span.ptr,4*span.count*(h.n+extra));
-            for(auto span:block.l.states) part.add(span.ptr,4*span.count);
+            Layout::target(block.l,[&](Layout::Rows r){part.add(r.row.ptr,r.bytes(0,h.n+extra));});
+            Layout::recurrent(block.l,[&](Span span){part.add(span);});
             if(block.gdp && d<3){
                 auto& g=*block.gdp;
-                if(install)g.ring_flush();
+                if(load && extra)rings.push_back({&g,{}});
                 for(int j=0;j<extra;++j){
                     int bank=load?(g.committed+1+j)%3:g.spec.at(j);
-                    if(install)g.spec.push_back(bank);
+                    if(load)rings.back().banks.push_back(bank);
                     part.add(g.bank_history[bank],4*block.l.states[0].count);
                     part.add(g.bank_matrix[bank],4*block.l.states[1].count);
                 }
             }
         }
         if(d==2 && b)part.add(st.slots+size_t(h.n%3)*wide,wide*4);
-        if(h.winner>=0)part.add(s.split->part[d].scores,SplitHead::rows*4);
+        if(Layout::device_scores(h.winner))part.add(s.split->part[d].scores,SplitHead::rows*4);
     }
-    for(auto span:s.draft->layer.caches)parts[0].add(span.ptr,4*span.count*(h.n-1));
+    Layout{s}.mtp([&](Layout::Rows r){parts[0].add(r.row.ptr,r.bytes(0,h.n));});
 }
 bool transfer(Session& s,bool load,const std::string& key,const std::string& ids,bool& args){
     const auto start=Clock::now();
-    static auto lib=dlopen("libxxhash.so.0",RTLD_NOW|RTLD_LOCAL);
-    static auto hash=lib?reinterpret_cast<uint64_t(*)(const void*,size_t)>(dlsym(lib,"XXH3_64bits")):nullptr;
+    auto hash=state_hash();
     auto model=std::getenv("NEMO_SNAP_MODEL"), arith=std::getenv("NEMO_SNAP_ARITH"), root=std::getenv("NEMO_SNAP_DIR");
     if(!hash || !s.pipe3 || !s.stages[0]->visual.rows.empty() || !root || !model || !arith ||
        !digest(model) || !digest(arith) || !digest(key) || !digest(ids))return false;
@@ -137,23 +146,26 @@ bool transfer(Session& s,bool load,const std::string& key,const std::string& ids
         h.n=s.tokens.size();h.winner=s.device_winner;h.first=s.tentative;h.second=s.tentative2;
         h.sibling=s.sibling;h.check=s.check_next;h.args=args;h.foreign=s.draft_head->foreign;h.hits=s.draft->hits;
         if(sha(s.tokens.data(),4*h.n)!=ids)return false;
+        if(s.snapshots.size()>6)return false; // no transient parking tip on disk
         int i=0; for(auto& cp:s.snapshots)h.cp[i++]=cp.pos;
     }
     if(h.n<1 || h.n>s.ctx || h.n+(h.first>=0)+(h.second>=0 || h.sibling>=0)>s.ctx ||
        (h.first<0 && (h.second>=0 || h.sibling>=0)))return false;
     for(int v:{h.first,h.second,h.sibling,h.winner})if(v< -1 || v>=vocab)return false;
-    size_t words=0; for(auto& stage:s.stages)for(auto& block:stage->blocks)for(auto span:block->l.states)words+=span.count;
-    Part parts[5];plan(s,h,parts,load,false);
+    auto state=s.committed();
+    const size_t words=state.words();
+    std::vector<Ring> rings;
+    Part parts[5];plan(s,h,parts,load,rings);
     auto& host=parts[4];
-    host.add(load?nullptr:s.tokens.data(),4*h.n);host.add(s.previous,width*4);
-    if(h.winner<0)host.add(s.scores.data(),4*vocab);
+    host.add(load?nullptr:s.tokens.data(),4*h.n);host.add(state.hidden());
+    if(!Layout::device_scores(h.winner))host.add(state.scores());
     else host.add(s.split->best,4*sizeof(top_detail::Best));
     if(h.second>=0 || h.sibling>=0)host.add(s.slot_edge(0,h.n+1),wide*4);
     int count=0;
     for(int pos:h.cp){
         if(!pos)break;
         if(pos<1 || pos>h.n || (count && pos<=h.cp[count-1]))return false;
-        host.size+=4*(words+vocab+width);++count;
+        host.size+=Layout::point_bytes(words);++count;
     }
     size_t bytes=sizeof(h);for(auto& p:parts){p.offset=bytes;bytes+=p.size;}
     if(load){if(bytes!=h.bytes)return false;}
@@ -165,30 +177,41 @@ bool transfer(Session& s,bool load,const std::string& key,const std::string& ids
     Mapping map{static_cast<char*>(::mmap(nullptr,bytes,load?PROT_READ:PROT_READ|PROT_WRITE,MAP_SHARED,file.fd,0)),bytes};
     if(map.ptr==MAP_FAILED)return false;
     uint64_t sums[5];
+    Tokens incoming;
+    std::deque<Checkpoint> prepared;
     auto sum=[&](int i){sums[i]=hash(map.ptr+parts[i].offset,parts[i].size);};
     if(load){
         parallel(sum);
         if(std::memcmp(sums,h.sums,sizeof(sums)) || sha(map.ptr+host.offset,4*h.n)!=ids)return false;
-        // Validation barrier. Any subsequent HIP/allocation error is fatal, never a miss.
-        s.discard();s.snapshots.clear();s.tokens.resize(h.n);host.spans.front().data=s.tokens.data();
-        Part ignored[4];plan(s,h,ignored,true,true);
-        for(int i=0;i<count;i++){
-            s.snapshots.emplace_back();auto& cp=s.snapshots.back();cp.pos=h.cp[i];
-            cp.state.resize(words);cp.scores.resize(vocab);cp.hidden.resize(width);
-        }
+        incoming.resize(h.n);
+        host.spans.front().data=incoming.data();
+        // Reuse live pinned buffers during the copy; preallocate only missing
+        // slots. Nothing has been published or discarded yet.
+        prepared.resize(count);
+        for(size_t i=s.snapshots.size();i<prepared.size();++i)
+            Layout::prepare(prepared[i],h.cp[i],words);
     }
-    host.size-=count*4*(words+vocab+width);
-    for(auto& cp:s.snapshots){host.add(cp.state.data(),4*words);host.add(cp.scores.data(),4*vocab);host.add(cp.hidden.data(),4*width);}
-    bool pinned=std::getenv("NEMO_SNAP_PIN");
-    auto copy=[&](int i){parts[i].copy(map.ptr,i,load,pinned);};
-    if(std::getenv("NEMO_SNAP_SERIAL")){for(int i=0;i<5;i++)copy(i);}else parallel(copy);
+    host.size-=count*Layout::point_bytes(words);
+    for(int i=0;i<count;++i){
+        auto& cp=size_t(i)<s.snapshots.size()?s.snapshots[i]:prepared[i];
+        Layout::point(cp,[&](float* ptr,size_t n){host.add(ptr,n);});
+    }
+    if(std::getenv("NEMO_SNAP_PIN"))for(int d=0;d<4;++d)parts[d].bounce.resize(Part::block);
+    auto copy=[&](int i){parts[i].copy(map.ptr,i,load);};
+    // Mutation barrier. Copy errors are fatal; no fallible staging after it.
+    parallel(copy,load?&s:nullptr);
     if(load){
-        s.split->ranked=false; // regenerate shortlist from exact device scores
+        for(auto& r:rings)r.g->spec.swap(r.banks);
+        for(size_t i=0;i<std::min(prepared.size(),s.snapshots.size());++i){
+            prepared[i]=std::move(s.snapshots[i]);
+            prepared[i].pos=h.cp[i];
+        }
+        s.snapshots.swap(prepared);s.tokens.swap(incoming);
+        state.restore_policy(h.hits);
         s.device_winner=h.winner;s.tentative=h.first;s.tentative2=h.second;s.sibling=h.sibling;
-        s.check_next=h.check;s.observed=false;args=h.args;s.draft_head->foreign=h.foreign;
-        s.draft->reset_policy();s.draft->hits=h.hits;
-        s.ac_indexed=12;std::fill(s.ac_last.begin(),s.ac_last.end(),-1);
-        if(h.n>=80000)(void)s.ac_copy(-1,-1);
+        s.check_next=h.check;args=h.args;s.draft_head->foreign=h.foreign;
+        state.reset_copy_index();
+        (void)s.ac_copy(-1,-1); // ac_copy owns the long-context threshold
     }else{
         parallel(sum);std::memcpy(h.sums,sums,sizeof(sums));h.checksum=hash(&h,offsetof(Header,checksum));
         std::memcpy(map.ptr,&h,sizeof(h));

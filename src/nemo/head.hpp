@@ -3,8 +3,7 @@
 // One read-only quarter of output.weight per GPU. Only 12 KiB of input and
 // one candidate per device cross PCIe on the greedy path. The row reduction
 // stays local: neither the arithmetic nor the finite/tie policy changes.
-// A single owner alternates draft and target; no subsequent prediction may
-// start until the target score has been consumed or snapshotted.
+// Do not start a new target projection until the current scores are consumed.
 struct SplitHead {
     static constexpr int rows=vocab/4;
     static_assert(vocab % 4 == 0 && rows % 1024 == 0 && width % 32 == 0);
@@ -123,10 +122,7 @@ struct SplitHead {
     }
 };
 
-// Draft-only greedy projection with its own weights, buffers and streams (the
-// target's live scores are never shared). Four equal shards: with three
-// tokens in flight stage 2 is split and GPU 2 has slack. Exact Q8 rows and
-// the same earliest-ID tie rule as SplitHead, so the proposal is unchanged.
+// Draft-only greedy projection shares immutable target quarters, not scores.
 // Exact runner-up: each wave produced one winner. Only that winning
 // wave could hide a better runner-up than the other waves' maxima.
 namespace top_detail {
@@ -144,7 +140,7 @@ template<int Size> __global__ void finish_pair(const float* raw,const Best* part
 }
 }
 struct DraftHead {
-    int second=-1; float gap=0;
+    float gap=0;
     bool pair=false;
     static constexpr int lexical=131072; // steady proposals score this many IDs
     static constexpr int parts=4;
@@ -186,7 +182,8 @@ struct DraftHead {
     // `target` (the SplitHead) already holds every full quarter on its own GPU
     // with the identical repack; share those immutable weights (separate
     // streams, inputs, scores and picks) instead of a second 204 MiB copy.
-    DraftHead(Model& model, std::array<std::unique_ptr<Stage>,4>& stages, const SplitHead* target=nullptr) {
+    DraftHead(Model& model, std::array<std::unique_ptr<Stage>,4>& stages, const SplitHead* target) {
+        if (!target) throw std::runtime_error("missing split head");
         constexpr size_t row=width/32*sizeof(QBlock);
         if (model.bytes("output.weight")!=size_t(vocab)*row) throw std::runtime_error("invalid head");
         auto* raw=static_cast<const unsigned char*>(model.data("output.weight"));
@@ -206,7 +203,6 @@ struct DraftHead {
             auto& stage=*stages[device[i]];
             stage.select();
             auto& p=part[i];
-            const size_t bytes=size_t(count[i])*row;
             {
                 std::vector<unsigned char> data(size_t(small)*row);
                 for (int j=0;j<small;++j) std::memcpy(data.data()+size_t(j)*row,raw+size_t(lex[i*small+j])*row,row);
@@ -214,13 +210,7 @@ struct DraftHead {
                 HIP_OK(hipMemcpy(shortw[i],data.data(),data.size(),hipMemcpyHostToDevice));
                 repack_plane(shortw[i],data.size(),width,small);
             }
-            if (target && count[i]==SplitHead::rows && first[i]==device[i]*SplitHead::rows) {
-                p.w=target->part[device[i]].w;
-            } else {
-                p.w=stage.global.reserve(bytes);
-                HIP_OK(hipMemcpy(p.w,raw+size_t(first[i])*row,bytes,hipMemcpyHostToDevice));
-                repack_plane(p.w,bytes,width,count[i]);
-            }
+            p.w=target->part[device[i]].w;
             p.input=stage.global.alloc(width);
             p.scores=stage.global.alloc(count[i]);
             p.picks=static_cast<top_detail::Best*>(stage.global.reserve((count[i]/256+2)*sizeof(top_detail::Best)));
@@ -296,7 +286,6 @@ struct DraftHead {
         if(pair){
             int k=2*winner+1;
             for(int j=0;j<parts;++j) if(j!=winner && (best[2*j].score>best[k].score || (best[2*j].score==best[k].score && 2*j<k))) k=2*j;
-            second=full ? first[k/2]+best[k].id : lex[size_t(k/2)*small+best[k].id];
             gap=best[2*winner].score-best[k].score;
         }
         if (!full) return lex[size_t(winner)*small+best[2*winner].id];

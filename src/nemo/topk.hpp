@@ -3,10 +3,6 @@
 // Included after cdf.hpp. Reuse its projection descriptors, not its draw.
 namespace topk_detail {
 using top_detail::Best;
-const bool enabled=[] {
-    const char* value=std::getenv("NEMO_TOPK");
-    return value && value[0]=='1' && !value[1];
-}();
 constexpr int tile=512, keep=4;
 constexpr int candidates=vocab/tile*keep;
 // Pinned layout: four IDs + scores per tile, a bounded refinement
@@ -14,10 +10,10 @@ constexpr int candidates=vocab/tile*keep;
 constexpr int capacity=2048; // per shard, including the count
 constexpr size_t host_bytes=(candidates+4*capacity)*sizeof(Best)+cdf_detail::host_bytes;
 bool supported(double temp, double p, int k, double min_p) {
-    return enabled && temp>0 && ((k>=2 && k<=64) || (!k && (min_p>0 || (p<1 && cdf_detail::enabled))));
+    return temp>0 && ((k>=2 && k<=64) || (!k && (min_p>0 || p<1)));
 }
 size_t scratch_bytes(int rows) {
-    return (rows/256+1+(enabled ? rows/tile*keep+capacity : 0))*sizeof(Best);
+    return (rows/256+1+rows/tile*keep+capacity)*sizeof(Best);
 }
 
 // One wave per tile. Also used instead of the target top-1 pass, so

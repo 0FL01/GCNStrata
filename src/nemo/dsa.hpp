@@ -1,15 +1,11 @@
 #pragma once
 
 // Included inside namespace nemo. Mistral 5 Nano: NoPE MQA and an independent
-// four-head indexer. Cache rows are contiguous, two binary16s per float slot by default.
+// four-head indexer. Index and MTP KV store two binary16s per float slot.
 namespace dsa_detail {
 constexpr int dim = 256, heads = 16, idim = 128, ih = 4, top = 2048;
 constexpr int tile = 32, stride = dim + 2;
-#ifdef NEMO_DSA_FP32
-using Element = float;
-#else
 using Element = _Float16;
-#endif
 using H4 = Element __attribute__((ext_vector_type(4)));
 constexpr int pair_slots = 2 * sizeof(Element) / sizeof(float);
 constexpr int kv_stride = dim * pair_slots, index_stride = idim/2 * pair_slots;
@@ -645,19 +641,17 @@ __global__ void prefix(unsigned* offsets, const unsigned* state) {
 // with 16 lanes covering all 256 channels. Emit unnormalized partials and
 // (maximum, mass) so the second pass can combine them without overflow.
 template<bool batched, bool compressed = false>
-__global__ __launch_bounds__(64) void attend(const float* q, const float* cache, const int* selected,
-                       int n, float* partial, float* out) {
+__global__ __launch_bounds__(64) void attend(const float* q, const float* cache, int n, float* partial, float* out) {
     // Schedule all MQA heads together, and dense queries together per KV tile.
     const int h = batched ? blockIdx.x : blockIdx.y;
-    const int row = batched ? (selected ? blockIdx.z : blockIdx.y) : 0;
-    const int part = batched ? (selected ? blockIdx.y : blockIdx.z) : blockIdx.x;
-    if (selected) selected += row * top;
-    else n += row;
+    const int row = batched ? blockIdx.y : 0;
+    const int part = batched ? blockIdx.z : blockIdx.x;
+    n += row;
     if (part * tile >= n) return;
     const int tiles = (n + tile-1)/tile;
     q += row * heads * dim;
     out += row * heads * dim;
-    partial += row * heads * (selected ? gridDim.y : gridDim.z) * stride;
+    partial += row * heads * gridDim.z * stride;
     const int lane = threadIdx.x, d = (lane & 15) * 4;
     const int start = part * tile + (lane >> 4);
     float logits[tile/4], mx = -3.402823466e38f;
@@ -665,7 +659,7 @@ __global__ __launch_bounds__(64) void attend(const float* q, const float* cache,
 #pragma unroll
     for (int r = 0; r < tile/4; ++r) {
         const int i = start + 4*r;
-        rows[r] = i < n ? (selected ? selected[i] : i) : 0;
+        rows[r] = i < n ? i : 0;
         float dot = 0;
 #pragma unroll
         for (int j = 0; j < 4; ++j) {
@@ -739,8 +733,6 @@ __global__ void merge(const float* partial, int max_tiles, float* out, int count
 #include "dsa_mqa.hpp"
 #include "dsa_projection.hpp"
 
-const bool tiled_score = std::getenv("NEMO_DSA_TILE") != nullptr;
-const bool striped_radix = std::getenv("NEMO_DSA_RADIX") != nullptr;
 } // namespace dsa_detail
 
 template<bool compressed>
@@ -787,26 +779,11 @@ struct BasicDSA {
     void project_cache(const float* x, int pos, hipStream_t s) {
         using namespace dsa_detail;
         const bool sparse = !append_only && pos >= top;
-        if (fuse_projection) {
-            if (sparse) norm_query<<<1,256,0,s>>>(x, qn, qb, qin);
-            const int count = append_only ? cache_rows : dense_rows + (sparse ? ih*idim + ih : 0);
-            if (q8i::enabled) {
-                project<append_only, true><<<(count+15)/16,512,0,s>>>(
-                    wk, wv, wik, wq, wiq, wiw, x, qin, kv, ik, q, iq, iw);
-            } else project<append_only><<<(count+7)/8,256,0,s>>>(
-                wk, wv, wik, wq, wiq, wiw, x, qin, kv, ik, q, iq, iw);
-        } else {
-            if (!append_only) q8(wq, x, q, width, heads*dim, s);
-            q8(wk, x, kv, width, dim, s);
-            q8(wv, x, kv+dim, width, dim, s);
-            q8(wik, x, ik, width, idim, s);
-        }
+        if (sparse) norm_query<<<1,256,0,s>>>(x, qn, qb, qin);
+        const int count = append_only ? cache_rows : dense_rows + (sparse ? ih*idim + ih : 0);
+        project<append_only><<<(count+15)/16,512,0,s>>>(
+            wk, wv, wik, wq, wiq, wiw, x, qin, kv, ik, q, iq, iw);
         store<compressed><<<5,64,0,s>>>(kv, kv+dim, ik, kn, kb, cache + pos*row_slots<compressed>, index + pos*index_stride);
-        if (sparse && !fuse_projection) {
-            norm_query<<<1,256,0,s>>>(x, qn, qb, qin);
-            q8(wiq, qin, iq, width, ih*idim, s);
-            q8(wiw, x, iw, width, ih, s);
-        }
     }
 
     void append(const float* x, int pos, hipStream_t s) {
@@ -825,7 +802,7 @@ struct BasicDSA {
             // across the same group of heads as batched prefill.
             attend_rows(q, cache, selected, o, n, 1, partial, heads*(top/tile)*stride, s);
         } else {
-            attend<false,compressed><<<dim3(tiles,heads),64,0,s>>>(q, cache, nullptr, count, partial, o);
+            attend<false,compressed><<<dim3(tiles,heads),64,0,s>>>(q, cache, count, partial, o);
             if (tiles > 1) merge<<<heads,256,0,s>>>(partial, tiles, o, count);
         }
         q8(wo, o, y, heads*dim, 3072, s);
@@ -836,12 +813,11 @@ struct BasicDSA {
     static void select_rows(const float* index, const float* iq, const float* iw,
                             unsigned* keys, unsigned* hist, unsigned* state, int* selected,
                             int first, int rows, hipStream_t s,
-                            bool tiled = dsa_detail::tiled_score, bool striped = dsa_detail::striped_radix,
                             bool decode = true) {
         using namespace dsa_detail;
         const int last = first + rows - 1;
         const int pitch = (last+31)/32 * 32;
-        if (decode && striped && rows == 1 && last > 16384) {
+        if (decode && rows == 1 && last > 16384) {
             score_long<<<(last+15)/16,128,0,s>>>(index,iq,iw,keys,hist,last);
             if (last <= 131072) select_long<2>(keys,last,hist,state,selected,s);
             else if (last <= 262144) select_long<4>(keys,last,hist,state,selected,s);
@@ -851,11 +827,11 @@ struct BasicDSA {
             else select_long<8>(keys,last,hist,state,selected,s);
             return;
         }
-        if (tiled && rows > 1)
+        if (rows > 1)
             score_tiled<<<dim3((rows+3)/4,(pitch+63)/64),256,0,s>>>(index, iq, iw, keys, first, rows, pitch);
         else
             score<<<dim3(rows,pitch/32),256,0,s>>>(index, iq, iw, keys, first);
-        if (rows == 1 && last <= 16384 && striped) {
+        if (rows == 1 && last <= 16384) {
             if (last <= 4096) resident<4><<<1,1024,0,s>>>(keys, last, selected);
             else if (last <= 8192) resident<8><<<1,1024,0,s>>>(keys, last, selected);
             else resident<16><<<1,1024,0,s>>>(keys, last, selected);
@@ -863,7 +839,7 @@ struct BasicDSA {
         }
         // Batched rows supply parallelism; fewer blocks cut histogram traffic
         // and the serial sum in choose. Keep the existing scratch upper bound.
-        const bool hot = striped && rows > 1 && last >= 65536;
+        const bool hot = rows > 1 && last >= 65536;
         const int blocks = hot ? 64 : (last >= 65536 ? 256 : (last+255)/256);
         for (int shift = 24; shift >= 0; shift -= 8) {
             if (hot) histogram<8><<<dim3(blocks,rows),256,0,s>>>(keys, first, hist, state, shift, pitch);
@@ -883,8 +859,7 @@ struct BasicDSA {
     // Split only partials when possible: at 8-16K all 128 rows can share
     // a selection pass even though their attention partials exceed 32M.
     static void attend_rows(const float* q, const float* cache, const int* ids, float* out,
-                            int first, int rows, float* parts, int available, hipStream_t s,
-                            int group = dsa_detail::mqa_heads) {
+                            int first, int rows, float* parts, int available, hipStream_t s) {
         using namespace dsa_detail;
         const int longest = ids ? top : first+rows-1;
         const int cap = available / (heads * ((longest+tile-1)/tile) * stride);
@@ -896,14 +871,10 @@ struct BasicDSA {
             const float* query = q + r*heads*dim;
             const int* selected = ids ? ids+r*top : nullptr;
             float* dst = out + r*heads*dim;
-            if (selected && group == 2)
-                attend_mqa<2,compressed><<<dim3(heads/2,tiles,size),64,0,s>>>(query, cache, selected, parts);
-            else if (selected && group == 4)
-                attend_mqa<4,compressed><<<dim3(heads/4,tiles,size),64,0,s>>>(query, cache, selected, parts);
-            else {
-                const dim3 grid = ids ? dim3(heads,tiles,size) : dim3(heads,size,tiles);
-                attend<true,compressed><<<grid,64,0,s>>>(query, cache, selected, count, parts, dst);
-            }
+            if (selected)
+                attend_mqa<compressed><<<dim3(heads/4,tiles,size),64,0,s>>>(query, cache, selected, parts);
+            else
+                attend<true,compressed><<<dim3(heads,size,tiles),64,0,s>>>(query, cache, count, parts, dst);
             if (tiles > 1) merge<<<dim3(heads,size),256,0,s>>>(parts, tiles, dst, count);
         }
     }
@@ -950,8 +921,7 @@ struct BasicDSA {
                 auto* scores = reinterpret_cast<unsigned*>(parts);
                 auto* bins_out = scores + rows*pitch;
                 select_rows(index, biq + (r-dense)*ih*idim, biw + (r-dense)*ih,
-                            scores, bins_out, bins_out + rows*bins, ids, pos+r+1, rows, s,
-                            tiled_score, striped_radix, false);
+                            scores, bins_out, bins_out + rows*bins, ids, pos+r+1, rows, s, false);
                 attend_rows(bq + r*heads*dim, cache, ids, bo + r*heads*dim,
                             pos+r+1, rows, parts, available - rows*top, s);
             }
@@ -961,8 +931,4 @@ struct BasicDSA {
 };
 
 using DSA = BasicDSA<false>;
-#ifdef NEMO_DSA_FP32
-using TargetDSA = DSA;
-#else
 using TargetDSA = BasicDSA<true>;
-#endif

@@ -51,8 +51,8 @@ def matches(text, expected):
     return any(tree == ast.dump(ast.parse(ref, mode='eval')) for ref in expected)
 
 
-def run(engine, tok, ctx, stage, prompt, expected):
-    ids = render(tok, {'reasoning_effort': 'low', 'messages': [
+def run(engine, tok, ctx, stage, prompt, expected, effort='low'):
+    ids = render(tok, {'reasoning_effort': effort, 'messages': [
         {'role': 'user', 'content': prompt}]}, ctx)
     limit = min(2048, ctx - len(ids))
     if limit <= 0:
@@ -73,7 +73,7 @@ def run(engine, tok, ctx, stage, prompt, expected):
     text = ''.join(content).strip()
     finish = 'length' if not out.done else 'stop' if token == tok.eos else 'unexpected_control'
     incomplete = finish != 'stop' or out.mode != 'content' or not text
-    return dict(stage=stage, ctx=ctx, prompt_tokens=len(ids), reused=reused, limit=limit,
+    return dict(stage=stage, effort=effort, ctx=ctx, prompt_tokens=len(ids), reused=reused, limit=limit,
                 tokens=len(tokens), thinking=out.reasoning_tokens, finish=finish,
                 verified=engine.drafts_offered, hits=engine.drafts_accepted,
                 decode_tps=round(len(tokens) / (end - ready), 2), seconds=round(end - start, 4),
@@ -87,6 +87,7 @@ def main():
     parser.add_argument('--engine', required=True, type=Path)
     parser.add_argument('--model', required=True)
     parser.add_argument('--ctx', type=int, default=500000)
+    parser.add_argument('--effort', choices=('low', 'max'), default='low')
     args = parser.parse_args()
     sha = None
     stage = 'startup'
@@ -100,7 +101,7 @@ def main():
         tok = Tekken(args.model)
         with closing(Engine(str(args.engine.absolute()), args.model, args.ctx)) as engine:
             for stage, prompt, expected in TASKS:
-                row = run(engine, tok, args.ctx, stage, prompt, expected)
+                row = run(engine, tok, args.ctx, stage, prompt, expected, args.effort)
                 print(json.dumps(dict(row, engine_sha256=sha)), flush=True)
                 failed |= not row['correct']
             stage = 'shutdown'

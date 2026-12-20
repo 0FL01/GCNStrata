@@ -785,3 +785,5 @@ Partial, [original Q8 104K development review](2026-12-14-q8-field.md#fixed-widt
 ### H-nemo-d10-specialize — active
 
 [D10 goal and gates](2026-12-20-nemo-d10.md). D9 **H5** now the matched control, not the original MC and not H1. Preserve the D9 arithmetic, scheduler concurrency and 500K state contract while retiring rejected dispatch paths. The old pp wrapper masked an inner error and eval could mask failed policy extraction; neither an exit zero alone nor a model filename is valid evidence.
+
+D10.1–5 `aa920760` on H5: standalone configuration needs HIP and Pixtral rocBLAS, no ggml or hipBLAS. Four GPU probes, target/Pipe3 IDs and 32 D/J boundaries, SW/SL and 65536 partition match D9. Use the system Python regex extension on the host: the production image's `pyvendor` extension alone has a different ABI. Placement, speed, RAM and deployment gates remain separate.

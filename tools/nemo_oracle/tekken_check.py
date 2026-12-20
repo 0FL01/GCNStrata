@@ -25,7 +25,7 @@ def samples():
         yield ''.join(rng.choices(alphabet, k=rng.randrange(1, 160)))
 
 
-def dialogs():
+def dialogs(selected=None):
     user = {'role': 'user', 'content': 'Look up item 01234.'}
     system = {'role': 'system', 'content': 'Act as an archivist.'}
     answer = {'role': 'assistant', 'content': 'Here it is.'}
@@ -33,7 +33,7 @@ def dialogs():
             'parameters': {'type': 'object', 'properties': {'code': {'type': 'string'}}}}}
     call = {'type': 'function', 'id': '123abc456', 'function': {'name': 'lookup', 'arguments': '{"code": "01234"}'}}
     result = {'role': 'tool', 'tool_call_id': call['id'], 'content': 'Found.'}
-    for effort in (None, 'low', 'high', 'max'):
+    for effort in ((selected,) if selected else (None, 'low', 'high', 'max')):
         yield {'messages': [user], 'reasoning_effort': effort}
         yield {'messages': [system, user, answer, user], 'reasoning_effort': effort}
         yield {'messages': [system, user], 'tools': [tool], 'reasoning_effort': effort}
@@ -46,6 +46,7 @@ def main():
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument('--official', type=Path)
     group.add_argument('--model', type=Path)
+    parser.add_argument('--effort', choices=('low', 'max'), default=None)
     args = parser.parse_args()
     if args.official:
         from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
@@ -56,7 +57,7 @@ def main():
         tok = official.instruct_tokenizer.tokenizer
         raw = (tok._model.decode_single_token_bytes(i) for i in range(tok.n_words - 1000))
         text = (tok.encode(s, bos=False, eos=False) for s in samples())
-        chat = (official.encode_chat_completion(ChatCompletionRequest(**d)).tokens for d in dialogs())
+        chat = (official.encode_chat_completion(ChatCompletionRequest(**d)).tokens for d in dialogs(args.effort))
     else:
         sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
         from serve.nemo.chat import render
@@ -64,7 +65,7 @@ def main():
         tok = Tekken(args.model)
         raw = tok.raw[tok.count:]
         text = (list(tok.encode(s)) for s in samples())
-        chat = (render(tok, d, 500000) for d in dialogs())
+        chat = (render(tok, d, 500000) for d in dialogs(args.effort))
     result = {}
     for name, rows in (('ranks', raw), ('text', text), ('chat', chat)):
         h = hashlib.sha256()

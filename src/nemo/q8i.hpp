@@ -1,5 +1,5 @@
 #pragma once
-// Included inside nemo after q8_batch.hpp. Native integer dense Q8 (W8A8 G32).
+// Included inside nemo. Native integer dense Q8 (W8A8 G32).
 //
 // Arithmetic (identical for every n, prefill, decode, MTP and replay):
 // - Activations per 32 consecutive inputs: m = max|x|, q = rne(x * (127/m))
@@ -11,10 +11,6 @@
 // Weight layout (K = in/32, S = out*K, j = row*K + block): 16 bytes of codes
 // 0..15 at int4 j, codes 16..31 at int4 S+j, fp16 scale at byte 32*S + 2*j.
 namespace q8i {
-const bool enabled = planes && [] {
-    const char* m = std::getenv("NEMO_Q8I");
-    return m && m[0] == '1' && !m[1];
-}();
 using I = int __attribute__((ext_vector_type(4)));
 using F = float __attribute__((ext_vector_type(4)));
 
@@ -246,8 +242,8 @@ inline unsigned* workspace(hipStream_t s) {
     std::lock_guard<std::mutex> g(workspace_lock);
     for (auto& w : workspaces) if (w.stream == s) return w.ptr;
     unsigned* p = nullptr;
-    // max_rows tokens x 12288 inputs: 32 code bytes + one scale per block.
-    HIP_OK(hipMalloc(&p, size_t(max_rows) * (12288 / 32) * 36));
+    // tile_rows tokens x 12288 inputs: 32 code bytes + one scale per block.
+    HIP_OK(hipMalloc(&p, size_t(tile_rows) * (12288 / 32) * 36));
     workspaces.push_back({s, p});
     return p;
 }
@@ -272,7 +268,7 @@ void dispatch_tokens(const void* w, const float* x, float* y, int out, int n, hi
 // runs the plain projection and its own elementwise pass.
 template<class Op>
 bool project_out(const void* w, const float* x, float* y, int in, int out, hipStream_t s) {
-    if (!enabled || in != 3072) return false;
+    if (in != 3072) return false;
     if (out == 4096) { launch_prefetch<96, 4, 3, Op>(w, x, y, out, s); return true; }
     if (out == 12288) { launch_prefetch<96, 8, 3, Op>(w, x, y, out, s); return true; }
     return false;
@@ -291,7 +287,6 @@ void project(const void* w, const float* x, float* y, int in, int out, int n, hi
     if (n == 1 || n == 2) {
         // t=1 at n=2 means two CTAs along y, still one kernel launch.
         switch (B) {
-        case 16: return dispatch_tokens<16, 16>(w, x, y, out, n, s);
         case 24:
             if (n == 1) return launch_panel<1, 24, 4>(w, x, y, out, n, s);
             return launch_panel<2, 24, 16>(w, x, y, out, n, s);
@@ -306,11 +301,10 @@ void project(const void* w, const float* x, float* y, int in, int out, int n, hi
             if (out <= 3072) return dispatch_tokens<96, 16>(w, x, y, out, n, s);
             return dispatch_tokens<96, 8>(w, x, y, out, n, s);
         case 128: return launch_panel<1, 128, 8>(w, x, y, out, n, s);
-        case 288: return dispatch_tokens<288, 16>(w, x, y, out, n, s);
         case 384: return dispatch_tokens<384, 16>(w, x, y, out, n, s);
         }
     }
-    if (n >= 16 && out % (batch_rows * batch_threads / 32) == 0 && n <= max_rows && in <= 12288) {
+    if (n >= 16 && out % (batch_rows * batch_threads / 32) == 0 && n <= tile_rows && in <= 12288) {
         unsigned* a = workspace(s);
         encode<<<(n * B + 15) / 16, 128, 0, s>>>(reinterpret_cast<const F*>(x), a, n * B);
         (B % 32 == 0 && n % batch_tokens == 0 ? batch<true> : batch<false>)<<<dim3(out / (batch_rows * batch_threads / 32), (n + batch_tokens - 1) / batch_tokens), batch_threads, 0, s>>>(
@@ -318,13 +312,11 @@ void project(const void* w, const float* x, float* y, int in, int out, int n, hi
         return;
     }
     switch (in / 32) {
-        case 16: return dispatch_tokens<16, 2>(w, x, y, out, n, s);
         case 24: return dispatch_tokens<24, 4>(w, x, y, out, n, s);
         case 48: return dispatch_tokens<48, 8>(w, x, y, out, n, s);
         case 96: return dispatch_tokens<96, 8>(w, x, y, out, n, s);
         case 128: return dispatch_tokens<128, 8>(w, x, y, out, n, s);
         case 192: return dispatch_tokens<192, 8>(w, x, y, out, n, s);
-        case 288: return dispatch_tokens<288, 8>(w, x, y, out, n, s);
         case 384: return dispatch_tokens<384, 8>(w, x, y, out, n, s);
     }
     throw std::runtime_error("unsupported q8i input width " + std::to_string(in));

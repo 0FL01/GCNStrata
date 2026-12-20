@@ -49,8 +49,7 @@ __device__ __forceinline__ void load_pairs(const Pair* q, const uint32_t* d,
     }
 }
 
-// Same eight products per lane, scale FMA and wave tree as q8_rows.
-// One row pair per wave.
+// One row pair per wave: eight products per lane, scale FMA and wave tree.
 __device__ __forceinline__ void project_rows(const Pair* __restrict__ q,
         const uint32_t* __restrict__ d, const Inputs* __restrict__ x,
         float* __restrict__ y, int n, int row) {
@@ -85,12 +84,6 @@ __global__ void rows(const Pair* __restrict__ q, const uint32_t* __restrict__ d,
     if (row >= out) return;
     project_rows(q, d, x, y, n, row);
 }
-
-const int fast_mode = [] {
-    const char* mode = std::getenv("NEMO_Q8_FAST");
-    if (!mode || !mode[0] || mode[1]) return 0;
-    return mode[0] == '2' ? 2 : mode[0] == '1' ? 1 : 0;
-}();
 
 // gfx906: wave64, four 16-lane DPP rows. Only the low half of each
 // successive group feeds lane zero. Let LLVM schedule DPP hazards.
@@ -247,8 +240,8 @@ void q8_plane(const void* w, const float* x, float* y, int in, int out, hipStrea
     auto* q = static_cast<const Pair*>(w);
     auto* d = scale_tail(q, out, in/8);
     auto* a = reinterpret_cast<const Inputs*>(x);
-    if (fast_mode && out >= 128 && !(out%8) && !(in%1024)) {
-        if (fast_mode == 2 && out >= 3072 && !(out%16)) {
+    if (out >= 128 && !(out%8) && !(in%1024)) {
+        if (out >= 3072 && !(out%16)) {
             if (in == 3072)
                 streamed<3072/8><<<out/16,256,0,s>>>(q,d,a,y);
             else if (in == 4096)

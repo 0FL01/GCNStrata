@@ -34,7 +34,7 @@ __global__ void finish(const Best* parts,Best* result) {
     if (!threadIdx.x) *result=winner;
 }
 static_assert(vocab%16384==0);
-const bool enabled=std::getenv("NEMO_TOP1")!=nullptr;
+
 int argmax(const float* logits, Best* scratch, hipStream_t stream) {
     Best* result=scratch+vocab/256;
     reduce<<<vocab/1024,256,0,stream>>>(logits,scratch);

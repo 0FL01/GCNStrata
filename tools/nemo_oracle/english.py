@@ -55,14 +55,16 @@ def main():
     parser.add_argument('--engine', required=True)
     parser.add_argument('--model', required=True)
     parser.add_argument('--corpus', type=Path, required=True)
+    parser.add_argument('--effort', choices=('low', 'max'), default='low')
     args = parser.parse_args()
+    print(json.dumps(dict(stage='input', effort=args.effort)), flush=True)
     tok = Tekken(args.model)
     book = list(tok.encode(args.corpus.read_text(encoding='utf-8')[:200000]))
     if len(book) < 16384:
         parser.error('need at least 16K English prose tokens')
 
     def question(text):
-        return render(tok, {'reasoning_effort': 'low', 'messages': [
+        return render(tok, {'reasoning_effort': args.effort, 'messages': [
             {'role': 'user', 'content': text}]}, 500000)
 
     with closing(Engine(args.engine, args.model, 500000)) as engine:

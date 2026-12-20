@@ -1,7 +1,7 @@
 #pragma once
 
 #include "strata/artifact/gguf_reader.hpp"
-#include <string_view>
+#include "architecture.hpp"
 #include <variant>
 
 namespace nemo {
@@ -38,8 +38,7 @@ struct Model {
 private:
     static constexpr size_t start = 5644320;
     static constexpr size_t file_size = 55168915904ULL;
-    static constexpr std::string_view pattern =
-        "M-M-M*EMEMEM*EMEMEMEM*EMEMEMEM*EMEMEMEM*EMEMEMEM*EMEMEMEM*EMEMEM*EMEM-M-";
+    static constexpr auto pattern = architecture::pattern;
 
     struct Mapping {
         const uint8_t* base;

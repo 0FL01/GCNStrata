@@ -1,11 +1,9 @@
 #pragma once
-// Include inside gdp_detail after gate_norm. Launch nv/(4*W) blocks of W*64.
-template<int W=16, bool Gate=true, bool Audit=false>
+// One 1024-thread CTA per head, four rows per wave.
 __global__ void quad_step(const float* state, const float* __restrict__ qkv,
                           const float* decay, const float* beta, float* output,
-                          float* dst, const float* gate, const float* weight, float* raw=nullptr) {
-    static_assert(!Gate || W==16);
-    const int r=threadIdx.x/16, row=blockIdx.x*(4*W)+r, h=row/64;
+                          float* dst, const float* gate, const float* weight) {
+    const int r=threadIdx.x/16, row=blockIdx.x*dv+r, h=row/64;
     int l=threadIdx.x%16;
 #if defined(__gfx906__)
     l=dpp_column(l);
@@ -13,11 +11,9 @@ __global__ void quad_step(const float* state, const float* __restrict__ qkv,
     const int i=row*dk+l;
     // Fetch gate operands before the recurrence's dependent FMA chains.
     float gv=0, gw=0;
-    if constexpr(Gate) {
-        if(threadIdx.x<64) {
-            int j=h*64+threadIdx.x;
-            gv=gate[j]; gw=weight[j];
-        }
+    if(threadIdx.x<64) {
+        int j=h*64+threadIdx.x;
+        gv=gate[j]; gw=weight[j];
     }
     float a[8];
 #pragma unroll
@@ -49,14 +45,12 @@ __global__ void quad_step(const float* state, const float* __restrict__ qkv,
     }
 #pragma unroll
     for(int j=0;j<8;j++) dst[i+16*j]=a[j];
-    if constexpr(Gate) {
-        __shared__ float rows[64];
-        if(!l) {rows[r]=out; if constexpr(Audit) raw[row]=out;}
-        __syncthreads();
-        if(threadIdx.x<64) {
-            int j=h*64+threadIdx.x;
-            float z=rows[threadIdx.x]*(gv*sigmoid(gv));
-            output[j]=z*rsqrtf(sum64(z*z)/64+1e-5f)*gw;
-        }
-    } else if(!l) output[row]=out;
+    __shared__ float rows[64];
+    if(!l) rows[r]=out;
+    __syncthreads();
+    if(threadIdx.x<64) {
+        int j=h*64+threadIdx.x;
+        float z=rows[threadIdx.x]*(gv*sigmoid(gv));
+        output[j]=z*rsqrtf(sum64(z*z)/64+1e-5f)*gw;
+    }
 }

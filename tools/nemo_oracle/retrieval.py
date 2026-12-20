@@ -6,7 +6,7 @@ From the repo root (requires regex, as for serve.nemo):
 
 Supply enough UTF-8 English prose for the context. No cycling or downloads.
 One engine and one fill per invocation. Compare filled.sha256 across runs with
-NEMO_MTP, NEMO_CHAIN, NEMO_BRANCH and NEMO_SPLIT_HEAD set as desired. The
+NEMO_MTP=1 for Pipe3 or unset for independent target-only. The
 hash covers all generated IDs, including reasoning, EOS and the capacity tail.
 Use --state to re-prefill the actual generated tail as a batch and compare
 committed target and draft digests. The extra digest reads are not timed.
@@ -38,8 +38,8 @@ def check(ok, message):
         raise RuntimeError(message)
 
 
-def template(tok, user):
-    return render(tok, {'reasoning_effort': 'low', 'messages': [
+def template(tok, user, effort):
+    return render(tok, {'reasoning_effort': effort, 'messages': [
         {'role': 'user', 'content': user}]}, 4096)
 
 
@@ -53,11 +53,11 @@ def passage(tok, source, start, size):
     return source[start:end]
 
 
-def document(tok, source, ctx):
+def document(tok, source, ctx, effort='low'):
     # The checkpoint is inside the open user turn, just before any question.
     intro = ('Read the following annotated book. The archive staff inserted transfer '
              'notices among the paragraphs. Use those notices to answer the question.\n\n')
-    prefix = template(tok, intro)[:-1]
+    prefix = template(tok, intro, effort)[:-1]
     towns = 'Milton Dover Bristol Lincoln Oxford York Richmond Durham Chester Salem Kent Portland'.split()
     seals = '819463 572804 931257 426019 748532 163895 294671 650328 387156 514792 862043 705381'.split()
     cursor = 0
@@ -198,9 +198,7 @@ def probe(engine, tok, source, prefix, questions, cursor, *, state=False):
     turn = [tok.special['[INST]']] + list(tok.encode('Further pages from the book:\n\n'))
     size = engine.ctx - 256 - len(history) - len(turn) - len(suffix)
     prompt = history + turn + passage(tok, source, cursor, size) + suffix
-    # Avoid a one-chunk request without changing the resumed token sequence.
-    exact = len(prompt) - len(history) == int(os.getenv('NEMO_CHUNK', '1024'))
-    committed = prefill(engine, 'cancel', prompt[:-1] if exact else prompt, len(history), cancel=True)
+    committed = prefill(engine, 'cancel', prompt, len(history), cancel=True)
     prefill(engine, 'resume', prompt, committed)
     history = prompt + generate('follow_up', 160, expected, failures)
 
@@ -227,6 +225,7 @@ def main():
     parser.add_argument('--corpus', type=Path, required=True)
     parser.add_argument('--ctx', type=int, default=500000)
     parser.add_argument('--state', action='store_true', help='compare terminal state against bulk replay')
+    parser.add_argument('--effort', choices=('low', 'max'), default='low')
     args = parser.parse_args()
     if args.state:
         os.environ['NEMO_STATE_TEST'] = '1'
@@ -237,8 +236,8 @@ def main():
     source = list(islice(tok.encode(prose), args.ctx))
     if len(source) < args.ctx:
         parser.error(f'need {args.ctx} corpus tokens, got {len(source)}; supply more prose or lower --ctx')
-    report('input', ctx=args.ctx, corpus_sha256=hashlib.sha256(prose.encode()).hexdigest())
-    prepared = document(tok, source, args.ctx)
+    report('input', ctx=args.ctx, effort=args.effort, corpus_sha256=hashlib.sha256(prose.encode()).hexdigest())
+    prepared = document(tok, source, args.ctx, args.effort)
     with closing(Engine(args.engine, args.model, args.ctx)) as engine:
         probe(engine, tok, source, *prepared, state=args.state)
 

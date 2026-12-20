@@ -1,8 +1,9 @@
 // From repo root: hipcc -O3 -std=c++17 --offload-arch=gfx906 -Iinclude -pthread tools/nemo_oracle/sparse.hip -o nemo-sparse
 // ./nemo-sparse --bench also compares selection paths through 500K (synthetic, not model fill).
-#define main nemo_main
-#include "../../src/nemo/main.hip"
-#undef main
+#include "../../src/nemo/graph.hpp"
+#include <numeric>
+#include <random>
+#include <type_traits>
 #include <cstring>
 
 namespace {
@@ -47,14 +48,39 @@ std::vector<int> reference_ids(int n, const Element* index, const float* iq, con
     return ids;
 }
 
+static_assert(std::is_same_v<nemo::TargetDSA, nemo::BasicDSA<true>> && sizeof(Element) == 2);
+
+// Exercise the real cache writer as well as the reader. Each launch covers
+// four K/V groups (not the fifth, index normalization) and fits grid.y.
+template<bool compressed>
+float* populate(Device& dev, int n, const std::vector<float>& k, const std::vector<float>& v) {
+    auto* kv = dev.alloc<float>(n*row_slots<compressed>);
+    auto* dk = dev.upload(k);
+    auto* dv = dev.upload(v);
+    for (int i = 0; i < n; i += 32768) {
+        store<compressed><<<dim3(4,std::min(32768,n-i)),64>>>(dk+i*dim, dv+i*dim,
+            nullptr, nullptr, nullptr, kv+i*row_slots<compressed>, nullptr);
+        HIP_OK(hipGetLastError());
+    }
+    return kv;
+}
+
+template<bool compressed>
 void probe(int first, int dense) {
+    using Attention = std::conditional_t<compressed, nemo::TargetDSA, nemo::DSA>;
     constexpr int sparse = 3, width = heads*dim;
     const int rows = dense+sparse, last = first+rows-1;
     std::mt19937 rng(906);
     auto sample = [&] { return int(rng() >> 28)-8; };
-    std::vector<Element> cache(last*2*dim), index(last*idim);
+    std::vector<Element> index(last*idim);
+    std::vector<float> keys(last*dim), values(last*dim);
     std::vector<float> q(rows*width), iq(sparse*ih*idim);
-    for (auto& x : cache) x = sample()/4.f;
+    // Exact dyadics survive both formats. Distinct per-group peaks catch
+    // swapped scale slots. Reference below uses the original FP32 inputs.
+    for (int i = 0; i < last*dim; ++i) {
+        keys[i] = sample() / (i%dim < 128 ? 4.f : 8.f);
+        values[i] = sample() / (i%dim < 128 ? 16.f : 32.f);
+    }
     for (auto& x : q) x = sample()/4.f;
     for (auto& x : index) x = sample();
     for (auto& x : iq) x = sample();
@@ -70,7 +96,7 @@ void probe(int first, int dense) {
     for (int h = 0; h < 2*ih; ++h) iq[h*idim] = iw[h] > 0 ? 8 : -8;
 
     Device dev;
-    auto* kv = reinterpret_cast<float*>(dev.upload(cache));
+    auto* kv = populate<compressed>(dev, last, keys, values);
     auto* idx = reinterpret_cast<float*>(dev.upload(index));
     auto* query = dev.upload(q);
     auto* out = dev.alloc<float>(q.size());
@@ -80,8 +106,8 @@ void probe(int first, int dense) {
     // Force attention to split the three sparse rows into 2 + 1.
     constexpr int available = 2*heads*(top/tile)*stride;
     auto* parts = dev.alloc<float>(available);
-    if (dense) nemo::DSA::attend_rows(query, kv, nullptr, out, first, dense, parts, available, nullptr);
-    nemo::DSA::select_rows(idx, dev.upload(iq), dev.upload(iw),
+    if (dense) Attention::attend_rows(query, kv, nullptr, out, first, dense, parts, available, nullptr);
+    Attention::select_rows(idx, dev.upload(iq), dev.upload(iw),
         dev.alloc<unsigned>(sparse*((last+31)/32*32)), dev.alloc<unsigned>(sparse*65536),
         dev.alloc<unsigned>(2*sparse), ids, first+dense, sparse, nullptr);
     HIP_OK(hipGetLastError());
@@ -101,7 +127,7 @@ void probe(int first, int dense) {
             throw std::runtime_error("selection mismatch");
         }
     }
-    nemo::DSA::attend_rows(query+dense*width, kv, ids, out+dense*width, first+dense, sparse,
+    Attention::attend_rows(query+dense*width, kv, ids, out+dense*width, first+dense, sparse,
                            parts, available, nullptr);
     HIP_OK(hipGetLastError());
     std::vector<float> result(q.size());
@@ -112,12 +138,12 @@ void probe(int first, int dense) {
             const int offset = r*width+h*dim;
             double mass = 0, acc[dim] = {};
             for (int id : expected[r]) {
-                const auto* k = cache.data()+id*2*dim;
+                const auto* k = keys.data()+id*dim;
                 double dot = 0;
                 for (int j = 0; j < dim; ++j) dot += double(k[j])*q[offset+j];
                 const double p = std::exp(dot/std::sqrt(double(dim))); // bounded by exp(64)
                 mass += p;
-                for (int j = 0; j < dim; ++j) acc[j] += p*double(k[dim+j]);
+                for (int j = 0; j < dim; ++j) acc[j] += p*double(values[id*dim+j]);
             }
             for (int j = 0; j < dim; ++j) {
                 const double ref = acc[j]/mass, actual = result[offset+j];
@@ -129,11 +155,12 @@ void probe(int first, int dense) {
                 worst = std::max(worst, err);
             }
         }
-        std::printf("n=%d %s max_abs=%.3g\n", first+r, r < dense ? "dense" : "ids=exact", worst);
+        std::printf("%s n=%d %s max_abs=%.3g\n", compressed ? "target-e4m3" : "mtp-fp16", first+r, r < dense ? "dense" : "ids=exact", worst);
     }
 }
 
 template<int rows, int last> void benchmark() {
+    using Attention = nemo::TargetDSA;
     // Odd row count exercises the query tail; causal lengths cross tile boundaries.
     constexpr int first = last-rows+1, pitch = (last+31)/32*32;
     constexpr int reps = rows == 1 ? 128 : 10;
@@ -167,10 +194,9 @@ template<int rows, int last> void benchmark() {
     hipEvent_t start, stop;
     HIP_OK(hipEventCreate(&start));
     HIP_OK(hipEventCreate(&stop));
-    for (int mode = 0; mode < 4; ++mode) {
-        const bool tiled = mode & 1, striped = mode & 2;
+    for (int mode = 0; mode < (rows == 1 && last > 16384 ? 2 : 1); ++mode) {
         auto run = [&] {
-            nemo::DSA::select_rows(idx, iq, iw, keys, hist, state, ids, first, rows, nullptr, tiled, striped);
+            Attention::select_rows(idx, iq, iw, keys, hist, state, ids, first, rows, nullptr, mode != 0);
         };
         // Distinct sentinels prevent missing stores from inheriting baseline data.
         HIP_OK(hipMemset(keys, mode, got.size()*sizeof(unsigned)));
@@ -188,19 +214,21 @@ template<int rows, int last> void benchmark() {
         if (!mode) {
             ref.swap(got);
             expected.swap(actual);
-            if constexpr (rows == 1) {
+            for (int r = 0; r < rows; ++r) {
                 // Independent ranking on the actual device keys: avoid
                 // conflating dot-product rounding with selection errors.
-                std::vector<int> order(last);
+                const auto* row = ref.data()+r*pitch;
+                std::vector<int> order(first+r);
                 std::iota(order.begin(), order.end(), 0);
                 std::partial_sort(order.begin(), order.begin()+top, order.end(), [&](int a, int b) {
-                    return ref[a] == ref[b] ? a < b : ref[a] > ref[b];
+                    return row[a] == row[b] ? a < b : row[a] > row[b];
                 });
                 order.resize(top);
-                const unsigned cutoff = ref[order.back()];
+                const unsigned cutoff = row[order.back()];
                 std::sort(order.begin(), std::find_if(order.begin(), order.end(),
-                          [&](int i) { return ref[i] == cutoff; }));
-                if (order != expected) throw std::runtime_error("single-query rank mismatch");
+                          [&](int i) { return row[i] == cutoff; }));
+                if (!std::equal(order.begin(), order.end(), expected.begin()+r*top))
+                    throw std::runtime_error("rank mismatch row="+std::to_string(r));
             }
         } else {
             for (int r = 0; r < rows; ++r) {
@@ -218,62 +246,43 @@ template<int rows, int last> void benchmark() {
         HIP_OK(hipEventSynchronize(stop));
         float ms;
         HIP_OK(hipEventElapsedTime(&ms, start, stop));
-        std::printf("select last=%d rows=%d tile=%d radix=%d %s ms=%.4f\n",
-                    last, rows, tiled, striped, mode ? "scores+ids=exact" : "baseline", ms/reps);
+        std::printf("select last=%d rows=%d decode=%d %s ms=%.4f\n",
+                    last, rows, mode, mode ? "scores+ids=exact" : "rank=exact", ms/reps);
     }
     // Reuse the verified selected IDs, including cutoff ties. Time only
     // attention + merge, not retrieval, initialization or host transfers.
-    std::vector<Element> cache(last*2*dim);
+    std::vector<float> k(last*dim), v(last*dim);
     std::vector<float> query(rows*heads*dim);
-    for (auto& x : cache) x = sample();
+    for (auto& x : k) x = sample();
+    for (auto& x : v) x = sample();
     for (auto& x : query) x = sample();
-    auto* kv = reinterpret_cast<float*>(dev.upload(cache));
+    auto* kv = populate<true>(dev, last, k, v);
     auto* dq = dev.upload(query);
     auto* out = dev.alloc<float>(query.size());
     constexpr int available = rows*heads*(top/tile)*stride;
     auto* parts = dev.alloc<float>(available);
-    std::vector<float> baseline(available+query.size()), result(baseline.size());
-    for (int group : {0, 1, 2, 4}) {
-        if (!group && rows != 1) continue;
-        auto run = [&] {
-            if (group == 0) {
-                attend<false><<<dim3(top/tile,heads),64>>>(dq, kv, ids, top, parts, out);
-                merge<<<heads,256>>>(parts, top/tile, out, top);
-            } else {
-                nemo::DSA::attend_rows(dq, kv, ids, out, first, rows, parts, available, nullptr, group);
-            }
-        };
-        HIP_OK(hipMemset(parts, group, available*sizeof(float)));
-        HIP_OK(hipMemset(out, group, query.size()*sizeof(float)));
-        run();
-        HIP_OK(hipGetLastError());
-        HIP_OK(hipMemcpy(result.data(), parts, available*sizeof(float), hipMemcpyDeviceToHost));
-        HIP_OK(hipMemcpy(result.data()+available, out, query.size()*sizeof(float), hipMemcpyDeviceToHost));
-        const bool control = group == (rows == 1 ? 0 : 1);
-        if (control) baseline.swap(result);
-        else if (std::memcmp(result.data(), baseline.data(), result.size()*sizeof(float)))
-            throw std::runtime_error("attention bits mismatch group="+std::to_string(group));
-        run();
-        HIP_OK(hipEventRecord(start, nullptr));
-        for (int i = 0; i < reps; ++i) run();
-        HIP_OK(hipEventRecord(stop, nullptr));
-        HIP_OK(hipGetLastError());
-        HIP_OK(hipEventSynchronize(stop));
-        float ms;
-        HIP_OK(hipEventElapsedTime(&ms, start, stop));
-        std::printf("attention last=%d rows=%d group=%d %s ms=%.4f\n", last, rows, group,
-                    control ? "baseline" : "partials+output=exact", ms/reps);
-    }
+    auto run = [&] {
+        Attention::attend_rows(dq, kv, ids, out, first, rows, parts, available, nullptr);
+    };
+    run();
+    HIP_OK(hipEventRecord(start, nullptr));
+    for (int i = 0; i < reps; ++i) run();
+    HIP_OK(hipEventRecord(stop, nullptr));
+    HIP_OK(hipGetLastError());
+    HIP_OK(hipEventSynchronize(stop));
+    float ms;
+    HIP_OK(hipEventElapsedTime(&ms, start, stop));
+    std::printf("target-e4m3 attention last=%d rows=%d ms=%.4f\n", last, rows, ms/reps);
     HIP_OK(hipEventDestroy(start));
     HIP_OK(hipEventDestroy(stop));
 }
 } // namespace
 
 int main(int argc, char** argv) try {
-    probe(2047, 2);
-    probe(65535, 0);
-    probe(349998, 0);
-    probe(499998, 0);
+    for (int first : {2047, 65535, 349998, 499998}) {
+        probe<true>(first, first == 2047 ? 2 : 0);
+        probe<false>(first, first == 2047 ? 2 : 0);
+    }
     if (argc == 2 && std::string(argv[1]) == "--bench") {
         // Both sides of the register-tile boundaries. Even single-row
         // lengths force an all-tied threshold; odd lengths include mixed ties.

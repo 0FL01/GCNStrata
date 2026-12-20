@@ -1,8 +1,14 @@
 // hipcc -O3 -std=c++17 --offload-arch=gfx906 -Iinclude -pthread tools/nemo_oracle/rank.hip -o nemo-rank
-// Run with NEMO_TOPK=1 NEMO_CDF=1. Compare device shortlists against full CPU sorting.
-#define main nemo_main
-#include "../../src/nemo/main.hip"
-#undef main
+// Compare device shortlists against full CPU sorting.
+#include "../../src/nemo/graph.hpp"
+#include "../../src/nemo/sampling.hpp"
+#include <random>
+
+namespace nemo {
+#include "../../src/nemo/top1.hpp"
+#include "../../src/nemo/cdf.hpp"
+#include "../../src/nemo/topk.hpp"
+}
 
 template<int N>
 void check_rank() {
@@ -93,8 +99,8 @@ void check_rank() {
 }
 
 int main() try {
-    if (!nemo::topk_detail::enabled || !nemo::cdf_detail::enabled)
-        throw std::runtime_error("set NEMO_TOPK=1 NEMO_CDF=1");
+    if (!nemo::topk_detail::supported(.6, .95, 0, 0.))
+        throw std::runtime_error("ranked nucleus required");
     check_rank<1>();
     check_rank<4>();
     return 0;

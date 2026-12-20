@@ -1,14 +1,13 @@
 // hipcc -O3 -std=c++17 --offload-arch=gfx906 -Iinclude -pthread tools/nemo_oracle/route.hip -o nemo-route
-#define main nemo_main
-#include "../../src/nemo/main.hip"
-#undef main
+#include "../../src/nemo/graph.hpp"
+#include <random>
 #include <cstring>
 
 namespace {
 using nemo::check;
 using namespace nemo::moe_detail;
 
-// Frozen 3870abd2 router; the original MX project kernels remain in the runtime.
+// Frozen 3870abd2 router; raw GGUF MX control lives only in this probe.
 namespace prior {
 __global__ void gate_logits(const float* gate, const float* x, float* logits) {
     __shared__ float partial[4];
@@ -69,6 +68,51 @@ __global__ void select_experts(const float* logits, const float* bias, int* ids,
     if (lane < picks) weights[lane] = 3.16f * w / total;
 }
 
+// Pack one 32-value block per lane, independent of the plane writer.
+__global__ void pack_raw(const float* x, Packed* dst) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    x += 32*i;
+    float m = 0;
+    for (int j = 0; j < 32; ++j) m = fmaxf(m, fabsf(x[j]));
+    Packed row{};
+    row.scale = m / (127.f * 254.f);
+    for (int j = 0; j < 32; ++j) {
+        float z = m ? x[j] * (127.f/m) : 0.f;
+        float h = nearbyintf(z);
+        int l = int(nearbyintf((z-h)*254.f));
+        row.hi[j/4] |= (unsigned(int(h)) & 255u) << (8*(j%4));
+        row.lo[j/4] |= (unsigned(l) & 255u) << (8*(j%4));
+    }
+    dst[i] = row;
+}
+
+template<bool up>
+__global__ void project_raw(const unsigned char* raw, const int* ids, const Packed* packed, float* y) {
+    constexpr int rows = up ? hidden : latent, blocks = (up ? latent : hidden)/32;
+    constexpr int lanes = up ? 8 : 64;
+    int pick = blockIdx.y, lane = threadIdx.x % lanes;
+    int row = (blockIdx.x * 128 + threadIdx.x) / lanes;
+    int base = (ids[pick] * rows + row) * blocks;
+    float v = 0;
+    for (int b = lane; b < blocks; b += lanes) {
+        const auto* src = raw + 17*(base+b);
+        const auto& a = packed[(up ? 0 : pick)*blocks+b];
+        unsigned e = src[0];
+        float scale = __uint_as_float(e ? e << 23 : 0x00400000u);
+        int hi = 0, lo = 0;
+        for (int j = 0; j < 32; ++j) {
+            constexpr int mag[] = {0,1,2,3,4,6,8,12};
+            int code = src[1+j%16] >> (j >= 16 ? 4 : 0);
+            int w = (code & 8) ? -mag[code & 7] : mag[code & 7];
+            hi += w * static_cast<signed char>(a.hi[j/4] >> (8*(j%4)));
+            lo += w * static_cast<signed char>(a.lo[j/4] >> (8*(j%4)));
+        }
+        float dot = float(hi * 254 + lo) * a.scale;
+        v += scale * (0.5f * dot);
+    }
+    for (int d = lanes/2; d; d >>= 1) v += __shfl_xor(v, d, 64);
+    if (!lane) y[pick*rows+row] = up ? activate(v) : v;
+}
 } // namespace prior
 
 using Byte = unsigned char;
@@ -102,6 +146,7 @@ struct Bank {
 };
 
 struct Input {
+    alignas(16) unsigned short compact[experts*embed];
     float gate[experts*embed], x[embed], bias[experts], z[latent], norm[latent];
 };
 struct Result {
@@ -139,6 +184,8 @@ void probe() {
     Bank up(906), down(3072);
     auto host = std::make_unique<Input>();
     auto input = device<Input>();
+    auto counter = device<unsigned>();
+    HIP_OK(hipMemset(counter.get(), 0, sizeof(unsigned)));
     auto ref = device<Result>(), got = device<Result>();
     Result a, b;
     std::mt19937 rng(906);
@@ -157,27 +204,47 @@ void probe() {
             for (int e = 0; e < experts; ++e) in.gate[e*embed] = -128.f - e%17;
             for (int e : {7,8,63,64,127,128,255,256,504,511}) in.bias[e] = 1.f;
         }
+        // Match the loader contract: FP32 control and BF16 storage encode
+        // exactly the same weights, not two differently rounded routers.
+        for (int i = 0; i < experts*embed; ++i) {
+            uint32_t bits;
+            std::memcpy(&bits, in.gate+i, sizeof(bits));
+            in.compact[i] = bits >> 16;
+            bits &= 0xffff0000u;
+            std::memcpy(in.gate+i, &bits, sizeof(bits));
+        }
         HIP_OK(hipMemcpy(input.get(), host.get(), sizeof(Input), hipMemcpyHostToDevice));
         HIP_OK(hipMemset(ref.get(), 0xff, sizeof(Result)));
         HIP_OK(hipMemset(got.get(), 0xfe, sizeof(Result)));
         auto* d = input.get();
         auto *r = ref.get(), *g = got.get();
         prior::gate_logits<<<experts,256>>>(d->gate, d->x, r->logits);
-        gate_logits<<<experts,64>>>(d->gate, d->x, g->logits);
+        gate_logits<true><<<experts,64>>>(reinterpret_cast<const float*>(d->compact), d->x, g->logits);
         prior::select_experts<<<1,64>>>(r->logits, d->bias, r->ids, r->weights);
         select_experts<<<1,64>>>(g->logits, d->bias, g->ids, g->weights);
         // project_pair overwrites the latent pack with the activated hidden pack.
-        pack<latent/32,false><<<latent/64,64>>>(d->z, r->packed);
-        pack<latent/32,true><<<latent/64,64>>>(d->z, g->packed);
+        prior::pack_raw<<<1,latent/32>>>(d->z, r->packed);
+        pack<latent/32><<<latent/64,64>>>(d->z, g->packed);
         HIP_OK(hipGetLastError());
         HIP_OK(hipMemcpy(&a, r, sizeof(a), hipMemcpyDeviceToHost));
         HIP_OK(hipMemcpy(&b, g, sizeof(b), hipMemcpyDeviceToHost));
         same("logits", a.logits, b.logits);
         same("ids", a.ids, b.ids);
         same("weights", a.weights, b.weights);
+        HIP_OK(hipMemset(g, 0xfe, sizeof(Result)));
+        route_raw<true><<<experts/4,256>>>(reinterpret_cast<const float*>(d->compact), d->x,
+            g->logits, d->bias, g->ids, g->weights, counter.get());
+        HIP_OK(hipGetLastError());
+        Result fused;
+        HIP_OK(hipMemcpy(&fused, g, sizeof(fused), hipMemcpyDeviceToHost));
+        same("fused logits", a.logits, fused.logits);
+        same("fused ids", a.ids, fused.ids);
+        same("fused weights", a.weights, fused.weights);
         packed_equal<latent/32,1>(a.packed, b.packed);
-        project_pair<false>(up.raw.get(), down.raw.get(), r->ids, d->z, r->packed, r->h, r->rows, 1, nullptr);
-        project_pair<true>(up.split.get(), down.split.get(), g->ids, d->z, g->packed, g->h, g->rows, 1, nullptr);
+        prior::project_raw<true><<<dim3(hidden/16,picks),128>>>(up.raw.get(), r->ids, r->packed, r->h);
+        prior::pack_raw<<<picks,hidden/32>>>(r->h, r->packed);
+        prior::project_raw<false><<<dim3(latent/2,picks),128>>>(down.raw.get(), r->ids, r->packed, r->rows);
+        project_pair(up.split.get(), down.split.get(), g->ids, d->z, g->packed, g->h, g->rows, 1, nullptr);
         mix_norm<<<1,256>>>(r->rows, r->weights, d->norm, r->mixed);
         mix_norm<<<1,256>>>(g->rows, g->weights, d->norm, g->mixed);
         HIP_OK(hipGetLastError());
@@ -193,7 +260,7 @@ void probe() {
 
 int main() try {
     probe();
-    std::puts("gate/select + split MX match prior router + raw MX bitwise (10 cases)");
+    std::puts("BF16 gate/select + split MX match prior router + raw MX bitwise (10 cases)");
     return 0;
 } catch (const std::exception& e) {
     std::fprintf(stderr, "%s\n", e.what());

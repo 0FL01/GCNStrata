@@ -1,9 +1,5 @@
 #pragma once
-// Included inside nemo, after logistic and the reference norm.
-const bool use_wide = [] {
-    const char* p = std::getenv("NEMO_WIDE");
-    return p && p[0]=='1' && !p[1];
-}();
+// Included inside nemo, after logistic and update.
 
 __global__ void prepare_wide(float* read) {
     int i = threadIdx.x;
@@ -14,10 +10,8 @@ const float* wide_read(Layer& l, const std::string& key) {
     // Layer::get allocates a fresh writable device copy, never a shared
     // model view. Stage synchronizes initialization before any stream runs.
     const float* read = l.f32(key);
-    if (use_wide) {
-        prepare_wide<<<1,64>>>(const_cast<float*>(read));
-        HIP_OK(hipGetLastError());
-    }
+    prepare_wide<<<1,64>>>(const_cast<float*>(read));
+    HIP_OK(hipGetLastError());
     return read;
 }
 
@@ -157,6 +151,5 @@ void pending_norm(float* r, Pending& p, const float* read, const float* gain, fl
 }
 
 void wide_input(const float* r, const float* read, const float* gain, float* y, hipStream_t s, int n) {
-    if (use_wide) wide_norm<false><<<n,256,0,s>>>(r,read,gain,y,nullptr,nullptr,nullptr);
-    else norm<<<n,256,0,s>>>(r,read,gain,y);
+    wide_norm<false><<<n,256,0,s>>>(r,read,gain,y,nullptr,nullptr,nullptr);
 }

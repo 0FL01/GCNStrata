@@ -4,8 +4,9 @@ From the repo root, with a UTF-8 book containing at least 65793 tokens:
   python3 -B tools/nemo_oracle/partition.py --engine ./native/strata-nemo \
       --model "$p" --corpus book --ctx 500000
 
-One engine, one long fill. Force MTP, state digests and striped radix; inherit
-other fast paths. Compare committed target and draft bytes, not proposal counts.
+One cold fill per process. Default D10 Pipe3; --target-only disables MTP;
+--both compares independent target-only and Pipe3. --d9-engine adds a cold
+control using that build's own adapter. Compare D, J when applicable and IDs.
 """
 
 import argparse
@@ -19,13 +20,14 @@ from itertools import islice
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tools.nemo_oracle.speculation import elf_hash, native_env
 from serve.nemo.engine import COMMAND_TIMEOUT_S, Engine
 from serve.nemo.tekken import Tekken
 
 
 SWITCH = 65536
 PREFIX = SWITCH - 1
-END = SWITCH + 257  # A full 256-row tile plus a tail, also with PIPE_KV.
+END = SWITCH + 257  # A full 256-row tile plus a tail.
 DRAWS = ((0.7, 1, 0), (0.7, 1, 0), (0.7, 0.95, 40), (0, 1, 1)) * 2
 
 
@@ -33,7 +35,7 @@ def report(event, **fields):
     print(json.dumps(dict(event=event, **fields)), flush=True)
 
 
-def probe(engine, ids, vocab):
+def probe(engine, ids, vocab, mtp=True):
     def prompt(pos, expected):
         reused = engine.prefill(ids[:pos], lambda: None)
         if reused != expected:
@@ -41,7 +43,7 @@ def probe(engine, ids, vocab):
 
     def state(name, pos, expected=None):
         result = {}
-        for cmd in ('D', 'J'):
+        for cmd in (('D', 'J') if mtp else ('D',)):
             digest = engine._round_trip((cmd + '\n').encode('ascii'), COMMAND_TIMEOUT_S).strip()
             if not re.fullmatch('[0-9a-f]{64}', digest):
                 raise RuntimeError(f'{name}: invalid {cmd} reply: {digest!r}')
@@ -63,6 +65,8 @@ def probe(engine, ids, vocab):
             if expected is not None and expected[i] != token:
                 raise RuntimeError(f'{name} draw {i}: got {token}, expected {expected[i]}')
             tokens.append(token)
+        if engine._stats_reply != mtp:
+            raise RuntimeError(f'{name}: unexpected MTP stats mode')
         report(name, ids=tokens, offered=engine.drafts_offered, accepted=engine.drafts_accepted)
         return tokens
 
@@ -91,35 +95,67 @@ def probe(engine, ids, vocab):
     state('single', END, bulk)
     sample('single_samples', draws)
     state('single_decoded', END + len(draws), decoded)
+    return dict(boundary=boundary, prefix=prefix, bulk=bulk, decoded=decoded), draws
+
+
+def run(args, ids, vocab, mtp, d9=False):
+    binary = args.d9_engine if d9 else args.engine
+    report('arm', engine='D9' if d9 else 'D10', mtp=mtp, elf_sha256=elf_hash(binary))
+    env = native_env(mtp, True, binary if d9 else None)
+    # Engine snapshots os.environ on construction; isolate each cold arm.
+    old = {k: v for k, v in os.environ.items() if k.startswith('NEMO_')}
+    try:
+        for k in old:
+            del os.environ[k]
+        os.environ.update({k: v for k, v in env.items() if k.startswith('NEMO_')})
+        engine = Engine(binary, args.model, args.ctx)
+    finally:
+        for k in env:
+            if k.startswith('NEMO_'):
+                os.environ.pop(k, None)
+        os.environ.update(old)
+    with closing(engine):
+        result = probe(engine, ids, vocab, mtp)
+    if engine.proc.returncode:
+        raise RuntimeError(f'engine exit {engine.proc.returncode}')
+    return result
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--engine', required=True)
+    parser.add_argument('--d9-engine')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--target-only', action='store_true')
+    mode.add_argument('--both', action='store_true')
     parser.add_argument('--model', required=True)
     parser.add_argument('--corpus', type=Path, required=True)
     parser.add_argument('--ctx', type=int, default=500000)
     args = parser.parse_args()
     if not END + len(DRAWS) <= args.ctx <= 500000:
         parser.error(f'expected {END + len(DRAWS)} <= ctx <= 500000')
-    micro = int(os.getenv('NEMO_MICRO', '128'))
-    chunk = int(os.getenv('NEMO_CHUNK', '1024'))
-    if 'NEMO_RAW_Q8' in os.environ or not (3 <= micro <= 128 or micro == 256):
-        parser.error('need plane Q8 and NEMO_MICRO in 3..128 or 256')
-    if not END - SWITCH <= chunk <= 16384:
-        parser.error('need NEMO_CHUNK in 257..16384')
-    os.environ.pop('NEMO_TRACE', None)
-    os.environ.update(NEMO_STATE_TEST='1', NEMO_MTP='1', NEMO_DSA_RADIX='1')
+    if args.d9_engine and elf_hash(args.d9_engine) == elf_hash(args.engine):
+        parser.error('D9 control must be a different ELF')
     tok = Tekken(args.model)
     ids = list(islice(tok.encode(args.corpus.read_text(encoding='utf-8')), END))
     if len(ids) != END:
         parser.error(f'need {END} corpus tokens, got {len(ids)}')
-    report('input', ctx=args.ctx, micro=micro, chunk=chunk, tokens=len(ids),
+    report('input', ctx=args.ctx, tokens=len(ids),
            sha256=hashlib.sha256(json.dumps(ids).encode()).hexdigest())
-    with closing(Engine(args.engine, args.model, args.ctx)) as engine:
-        probe(engine, ids, len(tok.raw))
-    if engine.proc.returncode:
-        raise RuntimeError(f'engine exit {engine.proc.returncode}')
+    arms = [(not args.target_only, False)]
+    if args.both:
+        arms.append((False, False))
+    if args.d9_engine:
+        arms.append((not args.target_only, True))
+    baseline, draws = run(args, ids, len(tok.raw), *arms[0])
+    for arm in arms[1:]:
+        states, tokens = run(args, ids, len(tok.raw), *arm)
+        if tokens != draws:
+            raise RuntimeError('cross-process sample mismatch')
+        for name, result in states.items():
+            for cmd, digest in result.items():
+                if digest != baseline[name][cmd]:
+                    raise RuntimeError(f'{name}: cross-process {cmd} mismatch')
     report('pass', prefix=PREFIX, single_rows=END - PREFIX, sampled=len(DRAWS))
 
 

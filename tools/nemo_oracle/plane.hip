@@ -1,8 +1,6 @@
 // hipcc -O3 -std=c++17 --offload-arch=gfx906 -Iinclude -pthread tools/nemo_oracle/plane.hip -o nemo-plane
-// Run separately with NEMO_Q8_DPP=0/1 and NEMO_Q8_FAST=0/1/2 (read at startup).
-#define main nemo_main
-#include "../../src/nemo/main.hip"
-#undef main
+#include "../../src/nemo/graph.hpp"
+#include <random>
 #include <cstring>
 
 namespace {
@@ -15,7 +13,44 @@ template<class T> auto device(size_t count) {
     return std::unique_ptr<T, decltype(&hipFree)>(static_cast<T*>(p), &hipFree);
 }
 
-void probe(int in, int out, int limit = 256) {
+// D9 raw GGUF head reference, independent of plane repacking.
+__global__ void raw_head(const QBlock* __restrict__ w, const float* __restrict__ x,
+                        float* __restrict__ out, int blocks, int rows) {
+    int row = blockIdx.x * 4 + threadIdx.x / 64;
+    if (row >= rows) return;
+    int lane = threadIdx.x % 64, off = (lane % 4) * 8;
+    float acc = 0;
+    for (int i = lane / 4; i < blocks; i += 16) {
+        const QBlock& b = w[row * blocks + i];
+        float dot = 0;
+#pragma unroll
+        for (int j = 0; j < 8; ++j) dot = fmaf(float(b.q[off+j]), x[32*i+off+j], dot);
+        acc = fmaf(__half2float(b.d), dot, acc);
+    }
+    for (int d = 32; d; d >>= 1) acc += __shfl_down(acc, d, 64);
+    if (!lane) out[row] = acc;
+}
+
+// Independent W8A8 reference: GGUF rows before conversion, scalar digit
+// generation, 32-lane block accumulation and the prescribed XOR tree.
+__global__ void raw_g32(const QBlock* w, const float* x, float* y, int blocks, int rows) {
+    int row = blockIdx.x*8 + threadIdx.x/32, lane = threadIdx.x%32;
+    if (row >= rows) return;
+    float acc = 0;
+    for (int i = lane; i < blocks; i += 32) {
+        const auto& b = w[row*blocks+i];
+        float m = 0;
+        for (int j = 0; j < 32; ++j) m = fmaxf(m, fabsf(x[32*i+j]));
+        float inv = m ? 127.f/m : 0.f;
+        int dot = 0;
+        for (int j = 0; j < 32; ++j) dot += int(b.q[j])*int(nearbyintf(x[32*i+j]*inv));
+        acc = fmaf(float(dot), __half2float(b.d)*(m/127.f), acc);
+    }
+    for (int d = 16; d; d >>= 1) acc += __shfl_xor(acc, d, 32);
+    if (!lane) y[row] = acc;
+}
+
+void probe(int in, int out, int limit = 256, bool head = false) {
     std::mt19937 rng(906);
     std::vector<QBlock> weights(size_t(out)*(in/32));
     for (auto& b : weights) {
@@ -24,6 +59,7 @@ void probe(int in, int out, int limit = 256) {
     }
     std::vector<float> input(limit*in), expected(limit*out);
     for (auto& x : input) x = (int(rng() >> 8)-8388608)/3700001.f;
+    std::fill_n(input.begin(), 32, 0.f);
     auto w = device<QBlock>(weights.size());
     auto x = device<float>(input.size());
     auto y = device<float>((limit+8)*out);
@@ -32,11 +68,17 @@ void probe(int in, int out, int limit = 256) {
     HIP_OK(hipMemcpy(x.get(), input.data(), input.size()*sizeof(float), hipMemcpyHostToDevice));
 
     // Compute all reference prefixes before repacking the same allocation in place.
-    for (int t = 0; t < limit; ++t)
-        nemo::q8_rows<<<(out+3)/4,256>>>(w.get(), x.get()+t*in, y.get()+t*out, in/32, out);
+    for (int t = 0; t < limit; ++t) {
+        if (head) raw_head<<<(out+3)/4,256>>>(w.get(), x.get()+t*in, y.get()+t*out, in/32, out);
+        else raw_g32<<<(out+7)/8,256>>>(w.get(), x.get()+t*in, y.get()+t*out, in/32, out);
+    }
     HIP_OK(hipGetLastError());
     HIP_OK(hipMemcpy(expected.data(), y.get(), expected.size()*sizeof(float), hipMemcpyDeviceToHost));
-    nemo::repack_plane(w.get(), bytes, in, out);
+    if (head) nemo::repack_plane(w.get(), bytes, in, out);
+    else {
+        auto converted = nemo::q8i::convert(weights.data(), bytes, in, out);
+        HIP_OK(hipMemcpy(w.get(), converted.data(), bytes, hipMemcpyHostToDevice));
+    }
 
     for (int n : {1,2,7,8,9,127,128,129,256}) {
         if (n > limit) break;
@@ -44,12 +86,15 @@ void probe(int in, int out, int limit = 256) {
         std::vector<float> got((n+8)*out);
         const size_t size = got.size()*sizeof(float);
         HIP_OK(hipMemset(y.get(), 0xff, size));
-        nemo::q8_batch(w.get(), x.get(), y.get(), in, out, n, nullptr);
+        if (head) {
+            for (int t = 0; t < n; ++t)
+                nemo::q8_plane(w.get(), x.get()+t*in, y.get()+t*out, in, out, nullptr);
+        } else nemo::q8_batch(w.get(), x.get(), y.get(), in, out, n, nullptr);
         HIP_OK(hipGetLastError());
         HIP_OK(hipMemcpy(got.data(), y.get(), size, hipMemcpyDeviceToHost));
         for (int i = 0; i < n*out; ++i) {
             if (!std::isfinite(expected[i]) || std::memcmp(&got[i], &expected[i], sizeof(float))) {
-                std::fprintf(stderr, "%d->%d n=%d token=%d row=%d raw=%a paired=%a\n",
+                std::fprintf(stderr, "%d->%d n=%d token=%d row=%d raw=%a packed=%a\n",
                              in, out, n, i/out, i%out, expected[i], got[i]);
                 throw std::runtime_error("Q8 mismatch");
             }
@@ -62,14 +107,13 @@ void probe(int in, int out, int limit = 256) {
 } // namespace
 
 int main() try {
-    std::printf("Q8 DPP=%d FAST=%d\n", int(nemo::batch_detail::use_dpp), nemo::plane_detail::fast_mode);
     for (int out : {4,24,72,768,3072,4096}) probe(3072, out);
     probe(768, 3072);
     probe(4096, 3072);
     probe(3072, 12288, 9);
     probe(12288, 3072, 9);
-    probe(3072, 65536, 9); // one independently packed vocabulary shard
-    std::puts("paired Q8 matches raw Q8 bitwise");
+    probe(3072, 65536, 9, true); // one independently packed vocabulary shard
+    std::puts("G32 and paired head match raw Q8 bitwise");
     return 0;
 } catch (const std::exception& e) {
     std::fprintf(stderr, "%s\n", e.what());
