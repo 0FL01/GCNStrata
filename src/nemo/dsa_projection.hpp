@@ -9,14 +9,14 @@ constexpr int cache_rows = 2*dim + idim, dense_rows = cache_rows + heads*dim;
 
 // The grid ends after index K (MTP append), Q (dense), or index weights
 // (sparse). Each matrix starts on a block boundary and owns its scale tail.
-template<bool append_only, int Rows>
+template<bool append_only>
 __global__ void project(const void* wk, const void* wv, const void* wik,
                         const void* wq, const void* wiq, const void* wiw,
                         const float* x, const float* qin, float* kv, float* ik,
                         float* q, float* iq, float* iw) {
     using namespace plane_detail;
-    constexpr int block = 4*Rows, n = width/8;
-    static_assert(dim % block == 0 && idim % block == 0 && ih % Rows == 0);
+    constexpr int block = 8, n = width/8;
+    static_assert(dim % block == 0 && idim % block == 0 && ih % 2 == 0);
     int base = blockIdx.x * block;
     const void* w;
     float* y;
@@ -35,31 +35,12 @@ __global__ void project(const void* wk, const void* wv, const void* wik,
     } else {
         w = wiw; y = iw; count = ih; base -= dense_rows + ih*idim;
     }
-    const int row = base + (threadIdx.x / 64)*Rows, lane = threadIdx.x % 64;
+    const int row = base + (threadIdx.x / 64)*2;
     if (row >= count) return; // Two idle waves in the four-row weight block.
 
     // Match plane_detail::rows: lane-local octets, scale FMA, descending tree.
-    const auto* bytes = static_cast<const Octet*>(w);
-    const auto* scales = reinterpret_cast<const __half*>(bytes + count*n);
+    const auto* bytes = static_cast<const Pair*>(w);
+    const auto* scales = scale_tail(bytes, count, n);
     const auto* inputs = reinterpret_cast<const Inputs*>(x);
-    float acc[Rows] = {};
-#pragma unroll 2
-    for (int k = lane; k < n; k += 64) {
-        Inputs a = inputs[k];
-#pragma unroll
-        for (int r = 0; r < Rows; ++r) {
-            int i = (row+r)*n + k;
-            Octet v = bytes[i];
-            float dot = 0;
-#pragma unroll
-            for (int j = 0; j < 8; ++j) dot = fmaf(float(v[j]), a[j], dot);
-            acc[r] = fmaf(__half2float(scales[i/4]), dot, acc[r]);
-        }
-    }
-#pragma unroll
-    for (int r = 0; r < Rows; ++r) {
-        for (int delta = 32; delta; delta >>= 1)
-            acc[r] += __shfl_down(acc[r], delta, 64);
-        if (!lane) y[row+r] = acc[r];
-    }
+    project_rows(bytes, scales, inputs, y, n, row);
 }

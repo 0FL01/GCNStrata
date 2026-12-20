@@ -13,6 +13,7 @@
 #include <csignal>
 #include <array>
 #include <chrono>
+#include <climits>
 #include <cmath>
 #include <cstdio>
 #include <deque>
@@ -39,7 +40,7 @@ void check(hipError_t err, const char* op) {
 // the logical token cursor; only the suffix can be overwritten after restore.
 struct Span { float* ptr; size_t count; };
 const bool planes = !std::getenv("NEMO_RAW_Q8");
-void repack_plane(void*,size_t);
+void repack_plane(void*, size_t bytes, size_t in, size_t out);
 constexpr int default_rows = 128, max_rows = 256;
 // Keep the normal allocation footprint, including the independent MoE fork.
 const int tile_rows = [] {
@@ -71,7 +72,11 @@ struct Layer {
         const size_t n = model.bytes(key);
         void* p = reserve(n);
         HIP_OK(hipMemcpy(p, model.data(key), n, hipMemcpyHostToDevice));
-        if (planes && model.is_q8(key) && key!="token_embd.weight") repack_plane(p,n);
+        if (planes && model.is_q8(key) && key != "token_embd.weight") {
+            const auto& shape = model.shape(key);
+            if (shape.size() != 2) throw std::runtime_error("expected Q8 matrix: " + key);
+            repack_plane(p, n, shape[0], shape[1]);
+        }
         return p;
     }
     const float* f32(const std::string& suffix) { return static_cast<const float*>(get(suffix)); }

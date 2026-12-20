@@ -479,10 +479,8 @@ struct DSA {
         const bool sparse = !append_only && pos >= top;
         if (fuse_projection) {
             if (sparse) norm_query<<<1,256,0,s>>>(x, qn, qb, qin);
-            // Give the small MTP cache-only grid a full wave per row.
-            constexpr int rows = append_only ? 1 : 2;
             const int count = append_only ? cache_rows : dense_rows + (sparse ? ih*idim + ih : 0);
-            project<append_only, rows><<<(count+4*rows-1)/(4*rows),256,0,s>>>(
+            project<append_only><<<(count+7)/8,256,0,s>>>(
                 wk, wv, wik, wq, wiq, wiw, x, qin, kv, ik, q, iq, iw);
         } else {
             if (!append_only) q8(wq, x, q, width, heads*dim, s);
