@@ -8,7 +8,7 @@ const int mqa_heads = [] {
     return 1;
 }();
 
-template<int group>
+template<int group, bool compressed = false>
 __global__ __launch_bounds__(64) void attend_mqa(const float* q, const float* cache,
                                                  const int* ids, float* partial) {
     static_assert(heads % group == 0 && dim == 256 && tile == 32 && top % tile == 0 && top > tile);
@@ -27,11 +27,11 @@ __global__ __launch_bounds__(64) void attend_mqa(const float* q, const float* ca
     for (int h = 0; h < group; ++h) mx[h] = -3.402823466e38f;
 #pragma unroll
     for (int r = 0; r < rounds; ++r) {
-        offsets[r] = ids[4*r]*kv_stride + d/2*pair_slots;
+        offsets[r] = ids[4*r];
         float dot[group] = {};
 #pragma unroll
         for (int j = 0; j < 4; ++j) {
-            const H4 k = load4(cache + offsets[r] + 32*j*pair_slots);
+            const auto k = read_kv<compressed>(cache,offsets[r],d+64*j);
 #pragma unroll
             for (int z = 0; z < 4; ++z) {
                 const float key = float(k[z]);
@@ -71,7 +71,7 @@ __global__ __launch_bounds__(64) void attend_mqa(const float* q, const float* ca
         float acc[group][4] = {};
 #pragma unroll
         for (int r = 0; r < rounds; ++r) {
-            const H4 v = load4(cache + offsets[r] + (dim/2 + 32*j)*pair_slots);
+            const auto v = read_kv<compressed>(cache,offsets[r],dim+d+64*j);
 #pragma unroll
             for (int z = 0; z < 4; ++z) {
                 const float value = float(v[z]);

@@ -63,9 +63,9 @@ def main():
 
     def question(text):
         return render(tok, {'reasoning_effort': 'low', 'messages': [
-            {'role': 'user', 'content': text}]}, 350000)
+            {'role': 'user', 'content': text}]}, 500000)
 
-    with closing(Engine(args.engine, args.model, 350000)) as engine:
+    with closing(Engine(args.engine, args.model, 500000)) as engine:
         math = question('There are 7 red and 5 green marbles. I draw 3 without replacement. '
                         'What is the probability that exactly 2 are red? Give ONLY a reduced fraction.')
         a = run(engine, tok, math, 1024, 'math', sampling=True, want='21/44')

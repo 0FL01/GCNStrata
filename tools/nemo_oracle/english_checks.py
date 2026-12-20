@@ -86,7 +86,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--engine', required=True, type=Path)
     parser.add_argument('--model', required=True)
-    parser.add_argument('--ctx', type=int, default=350000)
+    parser.add_argument('--ctx', type=int, default=500000)
     args = parser.parse_args()
     sha = None
     stage = 'startup'

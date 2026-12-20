@@ -79,16 +79,16 @@ def document(tok, source, ctx):
     cursor += len(part)
     prefix.extend(lead)
     questions = []
-    for i in (1, 6, 3):
+    for i in (0, 6, 11):
         text = (f' {towns[i]}: What seal number was recorded for that collection? '
                 'Reply with only the six digits, no explanation.')
         suffix = [*tok.encode(text), tok.special['[/INST]']]
-        if i == 3:  # Follow-up starts a new turn without the shared question lead.
+        if i == 11:  # Follow-up starts a new turn without the shared question lead.
             suffix = lead + suffix
         questions.append((suffix, seals[i]))
     (a, _), (b, _), _ = questions
     check(a[0] != b[0], 'siblings must immediately diverge')
-    report('document', tokens=len(prefix), notice_offsets=positions, queried_indices=[1, 6, 3])
+    report('document', tokens=len(prefix), notice_offsets=positions, queried_indices=[0, 6, 11])
     return prefix, questions, cursor
 
 
@@ -225,13 +225,13 @@ def main():
     parser.add_argument('--engine', required=True)
     parser.add_argument('--model', required=True)
     parser.add_argument('--corpus', type=Path, required=True)
-    parser.add_argument('--ctx', type=int, default=350000)
+    parser.add_argument('--ctx', type=int, default=500000)
     parser.add_argument('--state', action='store_true', help='compare terminal state against bulk replay')
     args = parser.parse_args()
     if args.state:
         os.environ['NEMO_STATE_TEST'] = '1'
-    if not 4096 <= args.ctx <= 350000:
-        parser.error('expected 4096 <= ctx <= 350000')
+    if not 4096 <= args.ctx <= 500000:
+        parser.error('expected 4096 <= ctx <= 500000')
     tok = Tekken(args.model)
     prose = args.corpus.read_text(encoding='utf-8')
     source = list(islice(tok.encode(prose), args.ctx))

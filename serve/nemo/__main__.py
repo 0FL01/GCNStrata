@@ -69,7 +69,7 @@ def production_config(path):
     with open(path, encoding='utf-8') as file:
         cfg = json.load(file, object_pairs_hook=unique_object)
     fixed = {'arch': 'nemo', 'exe': '/qualified-strata', 'model_name': 'mistral-5-nano',
-             'context': 350000, 'bind': '0.0.0.0', 'port': 8080}
+             'context': 500000, 'bind': '0.0.0.0', 'port': 8080}
     optional = {}
     if isinstance(cfg, dict) and 'vision' in cfg:
         optional['vision'] = cfg.pop('vision')
@@ -128,7 +128,7 @@ def parse_args(argv=None):
     defaults = dict(ctx=8192, host='127.0.0.1', port=8080, model_id='mistral-5-nano',
                     api_key=os.environ.get('STRATA_API_KEY'))
     args = argparse.Namespace(**(defaults | vars(args)))
-    if not 2 <= args.ctx <= 350000 or not 0 <= args.port <= 65535:
+    if not 2 <= args.ctx <= 500000 or not 0 <= args.port <= 65535:
         parser.error('invalid context or port')
     keys = [key.strip() for key in (args.api_key or '').split(',') if key.strip()]
     if args.api_key is not None and not keys:

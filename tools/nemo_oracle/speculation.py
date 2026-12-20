@@ -309,8 +309,8 @@ def main():
     args = parser.parse_args()
     if args.malformed and not args.state:
         parser.error('--malformed requires --state')
-    if args.tokens < 2 or not 2048 < args.ctx <= 350000:
-        parser.error('need tokens >= 2 and 2048 < ctx <= 350000')
+    if args.tokens < 2 or not 2048 < args.ctx <= 500000:
+        parser.error('need tokens >= 2 and 2048 < ctx <= 500000')
     tok = Tekken(args.model)
     inputs = prompts(tok, args.ctx)
     if len(inputs[1]) + 2*args.tokens + 1 + len(inputs[3]) > args.ctx:

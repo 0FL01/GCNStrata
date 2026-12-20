@@ -1,6 +1,6 @@
 # GCNStrata
 
-GCNStrata runs **Mistral 5 NemoChonk Nano 95B-A7B** on four AMD Instinct MI50 GPUs (16 GiB each, Vega20 / gfx906). The native text engine keeps routed experts in HBM, supports 350000 tokens including output, and uses the model's MTP head. The goal is lower **time to correct result** on single-stream English reasoning and coding with tools. 200 generated tokens/s remains a research target, not a measured release rate.
+GCNStrata runs **Mistral 5 NemoChonk Nano 95B-A7B** on four AMD Instinct MI50 GPUs (16 GiB each, Vega20 / gfx906). The native text engine keeps routed experts in HBM, supports 500000 tokens including output, and uses the model's MTP head. The goal is lower **time to correct result** on single-stream English reasoning and coding with tools. 200 generated tokens/s remains a research target, not a measured release rate.
 
 Start with [Nemo architecture, gates and results](docs/goals/2026-12-17-nemo-gfx906.md), [HTTP API](serve/nemo/README.md) and [handover](docs/HANDOVER.md). [Swift Qwen4 35B-A3B Horizon61](docs/goals/2026-12-16-flow61.md) is the separate multimodal fallback. Check [deployment and rollback](docs/OPERATIONS.md) against the host; a source revision alone does not identify the running service.
 

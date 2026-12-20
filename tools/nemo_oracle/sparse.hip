@@ -1,5 +1,5 @@
 // From repo root: hipcc -O3 -std=c++17 --offload-arch=gfx906 -Iinclude -pthread tools/nemo_oracle/sparse.hip -o nemo-sparse
-// ./nemo-sparse --bench also compares selection paths at 350K (synthetic, not model fill).
+// ./nemo-sparse --bench also compares selection paths through 500K (synthetic, not model fill).
 #define main nemo_main
 #include "../../src/nemo/main.hip"
 #undef main
@@ -273,6 +273,7 @@ int main(int argc, char** argv) try {
     probe(2047, 2);
     probe(65535, 0);
     probe(349998, 0);
+    probe(499998, 0);
     if (argc == 2 && std::string(argv[1]) == "--bench") {
         // Both sides of the register-tile boundaries. Even single-row
         // lengths force an all-tied threshold; odd lengths include mixed ties.
@@ -286,6 +287,12 @@ int main(int argc, char** argv) try {
         benchmark<1,16385>();
         benchmark<1,350000>();
         benchmark<63,350000>();
+        benchmark<1,350001>();
+        benchmark<1,393216>();
+        benchmark<1,393217>();
+        benchmark<1,499999>();
+        benchmark<1,500000>();
+        benchmark<7,500000>();
     }
     return 0;
 } catch (const std::exception& e) {
