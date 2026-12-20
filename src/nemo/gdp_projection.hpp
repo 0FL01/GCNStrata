@@ -23,9 +23,9 @@ __global__ void project(const void* wq, const void* wk, const void* wv,
                         float* qkv, float* decay, float* beta, float* gate) {
     using namespace plane_detail;
     static_assert(Rows == 2 || Rows == 4);
-    constexpr int decay_rows = Integer ? decay_span : heads;
-    constexpr int beta_rows = Integer ? beta_span : steps * heads;
-    int base = blockIdx.x * (Integer ? q8i::fused_rows : 8);
+    constexpr int decay_rows = heads;
+    constexpr int beta_rows = steps * heads;
+    int base = blockIdx.x * (Integer ? 8 : 8);
     const void* w;
     float* y;
     int count;
@@ -44,8 +44,8 @@ __global__ void project(const void* wq, const void* wk, const void* wv,
     }
 
     if constexpr (Integer) {
-        if (blockIdx.x * q8i::fused_rows < channels) q8i::fused<true>(w, x, y, count, base);
-        else q8i::fused(w, x, y, count, base);
+        if (blockIdx.x * 8 < channels) q8i::panel_rows<1,96,4,true>(static_cast<const q8i::I*>(w), reinterpret_cast<const q8i::F*>(x), y, count, 1, base);
+        else q8i::panel_rows<1,96,4>(static_cast<const q8i::I*>(w), reinterpret_cast<const q8i::F*>(x), y, count, 1, base);
         return;
     }
     // Each matrix has its own scale tail; base is now matrix-relative.
