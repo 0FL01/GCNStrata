@@ -74,6 +74,16 @@ int main(){
     s.st.visual.rows.clear(); c.transition(); assert(c.transition_ms>0);
     c.entries.front()->touched-=std::chrono::hours(3); c.maintain(); assert(!c.used);
     c.memory_probe=[](){return 6*RamCache::GiB;}; s.tokens.assign(100,1); c.transition(); assert(!c.used);
+    // A pressure event can drop the index after planning. Only the borrowed
+    // donor survives until its last user releases it; a new cache starts cold.
+    c.memory_probe=[](){return 40*RamCache::GiB;};
+    s.tokens.assign(500,12); c.park({});
+    auto held=c.entries.front();
+    c.memory_probe=[](){return 6*RamCache::GiB;}; c.maintain();
+    assert(c.entries.empty() && c.used && c.valid(*held));
+    held.reset(); assert(!c.used);
+    s.tokens.clear(); s.words=1;
+    { RamCache restart(s); assert(restart.begin(Tokens(500,12))==0); }
     s.pipe3=false; bool rejected=false;
     try {RamCache unsupported(s);} catch(const std::runtime_error&) {rejected=true;}
     assert(rejected);
