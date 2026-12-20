@@ -2,6 +2,8 @@
 import json
 import os
 import sys
+import subprocess
+from unittest.mock import patch
 import time
 from pathlib import Path
 
@@ -10,7 +12,10 @@ from serve.nemo.engine import Engine
 
 progress = Path(os.environ['STRATA_PROGRESS'])
 assert __debug__ and os.environ['NEMO_STATE_TEST'] == '1'
-e = Engine('./native/strata-nemo', os.environ['p'], 500000)
+# Preserve startup diagnostics in the private job, including pre-READY EOF.
+spawn = subprocess.Popen
+with patch.object(subprocess, 'Popen', lambda *a, **k: spawn(*a, **{**k, 'stderr': sys.stderr})):
+    e = Engine('./native/strata-nemo', os.environ['p'], 500000)
 
 
 def resources():
@@ -84,6 +89,10 @@ try:
         for _ in range(int(os.getenv('RAM_SWITCHES', '0'))):
             prompt(b, len(b))
             prompt(tail, len(tail))
+        if os.getenv('RAM_SWITCH_ONLY'):
+            assert state() == committed
+            print('PASS', n, flush=True)
+            continue
         prompt(a + [234, 567], n)
         fork = continuation()
         assert e._round_trip(b'R\n', 30) == 'OK\n'
