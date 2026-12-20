@@ -2,6 +2,12 @@
 
 The active tree contains current implementation, meaningful tests and compact execution context. Historical code, journals, benchmark artifacts and unfinished work are preserved through immutable Git objects and archive refs. They are evidence, not current deployment instructions.
 
+## Nemo and Swift records
+
+[Active D10 goal](goals/2026-12-20-nemo-d10.md) · [decision ledger](goals/ledger.md) · [D9 RAM cache](goals/2026-12-20-nemo-d9.md) · [MC and H5 weight comparisons](https://github.com/0FL01/strata-mi50-lain/tree/master/artifacts/mc-fidelity-h1). Match the weights as well as the engine when interpreting measurements. See [Operations](OPERATIONS.md) for the dated selection and rollback.
+
+Historical Swift references: [Calibrated Swift Orca v3](goals/2026-12-14-q8-orca.md) · [TTCR24](goals/2026-12-13-ttcr24.json) · [Draw27](goals/2026-12-15-draw27.md) · [EOS incident](goals/2026-12-14-q8-eos.md) · [field Q8 target service](goals/2026-12-14-q8-field.md) · [State, 350K, Vision, replay and counter differences](goals/2026-12-13-q8-direct.md) · [R23 live](goals/2026-12-13-swift23-live.json) · [State, 350K, replay, V8](goals/2026-12-13-swift23-gates.json) · [Long prefill](goals/2026-12-13-r23-long.json) · [screened prefill update](goals/2026-12-13-r23-screen.json) · [live breakdown](goals/2026-12-12-agentops-service-r12.json) · [handoff measurements](goals/2026-12-12-handoff-r12.json) · [reviewed evidence](goals/2026-12-11-native-frontier-evidence.json).
+
 ## Reset base and metadata catalogs
 
 The 2026-12-11 reset base is [`dbecb5fc255a3366f764f116ef84050ea7556628`](https://github.com/0FL01/GCNStrata/tree/dbecb5fc255a3366f764f116ef84050ea7556628), also tagged `archive/reset-20261211/base`. History was not rewritten.
@@ -78,7 +84,7 @@ Production e12 release/model/drafter/frontend dependencies and architectural inp
 
 The [compact goal](goals/2026-12-09-qwen4-decode-frontier-gfx906.md) records current production, the warm critical path, hardware constraints and architectural outcomes. [Reviewed native-frontier evidence](goals/2026-12-11-native-frontier-evidence.json) preserves current task/dataflow results and cleanup closure. Older exact state/capacity and numerical receipts remain available through the catalogs and pinned historical ledger. The [ledger](goals/ledger.md) links negative directions. [Inkling](INKLING.md) keeps its separate historical entry point.
 
-Historical hardware evidence remains on amude; the bounded native-frontier session's raw captures and ready ELFs are now in the verified packet above. Recovery and the actual target/drafter/PLE tensor census are in `/home/radneon/strata-rd/qwen4-decode-frontier-20261209/cleanup-reset-20261211.json`; see [HANDOVER](HANDOVER.md) for access and paths.
+Historical hardware evidence remains on amude; the bounded native-frontier session's raw captures and ready ELFs are now in the verified packet above. Recovery and the actual target/drafter/PLE tensor census are in `/home/radneon/strata-rd/qwen4-decode-frontier-20261209/cleanup-reset-20261211.json`; see the [control-plane runbook](https://github.com/0FL01/strata-mi50-lain/blob/master/docs/RUNBOOK.md) for access and storage paths.
 
 Completed private packets were consolidated outside the active source tree:
 - nc-lab: `~/.local/share/gcnstrata/evidence/reset-20261211-private.tar.gz`, SHA-256 `edebd34d18244c19a52ddf5e8f67391f35cb819d16b2359a548dec801dd49504`, 1,759 files verified before deleting 29 packet/output directories.

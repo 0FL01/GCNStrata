@@ -1,10 +1,12 @@
 # GCNStrata
 
-GCNStrata runs **Mistral 5 NemoChonk Nano 95B-A7B** on four AMD Instinct MI50 GPUs (16 GiB each, Vega20 / gfx906). The native text engine keeps routed experts in HBM, supports 500000 tokens including output, and uses the model's MTP head. The goal is lower **time to correct result** on single-stream English reasoning and coding with tools. 200 generated tokens/s remains a research target, not a measured release rate.
+GCNStrata runs **Mistral 5 NemoChonk Nano 95B-A7B** on four AMD Instinct MI50 GPUs (16 GiB each, Vega20 / gfx906). The native engine keeps routed experts in HBM, supports 500000 tokens including output, and uses the model's MTP head. The goal is lower **time to correct result** on single-stream English reasoning and coding with tools. 200 generated tokens/s remains a research target, not a measured release rate.
 
-Start with [Nemo architecture, gates and results](docs/goals/2026-12-17-nemo-gfx906.md), [HTTP API](serve/nemo/README.md) and [handover](docs/HANDOVER.md). [Swift Qwen4 35B-A3B Horizon61](docs/goals/2026-12-16-flow61.md) is the separate multimodal fallback. Check [deployment and rollback](docs/OPERATIONS.md) against the host; a source revision alone does not identify the running service.
+Start with [Nemo architecture, gates and results](docs/goals/2026-12-17-nemo-gfx906.md), [HTTP API](serve/nemo/README.md) [active D10 work](docs/goals/2026-12-20-nemo-d10.md) and [decision ledger](docs/goals/ledger.md). [Swift Qwen4 35B-A3B Horizon61](docs/goals/2026-12-16-flow61.md) is the separate multimodal fallback. Check [deployment and rollback](docs/OPERATIONS.md) against the host; a source revision alone does not identify the running service.
 
-## NemoChonk Nano benchmark: 4× MI50
+**amude snapshot, 2026-12-20 21:31 UTC:** [D9 H5](docs/OPERATIONS.md#current-production), 500K including output, E4M3 target KV, FP16 index and MTP, 32768 MiB RAM cache and Pixtral GPU vision with CPU fallback. [H5 weight evidence](https://github.com/0FL01/strata-mi50-lain/tree/master/artifacts/mc-fidelity-h1). D10 is in development, not this deployment.
+
+## Historical D5h benchmark: NemoChonk Nano MC on 4× MI50
 
 **Mistral 5 NemoChonk Nano 95B-A7B Preview** on **4× AMD Instinct MI50 (16 GiB each, gfx906)**, running native `strata-nemo`. Weights: [`NemoChonk-Nano-95B-A7B-Preview-MC-MXFP4-Q8_0.gguf`](https://huggingface.co/danil-van/NemoChonk-Nano-95B-A7B-MC-GGUF/blob/00a3d1baab87f41cf22fc1c9c74bfde64f130be8/NemoChonk-Nano-95B-A7B-Preview-MC-MXFP4-Q8_0.gguf) (danil-van, pinned revision). [D5h release measurements](https://github.com/0FL01/strata-mi50-lain/blob/3afb1af6a30ea7427a1392824442b51e9b4af93a/artifacts/nemo-d5h-20261219/README.md): engine `dd731f2d`, ELF `76776445…`, 2026-12-19.
 
@@ -23,20 +25,21 @@ Prefill rates count input tokens; decode rates count generated tokens. These are
 - **Qwen3.8-Flash-Next:** see [model preparation](docs/MODELS.md) and the [research evidence catalog](docs/EVIDENCE.md) for historical results.
 - **Inkling-2-Mini:** separate [`strata-poly` engine and profiles](docs/INKLING.md). Its results are not part of the NemoChonk table.
 
-## Build
+## Standalone Nemo build (D10)
 
 ```sh
 cmake -S . -B build-gfx906 \
+  -DSTRATA_NEMO_ONLY=ON -DSTRATA_NEMO_PIXTRAL=ON \
   -DSTRATA_HIP_GFX906=ON \
   -DCMAKE_HIP_ARCHITECTURES=gfx906 \
   -DSTRATA_BUILD_TESTS=OFF \
   -DCMAKE_BUILD_TYPE=Release
-cmake --build build-gfx906 --target strata-nemo --parallel 2
+cmake --build build-gfx906 --parallel 2
 ```
 
-A gfx906-capable HIP compiler and matching rocBLAS/hipBLAS libraries must already exist. See [installation](docs/INSTALL.md) and [HIP build details](docs/AMD_HIP.md) for the pinned GGML dependency and actual toolchain. CUDA-shaped `.cu` sources are part of this HIP implementation.
+This builds `strata-nemo` and `pixtral.so` with gfx906 HIP and rocBLAS, without GGML. See [installation](docs/INSTALL.md) for host tests and optional probes, and [HIP build details](docs/AMD_HIP.md) for the compatibility build.
 
-For **Swift**, configure a separate build with `-DSTRATA_NATIVE_EXPERTS=ON -DSTRATA_GFX906_QWEN4_HC=ON` and build `--target strata`. `strata-poly` remains the separate [Inkling engine](docs/INKLING.md). Build it explicitly when working on Inkling or validating a shared dependency; its historical profiles are separate from Qwen4 development.
+For **Swift**, configure a separate build with `-DSTRATA_NEMO_ONLY=OFF -DSTRATA_HIP_GFX906=ON -DSTRATA_NATIVE_EXPERTS=ON -DSTRATA_GFX906_QWEN4_HC=ON` and build `--target strata`. `strata-poly` remains the separate [Inkling engine](docs/INKLING.md). Build it explicitly when working on Inkling or validating a shared dependency; its historical profiles are separate from Qwen4 development.
 
 ## Run, qualify and deploy
 
@@ -46,7 +49,7 @@ For **Swift**, configure a separate build with `-DSTRATA_NATIVE_EXPERTS=ON -DSTR
 - [Deployment and recovery](docs/OPERATIONS.md): the existing installed `stratactl` route.
 - Swift [runtime configuration](docs/RUNTIME_CONFIGURATION.md) and [prefix-cache regression](docs/PREFIX_CACHE_QUALIFICATION.md): ordinary serving requires working cache6 continuation.
 
-Native arithmetic changes are allowed. Keep warm continuation and preserve Swift’s resident CPU Vision and original IQ4_NL Engram for rollback. Own numerical/state correctness and real task quality remain required; see [AGENTS.md](AGENTS.md).
+D10 preserves D9 arithmetic; separate numerical-target research may change it. Keep warm continuation and preserve Swift’s resident CPU Vision and original IQ4_NL Engram for rollback. Own numerical/state correctness and real task quality remain required; see [AGENTS.md](AGENTS.md).
 
 ## Reference
 

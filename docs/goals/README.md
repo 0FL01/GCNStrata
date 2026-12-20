@@ -2,13 +2,17 @@
 
 ## Active
 
-[NemoChonk Nano, gfx906](2026-12-17-nemo-gfx906.md): native text-first inference, real 350K, correctness and AgentOps TTCR. See [ledger](ledger.md) for experiments.
+[D10 — NemoChonk Nano on four gfx906](2026-12-20-nemo-d10.md) is active. Consult the [ledger](ledger.md) before repeating experiments. [Production and rollback](../OPERATIONS.md) track deployments separately: the 2026-12-20 21:31 UTC snapshot is D9 H5.
+
+## Nemo history
+
+[Architecture and qualification](2026-12-17-nemo-gfx906.md) · [cold prefill](2026-12-18-nemo-cold-prefill-gfx906.md) · [D5](2026-12-18-nemo-d5-decode-gfx906.md) · [D6](2026-12-19-nemo-d6-opencode.md) · [D7](2026-12-19-nemo-d7-speculation.md) · [D8](2026-12-20-nemo-d8.md) · [D9](2026-12-20-nemo-d9.md) · [testbench](2026-12-20-nemo-testbench.md).
 
 ## Swift rollback and previous frontier
 
 [Qwen4 single-stream decode frontier](2026-12-09-qwen4-decode-frontier-gfx906.md): **≥200 generated tokens/s on correctly completed real AgentOps tasks**, four gfx906 GPUs, 350K context and working warm continuation.
 
-The compact goal contains the production baseline, measured budget, unfinished implementations and closed directions. Read [HANDOVER](../HANDOVER.md) for current paths and the next executable task, and [the ledger](ledger.md) before choosing a hypothesis.
+See [Horizon61](2026-12-16-flow61.md) for the Swift rollback baseline.
 
 ## Separate engine
 

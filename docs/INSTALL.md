@@ -1,8 +1,20 @@
 # Build and prepare on gfx906
 
-The maintained Qwen4 target is Linux with a gfx906-capable ROCm/HIP stack. Use Python 3.10+, Git, a C++20 compiler, CMake 3.24+, a build tool, and matching rocBLAS/hipBLAS. The existing lab and weights are already provisioned; cleanup does not reinstall them.
+The maintained inference target is Linux with a gfx906-capable ROCm/HIP stack. Use Python 3.10+, Git, a C++20 compiler, CMake 3.24+, a build tool, and matching rocBLAS/hipBLAS. The existing lab and weights are already provisioned; cleanup does not reinstall them.
 
-## Source build
+## Standalone Nemo (D10)
+
+Use the [GPU build](../README.md#standalone-nemo-build-d10) for `strata-nemo` and Pixtral. The standalone build skips GGML; the GPU vision adapter needs rocBLAS. Add `-DSTRATA_NEMO_PROBES=ON` for the HIP oracle executables. For host tests without ROCm use a separate directory:
+
+```sh
+cmake -S . -B build-nemo-host -DSTRATA_NEMO_ONLY=ON -DSTRATA_BUILD_TESTS=ON
+cmake --build build-nemo-host --parallel 2
+ctest --test-dir build-nemo-host --output-on-failure
+```
+
+For amude use `tools/lab/push-build NAME` or `tools/lab/push-build NAME --probes` with the matching installed [builder](../tools/lab/nemo-build). See the [D10 goal](goals/2026-12-20-nemo-d10.md), [ledger](goals/ledger.md), [Nemo API](../serve/nemo/README.md) and [deployment checks](OPERATIONS.md). A lab build does not replace D9 H5.
+
+## Swift compatibility build
 
 ```sh
 cmake -S . -B build-gfx906 \
@@ -14,7 +26,7 @@ cmake -S . -B build-gfx906 \
 cmake --build build-gfx906 --target strata --parallel 2
 ```
 
-Use [AMD_HIP](AMD_HIP.md) for the real compiler/library paths and pinned GGML source. Build `strata-poly` explicitly when validating a shared dependency or working on [Inkling](INKLING.md). A new source build is not byte-identical to the deployed e12 or ready Phase release.
+Use [AMD_HIP](AMD_HIP.md) for the real compiler/library paths and pinned GGML source. Build `strata-poly` explicitly when validating a shared dependency or working on [Inkling](INKLING.md). Do not assume a rebuild reproduces a historical release.
 
 Optional Python environment:
 
@@ -25,7 +37,7 @@ python3 -m venv .venv
 
 `setup.sh` forwards to `setup.py`; it does not install drivers or select production.
 
-## Prepare and launch explicitly
+## Prepare and launch Swift explicitly
 
 Use [MODELS](MODELS.md) for actual model paths, tensor roles and preparation. Validate an explicit config:
 
@@ -43,7 +55,7 @@ python3 serve/server.py --engine strata \
 
 Use configured API authentication for exposure outside loopback. The installed amude deployment uses [stratactl](OPERATIONS.md); the local development command is not another deployment/promotion controller.
 
-Ordinary Qwen4 serving requires cache6/period16384/conversation-cache0. For the production cyclic PP4 profile supply `--vision-exe` and `--mmproj` together to setup and preserve the [resident CPU settings](OPERATIONS.md#current-production). Text-only lab configurations may omit both.
+Ordinary Qwen4 serving requires cache6/period16384/conversation-cache0. For the historical cyclic PP4 profile supply `--vision-exe` and `--mmproj` together to setup and preserve the [resident CPU settings](OPERATIONS.md#previous--swift-horizon61-multimodal-rollback). Text-only lab configurations may omit both.
 
 ## Validation
 
@@ -51,4 +63,4 @@ Use meaningful [host and runtime checks](TEST_REQUESTS.md). `STRATA_BUILD_TESTS=
 
 For `expert_parity` / `pool_test`, generate deterministic fixtures with `tools/make_cpu_expert_fixture.py` in a temporary directory, pass the explicit file, and remove it after the check. Do not assume model-weight fixtures exist in a clean checkout.
 
-The current [handover](HANDOVER.md) records the cleanup build and test evidence. The [goal](goals/2026-12-09-qwen4-decode-frontier-gfx906.md) separately records completed and pending release gates.
+The [evidence catalog](EVIDENCE.md) records the cleanup build and test evidence. The [goal](goals/2026-12-09-qwen4-decode-frontier-gfx906.md) separately records completed and pending release gates.

@@ -1,11 +1,9 @@
-# Installation notes for agents
+# Working on GCNStrata
 
-Read [AGENTS.md](../AGENTS.md) and [HANDOVER](HANDOVER.md). The Qwen4 hardware, selected e12 cache6 release and ready Phase candidate are already provisioned; do not rediscover or reinstall them for a source cleanup.
+Start with [AGENTS](../AGENTS.md), the [D10 goal](goals/2026-12-20-nemo-d10.md) and [ledger](goals/ledger.md). The [D9 H5 snapshot and rollback](OPERATIONS.md) describe amude, not what a new build selects. Check the actual service, live ELF, configuration and weights before hardware work. Never pass Nemo weights to the Swift runner.
 
-Use [INSTALL](INSTALL.md), [AMD_HIP](AMD_HIP.md) and [MODELS](MODELS.md) for explicit builds and preparation. Inspect actual source/ELF/configuration and tensor roles. Keep credentials and model weights private.
+Use [installation](INSTALL.md) for a standalone build. The [lab uploader](../tools/lab/push-build) sends local edits too; inspect the worktree and keep credentials, payloads and weights out. Record `BUILD.json` with results. Use the [control-plane runbook](https://github.com/0FL01/strata-mi50-lain/blob/master/docs/RUNBOOK.md) for access and `stratactl lab` leases. After a disconnect, reconcile jobs, GPU holders and service health before resuming; never launch a duplicate.
 
-New native Qwen work is text-first and arithmetic-first. Historical SAVE layouts, exact MMQ reduction order, vision and MTP1207 alternates are not compatibility gates. Own state, speculation, task quality, 350K functionality and warm continuation remain required.
+Use the [native runners](../tools/nemo_bench/README.md) and [permanent AgentOps harness](../tools/agentops/README.md). Host tests do not qualify hardware. Compare matched task outcomes, reasoning lengths and TTCR, not raw speed alone. Verify real context fill, warm continuation, state restoration, tools and vision before promotion. Report unexecuted gates and reuse results only for an unchanged runtime identity.
 
-Use the existing native benchmark, permanent AgentOps harness and installed lifecycle tools. Compile/link without devices is source evidence, not hardware qualification. Report unexecuted gates accurately and reuse completed gates when their runtime identity is unchanged.
-
-Completed changes belong on pushed, clean `main`; preserve useful unfinished work in archive refs. [Inkling](INKLING.md) remains separate.
+[Swift Horizon61](OPERATIONS.md#previous--swift-horizon61-multimodal-rollback) is a separate rollback with resident CPU vision. [Inkling](INKLING.md) remains independent.
