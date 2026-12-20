@@ -76,17 +76,43 @@ struct RamCache {
         }
         return m;
     }
+    static constexpr size_t GiB=size_t(1)<<30;
+    bool paused=false;
+    size_t headroom=0;
+    static size_t available() {
+        std::ifstream mem("/proc/meminfo");
+        std::string key,unit; size_t kb,free=0;
+        while(mem>>key>>kb>>unit) if(key=="MemAvailable:") {free=kb*1024; break;}
+        // Include enclosing cgroup v2 limits (including a namespaced root).
+        std::ifstream groups("/proc/self/cgroup");
+        std::string line,path;
+        while(std::getline(groups,line)) if(line.rfind("0::/",0)==0) path=line.substr(3);
+        if(path.find("..")!=std::string::npos) path.clear();
+        while(true) {
+            auto dir="/sys/fs/cgroup"+path;
+            size_t cap,current;
+            if(std::ifstream(dir+"/memory.max")>>cap) {
+                if(!(std::ifstream(dir+"/memory.current")>>current)) return 0;
+                free=std::min(free,cap>current?cap-current:0);
+            }
+            if(path.empty()) break;
+            path.resize(path.rfind('/'));
+        }
+        return free;
+    }
+    size_t (*memory_probe)()=available;
     void maintain() {
+        if(!limit) return;
+        auto free=memory_probe();
+        paused=free<(paused?16:12)*GiB;
+        headroom=paused?0:free-12*GiB;
+        if(paused) {pressure+=entries.size(); clear(); return;}
         auto now=Clock::now();
         for(auto it=entries.begin();it!=entries.end();) {
-            if(now-(*it)->touched>std::chrono::hours(2)) {if(!valid(**it)) {clear();return;} radix.erase(*it); it=entries.erase(it); ++expired;}
-            else ++it;
-        }
-        std::ifstream mem("/proc/meminfo");
-        std::string key,unit; size_t kb;
-        while(mem>>key>>kb>>unit) if(key=="MemAvailable:") {
-            if(kb<(12u<<20)) {pressure+=entries.size(); clear();}
-            break;
+            if(now-(*it)->touched>std::chrono::hours(2)) {
+                if(!valid(**it)) {clear();return;}
+                radix.erase(*it); it=entries.erase(it); ++expired;
+            } else ++it;
         }
     }
     size_t used=0,limit=0,words=0;
@@ -95,10 +121,11 @@ struct RamCache {
     Hash hash=nullptr;
     explicit RamCache(Session& session):s(session) {
         auto opt=std::getenv("NEMO_RAM_MIB");
-        if(!s.pipe3 || !opt) return;
+        if(!opt) return;
         int mib=std::stoi(opt);
         if(mib<0 || mib>49152) throw std::runtime_error("invalid RAM budget");
         if(!mib) return;
+        if(!s.pipe3) throw std::runtime_error("NEMO_RAM_MIB requires pipe3");
         static auto lib=dlopen("libxxhash.so.0",RTLD_NOW|RTLD_LOCAL);
         if(lib) hash=reinterpret_cast<Hash>(dlsym(lib,"XXH3_64bits"));
         if(!hash) throw std::runtime_error("RAM cache requires XXH3");
@@ -109,22 +136,39 @@ struct RamCache {
         std::array<std::vector<float,PinnedAlloc<float>>,7> pool;
         for(auto& slot:pool) slot.resize(words);
     }
-    Memory allocate(size_t n,const Entry& donor) {
-        while(used+((n+4095)&~size_t(4095))>limit) {
-            // Probationary short requests first; within a segment prefer
-            // retaining recently reused branches with expensive replay.
-            auto it=entries.end();
-            auto value=[](auto& e) {
-                auto age=std::chrono::duration<double>(Clock::now()-e->touched).count();
-                return (e->uses || e->n>=4096 ? 1e9 : 0.)+e->n*(1.+std::min(e->uses,4))/(1.+age);
-            };
-            for(auto i=entries.begin();i!=entries.end();++i)
-                if(*i!=donor && (it==entries.end() || value(*i)<value(*it))) it=i;
-            if(it==entries.end()) throw std::bad_alloc();
-            if(!valid(**it)) {clear();throw std::bad_alloc();}
-            radix.erase(*it); entries.erase(it); ++evicted;
-        }
+    static size_t rounded(size_t n) {return (n+4095)&~size_t(4095);}
+    Memory allocate(size_t n) {
+        if(rounded(n)>limit-used) throw std::bad_alloc();
         return std::make_shared<Slab>(n,used);
+    }
+    bool admit(const Entry& b,const Entry& parent,const Entry& donor,size_t need) {
+        if(paused || need>limit || need>headroom) return false;
+        if(used+need<=limit) return true;
+        auto now=Clock::now();
+        auto value=[&](const Entry& e) {
+            auto age=std::chrono::duration<double>(now-e->touched).count();
+            return (e->uses || e->n>=4096 ? 1e9 : 0.)+e->n*(1.+std::min(e->uses,4))/(1.+age);
+        };
+        // Simulate releases before changing the store. Only count exclusively
+        // owned slabs; shared spans and protected branches are never credited.
+        std::vector<Entry> victims;
+        for(auto& e:entries) if(e!=parent && e!=donor && value(e)<=value(b)) victims.push_back(e);
+        std::sort(victims.begin(),victims.end(),[&](auto& x,auto& y){return value(x)<value(y);});
+        size_t released=0,count=0;
+        for(auto& e:victims) {
+            if(!valid(*e)) {clear();return false;}
+            released+=e->ids->bytes;
+            for(auto& r:e->rows) if(r.use_count()==1) released+=r->data->bytes;
+            for(auto& cp:e->points) if(cp.data.use_count()==1) released+=cp.data->bytes;
+            ++count;
+            if(used+need<=limit+released) break;
+        }
+        if(used+need>limit+released) return false;
+        for(size_t i=0;i<count;++i) {
+            radix.erase(victims[i]);
+            entries.erase(std::find(entries.begin(),entries.end(),victims[i])); ++evicted;
+        }
+        return true;
     }
     // MTP row i-1 belongs to target position i. Split on target positions,
     // including the BOS exception, even for an interior cut in a shared slab.
@@ -163,7 +207,8 @@ struct RamCache {
         for(auto& job:jobs) job.get();
     }
     void park(const Entry& donor) {
-        if(!limit || s.tokens.empty() || !s.stages[0]->visual.rows.empty()) return;
+        maintain();
+        if(!limit || paused || s.tokens.empty() || !s.stages[0]->visual.rows.empty()) return;
         s.discard();
         const size_t count=s.snapshots.size();
         s.save(true);
@@ -188,31 +233,42 @@ struct RamCache {
             }
             for(auto& cp:parent->points) if(cp.pos<=backed) b->points.push_back(cp);
         }
+        // A sparse frontier: keep the earliest anchor and recent points.
+        // Prefer shared points at equal positions; the tip is mandatory.
+        for(auto& cp:s.snapshots) {
+            if(std::none_of(b->points.begin(),b->points.end(),[&](auto& p){return p.pos==cp.pos;}))
+                b->points.push_back({cp.pos,{},0});
+        }
+        std::sort(b->points.begin(),b->points.end(),[](auto& x,auto& y){return x.pos<y.pos;});
+        while(b->points.size()>8) b->points.erase(b->points.begin()+1);
+        size_t need=rounded(4*b->n),bytes=4*(words+vocab+width);
+        for(int lo=start;lo<b->n;) {
+            auto r=std::make_shared<Rows>();
+            r->lo=lo; r->hi=std::min(b->n,(lo/2048+1)*2048);
+            for(int d=0;d<4;++d) {
+                size_t size=0;
+                spans(d,lo,r->hi,[&](Span h,int i,int j){size+=4*h.count*(j-i);});
+                r->offset[d+1]=r->offset[d]+size;
+            }
+            need+=rounded(r->offset[4]);
+            b->rows.push_back(r); lo=r->hi;
+        }
+        for(auto& cp:b->points) if(!cp.data) need+=rounded(bytes);
+        if(parent) b->uses=backed==parent->n?parent->uses:0;
+        if(!admit(b,parent,donor,need)) return;
         try {
-            b->ids=allocate(4*b->n,donor);
+            b->ids=allocate(4*b->n);
             std::memcpy(b->ids->p,s.tokens.data(),4*b->n);
-            for(auto& cp:s.snapshots) {
-                if(std::any_of(b->points.begin(),b->points.end(),[&](auto& p){return p.pos==cp.pos;})) continue;
-                size_t bytes=4*(words+vocab+width);
-                auto mem=allocate(bytes,donor);
+            for(auto& point:b->points) if(!point.data) {
+                auto& cp=*std::find_if(s.snapshots.begin(),s.snapshots.end(),[&](auto& p){return p.pos==point.pos;});
+                auto mem=allocate(bytes);
                 std::memcpy(mem->p,cp.state.data(),4*words);
                 std::memcpy(mem->p+4*words,cp.scores.data(),4*vocab);
                 std::memcpy(mem->p+4*(words+vocab),cp.hidden.data(),4*width);
-                b->points.push_back({cp.pos,mem,hash(mem->p,bytes)});
+                point.data=mem; point.sum=hash(mem->p,bytes);
             }
-            for(int lo=start;lo<b->n;) {
-                auto r=std::make_shared<Rows>();
-                r->lo=lo; r->hi=std::min(b->n,(lo/2048+1)*2048);
-                for(int d=0;d<4;++d) {
-                    size_t bytes=0;
-                    spans(d,lo,r->hi,[&](Span h,int i,int j){bytes+=4*h.count*(j-i);});
-                    r->offset[d+1]=r->offset[d]+bytes;
-                }
-                r->data=allocate(r->offset[4],donor);
-                b->rows.push_back(r); lo=r->hi;
-            }
+            for(auto& r:b->rows) if(!r->data) r->data=allocate(r->offset[4]);
             transfer(*b,start,b->n,false);
-            std::sort(b->points.begin(),b->points.end(),[](auto& x,auto& y){return x.pos<y.pos;});
         } catch(const std::bad_alloc&) { return; } // unpublished
         // Allocation failure while mutating the index is fatal, not a miss.
         b->seal=identity(*b);
@@ -230,6 +286,7 @@ struct RamCache {
         if(n) s.draft_head->note(s.tokens.data()+s.tokens.size()-n,n);
     }
     int begin(const Tokens& ids) {
+        maintain();
         if(!limit || !s.stages[0]->visual.rows.empty()) return s.begin_prompt(ids);
         save_ms=restore_ms=0; source=0;
         int common=std::mismatch(s.tokens.begin(),s.tokens.end(),ids.begin(),ids.end()).first-s.tokens.begin();
@@ -237,7 +294,6 @@ struct RamCache {
         if(common==int(s.tokens.size()) && common && common==int(ids.size())) {
             source=1; return s.begin_prompt(ids);
         }
-        maintain();
         int active=common==int(s.tokens.size())?common:0;
         for(auto& cp:s.snapshots) if(cp.pos<=common) active=std::max(active,cp.pos);
         Entry donor;

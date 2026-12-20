@@ -34,7 +34,7 @@ struct Session {
 #include "../src/nemo/ram_cache.hpp"
 int main(){
     setenv("NEMO_RAM_MIB","65",1);
-    Session s; float data[10000]={}; Block block; block.l.caches.push_back({data,1}); s.st.blocks.push_back(&block); RamCache c(s);
+    Session s; float data[10000]={}; Block block; block.l.caches.push_back({data,1}); s.st.blocks.push_back(&block); RamCache c(s); c.memory_probe=[](){return 40*RamCache::GiB;};
     for(int fault=0;fault<4;++fault){
         c.clear(); s.tokens.assign(8192,1000); c.park({}); s.tokens.clear();
         auto& b=*c.entries.front(); Tokens ids(8192,1000);
@@ -44,4 +44,23 @@ int main(){
         if(fault==3) b.space="bad";
         assert(c.begin(ids)==0 && c.entries.empty());
     }
+
+    s.tokens.assign(8192,1000);
+    c.memory_probe=[](){return size_t(6000000)*1024;}; c.park({}); assert(!c.used);
+    c.memory_probe=[](){return 14*RamCache::GiB;}; c.park({}); assert(!c.used);
+    c.memory_probe=[](){return 20*RamCache::GiB;}; c.park({}); assert(c.used);
+    c.entries.front()->touched-=std::chrono::hours(3);
+    c.begin(s.tokens); assert(!c.used && c.expired==1);
+    c.memory_probe=[](){return 12*RamCache::GiB+4096;}; c.park({}); assert(!c.used);
+    c.memory_probe=[](){return 40*RamCache::GiB;};
+    for(int n=100;n<125;++n) {s.tokens.assign(n,1000); c.park({});}
+    assert(c.entries.size()==1 && c.entries.front()->points.size()==8); c.clear();
+    s.words=c.words=(32<<18)-3;
+    s.tokens.assign(8192,1000); s.snapshots.push_back({4096,std::vector<float>(s.words),{0,0},{0}});
+    c.park({}); size_t retained=c.used; assert(retained>64*1024*1024);
+    s.tokens.push_back(1); c.park({}); assert(c.used==retained && c.entries.size()==1);
+    s.snapshots.clear(); s.tokens.assign(100,33); c.park({}); assert(c.used==retained);
+    s.pipe3=false; bool rejected=false;
+    try {RamCache unsupported(s);} catch(const std::runtime_error&) {rejected=true;}
+    assert(rejected);
 }
