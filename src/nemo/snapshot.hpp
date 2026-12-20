@@ -1,4 +1,4 @@
-// Included inside nemo, after Session. Trusted single-owner, immutable tmpfs files.
+// Included inside nemo, after Session. Trusted single-owner, immutable file-backed mappings.
 namespace snapshot {
 using Clock=std::chrono::steady_clock;
 double elapsed(Clock::time_point t) { return std::chrono::duration<double>(Clock::now()-t).count(); }
@@ -197,7 +197,7 @@ bool transfer(Session& s,bool load,const std::string& key,const std::string& ids
         if(::linkat(AT_FDCWD,path.c_str(),dir.fd,tmp.c_str(),AT_SYMLINK_FOLLOW))return false;
         if(::renameat(dir.fd,tmp.c_str(),dir.fd,key.c_str())){::unlinkat(dir.fd,tmp.c_str(),0);return false;}
     }
-    std::fprintf(stderr,"snap load=%d n=%d bytes=%zu seconds=%.6f\n",load,h.n,bytes,elapsed(start));
+    std::fprintf(stderr,"snapshot load=%d n=%d bytes=%zu seconds=%.6f\n",load,h.n,bytes,elapsed(start));
     return true;
 }
 } // namespace snapshot
