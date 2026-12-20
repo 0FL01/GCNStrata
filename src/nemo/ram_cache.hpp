@@ -45,7 +45,7 @@ struct RamCache {
     std::string space;
     size_t evicted=0,expired=0,pressure=0,alloc_failures=0;
     double save_ms=0,restore_ms=0,transition_ms=0;
-    int lcp=0,source=0;
+    int lcp=0,source=0,completed=0;
     RamRadix<Branch> radix;
     void clear() { radix.roots.clear(); entries.clear(); }
     uint64_t identity(const Branch& b) const {
@@ -139,8 +139,8 @@ struct RamCache {
         limit=size_t(mib)<<20;
         s.history([&](Span h){words+=h.count;});
         // D8 warmup only fills one pool slot. Register all six active slots
-        // plus the transient parking tip before READY, never on a switch.
-        std::array<std::vector<float,PinnedAlloc<float>>,7> pool;
+        // plus donor and transient parking tip before READY.
+        std::array<std::vector<float,PinnedAlloc<float>>,PinnedAlloc<float>::capacity> pool;
         for(auto& slot:pool) slot.resize(words);
     }
     static size_t rounded(size_t n) {return (n+4095)&~size_t(4095);}
@@ -207,7 +207,9 @@ struct RamCache {
                 if(!load) r.sum[d]=hash(base,bytes);
             }
         };
-        if(serial) {
+        // No thread launch/shared-state allocations beyond the restore
+        // mutation barrier. A failed device copy remains fatal.
+        if(load || serial) {
             for(int d=0;d<4;++d) copy(d);
             return;
         }
@@ -315,7 +317,7 @@ struct RamCache {
     void transition() {
         auto start=Clock::now();
         park({});
-        s.rewind(0);
+        s.rewind(0); completed=0;
         transition_ms+=1000*snapshot::elapsed(start);
     }
     void policy() {
@@ -377,7 +379,8 @@ struct RamCache {
         // Adapter turns typically rewind the final generated suffix to a
         // prompt/ARGS point and extend it. No independent lineage leaves
         // the GPU. Keep substantial forks and rollbacks, not transient tails.
-        bool continuation=active && int(s.tokens.size())-active<=1024 && int(ids.size())>active;
+        bool continuation=completed>0 && active>=completed &&
+                          int(s.tokens.size())-active<=1024 && int(ids.size())>active;
         if(donor || (!continuation && active!=int(s.tokens.size()))) {
             park(donor);
             save_ms+=snapshot::elapsed(start)*1000;

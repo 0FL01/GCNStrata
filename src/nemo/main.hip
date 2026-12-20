@@ -562,34 +562,7 @@ struct Stage {
 // Recurrent state of a checkpoint (~31 MiB) lives in pinned host memory so
 // save/rewind copies take the direct DMA path. Freed blocks are recycled by
 // size: at most a handful of distinct sizes (one per session) ever exist.
-template<typename T> struct PinnedAlloc {
-    using value_type=T;
-    PinnedAlloc()=default;
-    template<typename U> PinnedAlloc(const PinnedAlloc<U>&) {}
-    static std::mutex& lock() { static std::mutex m; return m; }
-    static std::multimap<size_t,void*>& pool() { static std::multimap<size_t,void*> p; return p; }
-    T* allocate(size_t n) {
-        {
-            std::lock_guard<std::mutex> g(lock());
-            auto it=pool().find(n*sizeof(T));
-            if (it!=pool().end()) { void* q=it->second; pool().erase(it); return static_cast<T*>(q); }
-        }
-        void* q=nullptr;
-        HIP_OK(hipHostMalloc(&q,n*sizeof(T),hipHostMallocPortable));
-        return static_cast<T*>(q);
-    }
-    void deallocate(T* q, size_t n) {
-        std::lock_guard<std::mutex> g(lock());
-        pool().emplace(n*sizeof(T),q);
-    }
-    // resize() default-initializes: no 31 MiB memset before the copy.
-    template<typename U, typename... A> void construct(U* q, A&&... a) {
-        if constexpr (sizeof...(A)==0) ::new(static_cast<void*>(q)) U;
-        else ::new(static_cast<void*>(q)) U(std::forward<A>(a)...);
-    }
-    template<typename U> bool operator==(const PinnedAlloc<U>&) const { return true; }
-    template<typename U> bool operator!=(const PinnedAlloc<U>&) const { return false; }
-};
+#include "pinned_alloc.hpp"
 struct Checkpoint {
     int pos;
     std::vector<float,PinnedAlloc<float>> state;
@@ -685,7 +658,7 @@ struct Session {
     // prompt end.
     int args_id=-1,inst_end=-1,tool_end=-1;
     int early_anchor=0;
-    std::vector<int> anchors;
+    PromptAnchors anchors;
     explicit Session(Model& m, int cap): ctx(cap), scores(vocab), args_id(m.args_token()),inst_end(m.inst_end()),tool_end(m.tool_end()) {
         if (std::getenv("NEMO_CHUNK")) chunk=std::stoi(std::getenv("NEMO_CHUNK"));
         if (chunk<1 || chunk>16384) throw std::runtime_error("invalid NEMO_CHUNK");
@@ -1455,6 +1428,7 @@ void serve(Session& session) {
             bool ok=(in>>key>>ids) && end(in) && (load || prompt_ready) &&
                 snapshot::transfer(session,load,key,ids,args_saved);
             if (ok && load) {
+                ram.completed=0; // lab snapshots do not encode the P boundary
                 prompt_ready=true;
                 attempts=session.draft->attempts;
                 accepted=session.draft->accepted;
@@ -1463,7 +1437,7 @@ void serve(Session& session) {
             continue;
         }
         if (cmd=="R" && end(in)) {
-            ram.clear();
+            ram.clear(); ram.completed=0;
             pending.clear();
             prompt_ready=false;
             args_saved=false;
@@ -1515,6 +1489,7 @@ void serve(Session& session) {
                 prompt_ready=false;
                 args_saved=false;
                 reused=ram.begin(ids);
+                ram.completed=0; // partial P/C and X never imply generated output
                 replay_ms=0;
                 session.anchors.clear();
                 // Off-grid checkpoints split the large prefill tiles. Keep
@@ -1549,6 +1524,7 @@ void serve(Session& session) {
             bool finished=session.advance(pending);
             replay_ms+=1000*snapshot::elapsed(start);
             if (finished) {
+                ram.completed=int(pending.size());
                 if(ram.limit && session.stages[0]->visual.rows.empty())
                     std::fprintf(stderr,"ram source=%d lcp=%d installed=%d computed=%zu save_ms=%.3f restore_ms=%.3f replay_ms=%.3f bytes=%zu budget_evictions=%zu expired=%zu pressure=%zu allocation_failures=%zu\n",
                         ram.source,ram.lcp,reused,pending.size()-reused,ram.save_ms,ram.restore_ms,replay_ms,ram.used,ram.evicted,ram.expired,ram.pressure,ram.alloc_failures);
