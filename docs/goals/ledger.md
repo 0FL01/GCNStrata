@@ -779,3 +779,7 @@ Partial, [original Q8 104K development review](2026-12-14-q8-field.md#fixed-widt
 ### 2026-12-15 — Conditional DFlash2 edges with a shared Gumbel draw
 
 [Development evidence](2026-12-15-draw25.md), prototype `625c8c26`. Reject Philox confidence only. With the same Gumbel target, four capped engineering prefixes +7.23%, three complete native turns +5.03% but no strict solves. Live sampled AgentOps regression 2/2 each, 13 matched rendered inputs, 5589 generated, 172.87→180.96 t/s, TTCR 55.268→53.709 s. Installed Philox 2/2 at 176.58 t/s on different trajectories. No general uplift established. Isolate later edges and confidence before combining with long QSA. No promotion.
+
+### H-nemo-d10-specialize — active
+
+[D10 goal and gates](2026-12-20-nemo-d10.md). D9 **H5** now the matched control, not the original MC and not H1. Preserve the D9 arithmetic, scheduler concurrency and 500K state contract while retiring rejected dispatch paths. The old pp wrapper masked an inner error and eval could mask failed policy extraction; neither an exit zero alone nor a model filename is valid evidence.
