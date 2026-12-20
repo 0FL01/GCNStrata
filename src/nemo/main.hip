@@ -2,6 +2,8 @@
 #include <hip/hip_runtime.h>
 #include <hip/hip_fp16.h>
 #include <sys/mman.h>
+#include <dlfcn.h>
+#include <sys/statvfs.h>
 #include <sys/socket.h>
 #include <linux/if_alg.h>
 #include <unistd.h>
@@ -1366,6 +1368,7 @@ bool number(std::istringstream& in, T& value) {
     if (std::is_unsigned<T>::value && in.peek()=='-') return false;
     return (in>>value) && (in.eof() || std::isspace(char(in.peek()),in.getloc()));
 }
+#include "snapshot.hpp"
 void serve(Session& session) {
     std::cout<<"READY"<<std::endl;
     std::string line;
@@ -1397,6 +1400,19 @@ void serve(Session& session) {
             session.rewind(0);
             session.stages[0]->visual=std::move(next);
             std::cout<<"OK "<<count<<std::endl;
+            continue;
+        }
+        if (state_test && (cmd=="SW" || cmd=="SL") && pending.empty()) {
+            std::string key, ids;
+            const bool load=cmd=="SL";
+            bool ok=(in>>key>>ids) && end(in) && (load || prompt_ready) &&
+                snapshot::transfer(session,load,key,ids,args_saved);
+            if (ok && load) {
+                prompt_ready=true;
+                attempts=session.draft->attempts;
+                accepted=session.draft->accepted;
+            }
+            std::cout<<(ok?"OK ":"MISS ")<<session.tokens.size()<<std::endl;
             continue;
         }
         if (cmd=="R" && end(in)) {
