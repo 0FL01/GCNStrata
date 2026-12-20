@@ -75,6 +75,13 @@ struct Layer {
     const void* get(const std::string& suffix) {
         auto key = prefix + suffix;
         const size_t n = model.bytes(key);
+        if (q8i::enabled && (suffix == "gdp_q.weight" || suffix == "gdp_k.weight" || suffix == "gdp_v.weight")) {
+            if (!model.is_q8(key) || n % 34) throw std::runtime_error("invalid GDP matrix: " + key);
+            auto v = q8i::pack_gdp(model.data(key), n);
+            void* p = reserve(v.size());
+            HIP_OK(hipMemcpy(p, v.data(), v.size(), hipMemcpyHostToDevice));
+            return p;
+        }
         void* p = reserve(n);
         if (q8i::enabled && model.is_q8(key) && key != "token_embd.weight" && key != "output.weight") {
             const auto& shape = model.shape(key);

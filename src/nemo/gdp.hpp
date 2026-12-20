@@ -314,7 +314,7 @@ struct GDP {
 
     void run(const float* x, float* y, int /*pos*/, hipStream_t s) {
         using namespace gdp_detail;
-        if (fuse_projection) {
+        if (fuse_projection || q8i::enabled) {
             if (q8i::enabled) {
                 project<4, true><<<integer_rows / q8i::fused_rows, 512, 0, s>>>(
                     wq, wk, wv, wd, wb, wg, reinterpret_cast<const plane_detail::Inputs*>(x),
@@ -359,9 +359,10 @@ struct GDP {
         float* d = prepared + n * channels;
         float* b = d + n * heads;
         float* g = b + n * steps * heads;
-        q8_batch(wq, x, raw, 3072, nq, n, s);
-        q8_batch(wk, x, raw + n * nq, 3072, nk, n, s);
-        q8_batch(wv, x, raw + n * (nq + nk), 3072, steps * nv, n, s);
+        auto input = q8i::enabled ? q8i::packed_batch : q8_batch;
+        input(wq, x, raw, 3072, nq, n, s);
+        input(wk, x, raw + n * nq, 3072, nk, n, s);
+        input(wv, x, raw + n * (nq + nk), 3072, steps * nv, n, s);
         q8_batch(wd, x, d, 3072, heads, n, s);
         q8_batch(wb, x, b, 3072, steps * heads, n, s);
         q8_batch(wg, x, g, 3072, nv, n, s);

@@ -44,7 +44,8 @@ __global__ void project(const void* wq, const void* wk, const void* wv,
     }
 
     if constexpr (Integer) {
-        q8i::fused(w, x, y, count, base);
+        if (blockIdx.x * q8i::fused_rows < channels) q8i::fused<true>(w, x, y, count, base);
+        else q8i::fused(w, x, y, count, base);
         return;
     }
     // Each matrix has its own scale tail; base is now matrix-relative.

@@ -18,6 +18,8 @@ const bool enabled = planes && [] {
 using I = int __attribute__((ext_vector_type(4)));
 using F = float __attribute__((ext_vector_type(4)));
 
+#include "gdp_packed.hpp"
+
 // Host conversion from GGUF Q8_0 rows (34-byte blocks, row-major).
 inline std::vector<unsigned char> convert(const void* raw, size_t bytes, size_t in, size_t out) {
     if (!in || in % 32 || bytes != out * (in / 32) * 34) throw std::runtime_error("invalid Q8 extent for q8i");
@@ -56,7 +58,7 @@ __device__ __forceinline__ float update(I lo, I hi, float dw, I a0, I a1, float 
 
 // G32 projection with in-kernel activation encoding into LDS. T tokens per
 // CTA, 2*W rows per CTA (W waves, two 32-lane row groups per wave).
-template<int T, int K, int W>
+template<int T, int K, int W, bool Packed = false>
 __device__ __forceinline__ void panel_rows(const I* __restrict__ w, const F* __restrict__ x, float* __restrict__ y, int M, int n, int base) {
     constexpr int P = 32, B = K * T;
     __shared__ I a[2 * B];
@@ -75,8 +77,12 @@ __device__ __forceinline__ void panel_rows(const I* __restrict__ w, const F* __r
 #pragma unroll 4
     for (int k = L; k < K; k += P) {
         const int j = r * K + k;
-        const I lo = w[j], hi = w[j + S];
-        const float dw = __half2float(reinterpret_cast<const __half*>(w + 2 * S)[j]);
+        I lo, hi; float dw;
+        if constexpr (Packed) unpack(w, j, S, lo, hi, dw);
+        else {
+            lo = w[j]; hi = w[j + S];
+            dw = __half2float(reinterpret_cast<const __half*>(w + 2 * S)[j]);
+        }
 #pragma unroll
         for (int t = 0; t < T; ++t) {
             const int i = k + t * K;
@@ -92,10 +98,10 @@ __device__ __forceinline__ void panel_rows(const I* __restrict__ w, const F* __r
 }
 
 
-template<int T, int K, int W>
+template<int T, int K, int W, bool Packed = false>
 __global__ void __launch_bounds__(64 * W)
 panel(const I* w, const F* x, float* y, int M, int n) {
-    panel_rows<T, K, W>(w, x, y, M, n, blockIdx.x * (2 * W));
+    panel_rows<T, K, W, Packed>(w, x, y, M, n, blockIdx.x * (2 * W));
 }
 
 // Single token, prefetching variant: each lane loads its first P weight blocks
@@ -156,8 +162,9 @@ void launch_prefetch(const void* w, const float* x, float* y, int out, hipStream
 // Matrix selection is CTA-uniform. All lanes must participate in LDS packing,
 // including those in the last CTA that will not write a row.
 constexpr int fused_rows = 16;
+template<bool Packed = false>
 __device__ __forceinline__ void fused(const void* w, const void* x, float* y, int M, int base) {
-    panel_rows<1, 96, fused_rows / 2>(static_cast<const I*>(w), static_cast<const F*>(x), y, M, 1, base);
+    panel_rows<1, 96, fused_rows / 2, Packed>(static_cast<const I*>(w), static_cast<const F*>(x), y, M, 1, base);
 }
 
 // Batch path: encode once into a per-stream workspace, then 32 lanes x
@@ -191,7 +198,7 @@ __device__ __forceinline__ float scatter(float* v, int l) {
 }
 
 constexpr int batch_rows = 2, batch_tokens = 16, batch_threads = 256;
-template<bool Full>
+template<bool Full, bool Packed = false>
 __global__ void __launch_bounds__(batch_threads)
 batch(const I* __restrict__ w, const I* __restrict__ a, float* __restrict__ y, int B, int M, int n) {
     constexpr int G = 32, R = batch_rows, T = batch_tokens, N = batch_threads, H = T * G, U = R * T;
@@ -209,6 +216,10 @@ batch(const I* __restrict__ w, const I* __restrict__ a, float* __restrict__ y, i
             int j = (row + r) * B + b + l;
             const bool valid = Full || b + l < B;
             if (!valid) j = 0;
+            if constexpr (Packed) {
+                unpack(w, j, S, u[r], v[r], dw[r]);
+                continue;
+            }
             u[r] = w[j];
             v[r] = w[j + S];
             dw[r] = valid ? __half2float(reinterpret_cast<const __half*>(w + 2 * S)[j]) : 0.f;
@@ -252,10 +263,10 @@ inline unsigned* workspace(hipStream_t s) {
     return p;
 }
 
-template<int T, int K, int W>
+template<int T, int K, int W, bool Packed = false>
 void launch_panel(const void* w, const float* x, float* y, int out, int n, hipStream_t s) {
     constexpr int R = W * 2;
-    panel<T, K, W><<<dim3((out + R - 1) / R, (n + T - 1) / T), 64 * W, 0, s>>>(
+    panel<T, K, W, Packed><<<dim3((out + R - 1) / R, (n + T - 1) / T), 64 * W, 0, s>>>(
         static_cast<const I*>(w), reinterpret_cast<const F*>(x), y, out, n);
 }
 
@@ -328,5 +339,14 @@ void project(const void* w, const float* x, float* y, int in, int out, int n, hi
         case 384: return dispatch_tokens<384, 8>(w, x, y, out, n, s);
     }
     throw std::runtime_error("unsupported q8i input width " + std::to_string(in));
+}
+// GDP always has 96 G32 blocks and a whole number of 16-row tiles.
+void packed_batch(const void* w, const float* x, float* y, int in, int out, int n, hipStream_t s) {
+    if (in != 3072 || out % 16 || n > max_rows) throw std::runtime_error("invalid packed GDP extent");
+    if (n < 16) return launch_panel<4, 96, 8, true>(w, x, y, out, n, s);
+    unsigned* a = workspace(s);
+    encode<<<n * 6, 128, 0, s>>>(reinterpret_cast<const F*>(x), a, n * 96);
+    (n % batch_tokens == 0 ? batch<true, true> : batch<false, true>)<<<dim3(out / 16, (n + 15) / 16), batch_threads, 0, s>>>(
+        static_cast<const I*>(w), reinterpret_cast<const I*>(a), y, 96, out, n);
 }
 } // namespace q8i
