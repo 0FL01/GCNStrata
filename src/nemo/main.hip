@@ -1380,7 +1380,9 @@ bool number(std::istringstream& in, T& value) {
     return (in>>value) && (in.eof() || std::isspace(char(in.peek()),in.getloc()));
 }
 #include "snapshot.hpp"
+#include "ram_cache.hpp"
 void serve(Session& session) {
+    RamCache ram(session);
     std::cout<<"READY"<<std::endl;
     std::string line;
     Tokens pending;
@@ -1427,6 +1429,7 @@ void serve(Session& session) {
             continue;
         }
         if (cmd=="R" && end(in)) {
+            ram.entries.clear();
             pending.clear();
             prompt_ready=false;
             args_saved=false;
@@ -1477,7 +1480,7 @@ void serve(Session& session) {
             if (!ids.empty()) {
                 prompt_ready=false;
                 args_saved=false;
-                reused=session.begin_prompt(ids);
+                reused=ram.begin(ids);
                 // Only verified guesses count. Keep the adaptive window across prompts.
                 if (report) {
                     attempts=session.draft->attempts;
