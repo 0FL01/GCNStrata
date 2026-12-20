@@ -53,6 +53,10 @@ const int tile_rows = [] {
 }();
 constexpr size_t scratch_words = 32000000;
 #include "q8i.hpp"
+struct QBlockHost { uint16_t d; signed char q[32]; };
+static_assert(sizeof(QBlockHost)==34);
+inline float half_to_float(uint16_t h) { __half x; std::memcpy(&x,&h,2); return __half2float(x); }
+inline uint16_t float_to_half(float f) { __half x=__float2half(f); uint16_t h; std::memcpy(&h,&x,2); return h; }
 struct Layer {
     Model& model;
     std::string prefix;
@@ -72,18 +76,56 @@ struct Layer {
         HIP_OK(hipMalloc(&owned.back(), bytes));
         return owned.back();
     }
+    // D8 E lab: NEMO_FAKE_W=<bits> re-quantizes selected Q8_0 matrices to a
+    // symmetric <bits>-bit grid per 32-weight block (FP16 scale), stored back
+    // as Q8_0, to measure quality before writing packed kernels.
+    // NEMO_FAKE_W_SET: comma list of suffixes (default gdp_q,gdp_k,gdp_v).
+    static bool fake_match(const std::string& key) {
+        const char* bits=std::getenv("NEMO_FAKE_W"); if (!bits) return false;
+        std::string set=std::getenv("NEMO_FAKE_W_SET")?std::getenv("NEMO_FAKE_W_SET"):"gdp_q.weight,gdp_k.weight,gdp_v.weight";
+        const char* layers=std::getenv("NEMO_FAKE_W_LAYERS"); // optional "a-b" block range
+        if (layers) {
+            int a=-1,b=-1; std::sscanf(layers,"%d-%d",&a,&b);
+            int blk=-1; std::sscanf(key.c_str(),"blk.%d.",&blk);
+            if (blk<a || blk>b) return false;
+        }
+        size_t at=0;
+        while (at<set.size()) {
+            size_t end=set.find(',',at); if (end==std::string::npos) end=set.size();
+            std::string suf=set.substr(at,end-at);
+            if (key.size()>=suf.size() && key.compare(key.size()-suf.size(),suf.size(),suf)==0) return true;
+            at=end+1;
+        }
+        return false;
+    }
+    static const void* fake_quant(const void* src,size_t n,std::vector<unsigned char>& buf) {
+        const int levels=(1<<(std::atoi(std::getenv("NEMO_FAKE_W"))-1))-1;
+        buf.assign(static_cast<const unsigned char*>(src),static_cast<const unsigned char*>(src)+n);
+        auto* b=reinterpret_cast<QBlockHost*>(buf.data());
+        for (size_t i=0;i<n/sizeof(QBlockHost);++i) {
+            const float d=half_to_float(b[i].d); float amax=0;
+            for (int j=0;j<32;++j) amax=std::max(amax,std::fabs(d*b[i].q[j]));
+            const float s=amax>0?amax/levels:1.f; const uint16_t hs=float_to_half(s); const float sh=half_to_float(hs);
+            for (int j=0;j<32;++j) { int q=int(std::lrint(d*b[i].q[j]/sh)); b[i].q[j]=(signed char)std::max(-levels,std::min(levels,q)); }
+            b[i].d=hs;
+        }
+        static int said=0; if (said++<4) std::fprintf(stderr,"fake_w levels=%d bytes=%zu\n",levels,n);
+        return buf.data();
+    }
     const void* get(const std::string& suffix) {
         auto key = prefix + suffix;
         const size_t n = model.bytes(key);
         void* p = reserve(n);
+        std::vector<unsigned char> fake;
+        const void* src = model.is_q8(key) && fake_match(key) ? fake_quant(model.data(key), n, fake) : model.data(key);
         if (q8i::enabled && model.is_q8(key) && key != "token_embd.weight" && key != "output.weight") {
             const auto& shape = model.shape(key);
             if (shape.size() != 2) throw std::runtime_error("expected Q8 matrix: " + key);
-            const auto v = q8i::convert(model.data(key), n, shape[0], shape[1]);
+            const auto v = q8i::convert(src, n, shape[0], shape[1]);
             HIP_OK(hipMemcpy(p, v.data(), n, hipMemcpyHostToDevice));
             return p;
         }
-        HIP_OK(hipMemcpy(p, model.data(key), n, hipMemcpyHostToDevice));
+        HIP_OK(hipMemcpy(p, src, n, hipMemcpyHostToDevice));
         if (planes && model.is_q8(key) && key != "token_embd.weight") {
             const auto& shape = model.shape(key);
             if (shape.size() != 2) throw std::runtime_error("expected Q8 matrix: " + key);
