@@ -37,6 +37,7 @@ struct RamCache {
         std::vector<std::shared_ptr<Rows>> rows;
         std::vector<Point> points;
         int hits=0;
+        uint64_t seal=0;
         const int* tokens() const { return reinterpret_cast<const int*>(ids->p); }
     };
     using Entry=std::shared_ptr<Branch>;
@@ -47,10 +48,38 @@ struct RamCache {
     int lcp=0,source=0;
     RamRadix<Branch> radix;
     void clear() { radix.roots.clear(); entries.clear(); }
+    uint64_t identity(const Branch& b) const {
+        std::vector<uint64_t> meta={uint64_t(b.n),hash(b.space.data(),b.space.size()),
+                                    hash(b.ids->p,b.ids->bytes),uint64_t(b.hits),b.points.size()};
+        for(auto& cp:b.points) {meta.push_back(cp.pos); meta.push_back(cp.sum);}
+        for(auto& r:b.rows) {
+            meta.push_back(r->lo); meta.push_back(r->hi);
+            meta.insert(meta.end(),r->offset.begin(),r->offset.end());
+            meta.insert(meta.end(),r->sum.begin(),r->sum.end());
+        }
+        return hash(meta.data(),meta.size()*sizeof(uint64_t));
+    }
+    bool valid(const Branch& b) const {
+        return b.n>0 && size_t(b.n)<=b.ids->bytes/4 && b.seal==identity(b);
+    }
+    // The radix borrows labels, never authority. Verify the complete exact
+    // prefix on the actual owner before sharing any state or installing it.
+    auto lookup(const Tokens& ids) {
+        auto m=radix.find(space,ids);
+        auto exact=[&](Branch* e,int n) {
+            return valid(*e) && e->space==space && n>0 && n<=e->n && size_t(n)<=ids.size() &&
+                   std::equal(ids.begin(),ids.begin()+n,e->tokens());
+        };
+        if((m.parent && !exact(m.parent,m.common)) ||
+           (m.donor && (m.index>=m.donor->points.size() || !exact(m.donor,m.donor->points[m.index].pos)))) {
+            clear(); return decltype(m){};
+        }
+        return m;
+    }
     void maintain() {
         auto now=Clock::now();
         for(auto it=entries.begin();it!=entries.end();) {
-            if(now-(*it)->touched>std::chrono::hours(2)) {radix.erase(*it); it=entries.erase(it); ++expired;}
+            if(now-(*it)->touched>std::chrono::hours(2)) {if(!valid(**it)) {clear();return;} radix.erase(*it); it=entries.erase(it); ++expired;}
             else ++it;
         }
         std::ifstream mem("/proc/meminfo");
@@ -92,6 +121,7 @@ struct RamCache {
             for(auto i=entries.begin();i!=entries.end();++i)
                 if(*i!=donor && (it==entries.end() || value(*i)<value(*it))) it=i;
             if(it==entries.end()) throw std::bad_alloc();
+            if(!valid(**it)) {clear();throw std::bad_alloc();}
             radix.erase(*it); entries.erase(it); ++evicted;
         }
         return std::make_shared<Slab>(n,used);
@@ -145,7 +175,7 @@ struct RamCache {
         auto b=std::make_shared<Branch>();
         b->space=space;
         b->n=s.tokens.size(); b->hits=s.draft->hits;
-        auto match=radix.find(space,s.tokens);
+        auto match=lookup(s.tokens);
         int backed=match.common;
         Entry parent=match.parent?match.parent->shared_from_this():nullptr;
         // Share whole immutable fragments. Never overwrite the tail of a
@@ -185,6 +215,7 @@ struct RamCache {
             std::sort(b->points.begin(),b->points.end(),[](auto& x,auto& y){return x.pos<y.pos;});
         } catch(const std::bad_alloc&) { return; } // unpublished
         // Allocation failure while mutating the index is fatal, not a miss.
+        b->seal=identity(*b);
         radix.insert(b);
         entries.push_back(b);
         if(parent && backed==parent->n) {
@@ -211,7 +242,7 @@ struct RamCache {
         for(auto& cp:s.snapshots) if(cp.pos<=common) active=std::max(active,cp.pos);
         Entry donor;
         Point best{};
-        auto match=radix.find(space,ids);
+        auto match=lookup(ids);
         lcp=std::max(lcp,match.common);
         // Replay saved per position exceeds transfer cost, so the deepest
         // exact endpoint dominates every shallower RAM candidate.
