@@ -1,6 +1,6 @@
-# Native NemoChonk text server
+# Native NemoChonk server
 
-Run from the repository root with Python 3 and the `regex` package. The only
+Run from the repository root with Python 3 and the `regex` package. By default the only
 model input is the native engine's MC Fidelity Nano GGUF, including its Tekken
 v15 vocabulary. No tokenizer sidecar, model download or GPU Python library is
 needed.
@@ -38,7 +38,7 @@ or unknown `NEMO_*` setting fails startup. Allow sufficient memlock for the
 ```
 
 - Public `GET /health` reports `status`, `loaded`, `model`, `max_context`,
-  `api_key` (boolean only) and `images: false`. It returns 503 during shutdown
+  `api_key` (boolean only) and `images` (whether Pixtral is enabled). It returns 503 during shutdown
   or after engine exit. Authenticated `GET /v1/status` adds `activity.in_flight`
   (preparing, queued and running jobs). Pause clients before maintenance; this is not a drain.
 - `GET /v1/models` reports `mistral-5-nano` (override via `--model-id`).
@@ -144,3 +144,75 @@ CPU-only tests (generated metadata, mock process and real loopback HTTP):
 ```sh
 python3 -B -m unittest discover -s tests -p 'test_nemo_serv*.py'
 ```
+
+## Optional resident Pixtral vision
+
+Use a separate Python 3.11+ environment. The CPU path tested on amude uses
+`numpy==2.5.5 pillow==13.0.0 opencv-python-headless==5.1.0.95 mistral-common==1.13.1 regex`.
+No Torch dependency for serving. Set `OPENBLAS_NUM_THREADS=14` before starting
+on the 16-core host. Allow about 3.2 GiB resident host weights plus scratch;
+CPU-only mode never allocates GPU memory. Large images can take tens of seconds
+or more. The text-only configuration does not import these dependencies.
+
+```sh
+python3 tools/nemo_oracle/import_vision.py /models/nemochonk-vision-8b1fcd46
+```
+
+This selects 276 BF16 tensors (3,339,231,232 payload bytes) from shard 3 of
+`mistralai/NemoChonk-Nano-95B-A7B-Preview` at `8b1fcd46eae2d962c3ccdab0d1dc929990ac2a07`.
+Expected `vision.safetensors` SHA-256, checked on load:
+`5eb0a9dbca72dbd8364ab90de951b0520884a5f26895bf6b3e005c5e605eddd1`.
+Pass `--vision /models/nemochonk-vision-8b1fcd46/vision.safetensors` or set the
+optional production JSON `vision` field to the absolute read-only mount path.
+The original MC Fidelity GGUF is still required. Use the matching engine with V support.
+
+In the OpenCode OpenAI-compatible provider, set the model entry under
+`provider.<provider>.models.mistral-5-nano` to include
+`"attachment": true, "modalities": {"input":["text","image"],"output":["text"]}`.
+Verify `/v1/models` lists `image` in `modalities.input`. User `content` arrays
+accept `{"type":"image_url","image_url":{"url":"data:image/png;base64,..."}}`
+interleaved with `{"type":"text","text":"..."}`. PNG/JPEG/WebP only, no network
+or file URLs, static images up to 16 MP, 16 images and 16,384 projected rows per
+request, within the 16 MiB request cap. The grid rounds up to 28-pixel cells after
+scaling the longest edge to at most 1540. Prompt usage includes all visual markers;
+`prompt_tokens_details.image_tokens` counts embedding rows only. For SSE use
+`stream_options.include_usage` for final `timings.vision_ms` (encode misses only)
+and `vision_cache_hits` (includes a retained native binding).
+
+A 64 MiB embedding LRU is keyed by source bytes, weights and preprocessing profile.
+The adapter also compares the ordered grid positions and digests before each P/K.
+A changed binding sends V (including V 0 on return to text), which discards the
+old native prefix, checkpoints and tentative proposals; unchanged images allow
+normal snapshot and delta reuse. Image data remains process-local in RAM.
+
+### Streamed GPU tower and engine protocol
+
+Build the optional adapter library on the gfx906 host (with ROCm rocBLAS and
+its gfx906 Tensile library installed):
+
+```sh
+/opt/rocm/bin/hipcc --offload-arch=gfx906 -O3 -shared -fPIC src/nemo/pixtral.hip -lrocblas -o pixtral.so
+```
+
+Set `--vision-gpu /absolute/path/pixtral.so` in addition to `--vision`, or
+`"vision_gpu":"/absolute/path/pixtral.so"` alongside `vision` in the operator
+JSON. Treat the library as executable code: only mount a trusted, qualified
+build read-only. This is not a request option. The adapter needs GPU access in
+the same device order as the engine. Without this option it remains CPU-only.
+On an embedding miss, <16 projected rows use CPU. Otherwise, inside the engine
+session lock, GPU 3 processes all 30 blocks using FP32 rocBLAS, BF16 weights
+streamed through two pinned host buffers, and 128-query attention tiles. CPU
+handles patches and projection. If the pool plus 256 MiB headroom cannot fit
+after BLAS startup, it falls back to CPU before changing the input. The pool
+is released on return (also on cancel), not the HIP process context or loaded
+kernels. A max-grid encode needs about 1.33 GiB transient plus runtime overhead.
+
+Private engine pipe: `V count\n` followed immediately by `count` binary records
+(no final newline). Each is one signed little-endian int32 absolute zero-based
+prompt position followed by 3072 little-endian FP32 elements. Positions must be
+unique, non-BOS, inside context, and correspond to token 10 on the next P/K.
+Maximum count 16384. `OK count\n` acknowledges atomic replacement and full
+rewind. Malformed binary framing terminates the child. `V 0\n` clears all rows.
+The adapter owns digest identity; it never sends K across a binding change.
+Unchanged bindings persist through P/K, C/X, snapshot recovery and decoding;
+R clears the token state, not the binding. Existing text-only clients need no V.

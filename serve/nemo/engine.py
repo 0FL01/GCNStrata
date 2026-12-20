@@ -156,6 +156,16 @@ class Engine:
             # The next P supplies a full prompt, allowing safe native prefix reuse.
             self.lock.release()
 
+    def bind_visual(self, identity, payload, count):
+        # Only called inside session(). A changed digest or position invalidates
+        # both mirrors, even when every placeholder ID is identical.
+        self._mirror = None
+        self.position = 0
+        if self._round_trip(payload, COMMAND_TIMEOUT_S) != f'OK {count}\n':
+            self.proc.kill()
+            raise EngineError()
+        self._visual = identity
+
     def _begin(self, ids):
         # Send only the suffix when most of the prompt is already the engine's
         # token list; the engine checks both checksums of what it keeps.

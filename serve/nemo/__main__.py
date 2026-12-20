@@ -70,17 +70,23 @@ def production_config(path):
         cfg = json.load(file, object_pairs_hook=unique_object)
     fixed = {'arch': 'nemo', 'exe': '/qualified-strata', 'model_name': 'mistral-5-nano',
              'context': 350000, 'bind': '0.0.0.0', 'port': 8080}
+    optional = {}
+    if isinstance(cfg, dict) and 'vision' in cfg:
+        optional['vision'] = cfg.pop('vision')
+    if 'vision' in optional and 'vision_gpu' in cfg:
+        optional['vision_gpu'] = cfg.pop('vision_gpu')
     if not isinstance(cfg, dict) or cfg.keys() != fixed.keys() | {'model'}:
         raise ValueError('invalid fields')
     for name, value in fixed.items():
         if type(cfg[name]) is not type(value) or cfg[name] != value:
             raise ValueError('invalid setting')
     model = cfg['model']
-    if (not isinstance(model, str) or not os.path.isabs(model) or model.startswith('//')
-            or model == '/' or os.path.normpath(model) != model or not model.isprintable()):
-        raise ValueError('invalid model path')
+    for path in (model, *optional.values()):
+        if (not isinstance(path, str) or not os.path.isabs(path) or path.startswith('//')
+                or path == '/' or os.path.normpath(path) != path or not path.isprintable()):
+            raise ValueError('invalid model path')
     return argparse.Namespace(model=model, engine=cfg['exe'], model_id=cfg['model_name'],
-                              ctx=cfg['context'], host=cfg['bind'], port=cfg['port'])
+                              ctx=cfg['context'], host=cfg['bind'], port=cfg['port'], **optional)
 
 
 def parse_args(argv=None):
@@ -88,6 +94,8 @@ def parse_args(argv=None):
                                      allow_abbrev=False, argument_default=argparse.SUPPRESS)
     parser.add_argument('--config', action='append', help='production JSON; use alone')
     parser.add_argument('--model')
+    parser.add_argument('--vision-gpu', help='trusted local Pixtral HIP shared library')
+    parser.add_argument('--vision', help='pinned Pixtral safetensors (CPU)')
     parser.add_argument('--engine')
     parser.add_argument('--ctx', type=int)
     parser.add_argument('--host')
@@ -113,6 +121,8 @@ def parse_args(argv=None):
         args.log_progress = True
         return args, [key]
 
+    if hasattr(args, 'vision_gpu') and not hasattr(args, 'vision'):
+        parser.error('--vision-gpu requires --vision')
     if not hasattr(args, 'model') or not hasattr(args, 'engine'):
         parser.error('provide --model and --engine or --config')
     defaults = dict(ctx=8192, host='127.0.0.1', port=8080, model_id='mistral-5-nano',
@@ -149,6 +159,11 @@ def main():
         tok = Tekken(args.model)
         with closing(Engine(args.engine, args.model, args.ctx)) as engine:
             with StrataServer((args.host, args.port), engine, tok, args.model_id, keys) as server:
+                if getattr(args, 'vision', None):
+                    from .vision import Vision
+                    if [tok.special[k] for k in ('[IMG]', '[IMG_BREAK]', '[IMG_END]')] != [10, 12, 13]:
+                        raise ValueError('incompatible image tokens')
+                    server.vision = Vision(args.vision, getattr(args, 'vision_gpu', None))
                 if getattr(args, 'log_progress', False):
                     server.log_progress = ProgressLog()
                 print(f'NemoChonk ready on port {server.server_port}', file=sys.stderr, flush=True)

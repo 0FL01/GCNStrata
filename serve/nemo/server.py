@@ -29,6 +29,7 @@ class Server(ThreadingHTTPServer):
     daemon_threads = False
 
     def __init__(self, address, engine, tok, model, keys=()):
+        self.vision = None
         self.engine = engine
         self.tok = tok
         self.model = model
@@ -50,7 +51,7 @@ class Server(ThreadingHTTPServer):
         loaded = self.engine.proc.poll() is None and not self.stopping.is_set()
         return {'status': 'ok' if loaded else 'unavailable', 'loaded': loaded,
                 'model': self.model, 'max_context': self.engine.ctx,
-                'api_key': bool(self.keys), 'images': False}
+                'api_key': bool(self.keys), 'images': self.vision is not None}
 
     @contextmanager
     def slot(self, check, progress):
@@ -244,14 +245,16 @@ class Handler(BaseHTTPRequestHandler):
                 if not self.server.health()['loaded']:
                     self.error(503, 'the engine is not running')
                     return
-                self.reply({'total_slots': 1, 'model_alias': self.server.model, 'modalities': {'vision': False},
+                self.reply({'total_slots': 1, 'model_alias': self.server.model, 'modalities': {'vision': self.server.vision is not None},
                             'default_generation_settings': {'n_ctx': self.server.engine.ctx,
                                                             'params': {**SAMPLING_DEFAULTS, 'n_predict': -1}}})
             elif path == '/metrics':
                 self.reply(self.server.metrics())
             elif path in ('/models', '/v1/models'):
                 self.reply({'object': 'list', 'data': [{'id': self.server.model, 'object': 'model',
-                            'created': 0, 'owned_by': 'strata', 'context_length': self.server.engine.ctx}]})
+                            'created': 0, 'owned_by': 'strata',
+                            'modalities': {'input': ['text', 'image'] if self.server.vision else ['text'],
+                                           'output': ['text']}, 'context_length': self.server.engine.ctx}]})
             else:
                 self.error(404, 'not found')
 
@@ -271,7 +274,8 @@ class Handler(BaseHTTPRequestHandler):
     def prepare(self):
         request = self.body()
         require(request.get('model', self.server.model) == self.server.model, 'unknown model')
-        ids = render(self.server.tok, request, self.server.engine.ctx)
+        self.images = [] if self.server.vision else None
+        ids = render(self.server.tok, request, self.server.engine.ctx, self.images)
         settings = options(request, self.server.engine.ctx, len(ids))
         self.job_id = 'chatcmpl-' + uuid.uuid4().hex
         self.cancel = threading.Event()
@@ -421,6 +425,9 @@ class Handler(BaseHTTPRequestHandler):
         queued_at = time.monotonic()
         with self.keepalive(), self.server.slot(self.check, progress) as engine:
             progress.start(queued_at)
+            visual = hits = ms = 0
+            if self.server.vision:
+                visual, hits, ms = self.server.vision.bind(engine, self.images, self.check)
             previous = engine.position
             started = time.monotonic()
             reused = engine.prefill(ids, self.check, progress.more)
@@ -462,6 +469,9 @@ class Handler(BaseHTTPRequestHandler):
         usage = {'prompt_tokens': len(ids), 'completion_tokens': count, 'total_tokens': len(ids) + count,
                  'prompt_tokens_details': {'cached_tokens': reused},
                  'completion_tokens_details': {'reasoning_tokens': output.reasoning_tokens}}
+        if visual:
+            timings.update(vision_ms=ms, vision_cache_hits=hits)
+            usage['prompt_tokens_details']['image_tokens'] = visual
         if stream:
             emit({}, finish)
             if include_usage:

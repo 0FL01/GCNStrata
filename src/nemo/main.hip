@@ -375,7 +375,20 @@ inline void move_rows(float* dst, const float* src, size_t floats, hipMemcpyKind
         HIP_OK(hipGetLastError());
     } else HIP_OK(hipMemcpyAsync(dst,src,floats*4,kind,s));
 }
+// Absolute prompt positions only. V replaces the entire binding after a
+// canonical rewind, so no snapshot can cross image identities.
+struct VisualRows {
+    std::map<int,std::array<float,width>> rows;
+    void overlay(float* dst,int pos,int n,int streams,hipStream_t stream) const {
+        if (rows.empty() || pos>rows.rbegin()->first) return;
+        for (auto it=rows.lower_bound(pos);it!=rows.end() && it->first<pos+n;++it)
+            for (int j=0;j<streams;++j)
+                HIP_OK(hipMemcpyAsync(dst+((it->first-pos)*streams+j)*width,it->second.data(),
+                                      width*sizeof(float),hipMemcpyHostToDevice,stream));
+    }
+};
 struct Stage {
+    VisualRows visual;
     int device;
     hipStream_t stream{};
     Layer global;
@@ -542,6 +555,7 @@ struct Stage {
         if (!device) {
             HIP_OK(hipMemcpyAsync(ids,tokens,n*sizeof(int),hipMemcpyHostToDevice,s));
             embedding<<<dim3(12,n),256,0,s>>>(table,ids,r);
+            visual.overlay(r,pos,n,3,s);
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"embed",-1,r+t*wide,wide,s);
         } else move_rows(r,input,size_t(n)*wide,hipMemcpyHostToDevice,s);
         for (auto& b : blocks) b->run(r,pos,n,s,n==1 ? fork.get() : nullptr,n==1 ? fused() : nullptr);
@@ -1396,6 +1410,27 @@ void serve(Session& session) {
     while (std::getline(std::cin,line)) {
         std::istringstream in(line); std::string cmd; in>>cmd;
         if (cmd=="Q" && end(in)) break;
+        // V count LF, then count little-endian (int32 position, float32[3072]) records.
+        // Only the trusted adapter writes this pipe. Fail closed on framing errors.
+        if (cmd=="V") {
+            int count;
+            if (!number(in,count) || !end(in) || count<0 || count>16384 || count>=session.ctx)
+                throw std::runtime_error("invalid visual count");
+            VisualRows next;
+            for (int i=0;i<count;++i) {
+                int pos;
+                if (!std::cin.read(reinterpret_cast<char*>(&pos),4) || pos<1 || pos>=session.ctx ||
+                    !next.rows.emplace(pos,std::array<float,width>{}).second ||
+                    !std::cin.read(reinterpret_cast<char*>(next.rows.at(pos).data()),width*4))
+                    throw std::runtime_error("invalid visual row");
+            }
+            pending.clear();
+            prompt_ready=args_saved=false;
+            session.rewind(0);
+            session.stages[0]->visual=std::move(next);
+            std::cout<<"OK "<<count<<std::endl;
+            continue;
+        }
         if (cmd=="R" && end(in)) {
             pending.clear();
             prompt_ready=false;
@@ -1441,6 +1476,8 @@ void serve(Session& session) {
                 if (!number(in,id) || id<0 || id>=vocab || int(ids.size())>=session.ctx) { valid=false; break; }
                 ids.push_back(id);
             }
+            for (const auto& row:session.stages[0]->visual.rows)
+                if (row.first>=int(ids.size()) || ids[row.first]!=10) { valid=false; break; }
             if (!valid) ids.clear();
             if (!ids.empty()) {
                 prompt_ready=false;
