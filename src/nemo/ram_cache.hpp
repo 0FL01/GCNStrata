@@ -1,5 +1,6 @@
 // Included after Session. One cache per serving graph: model, arithmetic,
 // layout and device ownership cannot change during its lifetime.
+#include "ram_radix.hpp"
 struct RamCache {
     using Clock=snapshot::Clock;
     struct Slab {
@@ -27,7 +28,7 @@ struct RamCache {
         Memory data;
         uint64_t sum;
     };
-    struct Branch {
+    struct Branch : std::enable_shared_from_this<Branch> {
         std::string space;
         Clock::time_point touched=Clock::now();
         int uses=0;
@@ -36,10 +37,7 @@ struct RamCache {
         std::vector<std::shared_ptr<Rows>> rows;
         std::vector<Point> points;
         int hits=0;
-        int common(const Tokens& t) const {
-            auto a=reinterpret_cast<const int*>(ids->p);
-            return std::mismatch(a,a+std::min(n,int(t.size())),t.begin()).first-a;
-        }
+        const int* tokens() const { return reinterpret_cast<const int*>(ids->p); }
     };
     using Entry=std::shared_ptr<Branch>;
     Session& s;
@@ -47,16 +45,18 @@ struct RamCache {
     size_t evicted=0,expired=0,pressure=0;
     double save_ms=0,restore_ms=0;
     int lcp=0,source=0;
+    RamRadix<Branch> radix;
+    void clear() { radix.roots.clear(); entries.clear(); }
     void maintain() {
         auto now=Clock::now();
         for(auto it=entries.begin();it!=entries.end();) {
-            if(now-(*it)->touched>std::chrono::hours(2)) {it=entries.erase(it); ++expired;}
+            if(now-(*it)->touched>std::chrono::hours(2)) {radix.erase(*it); it=entries.erase(it); ++expired;}
             else ++it;
         }
         std::ifstream mem("/proc/meminfo");
         std::string key,unit; size_t kb;
         while(mem>>key>>kb>>unit) if(key=="MemAvailable:") {
-            if(kb<(12u<<20)) {pressure+=entries.size(); entries.clear();}
+            if(kb<(12u<<20)) {pressure+=entries.size(); clear();}
             break;
         }
     }
@@ -88,7 +88,7 @@ struct RamCache {
             for(auto i=entries.begin();i!=entries.end();++i)
                 if(*i!=donor && (it==entries.end() || value(*i)<value(*it))) it=i;
             if(it==entries.end()) throw std::bad_alloc();
-            entries.erase(it); ++evicted;
+            radix.erase(*it); entries.erase(it); ++evicted;
         }
         return std::make_shared<Slab>(n,used);
     }
@@ -141,13 +141,9 @@ struct RamCache {
         auto b=std::make_shared<Branch>();
         b->space=space;
         b->n=s.tokens.size(); b->hits=s.draft->hits;
-        int backed=0;
-        Entry parent;
-        for(auto& e:entries) {
-            if(e->space!=space) continue;
-            int k=e->common(s.tokens);
-            if(k>backed) {parent=e; backed=k;}
-        }
+        auto match=radix.find(space,s.tokens);
+        int backed=match.common;
+        Entry parent=match.parent?match.parent->shared_from_this():nullptr;
         // Share whole immutable fragments. Never overwrite the tail of a
         // sibling, even if the new branch ends inside that fragment.
         int start=0;
@@ -182,12 +178,15 @@ struct RamCache {
                 b->rows.push_back(r); lo=r->hi;
             }
             transfer(*b,start,b->n,false);
-            entries.push_back(b);
-            if(parent && backed==parent->n) {
-                auto it=std::find(entries.begin(),entries.end(),parent);
-                if(it!=entries.end()) entries.erase(it);
-            }
-        } catch(const std::bad_alloc&) { /* unpublished; active graph intact */ }
+            std::sort(b->points.begin(),b->points.end(),[](auto& x,auto& y){return x.pos<y.pos;});
+        } catch(const std::bad_alloc&) { return; } // unpublished
+        // Allocation failure while mutating the index is fatal, not a miss.
+        radix.insert(b);
+        entries.push_back(b);
+        if(parent && backed==parent->n) {
+            auto it=std::find(entries.begin(),entries.end(),parent);
+            if(it!=entries.end()) {radix.erase(*it); entries.erase(it);}
+        }
     }
     void policy() {
         // Reconstruct the exact finite lexical window from committed IDs.
@@ -208,14 +207,14 @@ struct RamCache {
         for(auto& cp:s.snapshots) if(cp.pos<=common) active=std::max(active,cp.pos);
         Entry donor;
         Point best{};
-        double gain=0;
-        for(auto& e:entries) {
-            if(e->space!=space) continue;
-            int k=e->common(ids); lcp=std::max(lcp,k);
-            for(auto& p:e->points) if(p.pos<=k) {
-                double us=(p.pos-active)*510.-std::max(0,p.pos-common)*0.424-2500.;
-                if(us>gain) {gain=us; best=p; donor=e;}
-            }
+        auto match=radix.find(space,ids);
+        lcp=std::max(lcp,match.common);
+        // Replay saved per position exceeds transfer cost, so the deepest
+        // exact endpoint dominates every shallower RAM candidate.
+        if(match.donor) {
+            best=match.donor->points[match.index];
+            double us=(best.pos-active)*510.-std::max(0,best.pos-common)*0.424-2500.;
+            if(us>0) donor=match.donor->shared_from_this();
         }
         auto start=Clock::now();
         if(donor || active!=int(s.tokens.size())) park(donor);

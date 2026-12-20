@@ -1461,7 +1461,7 @@ void serve(Session& session) {
             continue;
         }
         if (cmd=="R" && end(in)) {
-            ram.entries.clear();
+            ram.clear();
             pending.clear();
             prompt_ready=false;
             args_saved=false;
