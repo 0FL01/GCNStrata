@@ -118,6 +118,10 @@ Live OpenCode runs cannot be paired: the server's random tool-call ids enter the
 
 Specialised n=2..8 kernels (branch `research/nemo-d7-smallbatch`) are bitwise exact vs sequential decode; best forward ratios 1.30/1.52/1.75× for n=2/3/4 at 90K vs a pipelined +8% break-even of ≤1.15–1.17× for n=2. Generic path was 2.08×. Copy-burst hybrids ≈+2.5% ceiling on the 32-request workload. Resume criteria in the D7 goal.
 
+### H-nemo-d9-ram-cache — deployed
+
+[D9 goal](2026-12-20-nemo-d9.md). Engine-side multi-session RAM state cache (radix over token streams, shared 2K fragments, sparse checkpoints, cost planner, credential-scoped namespace), 32 GiB budget. Deployed `nemo-mc-d98f9e15-20261220-d9` (`4a228342`). OCM-21 replay computed tokens −43.6%, prefill 102.0 → 62.7 s, TTFT p50 4.39 → 2.70 s; cold paths equal to D8; 350K switch 0.92 s, live OpenCode return 35–55 ms; outputs identical to D8. D8 (`a307dabe`, 500K E4M3 KV + native vision) precedes it, see [D8 goal](2026-12-20-nemo-d8.md).
+
 ## Qwen4 decision ledger (previous objective)
 
 
