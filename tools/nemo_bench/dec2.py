@@ -39,6 +39,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument('model'); ap.add_argument('binary'); ap.add_argument('tag')
 ap.add_argument('sizes'); ap.add_argument('tokens', type=int)
 ap.add_argument('--cold', action='store_true', help='reset before every prompt (no prefix reuse)')
+ap.add_argument('--snapshots', help='private cache under lab scratch; disables prefix reuse')
 ap.add_argument('--store', help='append results to this JSONL store as well')
 ap.add_argument('--ctx', type=int, default=int(os.getenv('DEC_CTX', '350000')))
 args = ap.parse_args()
@@ -46,6 +47,12 @@ greedy = os.getenv('GREEDY') == '1'; api = os.getenv('APIMODE') == '1'
 mode = 'greedy' if greedy else 'api' if api else 'b3'
 tok = Tekken(args.model); clock = time.perf_counter
 elf = hashlib.sha256(Path(args.binary).read_bytes()).hexdigest()
+cache = None
+if args.snapshots:
+    if args.cold or not os.environ.get('STRATA_PROGRESS'):
+        ap.error('--snapshots requires a lab lease and conflicts with --cold')
+    from snapcache import Cache
+    cache = Cache(args.snapshots, args.model, elf, args.ctx)
 env = {k: v for k, v in sorted(os.environ.items()) if k.startswith('NEMO_')}
 
 def template(u):
@@ -92,11 +99,24 @@ out_f = open(args.store, 'a') if args.store else None
 prev = None
 try:
     for n, ids in plan:
-        reuse = not args.cold and prev is not None and is_prefix(prev, ids) and len(prev) >= 4096
+        reuse = not cache and not args.cold and prev is not None and is_prefix(prev, ids) and len(prev) >= 4096
         if not reuse:
             assert e._round_trip(b'R\n', 30) == 'OK\n'
             e._mirror = None
-        t = clock(); reused = e.prefill(ids, lambda: None); pp = clock() - t
+        t = clock()
+        restored = cache is not None and cache.transfer(e, ids)
+        lookup = clock() - t if cache else None
+        saved = save_s = None
+        if restored:
+            reused, pp = len(ids), None
+        else:
+            t = clock()
+            reused = e.prefill(ids, lambda: None)
+            pp = clock() - t
+            if cache:
+                t = clock()
+                saved = cache.transfer(e, ids, save=True)
+                save_s = clock() - t
         computed = len(ids) - reused
         rng = random.Random(1234); seed = rng.getrandbits(63)
         a0 = e.drafts_accepted; o0 = e.drafts_offered; lat = []; hit = []; out = []
@@ -110,14 +130,19 @@ try:
         H = [l for l, h in zip(lat, hit) if h == (1, 1)]; M = [l for l, h in zip(lat, hit) if h == (0, 1)]; U = [l for l, h in zip(lat, hit) if h[1] == 0]
         f = lambda v: round(1000 * st.mean(v), 3) if v else None
         row = dict(tag=args.tag, n=len(ids), prompt=str(n), prompt_sha256=digests[str(n)],
-                   prefill_mode='cold' if reused == 0 else 'prefix-reuse', reused=reused, computed=computed,
-                   pp=round(len(ids) / pp, 1), pp_s=round(pp, 3), pp_computed_tps=round(computed / pp, 1) if computed else None,
+                   prefill_mode='restored' if restored else 'cold' if reused == 0 else 'prefix-reuse', reused=reused, computed=computed,
+                   pp=None if restored else round(len(ids) / pp, 1), pp_s=None if restored else round(pp, 3), pp_computed_tps=round(computed / pp, 1) if computed else None,
                    tokens=args.tokens, tps=round(args.tokens / dt, 2), ms=round(1000 * dt / args.tokens, 3),
                    hit_ms=f(H), miss_ms=f(M), nodraft_ms=f(U), nh=len(H), nm=len(M), nu=len(U),
                    hit_p50=round(1000 * st.median(H), 3) if H else None,
                    acc=round((e.drafts_accepted - a0) / max(1, e.drafts_offered - o0), 3),
                    digest=hash(tuple(out)) & 0xffffffff, out_sha256=hashlib.sha256(json.dumps(out).encode()).hexdigest(),
                    mono=[m0, m1], mode=mode, seed=1234, elf=elf, env=env, ctx=args.ctx, harness=VERSION)
+        if cache:
+            row.update(harness='dec2/snapshot1', snapshot_lookup_s=lookup, snapshot_save_s=save_s,
+                       snapshot_saved=saved, verdict_sha256=hashlib.sha256(json.dumps(hit).encode()).hexdigest())
+            with open(os.environ['STRATA_PROGRESS'], 'a') as progress:
+                print(args.tag, n, row['prefill_mode'], file=progress)
         line = json.dumps(row)
         print(line, flush=True)
         if out_f:
