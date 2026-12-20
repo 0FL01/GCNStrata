@@ -1517,7 +1517,10 @@ void serve(Session& session) {
                 reused=ram.begin(ids);
                 replay_ms=0;
                 session.anchors.clear();
-                if(ram.limit && session.stages[0]->visual.rows.empty() && int(ids.size())-reused>1024) {
+                // Off-grid checkpoints split the large prefill tiles. Keep
+                // D8's aligned schedule on long cold inputs; take adaptive
+                // anchors on shorter OCM prompts only, not active appends.
+                if(ram.limit && !reused && ids.size()<=32768 && session.stages[0]->visual.rows.empty() && ids.size()>1024) {
                     bool first=true;
                     int last=reused;
                     for(int i=0;i<int(ids.size())-256;++i) {

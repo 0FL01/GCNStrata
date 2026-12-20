@@ -218,6 +218,10 @@ struct RamCache {
     void park(const Entry& donor) try {
         maintain();
         if(!limit || paused || s.tokens.empty() || !s.stages[0]->visual.rows.empty()) return;
+        auto match=lookup(s.tokens);
+        // An unchanged committed tip is already recoverable. Do not copy
+        // IDs or re-publish its blocks just because the GPU is leaving it.
+        if(match.donor && match.donor->points[match.index].pos==int(s.tokens.size())) return;
         s.discard();
         const size_t count=s.snapshots.size();
         s.save(true);
@@ -229,7 +233,6 @@ struct RamCache {
         auto b=std::make_shared<Branch>();
         b->space=space;
         b->n=s.tokens.size(); b->hits=s.draft->hits;
-        auto match=lookup(s.tokens);
         int backed=match.common;
         Entry parent=match.parent?match.parent->shared_from_this():nullptr;
         // Share whole immutable fragments. Never overwrite the tail of a
@@ -353,6 +356,7 @@ struct RamCache {
         // Allocate all rewind storage before changing the GPU. An allocation
         // miss here is safe to retry via the active path; post-install errors
         // remain fatal because some GPU rows may already have changed.
+        auto prepare_start=Clock::now();
         std::unique_ptr<std::deque<Checkpoint>> prepared;
         if(donor) try {
             size_t bytes=4*(words+vocab+width);
@@ -369,8 +373,15 @@ struct RamCache {
             ++alloc_failures; donor.reset(); prepared.reset();
         }
         auto start=Clock::now();
-        if(donor || active!=int(s.tokens.size())) park(donor);
-        save_ms+=snapshot::elapsed(start)*1000;
+        double prepare_ms=1000*snapshot::elapsed(prepare_start);
+        // Adapter turns typically rewind the final generated suffix to a
+        // prompt/ARGS point and extend it. No independent lineage leaves
+        // the GPU. Keep substantial forks and rollbacks, not transient tails.
+        bool continuation=active && int(s.tokens.size())-active<=1024 && int(ids.size())>active;
+        if(donor || (!continuation && active!=int(s.tokens.size()))) {
+            park(donor);
+            save_ms+=snapshot::elapsed(start)*1000;
+        }
         start=Clock::now();
         source=donor?2:active?1:0;
         if(!donor) {
@@ -387,7 +398,7 @@ struct RamCache {
             s.draft->reset_policy(); s.draft->hits=donor->hits;
             s.split->ranked=false; s.observed=false;
         }
-        restore_ms=snapshot::elapsed(start)*1000;
+        restore_ms=prepare_ms+snapshot::elapsed(start)*1000;
         policy();
         return int(s.tokens.size());
     }

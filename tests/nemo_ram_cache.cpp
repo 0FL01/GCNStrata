@@ -76,6 +76,11 @@ int main(){
         ++failures; assert(c.lookup(old).donor && c.used==old_used && c.entries.size()==1);
     }
     assert(failures>15 && c.lookup(s.tokens).donor); c.limit=65<<20; c.clear();
+    s.tokens.assign(8192,1000); s.save(false); s.tokens.push_back(1);
+    Tokens extend(8192,1000); extend.push_back(2);
+    assert(c.begin(extend)==8192 && !c.used && !c.save_ms);
+    s.snapshots.clear(); c.park({}); auto tip=c.entries.front(); c.park({});
+    assert(c.entries.front()==tip); tip.reset(); c.clear();
     for(int fault=0;fault<4;++fault){
         c.clear(); s.tokens.assign(8192,1000); c.park({}); s.tokens.clear();
         auto& b=*c.entries.front(); Tokens ids(8192,1000);
