@@ -189,6 +189,13 @@ struct Residual {
     void add(float* r, const float* y, hipStream_t s, int n) { update<<<dim3(12,n),256,0,s>>>(r,y,write,retain); }
 };
 
+struct GV {
+ hipEvent_t ev[256]; const char* names[256]; int n=0,allocated=0;
+ void add(const char* label,hipStream_t s){if(n==allocated){HIP_OK(hipEventCreate(&ev[allocated]));++allocated;} names[n]=label;HIP_OK(hipEventRecord(ev[n++],s));}
+ void end(const char* tag,int pos){std::ostringstream out; out<<"GV "<<tag<<" "<<pos; for(int i=1;i<n;i++){float ms; HIP_OK(hipEventElapsedTime(&ms,ev[i-1],ev[i]));out<<" "<<names[i]<<"="<<ms*1000;}fprintf(stderr,"%s\n",out.str().c_str());n=0;}
+} gv0,gvm,gvr;
+thread_local GV *gv=nullptr;
+#define GT(x) if(gv)gv->add(x,s)
 #include "gdp.hpp"
 #include "dsa.hpp"
 #include "moe.hpp"
@@ -259,27 +266,30 @@ struct Block {
     void step(float* r, int pos, hipStream_t s, Fork* fork, Pending& p) {
         if (mixer) {
             pending_norm(r,p,mixer->read,mixer->gain,x,moe?sc_read:nullptr,moe?sc_gain:nullptr,shortcut,s);
+            GT("norm");
             if (moe && fork) {
                 HIP_OK(hipGetLastError());
                 HIP_OK(hipEventRecord(fork->ready,s));
                 HIP_OK(hipStreamWaitEvent(fork->stream,fork->ready,0));
+                if(gv)gvr.add("start",fork->stream);
                 moe->route(shortcut,fork->stream);
+                if(gv)gvr.add("route",fork->stream);
                 HIP_OK(hipGetLastError());
                 HIP_OK(hipEventRecord(fork->done,fork->stream));
             }
-            if (gdp) gdp->run(x,y,pos,s);
+            GT("fork"); if (gdp) { gdp->run(x,y,pos,s); GT("gdp"); }
             else dsa->run(x,y,pos,s);
             HIP_OK(hipGetLastError());
             p={y,nullptr,mixer->write,mixer->retain};
         }
         if (ffn) {
             pending_norm(r,p,ffn->read,ffn->gain,x,nullptr,nullptr,nullptr,s);
-            const float* routed=nullptr;
+            GT("norm"); const float* routed=nullptr;
             if (dense) dense->run(x,y,s);
             else if (fork) { moe->finish(x,y,s,fork->done,false); routed=moe->routed; }
             else moe->run(shortcut,x,y,s);
             HIP_OK(hipGetLastError());
-            p={y,routed,ffn->write,ffn->retain};
+            GT(dense?"dense":"shared_join"); p={y,routed,ffn->write,ffn->retain};
         }
     }
     void run(float* r, int pos, int n, hipStream_t s, Fork* fork, Pending* p=nullptr) {
@@ -507,11 +517,13 @@ struct Stage {
     // avoid depending on P2P access across the host's two PCIe switches.
     void step(const int* tokens, int pos, int n, float* input, float* output, bool last) {
         auto s=stream;
+        GT("start");
         if (!device) {
             HIP_OK(hipMemcpyAsync(ids,tokens,n*sizeof(int),hipMemcpyHostToDevice,s));
             embedding<<<dim3(12,n),256,0,s>>>(table,ids,r);
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"embed",-1,r+t*wide,wide,s);
         } else move_rows(r,input,size_t(n)*wide,hipMemcpyHostToDevice,s);
+        GT("input");
         for (auto& b : blocks) b->run(r,pos,n,s,n==1 ? fork.get() : nullptr,n==1 ? fused() : nullptr);
         flush(r,pending,s);
         if (device!=3) move_rows(output,r,size_t(n)*wide,hipMemcpyDeviceToHost,s);
@@ -530,7 +542,7 @@ struct Stage {
             }
         }
         HIP_OK(hipGetLastError());
-        HIP_OK(hipStreamSynchronize(s));
+        GT("out"); HIP_OK(hipStreamSynchronize(s));
     }
 };
 
@@ -1063,8 +1075,10 @@ struct Session {
             stages[d]->select();
             if (spec) stages[d]->speculate();
             else if (!stages[d]->clean()) throw std::runtime_error("verified token over speculative banks");
+            if(!d && !spec && rsn%3==0) gv=&gv0;
             stages[d]->step(&token,position,1,d?slot_edge(d-1,position):nullptr,
                             d==3?previous+width:slot_edge(d,position),true);
+            if(gv){gv->end("S",position);gvr.end("R",position);gv=nullptr;}
             if (spec) stages[d]->settle();
         };
         const bool speculate=draft->enabled() && pos+2<ctx;
@@ -1086,9 +1100,9 @@ struct Session {
                 // writes row pos with the verified pair on either hit or miss.
                 int g=ac_copy(id,next);
                 if (g<0) {
-                    draft->step(previous,id,pos-1);
+                    if(p3n%3==0)gv=&gvm; draft->step(previous,id,pos-1);
                     draft->chain(next,pos);
-                    g=draft->pick(pos);
+                    g=draft->pick(pos); if(gv){gv->end("M",pos);gv=nullptr;}
                 } else draft->append(previous,&id,pos-1,1); // also fences the stream
                 tc1=since();
                 run(0,g,pos+2,true); tc2=since();

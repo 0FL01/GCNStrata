@@ -749,7 +749,7 @@ struct DSA {
             q8(wv, x, kv+dim, width, dim, s);
             q8(wik, x, ik, width, idim, s);
         }
-        store<<<5,64,0,s>>>(kv, kv+dim, ik, kn, kb, cache + pos*kv_stride, index + pos*index_stride);
+        GT("proj"); store<<<5,64,0,s>>>(kv, kv+dim, ik, kn, kb, cache + pos*kv_stride, index + pos*index_stride);
         if (sparse && !fuse_projection) {
             norm_query<<<1,256,0,s>>>(x, qn, qb, qin);
             q8(wiq, qin, iq, width, ih*idim, s);
@@ -763,10 +763,10 @@ struct DSA {
 
     void run(const float* x, float* y, int pos, hipStream_t s) {
         using namespace dsa_detail;
-        project_cache<false>(x, pos, s);
+        project_cache<false>(x, pos, s); GT("store");
         const int n = pos + 1;
         if (n > top) select_rows(index, iq, iw, keys, hist, state, selected, n, 1, s);
-        const int count = n > top ? top : n;
+        GT("select"); const int count = n > top ? top : n;
         const int tiles = (count + tile-1)/tile;
         if (n > top) {
             // Single-query sparse tiles are full too. Reuse each K/V gather
@@ -776,7 +776,7 @@ struct DSA {
             attend<false><<<dim3(tiles,heads),64,0,s>>>(q, cache, nullptr, count, partial, o);
             if (tiles > 1) merge<<<heads,256,0,s>>>(partial, tiles, o, count);
         }
-        q8(wo, o, y, heads*dim, 3072, s);
+        GT("attn"); q8(wo, o, y, heads*dim, 3072, s); GT("wo");
     }
 
     // One radix/compaction launch sequence for the entire sparse suffix.
@@ -791,7 +791,7 @@ struct DSA {
         const int pitch = (last+31)/32 * 32;
         if (decode && striped && rows == 1 && last > 16384 && last <= 350000) {
             score_long<<<(last+15)/16,128,0,s>>>(index,iq,iw,keys,hist,last);
-            if (last <= 131072) select_long<2>(keys,last,hist,state,selected,s);
+            GT("score"); if (last <= 131072) select_long<2>(keys,last,hist,state,selected,s);
             else if (last <= 262144) select_long<4>(keys,last,hist,state,selected,s);
             else select_long<6>(keys,last,hist,state,selected,s);
             return;
@@ -800,7 +800,7 @@ struct DSA {
             score_tiled<<<dim3((rows+3)/4,(pitch+63)/64),256,0,s>>>(index, iq, iw, keys, first, rows, pitch);
         else
             score<<<dim3(rows,pitch/32),256,0,s>>>(index, iq, iw, keys, first);
-        if (rows == 1 && last <= 16384 && striped) {
+        GT("score"); if (rows == 1 && last <= 16384 && striped) {
             if (last <= 4096) resident<4><<<1,1024,0,s>>>(keys, last, selected);
             else if (last <= 8192) resident<8><<<1,1024,0,s>>>(keys, last, selected);
             else resident<16><<<1,1024,0,s>>>(keys, last, selected);

@@ -69,18 +69,18 @@ struct MTP {
 
     void step(const float* hidden, const float* embed, int pos, bool predict, hipStream_t s) {
         using namespace mtp_detail;
-        pair_norm<<<2,256,0,s>>>(embed, hidden, eg, hg, cat);
-        q8(proj, cat, r, 2*width, width, s);
+        GT("start"); pair_norm<<<2,256,0,s>>>(embed, hidden, eg, hg, cat);
+        GT("norm"); q8(proj, cat, r, 2*width, width, s); GT("pair");
         row_norm<<<1,256,0,s>>>(r, attn_gain, x, nullptr);
         if (!predict) return dsa.append(x, pos, s);
 
         // Router and latent experts see the pre-attention shortcut; only the
         // shared expert sees the post-attention FFN input.
         row_norm<<<1,256,0,s>>>(r, sc_gain, shortcut, nullptr);
-        dsa.run(x, y, pos, s);
+        GT("norm"); dsa.run(x, y, pos, s);
         row_norm<<<1,256,0,s>>>(y, ffn_gain, x, r);
-        moe.run(shortcut, x, y, s);
-        row_norm<<<1,256,0,s>>>(y, head_gain, x, r);
+        GT("norm"); moe.run(shortcut, x, y, s); GT("shared");
+        row_norm<<<1,256,0,s>>>(y, head_gain, x, r); GT("norm");
     }
 
     void append_batch(const float* hidden, const float* embed, int pos, int n, hipStream_t s) {

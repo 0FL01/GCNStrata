@@ -794,10 +794,10 @@ struct MoE {
         HIP_OK(hipGetLastError());
         q8(compress, normalized_shortcut, z, embed, latent, s);
         auto pair = mx_plane ? project_pair<true> : project_pair<false>;
-        pair(up, down, ids, z, packed, h, rows, 1, s);
+        if(gv==&gvm)gv->add("gate_compress",s); pair(up, down, ids, z, packed, h, rows, 1, s); if(gv==&gvm)gv->add("mx",s);
         mix_norm<<<1, 256, 0, s>>>(rows, weights, norm, z);
         HIP_OK(hipGetLastError());
-        q8(expand, z, routed, latent, embed, s);
+        q8(expand, z, routed, latent, embed, s); if(gv==&gvm)gv->add("expand_mix",s);
     }
 
     // A concurrent route is consumed only by add_route.
