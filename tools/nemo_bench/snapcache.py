@@ -6,6 +6,15 @@ import os
 from pathlib import Path
 
 
+def identity():
+    # Engine always enables the extended draft-stat reply, including on SL.
+    env = {k: v for k, v in sorted(os.environ.items()) if k.startswith('NEMO_')}
+    env['NEMO_DRAFT_STATS'] = '1'
+    return dict(policy=os.getenv('STRATA_POLICY', 'custom'),
+                chunk=int(env.get('NEMO_CHUNK', 8192)), micro=int(env.get('NEMO_MICRO', 256)),
+                ram_cache_mib=int(env.get('NEMO_RAM_MIB', 0)), env=env)
+
+
 class Cache:
     def __init__(self, path, model, elf, ctx, prepare=False):
         self.root = Path(path).absolute()
@@ -19,31 +28,33 @@ class Cache:
         self.ctx = ctx
         # Only reuse a receipt for the same immutable GGUF inode/version.
         info = os.stat(model)
-        identity = [info.st_dev, info.st_ino, info.st_size, info.st_ctime_ns]
+        file_id = [info.st_dev, info.st_ino, info.st_size, info.st_ctime_ns]
         receipt = self.root / 'weights.json'
         try:
             rec = json.loads(receipt.read_text())
         except (OSError, ValueError):
             rec = {}
-        if rec.get('identity') != identity:
+        if rec.get('identity') != file_id:
             if not prepare:
                 raise RuntimeError("prepare weights receipt outside lease: python3 snapcache.py DIR MODEL")
             with open(model, 'rb') as f:
                 sha = hashlib.file_digest(f, 'sha256').hexdigest()
-            rec = dict(identity=identity, sha=sha)
+            rec = dict(identity=file_id, sha=sha)
             tmp = receipt.with_suffix('.tmp')
             tmp.write_text(json.dumps(rec))
             tmp.replace(receipt)
         self.model = rec['sha']
+        if not prepare and self.model != os.getenv('STRATA_MODEL_SHA256', self.model):
+            raise ValueError('snapshot weights do not match lab policy')
         self.arith = os.getenv('NEMO_SNAP_ARITH', elf)
         for digest in (self.model, self.arith):
             if len(digest) != 64 or any(c not in '0123456789abcdef' for c in digest):
                 raise ValueError('expected lowercase sha256')
         os.environ.update(NEMO_STATE_TEST='1', NEMO_SNAP_DIR=str(self.root),
                           NEMO_SNAP_MODEL=self.model, NEMO_SNAP_ARITH=self.arith)
-        flags = sorted((k, v) for k, v in os.environ.items()
-                       if k.startswith('NEMO_') and not k.startswith('NEMO_SNAP_'))
-        self.namespace = json.dumps([ctx, self.arith, self.model, flags]).encode()
+        policy = identity()
+        policy['env'] = {k: v for k, v in policy['env'].items() if not k.startswith('NEMO_SNAP_')}
+        self.namespace = json.dumps([ctx, self.arith, self.model, policy], sort_keys=True).encode()
         for tmp in self.root.glob('.publish-[0-9]*'):
             tmp.unlink()
 

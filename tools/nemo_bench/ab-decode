@@ -1,6 +1,6 @@
 #!/bin/bash
 # ab-decode OUTDIR SIZES TOKENS ROUNDS ARM...     (run inside `stratactl lab run`)
-#   ARM = BUILD[:ENV=V,ENV2=V]  where BUILD is ~/strata-rd/builds/BUILD (nemo-build)
+#   ARM = BUILD[:NEMO_KEY=V,...]  where BUILD is ~/strata-rd/builds/BUILD (nemo-build)
 # Arms alternate per round; each arm is a fresh engine with its own tree's
 # QUALIFIED flags (env.sh) plus the optional ENV overrides. Extra: DEC2_ARGS
 # (e.g. "--cold"), APIMODE=1/GREEDY=1, DEC_CTX. Writes OUTDIR/armI.jsonl
@@ -8,32 +8,62 @@
 # line per finished arm to $STRATA_PROGRESS.
 set -euo pipefail
 R=${STRATA_RD:-$HOME/strata-rd}; B=$R/bin
-out=$1 sizes=$2 tokens=$3 rounds=$4; shift 4
+out=$(realpath -m "$1"); sizes=$2 tokens=$3 rounds=$4; shift 4
+[[ $# -gt 0 && $rounds =~ ^[1-9][0-9]*$ && $tokens =~ ^[1-9][0-9]*$ ]] || exit 2
+for arm in "$@"; do
+  [[ $arm =~ ^[A-Za-z0-9][A-Za-z0-9._-]*(:NEMO_[A-Z0-9_]+=[A-Za-z0-9._+-]+(,NEMO_[A-Z0-9_]+=[A-Za-z0-9._+-]+)*)?$ ]] || exit 2
+done
+read -ra extra <<< "${DEC2_ARGS:-}"
 snap=()
 if [[ -n ${DEC_SNAPSHOTS:-} ]]; then
   : "${STRATA_PROGRESS:?lab run only}"
   "$B/labctl" df --need "${SNAP_GIB:-9}"
   snap=(--snapshots "$DEC_SNAPSHOTS")
 fi
-mkdir -p "$out"
+mkdir -p "$(dirname "$out")"
+mkdir "$out"
 for r in $(seq "$rounds"); do i=0
   for arm in "$@"; do i=$((i+1)); tree=${arm%%:*}; envs=""; [[ $arm == *:* ]] && envs=${arm#*:}
     ( set -e; cd "$R/builds/$tree/src"; . "$B/env.sh" "$R/builds/$tree/src"
-      for kv in ${envs//,/ }; do export "$kv"; done
-      DEC_STDERR="$out/arm$i.jsonl.eng" python3 -B "$B/dec2.py" "$p" ./native/strata-nemo "a$i.r$r" "$sizes" "$tokens" "${snap[@]}" ${DEC2_ARGS:-} >> "$out/arm$i.jsonl" 2>> "$out/arm$i.jsonl.err" )
+      if [[ $envs ]]; then IFS=, read -ra flags <<< "$envs"; export "${flags[@]}"; fi
+      DEC_STDERR="$out/arm$i.jsonl.eng" python3 -B "$B/dec2.py" "$p" ./native/strata-nemo "a$i.r$r" "$sizes" "$tokens" "${snap[@]}" "${extra[@]}" >> "$out/arm$i.jsonl" 2>> "$out/arm$i.jsonl.err" )
     echo "ab-decode $arm round $r rc=$?" >> "${STRATA_PROGRESS:-/dev/null}"
   done
 done
-python3 - "$out" "$@" > "$out/summary.txt" <<'PY'
-import json,sys,collections
-out=sys.argv[1]; arms=sys.argv[2:]
+python3 - "$out" "$sizes" "$tokens" "$rounds" "$@" > "$out/summary.tmp" <<'PY'
+import collections, json, math, sys
+
+def number(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+out, sizes, tokens, rounds, *arms = sys.argv[1:]
 for i,a in enumerate(arms,1):
     by=collections.defaultdict(list)
-    for l in open(f'{out}/arm{i}.jsonl'):
-        try: r=json.loads(l); by[r['n']].append(r)
-        except Exception: pass
-    for n,v in sorted(by.items()):
+    expected = collections.Counter((f'a{i}.r{r}', prompt) for r in range(1, int(rounds)+1)
+                                   for prompt in sizes.split(','))
+    with open(f'{out}/arm{i}.jsonl') as rows:
+        for line, text in enumerate(rows, 1):
+            try:
+                row = json.loads(text)
+                key = row['tag'], row['prompt']
+                if (expected[key] <= 0 or type(row['tokens']) is not int or row['tokens'] != int(tokens)
+                        or type(row['n']) is not int or row['n'] <= 0):
+                    raise ValueError('unexpected tag, prompt or token count')
+                if (not number(row['tps']) or row['tps'] <= 0
+                        or not number(row['acc']) or not 0 <= row['acc'] <= 1
+                        or type(row['digest']) is not int
+                        or row['prefill_mode'] not in ('cold', 'prefix-reuse', 'restored')
+                        or any(row[k] is not None and not number(row[k]) for k in ('hit_ms', 'miss_ms'))):
+                    raise ValueError('invalid decode metrics')
+                expected[key] -= 1
+                by[row['prompt'], row['n']].append(row)
+            except (TypeError, KeyError, ValueError) as e:
+                sys.exit(f'arm{i}.jsonl:{line}: {e}')
+    if any(expected.values()):
+        sys.exit(f'arm{i}: missing decode rows')
+    for (prompt, n),v in sorted(by.items()):
         f=lambda k:[x[k] for x in v]
-        print(f"arm{i} {a:40s} n={n:6d} tps={f('tps')} hit={f('hit_ms')} miss={f('miss_ms')} acc={f('acc')} dig={sorted(set(f('digest')))} prefill={sorted(set(f('prefill_mode')))}")
+        print(f"arm{i} {a:40s} prompt={prompt} n={n:6d} tps={f('tps')} hit={f('hit_ms')} miss={f('miss_ms')} acc={f('acc')} dig={sorted(set(f('digest')))} prefill={sorted(set(f('prefill_mode')))}")
 PY
+mv "$out/summary.tmp" "$out/summary.txt"
 cat "$out/summary.txt"

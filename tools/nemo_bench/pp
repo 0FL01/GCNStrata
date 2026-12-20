@@ -1,12 +1,22 @@
 #!/bin/bash
-# pp OUT SIZES REPS ARM...   cold prefill t/s with D/J state digests (run inside `stratactl lab run`)
-#   ARM = BUILD[:ENV=V,...]; PP_CTX sets the engine context (default 350000).
-set -uo pipefail
+# pp OUT SIZES REPS ARM...   cold prefill with D/J digests (stratactl lab run)
+# ARM = BUILD[:NEMO_KEY=V,...]; PP_CTX default 350000.
+set -euo pipefail
 R=${STRATA_RD:-$HOME/strata-rd}; B=$R/bin
-out=$1 sizes=$2 reps=$3; shift 3; mkdir -p "$(dirname "$out")"
-for arm in "$@"; do tree=${arm%%:*}; envs=""; [[ $arm == *:* ]] && envs=${arm#*:}
-  ( set -e; cd "$R/builds/$tree/src"; . "$B/env.sh" "$R/builds/$tree/src"; export NEMO_STATE_TEST=1
-    for kv in ${envs//,/ }; do export "$kv"; done
-    python3 -B "$B/ppbench.py" "$p" ./native/strata-nemo "$sizes" "$reps" "$out.$tree.err" | sed "s/^{/{\"arm\":\"$arm\",/" >> "$out" )
-  echo "pp $arm rc=$?" >> "${STRATA_PROGRESS:-/dev/null}"
+out=$(realpath -m "$1"); sizes=$2 reps=$3; shift 3
+[[ $# -gt 0 && $sizes =~ ^[1-9][0-9]*(,[1-9][0-9]*)*$ && $reps =~ ^[1-9][0-9]*$ ]] || exit 2
+mkdir -p "$(dirname "$out")"
+for arm in "$@"; do
+  [[ $arm =~ ^[A-Za-z0-9][A-Za-z0-9._-]*(:NEMO_[A-Z0-9_]+=[A-Za-z0-9._+-]+(,NEMO_[A-Z0-9_]+=[A-Za-z0-9._+-]+)*)?$ ]] || exit 2
+  tree=${arm%%:*}
+  # Keep errexit active inside the subshell (not an `if` or `||` condition).
+  set +e
+  ( set -e; cd "$R/builds/$tree/src"; . "$B/env.sh" "$PWD"
+    if [[ $arm == *:* ]]; then IFS=, read -ra flags <<< "${arm#*:}"; export "${flags[@]}"; fi
+    export NEMO_STATE_TEST=1 PP_ARM=$arm
+    python3 -B "$B/ppbench.py" "$p" ./native/strata-nemo "$sizes" "$reps" "$out.$tree.err" >> "$out" )
+  rc=$?
+  set -e
+  echo "pp $arm rc=$rc" >> "${STRATA_PROGRESS:-/dev/null}"
+  if ((rc)); then exit "$rc"; fi
 done

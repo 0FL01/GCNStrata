@@ -1,12 +1,22 @@
 #!/bin/bash
-# push-build NAME [--replace]   (run inside a GCNStrata checkout/worktree on NC Lab)
+# push-build NAME [--replace] [--probes]   (run inside a GCNStrata checkout/worktree on NC Lab)
 #
 # Sends the working tree exactly as it is (tracked files with local edits plus
 # untracked, not ignored files) to amude and builds it there with
 # ~/strata-rd/bin/nemo-build. Records the commit, whether the tree was dirty
 # and the sha256 of `git diff HEAD` in the build's BUILD.json.
 set -euo pipefail
-name=${1:?usage: push-build NAME [--replace]}
+name=${1:?usage: push-build NAME [--replace] [--probes]}
+shift
+[[ $name =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "invalid build name" >&2; exit 2; }
+replace= probes=
+for arg in "$@"; do
+  case $arg in
+    --replace) replace=--replace;;
+    --probes) probes=--probes;;
+    *) echo "unexpected argument: $arg" >&2; exit 2;;
+  esac
+done
 ssh_conf=${STRATA_SSH_CONF:-$HOME/.config/strata-mi50-lain/ssh.conf}
 top=$(git rev-parse --show-toplevel)
 cd "$top"
@@ -14,4 +24,4 @@ commit=$(git rev-parse HEAD)
 if [[ -n $(git status --porcelain --untracked-files=normal) ]]; then dirty=1; else dirty=0; fi
 diff_sha=$( { git diff HEAD --binary; git ls-files --others --exclude-standard -z | xargs -0 -r sha256sum; } | sha256sum | cut -c1-64)
 git ls-files -co --exclude-standard -z | tar --null --ignore-failed-read -T - -czf - |
-  ssh -F "$ssh_conf" amude "env SOURCE_COMMIT=$commit SOURCE_DIRTY=$dirty SOURCE_DIFF_SHA256=$diff_sha ~/strata-rd/bin/nemo-build $name ${2:-}"
+  ssh -F "$ssh_conf" amude "env SOURCE_COMMIT=$commit SOURCE_DIRTY=$dirty SOURCE_DIFF_SHA256=$diff_sha ~/strata-rd/bin/nemo-build $name $replace $probes"

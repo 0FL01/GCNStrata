@@ -1,19 +1,50 @@
-# . ~/strata-rd/bin/env.sh TREE
-# Lab environment for a native strata-nemo run in build tree TREE
-# (~/strata-rd/builds/NAME/src or any GCNStrata tree with serve/nemo):
-#   $p      the production MC Fidelity GGUF (checked: exists, expected size)
-#   NEMO_*  exactly the QUALIFIED set of TREE's own adapter (serve/nemo/__main__.py),
-#           so a candidate always runs with its own qualified flags.
-# NEMO_LOCK_EMBED is unset: lab processes have an 8 MiB memlock limit.
+# Bash: . ~/strata-rd/bin/env.sh TREE  (the selected build's src directory)
+# MC remains the default. For H5 set STRATA_MODEL and STRATA_WEIGHTS_RECEIPT
+# as documented in tools/nemo_bench/README.md. Never infer weights from TREE.
 _tree=${1:?usage: . env.sh TREE}
-p=/home/radneon/models-nvme/nemochonk-nano-95b-a7b-mc/NemoChonk-Nano-95B-A7B-Preview-MC-MXFP4-Q8_0.gguf
-[ "$(stat -c %s "$p" 2>/dev/null)" = 55168915904 ] || { echo "env.sh: unexpected model at $p" >&2; return 1; }
-for _v in $(env | grep -o '^NEMO_[A-Z0-9_]*'); do unset "$_v"; done
-eval "$(python3 - "$_tree/serve/nemo/__main__.py" <<'PY'
-import ast,re,sys
-m=re.search(r'QUALIFIED = (\{.*?\n\})',open(sys.argv[1]).read(),re.S)
-print(' '.join(f'export {k}={v};' for k,v in ast.literal_eval(m.group(1)).items()))
+_mc=/home/radneon/models-nvme/nemochonk-nano-95b-a7b-mc/NemoChonk-Nano-95B-A7B-Preview-MC-MXFP4-Q8_0.gguf
+p=${STRATA_MODEL-$_mc}
+[[ $p == /* && -f $p && $(stat -Lc %s "$p") == 55168915904 ]] || { echo "env.sh: unexpected model at $p" >&2; return 1; }
+_policy=$(python3 - "$_tree/serve/nemo/__main__.py" "$p" "$_mc" "${STRATA_WEIGHTS_RECEIPT:-}" <<'PY'
+import ast, json, os, sys
+from pathlib import Path
+
+source, model, mc, receipt = sys.argv[1:]
+sha = 'dd96f7cb789fe9096604dbefa5b8efb31926c3746e04facdc7b254f126d34fd0'
+if model != mc:
+    sha = 'c2fd1d7ac804df54ec06fb0dc3c4aa2d73ee53dd14fef1ab7f7447064fd6214d'
+if receipt or model != mc:
+    st = os.stat(model)
+    expected = [st.st_dev, st.st_ino, st.st_size, st.st_ctime_ns]
+    if not receipt or json.loads(Path(receipt).read_text()) != dict(identity=expected, sha=sha):
+        sys.exit('env.sh: missing or mismatched weights receipt')
+
+module = ast.parse(Path(source).read_text())
+# No imports or execution of the adapter. Reject competing assignments and
+# module-level mutations (e.g. QUALIFIED.update(...)) rather than guessing.
+uses = [node for node in module.body if not isinstance(node, (ast.FunctionDef, ast.ClassDef))
+        if any(isinstance(n, ast.Name) and n.id == 'QUALIFIED' for n in ast.walk(node))]
+if (len(uses) != 1 or not isinstance(uses[0], ast.Assign) or len(uses[0].targets) != 1
+        or not isinstance(uses[0].targets[0], ast.Name) or uses[0].targets[0].id != 'QUALIFIED'
+        or not isinstance(uses[0].value, ast.Dict)):
+    sys.exit('env.sh: expected one literal QUALIFIED dict')
+literal = uses[0].value
+flags = ast.literal_eval(literal)
+d10 = {'NEMO_MTP': '1', 'NEMO_LOCK_EMBED': '1'}
+d9 = dict(d10, NEMO_CHUNK='8192', NEMO_MICRO='256', NEMO_DSA_MQA='4', NEMO_Q8_FAST='2')
+for key in ('BALANCE BRANCH CDF CHAIN DSA_FUSE DSA_RADIX DSA_TILE EARLY_HEAD FORK GDP_FUSE '
+            'MX_BATCH MX_PLANE PIPE_KV Q8I SPLIT_HEAD TOP1 TOPK WIDE').split():
+    d9['NEMO_' + key] = '1'
+if len(literal.keys) != len(flags) or flags not in (d9, d10):
+    sys.exit('env.sh: unsupported QUALIFIED policy')
+print('STRATA_POLICY=' + ('D9' if flags == d9 else 'D10'))
+print('STRATA_MODEL_SHA256=' + sha)
+for k, v in flags.items():
+    if k != 'NEMO_LOCK_EMBED':  # lab processes have an 8 MiB memlock limit
+        print(f'{k}={v}')
 PY
-)" || return 1
+) || return 1
+for _v in "${!NEMO_@}"; do unset "$_v" || return 1; done
+while IFS= read -r _v; do export "$_v" || return 1; done <<< "$_policy"
 export p OPENBLAS_NUM_THREADS=1
-unset NEMO_LOCK_EMBED _tree _v
+unset _policy _tree _mc _v

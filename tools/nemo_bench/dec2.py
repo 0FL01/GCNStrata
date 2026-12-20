@@ -21,8 +21,9 @@ cwd = engine tree (serve/ and book next to native/).
 """
 import argparse, hashlib, json, os, random, statistics as st, subprocess as sp, sys, time
 from pathlib import Path
+from snapcache import Cache, identity
 
-VERSION = 'dec2/1'
+VERSION = 'dec2/2'
 CAPS = Path(os.environ.get('STRATA_CAPTURES', Path.home() / 'strata-rd/inputs/captures/opencode-20261219'))
 sys.path.insert(0, str(Path.cwd()))
 _P = sp.Popen
@@ -51,9 +52,9 @@ cache = None
 if args.snapshots:
     if args.cold or not os.environ.get('STRATA_PROGRESS'):
         ap.error('--snapshots requires a lab lease and conflicts with --cold')
-    from snapcache import Cache
     cache = Cache(args.snapshots, args.model, elf, args.ctx)
-env = {k: v for k, v in sorted(os.environ.items()) if k.startswith('NEMO_')}
+metadata = identity()
+metadata['model_sha256'] = cache.model if cache else os.getenv('STRATA_MODEL_SHA256')
 
 def template(u):
     return render(tok, {'reasoning_effort': 'high', 'messages': [{'role': 'user', 'content': u}]}, args.ctx)
@@ -137,10 +138,11 @@ try:
                    hit_p50=round(1000 * st.median(H), 3) if H else None,
                    acc=round((e.drafts_accepted - a0) / max(1, e.drafts_offered - o0), 3),
                    digest=hash(tuple(out)) & 0xffffffff, out_sha256=hashlib.sha256(json.dumps(out).encode()).hexdigest(),
-                   mono=[m0, m1], mode=mode, seed=1234, elf=elf, env=env, ctx=args.ctx, harness=VERSION)
+                   mono=[m0, m1], mode=mode, seed=1234, elf=elf, ctx=args.ctx, harness=VERSION,
+                   verdict_sha256=hashlib.sha256(json.dumps(hit).encode()).hexdigest(), **metadata)
         if cache:
-            row.update(harness='dec2/snapshot1', snapshot_lookup_s=lookup, snapshot_save_s=save_s,
-                       snapshot_saved=saved, verdict_sha256=hashlib.sha256(json.dumps(hit).encode()).hexdigest())
+            row.update(harness='dec2/snapshot2', snapshot_lookup_s=lookup, snapshot_save_s=save_s,
+                       snapshot_saved=saved)
             with open(os.environ['STRATA_PROGRESS'], 'a') as progress:
                 print(args.tag, n, row['prefill_mode'], file=progress)
         line = json.dumps(row)
