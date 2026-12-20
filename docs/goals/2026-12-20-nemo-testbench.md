@@ -118,3 +118,19 @@ Migrated 499936+64 passed: cold 323.35 s, save 1.72 s, reload 0.52–0.93 s
 cycles tested. Evidence on amude: `~/strata-rd/exp/tb-snapshot/evidence/`
 (`equiv`, `paired`, `migrated500`, `stress.jsonl`, `standard`). Research only;
 never qualify a state-changing candidate on another build's prefix.
+
+## Outcome (round closed 2026-12-20 ~10:45 UTC)
+
+Installed on amude (`~/strata-rd/bin`, VERSION `ab3ba2de`), documented in `tools/nemo_bench/README.md`, merged to `main`.
+
+| Measurement (same engine, API sampling, 1024 tokens) | Before | After |
+|---|---:|---:|
+| 7 sizes × 1 arm decode benchmark, cold incl. snapshot creation vs warm restore | 392.97 s | **78.48 s** (5.0×), identical 7,168 tokens, draft verdicts, sibling counters |
+| cap:0010 + cap:0013 (90K ⊂ 138K) without snapshots, prefix-aware plan (`dec2`) | 169 s (0013 prefill 76.1 s) | **124 s** (0013 prefill 27.6 s, 90,287 reused), identical digests |
+| 500K state | ≈323 s cold prefill | 4.0 GB snapshot, save 1.7 s, restore 0.52–0.93 s |
+| Engine load (`NEMO_PAR_LOAD=1`, optional) | 28.1 s | 25.1 s (D/J identical) |
+| Lab build | skeleton copy + 211 MB llama.cpp per tree | `push-build` ≈40 s, 35 MB, path-independent ELF |
+
+Equivalence: snapshot-capable `tb-snap3` cold = production-source `lt-push1` (= D8) on 42/8K/90K/138K (full output sha256 and accepted drafts). Qualification: SIGKILL during save/load, incompatible STATE_ABI → miss, cap eviction, 22 restore/decode cycles without leaks, 500K. Snapshots are lab-only (`NEMO_STATE_TEST=1`, `SW`/`SL` commands); production behaviour unchanged. Cold qualification always runs without them (`DEC2_ARGS=--cold`). The historical 762 s D7/D8 pair is not a matched reference (different builds/sampling).
+
+How to use: build with `tools/lab/push-build`, create the experiment with `labctl new`, run `ab-decode`/`pp`/`live` as `stratactl lab run` jobs through `ops/lab-owner` (heartbeats), add `DEC_SNAPSHOTS=<exp scratch>` for repeated decode experiments on compatible state, keep `--cold` for qualification.
