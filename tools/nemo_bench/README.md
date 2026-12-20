@@ -97,3 +97,9 @@ on write. Remove only your own cache when done. A daemon and incremental
 file chains are unnecessary for this measured workload.
 `snapstress.py DIR` kills its own engine children and evicts files, so only use
 an isolated, freshly prepared test directory inside a lab job.
+
+Use `PP_EFFORT=low` for `pp`, `DEC2_ARGS='--effort low'` for `ab-decode`
+(or `max`); numeric prompts retain the historical high default if omitted.
+Captured items keep their original render. Oversized numeric book requests
+fail instead of silently reporting a short prompt. `ramfault.py vision`
+accepts the weights path followed by an optional Pixtral shared object.

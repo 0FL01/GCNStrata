@@ -37,13 +37,13 @@ def start():
 def vision(e):
     from PIL import Image
     from serve.nemo.vision import Vision, parse
-    v = Vision(sys.argv[2])
+    v = Vision(sys.argv[2], sys.argv[3] if len(sys.argv)>3 else None)
     def run(color, expected):
         images = []
         ids = [1, 1000]
         if color:
             buf = io.BytesIO()
-            Image.new('RGB', (56, 56), color).save(buf, 'PNG')
+            Image.new('RGB', (112, 112), color).save(buf, 'PNG')
             uri = 'data:image/png;base64,'+base64.b64encode(buf.getvalue()).decode()
             ids += parse({'url': uri}, len(ids), images)
         ids += [1012]*24
@@ -71,7 +71,7 @@ def faults(e):
             assert response.status == 200, response.status
             return response
         def request(text, stream=False):
-            return post(dict(messages=[dict(role='user', content=text)], seed=123, max_tokens=8, stream=stream))
+            return post(dict(messages=[dict(role='user', content=text)], reasoning_effort="low", seed=123, max_tokens=8, stream=stream))
         def short(i):
             with request(str(i)*30) as resp:
                 return json.load(resp)['choices']

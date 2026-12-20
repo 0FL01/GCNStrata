@@ -16,7 +16,10 @@ from serve.nemo.chat import render
 from serve.nemo.tekken import Tekken
 tok = Tekken(model)
 book = list(tok.encode(Path('book').read_text()))
-metadata = dict(arm=os.getenv('PP_ARM'), elf=hashlib.sha256(Path(binary).read_bytes()).hexdigest(),
+effort=os.getenv('PP_EFFORT', 'high')
+if effort not in ('low', 'high', 'max'):
+    raise ValueError('invalid PP_EFFORT')
+metadata = dict(effort=effort, arm=os.getenv('PP_ARM'), elf=hashlib.sha256(Path(binary).read_bytes()).hexdigest(),
                 model_sha256=os.getenv('STRATA_MODEL_SHA256'), harness='ppbench/2', **identity())
 def say(**kw): print(json.dumps(dict(ctx=CTX, **metadata, **kw), separators=(',', ':')), flush=True)
 t0 = time.perf_counter()
@@ -24,7 +27,7 @@ CTX = int(os.environ.get('PP_CTX', '350000'))
 with contextlib.closing(Engine(binary, model, CTX)) as e:
     say(load_s=round(time.perf_counter() - t0, 2))
     for n in sizes:
-        prompt = render(tok, {'reasoning_effort': 'high', 'messages': [{'role': 'user', 'content': 'Read this excerpt:\n\n'}]}, CTX)
+        prompt = render(tok, {'reasoning_effort': effort, 'messages': [{'role': 'user', 'content': 'Read this excerpt:\n\n'}]}, CTX)
         ids = prompt[:-1] + book[:n - len(prompt)]
         ids = ids[:n - 1] + [prompt[-1]]
         assert len(ids) == n

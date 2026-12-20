@@ -39,6 +39,7 @@ from serve.nemo.tekken import Tekken  # noqa: E402
 ap = argparse.ArgumentParser()
 ap.add_argument('model'); ap.add_argument('binary'); ap.add_argument('tag')
 ap.add_argument('sizes'); ap.add_argument('tokens', type=int)
+ap.add_argument('--effort', choices=('low','high','max'), default='high')
 ap.add_argument('--cold', action='store_true', help='reset before every prompt (no prefix reuse)')
 ap.add_argument('--snapshots', help='private cache under lab scratch; disables prefix reuse')
 ap.add_argument('--store', help='append results to this JSONL store as well')
@@ -57,17 +58,21 @@ metadata = identity()
 metadata['model_sha256'] = cache.model if cache else os.getenv('STRATA_MODEL_SHA256')
 
 def template(u):
-    return render(tok, {'reasoning_effort': 'high', 'messages': [{'role': 'user', 'content': u}]}, args.ctx)
+    return render(tok, {'reasoning_effort': args.effort, 'messages': [{'role': 'user', 'content': u}]}, args.ctx)
 
 def prompt(n):
     if isinstance(n, str):
         name = n[4:]
-        return render(tok, json.load(open(CAPS / ((name if '/' in name else 'run1/' + name) + '.req.json'))), args.ctx)
+        request = json.loads((CAPS / ((name if '/' in name else 'run1/' + name) + '.req.json')).read_bytes())
+        return render(tok, request, args.ctx)
     if n > 2:
-        book = list(tok.encode(Path('book').read_text()[:200000]))
+        book = list(tok.encode(Path('book').read_text()[:max(200000, 8*n)]))
         p = template('Read this excerpt from War and Peace:\n\n')
         end = [*tok.encode('\n\nWrite an analytical essay of 800 words on the characterisation and themes in this excerpt.'), p[-1]]
-        return p[:-1] + book[:n - len(p) + 1 - len(end)] + end
+        ids = p[:-1] + book[:n - len(p) + 1 - len(end)] + end
+        if len(ids) != n:
+            raise ValueError(f'cannot fill requested {n} tokens')
+        return ids
     if n == 1:
         return template('Объясни на русском языке, как устроен LRU-кэш: приведи реализацию на Python с подробными комментариями на русском, напиши тесты и разбери сложность операций. Отвечай только по-русски.')
     if n == 2:
@@ -138,7 +143,7 @@ try:
                    hit_p50=round(1000 * st.median(H), 3) if H else None,
                    acc=round((e.drafts_accepted - a0) / max(1, e.drafts_offered - o0), 3),
                    digest=hash(tuple(out)) & 0xffffffff, out_sha256=hashlib.sha256(json.dumps(out).encode()).hexdigest(),
-                   mono=[m0, m1], mode=mode, seed=1234, elf=elf, ctx=args.ctx, harness=VERSION,
+                   mono=[m0, m1], effort=args.effort if isinstance(n,int) else None, mode=mode, seed=1234, elf=elf, ctx=args.ctx, harness=VERSION,
                    verdict_sha256=hashlib.sha256(json.dumps(hit).encode()).hexdigest(), **metadata)
         if cache:
             row.update(harness='dec2/snapshot2', snapshot_lookup_s=lookup, snapshot_save_s=save_s,
