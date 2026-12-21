@@ -13,6 +13,7 @@ inline void Session::forward(const int* ids, int count) {
     std::array<double,5> busy{};
     auto start=stage_stats ? Clock::now() : Clock::time_point{};
     int base=int(tokens.size());
+    const int parent=think_phase();
     // A stage serializes all its own recurrence. Different stages can
     // execute different positions concurrently without shifting history.
     std::mutex lock;
@@ -26,6 +27,7 @@ inline void Session::forward(const int* ids, int count) {
     std::exception_ptr failure;
     auto worker=[&](int d) {
         try {
+            int thinking=parent;
             if (d<4) stages[d]->select();
             for (int i=0;i<count;i+=step) {
                 int n=std::min(count-i,step);
@@ -44,7 +46,7 @@ inline void Session::forward(const int* ids, int count) {
                 }
                 auto& stage=*stages[d];
                 auto edge=[&](int j){return pinned+(j*batch+i)*wide;};
-                stage.step(ids+i,base+i,n,d?edge(d-1):nullptr,d==3?(draft?previous+(i+1)*width:nullptr):edge(d),i+n==count);
+                thinking=stage.step(ids+i,base+i,n,d?edge(d-1):nullptr,d==3?(draft?previous+(i+1)*width:nullptr):edge(d),i+n==count,thinking);
                 if (stage_stats) busy[d]+=std::chrono::duration<double>(Clock::now()-begun).count();
                 if (count>step) {
                     { std::lock_guard<std::mutex> g(lock); done[d]=i+n; }

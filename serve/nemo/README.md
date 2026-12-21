@@ -24,13 +24,28 @@ its 8192-token chunks / 256-token microbatches into the native engine. Use the
 matching D10 binary and adapter together; a D9 binary still depends on the old
 switches. Roll back the pair, not just the executable.
 
-`--config` sets only `NEMO_MTP=1` and `NEMO_LOCK_EMBED=1` as execution policy.
+Baseline `--config` sets `NEMO_MTP=1` and `NEMO_LOCK_EMBED=1` as execution policy.
 Only those exact `NEMO_*` settings may already be present. Even old switches
 with matching values fail startup. Allow sufficient memlock for the 816 MiB
 host embedding table. The adapter requests sample counters privately via
 `NEMO_DRAFT_STATS=1`. The D9 RAM budget is a separate optional JSON integer
 `ram_cache_mib` (0–49152 MiB, omitted or zero disables RAM, not GPU reuse).
 A positive budget sets `NEMO_RAM_MIB` internally; never export it for `--config`.
+The optional production JSON field `profile` is `"off"` by default. `"t1"`,
+`"t2"` and `"t2-think"` require a matching D12 engine and an absolute
+`steering` file path; omit `steering` when off. Keep both inputs immutable.
+Before launch the adapter checks SHA-256 of the steering file and the entire
+H5 GGUF against the pins in `engine.py` (allow an extra model read at startup).
+Only the child receives `NEMO_PROFILE` and `NEMO_STEER`; never export them.
+For standalone use, add `--profile t1` (or `t2` / `t2-think`) and
+`--steering /absolute/path/edge0.f32` instead of `--config`. The adapter
+requires a matching native profile acknowledgment; an old D10 binary is not
+an opt-in implementation. The profile is fixed for the process. Standalone health and the `engine` object in `/metrics`
+report the profile and, when active, both hashes. Only `t2-think` changes the
+sampler at reasoning boundaries (`Y 0.5` inside, `Y -1` outside); `y_draws`
+and `y_changes` in timings and latest request metrics count enabled draws
+and explicit sampler changes, not implicit prompt resets.
+
 For diagnostic runs use explicit `--engine` and `--model` instead.
 
 ```json

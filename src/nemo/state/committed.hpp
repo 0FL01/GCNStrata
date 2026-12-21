@@ -37,6 +37,11 @@ std::string state_digest(bool draft_only=false) {
     } else {
         // GDP before KV, independent of physical partition boundaries.
         add(&pos,sizeof(pos));
+        if(profile!=Profile::Off) {
+            add(digest_recipe.c_str(),digest_recipe.size()+1);
+            const int age=think_phase();
+            add(&age,sizeof(age));
+        }
         history([&](Span h){device(h.ptr,h.count*sizeof(float));});
         for (auto& stage:stages) {
             stage->select();

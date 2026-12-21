@@ -621,8 +621,7 @@ struct MoE {
         packed = reinterpret_cast<Packed*>(l.alloc(picks*hidden/32 * sizeof(Packed)/sizeof(float)));
     }
 
-    void batch(const float* normalized_shortcut, const float* normalized_ffn, float* y,
-               int n, hipStream_t s) {
+    void batch_route(const float* normalized_shortcut, int n, hipStream_t s) {
         using namespace moe_detail;
         auto& b = *scratch;
         if (n >= gate_side) {
@@ -643,6 +642,13 @@ struct MoE {
 
         // The expert hidden rows are dead; publish the expanded route here.
         q8_batch(expand, b.z, b.h, latent, embed, n, s);
+    }
+
+    void batch(const float* normalized_shortcut, const float* normalized_ffn, float* y,
+               int n, hipStream_t s) {
+        using namespace moe_detail;
+        batch_route(normalized_shortcut,n,s);
+        auto& b = *scratch;
         // Keep the route in the first n*embed elements until the add.
         static_assert(embed + hidden <= picks * hidden);
         float* shared = b.h + n*embed;

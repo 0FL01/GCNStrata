@@ -1,5 +1,6 @@
 #pragma once
 #include "../graph.hpp"
+#include <fstream>
 namespace nemo {
 #include "../pinned_alloc.hpp"
 using Tokens = std::vector<int>;
@@ -22,7 +23,40 @@ struct CommittedState {
     CommittedState(): scores(vocab) {}
 };
 
+enum class Profile { Off, T1, T2, T2Think };
+inline Profile read_profile() {
+    const char* value=std::getenv("NEMO_PROFILE");
+    const std::string_view name=value ? value : "off";
+    if(name=="off") return Profile::Off;
+    if(name=="t1") return Profile::T1;
+    if(name=="t2") return Profile::T2;
+    if(name=="t2-think") return Profile::T2Think;
+    throw std::runtime_error("invalid NEMO_PROFILE");
+}
+namespace snapshot { std::string sha(const void*,size_t); }
 struct Session : CommittedState, SpeculativeSlots {
+    // Immutable for the entire graph, including every RAM donor.
+    const Profile profile=read_profile();
+    std::string digest_recipe;
+    void configure_depth(const ThinkTokens& ids) {
+        if(trace || ids.open<0 || ids.close<0 || ids.tools<0)
+            throw std::runtime_error("NEMO_PROFILE requires split head and THINK controls");
+        auto path=std::getenv("NEMO_STEER");
+        std::array<float,wide> delta;
+        std::ifstream input(path?path:"",std::ios::binary);
+        if(!input.read(reinterpret_cast<char*>(delta.data()),sizeof(delta)) || input.peek()!=EOF || input.bad() ||
+           !std::all_of(delta.begin(),delta.end(),[](float v){return std::isfinite(v);}))
+            throw std::runtime_error("expected finite FP32 NEMO_STEER");
+        const bool t2=profile!=Profile::T1;
+        if(state_test) {
+            // Preserve D11 D/J comparability. Y changes the draw, not the target.
+            auto sha=snapshot::sha(delta.data(),sizeof(delta));
+            if(sha.size()!=64) throw std::runtime_error("effort vector SHA failed");
+            digest_recipe=t2 ? "12:12:2:1:0.5:steer:-1" : "12:12:1:0:0:steer:-1";
+            digest_recipe+=":route-ramp1:"+sha;
+        }
+        stages[1]->configure_depth(delta.data(),t2);
+    }
     int ctx;
     std::array<std::unique_ptr<Stage>,4> stages;
     int chunk=8192, micro=tile_rows;
@@ -70,6 +104,7 @@ struct Session : CommittedState, SpeculativeSlots {
             if (!trace) draft->mtp.work=draft->layer.alloc(tile_rows*3*width);
         }
         if (pipe3) for (int d=0;d<3;++d) stages[d]->ring_init();
+        if(profile!=Profile::Off) configure_depth(m.think);
         if (!split) {
             stages[3]->select();
             top_buffer=static_cast<top_detail::Best*>(stages[3]->global.reserve(topk_detail::scratch_bytes(vocab)));
@@ -130,7 +165,19 @@ struct Session : CommittedState, SpeculativeSlots {
     void observe(int id) {
         if (draft && tentative>=0) { draft->observe(tentative==id); observed=true; }
     }
+    // Derived only from committed IDs. Rewind invalidates before RAM can
+    // replace even an equal-length prefix with an interior donor endpoint.
+    size_t phase_prefix=0;
+    int phase=0;
+    int think_phase() {
+        if(profile==Profile::Off) return 0;
+        const auto& ids=stages[1]->global.model.think;
+        while(phase_prefix<tokens.size()) phase=ids.age(phase,tokens[phase_prefix++]);
+        return phase;
+    }
     void discard() {
+        phase_prefix=0;
+        phase=0;
         if (pipe3) for (int d=0;d<3;++d) stages[d]->flush_spec();
         reset_proposal();
     }

@@ -40,9 +40,15 @@ bool number(std::istringstream& in, T& value) {
 #include "../diagnostics/snapshot.hpp"
 #include "../ram_cache.hpp"
 #include "../command_input.hpp"
+#include "sharpen.hpp"
 void serve(Session& session) {
     RamCache ram(session);
-    std::cout<<"READY"<<std::endl;
+    d12::Sharpen sharp;
+    // A D10 binary ignores unknown environment options. Require the exact
+    // profile handshake so a mismatched release cannot silently serve stock.
+    std::cout<<"READY";
+    if(session.profile!=Profile::Off) std::cout<<' '<<std::getenv("NEMO_PROFILE");
+    std::cout<<std::endl;
     std::string line;
     Tokens pending;
     bool prompt_ready=false;
@@ -55,6 +61,18 @@ void serve(Session& session) {
     while (input.line(line,[&]{ram.maintain();})) {
         std::istringstream in(line); std::string cmd; in>>cmd;
         if (cmd=="Q" && end(in)) break;
+        if(session.profile==Profile::T2Think) {
+            if(cmd=="P" || cmd=="K" || cmd=="X" || cmd=="R" || cmd=="N" || cmd=="V")
+                sharp.set(session,-1);
+            if(cmd=="Y" && prompt_ready && pending.empty()) {
+                std::string omega;
+                if((in>>omega) && end(in) && (omega=="0.5" || omega=="-1")) {
+                    sharp.set(session,omega=="0.5" ? 0.5 : -1);
+                    std::cout<<"OK "<<session.tokens.size()<<std::endl;
+                    continue;
+                }
+            }
+        }
         // V count LF, then count little-endian (int32 position, float32[3072]) records.
         // Only the trusted adapter writes this pipe. Fail closed on framing errors.
         if (cmd=="M" && end(in) && prompt_ready && ram.limit) {
@@ -96,7 +114,7 @@ void serve(Session& session) {
             std::cout<<"OK "<<count<<std::endl;
             continue;
         }
-        if (state_test && (cmd=="SW" || cmd=="SL") && pending.empty()) {
+        if (state_test && session.profile==Profile::Off && (cmd=="SW" || cmd=="SL") && pending.empty()) {
             std::string key, ids;
             const bool load=cmd=="SL";
             bool ok=(in>>key>>ids) && end(in) && (load || prompt_ready) &&
@@ -216,7 +234,7 @@ void serve(Session& session) {
             if (number(in,temp) && number(in,p) && number(in,k) && number(in,seed) &&
                 (end(in) || (number(in,min_p) && end(in))) &&
                 min_p>=0 && min_p<=1 && std::isfinite(temp) && temp>=0 && p>0 && p<=1 && k>=0 && k<=vocab) {
-                int id=session.sample(temp,p,k,seed,min_p);
+                int id=sharp.sample(session,temp,p,k,seed,min_p);
                 // Reply before decoding: the client handles the token while
                 // the GPUs advance (every sampled token is decoded, as before;
                 // the next command is read once decode returns).

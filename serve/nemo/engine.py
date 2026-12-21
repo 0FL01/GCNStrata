@@ -1,5 +1,6 @@
 """One persistent, serialized ASCII protocol connection."""
 
+import hashlib
 import os
 import select
 import zlib
@@ -12,6 +13,8 @@ from contextlib import contextmanager
 from .chat import EngineError
 
 
+H5_SHA256 = 'c2fd1d7ac804df54ec06fb0dc3c4aa2d73ee53dd14fef1ab7f7447064fd6214d'
+STEERING_SHA256 = '37dd65586cabc3ec7a2d6c5d51fc6c65943be8c729ec8393b782c8e755fe161b'
 STARTUP_TIMEOUT_S = 600
 COMMAND_TIMEOUT_S = 300
 RAM_FIELDS = ('source', 'lcp', 'installed', 'computed', 'save_us', 'restore_us', 'replay_us',
@@ -42,13 +45,16 @@ class Cancelled(Exception):
 
 
 class Engine:
-    """Within a session: [N] [V] (P | K [STALE → P]) C* [M] S*.
+    """Within a session: [N] [V] (P | K [STALE → P]) C* [M] ([Y] S)*.
 
     MORE parks native prefill until C or X. Only complete prompts and sampled
     tokens can seed K; X abandons the pending suffix, not the native prefix.
     """
 
-    def __init__(self, binary, model, ctx):
+    def __init__(self, binary, model, ctx, *, profile='off', steering=None):
+        if profile not in ('off', 't1', 't2', 't2-think') or (profile == 'off') != (steering is None):
+            raise ValueError('invalid engine profile')
+        self._profile = profile
         self.ctx = ctx
         self._space = None
         self.visual = ()
@@ -56,7 +62,10 @@ class Engine:
         self.lock = threading.Lock()
         env = os.environ.copy()
         self.ram_enabled = bool(int(env.get('NEMO_RAM_MIB', '0')))
-        env.pop('STRATA_API_KEY', None)
+        for key in ('STRATA_API_KEY', 'NEMO_PROFILE', 'NEMO_STEER'):
+            env.pop(key, None)
+        if profile != 'off':
+            env.update(NEMO_PROFILE=profile, NEMO_STEER=steering)
         env['NEMO_DRAFT_STATS'] = '1'
         self.proc = subprocess.Popen([binary, model, str(ctx)], stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -64,12 +73,23 @@ class Engine:
         try:
             os.set_blocking(self.proc.stdin.fileno(), False)
             os.set_blocking(self.proc.stdout.fileno(), False)
-            if self._round_trip(b'', STARTUP_TIMEOUT_S) != 'READY\n':
+            ready = 'READY\n' if profile == 'off' else f'READY {profile}\n'
+            if self._round_trip(b'', STARTUP_TIMEOUT_S) != ready:
                 raise EngineError()
         except BaseException:
             self.proc.kill()
             self.close()
             raise
+
+    @property
+    def profile(self):
+        return self._profile
+
+    @property
+    def identity(self):
+        if self.profile == 'off':
+            return {'profile': 'off'}
+        return {'profile': self.profile, 'model_sha256': H5_SHA256, 'steering_sha256': STEERING_SHA256}
 
     def _reset_prompt(self):
         self.position = 0
@@ -190,6 +210,9 @@ class Engine:
     def bind_space(self, space):
         if not isinstance(space, bytes) or len(space) != 32:
             raise EngineError()
+        if self.profile != 'off':
+            domain = f'nemo:{self.profile}:{H5_SHA256}:{STEERING_SHA256}'.encode('ascii')
+            space = hashlib.sha256(domain + space).digest()
         if self._space == space:
             return False
         self._replace_binding(b'N ' + space.hex().encode('ascii') + b'\n', 0)
@@ -252,6 +275,12 @@ class Engine:
         self.position = len(ids)
         self._mirror = target
         return value
+
+    def set_think(self, enabled):
+        command = b'Y 0.5\n' if enabled else b'Y -1\n'
+        if self._round_trip(command, 60) != f'OK {self.position}\n':
+            self.proc.kill()
+            raise EngineError()
 
     def sample(self, temperature, top_p, top_k, seed, min_p=0.0):
         command = f'S {temperature} {top_p} {top_k} {seed}'

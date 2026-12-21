@@ -1,5 +1,6 @@
 #pragma once
 #include "block.hpp"
+#include "depth.hpp"
 
 namespace nemo {
 const bool use_mtp = std::getenv("NEMO_MTP") != nullptr;
@@ -92,6 +93,63 @@ struct Stage {
         }
         slots=global.alloc(3*size_t(wide));
     }
+    // Only stage 1 owns a direction. T1 needs no probe scratch.
+    float *direction=nullptr, *entry=nullptr, *first_out=nullptr;
+    void configure_depth(const float* delta,bool t2) {
+        select();
+        direction=global.alloc(wide);
+        HIP_OK(hipMemcpy(direction,delta,wide*sizeof(float),hipMemcpyHostToDevice));
+        if(t2) {
+            entry=global.alloc(tile_rows*wide);
+            first_out=global.alloc(tile_rows*width);
+        }
+    }
+    // A counterfactual shortcut uses the same block-12 router and experts
+    // before the primary overwrites their scratch. No additional GDP write.
+    // Only split this block: downstream DSA still receives the whole tile.
+    int adapt(const int* tokens,int pos,int n,int age) {
+        const auto& controls=global.model.think;
+        auto& b=*blocks.front();
+        auto& moe=*b.moe;
+        for(int t=0;t<n;) {
+            age=controls.age(age,tokens[t]);
+            const int start=age;
+            const bool late=start>64;
+            int end=t+1;
+            while(end<n) {
+                int next=controls.age(age,tokens[end]);
+                if((next>64)!=late) break;
+                age=next;
+                ++end;
+            }
+            int count=end-t;
+            float* row=r+t*wide;
+            const float* route=count==1 ? moe.routed : moe.scratch->h;
+            if(late) {
+                ramp_input<<<count*wide/256,256,0,stream>>>(row,entry,direction,start,1.f,entry ? 1.f : 0.f);
+                HIP_OK(hipGetLastError());
+                if(entry) {
+                    wide_input(entry,b.sc_read,b.sc_gain,b.shortcut,stream,count);
+                    if(count==1) moe.route(b.shortcut,stream);
+                    else moe.batch_route(b.shortcut,count,stream);
+                    HIP_OK(hipGetLastError());
+                    move_rows(first_out,route,size_t(count)*width,hipMemcpyDeviceToDevice,stream);
+                }
+            }
+            // Block::step records fork.ready on this stream after the probe
+            // copy. finish joins the primary route before flush consumes it.
+            b.run(row,pos+t,count,stream,count==1?fork.get():nullptr,count==1?fused():nullptr);
+            if(n>1 || (late && entry)) flush(row,pending,stream);
+            if(late && entry) {
+                route_response<<<count*width/256,256,0,stream>>>(row,route,first_out,b.ffn->write,0.5f);
+                HIP_OK(hipGetLastError());
+            }
+            t=end;
+        }
+        for(size_t i=1;i<blocks.size();++i)
+            blocks[i]->run(r,pos,n,stream,n==1?fork.get():nullptr,n==1?fused():nullptr);
+        return age;
+    }
     void speculate() { for (auto& b:blocks) if (b->gdp) b->gdp->ring_speculate(); }
     // Blocks [first,last) of one single-token pass on a slot residual; the
     // split stage is shared by two in-flight tokens, so passes serialize.
@@ -130,7 +188,7 @@ struct Stage {
     }
     // Transfer only three 3072-wide vectors per edge. Pinned bounce buffers
     // avoid depending on P2P access across the host's two PCIe switches.
-    void step(const int* tokens, int pos, int n, float* input, float* output, bool last) {
+    int step(const int* tokens, int pos, int n, float* input, float* output, bool last, int thinking=0) {
         auto s=stream;
         if (!device) {
             HIP_OK(hipMemcpyAsync(ids,tokens,n*sizeof(int),hipMemcpyHostToDevice,s));
@@ -138,7 +196,8 @@ struct Stage {
             visual.overlay(r,pos,n,3,s);
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"embed",-1,r+t*wide,wide,s);
         } else move_rows(r,input,size_t(n)*wide,hipMemcpyHostToDevice,s);
-        for (auto& b : blocks) b->run(r,pos,n,s,n==1 ? fork.get() : nullptr,n==1 ? fused() : nullptr);
+        if(direction) thinking=adapt(tokens,pos,n,thinking);
+        else for (auto& b : blocks) b->run(r,pos,n,s,n==1 ? fork.get() : nullptr,n==1 ? fused() : nullptr);
         flush(r,pending,s);
         if (device!=3) move_rows(output,r,size_t(n)*wide,hipMemcpyDeviceToHost,s);
         else {
@@ -157,6 +216,7 @@ struct Stage {
         }
         HIP_OK(hipGetLastError());
         HIP_OK(hipStreamSynchronize(s));
+        return thinking;
     }
 };
 

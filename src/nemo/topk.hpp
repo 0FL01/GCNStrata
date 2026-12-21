@@ -18,6 +18,7 @@ size_t scratch_bytes(int rows) {
 
 // One wave per tile. Also used instead of the target top-1 pass, so
 // signal nonfinite values as well as subnormals (even on FTZ builds).
+template<int K, bool measure>
 __global__ void shortlist(const float* scores, Best* out, int base) {
     int wave=blockIdx.x*4+threadIdx.x/64, lane=threadIdx.x%64;
     Best items[tile/64];
@@ -32,31 +33,46 @@ __global__ void shortlist(const float* scores, Best* out, int base) {
         special|=bits>=0x7f800000u || (bits && bits<0x00800000u);
     }
     if (__any(special)) {
-        if (!lane) out[wave*keep].id=-1;
+        if (!lane) out[wave*K].id=-1;
         return;
     }
 #pragma unroll
-    for (int r=0;r<keep;++r) {
+    for (int r=0;r<K;++r) {
         Best best=items[0];
 #pragma unroll
         for (int j=1;j<tile/64;++j) best=top_detail::better(best,items[j]);
         best=top_detail::fold(best);
-        if (!lane) out[wave*keep+r]=best;
+        if (!lane) out[wave*K+r]=best;
+        if constexpr (measure) {
+            // fold broadcasts the tile winner. Sum before masking ANY ID;
+            // the global peak is not known until all four receipts arrive.
+            if (!r) {
+                double sum=0;
+#pragma unroll
+                for (int j=0;j<tile/64;++j) sum+=exp(double(items[j].score)-best.score);
+#pragma unroll
+                for (int d=32;d;d>>=1) sum+=__shfl_down(sum,d,64);
+                if (!lane) reinterpret_cast<double*>(out+gridDim.x*4*K)[wave]=sum;
+            }
+        }
 #pragma unroll
         for (int j=0;j<tile/64;++j)
             if (items[j].id==best.id) items[j].score=-__builtin_inff();
     }
 }
 
-template<size_t N>
+template<int K=keep, bool measure=false, size_t N>
 void collect(const std::array<cdf_detail::Shard,N>& shards, Best* host) {
-    constexpr int rows=vocab/N, count=rows/tile*keep;
+    constexpr int rows=vocab/N, count=rows/tile*(K+int(measure));
+    // One contiguous receipt per shard. The optional mass tail borrows
+    // refinement scratch, dead until the subsequent draw.
+    static_assert(sizeof(Best)==sizeof(double) && K<=keep && rows/tile<=capacity);
     static_assert(rows%(4*tile)==0);
     for (int d=0;d<int(N);++d) {
         const auto& s=shards[d];
         HIP_OK(hipSetDevice(s.device));
         Best* out=s.picks+rows/256+1;
-        shortlist<<<rows/(4*tile),256,0,s.stream>>>(s.scores,out,d*rows);
+        shortlist<K,measure><<<rows/(4*tile),256,0,s.stream>>>(s.scores,out,d*rows);
         HIP_OK(hipGetLastError());
         HIP_OK(hipMemcpyAsync(host+d*count,out,count*sizeof(Best),hipMemcpyDeviceToHost,s.stream));
     }

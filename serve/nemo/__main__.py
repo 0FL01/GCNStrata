@@ -1,6 +1,7 @@
 """python3 -m serve.nemo --engine /path/bin --model /path/model.gguf --ctx 8192"""
 
 import argparse
+import hashlib
 import ipaddress
 import json
 import os
@@ -10,7 +11,7 @@ import sys
 from contextlib import closing
 
 from .chat import EngineError
-from .engine import Engine
+from .engine import Engine, H5_SHA256, STEERING_SHA256
 from .progress import ProgressLog
 from .server import Server, unique_object
 from .tekken import Tekken
@@ -30,13 +31,23 @@ class StrataServer(Server):
     """The standalone service owns its engine and participates in Strata discovery."""
 
     def health(self):
-        return {**super().health(), 'service': 'strata', 'api_monitor': False}
+        return {**super().health(), **self.engine.identity, 'service': 'strata', 'api_monitor': False}
 
     def service_actions(self):
         # Run in serve_forever's thread. Unwind both context managers so the
         # supervisor sees failure only after pending handlers have drained.
         if self.engine.proc.poll() is not None:
             raise SystemExit('NemoChonk engine exited unexpectedly')
+
+
+def verify_inputs(model, steering):
+    # Installed release manifests pin code/config, not external weight bytes.
+    for path, expected in ((steering, STEERING_SHA256), (model, H5_SHA256)):
+        if not os.path.isfile(path):
+            raise ValueError('missing profile input')
+        with open(path, 'rb') as file:
+            if hashlib.file_digest(file, 'sha256').hexdigest() != expected:
+                raise ValueError('unqualified profile input')
 
 
 def production_config(path):
@@ -50,6 +61,11 @@ def production_config(path):
     if type(mib) is not int or not 0 <= mib <= 49152:
         raise ValueError('invalid RAM budget')
     optional = {}
+    profile = cfg.pop('profile', 'off')
+    if profile not in ('off', 't1', 't2', 't2-think'):
+        raise ValueError('invalid profile')
+    if profile != 'off':
+        optional['steering'] = cfg.pop('steering', None)
     if 'vision' in cfg:
         optional['vision'] = cfg.pop('vision')
         if 'vision_gpu' in cfg:
@@ -64,6 +80,9 @@ def production_config(path):
         if (not isinstance(path, str) or not os.path.isabs(path) or path.startswith('//')
                 or path == '/' or os.path.normpath(path) != path or not path.isprintable()):
             raise ValueError('invalid model path')
+    if profile != 'off':
+        verify_inputs(model, optional['steering'])
+        optional['profile'] = profile
     if mib:
         optional['ram_cache_mib'] = mib
     return argparse.Namespace(model=model, engine=cfg['exe'], model_id=cfg['model_name'],
@@ -75,6 +94,8 @@ def parse_args(argv=None):
                                      allow_abbrev=False, argument_default=argparse.SUPPRESS)
     parser.add_argument('--config', action='append', help='production JSON; use alone')
     parser.add_argument('--model')
+    parser.add_argument('--profile', choices=('off', 't1', 't2', 't2-think'))
+    parser.add_argument('--steering')
     parser.add_argument('--vision-gpu', help='trusted local Pixtral HIP shared library')
     parser.add_argument('--vision', help='pinned Pixtral safetensors (CPU)')
     parser.add_argument('--engine')
@@ -108,6 +129,15 @@ def parse_args(argv=None):
         parser.error('--vision-gpu requires --vision')
     if not hasattr(args, 'model') or not hasattr(args, 'engine'):
         parser.error('provide --model and --engine or --config')
+    if getattr(args, 'profile', 'off') != 'off':
+        if not hasattr(args, 'steering'):
+            parser.error('active profile requires --steering')
+        try:
+            verify_inputs(args.model, args.steering)
+        except (OSError, ValueError):
+            parser.error('missing or unqualified profile inputs')
+    elif hasattr(args, 'steering'):
+        parser.error('--steering requires an active profile')
     defaults = dict(ctx=8192, host='127.0.0.1', port=8080, model_id='mistral-5-nano',
                     api_key=os.environ.get('STRATA_API_KEY'))
     args = argparse.Namespace(**(defaults | vars(args)))
@@ -140,7 +170,8 @@ def main():
     signal.signal(signal.SIGTERM, terminate)
     try:
         tok = Tekken(args.model)
-        with closing(Engine(args.engine, args.model, args.ctx)) as engine:
+        with closing(Engine(args.engine, args.model, args.ctx, profile=getattr(args, 'profile', 'off'),
+                            steering=getattr(args, 'steering', None))) as engine:
             with StrataServer((args.host, args.port), engine, tok, args.model_id, keys) as server:
                 if getattr(args, 'vision', None):
                     from .vision import Vision
