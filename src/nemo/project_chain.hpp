@@ -2,80 +2,82 @@
 // Inside nemo. All temporary buffers belong to the draft stream on GPU 0.
 namespace project {
 static_assert(width==channels);
-__device__ float scale(const float* v,float* shared) {
-    float ss=0;
-    for (int i=threadIdx.x;i<width;i+=256) ss+=v[i]*v[i];
-    for (int d=32;d;d>>=1) ss+=__shfl_down(ss,d,64);
-    if (!(threadIdx.x%64)) shared[threadIdx.x/64]=ss;
-    __syncthreads();
-    return sqrtf((shared[0]+shared[1]+shared[2]+shared[3])/width);
+
+// Feed back the first MoE delta, not the full residual. As on the first
+// visit, the routed and shared experts have distinct normalization points.
+__global__ void feedback(const float* before,const float* after,const float* delta,
+                         const float* sc_gain,const float* ffn_gain,float* shortcut,float* ffn) {
+    __shared__ float sums[4];
+    const float* base=blockIdx.x ? after : before;
+    float* out=blockIdx.x ? ffn : shortcut;
+    for (int i=threadIdx.x;i<width;i+=256) out[i]=base[i]+0.25f*delta[i];
+    mtp_detail::rms(out,blockIdx.x ? ffn_gain : sc_gain,out,sums);
 }
-__global__ void reenter(const float* r,const float* h,float* input) {
-    __shared__ float sums[8];
-    const float sr=scale(r,sums), sh=scale(h,sums+4);
-    for (int i=threadIdx.x;i<width;i+=256) input[i]=r[i]*(sh/(sr+1e-6f));
-}
-// In collection mode, emit x,y1,y2,z. In inference, compute only x,y.
-__global__ void features(const float* r,const float* h,const float* second,const float* teacher,
-                         const float* weights,float* out) {
-    __shared__ float sums[12];
-    const float sr=scale(r,sums)+1e-6f;
-    const float sh=(!second || teacher)?scale(h,sums+4)+1e-6f:1.f;
-    const float ss=second?scale(second,sums+8)+1e-6f:1.f;
-    for (int i=threadIdx.x;i<width;i+=256) {
-        const float x=r[i]/sr;
-        if (teacher) {
-            out[i]=x; out[width+i]=h[i]/sh; out[2*width+i]=second[i]/ss;
-            out[3*width+i]=(teacher[i]-r[i])/sr;
-        } else {
-            const float y=second?second[i]/ss:h[i]/sh;
-            out[i]=r[i]+sr*(weights[i]*x+weights[width+i]*y+weights[2*width+i]);
-        }
+
+// first = head_norm(r1+y1), bare = head_norm(r1), second = head_norm(r1+y2).
+// Capture both contrasts or apply exactly one, before the single normal pick.
+__global__ void readout(float* first,const float* bare,const float* second,
+                        const float* weights,float* rows,float* dst) {
+    const int i=blockIdx.x*256+threadIdx.x;
+    const float x=first[i];
+    if (rows) {
+        rows[i]=x;
+        rows[width+i]=x-bare[i];
+        rows[2*width+i]=second[i]-x;
+    } else {
+        const float y=second ? second[i]-x : x-bare[i];
+        dst[i]=x+(weights[i]*x+weights[width+i]*y+weights[2*width+i]);
     }
 }
 
 struct Chain {
     Config config;
     std::unique_ptr<Collector> collect;
-    float *second=nullptr,*weights=nullptr,*saved=nullptr,*rows=nullptr;
+    float *before=nullptr,*after=nullptr,*weights=nullptr,*rows=nullptr;
     explicit Chain(bool pipe):config(std::getenv("NEMO_PROJECT"),std::getenv("NEMO_PROJECT_PATH"),pipe) {}
     void init(Layer& l) {
         if (config.mode==Mode::Off) return;
-        if (config.mode!=Mode::T1) second=l.alloc(width);
+        after=l.alloc(width);
+        if (config.mode!=Mode::T1) before=l.alloc(width);
         if (config.mode==Mode::Collect) {
             collect=std::make_unique<Collector>();
-            saved=l.alloc(2*width); rows=l.alloc(4*width);
+            rows=l.alloc(3*width);
         } else {
             weights=l.alloc(3*width);
-            if (config.mode!=Mode::Null) {
-                Weights host;
-                config.load(host);
-                HIP_OK(hipMemcpy(weights,host.data(),sizeof(host),hipMemcpyHostToDevice));
-            }
+            Weights host{};
+            if (config.mode!=Mode::Null) config.load(host);
+            HIP_OK(hipMemcpy(weights,host.data(),sizeof(host),hipMemcpyHostToDevice));
         }
     }
-    void apply(MTP& m,const float* h,const float* e,hipStream_t stream) {
-        if (second) {
-            reenter<<<1,256,0,stream>>>(m.r,h,m.x);
-            m.project(m.x,e,second,stream);
+    void finish(MTP& m,int pos,hipStream_t stream) {
+        // Also disabled during session warmup, before init().
+        if (!after) return m.finish(pos,true,stream);
+        if (before) HIP_OK(hipMemcpyAsync(before,m.r,width*sizeof(float),hipMemcpyDeviceToDevice,stream));
+        m.finish(pos,true,stream,after);
+        // m.x must survive until pick. The pair projection's cat is dead;
+        // use its two rows for the shared FFN input and the T1 control.
+        float* bare=nullptr;
+        if (!before || collect) {
+            bare=m.cat+width;
+            mtp_detail::row_norm<<<1,256,0,stream>>>(after,m.head_gain,bare,nullptr);
         }
-        if (collect) {
-            HIP_OK(hipMemcpyAsync(saved,m.r,width*sizeof(float),hipMemcpyDeviceToDevice,stream));
-            HIP_OK(hipMemcpyAsync(saved+width,h,width*sizeof(float),hipMemcpyDeviceToDevice,stream));
-        } else {
-            // Null pays for all kernels but routes the untouched r to attention.
-            float* dst=config.mode==Mode::Null?m.x:m.r;
-            features<<<1,256,0,stream>>>(m.r,h,second,nullptr,weights,dst);
+        float* second=nullptr;
+        if (before) {
+            feedback<<<2,256,0,stream>>>(before,after,m.y,m.sc_gain,m.ffn_gain,m.shortcut,m.cat);
+            m.moe.run(m.shortcut,m.cat,m.y,stream);
+            second=m.r; // first residual is dead; add y2 to the saved post-attention row
+            mtp_detail::row_norm<<<1,256,0,stream>>>(m.y,m.head_gain,second,after);
         }
+        // Null pays for all kernels but routes the untouched first head input.
+        float* dst=config.mode==Mode::Null ? m.y : m.x;
+        readout<<<width/256,256,0,stream>>>(m.x,bare,second,weights,rows,dst);
         HIP_OK(hipGetLastError());
     }
-    void teach(Lookahead& draft,const float* previous,int id) {
-        draft.prepare(previous,&id,1);
-        auto& m=draft.mtp;
-        m.project(draft.h,draft.e,m.r,draft.stream);
-        features<<<1,256,0,draft.stream>>>(saved,saved+width,second,m.r,nullptr,rows);
-        HIP_OK(hipGetLastError());
-        HIP_OK(hipMemcpyAsync(collect->rows.data(),rows,sizeof(collect->rows),hipMemcpyDeviceToHost,draft.stream));
+    // B hit: move A's issued features into the eligible host slot before
+    // B reuses the device slot. At C, verify() consumes them before retain().
+    void retain(Lookahead& draft) {
+        draft.owner.select();
+        HIP_OK(hipMemcpyAsync(collect->rows.data(),rows,3*width*sizeof(float),hipMemcpyDeviceToHost,draft.stream));
         HIP_OK(hipStreamSynchronize(draft.stream));
     }
 };

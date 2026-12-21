@@ -76,7 +76,7 @@ struct MTP {
         project(hidden,embed,r,s);
         finish(pos,predict,s);
     }
-    void finish(int pos,bool predict,hipStream_t s) {
+    void finish(int pos,bool predict,hipStream_t s,float* post_attention=nullptr) {
         using namespace mtp_detail;
         row_norm<<<1,256,0,s>>>(r, attn_gain, x, nullptr);
         if (!predict) return dsa.append(x, pos, s);
@@ -87,6 +87,8 @@ struct MTP {
         dsa.run(x, y, pos, s);
         row_norm<<<1,256,0,s>>>(y, ffn_gain, x, r);
         moe.run(shortcut, x, y, s);
+        // The final norm adds y into r in place. Only a chained readout needs r before that add.
+        if (post_attention) HIP_OK(hipMemcpyAsync(post_attention,r,width*sizeof(float),hipMemcpyDeviceToDevice,s));
         row_norm<<<1,256,0,s>>>(y, head_gain, x, r);
     }
 

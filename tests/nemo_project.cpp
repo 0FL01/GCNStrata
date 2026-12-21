@@ -17,29 +17,42 @@ int main() {
     rejects([]{Config("typo","/bad",true);});
     rejects([]{Config(nullptr,"/bad",true);});
     Collector c;
-    c.rows[0]=2; c.rows[channels]=3; c.rows[2*channels]=4; c.rows[3*channels]=-5;
+    std::array<float,channels> previous{};
+    c.rows[0]=2; c.rows[channels]=3; c.rows[2*channels]=4;
+    previous[0]=-3; // residual teacher = -3 - 2 = -5
+    previous[1]=100; // hidden A, never the label for A's issue
     // B hit, C miss: restart sample included; descendant of C excluded.
     c.issued={10,21,22,true};
-    assert(c.verify(11,21,22,true,true));
+    assert(c.verify(11,21,22,true,true,previous.data()));
+    c.rows[1]=2; // retained A
+    previous[1]=5; // hidden B
     c.issued={11,22,23,false};
-    assert(!c.verify(12,22,23,false,true));
-    assert(!c.verify(13,25,-1,true,false));
+    assert(!c.verify(12,22,23,false,true,previous.data()));
+    assert(!c.verify(13,25,-1,true,false,previous.data()));
     assert(c.stats.header.restart==1 && !c.stats.header.restart_hits);
     // Consecutive hits with overlapping observations, then a context-tail drop.
     c.issued={14,31,32,false};
-    assert(c.verify(15,31,32,true,true));
+    assert(c.verify(15,31,32,true,true,previous.data()));
+    c.rows[1]=3;
+    previous[1]=10;
     c.issued={15,32,33,false};
-    assert(c.verify(16,32,33,true,true));
+    assert(c.verify(16,32,33,true,true,previous.data()));
+    c.rows[1]=4; // only now can the incoming row replace the earlier one
+    previous[1]=-1;
     c.issued={16,33,34,false};
-    assert(!c.verify(17,33,34,true,false));
+    assert(!c.verify(17,33,34,true,false,previous.data()));
     assert(c.stats.header.steady==2 && c.stats.header.steady_hits==2);
+    for (auto& arm:c.stats.sums) {
+        assert(arm[1][6]==2*3+3*7-4*5); // xz
+        assert(arm[1][8]==3+7-5 && arm[1][9]==9+49+25);
+    }
     c.issued={18,40,41,false};
-    assert(c.verify(19,40,41,true,true));
+    assert(c.verify(19,40,41,true,true,previous.data()));
     c.issued={19,41,42,false};
     c.discard();
-    assert(!c.verify(20,41,42,true,true));
+    assert(!c.verify(20,41,42,true,true,previous.data()));
     c.issued={20,42,43,true};
-    rejects([&]{c.verify(21,42,44,true,true);});
+    rejects([&]{c.verify(21,42,44,true,true,previous.data());});
     c.discard();
     char root[]="./nemo-project-test-XXXXXX";
     assert(::mkdtemp(root));

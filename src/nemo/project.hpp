@@ -1,5 +1,5 @@
 #pragma once
-// Host-only contract for the D11 chained-projection experiment.
+// Host-only contract for the D11 chained MTP readout distillation experiment.
 #include <array>
 #include <cerrno>
 #include <cmath>
@@ -90,15 +90,17 @@ struct Stats {
 };
 
 // At decode A, Pipe3 launches chain(A,B)->C. At B, only a primary hit
-// with C still advancing can produce a teacher. At C, count either verdict.
+// with C still advancing retains the features. At C, previous is the target
+// head input after B. Count either verdict, before accepting another row.
 struct Collector {
     struct Ticket { int pos=-1, parent=-1, child=-1; bool restart=false; } issued, eligible;
     Stats stats;
     std::array<float,4*channels> rows{};
     void discard() { issued={}; eligible={}; }
-    bool verify(int pos,int primary,int next,bool hit,bool advancing) {
+    bool verify(int pos,int primary,int next,bool hit,bool advancing,const float* previous) {
         if (eligible.pos>=0) {
             if (eligible.pos+2!=pos || eligible.child!=primary) throw std::logic_error("projection child mismatch");
+            for (int i=0;i<channels;++i) rows[3*channels+i]=previous[i]-rows[i];
             stats.add(rows.data(),eligible.restart,hit);
         }
         eligible={};

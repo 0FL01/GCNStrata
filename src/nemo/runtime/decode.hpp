@@ -26,8 +26,8 @@ inline void Session::decode(int id,bool ranked) {
     const bool check=check_next && pos>=long_gate;
     const bool need_gap=pos+1>=long_gate;
     auto* training=projection.collect.get();
-    if (training && training->verify(pos,tentative,next,hit,pos+2<ctx && next>=0))
-        projection.teach(*draft,previous,id);
+    if (training && training->verify(pos,tentative,next,hit,pos+2<ctx && next>=0,previous))
+        projection.retain(*draft);
     resolve(pos,hit,recover);
     auto* host=ranked ? reinterpret_cast<top_detail::Best*>(cdf_host) : nullptr;
     int projected=-1;

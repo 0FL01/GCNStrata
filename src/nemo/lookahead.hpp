@@ -111,8 +111,7 @@ struct Lookahead {
         HIP_OK(hipMemcpyAsync(encoded,rows.data(),blocks*sizeof(QBlock),hipMemcpyHostToDevice,stream));
         unpack_rows<<<width/256,256,0,stream>>>(encoded,e);
         mtp.project(h,e,mtp.r,stream);
-        if (projection_model.weights || projection_model.collect) projection_model.apply(mtp,h,e,stream);
-        mtp.finish(pos,true,stream);
+        projection_model.finish(mtp,pos,stream);
     }
     int pick(int pos) {
         int winner=project(pos);
