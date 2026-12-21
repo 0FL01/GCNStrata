@@ -180,8 +180,7 @@ struct Block {
                 // The mixer is queued; the shared expert joins the reply.
                 link->tile(*bank,shortcut,link->rows,n,side->stream);
                 HIP_OK(hipEventRecord(side->done,side->stream));
-                HIP_OK(hipStreamWaitEvent(s,side->done,0));
-                moe->finish_batch(link->rows,x,y,n,s);
+                moe->finish_batch(link->rows,x,y,n,s,side->done);
             } else moe->batch(shortcut,x,y,n,s);
             HIP_OK(hipGetLastError());
             ffn->add(r,y,s,n);

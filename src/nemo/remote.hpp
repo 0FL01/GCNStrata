@@ -138,22 +138,27 @@ struct RouteLink {
         HIP_OK(hipStreamWaitEvent(fork,replied[d],0));
         copy(out,reply,fork);
     }
-    // A prefill tile. The caller has queued the mixer, so the host may block.
+    // A prefill tile. Keep all users of the same workspace on the owner's
+    // FIFO. Hold the host lock only for one contiguous enqueue, never for
+    // completion of a prior route. Both cross-card events release to system
+    // scope because the request and reply use pinned host buffers.
     void tile(RemoteBank& bank,const float* shortcut,float* out,int n,hipStream_t fork) {
         const size_t bytes=size_t(n)*width*sizeof(float);
         HIP_OK(hipMemcpyAsync(request,shortcut,bytes,hipMemcpyDeviceToHost,fork));
-        HIP_OK(hipStreamSynchronize(fork));
+        HIP_OK(hipEventRecord(sent,fork));
         auto& h=bank.host;
         {
             std::lock_guard<std::mutex> guard(h.busy);
             HIP_OK(hipSetDevice(h.device));
+            HIP_OK(hipStreamWaitEvent(h.stream,sent,0));
             HIP_OK(hipMemcpyAsync(h.input,request,bytes,hipMemcpyHostToDevice,h.stream));
             bank.moe.batch_route(h.input,n,h.stream);
             HIP_OK(hipGetLastError());
             HIP_OK(hipMemcpyAsync(reply,bank.moe.scratch->h,bytes,hipMemcpyDeviceToHost,h.stream));
-            HIP_OK(hipStreamSynchronize(h.stream));
+            HIP_OK(hipEventRecord(replied[h.device],h.stream));
         }
         HIP_OK(hipSetDevice(home));
+        HIP_OK(hipStreamWaitEvent(fork,replied[h.device],0));
         HIP_OK(hipMemcpyAsync(out,reply,bytes,hipMemcpyHostToDevice,fork));
     }
 };

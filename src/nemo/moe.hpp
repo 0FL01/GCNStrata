@@ -657,7 +657,8 @@ struct MoE {
     }
 
     // route: n expanded rows, local scratch or received from the bank's card.
-    void finish_batch(const float* route, const float* normalized_ffn, float* y, int n, hipStream_t s) {
+    void finish_batch(const float* route, const float* normalized_ffn, float* y, int n, hipStream_t s,
+                      hipEvent_t ready=nullptr) {
         using namespace moe_detail;
         auto& b = *scratch;
         // Keep the route in the first n*embed elements until the add.
@@ -667,6 +668,9 @@ struct MoE {
         activate_rows<<<n*hidden/256, 256, 0, s>>>(shared);
         HIP_OK(hipGetLastError());
         q8_batch(shared_down, shared, y, hidden, embed, n, s);
+        // The shared writer uses only home memory, independent of the
+        // remote workspace and reply. Join at the first consumer.
+        if (ready) HIP_OK(hipStreamWaitEvent(s,ready,0));
         add_route<<<n*embed/256, 256, 0, s>>>(route, y);
         HIP_OK(hipGetLastError());
     }

@@ -14,7 +14,7 @@ EDITS = [
     ('remote.hpp', '"blk."+std::to_string(block)+"."', '"blk."+std::to_string(block==25 && defect("wrong-bank") ? 24 : block)+"."'),
     ('stage.hpp', 'if(count==1) b.link->single(*b.bank,probe_input,', 'if(count==1) b.link->single(*b.bank,defect("lost-probe") ? b.shortcut : probe_input,'),
     ('remote.hpp', 'if (!q || std::atoi(q)<queues)', 'if (!defect("shared-queues") && (!q || std::atoi(q)<queues))'),
-    ('block.hpp', 'HIP_OK(hipStreamWaitEvent(s,side->done,0));', 'if (!defect("no-tile-join")) HIP_OK(hipStreamWaitEvent(s,side->done,0));'),
+    ('moe.hpp', 'if (ready) HIP_OK(hipStreamWaitEvent(s,ready,0));', 'if (ready && !defect("no-tile-join")) HIP_OK(hipStreamWaitEvent(s,ready,0));'),
 ]
 for f, a, b in EDITS:
     p = f'{d}/src/nemo/{f}'; s = open(p).read(); assert s.count(a) >= 1, (f, a); open(p, 'w').write(s.replace(a, b, 1))
