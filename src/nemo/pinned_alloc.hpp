@@ -39,6 +39,13 @@ struct PromptAnchors {
     size_t count=0;
     void clear() noexcept {count=0;}
     void push_back(int pos) noexcept {if(count<positions.size()) positions[count++]=pos;}
+    // A replay can expose a fork inside a 16K interval. Retain one full-tile
+    // boundary for later siblings, not the mismatching token or shifted tail.
+    void fork(int reused,int common,int end,int tile) noexcept {
+        if(common>=end) return;
+        int pos=common/tile*tile;
+        if(pos-reused>=2048 && pos%16384>=2048) push_back(pos);
+    }
     auto begin() const {return positions.begin();}
     auto end() const {return positions.begin()+count;}
 };

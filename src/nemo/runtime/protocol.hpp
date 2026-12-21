@@ -189,6 +189,10 @@ void serve(Session& session) {
                         if((ids[i]==session.tool_end || ids[i]==session.inst_end) && i-last>=8192)
                             session.anchors.push_back(last=i+1);
                     }
+                } else if(ram.limit && reused && session.stages[0]->visual.rows.empty()) {
+                    // Read the deepest verified divergence, including parked branches.
+                    // Only advance() can publish a checkpoint after actual replay.
+                    session.anchors.fork(reused,ram.lcp,int(ids.size()),tile_rows);
                 }
                 // Only verified guesses count. Report deltas per prompt.
                 if (report) {

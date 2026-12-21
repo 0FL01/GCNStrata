@@ -86,6 +86,14 @@ int main(){
     PromptAnchors anchors;
     for(int i=1;i<=8;++i) anchors.push_back(i);
     assert(fail_at==0 && anchors.end()-anchors.begin()==5);
+    anchors.clear();
+    anchors.fork(4096,4096,50000,256);   // append, already installed
+    anchors.fork(4096,6143,50000,256);   // too little replay
+    anchors.fork(4096,8000,8000,256);    // terminal checkpoint already planned
+    anchors.fork(4096,16900,50000,256);  // regular 16K point during replay
+    assert(anchors.begin()==anchors.end());
+    anchors.fork(4096,22999,50000,256);
+    assert(fail_at==0 && anchors.end()-anchors.begin()==1 && *anchors.begin()==22784);
     fail_at=-1;
     s.tokens.assign(8192,1000); c.park({});
     // Six active CPs, one prepared donor, one transient tip at once.
