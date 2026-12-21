@@ -129,7 +129,9 @@ struct Stage {
         b.run(row,pos,n,stream,n==1?fork.get():nullptr,n==1?fused():nullptr);
         if(b.idx!=depth.hi) return;
         flush(row,pending,stream);
-        if(b.visit<depth.visits)
+        if(depth.mixer && depth.visits==2)
+            mixer_update<<<n*wide/256,256,0,stream>>>(row,entry,first_out,depth.carry,depth.gain,b.visit==2);
+        else if(b.visit<depth.visits)
             feedback<<<3*n,256,0,stream>>>(row,entry,b.visit==1?first_out:nullptr,depth.carry);
         else depth_output<<<n*wide/256,256,0,stream>>>(row,b.visit==1?entry:first_out,depth.gain,b.visit==1);
         HIP_OK(hipGetLastError());
@@ -144,7 +146,7 @@ struct Stage {
             active=controls.active(active,tokens[t]);
             int end=t+1;
             while(end<n && tokens[end]!=controls.open && controls.active(active,tokens[end])==active) ++end;
-            for(int i=lo;i<lo+span;++i) {
+            for(int i=lo;depth.visits==2 && i<lo+span;++i) {
                 auto& a=*blocks[i]->gdp;
                 auto& b=*blocks[i+span]->gdp;
                 if(!active && b.speculative) {
@@ -165,7 +167,7 @@ struct Stage {
             float* row=r+t*wide;
             int count=end-t;
             if(active) {
-                for(int i=lo;i<lo+2*span;++i) execute(*blocks[i],row,pos+t,count);
+                for(int i=lo;i<lo+depth.visits*span;++i) execute(*blocks[i],row,pos+t,count);
             } else {
                 for(int i=lo;i<lo+span;++i)
                     blocks[i]->run(row,pos+t,count,stream,count==1?fork.get():nullptr,count==1?fused():nullptr);
@@ -175,7 +177,7 @@ struct Stage {
             }
             t=end;
         }
-        for(int i=lo+2*span;i<int(blocks.size());++i) execute(*blocks[i],r,pos,n);
+        for(int i=lo+depth.visits*span;i<int(blocks.size());++i) execute(*blocks[i],r,pos,n);
         return active;
     }
     void speculate() { for (auto& b:blocks) if (b->gdp) b->gdp->ring_speculate(); }
