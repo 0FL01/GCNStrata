@@ -984,3 +984,7 @@ Open per owner refinement, before the screen. Independent regrade of canvas + pa
 ### H-Nemo-d12-cap — partial repairs did not discriminate correctness
 
 [15801](https://github.com/0FL01/strata-mi50-lain/commit/646e580): T1 THINK and T2 THINK both 3/3, all first passes correct. T2 THINK saves 238.39 s, but 208.26 s on remap where T1 THINK recovers from a 156.56 s cap. Handover stable times within 0.44 s; backfill T2 THINK earlier correct but 19.14 s later submitted. No repeat trigger for capability. Owner requests timing replication; reverse both treatments on **all three** at 15802, no change to transfer.
+
+### H-Nemo-d12-confirm — T1 THINK post-green is not cheaper across seeds
+
+[20 MAX development runs, including regrades](https://github.com/0FL01/strata-mi50-lain/commit/e0a51f2), four MI50s H5 eager 32 GiB. T1 THINK 1879.26 s vs T1 1903.04, both 16/16 durable. Both project differences change sign; PP saves 36.08 s but decode costs 8.93 s more. Post-green THINK 94278 vs 84794; all four public repair episodes in each closed. Not enough to add a fourth release arm. T2 THINK's R2 first observation on Packages passes on the inherited R1 code on both seeds; earlier first observed correct code is not proof of replicated faster current-release search. Keep T1 primary and transfer unchanged. No promotion.
