@@ -3,13 +3,16 @@
 namespace nemo {
 struct Depth {
     int lo=-1, hi=-1, visits=1;
-    bool think=false;
+    bool think=false, local=false;
     float carry=0, gain=0;
     int extra() const { return (hi-lo+1)*(visits-1); }
     explicit Depth(const std::string& name,int ctx) {
         if(name=="off") return;
         auto text=name;
-        if(text.size()>=6 && text.compare(text.size()-6,6,":think")==0) {
+        if(text.size()>=6 && text.compare(text.size()-6,6,":local")==0) {
+            local=true;
+            text.resize(text.size()-6);
+        } else if(text.size()>=6 && text.compare(text.size()-6,6,":think")==0) {
             think=true;
             text.resize(text.size()-6);
         }
@@ -18,7 +21,18 @@ struct Depth {
         if(!(in>>lo>>hi>>visits>>carry>>gain) || !(in>>std::ws).eof() || lo<0 || hi<lo || hi>=architecture::cuts.back()
            || visits<1 || visits>4 || !std::isfinite(carry) || !std::isfinite(gain) || fabsf(carry)>2 || fabsf(gain)>3
            || architecture::graph.blocks[lo].device!=architecture::graph.blocks[hi].device)
-            throw std::runtime_error("expected NEMO_LOOP=lo:hi:visits:carry:gain[:think]");
+            throw std::runtime_error("expected NEMO_LOOP=lo:hi:visits:carry:gain[:think] or lo:hi:1|2:cap:gain:local");
+        // Local visits share the physical block. The carry field instead
+        // caps the correction RMS relative to the original MoE output.
+        if(local) {
+            if(visits>2 || carry<0) throw std::runtime_error("expected lo:hi:1|2:cap:gain:local");
+            for(int i=lo;i<=hi;i++) {
+                auto b=architecture::graph.blocks[i];
+                if(b.mixer!=architecture::Mixer::GDP || !b.moe)
+                    throw std::runtime_error("local refinement requires GDP+MoE");
+            }
+            return;
+        }
         // Stage 1 sees only the primary; siblings restart here from the
         // committed parent. No partial stage ranges or speculative chains.
         if(think && (visits!=2 || architecture::graph.blocks[lo].device!=1))
@@ -58,5 +72,33 @@ __global__ void depth_output(float* r,const float* ref,float g,bool single) {
     float a=ref[i], b=r[i];
     // One-visit control: amplify/attenuate the block delta, no recurrence.
     r[i]=single ? b+g*(b-a) : (g==0 ? a : a+g*(b-a));
+}
+// Retain was already applied once. Adjust only the written expert signal,
+// including the shared branch, with an optional per-token RMS trust bound.
+__global__ void local_delta(float* r,const float* first,const float* second,const float* write,float gain,float cap) {
+    if(gain==0) return;
+    int t=threadIdx.x;
+    r+=blockIdx.x*wide;
+    first+=blockIdx.x*width;
+    if(second) second+=blockIdx.x*width;
+    float d[12], aa=0, dd=0;
+    for(int j=0;j<12;j++) {
+        int i=t+j*256;
+        float a=first[i];
+        d[j]=gain*(second ? second[i]-a : a);
+        aa+=a*a; dd+=d[j]*d[j];
+    }
+    float scale=1;
+    if(cap>0) {
+        __shared__ float ax[4], dx[4];
+        for(int i=32;i;i/=2) { aa+=__shfl_down(aa,i,64); dd+=__shfl_down(dd,i,64); }
+        if(!(t%64)) { ax[t/64]=aa; dx[t/64]=dd; }
+        __syncthreads();
+        scale=fminf(1.f,cap*sqrtf((ax[0]+ax[1]+ax[2]+ax[3])/(dx[0]+dx[1]+dx[2]+dx[3]+1e-20f)));
+    }
+    for(int k=0;k<3;k++) {
+        float w=2*logistic(write[k])*scale;
+        for(int j=0;j<12;j++) r[k*width+t+j*256]+=w*d[j];
+    }
 }
 } // namespace nemo

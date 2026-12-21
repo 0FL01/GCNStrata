@@ -111,6 +111,11 @@ struct Stage {
             throw std::runtime_error("missing THINK control tokens");
         depth=recipe;
         loop_buffers=std::make_unique<Layer>(global.model,"",global.ctx);
+        if(depth.local) {
+            // The second MoE overwrites every used row before the delta.
+            if(depth.visits==2) entry=static_cast<float*>(loop_buffers->reserve(tile_rows*width*sizeof(float)));
+            return;
+        }
         entry=loop_buffers->alloc(tile_rows*wide);
         if(depth.visits>1) first_out=loop_buffers->alloc(tile_rows*wide);
         int dest=depth.hi-cuts[device]+1;
@@ -121,12 +126,36 @@ struct Stage {
         }
         HIP_OK(hipDeviceSynchronize());
     }
+    void refine(Block& b,float* row,int n) {
+        // Decode defers the routed add. Preserve the complete first output
+        // in b.y and settle all lanes before reusing the router workspace.
+        if(pending.routed) {
+            moe_detail::add_route<<<width/256,256,0,stream>>>(pending.routed,b.y);
+            HIP_OK(hipGetLastError());
+            pending.routed=nullptr;
+        }
+        flush(row,pending,stream);
+        if(entry) {
+            // Both the shortcut and shared expert see the updated residual.
+            wide_norm<true><<<n,256,0,stream>>>(row,b.ffn->read,b.ffn->gain,b.x,b.sc_read,b.sc_gain,b.shortcut);
+            HIP_OK(hipGetLastError());
+            if(n==1) b.moe->run(b.shortcut,b.x,entry,stream);
+            else b.moe->batch(b.shortcut,b.x,entry,n,stream);
+            HIP_OK(hipGetLastError());
+        }
+        local_delta<<<n,256,0,stream>>>(row,b.y,entry,b.ffn->write,depth.gain,depth.carry);
+        HIP_OK(hipGetLastError());
+    }
     void execute(Block& b,float* row,int pos,int n) {
-        if(b.idx==depth.lo && b.visit==1) {
+        if(!depth.local && b.idx==depth.lo && b.visit==1) {
             flush(row,pending,stream);
             move_rows(entry,row,size_t(n)*wide,hipMemcpyDeviceToDevice,stream);
         }
         b.run(row,pos,n,stream,n==1?fork.get():nullptr,n==1?fused():nullptr);
+        if(depth.local) {
+            if(b.idx>=depth.lo && b.idx<=depth.hi) refine(b,row,n);
+            return;
+        }
         if(b.idx!=depth.hi) return;
         flush(row,pending,stream);
         if(b.visit<depth.visits)
