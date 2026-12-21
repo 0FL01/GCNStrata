@@ -183,24 +183,16 @@ struct Stage {
         auto& b=*blocks.front();
         auto& moe=*b.moe;
         for(int t=0;t<n;) {
-            age=controls.age(age,tokens[t]);
-            const int start=age;
-            const bool late=start>64;
-            int end=t+1;
-            while(end<n) {
-                int next=controls.age(age,tokens[end]);
-                if((next>64)!=late) break;
-                age=next;
-                ++end;
-            }
-            int count=end-t;
+            const auto run=d12::depth_run(controls,plan,depth.visits,tokens+t,pos+t,n-t,age);
+            const int count=run.count;
+            float* probe=run.mode==2 ? entry : nullptr;
             float* row=r+t*wide;
             const float* route=count==1 ? moe.routed : moe.scratch->h;
-            if(late) {
-                ramp_input<<<count*wide/256,256,0,stream>>>(row,entry,direction,start,-depth.steer,depth.carry);
+            if(run.mode) {
+                ramp_input<<<count*wide/256,256,0,stream>>>(row,probe,direction,run.start_age,-depth.steer,depth.carry);
                 HIP_OK(hipGetLastError());
-                if(entry) {
-                    wide_input(entry,b.sc_read,b.sc_gain,b.shortcut,stream,count);
+                if(probe) {
+                    wide_input(probe,b.sc_read,b.sc_gain,b.shortcut,stream,count);
                     if(count==1) moe.route(b.shortcut,stream);
                     else moe.batch_route(b.shortcut,count,stream);
                     HIP_OK(hipGetLastError());
@@ -210,12 +202,12 @@ struct Stage {
             // Block::step records fork.ready on this stream after the probe
             // copy. finish joins the primary route before flush consumes it.
             b.run(row,pos+t,count,stream,count==1?fork.get():nullptr,count==1?fused():nullptr);
-            if(n>1 || (late && entry)) flush(row,pending,stream);
-            if(late && entry && depth.gain!=0) {
+            if(n>1 || probe) flush(row,pending,stream);
+            if(probe && depth.gain!=0) {
                 route_response<<<count*width/256,256,0,stream>>>(row,route,first_out,b.ffn->write,depth.gain);
                 HIP_OK(hipGetLastError());
             }
-            t=end;
+            t+=count;
         }
         for(size_t i=1;i<blocks.size();++i)
             blocks[i]->run(r,pos,n,stream,n==1?fork.get():nullptr,n==1?fused():nullptr);

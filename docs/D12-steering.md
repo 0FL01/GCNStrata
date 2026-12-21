@@ -32,6 +32,44 @@ The block-12 observation precedes both D12 and D11. D12 translates the common
 input once, then D11 applies its unchanged THINK ramp and optional T2 shortcut
 probe. There is no second GDP update. The two later sites see upstream changes.
 
+## Warm depth protocol
+
+Load **T2** once (`R`, `L 12:12:2:1:0.5:steer:-1`, `V 0`), verify the
+logged edge SHA, then use `U start span mode\n` → `OK start\n` (decimal
+integers, no payload). Reuses this direction and workspace without reloading,
+replaying committed tokens or changing the sampled distribution at the tip.
+U discards uncommitted guesses even when selecting the default.
+
+* `0` = off (no D11 arithmetic), `1` = T1 (ramp only), `2` = T2 (ramp
+  and shortcut correction). W/A/G remain independent and may use the same
+  position. No additional phase gating from W: U selects the D11 recipe for
+  every input in `[start,start+span)`, including across reply boundaries.
+  D11's own THINK rule still applies. Age counts from the real opener even
+  across off intervals. Ages 1–64 are unchanged, full ramp at age 192.
+* `committed <= start < ctx`, `0 <= span <= ctx-start`; zero span means
+  through context. Starts strictly increasing **within U** (1024 entries
+  maximum). Latest replaces earlier; expiry returns to T2, never resumes
+  an older U. No U under cold off/T1 or during MORE. As with W, a divergent
+  P/K with a not-yet-started U is fatal. Extensions retain U, divergence
+  clips at token LCP, X clips at committed length, R/N/V erase all U.
+  The loaded T2 persists. To keep off after X, re-arm at the committed tip
+  (after any rewind), before consuming more IDs.
+* Example: `U 0 0 0`, P through 1000 IDs, `U 1000 32 1`, S. Inputs
+  0–999 run off, 1000–1031 T1, then T2. The first S still samples the
+  existing tip; only the second can reflect T1. To affect the first draw
+  arm before processing the final prompt ID. Record the entire schedule.
+
+D still hashes the **loaded** T2 recipe, pinned vector SHA, real THINK age
+and committed target state, not the U schedule. J remains committed draft
+state only. D/J must not change on U alone. Compare D across matching loaded
+recipes, not `L off` or `L ...T1` vs U under T2. For those cross-recipe
+checks compare fixed-tape Z logits, G captures, IDs and J. Require uniform
+U modes vs their cold graphs, mixed U vs identical cold schedule under T2,
+including off→T1→T2 across 64/65 and 191/192 inside one bulk tile. Repeat
+with micro=1, Pipe3 hits/misses vs target, W paid-zero and active, X/re-arm,
+P/K rewind to earlier checkpoint and cold clipped replay. Verify exact warm
+reuse, invalid framing rejection and STOP/reset before drawing conclusions.
+
 ## Residual protocol
 
 * `W start span mode mask gain\n` immediately followed by **one little-endian

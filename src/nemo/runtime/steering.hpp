@@ -40,7 +40,14 @@ void steering_command(Session& s,CommandInput& input,const std::string& cmd,std:
     if(!number(in,start) || start<n || start>=s.ctx) throw std::runtime_error("invalid D12 start");
     // Even the first uncommitted position may have crossed both S1 and S2.
     s.discard();
-    if(cmd=="A") {
+    if(cmd=="U") {
+        const auto& depth=s.stages[1]->depth;
+        int span,mode;
+        // D12 L admits only exact recipes. Only T2 owns both probe buffers.
+        if(!depth.adaptive() || depth.visits!=2 || !number(in,span) || !number(in,mode) || !end(in))
+            throw std::runtime_error("expected U start span mode with T2 loaded");
+        p.select_depth(n,start,span,mode);
+    } else if(cmd=="A") {
         if(!end(in)) throw std::runtime_error("invalid D12 capture");
         p.capture=start;
         for(int d=1;d<=3;++d) s.stages[d]->observed_pos=-1;

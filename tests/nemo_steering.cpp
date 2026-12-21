@@ -59,4 +59,71 @@ int main() {
     p.begin_prompt(3,10); // K: replay retained rows from an earlier checkpoint
     assert(p.capture==-1 && p.windows.size()==1 && p.windows[0].end==3);
     verify({-1,-1,0,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1});
+    // U and W have independent clocks. The latest depth interval replaces
+    // rather than suspends its predecessor, even if it is shorter.
+    p.select_depth(3,3,0,0);
+    p.select_depth(3,8,2,1);
+    assert(p.depth_at(2)==2 && p.depth_at(3)==0 && p.depth_at(7)==0);
+    assert(p.depth_at(8)==1 && p.depth_at(9)==1 && p.depth_at(10)==2);
+    p.begin_prompt(8,8);
+    assert(divergent());
+    p.truncate(8);
+    assert(p.depth_at(7)==0 && p.depth_at(8)==2);
+    p.select_depth(8,8,0,1);
+    p.begin_prompt(5,10);
+    assert(p.depth_at(4)==0 && p.depth_at(5)==2 && p.depth_at(8)==2);
+    verify({-1,-1,0,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1});
+    p.truncate(0);
+    assert(p.depths.empty());
+    auto invalid=[&](int start,int span,int mode) {
+        try { p.select_depth(3,start,span,mode); }
+        catch(const std::runtime_error&) { return true; }
+        return false;
+    };
+    assert(invalid(2,1,1) && invalid(16,0,0) && invalid(4,13,1) && invalid(4,-1,1));
+    assert(invalid(4,1,-1) && invalid(4,1,3));
+    p.select_depth(3,4,12,2);
+    assert(invalid(4,1,0) && invalid(3,1,0));
+    p.truncate(0);
+
+    struct Think {
+        int age(int parent,int id) const {
+            return id==open ? 1 : parent && id!=close && id!=tools && id!=2 ? parent+1 : 0;
+        }
+    } think;
+    std::vector<int> tape(320,x);
+    tape[0]=tape[204]=open; tape[201]=close; tape[300]=tools;
+    p.rows.resize(tape.size());
+    p.select_depth(0,63,3,0);
+    p.select_depth(0,66,125,1);
+    p.select_depth(0,191,1,2);
+    p.select_depth(0,192,82,0);
+    p.select_depth(0,274,1,1);
+    using nemo::d12::depth_run;
+    for(int micro:{1,7,128,320}) {
+        int age=0;
+        for(int i=0;i<int(tape.size());) {
+            int n=std::min(micro-i%micro,int(tape.size())-i);
+            auto run=depth_run(think,&p,2,tape.data()+i,i,n,age);
+            assert(run.count>0 && run.count<=n);
+            for(int j=0;j<run.count;++j) {
+                int k=i+j;
+                int expected=k<66 ? 0 : k<191 ? 1 : k==191 ? 2 : k<274 ? 0 : k==274 ? 1 : k<300 ? 2 : 0;
+                assert(run.mode==expected);
+                if(expected) assert(run.start_age+j==(k<201 ? k+1 : k-203));
+            }
+            i+=run.count;
+        }
+        assert(age==0);
+    }
+    // Reject a speculative closer, then re-evaluate the same input position
+    // and its child from the real parent. No mutable plan cursor to restore.
+    int age=190,miss=close;
+    assert(depth_run(think,&p,2,&miss,190,1,age).mode==0 && age==0);
+    age=190;
+    assert(depth_run(think,&p,2,&tape[190],190,1,age).mode==1 && age==191);
+    assert(depth_run(think,&p,2,&tape[191],191,1,age).mode==2 && age==192);
+    p.truncate(0);
+    assert(depth_run(think,&p,1,&tape[192],192,1,age).mode==1);
+    assert(depth_run(think,nullptr,2,&tape[193],193,1,age).mode==2);
 }

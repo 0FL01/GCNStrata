@@ -59,7 +59,7 @@ void serve(Session& session) {
         if (cmd=="Q" && end(in)) break;
         const bool can_select=std::exchange(after_reset,false);
         int row=std::exchange(cold_edge_row,-1);
-        if(session.plan && (cmd=="W" || cmd=="A" || cmd=="G")) {
+        if(session.plan && (cmd=="U" || cmd=="W" || cmd=="A" || cmd=="G")) {
             if(!pending.empty()) throw std::runtime_error("D12 command during prefill");
             steering_command(session,input,cmd,in);
             continue;
