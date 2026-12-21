@@ -833,3 +833,9 @@ Rejected fixture, not a D10 candidate failure. On D9 H5 with Q8I, the fixed 320+
 ### H-Nemo-d12-cost — separate decisions from serving effects
 
 - Open. On D10/H5, `MODEL_SETTINGS` before the first user instruction means switching effort can invalidate a useful prefix. [Matched destination design](https://github.com/0FL01/strata-mi50-lain/commit/c492f9a) compares stay/switch with identical final IDs and state, not two differently sampled conversations. Similarly, min-p .005 at unrestricted T=1 changes CDF to a shortlist path. Separate sampler cost on forced tapes and quality on free work. Do not silently adopt new defaults.
+
+- **Switch penalty confirmed**, [D10/H5 1e3c0da](https://github.com/0FL01/strata-mi50-lain/commit/1e3c0da). With 31872 destination IDs on 4 MI50s, active prefix reuse 31849→0; ~0.098 s → 16.90–17.11 s render to first sample. Two repetitions each direction, identical target ID and D/J. No alternate history parked. Do not use frequent effort switching as a free proxy for internal steering. No deployment.
+
+### H-Nemo-d12-branches — public progress is not a terminal verifier
+
+[Workloads](https://github.com/0FL01/strata-mi50-lain/commit/a190b7b), [closed loop](https://github.com/0FL01/strata-mi50-lain/commit/f3ac064). Train only on coverage/poll/alerts/paths, tune on maze, reserve spool/catalog for independent evaluation. Sandbox, latest public check then submit, delayed incoming-revision CI, real summary/reset. Hidden cumulative suites only after the rollout. Compare trajectories from matched public boundaries with identical prompt, state digests, code and delayed work, randomized same-H5 retries and matched seeds. Treat developmental pilot estimates and conditional early progress as exploratory. Keep all private artifacts isolated. Do not force a tool call when THINK expires.
