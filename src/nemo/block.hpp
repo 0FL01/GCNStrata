@@ -98,6 +98,7 @@ struct Block {
     float *x, *y, *shortcut;
     Fork* side=nullptr; // stage fork, for prefill tiles of a remote bank
     SplitLink* assist=nullptr; // GDP input shared with a helper card
+    std::unique_ptr<dsa_detail::Front> front; // lab NEMO_DSA_FRONT
     Block(Model& m, int i, int ctx, float* scratch, float* buf): idx(i), l(m,"blk."+std::to_string(i)+".",ctx,scratch) {
         x=buf; y=x+tile_rows*width; shortcut=y+tile_rows*width;
         const auto spec=architecture::graph.blocks[i];
@@ -112,6 +113,7 @@ struct Block {
             }
         }
         if (dense || moe) ffn=std::make_unique<Residual>(l,"ffn");
+        if (dsa && moe && dsa_detail::front_enabled()) front=std::make_unique<dsa_detail::Front>(l);
     }
     // After the shortcut is ready: leave the routed row in moe->routed (one
     // token) and signal fork->done. The mixer runs meanwhile.
@@ -135,8 +137,14 @@ struct Block {
                 HIP_OK(hipGetLastError());
                 assist->single(idx,helper,x,gdp->moved_rows(),fork->ready);
             }
+            const bool early=front && front->on && pos>=dsa_detail::top;
             if (moe) {
                 HIP_OK(hipStreamWaitEvent(fork->stream,fork->ready,0));
+                if (early) { // K, V and Q ahead of the route; attention joins them
+                    dsa->branch(x,pos,fork->stream);
+                    HIP_OK(hipGetLastError());
+                    HIP_OK(hipEventRecord(front->cached,fork->stream));
+                }
                 route_one(shortcut,moe->routed,fork);
                 HIP_OK(hipGetLastError());
                 HIP_OK(hipEventRecord(fork->done,fork->stream));
@@ -145,6 +153,7 @@ struct Block {
                 HIP_OK(hipStreamWaitEvent(s,assist->done,0));
                 gdp->advance(y,s);
             } else if (gdp) gdp->run(x,y,pos,s);
+            else if (early) dsa->run_front(x,y,pos,*front,s);
             else dsa->run(x,y,pos,s);
             HIP_OK(hipGetLastError());
             p={y,nullptr,mixer->write,mixer->retain};

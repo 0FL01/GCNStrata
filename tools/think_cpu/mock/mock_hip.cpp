@@ -130,10 +130,29 @@ void execute(const Kernel& k,const std::vector<Arg>& a,dim3 g,int dev) {
     if (base("recur")) { u64 x=ld(P(0)); for (long t=0;t<a[5].i;++t) { Acc c("state"); c.v(x); c.r(F(1,t*16896)); c.r(F(2,t*24)); c.r(F(3,t*72)); x=c.out(); st(F(4,t*1536),c.out(1)); } st(P(0),x); return; }
     if (base("quad_step")||base("head_step")) { Acc c("state"); c.r(P(0)); c.r(P(1)); c.r(P(2)); c.r(P(3)); st(P(5),c.out()); Acc d("gn"); d.v(c.out(1)); d.r(P(6)); d.w(P(7)); st(P(4),d.out()); return; }
     if (base("gate_norm")) { for (unsigned t=0;t<g.x/24;++t) { Acc d("gn"); d.r(F(0,t*1536)); d.r(F(1,t*1536)); d.w(P(2)); st(F(0,t*1536),d.out()); } return; }
+    auto at=[&](Acc& c,u64 pos) { c.pos=(c.pos&FLAG)|std::max(c.pos&POSM,pos); };
     if (base("store")) { const long cs=tmpl("<true")?132:256; char* b; { std::lock_guard<std::mutex> l(mem_lock); b=find(a[5].p).first; }
-        for (unsigned t=0;t<g.y;++t) { const u64 pos=((float*)a[5].p-(float*)b)/cs+t; Acc c("kv"); c.r(F(0,t*256)); c.r(F(2,t*128)); c.w(P(3)); c.pos=(c.pos&FLAG)|std::max(c.pos&POSM,pos); st(F(5,t*cs),c.out()); st(F(6,t*64),c.out(1)); } return; }
-    if (base("attend")) { const bool many=tmpl("<true,"); const long cs=tmpl("true>")?132:256; for (unsigned t=0;t<(many?g.y:1);++t) { Acc c("attn"); c.r(F(0,t*4096)); for (long i=0;i<a[2].i+long(t);++i) c.r(F(1,i*cs)); st(F(4,t*4096),c.out()); } return; }
-    if (base("merge")) return; // attend already published the row
+        for (unsigned t=0;t<g.y;++t) { const u64 pos=((float*)a[5].p-(float*)b)/cs+t; Acc c("kv"); c.r(F(0,t*256)); c.r(F(1,t*256)); at(c,pos); st(F(5,t*cs),c.out());
+            if (g.x>4) { Acc d("idx"); d.r(F(2,t*128)); d.w(P(3)); d.w(P(4)); at(d,pos); st(F(6,t*64),d.out()); } } return; } // a grid of four leaves the index alone
+    if (base("attend")) { const bool many=tmpl("<true,"); const long cs=tmpl("true>")?132:256; for (unsigned t=0;t<(many?g.y:1);++t) { Acc c("attn"); c.r(F(0,t*4096)); for (long i=0;i<a[2].i+long(t);++i) c.r(F(1,i*cs)); st(F(4,t*4096),c.out()); st(F(3,size_t(t)*16*g.z*258),c.out()); } return; }
+    if (base("merge")) { for (unsigned t=0;t<g.y;++t) st(F(2,t*4096),ld(F(0,size_t(t)*16*a[1].i*258))); return; }
+    // ---- sparse DSA. A selection word carries its row count, so attention
+    // hashes every cache row it might gather, including the newest one.
+    auto matrix=[&](const char* w,const void* x) { Acc c("q8"); c.w(w); c.r(x); return c.out(); };
+    auto scores=[&](unsigned t,long n,float* keys) { Acc c("score"); for (long i=0;i<n;++i) c.r(F(0,i*64)); c.r(F(1,t*512)); c.r(F(2,t*4)); c.pos=(c.pos&FLAG)|u64(n-1); st(keys,c.out()); };
+    auto select=[&](const void* keys,long n,void* ids) { Acc c("sel"); c.r(keys); c.pos=(c.pos&FLAG)|u64(n-1); st(ids,c.out()); };
+    if (base("norm_query")) { for (unsigned t=0;t<g.x;++t) { Acc c("nq"); c.r(F(0,t*W1)); c.w(P(1)); c.w(P(2)); st(F(3,t*W1),c.out()); } return; }
+    if (base("project")&&a.size()==13) { const long rows=long(g.x)*16; st(F(8,0),matrix(P(0),P(6))); st(F(8,256),matrix(P(1),P(6))); st(P(9),matrix(P(2),P(6)));
+        if (rows>640) st(P(10),matrix(P(3),P(6))); if (rows>4736) { st(P(11),matrix(P(4),P(7))); st(P(12),matrix(P(5),P(6))); } return; }
+    if (base("index_front")) { char* b; { std::lock_guard<std::mutex> l(mem_lock); b=find(a[11].p).first; } const u64 raw=matrix(P(0),P(3)); st(P(8),raw);
+        Acc c("nq"); c.r(P(3)); c.w(P(4)); c.w(P(5)); Acc q("q8"); q.w(P(1)); q.v(c.out()); st(P(9),q.out()); st(P(10),matrix(P(2),P(3)));
+        Acc d("idx"); d.v(raw); d.w(P(6)); d.w(P(7)); at(d,((float*)a[11].p-(float*)b)/64); st(P(11),d.out()); return; }
+    if (base("score")) { for (unsigned t=0;t<g.x;++t) scores(t,a[4].i+t,F(3,size_t(t)*g.y*32)); return; }
+    if (base("score_tiled")) { for (long t=0;t<a[5].i;++t) scores(t,a[4].i+t,F(3,t*a[6].i)); return; }
+    if (base("resident")) { select(P(0),a[1].i,P(2)); return; }
+    if (base("compact")&&a.size()==6) { static const long top=getenv("MOCK_TOP")?atol(getenv("MOCK_TOP")):2048; if (tmpl("<true")) for (unsigned t=0;t<g.y;++t) select(F(0,t*a[5].i),a[1].i+t,F(4,t*top)); return; }
+    if (base("histogram")||base("prefix")||(base("choose")&&a.size()==4)) return; // compact<true> stands for the radix passes
+    if (base("attend_mqa")) { const long cs=tmpl("<true")?132:256; for (unsigned t=0;t<g.z;++t) { const u64 ids=ld(F(2,size_t(t)*g.y*32)); Acc c("attn"); c.r(F(0,t*4096)); c.v(ids); for (u64 i=0;i<=(ids&POSM);++i) c.r(F(1,i*cs)); st(F(3,size_t(t)*16*g.y*258),c.out()); } return; }
     if (base("pair_norm")) { for (unsigned t=0;t<g.x/2;++t) { Acc c("pair"); c.r(F(0,t*W1)); c.r(F(1,t*W1)); c.w(P(2)); c.w(P(3)); c.pos|=FLAG; st(F(4,t*2*W1),c.out()); } return; }
     if (base("row_norm")) { for (unsigned t=0;t<g.x;++t) { Acc c("rown"); c.r(F(0,t*W1)); if (a[3].p) { c.r(F(3,t*W1)); st(F(3,t*W1),c.out(1)); } c.w(P(1)); st(F(2,t*W1),c.out()); } return; }
     if (base("ramp_input")) { for (unsigned t=0;t<g.x*256/W3;++t) { Acc c("ramp"); c.r(F(0,t*W3)); c.w(P(2)); c.n(std::min<long>(128,a[3].i+t-64)); st(F(0,t*W3),c.out()); if (a[1].p) st(F(1,t*W3),c.out(1+int(a[5].f))); } return; }
