@@ -106,7 +106,7 @@ struct SplitHead {
     // Projection has fenced every shard. Read just the control logit, and
     // write through to the canonical device scores only if it changes. An
     // old tile shortlist cannot be reused even when the winner is unchanged.
-    int brake_close(int winner,int close,float bonus) {
+    template<class Weight> int brake_close(int winner,int close,float bonus,Weight weight) {
         if(!bonus) return winner;
         const int d=close/rows, local=close%rows;
         auto& p=part[d];
@@ -114,8 +114,9 @@ struct SplitHead {
         float raw;
         HIP_OK(hipMemcpy(&raw,p.scores+local,sizeof(raw),hipMemcpyDeviceToHost));
         const float peak=best[winner/rows].score;
-        const float score=brake_score(raw,peak,bonus);
+        const float score=brake_score(raw,peak,bonus*weight(peak-raw));
         if(score==raw) return winner;
+        HIP_OK(hipSetDevice(d)); // weight may have run a draft projection
         HIP_OK(hipMemcpy(p.scores+local,&score,sizeof(score),hipMemcpyHostToDevice));
         ranked=false;
         if(score>best[d].score || (score==best[d].score && local<best[d].id)) best[d]={score,local};
@@ -255,10 +256,21 @@ struct DraftHead {
         }
         (void)hipHostFree(pinned);
     }
-    int project(const float* hidden, hipStream_t source) {
+    // Called after Pipe3 joins. Never use a lexical half, moved quarter or
+    // previous proposal's scores as evidence for a committed prefix.
+    float close_gap(const float* hidden,hipStream_t source,int close) {
+        if(restart || pair) throw std::runtime_error("draft projection still in flight");
+        const int winner=project(hidden,source,true);
+        const int d=close/count[0];
+        HIP_OK(hipSetDevice(device[d]));
+        float raw;
+        HIP_OK(hipMemcpy(&raw,part[d].scores+(close-first[d]),sizeof(raw),hipMemcpyDeviceToHost));
+        return best[2*(winner/count[0])].score-raw;
+    }
+    int project(const float* hidden, hipStream_t source, bool force_full=false) {
         HIP_OK(hipMemcpyAsync(pinned,hidden,width*4,hipMemcpyDeviceToHost,source));
         HIP_OK(hipStreamSynchronize(source));
-        const bool full=restart || foreign>0;
+        const bool full=force_full || restart || foreign>0;
         const int n=full ? count[0] : small;
         constexpr int order[parts]={0,3,1,2}; // host parts load their input first
         for (int i:order) {

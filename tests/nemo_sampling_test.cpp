@@ -87,6 +87,10 @@ static void check_brake() {
     assert(brake_bonus(112,2.5f)==1.25f && brake_bonus(50000,2.5f)==2.5f);
     const float bonus=brake_bonus(age,2.5f);
     assert(brake_score(4,12,bonus)==4 && brake_score(6,12,bonus)==7.25f);
+    assert(!consent_candidate(47,0) && !consent_candidate(48,8) && consent_candidate(48,7.99f));
+    assert(consent_weight(2,2)==1 && consent_weight(5,4)==.5f);
+    assert(consent_weight(1,4)==0 && consent_weight(7,6)==0);
+    assert(consent_weight(0,1.5f)==.5f);
     std::vector<float> scores(64,-100);
     scores[5]=12;
     scores[ids.close]=brake_score(10,12,bonus);

@@ -3,7 +3,7 @@
 namespace nemo {
 struct Depth {
     int lo=-1, hi=-1, visits=1;
-    bool think=false;
+    bool think=false, consent=false;
     float carry=0, gain=0, steer=0, brake=0;
     int extra() const { return (hi-lo+1)*(visits-1); }
     explicit Depth(const std::string& name,int ctx) {
@@ -18,8 +18,10 @@ struct Depth {
             text.resize(pos);
         } else if(brake_pos!=std::string::npos) {
             std::istringstream arg(text.substr(brake_pos+7));
-            if(!(arg>>brake) || !(arg>>std::ws).eof() || !std::isfinite(brake) || brake<0 || brake>4)
-                throw std::runtime_error("expected THINK brake in [0,4]");
+            if(!(arg>>brake) || !(arg>>std::ws).eof() || !std::isfinite(brake) || brake<0 || brake>8 || (brake>4 && brake<5))
+                throw std::runtime_error("expected THINK brake in [0,4] or MTP brake in [5,8]");
+            consent=brake>=5;
+            if(consent) brake-=4;
             think=true;
             text.resize(brake_pos);
         } else if(text.size()>=6 && text.compare(text.size()-6,6,":think")==0) {

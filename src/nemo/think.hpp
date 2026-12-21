@@ -26,4 +26,11 @@ inline float brake_bonus(int age,float strength) {
 inline float brake_score(float raw,float peak,float bonus) {
     return raw+bonus*std::clamp((8.f-(peak-raw))/4.f,0.f,1.f);
 }
+// Query only inside the target taper. Require both absolute plausibility
+// and agreement: full credit if the draft trails its peak by <=2 and is
+// at least as confident as the target; veto at 6 or 3 behind the target.
+inline bool consent_candidate(int age,float gap) { return age>=48 && gap<8.f; }
+inline float consent_weight(float gap,float draft_gap) {
+    return std::clamp((6.f-draft_gap)/4.f,0.f,1.f)*std::clamp((gap+3.f-draft_gap)/3.f,0.f,1.f);
+}
 } // namespace nemo

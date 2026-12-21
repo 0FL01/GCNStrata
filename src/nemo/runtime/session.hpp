@@ -29,10 +29,19 @@ struct Session : CommittedState, SpeculativeSlots {
     std::string recipe="off";
     int cut=architecture::split2;
     int split2() const {return cut;}
+    uint64_t consent_queries=0, consent_active=0, consent_flips=0;
+    void report_consent() {
+        if(stages[1]->depth.consent)
+            std::cerr<<"mtp_consent recipe="<<recipe<<" queries="<<consent_queries
+                     <<" active="<<consent_active<<" argmax_flips="<<consent_flips<<'\n';
+        consent_queries=consent_active=consent_flips=0;
+    }
     void configure(const std::string& name) {
         if(!tokens.empty() || !snapshots.empty() || trace) throw std::runtime_error("depth change requires empty session and split head");
         Depth depth(name,ctx);
         if(depth.brake && !split_head) throw std::runtime_error("THINK brake requires the split target head");
+        if(depth.consent && (!draft || !draft_head)) throw std::runtime_error("MTP brake requires NEMO_MTP");
+        report_consent();
         cut=architecture::split2;
         if(depth.lo>=cuts[2] && depth.lo<cuts[2]+cut)
             cut=std::max(cut,depth.hi+1-cuts[2])+depth.extra();
@@ -113,6 +122,7 @@ struct Session : CommittedState, SpeculativeSlots {
         if (draft || state_test) previous=pinned+3*batch*wide;
     }
     ~Session() {
+        report_consent();
         std::cerr<<"GD checks="<<checks<<" dis="<<dis<<" wins="<<wins<<" kept="<<kept<<" alt_ms="<<alt_t/std::max(1,wins)<<"\n";
         if (pinned) (void)hipHostFree(pinned);
         if (time_chain && rsn) std::cerr<<"pipe3 restart n="<<rsn<<" x: S0 "<<rs[0]/rsn<<" S1 "<<rs[1]/rsn<<" S2 "<<rs[2]/rsn<<" S3 "<<rs[3]/rsn<<" head "<<rs[4]/rsn<<" total "<<rs[5]/rsn<<'\n';
@@ -189,8 +199,7 @@ struct Session : CommittedState, SpeculativeSlots {
     }
     void commit(const int* ids, int count, int projected=-1, int step=1) {
         stages[3]->select();
-        if (draft) std::copy_n(previous+count*width,width,previous);
-        else if (state_test) HIP_OK(hipMemcpy(previous,stages[3]->hidden+((count-1)%step)*width,
+        if (!draft && state_test) HIP_OK(hipMemcpy(previous,stages[3]->hidden+((count-1)%step)*width,
                                                width*4,hipMemcpyDeviceToHost));
         if (projected>=0) device_winner=projected;
         else if (split) device_winner=split->project(stages[3]->hidden+((count-1)%step)*width,stages[3]->stream);
@@ -199,9 +208,25 @@ struct Session : CommittedState, SpeculativeSlots {
         tokens.insert(tokens.end(),ids,ids+count);
         // This is the one publication point for Pipe3 hits, restarts, bulk
         // prefill and target-only. Restores already own adjusted scores.
-        const float brake=stages[1]->depth.brake;
-        if(brake && think_phase())
-            device_winner=split->brake_close(device_winner,stages[1]->global.model.think.close,brake_bonus(age,brake));
+        const auto& depth=stages[1]->depth;
+        if(depth.brake && think_phase() && (!depth.consent || age>=48)) {
+            const int close=stages[1]->global.model.think.close;
+            const int winner=device_winner;
+            auto weight=[&](float gap) {
+                if(!depth.consent) return 1.f;
+                if(!consent_candidate(age,gap)) return 0.f;
+                // All stage and draft workers have joined. The pinned hidden
+                // preceding ids.back() is still live even for count == 1.
+                ++consent_queries;
+                const float other=draft->verified_gap(previous+(count-1)*width,ids[count-1],int(tokens.size())-2,close);
+                const float w=consent_weight(gap,other);
+                consent_active+=w>0;
+                return w;
+            };
+            device_winner=split->brake_close(winner,close,brake_bonus(age,depth.brake),weight);
+            if(depth.consent) consent_flips+=winner!=device_winner;
+        }
+        if (draft) std::copy_n(previous+count*width,width,previous);
         if (draft_head) draft_head->note(ids,count);
     }
     // One-time warm-up after load: the first integer-path prefill pays ~0.5 s

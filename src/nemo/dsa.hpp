@@ -776,23 +776,24 @@ struct BasicDSA {
     }
 
     template<bool append_only>
-    void project_cache(const float* x, int pos, hipStream_t s) {
+    void project_cache(const float* x, int pos, hipStream_t s, bool write_cache=true) {
         using namespace dsa_detail;
         const bool sparse = !append_only && pos >= top;
         if (sparse) norm_query<<<1,256,0,s>>>(x, qn, qb, qin);
         const int count = append_only ? cache_rows : dense_rows + (sparse ? ih*idim + ih : 0);
         project<append_only><<<(count+15)/16,512,0,s>>>(
             wk, wv, wik, wq, wiq, wiw, x, qin, kv, ik, q, iq, iw);
-        store<compressed><<<5,64,0,s>>>(kv, kv+dim, ik, kn, kb, cache + pos*row_slots<compressed>, index + pos*index_stride);
+        // An MTP reread needs the same query but already owns this KV/index row.
+        if (write_cache) store<compressed><<<5,64,0,s>>>(kv, kv+dim, ik, kn, kb, cache + pos*row_slots<compressed>, index + pos*index_stride);
     }
 
     void append(const float* x, int pos, hipStream_t s) {
         project_cache<true>(x, pos, s);
     }
 
-    void run(const float* x, float* y, int pos, hipStream_t s) {
+    void run(const float* x, float* y, int pos, hipStream_t s, bool write_cache=true) {
         using namespace dsa_detail;
-        project_cache<false>(x, pos, s);
+        project_cache<false>(x, pos, s, write_cache);
         const int n = pos + 1;
         if (n > top) select_rows(index, iq, iw, keys, hist, state, selected, n, 1, s);
         const int count = n > top ? top : n;

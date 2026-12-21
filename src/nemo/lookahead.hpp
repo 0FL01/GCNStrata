@@ -97,6 +97,15 @@ struct Lookahead {
         HIP_OK(hipGetLastError());
         HIP_OK(hipStreamSynchronize(stream));
     }
+    // Reread only through the last verified pair. A chain may have populated
+    // pos+1, but DSA sees exactly pos+1 rows and publishes no KV or index.
+    float verified_gap(const float* hidden,int id,int pos,int close) {
+        prepare(hidden,&id,1);
+        owner.visual.overlay(e,pos+1,1,1,stream);
+        mtp.step(h,e,pos,true,stream,/*write_cache=*/false);
+        HIP_OK(hipGetLastError());
+        return draft_head->close_gap(mtp.x,stream,close);
+    }
     // Pipelined drafting: step() on a target hidden, chain() on the MTP head
     // input itself (row pos pairs the estimated hidden[pos] with token pos+1),
     // pick() projects the last step. predict() = step() + pick().

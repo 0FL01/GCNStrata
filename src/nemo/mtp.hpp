@@ -67,7 +67,7 @@ struct MTP {
         work = l.workspace(tile_rows*3*width);
     }
 
-    void step(const float* hidden, const float* embed, int pos, bool predict, hipStream_t s) {
+    void step(const float* hidden, const float* embed, int pos, bool predict, hipStream_t s, bool write_cache=true) {
         using namespace mtp_detail;
         pair_norm<<<2,256,0,s>>>(embed, hidden, eg, hg, cat);
         q8(proj, cat, r, 2*width, width, s);
@@ -77,7 +77,7 @@ struct MTP {
         // Router and latent experts see the pre-attention shortcut; only the
         // shared expert sees the post-attention FFN input.
         row_norm<<<1,256,0,s>>>(r, sc_gain, shortcut, nullptr);
-        dsa.run(x, y, pos, s);
+        dsa.run(x, y, pos, s, write_cache);
         row_norm<<<1,256,0,s>>>(y, ffn_gain, x, r);
         moe.run(shortcut, x, y, s);
         row_norm<<<1,256,0,s>>>(y, head_gain, x, r);
