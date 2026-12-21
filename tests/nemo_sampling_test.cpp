@@ -96,7 +96,31 @@ static void check_brake() {
     assert(sample_cpu(scores,0,1,0,42,0)==5);
 }
 
+static void check_exit() {
+    using namespace nemo;
+    for(auto invalid:{"exit:","exit:1","exit:0:1.1","exit:-5:0","exit:0:nan","exit:0:0:1","exit:0+1"}) {
+        try { ExitPolicy p(invalid); assert(false); } catch(const std::runtime_error&) {}
+    }
+    const ExitPolicy off("off"), t1("exit:1:0"), t2("exit:1:0.5"), reverse("exit:0:-1");
+    assert(!off.probe(32,5,11));
+    for(auto policy:{t1,t2}) {
+        assert(!policy.probe(-1,5,11) && !policy.probe(31,5,11));
+        assert(policy.probe(32,5,11) && !policy.probe(32,11,11));
+        assert(policy.near(6,12) && !policy.near(5.99f,12));
+    }
+    assert(t1.correct(10,14)==11 && t2.correct(10,14)==13);
+    assert(t2.correct(10,30)==14 && t2.correct(10,-10)==6 && reverse.correct(10,13)==7);
+    std::vector<float> scores(64,-100);
+    scores[5]=12;
+    for(auto policy:{t1,t2}) {
+        scores[11]=policy.correct(10,14);
+        assert(sample_cpu(scores,0,1,0,42,0)==(policy.mix ? 11 : 5));
+        check(scores,0.6,0.95,32,42,0.02);
+    }
+}
+
 int main(int argc, char**) {
+    check_exit();
     check_brake();
     std::mt19937_64 rng(42);
     for (int n:{1,7,256,257,4095,4096,8193}) {

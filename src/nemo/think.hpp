@@ -1,5 +1,8 @@
 #pragma once
 #include <algorithm>
+#include <cmath>
+#include <sstream>
+#include <stdexcept>
 
 namespace nemo {
 // Only input IDs drive depth. EOS is pinned by metadata validation below.
@@ -26,4 +29,26 @@ inline float brake_bonus(int age,float strength) {
 inline float brake_score(float raw,float peak,float bonus) {
     return raw+bonus*std::clamp((8.f-(peak-raw))/4.f,0.f,1.f);
 }
+
+// Standalone final-head recipe, never stacked on recurrent mixer visits.
+// A natural greedy close is already decided. Do not touch it or pay for
+// another pass. Both arms use the same raw, pre-temperature gate.
+struct ExitPolicy {
+    bool enabled=false;
+    float bias=0, mix=0;
+    explicit ExitPolicy(const std::string& name) {
+        if(name.compare(0,5,"exit:")!=0) return;
+        std::istringstream in(name.substr(5));
+        char sep;
+        if(!(in>>bias>>sep>>mix) || sep!=':' || !(in>>std::ws).eof() ||
+           !std::isfinite(bias) || !std::isfinite(mix) || std::abs(bias)>4 || std::abs(mix)>1)
+            throw std::runtime_error("expected exit:bias[-4,4]:mix[-1,1]");
+        enabled=true;
+    }
+    bool probe(int age,int winner,int close) const { return enabled && age>=32 && winner!=close; }
+    bool near(float raw,float peak) const { return peak-raw<=6.f; }
+    float correct(float raw,float second) const {
+        return raw+std::clamp(bias+mix*(second-raw),-4.f,4.f);
+    }
+};
 } // namespace nemo

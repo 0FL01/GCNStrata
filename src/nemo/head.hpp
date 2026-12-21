@@ -86,13 +86,7 @@ struct SplitHead {
         }
         for (int d=0;d<4;++d) {
             HIP_OK(hipSetDevice(d));
-            auto& p=part[d];
-            top_detail::reduce<<<rows/1024,256,0,p.stream>>>(p.scores,p.picks);
-            HIP_OK(hipGetLastError());
-            auto* result=p.picks+rows/256;
-            top_detail::finish<rows><<<1,64,0,p.stream>>>(p.picks,result);
-            HIP_OK(hipGetLastError());
-            HIP_OK(hipMemcpyAsync(best+d,result,sizeof(*best),hipMemcpyDeviceToHost,p.stream));
+            reduce_part(d);
         }
         int winner=0;
         for (int d=0;d<4;++d) {
@@ -103,21 +97,88 @@ struct SplitHead {
         }
         return winner*rows+best[winner].id;
     }
+    void reduce_part(int d) {
+        auto& p=part[d];
+        top_detail::reduce<<<rows/1024,256,0,p.stream>>>(p.scores,p.picks);
+        HIP_OK(hipGetLastError());
+        auto* result=p.picks+rows/256;
+        top_detail::finish<rows><<<1,64,0,p.stream>>>(p.picks,result);
+        HIP_OK(hipGetLastError());
+        HIP_OK(hipMemcpyAsync(best+d,result,sizeof(*best),hipMemcpyDeviceToHost,p.stream));
+    }
+
+    // Four consecutive output rows are the smallest native streamed wave.
+    // Keep just that group on GPU 3, with exactly the target pair layout.
+    const plane_detail::Pair* exit_rows=nullptr;
+    void prepare_exit(Stage& last) {
+        static_assert(architecture::cuts.back()==44 &&
+                      architecture::graph.blocks[43].mixer==architecture::Mixer::Dense);
+        if(exit_rows) return;
+        last.select();
+        auto& model=last.global.model;
+        constexpr size_t row=width/32*sizeof(QBlock);
+        auto* raw=static_cast<const unsigned char*>(model.data("output.weight"));
+        auto* w=last.global.reserve(4*row);
+        HIP_OK(hipMemcpy(w,raw+(model.think.close&~3)*row,4*row,hipMemcpyHostToDevice));
+        repack_plane(w,4*row,width,4);
+        exit_rows=static_cast<const plane_detail::Pair*>(w);
+    }
+    float second_close(Stage& last,int row,const float* check_first) {
+        // Stage 3 has finished the last microtile and all MTP workers have
+        // joined. Its residual is scratch; hidden and previous stay at T1.
+        last.select();
+        auto& b=*last.blocks.back();
+        auto s=last.stream;
+        float* r=last.r+row*wide;
+        auto project=[&](float* host) {
+            wide_input(r,last.read,last.gain,b.x,s,1);
+            constexpr int cols=width/8;
+            auto* scales=plane_detail::scale_tail(exit_rows,4,cols);
+            auto* x=reinterpret_cast<const plane_detail::Inputs*>(b.x);
+            plane_detail::streamed<cols><<<1,64,0,s>>>(exit_rows,scales,x,b.y);
+            HIP_OK(hipGetLastError());
+            HIP_OK(hipMemcpyAsync(host,b.y+(last.global.model.think.close&3),sizeof(float),hipMemcpyDeviceToHost,s));
+        };
+        // In state-test mode verify the last-row selection, output norm,
+        // packed group and wave reduction against the real T1 projection.
+        if(check_first) project(pinned+1);
+        b.ffn->input(r,b.x,s,1);
+        b.dense->run(b.x,b.y,s);
+        b.ffn->add(r,b.y,s,1);
+        project(pinned);
+        HIP_OK(hipStreamSynchronize(s));
+        if(check_first && *check_first!=pinned[1]) throw std::runtime_error("exit projection mismatch");
+        if(!std::isfinite(*pinned)) throw std::runtime_error("nonfinite second close score");
+        return *pinned;
+    }
     // Projection has fenced every shard. Read just the control logit, and
     // write through to the canonical device scores only if it changes. An
     // old tile shortlist cannot be reused even when the winner is unchanged.
-    int brake_close(int winner,int close,float bonus) {
-        if(!bonus) return winner;
+    template<class Adjust>
+    int adjust_close(int winner,int close,Adjust adjust) {
         const int d=close/rows, local=close%rows;
         auto& p=part[d];
         HIP_OK(hipSetDevice(d));
         float raw;
         HIP_OK(hipMemcpy(&raw,p.scores+local,sizeof(raw),hipMemcpyDeviceToHost));
         const float peak=best[winner/rows].score;
-        const float score=brake_score(raw,peak,bonus);
+        const float score=adjust(raw,peak);
         if(score==raw) return winner;
-        HIP_OK(hipMemcpy(p.scores+local,&score,sizeof(score),hipMemcpyHostToDevice));
+        HIP_OK(hipSetDevice(d)); // adjust may have run on GPU 3
+        *pinned=score;
+        HIP_OK(hipMemcpyAsync(p.scores+local,pinned,sizeof(score),hipMemcpyHostToDevice,p.stream));
         ranked=false;
+        if(score<raw && best[d].id==local) {
+            // Signed corrections can demote a shard winner. Re-reduce its
+            // scores only (no matmul), retaining the original tie policy.
+            reduce_part(d);
+            HIP_OK(hipStreamSynchronize(p.stream));
+            if(best[d].id<0 || best[d].id>=rows) throw std::runtime_error("invalid adjusted scores");
+            int shard=0;
+            for(int i=1;i<4;++i) if(best[i].score>best[shard].score) shard=i;
+            return shard*rows+best[shard].id;
+        }
+        HIP_OK(hipStreamSynchronize(p.stream));
         if(score>best[d].score || (score==best[d].score && local<best[d].id)) best[d]={score,local};
         return score>peak || (score==peak && close<winner) ? close : winner;
     }

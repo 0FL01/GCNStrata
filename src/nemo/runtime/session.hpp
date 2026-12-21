@@ -27,16 +27,32 @@ namespace snapshot { std::string sha(const void*,size_t); }
 struct Session : CommittedState, SpeculativeSlots {
     int ctx;
     std::string recipe="off";
+    ExitPolicy exit_policy{"off"};
+    uint64_t probes=0, near_exits=0, raised=0, lowered=0;
+    void exit_stats() {
+        if(exit_policy.enabled && std::getenv("NEMO_EXIT_STATS"))
+            std::cerr<<recipe<<" probes="<<probes<<" near="<<near_exits<<" raised="<<raised<<" lowered="<<lowered<<'\n';
+        probes=near_exits=raised=lowered=0;
+    }
     int cut=architecture::split2;
     int split2() const {return cut;}
     void configure(const std::string& name) {
         if(!tokens.empty() || !snapshots.empty() || trace) throw std::runtime_error("depth change requires empty session and split head");
-        Depth depth(name,ctx);
+        ExitPolicy policy(name);
+        Depth depth(policy.enabled?"off":name,ctx);
+        if(policy.enabled) {
+            const auto& ids=stages[3]->global.model.think;
+            if(!split || ids.open<0 || ids.close<0 || ids.close>=vocab || ids.tools<0)
+                throw std::runtime_error("exit requires split head and THINK tokens");
+            if(policy.mix) split->prepare_exit(*stages[3]);
+        }
         if(depth.brake && !split_head) throw std::runtime_error("THINK brake requires the split target head");
         cut=architecture::split2;
         if(depth.lo>=cuts[2] && depth.lo<cuts[2]+cut)
             cut=std::max(cut,depth.hi+1-cuts[2])+depth.extra();
         for(auto& stage:stages) stage->configure(depth);
+        exit_stats();
+        exit_policy=policy;
         recipe=name;
         if(depth.steer) {
             auto path=std::getenv("NEMO_STEER");
@@ -113,6 +129,7 @@ struct Session : CommittedState, SpeculativeSlots {
         if (draft || state_test) previous=pinned+3*batch*wide;
     }
     ~Session() {
+        exit_stats();
         std::cerr<<"GD checks="<<checks<<" dis="<<dis<<" wins="<<wins<<" kept="<<kept<<" alt_ms="<<alt_t/std::max(1,wins)<<"\n";
         if (pinned) (void)hipHostFree(pinned);
         if (time_chain && rsn) std::cerr<<"pipe3 restart n="<<rsn<<" x: S0 "<<rs[0]/rsn<<" S1 "<<rs[1]/rsn<<" S2 "<<rs[2]/rsn<<" S3 "<<rs[3]/rsn<<" head "<<rs[4]/rsn<<" total "<<rs[5]/rsn<<'\n';
@@ -165,7 +182,7 @@ struct Session : CommittedState, SpeculativeSlots {
     size_t phase_prefix=0;
     int age=-1;
     bool think_phase() {
-        if(!stages[1]->depth.think) return false;
+        if(!stages[1]->depth.think && !exit_policy.enabled) return false;
         const auto& ids=stages[1]->global.model.think;
         while(phase_prefix<tokens.size()) age=think_age(ids,age,tokens[phase_prefix++]);
         return age>=0;
@@ -200,8 +217,26 @@ struct Session : CommittedState, SpeculativeSlots {
         // This is the one publication point for Pipe3 hits, restarts, bulk
         // prefill and target-only. Restores already own adjusted scores.
         const float brake=stages[1]->depth.brake;
-        if(brake && think_phase())
-            device_winner=split->brake_close(device_winner,stages[1]->global.model.think.close,brake_bonus(age,brake));
+        const int close=stages[1]->global.model.think.close;
+        if(brake && think_phase()) {
+            const float bonus=brake_bonus(age,brake);
+            if(bonus) device_winner=split->adjust_close(device_winner,close,[bonus](float raw,float peak) {
+                return brake_score(raw,peak,bonus);
+            });
+        }
+        if(exit_policy.enabled && think_phase() && exit_policy.probe(age,device_winner,close)) {
+            ++probes;
+            device_winner=split->adjust_close(device_winner,close,[&](float raw,float peak) {
+                if(!exit_policy.near(raw,peak)) return raw;
+                ++near_exits;
+                const float second=exit_policy.mix ?
+                    split->second_close(*stages[3],(count-1)%step,state_test?&raw:nullptr) : raw;
+                const float score=exit_policy.correct(raw,second);
+                raised+=score>raw;
+                lowered+=score<raw;
+                return score;
+            });
+        }
         if (draft_head) draft_head->note(ids,count);
     }
     // One-time warm-up after load: the first integer-path prefill pays ~0.5 s

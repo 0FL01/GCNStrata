@@ -38,10 +38,10 @@ std::string state_digest(bool draft_only=false) {
         // GDP before KV, independent of physical partition boundaries.
         add(&pos,sizeof(pos));
         if(recipe!="off") add(recipe.c_str(),recipe.size()+1);
-        if(stages[1]->depth.think) {
+        if(stages[1]->depth.think || exit_policy.enabled) {
             const uint8_t active=think_phase();
             add(&active,sizeof(active));
-            if(stages[1]->depth.brake) add(&age,sizeof(age));
+            if(stages[1]->depth.brake || exit_policy.enabled) add(&age,sizeof(age));
         }
         history([&](Span h){device(h.ptr,h.count*sizeof(float));});
         for (auto& stage:stages) {
