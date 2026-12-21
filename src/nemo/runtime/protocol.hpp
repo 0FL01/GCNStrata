@@ -1,5 +1,7 @@
 #pragma once
 #include "session.hpp"
+#include "../diagnostics/signal.hpp"
+#include <iomanip>
 namespace nemo {
 // zlib-compatible checksums of the engine's kept token prefix (int32 LE bytes),
 // matching zlib.crc32/zlib.adler32 in the adapter's K command.
@@ -210,6 +212,37 @@ void serve(Session& session) {
                 std::cout<<"OK "<<reused<<std::endl;
             } else std::cout<<"MORE "<<session.tokens.size()<<std::endl;
             continue;
+        }
+        // Offline H5 tape only. F always pays for the actual full-support
+        // draw, but observes and commits only the supplied ID. FB fences the
+        // last decode without charging D/J digest time to replay.
+        if (state_test && report && session.pipe3 && !ram.limit && prompt_ready && (cmd=="F" || cmd=="FB")) {
+            int id,mask; uint64_t seed;
+            if (cmd=="FB" && end(in)) {
+                std::cout<<"OK "<<session.tokens.size()<<std::endl;
+                continue;
+            }
+            if (cmd=="F" && !session.tokens.empty() && int(session.tokens.size())<session.ctx &&
+                number(in,id) && id>=0 && id<vocab && number(in,seed) && number(in,mask) &&
+                mask>=0 && mask<=7 && end(in)) {
+                int winner=session.sample(1,1,0,seed,0);
+                std::ostringstream out;
+                session.observe(id);
+                out<<"F "<<id<<' '<<session.draft->attempts-attempts<<' '<<session.draft->accepted-accepted
+                   <<' '<<winner<<' '<<session.tentative;
+                if (mask&1) {
+                    // P, rewind, ARGS and sampler fallback can leave scores
+                    // host-owned. Never read a stale device projection.
+                    if (session.device_winner>=0) session.materialize();
+                    auto t=target_signal(session.scores,id);
+                    out<<std::setprecision(17)<<' '<<t.entropy<<' '<<t.surprise
+                       <<std::setprecision(9)<<' '<<session.primary.gap<<' '<<session.primary.rows;
+                }
+                std::cout<<out.str()<<std::endl;
+                session.decode(id,false,mask);
+                if (id==session.args_id && !std::exchange(args_saved,true)) session.save();
+                continue;
+            }
         }
         if (cmd=="S" && prompt_ready && !session.tokens.empty() && int(session.tokens.size())<session.ctx) {
             double temp,p,min_p=0; int k; uint64_t seed;

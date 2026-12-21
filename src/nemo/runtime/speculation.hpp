@@ -4,6 +4,9 @@
 // of the primary. No speculative state may advance the token cursor.
 struct DraftProposal {
     int tentative=-1, tentative2=-1, sibling=-1;
+    // A gap belongs to a specific proposal, not the last DraftHead pick.
+    // Diagnostic only; absent on copy, discard and snapshot restore.
+    struct Margin { float gap=-1; int rows=0; } primary, second;
     bool check_next=false, observed=false;
     void reset_proposal() noexcept { *this={}; }
 };

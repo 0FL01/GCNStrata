@@ -16,12 +16,13 @@ inline void Session::resolve(int pos, bool hit, bool recover) {
     reset_proposal();
 }
 
-inline void Session::decode(int id,bool ranked) {
+inline void Session::decode(int id,bool ranked,int signals) {
     if (!pipe3) return forward(&id,1); // target oracle or unsplit tracer
     const int pos=int(tokens.size());
     const bool hit=tentative>=0 && tentative==id;
     if (tentative>=0 && !std::exchange(observed,false)) draft->observe(hit);
     const int next=tentative2; // in flight at pos+1 (stage 0 done) when hit
+    Margin b_margin=second, c_margin;
     const bool recover=sibling>=0 && sibling==id && pos+2<ctx;
     const bool check=check_next && pos>=long_gate;
     const bool need_gap=pos+1>=long_gate;
@@ -74,9 +75,10 @@ inline void Session::decode(int id,bool ranked) {
                         return -1;
                     }
                 }
-                draft_head->pair=need_gap;
+                draft_head->pair=need_gap || (signals&4);
                 draft->chain(next,pos);
                 g=draft->pick(pos);
+                if (signals&4) c_margin={draft_head->gap,draft_head->foreign ? vocab : DraftHead::lexical};
                 draft_head->pair=false;
                 do_check=need_gap && draft_head->gap<cutoff;
             } else {
@@ -97,6 +99,7 @@ inline void Session::decode(int id,bool ranked) {
         int g=-1;
         try { g=c_task.get(); } catch (...) { if (!failure) failure=std::current_exception(); }
         if (failure) { discard(); std::rethrow_exception(failure); }
+        primary=b_margin; second=c_margin;
         tentative=next; tentative2=g;check_next=do_check;
         commit(&id,1,projected);
         if (time_chain) { ++p3n; p3[0]+=ta1; p3[1]+=ta2; p3[2]+=tb1; p3[3]+=tb2; p3[4]+=tc1; p3[5]+=tc2; p3[6]+=since(); }
@@ -135,7 +138,10 @@ inline void Session::decode(int id,bool ranked) {
             if (!wait([&]{return done>0;})) return;
             // Restart picks run on GPUs 0 and 3, off the target token's path.
             draft_head->restart=true;
+            draft_head->pair=signals&2;
             const int g=draft->predict(previous,id,pos-1);
+            b_margin=(signals&2) ? Margin{draft_head->gap,vocab} : Margin{};
+            draft_head->pair=false;
             mark([&]{ b_guess=g; drafted=true; });
             for (int d=0;d<3;++d) {
                 if (!wait([&]{return done>d;})) return;
@@ -151,8 +157,9 @@ inline void Session::decode(int id,bool ranked) {
             // would otherwise slow B's stage 0 on GPU 0 (restart -0.4 ms).
             if (!wait([&]{return drafted && b_done>0;})) return -1;
             draft->chain(b_guess,pos);
-            draft_head->pair=need_gap;
+            draft_head->pair=need_gap || (signals&4);
             const int g=draft->pick(pos);
+            if (signals&4) c_margin={draft_head->gap,vocab};
             draft_head->pair=false;
             do_check=need_gap && draft_head->gap<cutoff;
             run(0,g,pos+2,true);
@@ -184,6 +191,7 @@ inline void Session::decode(int id,bool ranked) {
     draft_head->restart=false;
     if (failure || failed) { discard(); if (failure) std::rethrow_exception(failure); throw std::runtime_error("pipelined draft failed"); }
     if(recover)alt_t+=rms();
+    primary=b_margin; second=c_margin;
     tentative=b_guess; tentative2=g;check_next=do_check;
     commit(&id,1,projected);
     if (time_chain) { rt[5]=rms(); ++rsn; for (int i=0;i<6;++i) rs[i]+=rt[i]; }

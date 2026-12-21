@@ -135,7 +135,7 @@ struct Session : CommittedState, SpeculativeSlots {
         reset_proposal();
     }
     void resolve(int pos, bool hit, bool recover);
-    void decode(int id,bool ranked);
+    void decode(int id,bool ranked,int signals=0);
     void forward(const int* ids,int count);
 #include "../state/committed.hpp"
     void materialize() {
