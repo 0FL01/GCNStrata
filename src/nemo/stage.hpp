@@ -97,6 +97,9 @@ struct Stage {
     Depth depth{"off",global.ctx};
     std::unique_ptr<Layer> loop_buffers;
     float *entry=nullptr, *first_out=nullptr, *direction=nullptr;
+    float *fold_weights=nullptr, *fold_z=nullptr, *fold_sample=nullptr;
+    int fold_target=-1;
+    bool fold_ready=false;
     void configure(const Depth& recipe) {
         if(depth.lo<0 && (recipe.lo<cuts[device] || recipe.lo>=cuts[device+1])) return;
         select();
@@ -105,6 +108,9 @@ struct Stage {
         depth=Depth("off",global.ctx);
         loop_buffers.reset();
         entry=first_out=direction=nullptr;
+        fold_weights=fold_z=fold_sample=nullptr;
+        fold_target=-1;
+        fold_ready=false;
         if(recipe.lo<cuts[device] || recipe.lo>=cuts[device+1]) return;
         const auto& controls=global.model.think;
         if(recipe.think && (controls.open<0 || controls.close<0 || controls.tools<0))
@@ -112,7 +118,12 @@ struct Stage {
         depth=recipe;
         loop_buffers=std::make_unique<Layer>(global.model,"",global.ctx);
         if(depth.steer) direction=loop_buffers->alloc(wide);
-        if(depth.think && depth.visits==1) return;
+        if(depth.fold) {
+            if(depth.gain!=0) {
+                fold_weights=loop_buffers->alloc(fold_words);
+                fold_z=loop_buffers->alloc(tile_rows*fold_rank);
+            } else if(depth.visits==2) fold_sample=loop_buffers->alloc(3*wide);
+        } else if(depth.think && depth.visits==1) return;
         if(depth.adaptive()) {
             entry=loop_buffers->alloc(tile_rows*wide);
             first_out=loop_buffers->alloc(tile_rows*width);
@@ -138,7 +149,23 @@ struct Stage {
         flush(row,pending,stream);
         if(b.visit<depth.visits)
             feedback<<<3*n,256,0,stream>>>(row,entry,b.visit==1?first_out:nullptr,depth.carry);
-        else depth_output<<<n*wide/256,256,0,stream>>>(row,b.visit==1?entry:first_out,depth.gain,b.visit==1);
+        else if(depth.fold) {
+            // T1 reads y1-x before overwriting y1; T2 reads y2-y1 but
+            // also applies its correction to y1, never to the feedback row.
+            if(depth.gain!=0) {
+                fold_encode<<<dim3(fold_rank,n),256,0,stream>>>(fold_z,fold_weights,row,first_out?first_out:entry);
+                fold_apply<<<dim3(wide/256,n),256,0,stream>>>(row,first_out?first_out:row,fold_z,fold_weights,depth.gain);
+            } else if(first_out) {
+                if(fold_target==pos+n-1) {
+                    const int last=(n-1)*wide;
+                    move_rows(fold_sample,entry+last,wide,hipMemcpyDeviceToDevice,stream);
+                    move_rows(fold_sample+wide,first_out+last,wide,hipMemcpyDeviceToDevice,stream);
+                    move_rows(fold_sample+2*wide,row+last,wide,hipMemcpyDeviceToDevice,stream);
+                    fold_ready=true;
+                }
+                move_rows(row,first_out,n*wide,hipMemcpyDeviceToDevice,stream);
+            }
+        } else depth_output<<<n*wide/256,256,0,stream>>>(row,b.visit==1?entry:first_out,depth.gain,b.visit==1);
         HIP_OK(hipGetLastError());
     }
     // A counterfactual shortcut uses the same block-12 router and experts
@@ -212,7 +239,7 @@ struct Stage {
             active=controls.active(active,tokens[t]);
             int end=t+1;
             while(end<n && tokens[end]!=controls.open && controls.active(active,tokens[end])==active) ++end;
-            for(int i=lo;i<lo+span;++i) {
+            if(depth.visits>1) for(int i=lo;i<lo+span;++i) {
                 auto& a=*blocks[i]->gdp;
                 auto& b=*blocks[i+span]->gdp;
                 if(!active && b.speculative) {
@@ -233,7 +260,7 @@ struct Stage {
             float* row=r+t*wide;
             int count=end-t;
             if(active) {
-                for(int i=lo;i<lo+2*span;++i) execute(*blocks[i],row,pos+t,count);
+                for(int i=lo;i<lo+depth.visits*span;++i) execute(*blocks[i],row,pos+t,count);
             } else {
                 for(int i=lo;i<lo+span;++i)
                     blocks[i]->run(row,pos+t,count,stream,count==1?fork.get():nullptr,count==1?fused():nullptr);
@@ -243,7 +270,7 @@ struct Stage {
             }
             t=end;
         }
-        for(int i=lo+2*span;i<int(blocks.size());++i) execute(*blocks[i],r,pos,n);
+        for(int i=lo+depth.visits*span;i<int(blocks.size());++i) execute(*blocks[i],r,pos,n);
         return active;
     }
     void speculate() { for (auto& b:blocks) if (b->gdp) b->gdp->ring_speculate(); }

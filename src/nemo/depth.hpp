@@ -3,7 +3,7 @@
 namespace nemo {
 struct Depth {
     int lo=-1, hi=-1, visits=1;
-    bool think=false;
+    bool think=false, fold=false;
     float carry=0, gain=0, steer=0;
     bool adaptive() const { return steer<0; }
     int extra() const { return (hi-lo+1)*(visits-1); }
@@ -16,6 +16,9 @@ struct Depth {
                 throw std::runtime_error("invalid effort vector scale");
             think=true;
             text.resize(pos);
+        } else if(text.size()>=5 && text.compare(text.size()-5,5,":fold")==0) {
+            fold=think=true;
+            text.resize(text.size()-5);
         } else if(text.size()>=6 && text.compare(text.size()-6,6,":think")==0) {
             think=true;
             text.resize(text.size()-6);
@@ -23,9 +26,15 @@ struct Depth {
         std::replace(text.begin(),text.end(),':',' ');
         std::istringstream in(text);
         if(!(in>>lo>>hi>>visits>>carry>>gain) || !(in>>std::ws).eof() || lo<0 || hi<lo || hi>=architecture::cuts.back()
-           || visits<1 || visits>4 || !std::isfinite(carry) || !std::isfinite(gain) || fabsf(carry)>2 || fabsf(gain)>3
+           || visits<1 || visits>4 || !std::isfinite(carry) || !std::isfinite(gain) || fabsf(carry)>2 || (!fold && fabsf(gain)>3)
            || architecture::graph.blocks[lo].device!=architecture::graph.blocks[hi].device)
             throw std::runtime_error("expected NEMO_LOOP=lo:hi:visits:carry:gain[:think]");
+        if(fold) {
+            static_assert(architecture::graph.blocks[16].mixer==architecture::Mixer::GDP && architecture::graph.blocks[16].moe);
+            if(lo!=16 || hi!=16 || visits>2 || carry!=0.25f || ctx>8192)
+                throw std::runtime_error("fold requires 16:16:{1,2}:0.25:gain:fold and ctx <= 8192");
+            return;
+        }
         // Stage 1 sees only the primary; siblings restart here from the
         // committed parent. No partial stage ranges or speculative chains.
         if(think && ((visits!=2 && !(steer && visits==1 && carry==0 && gain==0)) || architecture::graph.blocks[lo].device!=1))
@@ -43,6 +52,31 @@ struct Depth {
             throw std::runtime_error(think ? "THINK depth requires GDP only" : "expected a GDP span or DSA T2 at 14:17 or 34:36");
     }
 };
+// Adapter layout per visit count: Win[16,wide], bias[16], Wout[16,wide].
+constexpr int fold_rank=16, fold_words=fold_rank*(2*wide+1);
+static_assert(wide==9216 && sizeof(float)==4);
+// One CTA per (row, rank), fixed four-wave tree independent of tile size.
+__global__ void fold_encode(float* z,const float* w,const float* after,const float* before) {
+    int k=blockIdx.x, row=blockIdx.y, t=threadIdx.x;
+    float sum=0;
+    for(int j=t;j<wide;j+=256) {
+        int i=row*wide+j;
+        sum=fmaf(w[k*wide+j],after[i]-before[i],sum);
+    }
+    for(int d=32;d;d>>=1) sum+=__shfl_down(sum,d,64);
+    __shared__ float part[4];
+    if(!(t%64)) part[t/64]=sum;
+    __syncthreads();
+    if(!t) z[row*fold_rank+k]=part[0]+part[1]+part[2]+part[3]+w[fold_rank*wide+k];
+}
+__global__ void fold_apply(float* row,const float* y1,const float* z,const float* w,float gain) {
+    int j=blockIdx.x*256+threadIdx.x, i=blockIdx.y*wide+j;
+    float sum=0;
+#pragma unroll
+    for(int k=0;k<fold_rank;++k)
+        sum=fmaf(w[fold_rank*(wide+1)+k*wide+j],z[blockIdx.y*fold_rank+k],sum);
+    row[i]=fmaf(gain,sum,y1[i]);
+}
 // A contrastive translation learned at edge 0->1. Injection is gated by
 // the token being consumed, not by whether it was guessed or accepted.
 __global__ void translate(float* r,const float* delta,float scale) {

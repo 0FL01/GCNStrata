@@ -37,6 +37,23 @@ struct Session : CommittedState, SpeculativeSlots {
             cut=std::max(cut,depth.hi+1-cuts[2])+depth.extra();
         for(auto& stage:stages) stage->configure(depth);
         recipe=name;
+        if(depth.fold && depth.gain!=0) {
+            static_assert(__BYTE_ORDER__==__ORDER_LITTLE_ENDIAN__);
+            auto path=std::getenv("NEMO_FOLD");
+            std::vector<float> weights(2*fold_words);
+            const size_t bytes=weights.size()*sizeof(float);
+            std::ifstream input(path?path:"",std::ios::binary);
+            if(!input.read(reinterpret_cast<char*>(weights.data()),bytes) || input.peek()!=EOF || input.bad() ||
+               !std::all_of(weights.begin(),weights.end(),[](float v){return std::isfinite(v);}))
+                throw std::runtime_error("expected finite FP32 NEMO_FOLD pair");
+            auto sha=snapshot::sha(weights.data(),bytes);
+            if(sha.size()!=64) throw std::runtime_error("fold SHA failed");
+            recipe+=":"+sha;
+            stages[1]->select();
+            HIP_OK(hipMemcpy(stages[1]->fold_weights,weights.data()+(depth.visits-1)*fold_words,
+                             fold_words*sizeof(float),hipMemcpyHostToDevice));
+            std::cerr<<"fold_sha256="<<sha<<'\n';
+        }
         if(depth.adaptive()) recipe+=":route-ramp1";
         if(depth.steer) {
             auto path=std::getenv("NEMO_STEER");
