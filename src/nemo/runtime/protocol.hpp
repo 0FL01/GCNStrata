@@ -71,6 +71,7 @@ void serve(Session& session) {
         // Only the last row of one small, fresh cold P is valid. Invalidate
         // on every command: decode, restore and rewind reuse edge slots.
         int row=std::exchange(cold_edge_row,-1);
+        const bool direct_prompt=cmd=="P";
         if(state_test && cmd=="E" && end(in) && row>=0 && prompt_ready && pending.empty()) {
             auto edge=session.pinned+row*wide;
             std::ostringstream result; result.precision(9);
@@ -235,7 +236,7 @@ void serve(Session& session) {
             bool finished=session.advance(pending);
             replay_ms+=1000*snapshot::elapsed(start);
             if (finished) {
-                if(state_test && cmd=="P" && !reused && !ram.limit && session.recipe=="off" &&
+                if(state_test && direct_prompt && !reused && !ram.limit && session.recipe=="off" &&
                    pending.size()<=size_t(std::min(256,session.chunk))) cold_edge_row=int(pending.size())-1;
                 ram.completed=int(pending.size());
                 prompt_ready=true;
