@@ -78,6 +78,8 @@ struct Session : CommittedState, SpeculativeSlots {
         if (chunk<1 || chunk>16384) throw std::runtime_error("invalid NEMO_CHUNK");
         if (std::getenv("NEMO_MICRO")) micro=std::stoi(std::getenv("NEMO_MICRO"));
         if (micro<1 || (micro>128 && micro!=tile_rows)) throw std::runtime_error("invalid NEMO_MICRO");
+        const bool share_gdp=split_detail::mode()!=split_detail::Mode::Off;
+        if (share_gdp && !pipe3) throw std::runtime_error("NEMO_SPLIT_GDP requires NEMO_MTP and no tracer");
         int n=0;
         HIP_OK(hipGetDeviceCount(&n));
         if (n!=4) throw std::runtime_error("expected four visible GPUs");
@@ -111,6 +113,15 @@ struct Session : CommittedState, SpeculativeSlots {
         }
         if (pipe3) for (int d=0;d<3;++d) stages[d]->ring_init();
         if(profile!=Profile::Off) configure_depth(m.think);
+        if (share_gdp) {
+            for (auto& stage:stages) stage->attach_split(m);
+            for (auto& stage:stages) {
+                size_t free, total;
+                stage->select();
+                HIP_OK(hipMemGetInfo(&free,&total));
+                std::cerr<<"split gdp: gpu="<<stage->device<<" free_mib="<<(free>>20)<<'\n';
+            }
+        }
         if (!split) {
             stages[3]->select();
             top_buffer=static_cast<top_detail::Best*>(stages[3]->global.reserve(topk_detail::scratch_bytes(vocab)));

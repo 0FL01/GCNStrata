@@ -7,12 +7,19 @@ constexpr int decay_span = ((heads + 15) / 16) * 16;
 constexpr int beta_span = ((steps * heads + 15) / 16) * 16;
 constexpr int integer_rows = channels + decay_span + beta_span + nv;
 static_assert(nq % 32 == 0 && nk % 32 == 0 && (steps * nv) % 32 == 0 && nv % 32 == 0);
+// Lab NEMO_SPLIT_GDP: the last K rows may be projected on another card.
+constexpr int moved = 6144;
+static_assert(moved % 1024 == 0 && moved <= nk);
 
+// Moved = 0 is the whole input. Otherwise the last Moved rows of K are left
+// untouched for the caller; every other row is computed exactly as before.
+template<int Moved>
 __global__ void project(const void* wq, const void* wk, const void* wv,
                         const void* wd, const void* wb, const void* wg,
                         const float* __restrict__ x,
                         float* qkv, float* decay, float* beta, float* gate) {
     int base = blockIdx.x * q8i::fused_rows;
+    if constexpr (Moved > 0) { if (base >= nq + nk - Moved) base += Moved; }
     const void* w;
     float* y;
     int count;

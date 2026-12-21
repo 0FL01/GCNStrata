@@ -218,10 +218,20 @@ struct GDP {
     }
 
     void run(const float* x, float* y, int /*pos*/, hipStream_t s) {
+        input<0>(x, s);
+        advance(y, s);
+    }
+    // All input rows, or all but the last Moved rows of K. Those must be in
+    // moved_rows() before advance, which consumes qkv in place.
+    template<int Moved> void input(const float* x, hipStream_t s) {
         using namespace gdp_detail;
-        project<<<integer_rows / q8i::fused_rows, 512, 0, s>>>(
+        project<Moved><<<(integer_rows - Moved) / q8i::fused_rows, 512, 0, s>>>(
             wq, wk, wv, wd, wb, wg, x,
             qkv, decay, beta, gate);
+    }
+    float* moved_rows() const { return qkv + gdp_detail::nq + gdp_detail::nk - gdp_detail::moved; }
+    void advance(float* y, hipStream_t s) {
+        using namespace gdp_detail;
         if (speculative) {
             prepare<false, true><<<conv_waves + 2, 64, 0, s>>>(
                 qkv, read_history, cq, ck, cv, decay, beta, a_log, dt_bias, nullptr, next_history);

@@ -1,8 +1,9 @@
-# STATUS: CPU stage complete, waiting for a GPU window
+# STATUS: iteration 2 written, not compiled
 
-Read [HANDOVER.md](HANDOVER.md). Branch `research/d12-think-cpu`, base `19318231`, local only.
+Read [HANDOVER.md](HANDOVER.md). Branch `research/d12-opus`, base `e1abe936`, local only.
 
-- Done: cost baseline, calibrated model, remote expert routes (XR), certified draw, short suffix tiles, gfx906 compile, symbolic replay with seeded defects.
-- Nothing is measured on MI50. Forecast for the whole task: about -7%, range -3..-9%.
-- Next action: GPU plan step 1 (identical IDs and D/J), then step 2 (`NEMO_CHAIN_TIMES=1` A/B of restart and steady cycle).
+- Iteration 1 (XR, certified draw, short tile): CPU stage complete, GPU test of `e1abe936` in progress elsewhere. Whole-task forecast about -7%, range -3..-9%, not measured on MI50.
+- Iteration 2 (`NEMO_SPLIT_GDP`, explicit draw flag, coherent XR buffers): source only. No compile, replay, forecast or GPU run yet.
+- Next action: compile, `mock/mutants.py` in a fresh directory, `split.py`, then `split_probe.hip` on idle cards.
+- Stop rule: probe gain below 10 us on the mapped card pairs closes the split without an engine run.
 - Open: XR cold prefill cost, port to sharp3 for T1-THINK, rebuild with the HIP 7.14 compiler.

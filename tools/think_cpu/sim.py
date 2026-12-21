@@ -42,6 +42,8 @@ class P:
     probe: bool = False      # T2 second route in block 12
     probe_remote: bool = False
     tail: int = 5            # blocks of stage 2 in slot A
+    assist: tuple = None     # NEMO_SPLIT_GDP helpers: (steady map, restart map), either may be None
+    moved: int = 6144        # GDP input rows projected by the helper
 
 # (latency us, MB, solo GB/s)
 def K(name, lat, mb=0., rate=830.): return (name, lat, mb, rate)
@@ -137,8 +139,13 @@ def remote(p, g, n=1):
     yield ('t', p.rt_out)
     yield from route(p, g, n)
     yield ('t', p.rt_in)
-def block(s, i, late=False):
+def away(p, g, k):
+    yield ('t', p.rt_out)
+    yield ('k', g, k)
+    yield ('t', p.rt_in)
+def block(s, i, late=False, phase=-1):
     p = s.p; kind, moe = BLOCKS[i]; g = STAGE[i]
+    owner = p.assist[phase] if p.assist and phase >= 0 else None
     second = p.probe and late and i == 12
     if kind != '-':
         ready = []
@@ -149,13 +156,19 @@ def block(s, i, late=False):
         if moe:
             h = p.helper[i] if p.helper else None
             ready.append(s.spawn(route(p, g) if h is None or h == g else remote(p, h, 2 if second and p.probe_remote else 1)))
-        for k in mixer(p, kind): yield ('k', g, k)
+        ks = mixer(p, kind)
+        if owner and kind == 'M' and owner[i] >= 0: # K tail elsewhere, joined before prepare
+            (name, lat, mb, rate), f = ks[0], p.moved/18528
+            tail = s.spawn(away(p, owner[i], K('gdp_tail', lat, mb*f, rate)))
+            yield ('k', g, K(name, lat, mb*(1-f), rate)); yield ('w', tail)
+            ks = ks[1:]
+        for k in ks: yield ('k', g, k)
     yield ('k', g, NORM)
     for k in (FFN if moe else DENSE if kind == '-' else []): yield ('k', g, k)
     if moe: yield ('w', ready[0])
     if second: yield ('k', g, K('response', 5))
-def blocks(s, a, b, late=False):
-    for i in range(a, b): yield from block(s, i, late)
+def blocks(s, a, b, late=False, phase=-1):
+    for i in range(a, b): yield from block(s, i, late, phase)
     yield ('t', s.p.hop)
 def shard(s, g, mb, rate=790.):
     yield ('k', g, K('head', 6, mb, rate)); yield ('k', g, K('reduce', 22))
@@ -180,16 +193,16 @@ def steady(p, late=True):
     s = Sim(p); split = CUTS[3]-p.tail; t = {}
     lock = Event()
     def A():
-        yield from blocks(s, split, CUTS[3], late); s.fire(lock); t['A2'] = s.now
-        yield from blocks(s, CUTS[3], CUTS[4], late); t['A3'] = s.now
+        yield from blocks(s, split, CUTS[3], late, 0); s.fire(lock); t['A2'] = s.now
+        yield from blocks(s, CUTS[3], CUTS[4], late, 0); t['A3'] = s.now
         yield from head(s); t['A'] = s.now
     def B():
-        yield from blocks(s, CUTS[1], CUTS[2], late); t['B1'] = s.now
+        yield from blocks(s, CUTS[1], CUTS[2], late, 0); t['B1'] = s.now
         yield ('w', lock)
-        yield from blocks(s, CUTS[2], split, late); t['B'] = s.now
+        yield from blocks(s, CUTS[2], split, late, 0); t['B'] = s.now
     def C():
         yield from mtp(s); yield from mtp(s); yield from head(s, 107.); t['C0'] = s.now
-        yield from blocks(s, 0, CUTS[1], late); t['C'] = s.now
+        yield from blocks(s, 0, CUTS[1], late, 0); t['C'] = s.now
     for f in (B, C, A): s.spawn(f())
     t['total'] = s.run() + p.spawn; t['busy'] = s.busy; t['moved'] = s.moved; t['sim'] = s
     return t
@@ -199,7 +212,7 @@ def restart(p, late=True):
     done = [Event() for _ in range(4)]; b0 = Event()
     def A():
         for d in range(4):
-            yield from blocks(s, CUTS[d], CUTS[d+1], late); t[f'S{d}'] = s.now; s.fire(done[d])
+            yield from blocks(s, CUTS[d], CUTS[d+1], late, 1); t[f'S{d}'] = s.now; s.fire(done[d])
         yield from head(s); t['A'] = s.now
     def B():
         yield ('w', done[0]); yield from mtp(s); yield from restart_pick(s)

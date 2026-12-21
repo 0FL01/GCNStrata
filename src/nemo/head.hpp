@@ -18,7 +18,10 @@ struct SplitHead {
     top_detail::Best* best=nullptr;
     // Lab: NEMO_CERTIFIED_DRAW=1. next_base predicts the next unrestricted
     // temperature; draw.base describes the summary of the live projection.
-    const bool certified=std::getenv("NEMO_CERTIFIED_DRAW")!=nullptr;
+    const bool certified=[] {
+        const char* p=std::getenv("NEMO_CERTIFIED_DRAW");
+        return p && std::string_view(p)=="1";
+    }();
     double next_base=0;
     draw_detail::Tile* tile_host=nullptr;
     draw_detail::Draw draw;

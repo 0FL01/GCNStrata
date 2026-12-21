@@ -61,6 +61,7 @@ def main(path, tape):
             if n.endswith("ffn_gate_inp.weight"):
                 for j in range(0, b, 4): t[j] = t[j+1] = 0
             o.seek(START+a); o.write(t)
+            if n.endswith("gdp_k.weight"): o.seek(START+a+3072*3264); o.write(rnd.randbytes(18))  # first moved row (NEMO_SPLIT_GDP)
             if n == "token_embd.weight":
                 for i in sorted(set(tape)): o.seek(START+a+i*3264); o.write(rnd.randbytes(16))
 if __name__ == '__main__': main(sys.argv[1], [int(x) for x in open(sys.argv[2]).read().split()])

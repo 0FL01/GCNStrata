@@ -78,10 +78,29 @@ struct Stage {
             if (!b->moe || d==device) continue;
             b->bank=std::make_unique<RemoteBank>(m,b->idx,ctx,*hosts[d]);
             b->link=link.get(); b->side=fork.get();
+            // The bank was split by kernels on its owner's default stream.
+            HIP_OK(hipSetDevice(d));
+            HIP_OK(hipDeviceSynchronize());
         }
         select();
         HIP_OK(hipDeviceSynchronize());
     }
+    // Lab NEMO_SPLIT_GDP: replicate the moved K rows on the helper cards.
+    std::unique_ptr<SplitLink> gdp_link;
+    void attach_split(Model& m) {
+        gdp_link=std::make_unique<SplitLink>(device);
+        for (auto& b:blocks) if (b->gdp) {
+            const void* k=m.data("blk."+std::to_string(b->idx)+".gdp_k.weight");
+            for (auto pass:{Assist::Steady,Assist::Restart}) {
+                const int d=split_detail::helper(pass,b->idx);
+                if (d>=0) gdp_link->add(b->idx,d,k);
+            }
+            b->assist=gdp_link.get();
+        }
+        select();
+    }
+    // Call while owning the stage: it is read by every block of this pass.
+    void begin_pass(Assist pass) { if (gdp_link) gdp_link->pass=pass; }
     ~Stage() {
         (void)hipSetDevice(device);
         (void)hipStreamDestroy(stream);
@@ -173,9 +192,10 @@ struct Stage {
     // split stage is shared by two in-flight tokens, so passes serialize.
     std::mutex busy;
     float* slots=nullptr;
-    void range(int pos, const float* input, float* output, int first, int last, bool spec) {
+    void range(int pos, const float* input, float* output, int first, int last, bool spec, Assist pass=Assist::None) {
         std::lock_guard<std::mutex> guard(busy);
         select();
+        begin_pass(pass);
         float* rb=slots+size_t(pos%3)*wide;
         if (!first) move_rows(rb,input,wide,hipMemcpyHostToDevice,stream);
         for (int i=first;i<last;++i) {
@@ -206,8 +226,9 @@ struct Stage {
     }
     // Transfer only three 3072-wide vectors per edge. Pinned bounce buffers
     // avoid depending on P2P access across the host's two PCIe switches.
-    int step(const int* tokens, int pos, int n, float* input, float* output, bool last, int thinking=0) {
+    int step(const int* tokens, int pos, int n, float* input, float* output, bool last, int thinking=0, Assist pass=Assist::None) {
         auto s=stream;
+        begin_pass(pass);
         if (!device) {
             HIP_OK(hipMemcpyAsync(ids,tokens,n*sizeof(int),hipMemcpyHostToDevice,s));
             embedding<<<dim3(12,n),256,0,s>>>(table,ids,r);

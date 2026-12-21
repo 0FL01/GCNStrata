@@ -31,6 +31,8 @@ using u64=uint64_t; using std::string;
 namespace {
 constexpr int W3=9216, W1=3072, PICKS=10;
 constexpr u64 FLAG=1ull<<19, POSM=FLAG-1;
+// NEMO_SPLIT_GDP: gdp_k rows 3072.. carry their own weight tag and output word.
+constexpr size_t K_BYTES=size_t(9216)*3264, K_TAIL=size_t(3072)*96*16, QKV_TAIL=6144;
 [[noreturn]] void die(const string& s) { fprintf(stderr,"MOCK %s\n",s.c_str()); fflush(stderr); _Exit(70); }
 u64 mix(u64 a,u64 b) { a^=b+0x9e3779b97f4a7c15ull+(a<<6)+(a>>2); a^=a>>31; a*=0xbf58476d1ce4e5b9ull; a^=a>>29; a*=0x94d049bb133111ebull; return a^(a>>32); }
 struct Alloc { size_t n; int dev; bool weight=false; }; // dev -1: pinned host
@@ -118,9 +120,12 @@ void execute(const Kernel& k,const std::vector<Arg>& a,dim3 g,int dev) {
     if (base("mx_group_tiles")) { std::lock_guard<std::mutex> l(side_lock); groups[a[3].p]={P(0),int(a[4].i)}; return; }
     if (base("mx_ws_up")||base("mx_ws_down")) { std::pair<const char*,int> q; { std::lock_guard<std::mutex> l(side_lock); q=groups[a[2].p]; } if (!q.first) die("mx without groups"); for (int j=0;j<q.second;++j) expert(base("mx_ws_up"),P(0),q.first,P(4),F(5,0),j/PICKS,j); return; }
     if (base("mix_norm")) { for (unsigned t=0;t<g.x;++t) { Acc c("mix"); for (int j=0;j<PICKS;++j) c.r(F(0,(t*PICKS+j)*768)); c.r(F(1,t*PICKS)); c.w(P(2)); st(F(3,t*768),c.out()); } return; }
+    if (base("project")&&a.size()==11) { // GDP input: <0> also computes the K tail, else a helper's prefetch must
+        Acc c("gdp"); for (int j=0;j<6;++j) c.w(P(j)); c.r(P(6)); for (int j=0;j<4;++j) st(P(7+j),c.out(j));
+        if (tmpl("<0>")) { Acc d("q8"); d.w(P(1)+K_TAIL); d.r(P(6)); st(F(7,QKV_TAIL),d.out()); } return; }
     if (base("prepare")) { // GDP
         if (tmpl("<true")) { long n=g.y; u64 chain=ld(P(1)); for (long t=0;t<n;++t) { Acc c("hist"); c.v(chain); c.v(ld(F(9,t*W1))); c.v(ld(F(9,n*W1+t*3*W1))); chain=c.out(); Acc d("prep"); d.v(chain); d.w(P(2)); st(F(0,t*16896),d.out()); for (int j:{5,6}) { Acc e("gate"); e.r(F(j,t*(j==5?24:72))); st(F(j,t*(j==5?24:72)),e.out(j)); } } return; }
-        Acc c("hist"); c.r(P(1)); c.r(P(0)); st(a[tmpl("true")?10:1].p,c.out()); Acc d("prep"); d.v(c.out()); d.w(P(2)); st(P(0),d.out()); for (int j:{5,6}) { Acc e("gate"); e.r(P(j)); st(P(j),e.out(j)); } return; }
+        Acc c("hist"); c.r(P(1)); c.r(P(0)); c.r(F(0,QKV_TAIL)); st(a[tmpl("true")?10:1].p,c.out()); Acc d("prep"); d.v(c.out()); d.w(P(2)); st(P(0),d.out()); for (int j:{5,6}) { Acc e("gate"); e.r(P(j)); st(P(j),e.out(j)); } return; }
     if (base("finish_history")) { long n=a[2].i; u64 chain=ld(P(0)); for (long t=0;t<n;++t) { Acc c("hist"); c.v(chain); c.v(ld(F(1,t*W1))); c.v(ld(F(1,n*W1+t*3*W1))); chain=c.out(); } st(P(0),chain); return; }
     if (base("recur")) { u64 x=ld(P(0)); for (long t=0;t<a[5].i;++t) { Acc c("state"); c.v(x); c.r(F(1,t*16896)); c.r(F(2,t*24)); c.r(F(3,t*72)); x=c.out(); st(F(4,t*1536),c.out(1)); } st(P(0),x); return; }
     if (base("quad_step")) { Acc c("state"); c.r(P(0)); c.r(P(1)); c.r(P(2)); c.r(P(3)); st(P(5),c.out()); Acc d("gn"); d.v(c.out(1)); d.r(P(6)); d.w(P(7)); st(P(4),d.out()); return; }
@@ -153,7 +158,7 @@ thread_local struct { dim3 g,b; size_t sh; hipStream_t s; } call;
 void* reserve(size_t n) { void* p=mmap(nullptr,(n+8191)&~size_t(4095),PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE,-1,0); if (p==MAP_FAILED) die("mmap"); return p; }
 void init() { static std::once_flag f; std::call_once(f,[]{ signal(SIGSEGV,crash); signal(SIGBUS,crash); if (auto p=getenv("MOCK_TAPE")) { FILE* t=fopen(p,"r"); if (!t) die("tape"); int x; while (fscanf(t,"%d",&x)==1) tape.push_back(x); fclose(t); }
     if (auto p=getenv("MOCK_ACCEPT")) accept_rate=atof(p); if (auto p=getenv("MOCK_TAPE_SEED")) tape_seed=atoi(p); if (auto p=getenv("MOCK_TRACE")) { trace=fopen(p,"w"); setvbuf(trace,nullptr,_IOLBF,0); } }); }
-void copy(void* d,const void* s,size_t n) { if (loading && n>65536) { memcpy(d,s,4096); if (n%65536==0) {} } else memcpy(d,s,n); ++copies; }
+void copy(void* d,const void* s,size_t n) { if (loading && n>65536) { memcpy(d,s,4096); if (n==K_BYTES) memcpy((char*)d+K_TAIL,(const char*)s+K_TAIL,64); } else memcpy(d,s,n); ++copies; }
 } // namespace
 extern "C" {
 void* __hipRegisterFatBinary(const void*) { static void* h[2]; init(); return h; }

@@ -81,6 +81,16 @@ struct RemoteBank {
         host(h),layer(prepare(m,block,ctx,h)),moe(layer,MoE::Part::Route),input(layer.alloc(width)) {}
 };
 
+// Rows written by one card and read by another, reused for every block with no
+// host synchronization between uses. Ask for fine-grained memory explicitly:
+// without the flag, coherence depends on the runtime default, and a cached line
+// of the previous block would be a silent wrong result.
+inline float* shared_rows(size_t floats) {
+    float* p=nullptr;
+    HIP_OK(hipHostMalloc(&p,floats*sizeof(float),hipHostMallocPortable | hipHostMallocCoherent));
+    return p;
+}
+
 // Per home stage. Requests of one stage are issued and joined in block order,
 // so one pinned request/reply pair is enough: the fork stream finishes reading
 // a reply before it can publish the next request.
@@ -103,10 +113,10 @@ struct RouteLink {
         }
         HIP_OK(hipSetDevice(home));
         event(&sent);
-        const size_t bytes=size_t(tile_rows)*width*sizeof(float);
-        HIP_OK(hipHostMalloc(&request,bytes,hipHostMallocPortable));
-        HIP_OK(hipHostMalloc(&reply,bytes,hipHostMallocPortable));
-        HIP_OK(hipMalloc(&rows,bytes));
+        constexpr size_t count=size_t(tile_rows)*width;
+        request=shared_rows(count);
+        reply=shared_rows(count);
+        HIP_OK(hipMalloc(&rows,count*sizeof(float)));
     }
     RouteLink(const RouteLink&)=delete;
     ~RouteLink() {

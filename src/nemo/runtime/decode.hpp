@@ -32,12 +32,12 @@ inline void Session::decode(int id,bool ranked) {
     resolve(pos,hit,recover);
     auto* host=ranked ? reinterpret_cast<top_detail::Best*>(cdf_host) : nullptr;
     int projected=-1;
-    auto run=[&](int d, int token, int position, bool spec) {
+    auto run=[&](int d, int token, int position, bool spec, Assist pass=Assist::None) {
         stages[d]->select();
         if (spec) stages[d]->speculate();
         else if (!stages[d]->clean()) throw std::runtime_error("verified token over speculative banks");
         stages[d]->step(&token,position,1,d?slot_edge(d-1,position):nullptr,
-                        d==3?previous+width:slot_edge(d,position),true,position==pos?parent:child);
+                        d==3?previous+width:slot_edge(d,position),true,position==pos?parent:child,pass);
         if (spec) stages[d]->settle();
     };
     const bool speculate=pos+2<ctx;
@@ -50,8 +50,8 @@ inline void Session::decode(int id,bool ranked) {
         auto since=[&]{ return std::chrono::duration<double,std::milli>(Clock::now()-t0).count(); };
         double tb1=0,tb2=0,tc1=0,tc2=0,ta1=0,ta2=0;
         auto b_task=std::async(std::launch::async,[&] {
-            run(1,next,pos+1,true); tb1=since();
-            stages[2]->range(pos+1,slot_edge(1,pos+1),nullptr,0,split2(),true);
+            run(1,next,pos+1,true,Assist::Steady); tb1=since();
+            stages[2]->range(pos+1,slot_edge(1,pos+1),nullptr,0,split2(),true,Assist::Steady);
             tb2=since();
         });
         auto c_task=std::async(std::launch::async,[&] {
@@ -88,13 +88,13 @@ inline void Session::decode(int id,bool ranked) {
                 draft->append(previous,&id,pos-1,1); // also fences the stream
             }
             tc1=since();
-            run(0,g,pos+2,true); tc2=since();
+            run(0,g,pos+2,true,Assist::Steady); tc2=since();
             return g;
         });
         std::exception_ptr failure;
         try {
-            stages[2]->range(pos,nullptr,slot_edge(2,pos),split2(),int(stages[2]->blocks.size()),false);
-            run(3,id,pos,false); ta1=since();
+            stages[2]->range(pos,nullptr,slot_edge(2,pos),split2(),int(stages[2]->blocks.size()),false,Assist::Steady);
+            run(3,id,pos,false,Assist::Steady); ta1=since();
             projected=split->project_host(previous+width,host); ta2=since();
         } catch (...) { failure=std::current_exception(); }
         try { b_task.get(); } catch (...) { if (!failure) failure=std::current_exception(); }
@@ -174,8 +174,10 @@ inline void Session::decode(int id,bool ranked) {
     double rt[6]={};
     try {
         for (int d=int(recover);d<4;++d) {
-            if (d==2) stages[2]->range(pos,slot_edge(1,pos),slot_edge(2,pos),0,int(stages[2]->blocks.size()),false);
-            else run(d,id,pos,false);
+            // Only the verified token borrows other cards: B and C have slack
+            // and would take helper time from it.
+            if (d==2) stages[2]->range(pos,slot_edge(1,pos),slot_edge(2,pos),0,int(stages[2]->blocks.size()),false,Assist::Restart);
+            else run(d,id,pos,false,Assist::Restart);
             rt[d]=rms();
             mark([&]{ done=d+1; });
         }
