@@ -32,6 +32,7 @@ struct Session : CommittedState, SpeculativeSlots {
     void configure(const std::string& name) {
         if(!tokens.empty() || !snapshots.empty() || trace) throw std::runtime_error("depth change requires empty session and split head");
         Depth depth(name,ctx);
+        if(depth.brake && !split_head) throw std::runtime_error("THINK brake requires the split target head");
         cut=architecture::split2;
         if(depth.lo>=cuts[2] && depth.lo<cuts[2]+cut)
             cut=std::max(cut,depth.hi+1-cuts[2])+depth.extra();
