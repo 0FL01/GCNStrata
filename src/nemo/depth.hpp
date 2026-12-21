@@ -5,6 +5,7 @@ struct Depth {
     int lo=-1, hi=-1, visits=1;
     bool think=false;
     float carry=0, gain=0, steer=0;
+    bool adaptive() const { return steer<0; }
     int extra() const { return (hi-lo+1)*(visits-1); }
     explicit Depth(const std::string& name,int ctx) {
         if(name=="off") return;
@@ -29,6 +30,9 @@ struct Depth {
         // committed parent. No partial stage ranges or speculative chains.
         if(think && ((visits!=2 && !(steer && visits==1 && carry==0 && gain==0)) || architecture::graph.blocks[lo].device!=1))
             throw std::runtime_error("THINK depth requires stage 1 GDP T2");
+        // Only the first block sees the residual where the vector was fit.
+        if(adaptive() && (lo!=architecture::cuts[1] || hi!=lo || !architecture::graph.blocks[lo].moe))
+            throw std::runtime_error("negative steering requires block 12 alone");
         // Bound extra KV to one short-context target pair. Both loops stay
         // wholly outside the Pipe3 split stage (14 speculative, 34 verified).
         if(!think && visits==2 && ((lo==14 && hi==17) || (lo==34 && hi==36))) {
@@ -44,6 +48,25 @@ struct Depth {
 __global__ void translate(float* r,const float* delta,float scale) {
     int i=blockIdx.x*256+threadIdx.x;
     r[i]+=scale*delta[i%wide];
+}
+// Leave the first 64 IDs alone, then ramp over 128 IDs. The probe
+// changes only the shortcut input, never the main GDP or shared expert.
+__global__ void ramp_input(float* r,float* probe,const float* delta,int age,float scale,float carry) {
+    int i=blockIdx.x*256+threadIdx.x;
+    float ramp=fminf(1.f,(age+int(i/wide)-64)*(1.f/128));
+    float shift=(scale*ramp)*delta[i%wide];
+    float v=r[i]+shift;
+    r[i]=v;
+    if(probe) probe[i]=carry==0 ? v : v+carry*shift;
+}
+// Condition the correction on expert sensitivity to effort. Apply only
+// the difference in writes, never a second retain or shared-FFN update.
+__global__ void route_response(float* r,const float* primary,const float* probe,const float* write,float gain) {
+    int i=blockIdx.x*256+threadIdx.x;
+    float d=gain*(probe[i]-primary[i]);
+    if(d==0) return;
+    for(int lane=0;lane<3;++lane)
+        r[(i/width)*wide+lane*width+i%width]+=d*(2.f*logistic(write[lane]));
 }
 // One CTA per lane and position. Each feedback visit mixes towards the last
 // output at the original scale, not towards an ever-growing residual sum.

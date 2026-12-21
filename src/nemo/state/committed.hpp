@@ -39,8 +39,10 @@ std::string state_digest(bool draft_only=false) {
         add(&pos,sizeof(pos));
         if(recipe!="off") add(recipe.c_str(),recipe.size()+1);
         if(stages[1]->depth.think) {
-            const uint8_t active=think_phase();
-            add(&active,sizeof(active));
+            const int age=think_phase();
+            const uint8_t active=age!=0;
+            if(stages[1]->depth.adaptive()) add(&age,sizeof(age));
+            else add(&active,sizeof(active));
         }
         history([&](Span h){device(h.ptr,h.count*sizeof(float));});
         for (auto& stage:stages) {

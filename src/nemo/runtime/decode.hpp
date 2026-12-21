@@ -21,8 +21,8 @@ inline void Session::decode(int id,bool ranked) {
     const int pos=int(tokens.size());
     // Only the verified ID and its direct child can enter stage 1 here.
     // Even on a sibling win the rejected primary is not the child's parent.
-    const bool parent=think_phase();
-    const bool child=stages[1]->depth.think && stages[1]->global.model.think.active(parent,id);
+    const int parent=think_phase();
+    const int child=stages[1]->depth.think ? stages[1]->global.model.think.age(parent,id) : 0;
     const bool hit=tentative>=0 && tentative==id;
     if (tentative>=0 && !std::exchange(observed,false)) draft->observe(hit);
     const int next=tentative2; // in flight at pos+1 (stage 0 done) when hit
