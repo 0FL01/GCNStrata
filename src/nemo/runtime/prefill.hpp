@@ -5,7 +5,12 @@ inline void Session::forward(const int* ids, int count) {
     // equal so hidden[row] and the KV consumer agree on the last row.
     int step=micro;
     if (count>=32 && count<8*micro) {
-        const int cap=std::min(micro, count<=192 ? 32 : count<1024 ? 64 : 128);
+        // Lab: NEMO_SHORT_TILE=16 halves the four-stage fill of a warm suffix.
+        static const int brief=[] {
+            const char* p=std::getenv("NEMO_SHORT_TILE");
+            return p && std::string_view(p)=="16" ? 16 : 32;
+        }();
+        const int cap=std::min(micro, count<=192 ? brief : count<1024 ? 64 : 128);
         int tiles=(count+cap-1)/cap;
         step=std::min(cap,16*((count+16*tiles-1)/(16*tiles)));
     }

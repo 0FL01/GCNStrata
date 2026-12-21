@@ -12,9 +12,26 @@ struct SplitHead {
         void* w=nullptr;
         float *input=nullptr,*scores=nullptr;
         top_detail::Best* picks=nullptr;
+        draw_detail::Tile* tiles=nullptr;
     } part[4];
     float* pinned=nullptr;
     top_detail::Best* best=nullptr;
+    // Lab: NEMO_CERTIFIED_DRAW=1. next_base predicts the next unrestricted
+    // temperature; draw.base describes the summary of the live projection.
+    const bool certified=std::getenv("NEMO_CERTIFIED_DRAW")!=nullptr;
+    double next_base=0;
+    draw_detail::Tile* tile_host=nullptr;
+    draw_detail::Draw draw;
+    int certified_id(double temp, uint64_t seed) {
+        if (!draw.base) return -1;
+        const int id=draw.pick(tile_host,temp,sampling_detail::uniform(seed));
+        if (id>=0 || draw.block<0) return id;
+        float peak=-__builtin_inff();
+        for (int i=0;i<draw_detail::tiles;++i) peak=std::max(peak,tile_host[i].score);
+        const int one=cdf_detail::settle(shards(),draw.block,nullptr,peak,temp,draw.target,draw.slack);
+        if (one>=0) ++draw.one_pass;
+        return one;
+    }
     SplitHead(Model& model, std::array<std::unique_ptr<Stage>,4>& stages) {
         constexpr size_t bytes=size_t(rows)*width/32*sizeof(QBlock);
         if (model.bytes("output.weight")!=4*bytes) throw std::runtime_error("invalid head");
@@ -29,8 +46,10 @@ struct SplitHead {
             p.input=pool.alloc(width);
             p.scores=pool.alloc(rows);
             p.picks=static_cast<top_detail::Best*>(pool.reserve(topk_detail::scratch_bytes(rows)));
+            if (certified) p.tiles=static_cast<draw_detail::Tile*>(pool.reserve(rows/draw_detail::tile*sizeof(draw_detail::Tile)));
             HIP_OK(hipStreamCreateWithFlags(&p.stream,hipStreamNonBlocking));
         }
+        if (certified) HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&tile_host),draw_detail::tiles*sizeof(draw_detail::Tile),hipHostMallocPortable));
         HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),width*4+4*sizeof(*best),hipHostMallocPortable));
         best=reinterpret_cast<top_detail::Best*>(pinned+width);
     }
@@ -40,6 +59,7 @@ struct SplitHead {
             (void)hipStreamDestroy(part[d].stream);
         }
         (void)hipHostFree(pinned);
+        if (tile_host) (void)hipHostFree(tile_host);
     }
     static constexpr int count=rows/topk_detail::tile*topk_detail::keep;
     static_assert(rows%(4*topk_detail::tile)==0);
@@ -101,6 +121,16 @@ struct SplitHead {
             HIP_OK(hipMemcpyAsync(p.input,hidden,width*4,hipMemcpyHostToDevice,p.stream));
             q8_plane(p.w,p.input,p.scores,width,rows,p.stream);
             HIP_OK(hipGetLastError());
+        }
+        // Every path below synchronizes all four streams before returning.
+        draw.base=certified ? next_base : 0;
+        if (draw.base) for (int d=0;d<4;++d) {
+            constexpr int n=rows/draw_detail::tile;
+            HIP_OK(hipSetDevice(d));
+            auto& p=part[d];
+            draw_detail::summarize<<<n/4,256,0,p.stream>>>(p.scores,p.tiles,d*rows,draw.base);
+            HIP_OK(hipGetLastError());
+            HIP_OK(hipMemcpyAsync(tile_host+d*n,p.tiles,n*sizeof(draw_detail::Tile),hipMemcpyDeviceToHost,p.stream));
         }
         if (margin_host) {
             int id=host ? measure<topk_detail::keep>(host) : measure<2>(nullptr);

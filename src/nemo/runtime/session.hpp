@@ -58,6 +58,7 @@ struct Session : CommittedState, SpeculativeSlots {
         stages[1]->configure_depth(delta.data(),t2);
     }
     int ctx;
+    std::array<std::unique_ptr<RouteHost>,4> route_hosts; // outlive every bank
     std::array<std::unique_ptr<Stage>,4> stages;
     int chunk=8192, micro=tile_rows;
     double* cdf_host=nullptr;
@@ -92,6 +93,11 @@ struct Session : CommittedState, SpeculativeSlots {
             for (auto& t:threads) t.join();
             for (auto& e:err) if (e) std::rethrow_exception(e);
         } else for (int d=0; d<4; ++d) stages[d]=std::make_unique<Stage>(m,d,ctx);
+        if (remote_detail::enabled()) {
+            if (trace) throw std::runtime_error("remote routes have no tracer");
+            for (int d=0;d<4;++d) route_hosts[d]=std::make_unique<RouteHost>(d);
+            for (auto& stage:stages) stage->attach(m,ctx,route_hosts);
+        }
         if (split_head) split=std::make_unique<SplitHead>(m,stages);
         // The draft projects over GPUs 0, 1 and 3; GPU 2 runs the target meanwhile.
         if (split && use_mtp) draft_head=std::make_unique<DraftHead>(m,stages,split.get());
@@ -267,7 +273,8 @@ struct Session : CommittedState, SpeculativeSlots {
             }
             if (temp>0 && !k && p==1 && !min_p) {
                 int id;
-                if (split) id=split->sample_full(device_winner,cdf_host,temp,seed);
+                if (split && (id=split->certified_id(temp,seed))>=0) return id;
+                if (split) { ++split->draw.full; id=split->sample_full(device_winner,cdf_host,temp,seed); }
                 else {
                     auto& tail=*stages[3];
                     const cdf_detail::Shard shard{tail.device,tail.stream,tail.logits,top_buffer};

@@ -589,17 +589,27 @@ struct MoE {
         HIP_OK(hipMemcpy(out, high.data(), count*sizeof(unsigned short), hipMemcpyHostToDevice));
         return out;
     }
-    const float *gate, *bias, *norm;
-    const void *compress, *expand, *up, *down, *shared_up, *shared_down;
-    float *logits, *weights, *z, *h, *rows, *routed, *shared_h;
-    int* ids;
-    unsigned* counter;
+    const float *gate=nullptr, *bias=nullptr, *norm=nullptr;
+    const void *compress=nullptr, *expand=nullptr, *up=nullptr, *down=nullptr, *shared_up=nullptr, *shared_down=nullptr;
+    float *logits=nullptr, *weights=nullptr, *z=nullptr, *h=nullptr, *rows=nullptr, *routed=nullptr, *shared_h=nullptr;
+    int* ids=nullptr;
+    unsigned* counter=nullptr;
     moe_detail::Packed* packed = nullptr;
     moe_detail::BatchScratch* scratch;
 
-    explicit MoE(Layer& l) {
+    // The routed bank and the shared expert may be on different cards.
+    // Each half keeps its own routed row: result there, received copy here.
+    enum class Part { All, Shared, Route };
+    explicit MoE(Layer& l, Part part=Part::All) {
         using namespace moe_detail;
         scratch = reinterpret_cast<BatchScratch*>(l.workspace(sizeof(BatchScratch)/sizeof(float)));
+        routed = l.alloc(embed);
+        if (part != Part::Route) {
+            shared_up = l.get("ffn_up_shexp.weight");
+            shared_down = l.get("ffn_down_shexp.weight");
+            shared_h = l.alloc(hidden);
+        }
+        if (part == Part::Shared) return;
         gate = load_gate(l, gate_bf16);
         bias = static_cast<const float*>(l.get("ffn_exp_probs_b"));
         norm = static_cast<const float*>(l.get("moe_up_norm.weight"));
@@ -607,8 +617,6 @@ struct MoE {
         expand = l.get("moe_up_proj.weight");
         up = load_bank(l, "ffn_up_exps.weight");
         down = load_bank(l, "ffn_down_exps.weight");
-        shared_up = l.get("ffn_up_shexp.weight");
-        shared_down = l.get("ffn_down_shexp.weight");
         logits = l.alloc(experts);
         ids = reinterpret_cast<int*>(l.alloc(picks));
         counter = reinterpret_cast<unsigned*>(l.alloc(1));
@@ -616,8 +624,6 @@ struct MoE {
         z = l.alloc(latent);
         h = l.alloc(picks*hidden);
         rows = l.alloc(picks*latent);
-        routed = l.alloc(embed);
-        shared_h = l.alloc(hidden);
         packed = reinterpret_cast<Packed*>(l.alloc(picks*hidden/32 * sizeof(Packed)/sizeof(float)));
     }
 
@@ -646,8 +652,13 @@ struct MoE {
 
     void batch(const float* normalized_shortcut, const float* normalized_ffn, float* y,
                int n, hipStream_t s) {
-        using namespace moe_detail;
         batch_route(normalized_shortcut,n,s);
+        finish_batch(scratch->h,normalized_ffn,y,n,s);
+    }
+
+    // route: n expanded rows, local scratch or received from the bank's card.
+    void finish_batch(const float* route, const float* normalized_ffn, float* y, int n, hipStream_t s) {
+        using namespace moe_detail;
         auto& b = *scratch;
         // Keep the route in the first n*embed elements until the add.
         static_assert(embed + hidden <= picks * hidden);
@@ -656,7 +667,7 @@ struct MoE {
         activate_rows<<<n*hidden/256, 256, 0, s>>>(shared);
         HIP_OK(hipGetLastError());
         q8_batch(shared_down, shared, y, hidden, embed, n, s);
-        add_route<<<n*embed/256, 256, 0, s>>>(b.h, y);
+        add_route<<<n*embed/256, 256, 0, s>>>(route, y);
         HIP_OK(hipGetLastError());
     }
 

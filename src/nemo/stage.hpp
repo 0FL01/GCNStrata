@@ -8,10 +8,6 @@ using architecture::cuts;
 const bool split_head=!trace;
 // Single-token handoffs through pinned host memory with a kernel instead
 // of a copy-engine transfer (SDMA start latency dominates 36 KiB).
-__global__ void relay(float4* __restrict__ dst, const float4* __restrict__ src, int count) {
-    int i=blockIdx.x*256+threadIdx.x;
-    if (i<count) dst[i]=src[i];
-}
 inline void move_rows(float* dst, const float* src, size_t floats, hipMemcpyKind kind, hipStream_t s) {
     if (floats<=size_t(wide) && !(floats%4)) {
         const int count=int(floats/4);
@@ -73,6 +69,19 @@ struct Stage {
         std::cerr<<"gpu="<<d<<" blocks=["<<cuts[d]<<","<<cuts[d+1]<<") free_mib="<<(free>>20)<<'\n';
     }
     void select() { HIP_OK(hipSetDevice(device)); }
+    // After every stage exists: load this stage's banks onto their owners.
+    std::unique_ptr<RouteLink> link;
+    void attach(Model& m,int ctx,const std::array<std::unique_ptr<RouteHost>,4>& hosts) {
+        link=std::make_unique<RouteLink>(device,hosts);
+        for (auto& b:blocks) {
+            const int d=remote_detail::home_or(b->idx);
+            if (!b->moe || d==device) continue;
+            b->bank=std::make_unique<RemoteBank>(m,b->idx,ctx,*hosts[d]);
+            b->link=link.get(); b->side=fork.get();
+        }
+        select();
+        HIP_OK(hipDeviceSynchronize());
+    }
     ~Stage() {
         (void)hipSetDevice(device);
         (void)hipStreamDestroy(stream);
@@ -94,7 +103,7 @@ struct Stage {
         slots=global.alloc(3*size_t(wide));
     }
     // Only stage 1 owns a direction. T1 needs no probe scratch.
-    float *direction=nullptr, *entry=nullptr, *first_out=nullptr;
+    float *direction=nullptr, *entry=nullptr, *first_out=nullptr, *probe_input=nullptr;
     void configure_depth(const float* delta,bool t2) {
         select();
         direction=global.alloc(wide);
@@ -102,6 +111,7 @@ struct Stage {
         if(t2) {
             entry=global.alloc(tile_rows*wide);
             first_out=global.alloc(tile_rows*width);
+            if(blocks.front()->bank) probe_input=global.alloc(tile_rows*width);
         }
     }
     // A counterfactual shortcut uses the same block-12 router and experts
@@ -124,11 +134,19 @@ struct Stage {
             }
             int count=end-t;
             float* row=r+t*wide;
-            const float* route=count==1 ? moe.routed : moe.scratch->h;
+            const float* route=count==1 ? moe.routed : b.bank ? b.link->rows : moe.scratch->h;
             if(late) {
                 ramp_input<<<count*wide/256,256,0,stream>>>(row,entry,direction,start,1.f,entry ? 1.f : 0.f);
                 HIP_OK(hipGetLastError());
-                if(entry) {
+                if(entry && b.bank) {
+                    // The probe shares the fork FIFO ahead of the primary, in
+                    // its own input row, and leaves the main stream free.
+                    wide_input(entry,b.sc_read,b.sc_gain,probe_input,stream,count);
+                    HIP_OK(hipEventRecord(fork->ready,stream));
+                    HIP_OK(hipStreamWaitEvent(fork->stream,fork->ready,0));
+                    if(count==1) b.link->single(*b.bank,probe_input,first_out,fork->stream);
+                    else b.link->tile(*b.bank,probe_input,first_out,count,fork->stream);
+                } else if(entry) {
                     wide_input(entry,b.sc_read,b.sc_gain,b.shortcut,stream,count);
                     if(count==1) moe.route(b.shortcut,stream);
                     else moe.batch_route(b.shortcut,count,stream);

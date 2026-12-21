@@ -90,6 +90,21 @@ double collect(const std::array<Shard,N>& shards, double peak, double* host, dou
     return total;
 }
 
+// Exact ID inside one known tile, or -1 at a rounding boundary.
+template<size_t N>
+int settle(const std::array<Shard,N>& shards, int b, const top_detail::Best* local,
+           double peak, double temp, double target, double guard) {
+    constexpr int count=vocab/N/tile;
+    auto& s=shards[b/count];
+    HIP_OK(hipSetDevice(s.device));
+    int id;
+    choose<<<1,64,0,s.stream>>>(s.scores+(b%count)*tile,&s.picks->id,local,peak,temp,target,guard);
+    HIP_OK(hipGetLastError());
+    HIP_OK(hipMemcpyAsync(&id,&s.picks->id,sizeof(id),hipMemcpyDeviceToHost,s.stream));
+    HIP_OK(hipStreamSynchronize(s.stream));
+    return id>=0 && id<tile ? b*tile+id : -1;
+}
+
 // 8 KiB of tile masses + one ID cross PCIe. A negative return requests the
 // serial CPU oracle on the still-intact scores, with the original seed.
 template<size_t N>
@@ -108,13 +123,6 @@ int sample(const std::array<Shard,N>& shards, double peak, double* host,
     // device exp/division and tree rounding. Exact boundaries also go to CPU.
     const double guard=total*0x1p-32;
     const double target=draw-(b ? host[b-1] : 0);
-    auto& s=shards[b/count];
-    HIP_OK(hipSetDevice(s.device));
-    int id;
-    choose<<<1,64,0,s.stream>>>(s.scores+(b%count)*tile,&s.picks->id,local,peak,temp,target,guard);
-    HIP_OK(hipGetLastError());
-    HIP_OK(hipMemcpyAsync(&id,&s.picks->id,sizeof(id),hipMemcpyDeviceToHost,s.stream));
-    HIP_OK(hipStreamSynchronize(s.stream));
-    return id>=0 && id<tile ? b*tile+id : -1;
+    return settle(shards,b,local,peak,temp,target,guard);
 }
 } // namespace cdf_detail

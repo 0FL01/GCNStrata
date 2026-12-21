@@ -60,6 +60,7 @@ struct Residual {
 #include "gdp.hpp"
 #include "dsa.hpp"
 #include "moe.hpp"
+#include "remote.hpp"
 #include "mtp.hpp"
 
 #include "diagnostics/trace.hpp"
@@ -88,10 +89,13 @@ struct Block {
     std::unique_ptr<GDP> gdp;
     std::unique_ptr<TargetDSA> dsa;
     std::unique_ptr<MoE> moe;
+    std::unique_ptr<RemoteBank> bank; // routed experts on another card
+    RouteLink* link=nullptr;
     std::unique_ptr<Dense> dense;
     std::unique_ptr<Residual> mixer, ffn;
     const float *sc_read=nullptr, *sc_gain=nullptr;
     float *x, *y, *shortcut;
+    Fork* side=nullptr; // stage fork, for prefill tiles of a remote bank
     Block(Model& m, int i, int ctx, float* scratch, float* buf): idx(i), l(m,"blk."+std::to_string(i)+".",ctx,scratch) {
         x=buf; y=x+tile_rows*width; shortcut=y+tile_rows*width;
         const auto spec=architecture::graph.blocks[i];
@@ -101,11 +105,17 @@ struct Block {
             if (spec.mixer==architecture::Mixer::DSA) dsa=std::make_unique<TargetDSA>(l);
             else gdp=std::make_unique<GDP>(l);
             if (spec.moe) {
-                moe=std::make_unique<MoE>(l);
+                moe=std::make_unique<MoE>(l,remote_detail::home_or(i)==spec.device ? MoE::Part::All : MoE::Part::Shared);
                 sc_read=wide_read(l,"moe_sc_read.weight"); sc_gain=l.f32("moe_sc_norm.weight");
             }
         }
         if (dense || moe) ffn=std::make_unique<Residual>(l,"ffn");
+    }
+    // After the shortcut is ready: leave the routed row in moe->routed (one
+    // token) and signal fork->done. The mixer runs meanwhile.
+    void route_one(const float* input, float* out, Fork* fork) {
+        if (bank) link->single(*bank,input,out,fork->stream);
+        else moe->route(input,fork->stream);
     }
     // Single-token path with deferred residual updates: each update is folded
     // into the next norm of the same residual (possibly in the next block).
@@ -116,7 +126,7 @@ struct Block {
                 HIP_OK(hipGetLastError());
                 HIP_OK(hipEventRecord(fork->ready,s));
                 HIP_OK(hipStreamWaitEvent(fork->stream,fork->ready,0));
-                moe->route(shortcut,fork->stream);
+                route_one(shortcut,moe->routed,fork);
                 HIP_OK(hipGetLastError());
                 HIP_OK(hipEventRecord(fork->done,fork->stream));
             }
@@ -138,13 +148,16 @@ struct Block {
         if (p && n==1) return step(r,pos,s,fork,*p);
         const bool dual = bool(moe);
         if (dual) wide_norm<true><<<n,256,0,s>>>(r,mixer->read,mixer->gain,x,sc_read,sc_gain,shortcut);
-        if (moe && fork) {
+        const bool far=bank && n>1;
+        if (moe && (fork || far)) {
             HIP_OK(hipGetLastError());
-            HIP_OK(hipEventRecord(fork->ready,s));
-            HIP_OK(hipStreamWaitEvent(fork->stream,fork->ready,0));
-            moe->route(shortcut,fork->stream);
-            HIP_OK(hipGetLastError());
-            HIP_OK(hipEventRecord(fork->done,fork->stream));
+            HIP_OK(hipEventRecord((fork?fork:side)->ready,s));
+            HIP_OK(hipStreamWaitEvent((fork?fork:side)->stream,(fork?fork:side)->ready,0));
+            if (!far) {
+                route_one(shortcut,moe->routed,fork);
+                HIP_OK(hipGetLastError());
+                HIP_OK(hipEventRecord(fork->done,fork->stream));
+            }
         }
         if (mixer) {
             if (!dual) mixer->input(r,x,s,n);
@@ -163,7 +176,13 @@ struct Block {
                 if (dense) dense->run(x,y,s);
                 else moe->finish(x,y,s,fork->done);
             } else if (dense) dense->batch(x,y,n,s);
-            else moe->batch(shortcut,x,y,n,s);
+            else if (far) {
+                // The mixer is queued; the shared expert joins the reply.
+                link->tile(*bank,shortcut,link->rows,n,side->stream);
+                HIP_OK(hipEventRecord(side->done,side->stream));
+                HIP_OK(hipStreamWaitEvent(s,side->done,0));
+                moe->finish_batch(link->rows,x,y,n,s);
+            } else moe->batch(shortcut,x,y,n,s);
             HIP_OK(hipGetLastError());
             ffn->add(r,y,s,n);
         }

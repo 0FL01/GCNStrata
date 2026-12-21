@@ -33,6 +33,7 @@ struct Sharpen {
             auto& head=*s.split;
             head.ranked=false;
             head.margin=-1;
+            head.draw.base=0; // re-uploaded scores have no summary
             for(int d=0;d<4;++d) {
                 HIP_OK(hipSetDevice(d));
                 auto& part=head.part[d];
