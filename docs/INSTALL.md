@@ -1,6 +1,6 @@
 # Build and prepare on gfx906
 
-The maintained inference target is Linux with a gfx906-capable ROCm/HIP stack. Use Python 3.10+, Git, a C++20 compiler, CMake 3.24+, a build tool, and matching rocBLAS/hipBLAS. The existing lab and weights are already provisioned; cleanup does not reinstall them.
+The maintained inference target is Linux with a gfx906-capable ROCm/HIP stack. Use Python 3.10+, Git, a C++20 compiler, CMake 3.24+, a build tool, and the libraries for the selected target. The existing lab and weights are already provisioned; cleanup does not reinstall them.
 
 ## Standalone Nemo (D10)
 
@@ -12,9 +12,11 @@ cmake --build build-nemo-host --parallel 2
 ctest --test-dir build-nemo-host --output-on-failure
 ```
 
-For amude use `tools/lab/push-build NAME` or `tools/lab/push-build NAME --probes` with the matching installed [builder](../tools/lab/nemo-build). See the [D10 goal](goals/2026-12-20-nemo-d10.md), [ledger](goals/ledger.md), [Nemo API](../serve/nemo/README.md) and [deployment checks](OPERATIONS.md). A lab build does not replace D9 H5.
+For amude use `tools/lab/push-build NAME` or `tools/lab/push-build NAME --probes` with the matching installed [builder](../tools/lab/nemo-build). See the [D10 goal](goals/2026-12-20-nemo-d10.md), [ledger](goals/ledger.md), [Nemo API](../serve/nemo/README.md) and [deployment checks](OPERATIONS.md). A lab build does not replace the selected service.
 
 ## Swift compatibility build
+
+Use matching rocBLAS/hipBLAS and the pinned GGML source for Swift.
 
 ```sh
 cmake -S . -B build-gfx906 \

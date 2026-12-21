@@ -2,22 +2,24 @@
 
 GCNStrata runs **Mistral 5 NemoChonk Nano 95B-A7B** on four AMD Instinct MI50 GPUs (16 GiB each, Vega20 / gfx906). The native engine keeps routed experts in HBM, supports 500000 tokens including output, and uses the model's MTP head. The goal is lower **time to correct result** on single-stream English reasoning and coding with tools. 200 generated tokens/s remains a research target, not a measured release rate.
 
-Start with [Nemo architecture, gates and results](docs/goals/2026-12-17-nemo-gfx906.md), [HTTP API](serve/nemo/README.md) [active D10 work](docs/goals/2026-12-20-nemo-d10.md) and [decision ledger](docs/goals/ledger.md). [Swift Qwen4 35B-A3B Horizon61](docs/goals/2026-12-16-flow61.md) is the separate multimodal fallback. Check [deployment and rollback](docs/OPERATIONS.md) against the host; a source revision alone does not identify the running service.
+Start with [Nemo architecture, gates and results](docs/goals/2026-12-17-nemo-gfx906.md), [HTTP API](serve/nemo/README.md), [D10 graph and qualification](docs/goals/2026-12-20-nemo-d10.md) and [decision ledger](docs/goals/ledger.md). [Swift Qwen4 35B-A3B Horizon61](docs/goals/2026-12-16-flow61.md) is the separate multimodal fallback. Check [deployment and rollback](docs/OPERATIONS.md) against the host; a source revision alone does not identify the running service.
 
 **amude snapshot, 2026-12-20 21:31 UTC:** [D9 H5](docs/OPERATIONS.md#current-production), 500K including output, E4M3 target KV, FP16 index and MTP, 32768 MiB RAM cache and Pixtral GPU vision with CPU fallback. [H5 weight evidence](https://github.com/0FL01/strata-mi50-lain/tree/master/artifacts/mc-fidelity-h1). D10 is in development, not this deployment.
 
-## Historical D5h benchmark: NemoChonk Nano MC on 4× MI50
+## NemoChonk Nano H5 on 4× MI50
 
-**Mistral 5 NemoChonk Nano 95B-A7B Preview** on **4× AMD Instinct MI50 (16 GiB each, gfx906)**, running native `strata-nemo`. Weights: [`NemoChonk-Nano-95B-A7B-Preview-MC-MXFP4-Q8_0.gguf`](https://huggingface.co/danil-van/NemoChonk-Nano-95B-A7B-MC-GGUF/blob/00a3d1baab87f41cf22fc1c9c74bfde64f130be8/NemoChonk-Nano-95B-A7B-Preview-MC-MXFP4-Q8_0.gguf) (danil-van, pinned revision). [D5h release measurements](https://github.com/0FL01/strata-mi50-lain/blob/3afb1af6a30ea7427a1392824442b51e9b4af93a/artifacts/nemo-d5h-20261219/README.md): engine `dd731f2d`, ELF `76776445…`, 2026-12-19.
+Matched [D10 qualification](https://github.com/0FL01/strata-mi50-lain/tree/master/artifacts/nemo-d10-20261220) on the same [Heretic H5 GGUF](https://huggingface.co/MECHUK/NemoChonk-Nano-95B-A7B-Heretic-MC-GGUF/tree/29db24ebfc99ca927131ba735ce90a95f9596bdf) (`c2fd1d7a…`). D10 specializes D9's production graph. The goal here is **equivalent execution**, not a performance record. See [lab instructions](tools/nemo_bench/README.md) for H5: the native bench default is still the original MC.
 
-| Workload | Prompt / prefix | Result |
+| Workload | D9 `4a228342` | D10 `e1125bf6` |
 | --- | ---: | ---: |
-| Native cold prefill | 8,192 / 16,384 tokens | **1,980 / 1,969 tok/s** |
-| Native cold prefill, long context | 348,464 tokens | **210.0 s (~1,659 tok/s)** |
-| Native MTP decode, fixed 512-token generation | 42 / 8,192 tokens | **177.3 / 161.8 tok/s** |
-| AgentOps High decode, three seeds | Task-specific | **191–196 tok/s**, 4/4 tasks solved per seed |
+| Cold prefill 8,192 / 16,384 (tok/s) | 1967.53 / 1955.94 | 1973.35 / 1959.14 |
+| Native API sampling, 12,288 generated IDs (tok/s) | 162.64 | 163.29 |
+| Short decode accepted / verified drafts | 6940 / 12276 | 6940 / 12276 |
+| 349,488 + 512, fixed decode (tok/s) | 162.39 | 162.05 |
+| Live AgentOps solved, low / max (24 each) | 23 / 17 | 23 / 18 |
+| Joint TTCR, 40 solved by both (s) | 1450.60 | 1443.32 |
 
-Prefill rates count input tokens; decode rates count generated tokens. These are distinct workloads, not a single end-to-end run. On the matched High seed 1234 task set, time to correct result dropped from **98.93 s (D4) to 72.81 s (D5h)** with identical outputs.
+The extra live solve followed different timestamps in a tool reply. Five pairs had changed inputs, including that one. Neither the solve nor these small differences establish an engine gain. Count failures separately from time on joint successes. [Earlier D5h measurements](https://github.com/0FL01/strata-mi50-lain/tree/3afb1af6a30ea7427a1392824442b51e9b4af93a/artifacts/nemo-d5h-20261219) used different weights and workloads.
 
 ## Other model paths
 
