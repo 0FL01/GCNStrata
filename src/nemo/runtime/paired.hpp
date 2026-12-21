@@ -43,8 +43,11 @@ struct Paired {
         // from BOS; only GDP needs zeroing, KV is append-only to its cursor.
         s.history([](Span h){HIP_OK(hipMemset(h.ptr,0,h.count*sizeof(float)));});
         for(auto& stage:s.stages) { stage->select(); HIP_OK(hipDeviceSynchronize()); }
-        for(int i=0;i<int(tokens.size());i+=s.chunk)
-            s.forward(tokens.data()+i,std::min(s.chunk,int(tokens.size())-i));
+        for(int i=0;i<int(tokens.size());) {
+            int n=s.prompt_chunk(i,int(tokens.size())-i).first;
+            s.forward(tokens.data()+i,n);
+            i+=n;
+        }
         flip(s);
         if(tokens!=s.tokens) throw std::runtime_error("oracle history mismatch");
         active=true;
@@ -66,8 +69,12 @@ struct Paired {
         if(!(in>>mode) || !number(in,cap) || !number(in,seed) || !end(in) || int(s.tokens.size())>=s.ctx)
             throw std::runtime_error("invalid paired sample");
         auto g=contrast::project(s.scores,scores,cap,mode,output);
-        int best=int(std::max_element(output.begin(),output.end())-output.begin());
-        int pick=sampling_detail::sample_full(output,1.,seed);
+        // Preserve the original FP32 scores and scale the double temperature
+        // exactly as native Y does; avoid a second rounding of every logit.
+        const bool sharp=mode=="sharp";
+        int best=sharp ? g.top : int(std::max_element(output.begin(),output.end())-output.begin());
+        int pick=sharp ? sampling_detail::sample_full(s.scores,1./(1.+cap*(1.-g.margin)),seed)
+                       : sampling_detail::sample_full(output,1.,seed);
         int id=forced>=0?forced:pick;
         s.forward(&id,1); flip(s); s.forward(&id,1); flip(s);
         std::cout.precision(16);

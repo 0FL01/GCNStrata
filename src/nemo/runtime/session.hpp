@@ -229,22 +229,27 @@ struct Session : CommittedState, SpeculativeSlots {
         rewind(common);
         return int(tokens.size());
     }
+    // The alternate cold oracle history follows exactly the target's
+    // chunk boundaries, but cannot take ownership of its checkpoints.
+    std::pair<int,bool> prompt_chunk(int pos, int remaining) const {
+        // Keep a cancellation point on medium continuations even
+        // when bulk prompts opt into a deeper pipeline.
+        int n=std::min({chunk,remaining,16384-pos%16384});
+        // Avoid draining all four stages every 1K on a nearly full
+        // chunk. Leave one cancellable suffix of at most 1K; align the
+        // preceding tiles to micro so the KV pipeline ends on a full row.
+        if (n==remaining && n<chunk && n>1024)
+            n=n<=2048 ? 1024 : ((n-1024+micro-1)/micro)*micro;
+        auto anchor=std::upper_bound(anchors.begin(),anchors.end(),pos);
+        if(anchor!=anchors.end()) n=std::min(n,*anchor-pos);
+        return {n,anchor!=anchors.end() && *anchor==pos+n};
+    }
     bool advance(const Tokens& ids) {
         if (tokens.size()<ids.size()) {
             int pos=int(tokens.size());
-            // Keep a cancellation point on medium continuations even
-            // when bulk prompts opt into a deeper pipeline.
-            int remaining=int(ids.size())-pos;
-            int n=std::min({chunk,remaining,16384-pos%16384});
-            // Avoid draining all four stages every 1K on a nearly full
-            // chunk. Leave one cancellable suffix of at most 1K; align the
-            // preceding tiles to micro so the KV pipeline ends on a full row.
-            if (n==remaining && n<chunk && n>1024)
-                n=n<=2048 ? 1024 : ((n-1024+micro-1)/micro)*micro;
-            auto anchor=std::upper_bound(anchors.begin(),anchors.end(),pos);
-            if(anchor!=anchors.end()) n=std::min(n,*anchor-pos);
+            auto [n,at_anchor]=prompt_chunk(pos,int(ids.size())-pos);
             forward(ids.data()+pos,n);
-            if (tokens.size()%16384==0 || (anchor!=anchors.end() && *anchor==pos+n)) save();
+            if (tokens.size()%16384==0 || at_anchor) save();
         }
         if (tokens.size()<ids.size()) return false;
         if (pipe3 && tokens.size()>=long_gate) (void)ac_copy(-1,-1);
