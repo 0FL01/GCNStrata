@@ -106,6 +106,9 @@ struct Stage {
         loop_buffers.reset();
         entry=first_out=nullptr;
         if(recipe.lo<cuts[device] || recipe.lo>=cuts[device+1]) return;
+        const auto& controls=global.model.think;
+        if(recipe.think && (controls.open<0 || controls.close<0 || controls.tools<0))
+            throw std::runtime_error("missing THINK control tokens");
         depth=recipe;
         loop_buffers=std::make_unique<Layer>(global.model,"",global.ctx);
         entry=loop_buffers->alloc(tile_rows*wide);
@@ -130,6 +133,50 @@ struct Stage {
             feedback<<<3*n,256,0,stream>>>(row,entry,b.visit==1?first_out:nullptr,depth.carry);
         else depth_output<<<n*wide/256,256,0,stream>>>(row,b.visit==1?entry:first_out,depth.gain,b.visit==1);
         HIP_OK(hipGetLastError());
+    }
+    // Segment boundaries only split the GDP span, never a DSA batch. All
+    // first-visit parents must be captured before the first row mutates them.
+    bool segment(const int* tokens,int pos,int n,bool active) {
+        const auto& controls=global.model.think;
+        const int lo=depth.lo-cuts[device], span=depth.hi-depth.lo+1;
+        for(int i=0;i<lo;++i) execute(*blocks[i],r,pos,n);
+        for(int t=0;t<n;) {
+            active=controls.active(active,tokens[t]);
+            int end=t+1;
+            while(end<n && tokens[end]!=controls.open && controls.active(active,tokens[end])==active) ++end;
+            for(int i=lo;i<lo+span;++i) {
+                auto& a=*blocks[i]->gdp;
+                auto& b=*blocks[i+span]->gdp;
+                if(!active && b.speculative) {
+                    // Logical no-op. Keep one proposal slot for SW/SL and
+                    // commit order, but never publish the unwritten bank.
+                    b.spec.back()=b.committed;
+                } else if(tokens[t]==controls.open) {
+                    if(b.speculative) {
+                        b.read_history=a.read_history;
+                        b.read_matrix=a.read_matrix;
+                    } else {
+                        auto& states=blocks[i]->l.states;
+                        move_rows(b.history,a.history,states[0].count,hipMemcpyDeviceToDevice,stream);
+                        move_rows(b.matrix,a.matrix,states[1].count,hipMemcpyDeviceToDevice,stream);
+                    }
+                }
+            }
+            float* row=r+t*wide;
+            int count=end-t;
+            if(active) {
+                for(int i=lo;i<lo+2*span;++i) execute(*blocks[i],row,pos+t,count);
+            } else {
+                for(int i=lo;i<lo+span;++i)
+                    blocks[i]->run(row,pos+t,count,stream,count==1?fork.get():nullptr,count==1?fused():nullptr);
+                // A singleton inside a tile must settle before scratch reuse.
+                // A whole decode step can fuse straight into the next block.
+                if(n>1) flush(row,pending,stream);
+            }
+            t=end;
+        }
+        for(int i=lo+2*span;i<int(blocks.size());++i) execute(*blocks[i],r,pos,n);
+        return active;
     }
     void speculate() { for (auto& b:blocks) if (b->gdp) b->gdp->ring_speculate(); }
     // Blocks [first,last) of one single-token pass on a slot residual; the
@@ -169,7 +216,7 @@ struct Stage {
     }
     // Transfer only three 3072-wide vectors per edge. Pinned bounce buffers
     // avoid depending on P2P access across the host's two PCIe switches.
-    void step(const int* tokens, int pos, int n, float* input, float* output, bool last) {
+    bool step(const int* tokens, int pos, int n, float* input, float* output, bool last, bool thinking=false) {
         auto s=stream;
         if (!device) {
             HIP_OK(hipMemcpyAsync(ids,tokens,n*sizeof(int),hipMemcpyHostToDevice,s));
@@ -177,7 +224,8 @@ struct Stage {
             visual.overlay(r,pos,n,3,s);
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"embed",-1,r+t*wide,wide,s);
         } else move_rows(r,input,size_t(n)*wide,hipMemcpyHostToDevice,s);
-        for (auto& b : blocks) execute(*b,r,pos,n);
+        if(depth.think) thinking=segment(tokens,pos,n,thinking);
+        else for (auto& b : blocks) execute(*b,r,pos,n);
         flush(r,pending,s);
         if (device!=3) move_rows(output,r,size_t(n)*wide,hipMemcpyDeviceToHost,s);
         else {
@@ -196,6 +244,7 @@ struct Stage {
         }
         HIP_OK(hipGetLastError());
         HIP_OK(hipStreamSynchronize(s));
+        return thinking;
     }
 };
 
