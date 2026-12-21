@@ -99,7 +99,7 @@ struct Stage {
     float *entry=nullptr, *first_out=nullptr, *direction=nullptr;
     float *fold_weights=nullptr, *fold_z=nullptr, *fold_sample=nullptr;
     int fold_target=-1;
-    bool fold_ready=false;
+    int fold_ready=0; // number of valid floats: F triple or G corrected row
     void configure(const Depth& recipe) {
         if(depth.lo<0 && (recipe.lo<cuts[device] || recipe.lo>=cuts[device+1])) return;
         select();
@@ -110,7 +110,7 @@ struct Stage {
         entry=first_out=direction=nullptr;
         fold_weights=fold_z=fold_sample=nullptr;
         fold_target=-1;
-        fold_ready=false;
+        fold_ready=0;
         if(recipe.lo<cuts[device] || recipe.lo>=cuts[device+1]) return;
         const auto& controls=global.model.think;
         if(recipe.think && (controls.open<0 || controls.close<0 || controls.tools<0))
@@ -122,6 +122,7 @@ struct Stage {
             if(depth.gain!=0) {
                 fold_weights=loop_buffers->alloc(fold_words);
                 fold_z=loop_buffers->alloc(tile_rows*fold_rank);
+                fold_sample=loop_buffers->alloc(wide);
             } else if(depth.visits==2) fold_sample=loop_buffers->alloc(3*wide);
         } else if(depth.think && depth.visits==1) return;
         if(depth.adaptive()) {
@@ -155,13 +156,18 @@ struct Stage {
             if(depth.gain!=0) {
                 fold_encode<<<dim3(fold_rank,n),256,0,stream>>>(fold_z,fold_weights,row,first_out?first_out:entry);
                 fold_apply<<<dim3(wide/256,n),256,0,stream>>>(row,first_out?first_out:row,fold_z,fold_weights,depth.gain);
+                // Snapshot after the affine write, before later blocks reuse row.
+                if(fold_target==pos+n-1) {
+                    move_rows(fold_sample,row+(n-1)*wide,wide,hipMemcpyDeviceToDevice,stream);
+                    fold_ready=wide;
+                }
             } else if(first_out) {
                 if(fold_target==pos+n-1) {
                     const int last=(n-1)*wide;
                     move_rows(fold_sample,entry+last,wide,hipMemcpyDeviceToDevice,stream);
                     move_rows(fold_sample+wide,first_out+last,wide,hipMemcpyDeviceToDevice,stream);
                     move_rows(fold_sample+2*wide,row+last,wide,hipMemcpyDeviceToDevice,stream);
-                    fold_ready=true;
+                    fold_ready=3*wide;
                 }
                 move_rows(row,first_out,n*wide,hipMemcpyDeviceToDevice,stream);
             }

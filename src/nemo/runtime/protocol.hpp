@@ -72,14 +72,15 @@ void serve(Session& session) {
         // on every command: decode, restore and rewind reuse edge slots.
         int row=std::exchange(cold_edge_row,-1);
         auto& stage1=*session.stages[1];
-        const bool sample=std::exchange(stage1.fold_ready,false);
+        const int sample=std::exchange(stage1.fold_ready,0);
         const bool direct_prompt=cmd=="P";
-        if(state_test && cmd=="F" && end(in) && sample && prompt_ready && pending.empty()) {
+        if(state_test && ((cmd=="F" && sample==3*wide) || (cmd=="G" && sample==wide)) &&
+           end(in) && prompt_ready && pending.empty()) {
             stage1.select();
-            std::vector<float> values(3*wide);
+            std::vector<float> values(sample);
             HIP_OK(hipMemcpy(values.data(),stage1.fold_sample,values.size()*sizeof(float),hipMemcpyDeviceToHost));
             std::ostringstream result; result.precision(9);
-            for(int i=0;i<3*wide;++i) result<<(i?" ":"")<<values[i];
+            for(int i=0;i<sample;++i) result<<(i?" ":"")<<values[i];
             std::cout<<result.str()<<std::endl;
             continue;
         }
@@ -244,14 +245,14 @@ void serve(Session& session) {
         }
         if (cmd=="C" && end(in) && !pending.empty()) {
             auto start=snapshot::Clock::now();
-            // Arm only a single cold P. The active T2 segment itself must
+            // Arm only a single cold P. The active fold segment itself must
             // reach the absolute last position, including across microtiles.
             if(state_test && direct_prompt && !reused && !ram.limit && session.tokens.empty() &&
                stage1.fold_sample && pending.size()<=256 && (session.micro==tile_rows || session.micro==1))
                 stage1.fold_target=int(pending.size())-1;
             bool finished=session.advance(pending);
             stage1.fold_target=-1;
-            if(!finished) stage1.fold_ready=false;
+            if(!finished) stage1.fold_ready=0;
             replay_ms+=1000*snapshot::elapsed(start);
             if (finished) {
                 if(state_test && direct_prompt && !reused && !ram.limit && session.recipe=="off" &&
