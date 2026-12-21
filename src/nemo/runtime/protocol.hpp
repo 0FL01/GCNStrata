@@ -234,6 +234,7 @@ void serve(Session& session) {
             if (number(in,temp) && number(in,p) && number(in,k) && number(in,seed) &&
                 (end(in) || (number(in,min_p) && end(in))) &&
                 min_p>=0 && min_p<=1 && std::isfinite(temp) && temp>=0 && p>0 && p<=1 && k>=0 && k<=vocab) {
+                if (session.split) session.split->anticipate=temp==1 && p==1 && !k && !min_p;
                 int id=sharp.sample(session,temp,p,k,seed,min_p);
                 // Reply before decoding: the client handles the token while
                 // the GPUs advance (every sampled token is decoded, as before;
