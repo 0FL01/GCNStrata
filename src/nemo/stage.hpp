@@ -96,7 +96,7 @@ struct Stage {
     }
     Depth depth{"off",global.ctx};
     std::unique_ptr<Layer> loop_buffers;
-    float *entry=nullptr, *first_out=nullptr;
+    float *entry=nullptr, *first_out=nullptr, *direction=nullptr;
     void configure(const Depth& recipe) {
         if(depth.lo<0 && (recipe.lo<cuts[device] || recipe.lo>=cuts[device+1])) return;
         select();
@@ -104,13 +104,15 @@ struct Stage {
         blocks.erase(std::remove_if(blocks.begin(),blocks.end(),[](auto& b){return b->visit>1;}),blocks.end());
         depth=Depth("off",global.ctx);
         loop_buffers.reset();
-        entry=first_out=nullptr;
+        entry=first_out=direction=nullptr;
         if(recipe.lo<cuts[device] || recipe.lo>=cuts[device+1]) return;
         const auto& controls=global.model.think;
         if(recipe.think && (controls.open<0 || controls.close<0 || controls.tools<0))
             throw std::runtime_error("missing THINK control tokens");
         depth=recipe;
         loop_buffers=std::make_unique<Layer>(global.model,"",global.ctx);
+        if(depth.steer) direction=loop_buffers->alloc(wide);
+        if(depth.think && depth.visits==1) return;
         entry=loop_buffers->alloc(tile_rows*wide);
         if(depth.visits>1) first_out=loop_buffers->alloc(tile_rows*wide);
         int dest=depth.hi-cuts[device]+1;
@@ -139,6 +141,21 @@ struct Stage {
     bool segment(const int* tokens,int pos,int n,bool active) {
         const auto& controls=global.model.think;
         const int lo=depth.lo-cuts[device], span=depth.hi-depth.lo+1;
+        if(depth.steer) {
+            bool on=active;
+            for(int t=0;t<n;) {
+                on=controls.active(on,tokens[t]);
+                int end=t+1;
+                while(end<n && controls.active(on,tokens[end])==on) ++end;
+                if(on) translate<<<(end-t)*wide/256,256,0,stream>>>(r+t*wide,direction,depth.steer);
+                HIP_OK(hipGetLastError());
+                t=end;
+            }
+            if(depth.visits==1) {
+                for(auto& b:blocks) b->run(r,pos,n,stream,n==1?fork.get():nullptr,n==1?fused():nullptr);
+                return on;
+            }
+        }
         for(int i=0;i<lo;++i) execute(*blocks[i],r,pos,n);
         for(int t=0;t<n;) {
             active=controls.active(active,tokens[t]);

@@ -4,12 +4,18 @@ namespace nemo {
 struct Depth {
     int lo=-1, hi=-1, visits=1;
     bool think=false;
-    float carry=0, gain=0;
+    float carry=0, gain=0, steer=0;
     int extra() const { return (hi-lo+1)*(visits-1); }
     explicit Depth(const std::string& name,int ctx) {
         if(name=="off") return;
         auto text=name;
-        if(text.size()>=6 && text.compare(text.size()-6,6,":think")==0) {
+        if(auto pos=text.find(":steer:"); pos!=std::string::npos) {
+            std::istringstream arg(text.substr(pos+7));
+            if(!(arg>>steer) || !(arg>>std::ws).eof() || !std::isfinite(steer) || steer==0 || fabsf(steer)>16)
+                throw std::runtime_error("invalid effort vector scale");
+            think=true;
+            text.resize(pos);
+        } else if(text.size()>=6 && text.compare(text.size()-6,6,":think")==0) {
             think=true;
             text.resize(text.size()-6);
         }
@@ -21,7 +27,7 @@ struct Depth {
             throw std::runtime_error("expected NEMO_LOOP=lo:hi:visits:carry:gain[:think]");
         // Stage 1 sees only the primary; siblings restart here from the
         // committed parent. No partial stage ranges or speculative chains.
-        if(think && (visits!=2 || architecture::graph.blocks[lo].device!=1))
+        if(think && ((visits!=2 && !(steer && visits==1 && carry==0 && gain==0)) || architecture::graph.blocks[lo].device!=1))
             throw std::runtime_error("THINK depth requires stage 1 GDP T2");
         // Bound extra KV to one short-context target pair. Both loops stay
         // wholly outside the Pipe3 split stage (14 speculative, 34 verified).
@@ -33,6 +39,12 @@ struct Depth {
             throw std::runtime_error(think ? "THINK depth requires GDP only" : "expected a GDP span or DSA T2 at 14:17 or 34:36");
     }
 };
+// A contrastive translation learned at edge 0->1. Injection is gated by
+// the token being consumed, not by whether it was guessed or accepted.
+__global__ void translate(float* r,const float* delta,float scale) {
+    int i=blockIdx.x*256+threadIdx.x;
+    r[i]+=scale*delta[i%wide];
+}
 // One CTA per lane and position. Each feedback visit mixes towards the last
 // output at the original scale, not towards an ever-growing residual sum.
 __global__ void feedback(float* r, const float* x, float* first, float carry) {

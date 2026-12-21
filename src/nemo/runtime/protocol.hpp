@@ -47,7 +47,7 @@ void serve(Session& session) {
     Tokens pending;
     bool prompt_ready=false;
     bool args_saved=false; // one argument checkpoint per reply
-    int reused=0;
+    int reused=0, cold_edge_row=-1;
     double replay_ms=0;
     uint64_t attempts=0, accepted=0;
     const bool report=session.draft && std::getenv("NEMO_DRAFT_STATS");
@@ -66,6 +66,16 @@ void serve(Session& session) {
             session.rewind(0);
             if(session.draft_head) session.draft_head->foreign=DraftHead::window;
             std::cout<<"OK 0"<<std::endl;
+            continue;
+        }
+        // Only the last row of one small, fresh cold P is valid. Invalidate
+        // on every command: decode, restore and rewind reuse edge slots.
+        int row=std::exchange(cold_edge_row,-1);
+        if(state_test && cmd=="E" && end(in) && row>=0 && prompt_ready && pending.empty()) {
+            auto edge=session.pinned+row*wide;
+            std::ostringstream result; result.precision(9);
+            for(int i=0;i<wide;++i) result<<(i?" ":"")<<edge[i];
+            std::cout<<result.str()<<std::endl;
             continue;
         }
         if(state_test && cmd=="Z" && prompt_ready && pending.empty()) {
@@ -225,6 +235,8 @@ void serve(Session& session) {
             bool finished=session.advance(pending);
             replay_ms+=1000*snapshot::elapsed(start);
             if (finished) {
+                if(state_test && cmd=="P" && !reused && !ram.limit && session.recipe=="off" &&
+                   pending.size()<=size_t(std::min(256,session.chunk))) cold_edge_row=int(pending.size())-1;
                 ram.completed=int(pending.size());
                 prompt_ready=true;
                 pending.clear();

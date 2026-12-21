@@ -1,5 +1,6 @@
 #pragma once
 #include "../graph.hpp"
+#include <fstream>
 namespace nemo {
 #include "../pinned_alloc.hpp"
 using Tokens = std::vector<int>;
@@ -22,6 +23,7 @@ struct CommittedState {
     CommittedState(): scores(vocab) {}
 };
 
+namespace snapshot { std::string sha(const void*,size_t); }
 struct Session : CommittedState, SpeculativeSlots {
     int ctx;
     std::string recipe="off";
@@ -35,6 +37,20 @@ struct Session : CommittedState, SpeculativeSlots {
             cut=std::max(cut,depth.hi+1-cuts[2])+depth.extra();
         for(auto& stage:stages) stage->configure(depth);
         recipe=name;
+        if(depth.steer) {
+            auto path=std::getenv("NEMO_STEER");
+            std::array<float,wide> delta;
+            std::ifstream input(path?path:"",std::ios::binary);
+            if(!input.read(reinterpret_cast<char*>(delta.data()),sizeof(delta)) || input.peek()!=EOF ||
+               !std::all_of(delta.begin(),delta.end(),[](float v){return std::isfinite(v);}))
+                throw std::runtime_error("expected finite FP32 NEMO_STEER");
+            auto sha=snapshot::sha(delta.data(),sizeof(delta));
+            if(sha.size()!=64) throw std::runtime_error("effort vector SHA failed");
+            recipe+=":"+sha;
+            std::cerr<<"edge0_sha256="<<sha<<'\n';
+            stages[1]->select();
+            HIP_OK(hipMemcpy(stages[1]->direction,delta.data(),sizeof(delta),hipMemcpyHostToDevice));
+        }
     }
     std::array<std::unique_ptr<Stage>,4> stages;
     int chunk=8192, micro=tile_rows;
