@@ -51,6 +51,9 @@ void serve(Session& session) {
     double replay_ms=0;
     uint64_t attempts=0, accepted=0;
     const bool report=session.draft && std::getenv("NEMO_DRAFT_STATS");
+    const char* opt=std::getenv("NEMO_RESPONSE");
+    const bool responses=state_test && !ram.limit && opt && std::string(opt)=="1";
+    std::unique_ptr<RouteResponse> response;
     CommandInput input(STDIN_FILENO);
     while (input.line(line,[&]{ram.maintain();})) {
         std::istringstream in(line); std::string cmd; in>>cmd;
@@ -71,6 +74,13 @@ void serve(Session& session) {
         // Only the last row of one small, fresh cold P is valid. Invalidate
         // on every command: decode, restore and rewind reuse edge slots.
         int row=std::exchange(cold_edge_row,-1);
+        if(response && cmd=="F" && end(in) && prompt_ready && pending.empty()) {
+            if(session.device_winner>=0) session.materialize();
+            response->send(session.scores.data());
+            response.reset();
+            continue;
+        }
+        response.reset();
         const bool direct_prompt=cmd=="P";
         if(state_test && cmd=="E" && end(in) && row>=0 && prompt_ready && pending.empty()) {
             auto edge=session.pinned+row*wide;
@@ -232,8 +242,24 @@ void serve(Session& session) {
             }
         }
         if (cmd=="C" && end(in) && !pending.empty()) {
+            auto& stage=*session.stages[1];
+            if(responses && direct_prompt && !reused && pending.size()<=size_t(std::min(256,session.chunk)) &&
+               (session.recipe=="off" || stage.depth.adaptive())) {
+                int age=0;
+                for(int token:pending) age=stage.global.model.think.age(age,token);
+                if(age>64) {
+                    response=std::make_unique<RouteResponse>();
+                    response->length=int(pending.size());
+                    if(stage.depth.adaptive()) {
+                        response->routes=stage.depth.visits;
+                        stage.response=response.get();
+                    }
+                }
+            }
             auto start=snapshot::Clock::now();
             bool finished=session.advance(pending);
+            stage.response=nullptr;
+            if(!finished) response.reset();
             replay_ms+=1000*snapshot::elapsed(start);
             if (finished) {
                 if(state_test && direct_prompt && !reused && !ram.limit && session.recipe=="off" &&

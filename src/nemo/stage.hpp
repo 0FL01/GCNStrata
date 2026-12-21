@@ -1,6 +1,7 @@
 #pragma once
 #include "block.hpp"
 #include "depth.hpp"
+#include "diagnostics/response.hpp"
 
 namespace nemo {
 const bool use_mtp = std::getenv("NEMO_MTP") != nullptr;
@@ -94,6 +95,7 @@ struct Stage {
         for (auto& b:blocks) if (b->gdp) ring_block(b.get());
         slots=global.alloc(3*size_t(wide));
     }
+    RouteResponse* response=nullptr; // borrowed only during an eligible advance
     Depth depth{"off",global.ctx};
     std::unique_ptr<Layer> loop_buffers;
     float *entry=nullptr, *first_out=nullptr, *direction=nullptr;
@@ -164,6 +166,7 @@ struct Stage {
             const float* route=count==1 ? moe.routed : moe.scratch->h;
             const bool single=late && depth.secant();
             const bool probe=late && depth.visits==2;
+            const bool capture=response && late && pos+end==response->length;
             if(late) {
                 ramp_input<<<count*wide/256,256,0,stream>>>(row,entry,direction,start,-depth.steer,depth.route_offset());
                 HIP_OK(hipGetLastError());
@@ -173,12 +176,14 @@ struct Stage {
                     if(count==1) moe.route(b.shortcut,stream);
                     else moe.batch_route(b.shortcut,count,stream);
                     HIP_OK(hipGetLastError());
+                    if(capture) response->capture(1,moe,route,count,stream);
                     move_rows(first_out,route,size_t(count)*width,hipMemcpyDeviceToDevice,stream);
                 }
             }
             // Block::step records fork.ready on this stream after the probe
             // copy. finish joins the primary route before flush consumes it.
             b.run(row,pos+t,count,stream,count==1?fork.get():nullptr,count==1?fused():nullptr,single);
+            if(capture) response->capture(0,moe,route,count,stream);
             if(n>1 || probe) flush(row,pending,stream);
             if(probe && depth.gain!=0) {
                 route_response<<<count*width/256,256,0,stream>>>(row,route,first_out,b.ffn->write,depth.gain);
