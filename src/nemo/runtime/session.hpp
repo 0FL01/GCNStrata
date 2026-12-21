@@ -37,6 +37,7 @@ struct Session : CommittedState, SpeculativeSlots {
             cut=std::max(cut,depth.hi+1-cuts[2])+depth.extra();
         for(auto& stage:stages) stage->configure(depth);
         recipe=name;
+        if(depth.bridge()) recipe+=":effort-bridge1";
         if(depth.steer) {
             auto path=std::getenv("NEMO_STEER");
             std::array<float,wide> delta;

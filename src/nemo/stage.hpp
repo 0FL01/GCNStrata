@@ -131,7 +131,10 @@ struct Stage {
         b.run(row,pos,n,stream,n==1?fork.get():nullptr,n==1?fused():nullptr);
         if(b.idx!=depth.hi) return;
         flush(row,pending,stream);
-        if(b.visit<depth.visits)
+        if(depth.bridge() && b.visit==1)
+            counterfactual<<<n*wide/256,256,0,stream>>>(row,entry,first_out,direction,depth.carry*depth.steer);
+        else if(depth.bridge() && depth.gain==1) return; // exact second visit
+        else if(b.visit<depth.visits)
             feedback<<<3*n,256,0,stream>>>(row,entry,b.visit==1?first_out:nullptr,depth.carry);
         else depth_output<<<n*wide/256,256,0,stream>>>(row,b.visit==1?entry:first_out,depth.gain,b.visit==1);
         HIP_OK(hipGetLastError());

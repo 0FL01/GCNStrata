@@ -5,6 +5,9 @@ struct Depth {
     int lo=-1, hi=-1, visits=1;
     bool think=false;
     float carry=0, gain=0, steer=0;
+    // This branch replaces the standard feedback function only for a
+    // steered T2 beginning exactly at the measured 0->1 edge.
+    bool bridge() const { return steer && visits==2 && lo==architecture::cuts[1]; }
     int extra() const { return (hi-lo+1)*(visits-1); }
     explicit Depth(const std::string& name,int ctx) {
         if(name=="off") return;
@@ -44,6 +47,13 @@ struct Depth {
 __global__ void translate(float* r,const float* delta,float scale) {
     int i=blockIdx.x*256+threadIdx.x;
     r[i]+=scale*delta[i%wide];
+}
+// Second GDP+MoE input replays the edge with a different effort. The two
+// visits are causal trajectories, not two estimates from one mutable bank.
+__global__ void counterfactual(float* r,const float* original,float* first,const float* delta,float step) {
+    int i=blockIdx.x*256+threadIdx.x;
+    first[i]=r[i];
+    r[i]=step==0 ? original[i] : original[i]+step*delta[i%wide];
 }
 // One CTA per lane and position. Each feedback visit mixes towards the last
 // output at the original scale, not towards an ever-growing residual sum.
