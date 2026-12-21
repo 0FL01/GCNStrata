@@ -158,7 +158,20 @@ __global__ void gate_norm(float* output, const float* gate, const float* weight)
 #include "gdp_projection.hpp"
 } // namespace gdp_detail
 
+// Independent toggles for a matched same-ELF comparison. No policy change.
+inline bool local_step() {
+    static const bool enabled=[] {
+        const char* p=std::getenv("NEMO_LOCAL_STEP");
+        const std::string v=p?p:"0";
+        if (v!="1" && v!="0") throw std::runtime_error("invalid NEMO_LOCAL_STEP");
+        return v=="1";
+    }();
+    return enabled;
+}
+
 struct GDP {
+    const bool local=local_step();
+    size_t local_runs=0;
     const void *wq, *wk, *wv, *wd, *wb, *wg, *wo;
     const float *cq, *ck, *cv, *a_log, *dt_bias, *norm;
     float *qkv, *decay, *beta, *gate, *output, *history, *matrix;
@@ -230,6 +243,13 @@ struct GDP {
                 qkv, history, cq, ck, cv, decay, beta, a_log, dt_bias, nullptr, nullptr);
         }
         // Four rows per wave, with gate normalization in the same kernel.
+        if (local) {
+            ++local_runs;
+            head_step<<<heads,1024,0,s>>>(speculative ? read_matrix : matrix, qkv, decay, beta, output,
+                                          speculative ? next_matrix : matrix, gate, norm);
+            q8i::launch_prefetch<nv / 32, 4, 2>(wo, output, y, 3072, s);
+            return;
+        }
         quad_step<<<heads,1024,0,s>>>(speculative ? read_matrix : matrix, qkv, decay, beta, output,
                                       speculative ? next_matrix : matrix, gate, norm);
         q8(wo, output, y, nv, 3072, s);

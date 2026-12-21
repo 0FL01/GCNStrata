@@ -732,6 +732,7 @@ __global__ void merge(const float* partial, int max_tiles, float* out, int count
 
 #include "dsa_mqa.hpp"
 #include "dsa_projection.hpp"
+#include "dsa_front.hpp"
 
 } // namespace dsa_detail
 
@@ -795,6 +796,31 @@ struct BasicDSA {
         project_cache<false>(x, pos, s);
         const int n = pos + 1;
         if (n > top) select_rows(index, iq, iw, keys, hist, state, selected, n, 1, s);
+        attention(y, n, s);
+    }
+
+    // Lab NEMO_DSA_FRONT, pos >= top only. The stock dense grid projects K, V
+    // and Q (its spare index K lands in ik, unused here), and the stock store
+    // writes its four K/V groups without the index one.
+    void branch(const float* x, int pos, hipStream_t side) {
+        using namespace dsa_detail;
+        project<false><<<dense_rows/16,512,0,side>>>(
+            wk, wv, wik, wq, wiq, wiw, x, qin, kv, ik, q, iq, iw);
+        store<compressed><<<4,64,0,side>>>(kv, kv+dim, nullptr, nullptr, nullptr, cache + pos*row_slots<compressed>, nullptr);
+    }
+    // qin is free on this path: the normalized query never leaves the kernel.
+    void run_front(const float* x, float* y, int pos, dsa_detail::Front& f, hipStream_t s) {
+        using namespace dsa_detail;
+        index_front<<<front_blocks,512,0,s>>>(wik, wiq, wiw, x, qn, qb, kn, kb,
+                                              qin, iq, iw, index + pos*index_stride, f.counter);
+        select_rows(index, iq, iw, keys, hist, state, selected, pos+1, 1, s);
+        HIP_OK(hipGetLastError());
+        HIP_OK(hipStreamWaitEvent(s,f.cached,0));
+        attention(y, pos+1, s);
+    }
+
+    void attention(float* y, int n, hipStream_t s) {
+        using namespace dsa_detail;
         const int count = n > top ? top : n;
         const int tiles = (count + tile-1)/tile;
         if (n > top) {
