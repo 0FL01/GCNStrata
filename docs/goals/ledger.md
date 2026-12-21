@@ -945,6 +945,8 @@ OCM [5424d8e](https://github.com/0FL01/OCM/commit/5424d8e8a3a74c8f34e74818de577e
 
 Release branch [7e9217a4](https://github.com/0FL01/GCNStrata/commit/7e9217a4) compiled but disqualified before promotion: synthetic `[0,-1,-38,…]` at top-k 2, p .78056148285435 can flip nucleus when serial and tiled target mass differ. [19318231](https://github.com/0FL01/GCNStrata/commit/19318231) uses the same tiled reduction for restored host scores and adds a margin probe. Rebuild and requalify. D10/H5 remains the only approved LKG. No locked scores used.
 
+[Resolved by sensitive inputs](https://github.com/0FL01/strata-mi50-lain/commit/73b2ebc). Sharp3 Y? replay exactly matches original arithmetic tapes and D/J. Unguided top-two margin >.99 for 1023/1024, mean .999881. Under fixed open MAX prompts with first margins .0684 and .0581, release2 T2 THINK changed 6 and 20 of 32 first tokens vs T2. Identical pre-draw states, individual agreement with corresponding sharp3 arms. Technical 32K pass only. Use both sensitivity and equivalence in future, not arithmetic or counters alone.
+
 ### H-Nemo-d12-client — real client admission, not a sampler proxy
 
 Open, [owner gate](2026-12-21-nemo-d12.md#final-client-gate--owner-dec-21-after-convergence). The initial CPU fixture `rc_client` used an artificial relay setting effort and a reduced tool surface. Never count that as proof that MAX reaches Strata. Require unmodified payloads from installed OpenCode 2.6.4 on nc-lab, OCM v0.1.0 (`ffe5aa05`) vs isolated optimized revision `5424d8e8`, pinned H5 and server-side evidence. Tool success is not project success. No exposure of production credentials or workspace.
@@ -960,6 +962,8 @@ Open, [owner gate](2026-12-21-nemo-d12.md#final-client-gate--owner-dec-21-after-
 Open per owner refinement, before the screen. Independent regrade of canvas + packages 15701 confirms T1 vs T2-THINK 72657 vs 63600 THINK through first release greens and 40342 vs 74980 afterwards, all eight durable each. Different trajectories and prefill; no causal claim. Add no-depth `y-think` as well as `t1-think` on the same MAX projects. [Fixed design](https://github.com/0FL01/strata-mi50-lain/commit/b2076f8). No locked-test access for selection.
 
 [Incoming-grade decomposition](https://github.com/0FL01/strata-mi50-lain/commit/69199e9): 44/100/72 post-green actions in T1/T2/T2 THINK, all on passing code (including each of the 0/8/4 edits). Thus the 34638 extra post-green THINK IDs of T2 THINK over T1 do not pay for any hidden repair here. D10 spends 23179/70920 on failing code; slices training 6815/46281 including both actual fixes. The first public pass and the first correct version are not interchangeable. Keep these grades evaluator-only.
+
+[15701 results](https://github.com/0FL01/strata-mi50-lain/commit/73b2ebc), H5 4× MI50 32 GiB eager: T1 THINK 8/8 durable, 341.45/702.92 s vs T1 387.35/547.48. Before green **more** THINK on both projects (+508/+2815), not evidence of faster search. After green −6365/+17694, all on passing code. Checked +11.72%, stable +8.29% combined. Carry T1 THINK to 15702 given intact correctness, project reversal and lower combined price than T2 and T2 THINK. Reject Y alone for this shortlist (8/8 but slower on both projects than T1 THINK). Do not use this one seed to promote any profile.
 
 ### H-Nemo-d12-release — the arithmetic bridge alone does not demonstrate sharpening
 
