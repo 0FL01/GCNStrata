@@ -24,6 +24,9 @@ inline void Session::decode(int id,bool ranked) {
     const int parent=think_phase();
     const auto& depth=stages[1]->depth;
     const int child=depth.think ? stages[1]->global.model.think.advance(parent,id,depth.step) : 0;
+    const Observation before=observation_phase();
+    Observation after=before;
+    if(depth.reread) after.consume(stages[1]->global.model.think,id,pos,depth.reread);
     const bool hit=tentative>=0 && tentative==id;
     if (tentative>=0 && !std::exchange(observed,false)) draft->observe(hit);
     const int next=tentative2; // in flight at pos+1 (stage 0 done) when hit
@@ -37,8 +40,9 @@ inline void Session::decode(int id,bool ranked) {
         stages[d]->select();
         if (spec) stages[d]->speculate();
         else if (!stages[d]->clean()) throw std::runtime_error("verified token over speculative banks");
+        Observation cursor=position==pos?before:after;
         stages[d]->step(&token,position,1,d?slot_edge(d-1,position):nullptr,
-                        d==3?previous+width:slot_edge(d,position),true,position==pos?parent:child);
+                        d==3?previous+width:slot_edge(d,position),true,position==pos?parent:child,&cursor);
         if (spec) stages[d]->settle();
     };
     const bool speculate=pos+2<ctx;

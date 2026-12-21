@@ -181,6 +181,7 @@ private:
                     const auto text = h.str();
                     if (tokens && j >= 1000) ascii[j] = ascii_token(text);
                     if (tokens && j < 1000 && text == "[/INST]") think.inst = int(j);
+                    if (tokens && j < 1000 && text == "[TOOL_RESULTS]") think.result = int(j);
                     if (tokens && j < 1000 && text == "[/TOOL_RESULTS]") think.tool = int(j);
                     if (tokens && j < 1000 && text == "[THINK]") think.open = int(j);
                     if (tokens && j < 1000 && text == "[/THINK]") think.close = int(j);

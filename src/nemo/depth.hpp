@@ -3,12 +3,24 @@
 namespace nemo {
 struct Depth {
     int lo=-1, hi=-1, visits=1;
+    int reread=0; // active query window, not a physical block repeat
     bool think=false, step=false;
     float carry=0, gain=0, steer=0;
-    int extra() const { return (hi-lo+1)*(visits-1); }
+    int extra() const { return reread ? 0 : (hi-lo+1)*(visits-1); }
     explicit Depth(const std::string& name,int ctx) {
         if(name=="off") return;
         auto text=name;
+        if(text.rfind("reread:",0)==0) {
+            lo=hi=14;
+            static_assert(architecture::graph.blocks[14].device==1 &&
+                          architecture::graph.blocks[14].mixer==architecture::Mixer::DSA);
+            std::istringstream arg(text.substr(7));
+            char a,b;
+            if(!(arg>>visits>>a>>reread>>b>>gain) || !(arg>>std::ws).eof() || a!=':' || b!=':' ||
+               (visits!=1 && visits!=2) || reread<32 || reread>64 || !std::isfinite(gain) || fabsf(gain)>1)
+                throw std::runtime_error("expected reread:1|2:32..64:gain (-1..1)");
+            return;
+        }
         if(auto pos=text.find(":steer:"); pos!=std::string::npos) {
             std::istringstream arg(text.substr(pos+7));
             if(!(arg>>steer) || !(arg>>std::ws).eof() || !std::isfinite(steer) || steer==0 || fabsf(steer)>16)

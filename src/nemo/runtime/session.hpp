@@ -162,6 +162,17 @@ struct Session : CommittedState, SpeculativeSlots {
     // A derived cache, never a second token cursor. Rewind, RAM restore and
     // SL all discard before replacing IDs. Rebuild lazily after installation.
     size_t phase_prefix=0;
+    Observation observation;
+    Observation observation_phase() {
+        const int window=stages[1]->depth.reread;
+        if(!window) return {};
+        const auto& ids=stages[1]->global.model.think;
+        while(phase_prefix<tokens.size()) {
+            observation.consume(ids,tokens[phase_prefix],int(phase_prefix),window);
+            ++phase_prefix;
+        }
+        return observation;
+    }
     bool phase=false;
     int think_phase() {
         if(!stages[1]->depth.think) return false;
@@ -172,6 +183,7 @@ struct Session : CommittedState, SpeculativeSlots {
     }
     void discard() {
         phase_prefix=0;
+        observation={};
         phase=false;
         if (pipe3) for (int d=0;d<3;++d) stages[d]->flush_spec();
         reset_proposal();

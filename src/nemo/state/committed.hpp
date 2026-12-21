@@ -38,6 +38,11 @@ std::string state_digest(bool draft_only=false) {
         // GDP before KV, independent of physical partition boundaries.
         add(&pos,sizeof(pos));
         if(recipe!="off") add(recipe.c_str(),recipe.size()+1);
+        if(stages[1]->depth.reread) {
+            auto obs=observation_phase();
+            const int fields[]={obs.begin,obs.end,obs.remaining};
+            add(fields,sizeof(fields));
+        }
         if(stages[1]->depth.think) {
             const uint8_t phase_id=think_phase();
             add(&phase_id,sizeof(phase_id));

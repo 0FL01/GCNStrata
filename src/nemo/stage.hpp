@@ -107,11 +107,16 @@ struct Stage {
         entry=first_out=direction=nullptr;
         if(recipe.lo<cuts[device] || recipe.lo>=cuts[device+1]) return;
         const auto& controls=global.model.think;
-        if(recipe.think && (controls.open<0 || controls.close<0 || controls.tools<0))
+        if((recipe.think || recipe.reread) && (controls.open<0 || controls.close<0 || controls.tools<0))
             throw std::runtime_error("missing THINK control tokens");
         if(recipe.step && (controls.inst<0 || controls.tool<0))
             throw std::runtime_error("missing [/INST] or [/TOOL_RESULTS]");
         depth=recipe;
+        if(depth.reread) {
+            if(controls.result<0 || controls.tool<0 || controls.inst<0)
+                throw std::runtime_error("missing tool result or instruction boundary");
+            return;
+        }
         loop_buffers=std::make_unique<Layer>(global.model,"",global.ctx);
         if(depth.steer) direction=loop_buffers->alloc(wide);
         if(depth.think && depth.visits==1) return;
@@ -232,7 +237,7 @@ struct Stage {
     }
     // Transfer only three 3072-wide vectors per edge. Pinned bounce buffers
     // avoid depending on P2P access across the host's two PCIe switches.
-    int step(const int* tokens, int pos, int n, float* input, float* output, bool last, int thinking=0) {
+    int step(const int* tokens, int pos, int n, float* input, float* output, bool last, int thinking=0, Observation* cursor=nullptr) {
         auto s=stream;
         if (!device) {
             HIP_OK(hipMemcpyAsync(ids,tokens,n*sizeof(int),hipMemcpyHostToDevice,s));
@@ -240,7 +245,12 @@ struct Stage {
             visual.overlay(r,pos,n,3,s);
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"embed",-1,r+t*wide,wide,s);
         } else move_rows(r,input,size_t(n)*wide,hipMemcpyHostToDevice,s);
-        if(depth.think) thinking=segment(tokens,pos,n,thinking);
+        if(depth.reread) {
+            if(!cursor) throw std::runtime_error("missing observation cursor");
+            Reread plan{*cursor,tokens,depth.reread,depth.visits==2,depth.gain};
+            for(auto& b:blocks)
+                b->run(r,pos,n,s,n==1?fork.get():nullptr,n==1?fused():nullptr,b->idx==depth.lo?&plan:nullptr);
+        } else if(depth.think) thinking=segment(tokens,pos,n,thinking);
         else for (auto& b : blocks) execute(*b,r,pos,n);
         flush(r,pending,s);
         if (device!=3) move_rows(output,r,size_t(n)*wide,hipMemcpyDeviceToHost,s);

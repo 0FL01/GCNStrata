@@ -82,6 +82,27 @@ struct Fork {
     }
 };
 
+struct Reread {
+    Observation& cursor;
+    const int* ids;
+    int window;
+    bool second;
+    float gain;
+};
+
+// Match the normal projected attention RMS before interpolating. A paid
+// zero-gain control must leave the original output bitwise untouched.
+__global__ void mix_observation(float* y,const float* obs,float gain) {
+    __shared__ float part[4];
+    const int t=threadIdx.x;
+    float a=0,b=0;
+    for(int i=t;i<width;i+=256) { a+=y[i]*y[i]; b+=obs[i]*obs[i]; }
+    float yy=dsa_detail::sum256(a,part);
+    float oo=dsa_detail::sum256(b,part);
+    float scale=sqrtf((yy+1e-8f)/(oo+1e-8f));
+    if(gain!=0) for(int i=t;i<width;i+=256) y[i]+=gain*(scale*obs[i]-y[i]);
+}
+
 struct Block {
     int idx;
     Layer l;
@@ -128,9 +149,40 @@ struct Block {
         gdp->matrix=l.state(src.l.states[1].count);
         gdp->read_history=gdp->read_matrix=gdp->next_history=gdp->next_matrix=nullptr;
     }
+    // After ordinary DSA and before applying the mixer update. Keep the
+    // original batch queries at the head of work; the rest of the attention
+    // scratch is dead until the FFN. No append, index projection or selection.
+    void reread(const Reread& plan,const float* r,int pos,int n,hipStream_t s) {
+        using namespace dsa_detail;
+        static_assert(tile_rows*heads*dim+wide <= TargetDSA::work_slots);
+        auto& obs=plan.cursor;
+        for(int t=0;t<n;++t) {
+            obs.consume(l.model.think,plan.ids[t],pos+t,plan.window);
+            if(!obs.active()) continue;
+            const int start=obs.start(top), count=obs.end-start;
+            if(start<0 || count<=0 || count>top || obs.end>=pos+t)
+                throw std::runtime_error("invalid causal observation range");
+            float* normal=y+t*width;
+            const float* query=n==1 ? dsa->q : dsa->work+t*heads*dim;
+            if(plan.second) {
+                float* temp=dsa->work+n*heads*dim;
+                HIP_OK(hipMemcpyAsync(temp,r+t*wide,wide*sizeof(float),hipMemcpyDeviceToDevice,s));
+                mixer->add(temp,normal,s,1);
+                mixer->input(temp,dsa->qin,s,1);
+                q8(dsa->wq,dsa->qin,dsa->q,width,heads*dim,s);
+                query=dsa->q;
+            }
+            // Fixed end even in a tile containing later controls or proposals.
+            TargetDSA::attend_rows(query,dsa->cache+start*row_slots<true>,nullptr,dsa->o,
+                                   count,1,dsa->partial,heads*(top/tile)*stride,s);
+            q8(dsa->wo,dsa->o,dsa->qin,heads*dim,width,s);
+            mix_observation<<<1,256,0,s>>>(normal,dsa->qin,plan.gain);
+            HIP_OK(hipGetLastError());
+        }
+    }
     // Single-token path with deferred residual updates: each update is folded
     // into the next norm of the same residual (possibly in the next block).
-    void step(float* r, int pos, hipStream_t s, Fork* fork, Pending& p) {
+    void step(float* r, int pos, hipStream_t s, Fork* fork, Pending& p, const Reread* plan) {
         if (mixer) {
             pending_norm(r,p,mixer->read,mixer->gain,x,moe?sc_read:nullptr,moe?sc_gain:nullptr,shortcut,s);
             if (moe) {
@@ -144,6 +196,7 @@ struct Block {
             if (gdp) gdp->run(x,y,pos,s);
             else dsa->run(x,y,pos,s);
             HIP_OK(hipGetLastError());
+            if(plan) reread(*plan,r,pos,1,s);
             p={y,nullptr,mixer->write,mixer->retain};
         }
         if (ffn) {
@@ -155,8 +208,8 @@ struct Block {
             p={y,routed,ffn->write,ffn->retain};
         }
     }
-    void run(float* r, int pos, int n, hipStream_t s, Fork* fork, Pending* p=nullptr) {
-        if (p && n==1) return step(r,pos,s,fork,*p);
+    void run(float* r, int pos, int n, hipStream_t s, Fork* fork, Pending* p=nullptr, const Reread* plan=nullptr) {
+        if (p && n==1) return step(r,pos,s,fork,*p,plan);
         const bool dual = bool(moe);
         if (dual) wide_norm<true><<<n,256,0,s>>>(r,mixer->read,mixer->gain,x,sc_read,sc_gain,shortcut);
         if (moe && fork) {
@@ -175,6 +228,7 @@ struct Block {
             } else if (gdp) gdp->batch(x,y,pos,n,s);
             else dsa->batch(x,y,pos,n,s);
             HIP_OK(hipGetLastError());
+            if(plan) reread(*plan,r,pos,n,s);
             mixer->add(r,y,s,n);
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"mix",idx,r+t*wide,wide,s);
         }
