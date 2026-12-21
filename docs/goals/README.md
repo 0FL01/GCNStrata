@@ -2,7 +2,7 @@
 
 ## Queued research
 
-[D12: long-horizon agentic steering](2026-12-21-nemo-d12.md) — corrected donor provenance; experiments follow D11.
+[D12: long-horizon agentic steering](2026-12-21-nemo-d12.md) — qualitative reference only, no donor distillation; experiments follow D11.
 
 ## Nemo baseline
 
