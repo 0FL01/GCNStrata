@@ -962,3 +962,7 @@ Open per owner refinement, before the screen. Independent regrade of canvas + pa
 ### H-Nemo-d12-release — the arithmetic bridge alone does not demonstrate sharpening
 
 [Release2](https://github.com/0FL01/strata-mi50-lain/commit/2ec27f9) H5, 32 GiB on 4 MI50s: 24 exact graph comparisons, 32K D/J, MTP, cancel, HTTP and Vision pass. But T2 and T2-THINK outputs identical at all four arithmetic prefixes, even the final two under different sampling settings. Fail activity until confirmed by matched discriminating first draws and replay. No promotion.
+
+### H-Nemo-d12-client — real client control reaches the task but not notes edits
+
+[OpenCode 2.6.4 MAX on nc-lab](https://github.com/0FL01/strata-mi50-lain/commit/a06c226), H5 D10, four MI50s, 32 GiB, stock OCM v0.1.0, isolated Splice. Cumulative 3/3 in 358.55 s + 7.35 s switch; two matching completed child sessions, first resumed request installs 6642 and computes 54 tokens. 42 project requests, 53528 generated, 44654 reasoning; 95.55% cached input, 65.04% MTP. No clipping. Initial green on unchanged code in all three phases. Final phase spent 194.63 of 287.27 s after a correct green, with two more observed revisions, both still correct. Includes review; do not score all suffix work as waste. No observed notes/exclusions; a Defer comparison without actual memory edits cannot establish a projection speedup. Require a separate same-profile and pinned-client pair. No promotion.
