@@ -30,6 +30,29 @@ inline float brake_score(float raw,float peak,float bonus) {
     return raw+bonus*std::clamp((8.f-(peak-raw))/4.f,0.f,1.f);
 }
 
+// Only the next prediction after [TOOL_CALLS], or after [ARGS] and up
+// to eight ordinary IDs. Reconstruct from the committed tail after rewind.
+struct ActionPolicy {
+    bool enabled=false;
+    float gain=0;
+    explicit ActionPolicy(const std::string& name) {
+        if(name.compare(0,7,"action:")!=0) return;
+        std::istringstream in(name.substr(7));
+        if(!(in>>gain) || !(in>>std::ws).eof() || !std::isfinite(gain) || std::abs(gain)>1)
+            throw std::runtime_error("expected action:gain[-1,1]");
+        enabled=true;
+    }
+    bool active(const int* tokens,int n,int tools,int args) const {
+        if(!enabled || !n) return false;
+        if(tokens[n-1]==tools) return true;
+        for(int i=n-1;i>=0 && i>=n-9;--i) {
+            // GGUF metadata pins the first 1000 IDs to Tekken controls.
+            if(tokens[i]<1000) return tokens[i]==args;
+        }
+        return false;
+    }
+};
+
 // Standalone final-head recipe, never stacked on recurrent mixer visits.
 // A natural greedy close is already decided. Do not touch it or pay for
 // another pass. Both arms use the same raw, pre-temperature gate.

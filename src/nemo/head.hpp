@@ -123,6 +123,24 @@ struct SplitHead {
         repack_plane(w,4*row,width,4);
         exit_rows=static_cast<const plane_detail::Pair*>(w);
     }
+    int second_action(Stage& last,int row,float gain) {
+        last.select();
+        auto& b=*last.blocks.back();
+        auto s=last.stream;
+        const float* original=last.r+row*wide;
+        // Dense block 43 has no shortcut. Its unused third buffer holds
+        // one residual triple, disjoint from x/y and the draft hidden row.
+        static_assert(tile_rows*width>=wide);
+        float* repeat=b.shortcut;
+        move_rows(repeat,original,wide,hipMemcpyDeviceToDevice,s);
+        b.ffn->input(repeat,b.x,s,1);
+        b.dense->run(b.x,b.y,s);
+        b.ffn->add(repeat,b.y,s,1);
+        depth_output<<<wide/256,256,0,s>>>(repeat,original,gain,false);
+        HIP_OK(hipGetLastError());
+        wide_input(repeat,last.read,last.gain,b.x,s,1);
+        return project(b.x,s);
+    }
     float second_close(Stage& last,int row,const float* check_first) {
         // Stage 3 has finished the last microtile and all MTP workers have
         // joined. Its residual is scratch; hidden and previous stay at T1.

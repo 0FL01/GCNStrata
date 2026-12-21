@@ -96,6 +96,21 @@ static void check_brake() {
     assert(sample_cpu(scores,0,1,0,42,0)==5);
 }
 
+static void check_action() {
+    using nemo::ActionPolicy;
+    for(auto invalid:{"action:","action:1.1","action:-1.1","action:nan","action:0:think","action:0+1"}) {
+        try { ActionPolicy p(invalid); assert(false); } catch(const std::runtime_error&) {}
+    }
+    assert(!ActionPolicy("exit:0:0").enabled && !ActionPolicy("off").enabled);
+    assert(ActionPolicy("action:+0.25").gain==0.25f && ActionPolicy("action:-0.25").gain==-0.25f);
+    const int ids[]={9,1000,32,1001,1002,1003,1004,1005,1006,1007,1008,1009,32,2,1000,32,9,1000};
+    for(auto name:{"action:0","action:1","action:-1"}) {
+        ActionPolicy p(name);
+        for(int n=18;n>=0;--n)
+            assert(p.active(ids,n,9,32)==(n==1 || (n>=3 && n<=11) || n==13 || n==16 || n==17));
+    }
+}
+
 static void check_exit() {
     using namespace nemo;
     for(auto invalid:{"exit:","exit:1","exit:0:1.1","exit:-5:0","exit:0:nan","exit:0:0:1","exit:0+1"}) {
@@ -120,6 +135,7 @@ static void check_exit() {
 }
 
 int main(int argc, char**) {
+    check_action();
     check_exit();
     check_brake();
     std::mt19937_64 rng(42);

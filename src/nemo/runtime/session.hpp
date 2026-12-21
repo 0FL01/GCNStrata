@@ -27,9 +27,14 @@ namespace snapshot { std::string sha(const void*,size_t); }
 struct Session : CommittedState, SpeculativeSlots {
     int ctx;
     std::string recipe="off";
+    ActionPolicy action{"off"};
+    uint64_t tool_visits=0, arg_visits=0, action_changed=0;
     ExitPolicy exit_policy{"off"};
     uint64_t probes=0, near_exits=0, raised=0, lowered=0;
-    void exit_stats() {
+    void head_stats() {
+        if(action.enabled)
+            std::cerr<<recipe<<" tools="<<tool_visits<<" args="<<arg_visits<<" changed="<<action_changed<<'\n';
+        tool_visits=arg_visits=action_changed=0;
         if(exit_policy.enabled && std::getenv("NEMO_EXIT_STATS"))
             std::cerr<<recipe<<" probes="<<probes<<" near="<<near_exits<<" raised="<<raised<<" lowered="<<lowered<<'\n';
         probes=near_exits=raised=lowered=0;
@@ -39,7 +44,10 @@ struct Session : CommittedState, SpeculativeSlots {
     void configure(const std::string& name) {
         if(!tokens.empty() || !snapshots.empty() || trace) throw std::runtime_error("depth change requires empty session and split head");
         ExitPolicy policy(name);
-        Depth depth(policy.enabled?"off":name,ctx);
+        ActionPolicy next_action(name);
+        Depth depth((policy.enabled || next_action.enabled)?"off":name,ctx);
+        if(next_action.enabled && (!split || args_id<0 || stages[3]->global.model.think.tools<0))
+            throw std::runtime_error("action requires split head and tool tokens");
         if(policy.enabled) {
             const auto& ids=stages[3]->global.model.think;
             if(!split || ids.open<0 || ids.close<0 || ids.close>=vocab || ids.tools<0)
@@ -51,7 +59,8 @@ struct Session : CommittedState, SpeculativeSlots {
         if(depth.lo>=cuts[2] && depth.lo<cuts[2]+cut)
             cut=std::max(cut,depth.hi+1-cuts[2])+depth.extra();
         for(auto& stage:stages) stage->configure(depth);
-        exit_stats();
+        head_stats();
+        action=next_action;
         exit_policy=policy;
         recipe=name;
         if(depth.steer) {
@@ -129,7 +138,7 @@ struct Session : CommittedState, SpeculativeSlots {
         if (draft || state_test) previous=pinned+3*batch*wide;
     }
     ~Session() {
-        exit_stats();
+        head_stats();
         std::cerr<<"GD checks="<<checks<<" dis="<<dis<<" wins="<<wins<<" kept="<<kept<<" alt_ms="<<alt_t/std::max(1,wins)<<"\n";
         if (pinned) (void)hipHostFree(pinned);
         if (time_chain && rsn) std::cerr<<"pipe3 restart n="<<rsn<<" x: S0 "<<rs[0]/rsn<<" S1 "<<rs[1]/rsn<<" S2 "<<rs[2]/rsn<<" S3 "<<rs[3]/rsn<<" head "<<rs[4]/rsn<<" total "<<rs[5]/rsn<<'\n';
@@ -216,6 +225,14 @@ struct Session : CommittedState, SpeculativeSlots {
         tokens.insert(tokens.end(),ids,ids+count);
         // This is the one publication point for Pipe3 hits, restarts, bulk
         // prefill and target-only. Restores already own adjusted scores.
+        const int tools=stages[3]->global.model.think.tools;
+        if(action.active(tokens.data(),int(tokens.size()),tools,args_id)) {
+            if(tokens.back()==tools) ++tool_visits;
+            else ++arg_visits;
+            const int first=device_winner;
+            device_winner=split->second_action(*stages[3],(count-1)%step,action.gain);
+            action_changed+=device_winner!=first;
+        }
         const float brake=stages[1]->depth.brake;
         const int close=stages[1]->global.model.think.close;
         if(brake && think_phase()) {
