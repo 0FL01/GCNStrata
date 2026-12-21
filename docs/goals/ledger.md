@@ -988,3 +988,7 @@ Open per owner refinement, before the screen. Independent regrade of canvas + pa
 ### H-Nemo-d12-confirm — T1 THINK post-green is not cheaper across seeds
 
 [20 MAX development runs, including regrades](https://github.com/0FL01/strata-mi50-lain/commit/e0a51f2), four MI50s H5 eager 32 GiB. T1 THINK 1879.26 s vs T1 1903.04, both 16/16 durable. Both project differences change sign; PP saves 36.08 s but decode costs 8.93 s more. Post-green THINK 94278 vs 84794; all four public repair episodes in each closed. Not enough to add a fourth release arm. T2 THINK's R2 first observation on Packages passes on the inherited R1 code on both seeds; earlier first observed correct code is not proof of replicated faster current-release search. Keep T1 primary and transfer unchanged. No promotion.
+
+### H-Nemo-d12-XR — PP4 local experts beat the helper schedule
+
+[8K MAX T1, 4 MI50, H5 32 GiB](https://github.com/0FL01/strata-mi50-lain/commit/61ddc61), speed1 `e1abe936`, speed2 `adaa6341`. Gate checks all eight arms through STOP, partition and RAM. Two orders × seven timing arms, identical state and 989/1023 MTP: XR +27.8% fenced vs 12 queues alone (183.87 vs 234.96 t/s), +20.3% cold. Restart S0 −0.14 ms, S1–3 each lose >0.6 ms. CPU helper forecast overturned; no point in an XR-only PP fix. DRAW saves 36.7/42.9 µs per ID on speed1/2 vs matched queues; queues alone **cost** 75.3 on speed1. Repeat DRAW with default queues on a non-copy prefix, never pool contexts. No claim about AgentOps; no promotion.
