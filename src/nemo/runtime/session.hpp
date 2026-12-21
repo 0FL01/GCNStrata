@@ -33,17 +33,17 @@ struct Session : CommittedState, SpeculativeSlots {
     void configure(const std::string& name) {
         if(!tokens.empty() || !snapshots.empty() || trace) throw std::runtime_error("depth change requires empty session and split head");
         load_probe(name);
-        Depth depth(probe.visits ? "16:16:1:0:0:brake:0" : name,ctx);
+        Depth depth(probe.mode ? "16:16:1:0:0:brake:0" : name,ctx);
         if(depth.brake && !split_head) throw std::runtime_error("THINK brake requires the split target head");
         cut=architecture::split2;
         if(depth.lo>=cuts[2] && depth.lo<cuts[2]+cut)
             cut=std::max(cut,depth.hi+1-cuts[2])+depth.extra();
         for(auto& stage:stages) stage->configure(depth);
         recipe=name;
-        if(probe.visits) {
+        if(probe.mode) {
             auto sha=snapshot::sha(probe.weights.data(),sizeof(probe.weights));
             if(sha.size()!=64) throw std::runtime_error("probe SHA failed");
-            recipe+=":"+sha;
+            recipe+=":ready1:"+sha;
             std::cerr<<"probe_sha256="<<sha<<'\n';
         }
         if(depth.steer) {
@@ -175,7 +175,10 @@ struct Session : CommittedState, SpeculativeSlots {
     bool think_phase() {
         if(!stages[1]->depth.think) return false;
         const auto& ids=stages[1]->global.model.think;
-        while(phase_prefix<tokens.size()) age=think_age(ids,age,tokens[phase_prefix++]);
+        while(phase_prefix<tokens.size()) {
+            int id=tokens[phase_prefix++];
+            age=probe.mode ? ready_age(ids,age,id) : think_age(ids,age,id);
+        }
         return age>=0;
     }
     void discard() {

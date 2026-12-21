@@ -3,7 +3,7 @@
 // pass on the three residual lanes, never a new position or a second KV.
 // Called after last-stage sync; only transient stage-3 scratch is changed.
 struct StopProbe {
-    int visits=0;
+    int mode=0; // 1: original, 2: dense revisit, 3: require both
     float threshold=0, margin=0;
     std::array<float,2*(width+1)> weights{};
 } probe;
@@ -16,10 +16,10 @@ void load_probe(const std::string& name) {
     std::replace(s.begin(),s.end(),':',' ');
     std::istringstream input(s);
     int a,b;
-    if(!split_head || name.substr(suffix)!=":value" || !(input>>a>>b>>probe.visits>>probe.threshold>>probe.margin)
-       || !(input>>std::ws).eof() || a!=43 || b!=43 || probe.visits<1 || probe.visits>2
+    if(!split_head || name.substr(suffix)!=":value" || !(input>>a>>b>>probe.mode>>probe.threshold>>probe.margin)
+       || !(input>>std::ws).eof() || a!=43 || b!=43 || probe.mode<1 || probe.mode>3
        || !(probe.threshold>=-1 && probe.threshold<=2) || !(probe.margin>=0 && probe.margin<=4))
-        throw std::runtime_error("expected 43:43:visits:threshold:margin:value");
+        throw std::runtime_error("expected 43:43:mode(1..3):threshold:margin:value");
     const char* path=std::getenv("NEMO_VALUE");
     std::ifstream f(path?path:"",std::ios::binary);
     auto& w=probe.weights;
@@ -49,13 +49,18 @@ Feature feature(int visits) {
     HIP_OK(hipMemcpy(out.data(),ptr,sizeof(out),hipMemcpyDeviceToHost));
     return out;
 }
-void stop_if_ready() {
-    if(!probe.visits || !think_phase() || age<48 || age%16) return;
-    const auto x=feature(probe.visits);
-    auto w=probe.weights.data()+(probe.visits-1)*(width+1);
+double readiness(int visit) {
+    const auto x=feature(visit);
+    const auto* w=probe.weights.data()+(visit-1)*(width+1);
     double pred=w[width];
     for(int i=0;i<width;++i) pred+=double(x[i])*w[i];
     if(!std::isfinite(pred)) throw std::runtime_error("invalid stop score");
-    if(pred>=probe.threshold && probe.margin>0)
-        device_winner=split->brake_close(device_winner,stages[1]->global.model.think.close,probe.margin,true);
+    return pred;
+}
+void stop_if_ready() {
+    if(!probe.mode || !think_phase() || !ready_point(age)) return;
+    const float bonus=ready_bonus(probe.mode,probe.threshold,probe.margin,
+                                  [this](int visit){return readiness(visit);});
+    if(bonus>0)
+        device_winner=split->brake_close(device_winner,stages[1]->global.model.think.close,bonus,true);
 }

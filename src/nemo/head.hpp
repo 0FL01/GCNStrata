@@ -114,7 +114,7 @@ struct SplitHead {
         float raw;
         HIP_OK(hipMemcpy(&raw,p.scores+local,sizeof(raw),hipMemcpyDeviceToHost));
         const float peak=best[winner/rows].score;
-        const float score=ready ? std::min(raw+18.f,peak+bonus) : brake_score(raw,peak,bonus);
+        const float score=ready ? ready_score(raw,peak,bonus) : brake_score(raw,peak,bonus);
         if(score==raw) return winner;
         HIP_OK(hipMemcpy(p.scores+local,&score,sizeof(score),hipMemcpyHostToDevice));
         ranked=false;

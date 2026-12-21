@@ -71,6 +71,36 @@ static void check(const std::vector<float>& scores, double temp, double p, int k
                                scores.size(),p,k,min_p,old_us/repeats,new_us/repeats);
 }
 
+static void check_ready() {
+    using namespace nemo;
+    const ThinkTokens ids{10,11,12};
+    int age=ready_age(ids,-1,ids.open);
+    assert(age==0 && !ready_point(age));
+    for(int i=1;i<=64;++i) {
+        age=ready_age(ids,age,1000);
+        assert(ready_point(age)==(i==48 || i==64));
+    }
+    assert(ready_age(ids,age,ids.open)==0);
+    for(int id:{ids.close,ids.tools,2,999}) {
+        int closed=ready_age(ids,age,id);
+        assert(closed==-1 && ready_age(ids,closed,1200)==-1);
+    }
+    for(int mode:{1,2,3}) for(double a:{.74,.75}) for(double b:{.74,.75}) for(float margin:{0.f,1.f}) {
+        int calls=0;
+        float bonus=ready_bonus(mode,.75f,margin,[&](int visit){
+            calls=calls*10+visit;
+            return visit==1 ? a : b;
+        });
+        assert(calls==(mode==3 ? 12 : mode));
+        bool pass=(mode==2 || a>=.75) && (mode==1 || b>=.75);
+        assert(ready_score(-50,10,bonus)==(pass && margin ? 11 : -50));
+    }
+    bool threw=false;
+    try { ready_score(-std::numeric_limits<float>::infinity(),10,1); }
+    catch(const std::runtime_error&) { threw=true; }
+    assert(threw);
+}
+
 static void check_brake() {
     using namespace nemo;
     const ThinkTokens ids{10,11,12};
@@ -97,6 +127,7 @@ static void check_brake() {
 }
 
 int main(int argc, char**) {
+    check_ready();
     check_brake();
     std::mt19937_64 rng(42);
     for (int n:{1,7,256,257,4095,4096,8193}) {
