@@ -4,11 +4,15 @@ Installed control plane on amude: `/home/radneon/strata/stratactl`. Source main 
 
 ## Current production
 
-**amude snapshot — 2026-12-20 21:31 UTC: NemoChonk Nano D9 H5** on 4×gfx906. [D10](goals/2026-12-20-nemo-d10.md) is active development, not a deployment. See the [control-plane runbook](https://github.com/0FL01/strata-mi50-lain/blob/master/docs/RUNBOOK.md) for live checks and GPU leases, and [MC/H5 evidence](https://github.com/0FL01/strata-mi50-lain/tree/master/artifacts/mc-fidelity-h1) and the [ledger](goals/ledger.md) for weight comparisons.
+**amude snapshot — 2026-12-21 02:23 UTC: [D10 H5](goals/2026-12-20-nemo-d10.md)** on 4×gfx906. [Live receipt](https://github.com/0FL01/strata-mi50-lain/blob/master/artifacts/nemo-d10-20261220/production.json) · [runbook](https://github.com/0FL01/strata-mi50-lain/blob/master/docs/RUNBOOK.md) · [weight qualification](https://github.com/0FL01/strata-mi50-lain/tree/master/artifacts/mc-fidelity-h1).
 
-- Tag `nemo-mc-heretic-h5-c2fd1d7ac8-d9`, source `4a228342`, ELF SHA-256 `d98f9e15cba49b24b714f725018a34bc10d6a7e66869913c4c3d83b2b902e92a`.
+- Tag `nemo-mc-heretic-h5-84a52e59362a-e1125bf6e850-d10`, source `e1125bf6`, ELF SHA-256 `84a52e59362ac36614a44d2202919e126786560fa81a5785cb1770dfd38dc62e`.
 - `mistral-5-nano`, explicit `low` or `max` effort, 500000 tokens including output, E4M3 target KV, FP16 index and MTP, `ram_cache_mib=32768`, Pixtral GPU with CPU fallback.
 - GGUF `/home/radneon/models-nvme/nemochonk-nano-95b-a7b-heretic-mc-core-v1/NemoChonk-Nano-95B-A7B-Heretic-subset-MC-MXFP4-Q8_0.gguf`, SHA-256 `c2fd1d7ac804df54ec06fb0dc3c4aa2d73ee53dd14fef1ab7f7447064fd6214d`.
+
+**D10 H5 → D9 H5 only.** After draining requests, checking jobs, locks, GPU holders and idle watchdog state, confirm the backup SHA is `24d36ea09fd895438780c25520f95a306040fcc953c6e37f4e25bd1a18357574`. From `~/strata` use `./stratactl rollback compose.yaml.before-nemo-mc-heretic-h5-84a52e59362a-e1125bf6e850-d10`. Verify status, lab status, authenticated inference, locked H5 mapping, Pixtral, tools and warm reuse; live D9 ELF `d98f9e15cba49b24b714f725018a34bc10d6a7e66869913c4c3d83b2b902e92a` (`4a228342`), tag `nemo-mc-heretic-h5-c2fd1d7ac8-d9`. The JSON bytes and weights stay the same. Never transfer snapshots between builds.
+
+### Previous — D9 H5
 
 **D9 H5 → D9 MC only.** Confirm H5 is selected and the backup selects D9 MC. Drain clients, verify idle requests, jobs and GPU ownership, and exclude any lab lease. Only then, in a session that survives disconnects:
 

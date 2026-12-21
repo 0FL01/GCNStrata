@@ -4,7 +4,7 @@ GCNStrata runs **Mistral 5 NemoChonk Nano 95B-A7B** on four AMD Instinct MI50 GP
 
 Start with [Nemo architecture, gates and results](docs/goals/2026-12-17-nemo-gfx906.md), [HTTP API](serve/nemo/README.md), [D10 graph and qualification](docs/goals/2026-12-20-nemo-d10.md) and [decision ledger](docs/goals/ledger.md). [Swift Qwen4 35B-A3B Horizon61](docs/goals/2026-12-16-flow61.md) is the separate multimodal fallback. Check [deployment and rollback](docs/OPERATIONS.md) against the host; a source revision alone does not identify the running service.
 
-**amude snapshot, 2026-12-20 21:31 UTC:** [D9 H5](docs/OPERATIONS.md#current-production), 500K including output, E4M3 target KV, FP16 index and MTP, 32768 MiB RAM cache and Pixtral GPU vision with CPU fallback. [H5 weight evidence](https://github.com/0FL01/strata-mi50-lain/tree/master/artifacts/mc-fidelity-h1). D10 is in development, not this deployment.
+**amude snapshot, 2026-12-21 02:23 UTC:** [D10 H5](docs/OPERATIONS.md#current-production), 500K including output, E4M3 target KV, FP16 index and MTP, 32768 MiB RAM cache and Pixtral GPU vision with CPU fallback. [H5 weight evidence](https://github.com/0FL01/strata-mi50-lain/tree/master/artifacts/mc-fidelity-h1). [Deployment receipt](https://github.com/0FL01/strata-mi50-lain/blob/master/artifacts/nemo-d10-20261220/production.json).
 
 ## NemoChonk Nano H5 on 4× MI50
 
