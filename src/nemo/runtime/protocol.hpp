@@ -211,27 +211,33 @@ void serve(Session& session) {
             } else std::cout<<"MORE "<<session.tokens.size()<<std::endl;
             continue;
         }
-        if ((cmd=="S" || cmd=="G") && prompt_ready && !session.tokens.empty() && int(session.tokens.size())<session.ctx) {
+        if ((cmd=="S" || cmd=="G" || cmd=="F") && prompt_ready && !session.tokens.empty() && int(session.tokens.size())<session.ctx) {
             // Reply before decoding: the next command is read after commit.
-            auto emit=[&](int id, bool ranked, race_detail::Forecast forecast={}) {
+            auto emit=[&](int id, bool ranked, race_detail::Forecast forecast={}, int winner=-1) {
                 session.observe(id);
                 std::cout<<"T "<<id;
                 if (report) std::cout<<" "<<(session.draft->attempts-attempts)<<" "<<(session.draft->accepted-accepted);
+                if (winner>=0) std::cout<<" "<<winner;
                 std::cout<<std::endl;
                 session.decode(id,ranked,forecast);
                 if (id==session.args_id && !std::exchange(args_saved,true)) session.save();
             };
             // Below long_gate neither sibling checks nor copy proposals run.
             static_assert(8192<SpeculativeSlots::long_gate);
-            if (cmd=="G" && state_test && session.split && !ram.limit && session.ctx<=8192 && session.sibling<0) {
+            if ((cmd=="G" || cmd=="F") && state_test && session.split && !ram.limit && session.ctx<=8192 && session.sibling<0) {
+                // F: pay for a real draw on a fixed history. Only the replay
+                // ID is observed and committed; return the winner as a witness.
+                int forced=-1;
+                char sampler='G';
                 uint64_t now,next,child;
                 double amp;
-                if (number(in,now) && number(in,next) && number(in,child) && number(in,amp) && end(in) &&
-                    ((now|next|child)>>63)==0 && amp>=0 && amp<=1) {
+                if ((cmd=="G" || (report && number(in,forced) && forced>=0 && forced<vocab && number(in,sampler))) &&
+                    number(in,now) && number(in,next) && number(in,child) && number(in,amp) && end(in) &&
+                    ((now|next|child)>>63)==0 && amp>=0 && amp<=1 && (sampler=='G' || (sampler=='S' && amp==0))) {
                     auto* host=reinterpret_cast<race_detail::Win*>(session.cdf_host);
                     const float* restored=session.device_winner<0 ? session.scores.data() : nullptr;
-                    int id=session.split->race(now,restored,host);
-                    emit(id,false,{{next,amp},{child,amp}});
+                    int id=sampler=='G' ? session.split->race(now,restored,host) : session.sample(1,1,0,now,0);
+                    emit(forced<0 ? id : forced,false,{{next,amp},{child,amp}},forced<0 ? -1 : id);
                     continue;
                 }
             }
