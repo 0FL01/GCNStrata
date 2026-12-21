@@ -1,8 +1,8 @@
 # Goal map
 
-## Active research
+## Completed research
 
-[D11: recurrent depth on H5](2026-12-21-nemo-d11.md) — experimental branch only.
+[D11: recurrent depth on H5](2026-12-21-nemo-d11.md) — closed without promotion. [D12](https://github.com/0FL01/GCNStrata/blob/research/nemo-d12/docs/goals/2026-12-21-nemo-d12.md) follows separately.
 
 ## Nemo baseline
 
