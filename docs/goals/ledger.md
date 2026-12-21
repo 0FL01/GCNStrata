@@ -863,3 +863,7 @@ Rejected fixture, not a D10 candidate failure. On D9 H5 with Q8I, the fixed 320+
 ### H-Nemo-d12-loopcd — separate sharpening, expert response and logit order
 
 - Open. [Prior and design](2026-12-21-nemo-d12.md#loopcd-adaptive-sharpening-and-contrastive-writes-owner-supplement-dec-21). Earlier Inkling Q2 had no completed matched lower-temperature comparison. D11 midpoint and feedback variants did not test a direct ×1 write extrapolation or the full T2−T1 logit residual on matched histories. H5 full target entropy probes are expensive: test a local reduction instead. Qualify state and real additional solves, not top-ID churn. Keep the isolation contract binding.
+
+### H-Nemo-d12-credit — reward scale before fitting
+
+- [Sixteen MAX stock, retry and min-p train forks](https://github.com/0FL01/strata-mi50-lain/commit/1f27d27), verified H5 on 4×MI50: even a hindsight selector exceeds +.015 vs stock on only 1/16 states with the bounded absolute price, 9/16 with a relative price including subsequent prefill. Hypothesis: the first may abstain even when project-relevant savings exist. Compare both objectives on the same features and realizations, abstain against paid null, no benefit for giving up. Not a behavioral improvement. [Registered LoopCD and joint choices](https://github.com/0FL01/strata-mi50-lain/commit/4f1685f), no test project outcome used. MAX only for selection.
