@@ -45,6 +45,46 @@ struct SplitHead {
     static_assert(rows%(4*topk_detail::tile)==0);
     bool ranked=false; // the current projection also populated the shared host shortlist
 
+    // D12 only. Borrow pinned refinement space beyond the live shortlist.
+    // Cache the scalar, never the scratch: sampling can reuse it immediately.
+    top_detail::Best* margin_host=nullptr;
+    double margin=-1;
+    template<int K> int measure(top_detail::Best* host) {
+        static_assert(K>=2 && K<=topk_detail::keep);
+        constexpr int tiles=rows/topk_detail::tile, stride=tiles*(K+1);
+        static_assert((topk_detail::candidates+4*stride)*sizeof(top_detail::Best)<=topk_detail::host_bytes);
+        topk_detail::collect<K,true>(shards(),margin_host);
+        double first=-__builtin_inf(), second=first;
+        int winner=0;
+        for (int d=0;d<4;++d) {
+            auto* items=margin_host+d*stride;
+            top_detail::Best local{-__builtin_inff(),-1};
+            for (int i=0;i<tiles*K;i+=K) {
+                auto x=items[i];
+                if (x.id<d*rows || x.id>=(d+1)*rows) return -1; // special tile
+                x.id-=d*rows;
+                if (x.score>local.score || (x.score==local.score && x.id<local.id)) local=x;
+                // The two global leaders are among the first two per tile.
+                // Equal scores at distinct IDs must give a zero gap.
+                if (x.score>first) { second=first; first=x.score; winner=d; }
+                else if (x.score>second) second=x.score;
+                second=std::max(second,double(items[i+1].score));
+            }
+            best[d]=local;
+            if (host) std::copy_n(items,tiles*K,host+d*tiles*K);
+        }
+        double mass=0;
+        for (int d=0;d<4;++d) {
+            auto* items=margin_host+d*stride;
+            auto* sums=reinterpret_cast<const double*>(items+tiles*K);
+            for (int i=0;i<tiles;++i) mass+=sums[i]*std::exp(double(items[i*K].score)-first);
+        }
+        if (!(mass>=1 && mass<=vocab && std::isfinite(second) && second<=first))
+            throw std::runtime_error("invalid D12 target reduction");
+        margin=-std::expm1(second-first)/mass;
+        return winner*rows+best[winner].id;
+    }
+
     int project(const float* hidden, hipStream_t source) {
         // Called with source device selected; do not touch stage scratch.
         HIP_OK(hipMemcpyAsync(pinned,hidden,width*4,hipMemcpyDeviceToHost,source));
@@ -53,6 +93,7 @@ struct SplitHead {
     }
     int project_host(const float* hidden, top_detail::Best* host=nullptr) {
         ranked=false;
+        margin=-1;
         // Start all four long reads before queuing any reductions or receipts.
         for (int d=0;d<4;++d) {
             HIP_OK(hipSetDevice(d));
@@ -61,7 +102,14 @@ struct SplitHead {
             q8_plane(p.w,p.input,p.scores,width,rows,p.stream);
             HIP_OK(hipGetLastError());
         }
-        if (host) {
+        if (margin_host) {
+            int id=host ? measure<topk_detail::keep>(host) : measure<2>(nullptr);
+            if (id>=0) {
+                ranked=host!=nullptr;
+                return id;
+            }
+            // As below, retry special tiles through the finite check.
+        } else if (host) {
             // On a special value retry via the ordinary finite-checking
             // reduction; subnormals will take the dense path at draw time.
             topk_detail::collect(shards(),host);

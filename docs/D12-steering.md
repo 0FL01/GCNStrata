@@ -133,9 +133,17 @@ model-side interventions), without sampling filters or temperature. Let m be
 the gap between the two largest probabilities of softmax(z), counting ties
 as separate IDs. Draw with the stock sampler at `T/(1+omega*(1-m))`, same
 seed, k, p and min-p. Greedy stays greedy. Positive T rounding to zero is
-fatal. The split path borrows top-1 partials, returning 8 KiB per draw;
-materialized tips (including ordinary prompt checkpoints) use CPU logits.
-FP64 reduction order can differ slightly between these paths.
+fatal. While enabled, each split target projection reduces full FP64 mass
+relative to each 512-ID tile maximum in the same wave as top-2 (or the
+ordinary top-4 shortlist for ranked sampling). One receipt per GPU, 12 KiB
+or 20 KiB total, includes the leaders and masses. The host rescales all
+512 sums to the global peak, retains the scalar for that projection only,
+and preserves the ranked shortlist separately. No additional stream wait
+at S in steady state. Enabling Y on an existing unmeasured device tip costs
+a separate top-2 pass; disabling cannot refund an already projected tip.
+Materialized tips (including ordinary prompt checkpoints) and special
+subnormal scores use CPU logits. FP64 reduction order can differ slightly
+between these paths.
 
 Optional `Y?` → `Y m effective_T` (17 significant digits), valid only after
 an enabled S since the last Y/reset. Invalid Y commands are fatal. For an

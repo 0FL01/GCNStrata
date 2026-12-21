@@ -66,7 +66,7 @@ void serve(Session& session) {
         const bool can_select=std::exchange(after_reset,false);
         int row=std::exchange(cold_edge_row,-1);
         if(session.plan && (cmd=="P" || cmd=="K" || cmd=="X" || cmd=="R" || cmd=="N" || cmd=="V"))
-            sharp.set(-1);
+            sharp.set(session,-1);
         if(session.plan && sharp.verify && cmd=="YC" && end(in)) {
             std::ostringstream result; result.precision(17);
             result<<"YC "<<sharp.gpu_checks<<' '<<sharp.host_checks<<' '<<sharp.max_error;
@@ -78,7 +78,7 @@ void serve(Session& session) {
                 double omega;
                 if(!number(in,omega) || !end(in) || !std::isfinite(omega) || (omega<0 && omega!=-1))
                     throw std::runtime_error("invalid D12 omega");
-                sharp.set(omega);
+                sharp.set(session,omega);
                 std::cout<<"OK "<<session.tokens.size()<<std::endl;
             } else {
                 if(!end(in) || sharp.margin<0) throw std::runtime_error("missing D12 sample");
