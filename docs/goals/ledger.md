@@ -905,6 +905,7 @@ Fixed 15–17 mixes the change in input with the change in write. Expert-only re
 ### H-Nemo-noise-coupling — shared Gumbel improves short MTP within G (D11)
 
 - Verdict: partial. [H5 dev on 4×MI50](https://github.com/0FL01/strata-mi50-lain/blob/e4463f2/artifacts/nemo-d11-20261221/README.md#same-target-different-proposals) G target, 5570 IDs, D/J match. Same proposal temperature 1, independent → shared +4.63 pp and −4.33% fenced. Best of three shared amplitudes .75 vs greedy +2.27 pp, −2.00% fenced. Different target seed semantics from D10 S; no production speed claim. Replicate on bilingual transfer, with matched independent noise, both efforts. Revisit as a separate systems change, not evidence for extra depth.
+- **Replicated within G**, [bilingual transfer](https://github.com/0FL01/strata-mi50-lain/blob/a3030fa/artifacts/nemo-d11-20261221/README.md#shared-proposal-noise-replicated-within-g). Same 68,929 IDs and D/J across all four proposals. Shared .75 vs greedy 63.667 → 65.833% hits (+202 first, +437 second, +853 later), fenced low/max −1.720/−1.780%, −98.35 µs/ID overall. Beats independent .75 on both metrics in all 64 pairs. Independent .75 vs greedy +2.105% time. G vs S changes all 64 output hashes: test the target price separately with fixed histories. No T2 or production claim.
 
 ### H-Nemo-secants and centered closure — different counters to simple tuning (D11)
 
