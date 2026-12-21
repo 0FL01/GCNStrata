@@ -29,15 +29,23 @@ struct Session : CommittedState, SpeculativeSlots {
     std::string recipe="off";
     int cut=architecture::split2;
     int split2() const {return cut;}
+#include "value.hpp"
     void configure(const std::string& name) {
         if(!tokens.empty() || !snapshots.empty() || trace) throw std::runtime_error("depth change requires empty session and split head");
-        Depth depth(name,ctx);
+        load_probe(name);
+        Depth depth(probe.visits ? "16:16:1:0:0:brake:0" : name,ctx);
         if(depth.brake && !split_head) throw std::runtime_error("THINK brake requires the split target head");
         cut=architecture::split2;
         if(depth.lo>=cuts[2] && depth.lo<cuts[2]+cut)
             cut=std::max(cut,depth.hi+1-cuts[2])+depth.extra();
         for(auto& stage:stages) stage->configure(depth);
         recipe=name;
+        if(probe.visits) {
+            auto sha=snapshot::sha(probe.weights.data(),sizeof(probe.weights));
+            if(sha.size()!=64) throw std::runtime_error("probe SHA failed");
+            recipe+=":"+sha;
+            std::cerr<<"probe_sha256="<<sha<<'\n';
+        }
         if(depth.steer) {
             auto path=std::getenv("NEMO_STEER");
             std::array<float,wide> delta;
@@ -199,6 +207,8 @@ struct Session : CommittedState, SpeculativeSlots {
         tokens.insert(tokens.end(),ids,ids+count);
         // This is the one publication point for Pipe3 hits, restarts, bulk
         // prefill and target-only. Restores already own adjusted scores.
+        last_row=(count-1)%step;
+        stop_if_ready();
         const float brake=stages[1]->depth.brake;
         if(brake && think_phase())
             device_winner=split->brake_close(device_winner,stages[1]->global.model.think.close,brake_bonus(age,brake));

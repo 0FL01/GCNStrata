@@ -106,7 +106,7 @@ struct SplitHead {
     // Projection has fenced every shard. Read just the control logit, and
     // write through to the canonical device scores only if it changes. An
     // old tile shortlist cannot be reused even when the winner is unchanged.
-    int brake_close(int winner,int close,float bonus) {
+    int brake_close(int winner,int close,float bonus,bool ready=false) {
         if(!bonus) return winner;
         const int d=close/rows, local=close%rows;
         auto& p=part[d];
@@ -114,7 +114,7 @@ struct SplitHead {
         float raw;
         HIP_OK(hipMemcpy(&raw,p.scores+local,sizeof(raw),hipMemcpyDeviceToHost));
         const float peak=best[winner/rows].score;
-        const float score=brake_score(raw,peak,bonus);
+        const float score=ready ? std::min(raw+18.f,peak+bonus) : brake_score(raw,peak,bonus);
         if(score==raw) return winner;
         HIP_OK(hipMemcpy(p.scores+local,&score,sizeof(score),hipMemcpyHostToDevice));
         ranked=false;
