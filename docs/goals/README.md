@@ -1,8 +1,8 @@
 # Goal map
 
-## Queued research
+## Active research
 
-[D12: long-horizon agentic steering](2026-12-21-nemo-d12.md) — qualitative reference only, no donor distillation; experiments follow D11.
+[D12: long-horizon agentic steering](2026-12-21-nemo-d12.md) — qualitative reference only, no donor distillation; after [D11 closure](https://github.com/0FL01/GCNStrata/commit/1dc816d3).
 
 ## Nemo baseline
 
