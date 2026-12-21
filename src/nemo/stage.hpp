@@ -141,13 +141,13 @@ struct Stage {
     bool segment(const int* tokens,int pos,int n,bool active) {
         const auto& controls=global.model.think;
         const int lo=depth.lo-cuts[device], span=depth.hi-depth.lo+1;
-        if(depth.steer) {
+        if(depth.steer || depth.visits==1) {
             bool on=active;
             for(int t=0;t<n;) {
                 on=controls.active(on,tokens[t]);
                 int end=t+1;
                 while(end<n && controls.active(on,tokens[end])==on) ++end;
-                if(on) translate<<<(end-t)*wide/256,256,0,stream>>>(r+t*wide,direction,depth.steer);
+                if(on && depth.steer) translate<<<(end-t)*wide/256,256,0,stream>>>(r+t*wide,direction,depth.steer);
                 HIP_OK(hipGetLastError());
                 t=end;
             }

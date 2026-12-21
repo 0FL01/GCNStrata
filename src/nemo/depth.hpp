@@ -4,17 +4,24 @@ namespace nemo {
 struct Depth {
     int lo=-1, hi=-1, visits=1;
     bool think=false;
-    float carry=0, gain=0, steer=0;
+    float carry=0, gain=0, steer=0, brake=0;
     int extra() const { return (hi-lo+1)*(visits-1); }
     explicit Depth(const std::string& name,int ctx) {
         if(name=="off") return;
         auto text=name;
+        const auto brake_pos=text.find(":brake:");
         if(auto pos=text.find(":steer:"); pos!=std::string::npos) {
             std::istringstream arg(text.substr(pos+7));
             if(!(arg>>steer) || !(arg>>std::ws).eof() || !std::isfinite(steer) || steer==0 || fabsf(steer)>16)
                 throw std::runtime_error("invalid effort vector scale");
             think=true;
             text.resize(pos);
+        } else if(brake_pos!=std::string::npos) {
+            std::istringstream arg(text.substr(brake_pos+7));
+            if(!(arg>>brake) || !(arg>>std::ws).eof() || !std::isfinite(brake) || brake<0 || brake>4)
+                throw std::runtime_error("expected THINK brake in [0,4]");
+            think=true;
+            text.resize(brake_pos);
         } else if(text.size()>=6 && text.compare(text.size()-6,6,":think")==0) {
             think=true;
             text.resize(text.size()-6);
@@ -24,11 +31,12 @@ struct Depth {
         if(!(in>>lo>>hi>>visits>>carry>>gain) || !(in>>std::ws).eof() || lo<0 || hi<lo || hi>=architecture::cuts.back()
            || visits<1 || visits>4 || !std::isfinite(carry) || !std::isfinite(gain) || fabsf(carry)>2 || fabsf(gain)>3
            || architecture::graph.blocks[lo].device!=architecture::graph.blocks[hi].device)
-            throw std::runtime_error("expected NEMO_LOOP=lo:hi:visits:carry:gain[:think]");
+            throw std::runtime_error("expected NEMO_LOOP=lo:hi:visits:carry:gain[:think|:steer:S|:brake:S]");
         // Stage 1 sees only the primary; siblings restart here from the
         // committed parent. No partial stage ranges or speculative chains.
-        if(think && ((visits!=2 && !(steer && visits==1 && carry==0 && gain==0)) || architecture::graph.blocks[lo].device!=1))
-            throw std::runtime_error("THINK depth requires stage 1 GDP T2");
+        const bool t1=visits==1 && carry==0 && gain==0 && (steer || brake_pos!=std::string::npos);
+        if(think && ((visits!=2 && !t1) || architecture::graph.blocks[lo].device!=1))
+            throw std::runtime_error("THINK depth requires stage 1 GDP T2 or a zero-feedback T1 control");
         // Bound extra KV to one short-context target pair. Both loops stay
         // wholly outside the Pipe3 split stage (14 speculative, 34 verified).
         if(!think && visits==2 && ((lo==14 && hi==17) || (lo==34 && hi==36))) {

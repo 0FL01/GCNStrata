@@ -1,5 +1,7 @@
 // g++ -O3 -std=c++17 tests/nemo_sampling_test.cpp -o nemo_sampling_test
 #include "../src/nemo/sampling.hpp"
+#include "../src/nemo/think.hpp"
+#include <cassert>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -69,7 +71,33 @@ static void check(const std::vector<float>& scores, double temp, double p, int k
                                scores.size(),p,k,min_p,old_us/repeats,new_us/repeats);
 }
 
+static void check_brake() {
+    using namespace nemo;
+    const ThinkTokens ids{10,11,12};
+    int age=-1;
+    for(int id:{7,10,7,8,10}) age=think_age(ids,age,id);
+    assert(age==0);
+    for(int i=1;i<=192;++i) {
+        age=think_age(ids,age,7);
+        assert(age==i);
+        if(i<=32) assert(brake_bonus(age,2.5f)==0);
+    }
+    for(int id:{ids.close,ids.tools,2}) assert(think_age(ids,age,id)==-1);
+    assert(think_age(ids,-1,7)==-1 && brake_bonus(-1,2.5f)==0);
+    assert(brake_bonus(112,2.5f)==1.25f && brake_bonus(50000,2.5f)==2.5f);
+    const float bonus=brake_bonus(age,2.5f);
+    assert(brake_score(4,12,bonus)==4 && brake_score(6,12,bonus)==7.25f);
+    std::vector<float> scores(64,-100);
+    scores[5]=12;
+    scores[ids.close]=brake_score(10,12,bonus);
+    assert(sample_cpu(scores,0,1,0,42,0)==ids.close);
+    check(scores,0.6,0.95,32,42,0.02);
+    scores[ids.close]=brake_score(9,12,bonus);
+    assert(sample_cpu(scores,0,1,0,42,0)==5);
+}
+
 int main(int argc, char**) {
+    check_brake();
     std::mt19937_64 rng(42);
     for (int n:{1,7,256,257,4095,4096,8193}) {
         std::vector<float> scores(n);

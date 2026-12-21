@@ -162,16 +162,16 @@ struct Session : CommittedState, SpeculativeSlots {
     // A derived cache, never a second token cursor. Rewind, RAM restore and
     // SL all discard before replacing IDs. Rebuild lazily after installation.
     size_t phase_prefix=0;
-    bool phase=false;
+    int age=-1;
     bool think_phase() {
         if(!stages[1]->depth.think) return false;
         const auto& ids=stages[1]->global.model.think;
-        while(phase_prefix<tokens.size()) phase=ids.active(phase,tokens[phase_prefix++]);
-        return phase;
+        while(phase_prefix<tokens.size()) age=think_age(ids,age,tokens[phase_prefix++]);
+        return age>=0;
     }
     void discard() {
         phase_prefix=0;
-        phase=false;
+        age=-1;
         if (pipe3) for (int d=0;d<3;++d) stages[d]->flush_spec();
         reset_proposal();
     }
@@ -196,6 +196,11 @@ struct Session : CommittedState, SpeculativeSlots {
         else if (top_buffer) device_winner=top_detail::argmax(stages[3]->logits,top_buffer,stages[3]->stream);
         else materialize();
         tokens.insert(tokens.end(),ids,ids+count);
+        // This is the one publication point for Pipe3 hits, restarts, bulk
+        // prefill and target-only. Restores already own adjusted scores.
+        const float brake=stages[1]->depth.brake;
+        if(brake && think_phase())
+            device_winner=split->brake_close(device_winner,stages[1]->global.model.think.close,brake_bonus(age,brake));
         if (draft_head) draft_head->note(ids,count);
     }
     // One-time warm-up after load: the first integer-path prefill pays ~0.5 s
