@@ -1,5 +1,6 @@
 #pragma once
 #include "session.hpp"
+#include "../diagnostics/margin.hpp"
 namespace nemo {
 // zlib-compatible checksums of the engine's kept token prefix (int32 LE bytes),
 // matching zlib.crc32/zlib.adler32 in the adapter's K command.
@@ -45,7 +46,7 @@ void serve(Session& session) {
     std::cout<<"READY"<<std::endl;
     std::string line;
     Tokens pending;
-    bool prompt_ready=false;
+    bool prompt_ready=false, fresh_margin=false;
     bool args_saved=false; // one argument checkpoint per reply
     int reused=0;
     double replay_ms=0;
@@ -55,6 +56,11 @@ void serve(Session& session) {
     while (input.line(line,[&]{ram.maintain();})) {
         std::istringstream in(line); std::string cmd; in>>cmd;
         if (cmd=="Q" && end(in)) break;
+        const bool direct_prompt=cmd=="P";
+        if (std::exchange(fresh_margin,false) && cmd=="U" && end(in)) {
+            std::cout<<margin_report(session)<<std::endl;
+            continue;
+        }
         // V count LF, then count little-endian (int32 position, float32[3072]) records.
         // Only the trusted adapter writes this pipe. Fail closed on framing errors.
         if (cmd=="M" && end(in) && prompt_ready && ram.limit) {
@@ -204,6 +210,8 @@ void serve(Session& session) {
             bool finished=session.advance(pending);
             replay_ms+=1000*snapshot::elapsed(start);
             if (finished) {
+                fresh_margin=state_test && direct_prompt && !reused && !ram.limit && session.split &&
+                    pending.size()<=size_t(std::min(1024,session.chunk));
                 ram.completed=int(pending.size());
                 prompt_ready=true;
                 pending.clear();

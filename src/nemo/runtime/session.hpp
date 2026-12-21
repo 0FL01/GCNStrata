@@ -26,6 +26,7 @@ struct Session : CommittedState, SpeculativeSlots {
     int ctx;
     std::array<std::unique_ptr<Stage>,4> stages;
     int chunk=8192, micro=tile_rows;
+    int margin_row=-1; // final tile row; consumable only immediately after a cold P
     double* cdf_host=nullptr;
     std::unique_ptr<SplitHead> split;
     std::unique_ptr<DraftHead> draft_head;

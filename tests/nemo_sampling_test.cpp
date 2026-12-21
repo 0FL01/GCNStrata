@@ -1,5 +1,6 @@
 // g++ -O3 -std=c++17 tests/nemo_sampling_test.cpp -o nemo_sampling_test
 #include "../src/nemo/sampling.hpp"
+#include "../src/nemo/diagnostics/margin_pair.hpp"
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -70,6 +71,20 @@ static void check(const std::vector<float>& scores, double temp, double p, int k
 }
 
 int main(int argc, char**) {
+    using nemo::MarginPair;
+    std::vector<float> logits(262144,-7.f);
+    logits[2]=logits[65536]=logits[262143]=1.f;
+    MarginPair tied(logits);
+    if (tied.a!=2 || tied.b!=65536) return 1;
+    logits.back()=1.5f;
+    MarginPair pair(logits);
+    if (pair.a!=262143 || pair.b!=2) return 1;
+    const double dal=MarginPair::gap(0.01f,1.f);
+    std::istringstream in(pair.report(.5,dal,0));
+    int a,b; double x,y,z; std::string extra;
+    if (!(in>>a>>b>>x>>y>>z) || (in>>extra) || a!=pair.a || b!=pair.b || x!=.5 || y!=dal || z!=0) return 1;
+    logits[9]=std::numeric_limits<float>::quiet_NaN();
+    try { MarginPair invalid(logits); return 1; } catch (const std::runtime_error&) {}
     std::mt19937_64 rng(42);
     for (int n:{1,7,256,257,4095,4096,8193}) {
         std::vector<float> scores(n);
