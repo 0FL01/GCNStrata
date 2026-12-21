@@ -15,6 +15,7 @@ int main(int argc,char** argv) try {
     // exit (KFD reclaims them) instead of seconds of explicit frees. Lab timing
     // reports print from destructors, so keep the orderly path for them.
     if (!session.time_chain) {
+        session.report_consent();
         // The Lookahead destructor's final counters (speculation.py checks them).
         std::cerr<<"GD checks="<<session.checks<<" dis="<<session.dis<<" wins="<<session.wins<<" kept="<<session.kept<<"\n";
         if (nemo::state_test) std::cerr<<"ac_copies="<<session.copies<<'\n';
