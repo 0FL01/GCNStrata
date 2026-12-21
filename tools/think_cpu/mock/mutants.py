@@ -20,6 +20,7 @@ EDITS = [
     ('gdp_split.hpp', 'if (!q || std::atoi(q)<min_queues)', 'if (!defect("shared-queues") && (!q || std::atoi(q)<min_queues))'),
     ('block.hpp', 'HIP_OK(hipStreamWaitEvent(s,assist->done,0));', 'if (!defect("split-no-join")) HIP_OK(hipStreamWaitEvent(s,assist->done,0));'),
     ('stage.hpp', '"blk."+std::to_string(b->idx)+".gdp_k.weight"', '"blk."+std::to_string(b->idx==22 && defect("split-wrong-bank") ? 23 : b->idx)+".gdp_k.weight"'),
+    ('gdp.hpp', 'const float* from = speculative ? read_matrix : matrix;', 'const float* from = speculative && !defect("step-wrong-bank") ? read_matrix : matrix;'),
 ]
 for f, a, b in EDITS:
     p = f'{d}/src/nemo/{f}'; s = open(p).read(); assert s.count(a) >= 1, (f, a); open(p, 'w').write(s.replace(a, b, 1))
@@ -33,7 +34,10 @@ alone = {k: v for k, v in sp.items() if k != 'NEMO_REMOTE_ROUTE'}
 cfg.update({'split-all': dict(sp), 'split-restart': dict(sp, NEMO_SPLIT_GDP='restart'), 'split-alone': dict(alone), 'split-alone-restart': dict(alone, NEMO_SPLIT_GDP='restart')})
 for m in ('split-no-request-wait', 'split-no-reply-wait', 'split-no-join', 'split-wrong-bank'): cfg[m] = dict(sp, SEEDED_DEFECT=m)
 cfg['split-shared-queues'] = dict(sp, SEEDED_DEFECT='shared-queues', GPU_MAX_HW_QUEUES='1')
-good = ('reference', 'no-defect', 'shared-queues', 'split-all', 'split-restart', 'split-alone', 'split-alone-restart', 'split-shared-queues')
+local = dict(NEMO_PROFILE='t2-think', _exe=exe)
+cfg.update({'step-64': dict(local, NEMO_GDP_STEP='64'), 'step-32-out': dict(local, NEMO_GDP_STEP='32', NEMO_GDP_OUT='2'), 'step-16': dict(local, NEMO_GDP_STEP='16')})
+cfg['step-wrong-bank'] = dict(local, NEMO_GDP_STEP='16', SEEDED_DEFECT='step-wrong-bank')
+good = ('reference', 'no-defect', 'shared-queues', 'split-all', 'split-restart', 'split-alone', 'split-alone-restart', 'split-shared-queues', 'step-64', 'step-32-out', 'step-16')
 r = subprocess.run([sys.executable, '-B', here+'/replay.py', clean, work+'/run', json.dumps(cfg)], capture_output=True, text=True)
 print(r.stdout, r.stderr[-1500:])
 state = {l.split()[1].rstrip(':'): l.split()[0] for l in r.stdout.splitlines() if l[:4] in ('PASS', 'FAIL')}

@@ -128,7 +128,7 @@ void execute(const Kernel& k,const std::vector<Arg>& a,dim3 g,int dev) {
         Acc c("hist"); c.r(P(1)); c.r(P(0)); c.r(F(0,QKV_TAIL)); st(a[tmpl("true")?10:1].p,c.out()); Acc d("prep"); d.v(c.out()); d.w(P(2)); st(P(0),d.out()); for (int j:{5,6}) { Acc e("gate"); e.r(P(j)); st(P(j),e.out(j)); } return; }
     if (base("finish_history")) { long n=a[2].i; u64 chain=ld(P(0)); for (long t=0;t<n;++t) { Acc c("hist"); c.v(chain); c.v(ld(F(1,t*W1))); c.v(ld(F(1,n*W1+t*3*W1))); chain=c.out(); } st(P(0),chain); return; }
     if (base("recur")) { u64 x=ld(P(0)); for (long t=0;t<a[5].i;++t) { Acc c("state"); c.v(x); c.r(F(1,t*16896)); c.r(F(2,t*24)); c.r(F(3,t*72)); x=c.out(); st(F(4,t*1536),c.out(1)); } st(P(0),x); return; }
-    if (base("quad_step")) { Acc c("state"); c.r(P(0)); c.r(P(1)); c.r(P(2)); c.r(P(3)); st(P(5),c.out()); Acc d("gn"); d.v(c.out(1)); d.r(P(6)); d.w(P(7)); st(P(4),d.out()); return; }
+    if (base("quad_step")||base("head_step")) { Acc c("state"); c.r(P(0)); c.r(P(1)); c.r(P(2)); c.r(P(3)); st(P(5),c.out()); Acc d("gn"); d.v(c.out(1)); d.r(P(6)); d.w(P(7)); st(P(4),d.out()); return; }
     if (base("gate_norm")) { for (unsigned t=0;t<g.x/24;++t) { Acc d("gn"); d.r(F(0,t*1536)); d.r(F(1,t*1536)); d.w(P(2)); st(F(0,t*1536),d.out()); } return; }
     if (base("store")) { const long cs=tmpl("<true")?132:256; char* b; { std::lock_guard<std::mutex> l(mem_lock); b=find(a[5].p).first; }
         for (unsigned t=0;t<g.y;++t) { const u64 pos=((float*)a[5].p-(float*)b)/cs+t; Acc c("kv"); c.r(F(0,t*256)); c.r(F(2,t*128)); c.w(P(3)); c.pos=(c.pos&FLAG)|std::max(c.pos&POSM,pos); st(F(5,t*cs),c.out()); st(F(6,t*64),c.out(1)); } return; }

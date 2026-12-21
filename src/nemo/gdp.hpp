@@ -162,6 +162,12 @@ struct GDP {
     const void *wq, *wk, *wv, *wd, *wb, *wg, *wo;
     const float *cq, *ck, *cv, *a_log, *dt_bias, *norm;
     float *qkv, *decay, *beta, *gate, *output, *history, *matrix;
+    // Lab, single-token decode only and bitwise neutral. step_rows: head_step
+    // rows per CTA, 0 = quad_step. out_prefetch: request the output weights
+    // before encoding the input. The step probe switches both between arms.
+    int step_rows = gdp_detail::lab_value("NEMO_GDP_STEP", {16, 32, 64});
+    int out_prefetch = gdp_detail::lab_value("NEMO_GDP_OUT", {2});
+    unsigned* counter; // finished CTAs per head, zero between launches
 
     // Only speculative single-row launches write the inactive bank.
     bool speculative = false;
@@ -212,6 +218,7 @@ struct GDP {
         beta = l.alloc(steps * heads);
         gate = l.alloc(nv);
         output = l.alloc(nv);
+        counter = reinterpret_cast<unsigned*>(l.alloc(heads));
         history = l.state(3 * channels);
         matrix = l.state(nv * dk);
         scratch = l.workspace(tile_rows * (2 * channels + heads + steps * heads + nv));
@@ -240,9 +247,20 @@ struct GDP {
                 qkv, history, cq, ck, cv, decay, beta, a_log, dt_bias, nullptr, nullptr);
         }
         // Four rows per wave, with gate normalization in the same kernel.
-        quad_step<<<heads,1024,0,s>>>(speculative ? read_matrix : matrix, qkv, decay, beta, output,
-                                      speculative ? next_matrix : matrix, gate, norm);
-        q8(wo, output, y, nv, 3072, s);
+        const float* from = speculative ? read_matrix : matrix;
+        float* to = speculative ? next_matrix : matrix;
+        switch (step_rows) {
+            case 64: step<64>(from, to, s); break;
+            case 32: step<32>(from, to, s); break;
+            case 16: step<16>(from, to, s); break;
+            default: quad_step<<<heads,1024,0,s>>>(from, qkv, decay, beta, output, to, gate, norm);
+        }
+        if (out_prefetch) q8i::launch_prefetch<nv / 32, 4, 2>(wo, output, y, 3072, s);
+        else q8(wo, output, y, nv, 3072, s);
+    }
+    template<int Rows> void step(const float* from, float* to, hipStream_t s) {
+        using namespace gdp_detail;
+        head_step<Rows><<<nv / Rows, 16 * Rows, 0, s>>>(from, qkv, decay, beta, output, to, gate, norm, counter);
     }
 
     void batch(const float* x, float* y, int /*pos*/, int n, hipStream_t s) {
