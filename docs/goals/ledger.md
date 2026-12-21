@@ -897,3 +897,11 @@ Fixed 15–17 mixes the change in input with the change in write. Expert-only re
 ### H-Nemo-mixer transfer — dev speed gain fails on both other banks (D11)
 
 [H5 4×MI50, two 8-task banks, original seeds](https://github.com/0FL01/strata-mi50-lain/blob/a4ba44c/artifacts/nemo-d11-20261221/README.md#gdp18-transfer-and-paired-effort-compression). Disabled GDP18 matches historical D10 outcomes and MTP. T2 13/16 and 14/16 vs off 12 and 14, but +16.38/+4.25% joint TTCR vs off, +31.08/+8.79% vs tuned T1. `tiles` low is a completed wrong→right, not cutoff relief. T1 loses `mapping` max. Validate the existing fixed seed plan rather than retuning. Separately, learned paired-effort block-16 T2 loses `tiles` max to a cut at both gains. All learned maps increase seconds/solve. Reject this readout as a shortcut; revisit only with a different objective than paired cue-state fit.
+
+### H-Nemo-noise-coupling — shared Gumbel improves short MTP within G (D11)
+
+- Verdict: partial. [H5 dev on 4×MI50](https://github.com/0FL01/strata-mi50-lain/blob/e4463f2/artifacts/nemo-d11-20261221/README.md#same-target-different-proposals) G target, 5570 IDs, D/J match. Same proposal temperature 1, independent → shared +4.63 pp and −4.33% fenced. Best of three shared amplitudes .75 vs greedy +2.27 pp, −2.00% fenced. Different target seed semantics from D10 S; no production speed claim. Replicate on bilingual transfer, with matched independent noise, both efforts. Revisit as a separate systems change, not evidence for extra depth.
+
+### H-Nemo-secants and centered closure — different counters to simple tuning (D11)
+
+- Verdict: partial. [H5 4×MI50](https://github.com/0FL01/strata-mi50-lain/blob/e4463f2/artifacts/nemo-d11-20261221/README.md#moving-the-expert-input-vs-evaluating-it-twice). At ×4 midpoint replaces two expert writes on selected holdout; same solves but −4.24 vs −12.38% for actual depth relative to ramp. At ×1 routed −10% loses on validation (+9.32% TTCR vs off), light feedback slower than plain steering (+2.57%). Do not repeat scalar search. Centered exit +2/1 −8.65% vs off, −10.84% vs +2, largely on two max solves. Require full hard controls before any depth claim.
