@@ -141,8 +141,7 @@ struct Stage {
         else depth_output<<<n*wide/256,256,0,stream>>>(row,b.visit==1?entry:first_out,depth.gain,b.visit==1);
         HIP_OK(hipGetLastError());
     }
-    // A counterfactual shortcut uses the same block-12 router and experts
-    // before the primary overwrites their scratch. No additional GDP write.
+    // Revisit only the block-12 shortcut, conditioned on its own write.
     // Only split this block: downstream DSA still receives the whole tile.
     int adapt(const int* tokens,int pos,int n,int age) {
         const auto& controls=global.model.think;
@@ -161,25 +160,33 @@ struct Stage {
             }
             int count=end-t;
             float* row=r+t*wide;
-            const float* route=count==1 ? moe.routed : moe.scratch->h;
             if(late) {
-                ramp_input<<<count*wide/256,256,0,stream>>>(row,entry,direction,start,-depth.steer,depth.carry);
+                ramp_input<<<count*wide/256,256,0,stream>>>(row,entry,direction,start,-depth.steer);
                 HIP_OK(hipGetLastError());
+            }
+            b.run(row,pos+t,count,stream,count==1?fork.get():nullptr,count==1?fused():nullptr);
+            // finish joined the fork; consume any deferred routed write before
+            // reusing routed (one row) or the first count*width of scratch->h.
+            const bool refine=late && (entry || depth.gain!=0);
+            if(n>1 || refine) flush(row,pending,stream);
+            if(refine) {
+                const float* route=count==1 ? moe.routed : moe.scratch->h;
                 if(entry) {
+                    move_rows(first_out,route,size_t(count)*width,hipMemcpyDeviceToDevice,stream);
+                    route_feedback<<<count,256,0,stream>>>(entry,first_out,b.ffn->write,depth.carry);
+                    HIP_OK(hipGetLastError());
                     wide_input(entry,b.sc_read,b.sc_gain,b.shortcut,stream,count);
                     if(count==1) moe.route(b.shortcut,stream);
                     else moe.batch_route(b.shortcut,count,stream);
                     HIP_OK(hipGetLastError());
-                    move_rows(first_out,route,size_t(count)*width,hipMemcpyDeviceToDevice,stream);
                 }
-            }
-            // Block::step records fork.ready on this stream after the probe
-            // copy. finish joins the primary route before flush consumes it.
-            b.run(row,pos+t,count,stream,count==1?fork.get():nullptr,count==1?fused():nullptr);
-            if(n>1 || (late && entry)) flush(row,pending,stream);
-            if(late && entry && depth.gain!=0) {
-                route_response<<<count*width/256,256,0,stream>>>(row,route,first_out,b.ffn->write,depth.gain);
-                HIP_OK(hipGetLastError());
+                // Run the full revisit for both null controls but leave the
+                // primary result untouched, independent of reroute roundoff.
+                if(depth.gain!=0 && (!entry || depth.carry!=0)) {
+                    route_response<<<count*width/256,256,0,stream>>>(row,entry?first_out:route,entry?route:nullptr,
+                                                                  b.ffn->write,depth.gain);
+                    HIP_OK(hipGetLastError());
+                }
             }
             t=end;
         }
