@@ -907,6 +907,7 @@ Fixed 15–17 mixes the change in input with the change in write. Expert-only re
 ### H-Nemo-secants and centered closure — different counters to simple tuning (D11)
 
 - Verdict: partial. [H5 4×MI50](https://github.com/0FL01/strata-mi50-lain/blob/e4463f2/artifacts/nemo-d11-20261221/README.md#moving-the-expert-input-vs-evaluating-it-twice). At ×4 midpoint replaces two expert writes on selected holdout; same solves but −4.24 vs −12.38% for actual depth relative to ramp. At ×1 routed −10% loses on validation (+9.32% TTCR vs off), light feedback slower than plain steering (+2.57%). Do not repeat scalar search. Centered exit +2/1 −8.65% vs off, −10.84% vs +2, largely on two max solves. Require full hard controls before any depth claim.
+- Centered exit rejected after [replication](https://github.com/0FL01/strata-mi50-lain/blob/59b3d8f/artifacts/nemo-d11-20261221/README.md#centered-think-closure-did-not-replicate). Same solves and cuts across arms, +0.96% joint vs +2 alone on holdout, −0.15% on hard. +2 saves 861 of 908 IDs on hard; all 14 cuts unchanged even vs off. No indication a second dense read improves over this simple prior. Revisit only with a different intervention point or verified utility of closing at that point, not another bias scan.
 
 ### H-Nemo-depth deadline price — lower max cost only by avoiding cuts (D11)
 
