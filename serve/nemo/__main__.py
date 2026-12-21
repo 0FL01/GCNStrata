@@ -46,7 +46,10 @@ def verify_inputs(model, steering):
         if not os.path.isfile(path):
             raise ValueError('missing profile input')
         with open(path, 'rb') as file:
-            if hashlib.file_digest(file, 'sha256').hexdigest() != expected:
+            digest = hashlib.sha256()
+            while block := file.read(4 << 20):
+                digest.update(block)
+            if digest.hexdigest() != expected:
                 raise ValueError('unqualified profile input')
 
 

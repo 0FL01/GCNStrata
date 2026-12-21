@@ -27,7 +27,7 @@ class ProfileTests(HttpFixture):
 
     def test_strict_profile(self):
         self.assertEqual(self.parse({}), self.parse({'profile': 'off'}))
-        with patch('hashlib.file_digest') as digest:
+        with patch.object(service, 'verify_inputs') as digest:
             for fields in [dict(profile='t1'), dict(steering=None), dict(profile='off', steering=str(self.vector)),
                            *(dict(self.active, profile=x) for x in ('T1', 'think', False, [], None)),
                            *(dict(self.active, steering=x) for x in ('relative', '//a', '/a/../b', None, 1))]:

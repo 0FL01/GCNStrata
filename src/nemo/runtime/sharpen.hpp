@@ -2,7 +2,7 @@
 // Included inside nemo. D12 sampling policy lives only in the command loop,
 // never in a checkpoint, target score buffer, or speculative proposal.
 namespace d12 {
-// Host-only tips (prefill, checkpoints). No dependence on device_winner.
+// Only for special tiles (including subnormals), regardless of ownership.
 inline double host_margin(const std::vector<float>& scores) {
     double first=-__builtin_inf(), second=first;
     for(double x:scores) {
@@ -25,11 +25,26 @@ struct Sharpen {
 
     int sample(Session& s,double temp,double p,int k,uint64_t seed,double min_p) {
         if(omega<0) return s.sample(temp,p,k,seed,min_p);
-        // Y may have just been enabled on a projection made while off.
-        // Do not overwrite its ranked host shortlist on a late measurement.
-        if(s.device_winner>=0 && s.split->margin<0) {
+        // A restored checkpoint owns host logits. Recreate the projection
+        // *scores*, not hidden state, and use the exact same tiled reduction
+        // as a live draw. Serial CPU mass can round across a top-p boundary.
+        // Never consult a stale shortlist or change draft buffers.
+        if(s.device_winner<0) {
+            auto& head=*s.split;
+            head.ranked=false;
+            head.margin=-1;
+            for(int d=0;d<4;++d) {
+                HIP_OK(hipSetDevice(d));
+                auto& part=head.part[d];
+                HIP_OK(hipMemcpyAsync(part.scores,s.scores.data()+d*head.rows,head.rows*sizeof(float),
+                                      hipMemcpyHostToDevice,part.stream));
+            }
+            // measure synchronizes all four streams before scores may change.
+            s.device_winner=head.measure<2>(nullptr);
+        } else if(s.split->margin<0) {
+            // Y was just enabled. Preserve the existing ranked shortlist.
             int winner=s.split->measure<2>(nullptr);
-            if(winner<0) s.materialize(); // subnormals: dense CPU path
+            if(winner<0) s.materialize();
             else if(winner!=s.device_winner) throw std::runtime_error("D12 winner mismatch");
         }
         const bool gpu=s.device_winner>=0;
