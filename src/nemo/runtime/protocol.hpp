@@ -1,5 +1,6 @@
 #pragma once
 #include "session.hpp"
+#include "../contrast.hpp"
 namespace nemo {
 // zlib-compatible checksums of the engine's kept token prefix (int32 LE bytes),
 // matching zlib.crc32/zlib.adler32 in the adapter's K command.
@@ -41,7 +42,9 @@ bool number(std::istringstream& in, T& value) {
 #include "../ram_cache.hpp"
 #include "../command_input.hpp"
 #include "steering.hpp"
+#include "paired.hpp"
 void serve(Session& session) {
+    std::unique_ptr<Paired> paired;
     RamCache ram(session);
     enable_steering(session,ram);
     std::cout<<"READY"<<std::endl;
@@ -59,6 +62,12 @@ void serve(Session& session) {
         if (cmd=="Q" && end(in)) break;
         const bool can_select=std::exchange(after_reset,false);
         int row=std::exchange(cold_edge_row,-1);
+        if(paired && paired->active) { paired->step(session,cmd,in); continue; }
+        if(cmd=="O" && end(in) && prompt_ready && pending.empty() && !ram.limit && state_test) {
+            if(!paired) paired=std::make_unique<Paired>();
+            paired->begin(session);
+            std::cout<<"OK "<<session.tokens.size()<<std::endl; continue;
+        }
         if(session.plan && (cmd=="U" || cmd=="W" || cmd=="A" || cmd=="G")) {
             if(!pending.empty()) throw std::runtime_error("D12 command during prefill");
             steering_command(session,input,cmd,in);
