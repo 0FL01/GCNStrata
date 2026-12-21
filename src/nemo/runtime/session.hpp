@@ -31,7 +31,8 @@ struct Session : CommittedState, SpeculativeSlots {
     uint64_t probes=0, near_exits=0, raised=0, lowered=0;
     void exit_stats() {
         if(exit_policy.enabled && std::getenv("NEMO_EXIT_STATS"))
-            std::cerr<<recipe<<" probes="<<probes<<" near="<<near_exits<<" raised="<<raised<<" lowered="<<lowered<<'\n';
+            std::cerr<<recipe<<" probes="<<probes<<" opportunities="<<near_exits
+                     <<" activated="<<(raised+lowered)<<" raised="<<raised<<" lowered="<<lowered<<'\n';
         probes=near_exits=raised=lowered=0;
     }
     int cut=architecture::split2;
@@ -44,7 +45,6 @@ struct Session : CommittedState, SpeculativeSlots {
             const auto& ids=stages[3]->global.model.think;
             if(!split || ids.open<0 || ids.close<0 || ids.close>=vocab || ids.tools<0)
                 throw std::runtime_error("exit requires split head and THINK tokens");
-            if(policy.mix) split->prepare_exit(*stages[3]);
         }
         if(depth.brake && !split_head) throw std::runtime_error("THINK brake requires the split target head");
         cut=architecture::split2;
@@ -224,14 +224,14 @@ struct Session : CommittedState, SpeculativeSlots {
                 return brake_score(raw,peak,bonus);
             });
         }
-        if(exit_policy.enabled && think_phase() && exit_policy.probe(age,device_winner,close)) {
+        if(exit_policy.enabled && think_phase() && exit_policy.probe(age,device_winner)) {
             ++probes;
             device_winner=split->adjust_close(device_winner,close,[&](float raw,float peak) {
                 if(!exit_policy.near(raw,peak)) return raw;
                 ++near_exits;
-                const float second=exit_policy.mix ?
-                    split->second_close(*stages[3],(count-1)%step,state_test?&raw:nullptr) : raw;
-                const float score=exit_policy.correct(raw,second);
+                const float margin=exit_policy.mix ?
+                    split->exit_margin(*stages[3],(count-1)%step,device_winner,close,raw,peak,state_test) : raw-peak;
+                const float score=exit_policy.correct(raw,peak,margin);
                 raised+=score>raw;
                 lowered+=score<raw;
                 return score;

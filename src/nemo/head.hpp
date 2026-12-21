@@ -31,7 +31,7 @@ struct SplitHead {
             p.picks=static_cast<top_detail::Best*>(pool.reserve(topk_detail::scratch_bytes(rows)));
             HIP_OK(hipStreamCreateWithFlags(&p.stream,hipStreamNonBlocking));
         }
-        HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),width*4+4*sizeof(*best),hipHostMallocPortable));
+        HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),(width+2)*sizeof(float)+4*sizeof(*best),hipHostMallocPortable));
         best=reinterpret_cast<top_detail::Best*>(pinned+width);
     }
     ~SplitHead() {
@@ -107,49 +107,59 @@ struct SplitHead {
         HIP_OK(hipMemcpyAsync(best+d,result,sizeof(*best),hipMemcpyDeviceToHost,p.stream));
     }
 
-    // Four consecutive output rows are the smallest native streamed wave.
-    // Keep just that group on GPU 3, with exactly the target pair layout.
-    const plane_detail::Pair* exit_rows=nullptr;
-    void prepare_exit(Stage& last) {
+    // Project exactly two selected logits on their original weight shards.
+    // The full projection has joined; input and reduction scratch are dead,
+    // but scores, best and the optional host shortlist remain authoritative.
+    float exit_margin(Stage& last,int row,int winner,int close,float raw,float peak,bool verify_first) {
         static_assert(architecture::cuts.back()==44 &&
                       architecture::graph.blocks[43].mixer==architecture::Mixer::Dense);
-        if(exit_rows) return;
-        last.select();
-        auto& model=last.global.model;
-        constexpr size_t row=width/32*sizeof(QBlock);
-        auto* raw=static_cast<const unsigned char*>(model.data("output.weight"));
-        auto* w=last.global.reserve(4*row);
-        HIP_OK(hipMemcpy(w,raw+(model.think.close&~3)*row,4*row,hipMemcpyHostToDevice));
-        repack_plane(w,4*row,width,4);
-        exit_rows=static_cast<const plane_detail::Pair*>(w);
-    }
-    float second_close(Stage& last,int row,const float* check_first) {
-        // Stage 3 has finished the last microtile and all MTP workers have
-        // joined. Its residual is scratch; hidden and previous stay at T1.
-        last.select();
         auto& b=*last.blocks.back();
         auto s=last.stream;
         float* r=last.r+row*wide;
-        auto project=[&](float* host) {
+        float* pair=reinterpret_cast<float*>(best+4);
+        auto project=[&] {
             wide_input(r,last.read,last.gain,b.x,s,1);
-            constexpr int cols=width/8;
-            auto* scales=plane_detail::scale_tail(exit_rows,4,cols);
-            auto* x=reinterpret_cast<const plane_detail::Inputs*>(b.x);
-            plane_detail::streamed<cols><<<1,64,0,s>>>(exit_rows,scales,x,b.y);
-            HIP_OK(hipGetLastError());
-            HIP_OK(hipMemcpyAsync(host,b.y+(last.global.model.think.close&3),sizeof(float),hipMemcpyDeviceToHost,s));
+            HIP_OK(hipMemcpyAsync(pinned,b.x,width*sizeof(float),hipMemcpyDeviceToHost,s));
+            HIP_OK(hipStreamSynchronize(s));
+            for(int i=0;i<2;++i) {
+                const int id=i?winner:close, d=id/rows;
+                auto& p=part[d];
+                HIP_OK(hipSetDevice(d));
+                if(!i || d!=close/rows)
+                    HIP_OK(hipMemcpyAsync(p.input,pinned,width*sizeof(float),hipMemcpyHostToDevice,p.stream));
+                // Offset both planes to the native four-row wave, not to
+                // the start of the individual token's quantized row.
+                constexpr int cols=width/8;
+                const int offset=((id%rows)&~3)/2*cols;
+                auto* q=static_cast<const plane_detail::Pair*>(p.w);
+                auto* scales=plane_detail::scale_tail(q,rows,cols);
+                auto* x=reinterpret_cast<const plane_detail::Inputs*>(p.input);
+                auto* out=reinterpret_cast<float*>(p.picks);
+                plane_detail::streamed<cols><<<1,64,0,p.stream>>>(q+offset,scales+offset/4,x,out);
+                HIP_OK(hipGetLastError());
+                HIP_OK(hipMemcpyAsync(pair+i,out+(id&3),sizeof(float),hipMemcpyDeviceToHost,p.stream));
+            }
+            for(int d:{close/rows,winner/rows}) {
+                HIP_OK(hipSetDevice(d));
+                HIP_OK(hipStreamSynchronize(part[d].stream));
+                if(close/rows==winner/rows) break;
+            }
+            last.select();
         };
-        // In state-test mode verify the last-row selection, output norm,
-        // packed group and wave reduction against the real T1 projection.
-        if(check_first) project(pinned+1);
+        last.select();
+        if(verify_first) {
+            project();
+            if(pair[0]!=raw || pair[1]!=peak) throw std::runtime_error("transition projection mismatch");
+        }
+        // Revisit only the final dense sublayer on dead residual scratch.
+        // The committed hidden and the draft's previous input stay at T1.
         b.ffn->input(r,b.x,s,1);
         b.dense->run(b.x,b.y,s);
         b.ffn->add(r,b.y,s,1);
-        project(pinned);
-        HIP_OK(hipStreamSynchronize(s));
-        if(check_first && *check_first!=pinned[1]) throw std::runtime_error("exit projection mismatch");
-        if(!std::isfinite(*pinned)) throw std::runtime_error("nonfinite second close score");
-        return *pinned;
+        project();
+        const float margin=pair[0]-pair[1];
+        if(!std::isfinite(margin)) throw std::runtime_error("nonfinite transition margin");
+        return margin;
     }
     // Projection has fenced every shard. Read just the control logit, and
     // write through to the canonical device scores only if it changes. An

@@ -102,18 +102,23 @@ static void check_exit() {
         try { ExitPolicy p(invalid); assert(false); } catch(const std::runtime_error&) {}
     }
     const ExitPolicy off("off"), t1("exit:1:0"), t2("exit:1:0.5"), reverse("exit:0:-1");
-    assert(!off.probe(32,5,11));
-    for(auto policy:{t1,t2}) {
-        assert(!policy.probe(-1,5,11) && !policy.probe(31,5,11));
-        assert(policy.probe(32,5,11) && !policy.probe(32,11,11));
-        assert(policy.near(6,12) && !policy.near(5.99f,12));
+    const ExitPolicy cost("exit:0:2"), pure("exit:0:1");
+    assert(!off.probe(48,1000));
+    for(auto policy:{t1,t2,cost}) {
+        assert(!policy.probe(-1,1000) && !policy.probe(47,1000));
+        assert(policy.probe(48,1000) && !policy.probe(48,999));
+        assert(policy.near(0,12) && !policy.near(-0.01f,12));
     }
-    assert(t1.correct(10,14)==11 && t2.correct(10,14)==13);
-    assert(t2.correct(10,30)==14 && t2.correct(10,-10)==6 && reverse.correct(10,13)==7);
+    assert(t1.correct(10,12,2)==11 && t2.correct(10,12,2)==13);
+    assert(t2.correct(10,12,30)==14 && t2.correct(10,12,-30)==6);
+    assert(cost.correct(10,12,3)==10 && reverse.correct(10,12,1)==7);
+    // Common-mode movement cancels; even a rising close can lose ground.
+    assert(pure.correct(10,12,15-17)==10 && pure.correct(10,12,15-19)==8);
+    assert(pure.correct(10,12,9-10)==11);
     std::vector<float> scores(64,-100);
     scores[5]=12;
     for(auto policy:{t1,t2}) {
-        scores[11]=policy.correct(10,14);
+        scores[11]=policy.correct(10,12,2);
         assert(sample_cpu(scores,0,1,0,42,0)==(policy.mix ? 11 : 5));
         check(scores,0.6,0.95,32,42,0.02);
     }

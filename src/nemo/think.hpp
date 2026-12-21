@@ -41,14 +41,17 @@ struct ExitPolicy {
         std::istringstream in(name.substr(5));
         char sep;
         if(!(in>>bias>>sep>>mix) || sep!=':' || !(in>>std::ws).eof() ||
-           !std::isfinite(bias) || !std::isfinite(mix) || std::abs(bias)>4 || std::abs(mix)>1)
-            throw std::runtime_error("expected exit:bias[-4,4]:mix[-1,1]");
+           !std::isfinite(bias) || !std::isfinite(mix) || std::abs(bias)>4 || (std::abs(mix)>1 && mix!=2))
+            throw std::runtime_error("expected exit:bias[-4,4]:mix[-1,1] or 2 (cost control)");
         enabled=true;
     }
-    bool probe(int age,int winner,int close) const { return enabled && age>=32 && winner!=close; }
-    bool near(float raw,float peak) const { return peak-raw<=6.f; }
-    float correct(float raw,float second) const {
-        return raw+std::clamp(bias+mix*(second-raw),-4.f,4.f);
+    // Tekken reserves [0,1000) for controls. Leave any control winner alone.
+    bool probe(int age,int winner) const { return enabled && age>=48 && winner>=1000; }
+    bool near(float raw,float peak) const { return peak-raw<=12.f; }
+    float correct(float raw,float peak,float margin) const {
+        if(mix==2) return raw+bias; // pay for T2, ignore its vote
+        const float vote=margin-(raw-peak);
+        return raw+std::clamp(bias+mix*vote,-4.f,4.f);
     }
 };
 } // namespace nemo
