@@ -151,11 +151,11 @@ struct Stage {
         for(int t=0;t<n;) {
             age=controls.age(age,tokens[t]);
             const int start=age;
-            const bool late=start>64;
+            const bool late=start>Depth::protected_prefix;
             int end=t+1;
             while(end<n) {
                 int next=controls.age(age,tokens[end]);
-                if((next>64)!=late) break;
+                if((next>Depth::protected_prefix)!=late) break;
                 age=next;
                 ++end;
             }

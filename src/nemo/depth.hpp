@@ -5,6 +5,10 @@ struct Depth {
     int lo=-1, hi=-1, visits=1;
     bool think=false;
     float carry=0, gain=0, steer=0;
+    // Age includes the opener. Never derive this from request limits: the
+    // same input must resume identically under different continuation caps.
+    static constexpr int protected_prefix=768;
+    static constexpr int rise=256;
     bool adaptive() const { return steer<0; }
     int extra() const { return (hi-lo+1)*(visits-1); }
     explicit Depth(const std::string& name,int ctx) {
@@ -49,11 +53,11 @@ __global__ void translate(float* r,const float* delta,float scale) {
     int i=blockIdx.x*256+threadIdx.x;
     r[i]+=scale*delta[i%wide];
 }
-// Leave the first 64 IDs alone, then ramp over 128 IDs. The probe
+// Leave short thoughts alone. Change only the tail of each open span. The probe
 // changes only the shortcut input, never the main GDP or shared expert.
 __global__ void ramp_input(float* r,float* probe,const float* delta,int age,float scale,float carry) {
     int i=blockIdx.x*256+threadIdx.x;
-    float ramp=fminf(1.f,(age+int(i/wide)-64)*(1.f/128));
+    float ramp=fminf(1.f,(age+int(i/wide)-Depth::protected_prefix)*(1.f/Depth::rise));
     float shift=(scale*ramp)*delta[i%wide];
     float v=r[i]+shift;
     r[i]=v;
