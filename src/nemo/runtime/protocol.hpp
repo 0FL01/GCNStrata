@@ -211,18 +211,30 @@ void serve(Session& session) {
             } else std::cout<<"MORE "<<session.tokens.size()<<std::endl;
             continue;
         }
-        if (cmd=="S" && prompt_ready && !session.tokens.empty() && int(session.tokens.size())<session.ctx) {
-            double temp,p,min_p=0; int k; uint64_t seed;
-            if (number(in,temp) && number(in,p) && number(in,k) && number(in,seed) &&
+        // F <commit-id> <seed> <min_p>: short state-test replay only.
+        // Observe the committed ID, not the independent draw witness. Keep
+        // the same ranked projection for the next draw as ordinary S.
+        static_assert(8192<SpeculativeSlots::long_gate);
+        const bool replay=cmd=="F" && state_test && report && !ram.limit && session.pipe3 &&
+                          session.ctx<=8192 && session.sibling<0 && pending.empty();
+        if ((cmd=="S" || replay) && prompt_ready && !session.tokens.empty() && int(session.tokens.size())<session.ctx) {
+            double temp=1,p=1,min_p=0; int k=0,forced=-1; uint64_t seed;
+            const bool valid=replay ?
+                number(in,forced) && forced>=0 && forced<vocab && number(in,seed) && !(seed>>63) &&
+                number(in,min_p) && end(in) && (min_p==0 || min_p==0.005) :
+                number(in,temp) && number(in,p) && number(in,k) && number(in,seed) &&
                 (end(in) || (number(in,min_p) && end(in))) &&
-                min_p>=0 && min_p<=1 && std::isfinite(temp) && temp>=0 && p>0 && p<=1 && k>=0 && k<=vocab) {
-                int id=session.sample(temp,p,k,seed,min_p);
+                min_p>=0 && min_p<=1 && std::isfinite(temp) && temp>=0 && p>0 && p<=1 && k>=0 && k<=vocab;
+            if (valid) {
+                const int winner=session.sample(temp,p,k,seed,min_p);
+                const int id=replay ? forced : winner;
                 // Reply before decoding: the client handles the token while
                 // the GPUs advance (every sampled token is decoded, as before;
                 // the next command is read once decode returns).
                 session.observe(id);
                 std::cout<<"T "<<id;
                 if (report) std::cout<<" "<<(session.draft->attempts-attempts)<<" "<<(session.draft->accepted-accepted);
+                if (replay) std::cout<<" "<<winner;
                 std::cout<<std::endl;
                 session.decode(id,topk_detail::supported(temp,p,k,min_p));
                 if (id==session.args_id && !std::exchange(args_saved,true)) session.save();
