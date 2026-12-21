@@ -980,3 +980,7 @@ Open per owner refinement, before the screen. Independent regrade of canvas + pa
 ### H-Nemo-d12-green — depth and sharpening separate on replication
 
 [Two-seed paired development](https://github.com/0FL01/strata-mi50-lain/commit/1fe2b39), H5 MAX / 32768 MiB / 4 MI50s. Packages 15702: all 4/4. T2 first passes 305.39 vs T1 372.07 s, **also** cheaper afterwards 230.37 vs 289.20. T2 THINK reverses its search win (385.97), stays costly afterwards (513.96); only 27.32 s of the 364.17 s checked loss vs T2 is prefill. Across both projects and seeds: T1/T2/T2 THINK 4/4 each, 1903/2067/2448 s vs D10 3/4 in 2469 s. All 18 candidate edits after first pass preserved already correct state. Do not spend a hybrid window on the unreplicated within-project crossover. Keep plain T2 for attribution. Development only, no promotion.
+
+### H-Nemo-d12-cap — partial repairs did not discriminate correctness
+
+[15801](https://github.com/0FL01/strata-mi50-lain/commit/646e580): T1 THINK and T2 THINK both 3/3, all first passes correct. T2 THINK saves 238.39 s, but 208.26 s on remap where T1 THINK recovers from a 156.56 s cap. Handover stable times within 0.44 s; backfill T2 THINK earlier correct but 19.14 s later submitted. No repeat trigger for capability. Owner requests timing replication; reverse both treatments on **all three** at 15802, no change to transfer.
