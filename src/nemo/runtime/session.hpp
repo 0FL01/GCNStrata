@@ -28,6 +28,12 @@ struct Session : CommittedState, SpeculativeSlots {
     int ctx;
     std::string recipe="off";
     ExitPolicy exit_policy{"off"};
+    // L and state digests also run in timed sweeps. Only the dedicated
+    // oracle repeats the original winner/close projection before T2.
+    const bool verify_margin=[] {
+        const char* mode=std::getenv("NEMO_EXIT_STATS");
+        return state_test && mode && std::string(mode)=="verify";
+    }();
     uint64_t probes=0, near_exits=0, raised=0, lowered=0;
     void exit_stats() {
         if(exit_policy.enabled && std::getenv("NEMO_EXIT_STATS"))
@@ -230,7 +236,7 @@ struct Session : CommittedState, SpeculativeSlots {
                 if(!exit_policy.near(raw,peak)) return raw;
                 ++near_exits;
                 const float margin=exit_policy.mix ?
-                    split->exit_margin(*stages[3],(count-1)%step,device_winner,close,raw,peak,state_test) : raw-peak;
+                    split->exit_margin(*stages[3],(count-1)%step,device_winner,close,raw,peak,verify_margin) : raw-peak;
                 const float score=exit_policy.correct(raw,peak,margin);
                 raised+=score>raw;
                 lowered+=score<raw;
