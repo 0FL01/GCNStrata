@@ -3,7 +3,7 @@
 namespace nemo {
 struct Depth {
     int lo=-1, hi=-1, visits=1;
-    bool think=false;
+    bool think=false, orth=false;
     float carry=0, gain=0, steer=0;
     bool adaptive() const { return steer<0; }
     int extra() const { return (hi-lo+1)*(visits-1); }
@@ -67,6 +67,32 @@ __global__ void route_response(float* r,const float* primary,const float* probe,
     if(d==0) return;
     for(int lane=0;lane<3;++lane)
         r[(i/width)*wide+lane*width+i%width]+=d*(2.f*logistic(write[lane]));
+}
+// D12: keep endpoint B, but remove the B-parallel component of the
+// extrapolation. One CTA per token, with the same reduction tree for
+// scalar decode and bulk. The projection lives in routed space (3072),
+// before applying the common three lane gates, not in the GDP residual.
+__global__ void orth_response(float* r,const float* primary,const float* probe,const float* write) {
+    int t=threadIdx.x, base=blockIdx.x*width;
+    __shared__ float dot[4], norm2[4];
+    float db=0, bb=0;
+    for(int j=t;j<width;j+=256) {
+        float b=probe[base+j];
+        db+=(b-primary[base+j])*b;
+        bb+=b*b;
+    }
+    for(int i=32;i;i/=2) { db+=__shfl_down(db,i,64); bb+=__shfl_down(bb,i,64); }
+    if(!(t%64)) { dot[t/64]=db; norm2[t/64]=bb; }
+    __syncthreads();
+    float sum=norm2[0]+norm2[1]+norm2[2]+norm2[3];
+    float proj=sum>0 ? (dot[0]+dot[1]+dot[2]+dot[3])/sum : 0.f;
+    for(int j=t;j<width;j+=256) {
+        float b=probe[base+j], d=b-primary[base+j];
+        float correction=d+0.5f*(d-proj*b);
+        if(correction==0) continue;
+        for(int lane=0;lane<3;++lane)
+            r[blockIdx.x*wide+lane*width+j]+=correction*(2.f*logistic(write[lane]));
+    }
 }
 // One CTA per lane and position. Each feedback visit mixes towards the last
 // output at the original scale, not towards an ever-growing residual sum.

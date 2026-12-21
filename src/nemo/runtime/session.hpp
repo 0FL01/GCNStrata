@@ -32,7 +32,11 @@ struct Session : CommittedState, SpeculativeSlots {
     int split2() const {return cut;}
     void configure(const std::string& name) {
         if(!tokens.empty() || !snapshots.empty() || trace) throw std::runtime_error("depth change requires empty session and split head");
-        Depth depth(name,ctx);
+        // Preserve the full L line in recipe (D); only the D12 lab parser
+        // accepts :orth. A new L always replaces the previous write rule.
+        const bool orth=plan && name==d12::orth_recipe;
+        Depth depth(orth ? std::string(d12::extrapolate) : name,ctx);
+        depth.orth=orth;
         cut=architecture::split2;
         if(depth.lo>=cuts[2] && depth.lo<cuts[2]+cut)
             cut=std::max(cut,depth.hi+1-cuts[2])+depth.extra();

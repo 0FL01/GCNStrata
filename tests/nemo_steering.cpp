@@ -8,6 +8,12 @@ int main() {
     assert(recipe_allowed("12:12:2:1:0.5:steer:-1"));
     assert(!recipe_allowed("12:12:2:1:0.5:steer:1"));
     assert(!recipe_allowed("14:17:2:1:0.5"));
+    assert(recipe_allowed("12:12:2:1:1:steer:-1"));
+    assert(recipe_allowed("12:12:2:1:1.5:steer:-1"));
+    assert(recipe_allowed("12:12:2:1:-0.5:steer:-1"));
+    assert(recipe_allowed("12:12:2:1:1.5:steer:-1:orth"));
+    assert(!recipe_allowed("12:12:2:1:0.5:steer:-1:orth"));
+    assert(!recipe_allowed("12:12:2:1:1.5:steer:-2:orth"));
     enum { inst=10, results, open, close, tools, args, x };
     nemo::d12::Plan p;
     p.ids={open,close,tools}; p.inst=inst; p.results=results; p.args=args;

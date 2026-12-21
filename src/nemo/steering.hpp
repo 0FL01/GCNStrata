@@ -7,10 +7,14 @@
 
 namespace nemo::d12 {
 inline constexpr std::array<int,4> site{-1,12,26,36};
-// Only these D11 graphs have a single block-12 input on stage 1 and
-// unchanged Pipe3 placement of the other two observation sites.
+// Keep the D11 graph and Pipe3 placement. Only the routed correction
+// changes: gain multiplies B-A on top of A, not on top of B.
+inline constexpr std::string_view orth_recipe="12:12:2:1:1.5:steer:-1:orth";
+inline constexpr std::string_view extrapolate="12:12:2:1:1.5:steer:-1";
 inline bool recipe_allowed(std::string_view name) {
-    return name=="off" || name=="12:12:1:0:0:steer:-1" || name=="12:12:2:1:0.5:steer:-1";
+    return name=="off" || name=="12:12:1:0:0:steer:-1" || name=="12:12:2:1:0.5:steer:-1" ||
+           name=="12:12:2:1:1:steer:-1" || name=="12:12:2:1:-0.5:steer:-1" ||
+           name==extrapolate || name==orth_recipe;
 }
 struct Controls { int open=-1,close=-1,tools=-1; };
 struct Window {

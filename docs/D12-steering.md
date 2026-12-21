@@ -32,6 +32,34 @@ The block-12 observation precedes both D12 and D11. D12 translates the common
 input once, then D11 applies its unchanged THINK ramp and optional T2 shortcut
 probe. There is no second GDP update. The two later sites see upstream changes.
 
+## Shifted write controls (D12 lab only)
+
+Use the same R/L/V sequence and pinned edge. Let A and B be block 12's
+3072-wide routed outputs at the primary and twice-shifted shortcut inputs,
+d = B−A. The block already wrote A. The fifth field is the correction
+coefficient **from A**; the following are exact alternatives:
+
+| command | effective routed write |
+|---|---|
+| `L 12:12:2:1:0.5:steer:-1` | A + .5d (unchanged T2) |
+| `L 12:12:2:1:1:steer:-1` | B (endpoint) |
+| `L 12:12:2:1:1.5:steer:-1` | B + .5d |
+| `L 12:12:2:1:-0.5:steer:-1` | A − .5d (swap A and B in extrapolation) |
+| `L 12:12:2:1:1.5:steer:-1:orth` | B + .5(d − B dot(d,B)/dot(B,B)) |
+
+These are algebraic identities, not bitwise substitution before the FFN add.
+All apply a gated correction after the primary flush. For zero B the projection
+is zero. Orth removes radial extrapolation, without restoring its magnitude.
+Compare extrapolation to B for incremental direction, to reverse for sign about
+the T2 midpoint, and to orth for the radial component. B is **not** T1 at ×2:
+GDP and shared expert still see the primary shift. No midpoint input lookup.
+
+Below, for these recipes only, U mode 2 and expiry mean the **loaded** write.
+Mode 0/1 and THINK age are unchanged. R/N/V clear schedules but retain that
+write. D hashes the full recipe including any suffix. In addition to the warm
+checks below, alternate orth→canonical T2→endpoint via R/L/V and require own
+cold replay. Compare Z (not D) across recipes before age 65 and under U 0/1.
+
 ## Warm depth protocol
 
 Load **T2** once (`R`, `L 12:12:2:1:0.5:steer:-1`, `V 0`), verify the

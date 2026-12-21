@@ -72,7 +72,7 @@ void serve(Session& session) {
             std::string recipe;
             if(!(in>>recipe) || !end(in)) throw std::runtime_error("bad loop recipe");
             if(session.plan && (!can_select || !d12::recipe_allowed(recipe)))
-                throw std::runtime_error("D12 requires R then L with off or exact T1/T2 recipe");
+                throw std::runtime_error("D12 requires R then L with an allowed recipe");
             session.configure(recipe);
             session.rewind(0);
             if(session.draft_head) session.draft_head->foreign=DraftHead::window;

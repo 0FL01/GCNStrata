@@ -204,7 +204,8 @@ struct Stage {
             b.run(row,pos+t,count,stream,count==1?fork.get():nullptr,count==1?fused():nullptr);
             if(n>1 || probe) flush(row,pending,stream);
             if(probe && depth.gain!=0) {
-                route_response<<<count*width/256,256,0,stream>>>(row,route,first_out,b.ffn->write,depth.gain);
+                if(depth.orth) orth_response<<<count,256,0,stream>>>(row,route,first_out,b.ffn->write);
+                else route_response<<<count*width/256,256,0,stream>>>(row,route,first_out,b.ffn->write,depth.gain);
                 HIP_OK(hipGetLastError());
             }
             t+=count;
