@@ -103,6 +103,11 @@ void execute(const Kernel& k,const std::vector<Arg>& a,dim3 g,int dev) {
         const bool fused=base("update_norm"), plain=base("update"); const char* routed=plain?nullptr:P(2); const int wr=plain?2:3;
         for (unsigned t=0;t<(plain?g.y:1);++t) { Acc c("blend"); c.r(F(0,t*W3)); Acc u("sum"); u.r(F(1,t*W1)); if (routed) u.r(routed); c.v(routed?u.out():ld(F(1,t*W1))); c.w(P(wr)); c.w(P(wr+1)); st(F(0,t*W3),c.out()); }
         if (fused) { Acc c("norm"); c.r(P(0)); Acc d=c; c.w(P(5)); c.w(P(6)); st(P(7),c.out()); if (a[8].p) { d.w(P(8)); d.w(P(9)); st(P(10),d.out()); } } return; }
+    if (base("tail_coefficients")) { st(P(2),ld(P(0))); st(P(2)+8,ld(P(1))); return; } // tags of write and retain
+    if (base("project_norm")) { // NEMO_TAIL_NORM: words of q8 + update_norm; the projection row itself is never stored
+        Acc q("q8"); q.w(P(0)); q.r(P(1)); u64 u=q.out(); if (a[3].p) { Acc c("sum"); c.v(u); c.r(P(3)); u=c.out(); }
+        Acc b("blend"); b.r(P(2)); b.v(u); b.w(P(4)); b.w(P(4)+8); st(P(2),b.out());
+        Acc c("norm"); c.r(P(2)); Acc d=c; c.w(P(5)); c.w(P(6)); st(P(7),c.out()); if (a[8].p) { d.w(P(8)); d.w(P(9)); st(P(10),d.out()); } return; }
     if (base("add_route")) { for (unsigned t=0;t<g.x*256/W1;++t) { Acc u("sum"); u.r(F(1,t*W1)); u.r(F(0,t*W1)); st(F(1,t*W1),u.out()); } return; }
     if (base("activate_rows")) { for (unsigned t=0;t<g.x*256/4096;++t) { Acc c("act"); c.r(F(0,t*4096)); st(F(0,t*4096),c.out()); } return; }
     if (base("encode")) { std::vector<u64> v(a[2].i); for (long i=0;i<a[2].i;++i) v[i]=ld(F(0,i*32)); std::lock_guard<std::mutex> l(side_lock); encoded[a[1].p]=std::move(v); return; }

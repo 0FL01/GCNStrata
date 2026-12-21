@@ -184,9 +184,11 @@ struct Stage {
             t=end;
         }
         for(size_t i=1;i<blocks.size();++i)
-            blocks[i]->run(r,pos,n,stream,n==1?fork.get():nullptr,n==1?fused():nullptr);
+            blocks[i]->run(r,pos,n,stream,n==1?fork.get():nullptr,n==1?fused():nullptr,following(i,blocks.size()));
         return age;
     }
+    // The block a pass over [.., last) runs after block i.
+    const Block* following(size_t i, size_t last) const { return i+1<last ? blocks[i+1].get() : nullptr; }
     void speculate() { for (auto& b:blocks) if (b->gdp) b->gdp->ring_speculate(); }
     // Blocks [first,last) of one single-token pass on a slot residual; the
     // split stage is shared by two in-flight tokens, so passes serialize.
@@ -202,7 +204,7 @@ struct Stage {
             auto& b=blocks[i];
             if (spec && b->gdp) b->gdp->ring_speculate();
             else if (b->gdp && !b->gdp->spec.empty()) throw std::runtime_error("verified token over speculative banks");
-            b->run(rb,pos,1,stream,fork.get(),fused());
+            b->run(rb,pos,1,stream,fork.get(),fused(),following(i,last));
             if (spec && b->gdp) b->gdp->speculative=false;
         }
         flush(rb,pending,stream);
@@ -236,7 +238,8 @@ struct Stage {
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"embed",-1,r+t*wide,wide,s);
         } else move_rows(r,input,size_t(n)*wide,hipMemcpyHostToDevice,s);
         if(direction) thinking=adapt(tokens,pos,n,thinking);
-        else for (auto& b : blocks) b->run(r,pos,n,s,n==1 ? fork.get() : nullptr,n==1 ? fused() : nullptr);
+        else for (size_t i=0;i<blocks.size();++i)
+            blocks[i]->run(r,pos,n,s,n==1 ? fork.get() : nullptr,n==1 ? fused() : nullptr,following(i,blocks.size()));
         flush(r,pending,s);
         if (device!=3) move_rows(output,r,size_t(n)*wide,hipMemcpyDeviceToHost,s);
         else {

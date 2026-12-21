@@ -224,9 +224,11 @@ struct GDP {
         scratch = l.workspace(tile_rows * (2 * channels + heads + steps * heads + nv));
     }
 
-    void run(const float* x, float* y, int /*pos*/, hipStream_t s) {
+    // after: lab NEMO_TAIL_NORM, the output projection runs the next norm and
+    // y is not written.
+    void run(const float* x, float* y, int /*pos*/, hipStream_t s, const Tail* after = nullptr) {
         input<0>(x, s);
-        advance(y, s);
+        advance(y, s, after);
     }
     // All input rows, or all but the last Moved rows of K. Those must be in
     // moved_rows() before advance, which consumes qkv in place.
@@ -237,7 +239,7 @@ struct GDP {
             qkv, decay, beta, gate);
     }
     float* moved_rows() const { return qkv + gdp_detail::nq + gdp_detail::nk - gdp_detail::moved; }
-    void advance(float* y, hipStream_t s) {
+    void advance(float* y, hipStream_t s, const Tail* after = nullptr) {
         using namespace gdp_detail;
         if (speculative) {
             prepare<false, true><<<conv_waves + 2, 64, 0, s>>>(
@@ -255,7 +257,10 @@ struct GDP {
             case 16: step<16>(from, to, s); break;
             default: quad_step<<<heads,1024,0,s>>>(from, qkv, decay, beta, output, to, gate, norm);
         }
-        if (out_prefetch) q8i::launch_prefetch<nv / 32, 4, 2>(wo, output, y, 3072, s);
+        if (after) {
+            if (out_prefetch) after->launch<nv / 32, 2>(wo, output, s);
+            else after->launch<nv / 32, 0>(wo, output, s);
+        } else if (out_prefetch) q8i::launch_prefetch<nv / 32, 4, 2>(wo, output, y, 3072, s);
         else q8(wo, output, y, nv, 3072, s);
     }
     template<int Rows> void step(const float* from, float* to, hipStream_t s) {

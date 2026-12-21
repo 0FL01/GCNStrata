@@ -65,6 +65,7 @@ __global__ void wide_norm(const float* __restrict__ r, const float* __restrict__
 // norm(s), in one CTA. Same per-element operations as update + wide_norm.
 struct Pending {
     const float *u=nullptr, *routed=nullptr, *write=nullptr, *retain=nullptr;
+    bool folded=false; // tail_norm.hpp: the projection already ran the next norm
     explicit operator bool() const { return u; }
 };
 template<bool Dual, bool Route>
@@ -130,6 +131,7 @@ __global__ void update_route(float* r, const float* u, const float* routed, cons
     for (int k=0; k<3; ++k) r[k*width+i]=blend(r[k*width+i],v,write[k],retain[k]);
 }
 void flush(float* r, Pending& p, hipStream_t s) {
+    if (p.folded) throw std::runtime_error("tail norm without a consumer");
     if (!p) return;
     if (p.routed) update_route<<<12,256,0,s>>>(r,p.u,p.routed,p.write,p.retain);
     else update<<<dim3(12,1),256,0,s>>>(r,p.u,p.write,p.retain);
@@ -138,6 +140,7 @@ void flush(float* r, Pending& p, hipStream_t s) {
 // Norm the residual for the next consumer, folding any pending update.
 void pending_norm(float* r, Pending& p, const float* read, const float* gain, float* y,
                   const float* sc_read, const float* sc_gain, float* shortcut, hipStream_t s) {
+    if (p.folded) { p=Pending{}; return; }
     const bool dual = sc_read;
     if (!p) {
         if (dual) wide_norm<true><<<1,256,0,s>>>(r,read,gain,y,sc_read,sc_gain,shortcut);

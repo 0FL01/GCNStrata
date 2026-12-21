@@ -57,6 +57,7 @@ struct Residual {
     void add(float* r, const float* y, hipStream_t s, int n) { update<<<dim3(12,n),256,0,s>>>(r,y,write,retain); }
 };
 
+#include "tail_norm.hpp"
 #include "gdp.hpp"
 #include "dsa.hpp"
 #include "moe.hpp"
@@ -99,6 +100,7 @@ struct Block {
     Fork* side=nullptr; // stage fork, for prefill tiles of a remote bank
     SplitLink* assist=nullptr; // GDP input shared with a helper card
     std::unique_ptr<dsa_detail::Front> front; // lab NEMO_DSA_FRONT
+    std::unique_ptr<TailNorm> tail; // lab NEMO_TAIL_NORM
     Block(Model& m, int i, int ctx, float* scratch, float* buf): idx(i), l(m,"blk."+std::to_string(i)+".",ctx,scratch) {
         x=buf; y=x+tile_rows*width; shortcut=y+tile_rows*width;
         const auto spec=architecture::graph.blocks[i];
@@ -114,6 +116,13 @@ struct Block {
         }
         if (dense || moe) ffn=std::make_unique<Residual>(l,"ffn");
         if (dsa && moe && dsa_detail::front_enabled()) front=std::make_unique<dsa_detail::Front>(l);
+        if (mixer && tail_level()) tail=std::make_unique<TailNorm>(l,*mixer,ffn.get());
+    }
+    // The norm this block opens with, for the projection that runs before it.
+    void first_norm(Tail& t) const {
+        const Residual& n=mixer ? *mixer : *ffn;
+        t.read=n.read; t.gain=n.gain; t.x=x;
+        if (moe) { t.sc_read=sc_read; t.sc_gain=sc_gain; t.shortcut=shortcut; }
     }
     // After the shortcut is ready: leave the routed row in moe->routed (one
     // token) and signal fork->done. The mixer runs meanwhile.
@@ -123,7 +132,9 @@ struct Block {
     }
     // Single-token path with deferred residual updates: each update is folded
     // into the next norm of the same residual (possibly in the next block).
-    void step(float* r, int pos, hipStream_t s, Fork* fork, Pending& p) {
+    // next: the block the caller runs right after this one on the same r, if
+    // any. With NEMO_TAIL_NORM this block may already issue its first norm.
+    void step(float* r, int pos, hipStream_t s, Fork* fork, Pending& p, const Block* next=nullptr) {
         if (mixer) {
             pending_norm(r,p,mixer->read,mixer->gain,x,moe?sc_read:nullptr,moe?sc_gain:nullptr,shortcut,s);
             const int helper=gdp && assist ? split_detail::helper(assist->pass,idx) : -1;
@@ -149,26 +160,43 @@ struct Block {
                 HIP_OK(hipGetLastError());
                 HIP_OK(hipEventRecord(fork->done,fork->stream));
             }
+            Tail fold;
+            const Tail* after=nullptr;
+            if (tail && tail->level && (ffn || next)) {
+                fold=tail->update(r,tail->mixer,nullptr);
+                if (ffn) { fold.read=ffn->read; fold.gain=ffn->gain; fold.x=x; }
+                else next->first_norm(fold);
+                after=&fold;
+            }
             if (helper>=0) {
                 HIP_OK(hipStreamWaitEvent(s,assist->done,0));
-                gdp->advance(y,s);
-            } else if (gdp) gdp->run(x,y,pos,s);
-            else if (early) dsa->run_front(x,y,pos,*front,s);
-            else dsa->run(x,y,pos,s);
+                gdp->advance(y,s,after);
+            } else if (gdp) gdp->run(x,y,pos,s,after);
+            else if (early) dsa->run_front(x,y,pos,*front,s,after);
+            else dsa->run(x,y,pos,s,after);
             HIP_OK(hipGetLastError());
-            p={y,nullptr,mixer->write,mixer->retain};
+            if (after) { p=Pending{}; p.folded=true; }
+            else p={y,nullptr,mixer->write,mixer->retain};
         }
         if (ffn) {
             pending_norm(r,p,ffn->read,ffn->gain,x,nullptr,nullptr,nullptr,s);
             const float* routed=nullptr;
+            Tail fold;
+            const Tail* after=nullptr;
+            if (moe && tail && tail->level>1 && next) {
+                fold=tail->update(r,tail->ffn,moe->routed);
+                next->first_norm(fold);
+                after=&fold;
+            }
             if (dense) dense->run(x,y,s);
-            else { moe->finish(x,y,s,fork->done,false); routed=moe->routed; }
+            else { moe->finish(x,y,s,fork->done,false,after); routed=moe->routed; }
             HIP_OK(hipGetLastError());
-            p={y,routed,ffn->write,ffn->retain};
+            if (after) { p=Pending{}; p.folded=true; }
+            else p={y,routed,ffn->write,ffn->retain};
         }
     }
-    void run(float* r, int pos, int n, hipStream_t s, Fork* fork, Pending* p=nullptr) {
-        if (p && n==1) return step(r,pos,s,fork,*p);
+    void run(float* r, int pos, int n, hipStream_t s, Fork* fork, Pending* p=nullptr, const Block* next=nullptr) {
+        if (p && n==1) return step(r,pos,s,fork,*p,next);
         const bool dual = bool(moe);
         if (dual) wide_norm<true><<<n,256,0,s>>>(r,mixer->read,mixer->gain,x,sc_read,sc_gain,shortcut);
         const bool far=bank && n>1;

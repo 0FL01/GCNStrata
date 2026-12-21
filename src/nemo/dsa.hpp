@@ -791,12 +791,14 @@ struct BasicDSA {
         project_cache<true>(x, pos, s);
     }
 
-    void run(const float* x, float* y, int pos, hipStream_t s) {
+    // after: lab NEMO_TAIL_NORM, the output projection runs the next norm and
+    // y is not written.
+    void run(const float* x, float* y, int pos, hipStream_t s, const Tail* after = nullptr) {
         using namespace dsa_detail;
         project_cache<false>(x, pos, s);
         const int n = pos + 1;
         if (n > top) select_rows(index, iq, iw, keys, hist, state, selected, n, 1, s);
-        attention(y, n, s);
+        attention(y, n, s, after);
     }
 
     // Lab NEMO_DSA_FRONT, pos >= top only. The stock dense grid projects K, V
@@ -809,17 +811,17 @@ struct BasicDSA {
         store<compressed><<<4,64,0,side>>>(kv, kv+dim, nullptr, nullptr, nullptr, cache + pos*row_slots<compressed>, nullptr);
     }
     // qin is free on this path: the normalized query never leaves the kernel.
-    void run_front(const float* x, float* y, int pos, dsa_detail::Front& f, hipStream_t s) {
+    void run_front(const float* x, float* y, int pos, dsa_detail::Front& f, hipStream_t s, const Tail* after = nullptr) {
         using namespace dsa_detail;
         index_front<<<front_blocks,512,0,s>>>(wik, wiq, wiw, x, qn, qb, kn, kb,
                                               qin, iq, iw, index + pos*index_stride, f.counter);
         select_rows(index, iq, iw, keys, hist, state, selected, pos+1, 1, s);
         HIP_OK(hipGetLastError());
         HIP_OK(hipStreamWaitEvent(s,f.cached,0));
-        attention(y, pos+1, s);
+        attention(y, pos+1, s, after);
     }
 
-    void attention(float* y, int n, hipStream_t s) {
+    void attention(float* y, int n, hipStream_t s, const Tail* after = nullptr) {
         using namespace dsa_detail;
         const int count = n > top ? top : n;
         const int tiles = (count + tile-1)/tile;
@@ -831,6 +833,7 @@ struct BasicDSA {
             attend<false,compressed><<<dim3(tiles,heads),64,0,s>>>(q, cache, count, partial, o);
             if (tiles > 1) merge<<<heads,256,0,s>>>(partial, tiles, o, count);
         }
+        if (after) return after->launch<heads*dim/32, 4>(wo, o, s);
         q8(wo, o, y, heads*dim, 3072, s);
     }
 

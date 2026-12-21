@@ -686,9 +686,15 @@ struct MoE {
     // A concurrent route is consumed only by add_route.
     // add=false leaves y without the routed row; the caller folds it into the
     // residual update (same float add as add_route). The stream still joins.
-    void finish(const float* normalized_ffn, float* y, hipStream_t s, hipEvent_t ready=nullptr, bool add=true) {
+    // after: lab NEMO_TAIL_NORM=2, the down projection adds the routed row and
+    // runs the next norm, so the join moves ahead of it and y is not written.
+    void finish(const float* normalized_ffn, float* y, hipStream_t s, hipEvent_t ready=nullptr, bool add=true, const Tail* after=nullptr) {
         using namespace moe_detail;
         activated_up(shared_up, normalized_ffn, shared_h, embed, hidden, s);
+        if (after) {
+            if (ready) HIP_OK(hipStreamWaitEvent(s,ready,0));
+            return after->launch<hidden/32, 4>(shared_down, shared_h, s);
+        }
         q8(shared_down, shared_h, y, hidden, embed, s);
         if (ready) HIP_OK(hipStreamWaitEvent(s,ready,0));
         if (!add) return;
