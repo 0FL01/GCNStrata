@@ -47,8 +47,7 @@ void serve(Session& session) {
     Tokens pending;
     bool prompt_ready=false;
     bool args_saved=false; // one argument checkpoint per reply
-    bool fresh=false;
-    int reused=0, cold_edge_row=-1;
+    int reused=0;
     double replay_ms=0;
     uint64_t attempts=0, accepted=0;
     const bool report=session.draft && std::getenv("NEMO_DRAFT_STATS");
@@ -56,8 +55,6 @@ void serve(Session& session) {
     while (input.line(line,[&]{ram.maintain();})) {
         std::istringstream in(line); std::string cmd; in>>cmd;
         if (cmd=="Q" && end(in)) break;
-        // V count LF, then count little-endian (int32 position, float32[3072]) records.
-        // Only the trusted adapter writes this pipe. Fail closed on framing errors.
         // Sweeps can change the graph only at a hard reset, without RAM
         // parking. Ordinary RAM runs use a fixed recipe for their lifetime.
         if(state_test && cmd=="L" && !ram.limit && session.tokens.empty() && pending.empty() && !prompt_ready) {
@@ -69,25 +66,8 @@ void serve(Session& session) {
             std::cout<<"OK 0"<<std::endl;
             continue;
         }
-        // Only the last row of one small, fresh cold P is valid. Invalidate
-        // on every command: decode, restore and rewind reuse edge slots.
-        int row=std::exchange(cold_edge_row,-1);
-        const bool direct_prompt=cmd=="P";
-        if(std::exchange(fresh,false) && cmd=="Y" && end(in)) {
-            if(session.device_winner>=0) session.materialize();
-            const auto& z=session.scores;
-            int close=session.stages[1]->global.model.think.close;
-            std::ostringstream result; result.precision(9);
-            result<<*std::max_element(z.begin(),z.end())-z.at(close);
-            for(int i=1;i<=2;++i) for(float v:session.feature(i)) result<<' '<<v;
-            std::cout<<result.str()<<std::endl;
-            continue;
-        }
-        if(state_test && cmd=="E" && end(in) && row>=0 && prompt_ready && pending.empty()) {
-            auto edge=session.pinned+row*wide;
-            std::ostringstream result; result.precision(9);
-            for(int i=0;i<wide;++i) result<<(i?" ":"")<<edge[i];
-            std::cout<<result.str()<<std::endl;
+        if(state_test && cmd=="F" && end(in)) {
+            std::cout<<session.queries<<' '<<session.confident<<' '<<session.flips<<std::endl;
             continue;
         }
         if(state_test && cmd=="Z" && prompt_ready && pending.empty()) {
@@ -119,6 +99,8 @@ void serve(Session& session) {
             std::cout<<"OK 0"<<std::endl;
             continue;
         }
+        // V count LF, then count little-endian (int32 position, float32[3072]) records.
+        // Only the trusted adapter writes this pipe. Fail closed on framing errors.
         if (cmd=="V") {
             int count;
             if (!number(in,count) || !end(in) || count<0 || count>16384 || count>=session.ctx)
@@ -247,10 +229,6 @@ void serve(Session& session) {
             bool finished=session.advance(pending);
             replay_ms+=1000*snapshot::elapsed(start);
             if (finished) {
-                if(state_test && direct_prompt && !reused && !ram.limit && session.recipe=="off" &&
-                   pending.size()<=size_t(std::min(256,session.chunk))) cold_edge_row=int(pending.size())-1;
-                fresh=state_test && direct_prompt && !reused && !ram.limit && session.recipe=="off" &&
-                    !pending.empty() && pending.size()<=size_t(std::min(1024,session.chunk));
                 ram.completed=int(pending.size());
                 prompt_ready=true;
                 pending.clear();

@@ -1,6 +1,5 @@
 #pragma once
 #include "../graph.hpp"
-#include <fstream>
 namespace nemo {
 #include "../pinned_alloc.hpp"
 using Tokens = std::vector<int>;
@@ -23,44 +22,10 @@ struct CommittedState {
     CommittedState(): scores(vocab) {}
 };
 
-namespace snapshot { std::string sha(const void*,size_t); }
 struct Session : CommittedState, SpeculativeSlots {
     int ctx;
     std::string recipe="off";
-    int cut=architecture::split2;
-    int split2() const {return cut;}
-#include "value.hpp"
-    void configure(const std::string& name) {
-        if(!tokens.empty() || !snapshots.empty() || trace) throw std::runtime_error("depth change requires empty session and split head");
-        load_probe(name);
-        Depth depth(probe.mode ? "16:16:1:0:0:brake:0" : name,ctx);
-        if(depth.brake && !split_head) throw std::runtime_error("THINK brake requires the split target head");
-        cut=architecture::split2;
-        if(depth.lo>=cuts[2] && depth.lo<cuts[2]+cut)
-            cut=std::max(cut,depth.hi+1-cuts[2])+depth.extra();
-        for(auto& stage:stages) stage->configure(depth);
-        recipe=name;
-        if(probe.mode) {
-            auto sha=snapshot::sha(probe.weights.data(),sizeof(probe.weights));
-            if(sha.size()!=64) throw std::runtime_error("probe SHA failed");
-            recipe+=":ready1:"+sha;
-            std::cerr<<"probe_sha256="<<sha<<'\n';
-        }
-        if(depth.steer) {
-            auto path=std::getenv("NEMO_STEER");
-            std::array<float,wide> delta;
-            std::ifstream input(path?path:"",std::ios::binary);
-            if(!input.read(reinterpret_cast<char*>(delta.data()),sizeof(delta)) || input.peek()!=EOF ||
-               !std::all_of(delta.begin(),delta.end(),[](float v){return std::isfinite(v);}))
-                throw std::runtime_error("expected finite FP32 NEMO_STEER");
-            auto sha=snapshot::sha(delta.data(),sizeof(delta));
-            if(sha.size()!=64) throw std::runtime_error("effort vector SHA failed");
-            recipe+=":"+sha;
-            std::cerr<<"edge0_sha256="<<sha<<'\n';
-            stages[1]->select();
-            HIP_OK(hipMemcpy(stages[1]->direction,delta.data(),sizeof(delta),hipMemcpyHostToDevice));
-        }
-    }
+#include "forecast.hpp"
     std::array<std::unique_ptr<Stage>,4> stages;
     int chunk=8192, micro=tile_rows;
     double* cdf_host=nullptr;
@@ -121,6 +86,7 @@ struct Session : CommittedState, SpeculativeSlots {
         if (draft || state_test) previous=pinned+3*batch*wide;
     }
     ~Session() {
+        report_forecast();
         std::cerr<<"GD checks="<<checks<<" dis="<<dis<<" wins="<<wins<<" kept="<<kept<<" alt_ms="<<alt_t/std::max(1,wins)<<"\n";
         if (pinned) (void)hipHostFree(pinned);
         if (time_chain && rsn) std::cerr<<"pipe3 restart n="<<rsn<<" x: S0 "<<rs[0]/rsn<<" S1 "<<rs[1]/rsn<<" S2 "<<rs[2]/rsn<<" S3 "<<rs[3]/rsn<<" head "<<rs[4]/rsn<<" total "<<rs[5]/rsn<<'\n';
@@ -172,14 +138,13 @@ struct Session : CommittedState, SpeculativeSlots {
     // SL all discard before replacing IDs. Rebuild lazily after installation.
     size_t phase_prefix=0;
     int age=-1;
-    bool think_phase() {
-        if(!stages[1]->depth.think) return false;
+    int think_age() {
         const auto& ids=stages[1]->global.model.think;
         while(phase_prefix<tokens.size()) {
             int id=tokens[phase_prefix++];
-            age=probe.mode ? ready_age(ids,age,id) : think_age(ids,age,id);
+            age=ready_age(ids,age,id);
         }
-        return age>=0;
+        return age;
     }
     void discard() {
         phase_prefix=0;
@@ -208,13 +173,9 @@ struct Session : CommittedState, SpeculativeSlots {
         else if (top_buffer) device_winner=top_detail::argmax(stages[3]->logits,top_buffer,stages[3]->stream);
         else materialize();
         tokens.insert(tokens.end(),ids,ids+count);
-        // This is the one publication point for Pipe3 hits, restarts, bulk
-        // prefill and target-only. Restores already own adjusted scores.
-        last_row=(count-1)%step;
-        stop_if_ready();
-        const float brake=stages[1]->depth.brake;
-        if(brake && think_phase())
-            device_winner=split->brake_close(device_winner,stages[1]->global.model.think.close,brake_bonus(age,brake));
+        // Joined Pipe3 hits, restarts and bulk prefill publish here.
+        // Restores already own adjusted scores; never score twice.
+        if(policy.visits && ready_point(think_age())) forecast_close((count-1)%step);
         if (draft_head) draft_head->note(ids,count);
     }
     // One-time warm-up after load: the first integer-path prefill pays ~0.5 s

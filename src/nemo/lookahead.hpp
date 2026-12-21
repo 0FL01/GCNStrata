@@ -118,6 +118,31 @@ struct Lookahead {
         for (float f:scores) if (!std::isfinite(f)) throw std::runtime_error("nonfinite draft logits");
         return int(std::max_element(scores.begin(),scores.end())-scores.begin());
     }
+    // At publication all Pipe3 workers have joined. Row pos is exactly
+    // one past the committed pairs; it can contain a chained proposal.
+    // Preserve both arrays, even that speculative row, on the MTP stream.
+    // No continuation consumes mtp.x without first running a fresh step.
+    float* saved_row=nullptr;
+    Forecast forecast(const float* hidden,int close,int pos) {
+        using namespace dsa_detail;
+        owner.select();
+        if(!saved_row) saved_row=layer.alloc(kv_stride+index_stride);
+        auto& d=mtp.dsa;
+        float* kv=d.cache+pos*kv_stride;
+        float* index=d.index+pos*index_stride;
+        auto copy=[&](float* dst,const float* src,int n) {
+            HIP_OK(hipMemcpyAsync(dst,src,n*sizeof(float),hipMemcpyDeviceToDevice,stream));
+        };
+        copy(saved_row,kv,kv_stride);
+        copy(saved_row+kv_stride,index,index_stride);
+        step(hidden,close,pos);
+        copy(kv,saved_row,kv_stride);
+        copy(index,saved_row+kv_stride,index_stride);
+        HIP_OK(hipGetLastError());
+        Forecast result{};
+        result.id=draft_head->project(mtp.x,stream,&result.gap); // fences restoration
+        return result;
+    }
     int predict(const float* hidden,int id,int pos) {
         step(hidden,id,pos);
         return pick(pos);

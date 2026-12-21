@@ -85,15 +85,23 @@ static void check_ready() {
         int closed=ready_age(ids,age,id);
         assert(closed==-1 && ready_age(ids,closed,1200)==-1);
     }
-    for(int mode:{1,2,3}) for(double a:{.74,.75}) for(double b:{.74,.75}) for(float margin:{0.f,1.f}) {
+    for(int visits:{1,2}) for(float a:{.74f,.75f}) for(float b:{.74f,.75f})
+    for(int id:{1,2}) for(int margin:{0,1}) {
+        ForecastPolicy policy("43:43:"+std::to_string(visits)+":0.75:"+std::to_string(margin)+":value");
         int calls=0;
-        float bonus=ready_bonus(mode,.75f,margin,[&](int visit){
+        bool pass=policy.confident([&](int visit){
             calls=calls*10+visit;
-            return visit==1 ? a : b;
+            return visit==1 ? Forecast{1,a} : Forecast{id,b};
         });
-        assert(calls==(mode==3 ? 12 : mode));
-        bool pass=(mode==2 || a>=.75) && (mode==1 || b>=.75);
-        assert(ready_score(-50,10,bonus)==(pass && margin ? 11 : -50));
+        assert(calls==(visits==2 ? 12 : 1));
+        assert(pass==(a>=.75f && (visits==1 || (b>=.75f && id==1))));
+        assert(ready_score(-50,10,pass ? policy.margin : 0)==(pass && margin ? 11 : -50));
+    }
+    assert(ForecastPolicy("43:43:1:-1:1:value").confident([](int){return Forecast{1,0};}));
+    for(auto invalid:{"43:43:3:0:1:value","43:43:1:-2:1:value","43:43:1:0:5:value","43:43:1:0:1:value:x"}) {
+        bool failed=false;
+        try { ForecastPolicy policy(invalid); } catch(const std::runtime_error&) { failed=true; }
+        assert(failed);
     }
     bool threw=false;
     try { ready_score(-std::numeric_limits<float>::infinity(),10,1); }
@@ -101,34 +109,8 @@ static void check_ready() {
     assert(threw);
 }
 
-static void check_brake() {
-    using namespace nemo;
-    const ThinkTokens ids{10,11,12};
-    int age=-1;
-    for(int id:{7,10,7,8,10}) age=think_age(ids,age,id);
-    assert(age==0);
-    for(int i=1;i<=192;++i) {
-        age=think_age(ids,age,7);
-        assert(age==i);
-        if(i<=32) assert(brake_bonus(age,2.5f)==0);
-    }
-    for(int id:{ids.close,ids.tools,2}) assert(think_age(ids,age,id)==-1);
-    assert(think_age(ids,-1,7)==-1 && brake_bonus(-1,2.5f)==0);
-    assert(brake_bonus(112,2.5f)==1.25f && brake_bonus(50000,2.5f)==2.5f);
-    const float bonus=brake_bonus(age,2.5f);
-    assert(brake_score(4,12,bonus)==4 && brake_score(6,12,bonus)==7.25f);
-    std::vector<float> scores(64,-100);
-    scores[5]=12;
-    scores[ids.close]=brake_score(10,12,bonus);
-    assert(sample_cpu(scores,0,1,0,42,0)==ids.close);
-    check(scores,0.6,0.95,32,42,0.02);
-    scores[ids.close]=brake_score(9,12,bonus);
-    assert(sample_cpu(scores,0,1,0,42,0)==5);
-}
-
 int main(int argc, char**) {
     check_ready();
-    check_brake();
     std::mt19937_64 rng(42);
     for (int n:{1,7,256,257,4095,4096,8193}) {
         std::vector<float> scores(n);

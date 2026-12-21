@@ -106,7 +106,7 @@ struct SplitHead {
     // Projection has fenced every shard. Read just the control logit, and
     // write through to the canonical device scores only if it changes. An
     // old tile shortlist cannot be reused even when the winner is unchanged.
-    int brake_close(int winner,int close,float bonus,bool ready=false) {
+    int forecast_close(int winner,int close,float bonus) {
         if(!bonus) return winner;
         const int d=close/rows, local=close%rows;
         auto& p=part[d];
@@ -114,7 +114,7 @@ struct SplitHead {
         float raw;
         HIP_OK(hipMemcpy(&raw,p.scores+local,sizeof(raw),hipMemcpyDeviceToHost));
         const float peak=best[winner/rows].score;
-        const float score=ready ? ready_score(raw,peak,bonus) : brake_score(raw,peak,bonus);
+        const float score=ready_score(raw,peak,bonus);
         if(score==raw) return winner;
         HIP_OK(hipMemcpy(p.scores+local,&score,sizeof(score),hipMemcpyHostToDevice));
         ranked=false;
@@ -255,10 +255,13 @@ struct DraftHead {
         }
         (void)hipHostFree(pinned);
     }
-    int project(const float* hidden, hipStream_t source) {
+    int project(const float* hidden, hipStream_t source,float* forecast_gap=nullptr) {
         HIP_OK(hipMemcpyAsync(pinned,hidden,width*4,hipMemcpyDeviceToHost,source));
         HIP_OK(hipStreamSynchronize(source));
-        const bool full=restart || foreign>0;
+        // A counterfactual always scores the full vocabulary, independently
+        // of the lexical policy and without changing its pair/gap state.
+        const bool full=forecast_gap || restart || foreign>0;
+        const bool both=forecast_gap || pair;
         const int n=full ? count[0] : small;
         constexpr int order[parts]={0,3,1,2}; // host parts load their input first
         for (int i:order) {
@@ -283,13 +286,13 @@ struct DraftHead {
             top_detail::Best* picks=moved ? extra[i].picks : part[i].picks;
             top_detail::reduce<<<n/1024,256,0,p.stream>>>(scores,picks);
             auto* result=picks+n/256;
-            if(pair){
+            if(both){
                 if(full) top_detail::finish_pair<65536><<<1,64,0,p.stream>>>(scores,picks,result);
                 else top_detail::finish_pair<small><<<1,64,0,p.stream>>>(scores,picks,result);
             } else if (full) top_detail::finish<65536><<<1,64,0,p.stream>>>(picks,result);
             else top_detail::finish<small><<<1,64,0,p.stream>>>(picks,result);
             HIP_OK(hipGetLastError());
-            HIP_OK(hipMemcpyAsync(best+2*i,result,(pair?2:1)*sizeof(*best),hipMemcpyDeviceToHost,p.stream));
+            HIP_OK(hipMemcpyAsync(best+2*i,result,(both?2:1)*sizeof(*best),hipMemcpyDeviceToHost,p.stream));
         }
         for (int i=0;i<parts;++i) {
             if (restart && host_of[i]!=device[i]) continue;
@@ -301,10 +304,10 @@ struct DraftHead {
             if (best[2*i].id<0 || best[2*i].id>=n) throw std::runtime_error("invalid draft scores");
             if (best[2*i].score>best[2*winner].score) winner=i;
         }
-        if(pair){
+        if(both){
             int k=2*winner+1;
             for(int j=0;j<parts;++j) if(j!=winner && (best[2*j].score>best[k].score || (best[2*j].score==best[k].score && 2*j<k))) k=2*j;
-            gap=best[2*winner].score-best[k].score;
+            (forecast_gap ? *forecast_gap : gap)=best[2*winner].score-best[k].score;
         }
         if (!full) return lex[size_t(winner)*small+best[2*winner].id];
         return first[winner]+best[2*winner].id;
