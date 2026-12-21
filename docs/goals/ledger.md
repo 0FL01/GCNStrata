@@ -942,3 +942,7 @@ Rejected fixture, not a D10 candidate failure. On D9 H5 with Q8I, the fixed 320+
 OCM [5424d8e](https://github.com/0FL01/OCM/commit/5424d8e8a3a74c8f34e74818de577e171845f566) landed opt-in on main, eager default. 77 tests, 57 synthetic revision comparisons. Reverse waybill seed 15402 **never edited memory**, exact paths matched (185.36–185.82 s), vs large gains for Defer on note-writing seed 15401. Neither seed tests exclusion pressure. Journal exact checkpoints not yet validated. No operator installation changed.
 
 Release branch [7e9217a4](https://github.com/0FL01/GCNStrata/commit/7e9217a4) compiled but disqualified before promotion: synthetic `[0,-1,-38,…]` at top-k 2, p .78056148285435 can flip nucleus when serial and tiled target mass differ. [19318231](https://github.com/0FL01/GCNStrata/commit/19318231) uses the same tiled reduction for restored host scores and adds a margin probe. Rebuild and requalify. D10/H5 remains the only approved LKG. No locked scores used.
+
+### H-Nemo-d12-client — real client admission, not a sampler proxy
+
+Open, [owner gate](2026-12-21-nemo-d12.md#final-client-gate--owner-dec-21-after-convergence). CPU fixture `rc_client` uses an artificial relay setting effort and a reduced tool surface. Never count that as proof that MAX reaches Strata. Require unmodified payloads from installed OpenCode 2.6.4 on nc-lab, OCM v0.1.0 (`ffe5aa05`) vs isolated optimized revision `5424d8e8`, pinned H5 and server-side evidence. Tool success is not project success. No exposure of production credentials or workspace.
