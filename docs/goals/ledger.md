@@ -867,3 +867,7 @@ Rejected fixture, not a D10 candidate failure. On D9 H5 with Q8I, the fixed 320+
 ### H-Nemo-d12-credit — reward scale before fitting
 
 - [Sixteen MAX stock, retry and min-p train forks](https://github.com/0FL01/strata-mi50-lain/commit/1f27d27), verified H5 on 4×MI50: even a hindsight selector exceeds +.015 vs stock on only 1/16 states with the bounded absolute price, 9/16 with a relative price including subsequent prefill. Hypothesis: the first may abstain even when project-relevant savings exist. Compare both objectives on the same features and realizations, abstain against paid null, no benefit for giving up. Not a behavioral improvement. [Registered LoopCD and joint choices](https://github.com/0FL01/strata-mi50-lain/commit/4f1685f), no test project outcome used. MAX only for selection.
+
+### H-Nemo-d12-max — depth × sampling, first uncapped agent check
+
+- [Maze seed 15001](https://github.com/0FL01/strata-mi50-lain/commit/90ea25e) on MAX, 4 MI50s H5: 8/8 complete six releases, two handoffs and all 48 changed files reverified. No action or note cuts. D10/T1/T2 109.30/110.51/102.14 s; with .005 116.94/134.75/93.39. T2 .005 vs D10 −14.56% despite 3 more calls. No claim across seeds. Reverse order on seed 15002. Guide again raised already-green reasoning. Seven extra matched train worlds all solved by stock, retry and .005. First LOPO geometry weak: AES predicts 30/48 realized pairs, but rank-4 writer shift magnitude ~2.2% on both good and poor held-out anchors. Assess behavior, not geometry alone. Restored D10/H5.
