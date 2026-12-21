@@ -7,7 +7,7 @@
 namespace nemo {
 // Only input IDs drive depth. EOS is pinned by metadata validation below.
 struct ThinkTokens {
-    int open=-1, close=-1, tools=-1;
+    int open=-1, close=-1, tools=-1, inst=-1, results=-1;
     bool active(bool parent,int id) const {
         return id==open || (parent && id!=close && id!=tools && id!=2);
     }
@@ -30,26 +30,33 @@ inline float brake_score(float raw,float peak,float bonus) {
     return raw+bonus*std::clamp((8.f-(peak-raw))/4.f,0.f,1.f);
 }
 
-// Only the next prediction after [TOOL_CALLS], or after [ARGS] and up
-// to eight ordinary IDs. Reconstruct from the committed tail after rewind.
+// A derived cursor over committed IDs only. Restores and rewinds discard
+// it before replacing tokens; the next frontier reconstructs it in one pass.
 struct ActionPolicy {
-    bool enabled=false;
+    bool enabled=false, frozen=false;
     float gain=0;
+    int prefix=0;
+    bool answer=false;
     explicit ActionPolicy(const std::string& name) {
-        if(name.compare(0,7,"action:")!=0) return;
-        std::istringstream in(name.substr(7));
+        frozen=name.compare(0,4,"dal:")==0;
+        if(!frozen && name.compare(0,7,"action:")!=0) return;
+        std::istringstream in(name.substr(frozen?4:7));
         if(!(in>>gain) || !(in>>std::ws).eof() || !std::isfinite(gain) || std::abs(gain)>1)
-            throw std::runtime_error("expected action:gain[-1,1]");
+            throw std::runtime_error("expected action:gain or dal:gain in [-1,1]");
         enabled=true;
     }
-    bool active(const int* tokens,int n,int tools,int args) const {
-        if(!enabled || !n) return false;
-        if(tokens[n-1]==tools) return true;
-        for(int i=n-1;i>=0 && i>=n-9;--i) {
-            // GGUF metadata pins the first 1000 IDs to Tekken controls.
-            if(tokens[i]<1000) return tokens[i]==args;
+    void discard() { prefix=0; answer=false; }
+    bool active(const int* tokens,int n,const ThinkTokens& ids,int inst_end,int tool_end) {
+        if(!enabled) return false;
+        while(prefix<n) {
+            const int id=tokens[prefix++];
+            if(id==ids.close) answer=true;
+            // BOS and EOS pinned by metadata. Tool calls and their arguments
+            // belong to the answer; tool results start a new input instead.
+            else if(id==1 || id==2 || id==ids.open || id==ids.inst || id==ids.results ||
+                    id==inst_end || id==tool_end) answer=false;
         }
-        return false;
+        return answer;
     }
 };
 

@@ -182,6 +182,8 @@ private:
                     if (tokens && j >= 1000) ascii[j] = ascii_token(text);
                     if (tokens && j < 1000 && text == "[/INST]") inst = int(j);
                     if (tokens && j < 1000 && text == "[/TOOL_RESULTS]") tool = int(j);
+                    if (tokens && j < 1000 && text == "[INST]") think.inst = int(j);
+                    if (tokens && j < 1000 && text == "[TOOL_RESULTS]") think.results = int(j);
                     if (tokens && j < 1000 && text == "[THINK]") think.open = int(j);
                     if (tokens && j < 1000 && text == "[/THINK]") think.close = int(j);
                     if (tokens && j < 1000 && text == "[TOOL_CALLS]") think.tools = int(j);

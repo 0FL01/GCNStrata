@@ -28,13 +28,13 @@ struct Session : CommittedState, SpeculativeSlots {
     int ctx;
     std::string recipe="off";
     ActionPolicy action{"off"};
-    uint64_t tool_visits=0, arg_visits=0, action_changed=0;
+    uint64_t answer_visits=0, tool_visits=0, action_changed=0;
     ExitPolicy exit_policy{"off"};
     uint64_t probes=0, near_exits=0, raised=0, lowered=0;
     void head_stats() {
         if(action.enabled)
-            std::cerr<<recipe<<" tools="<<tool_visits<<" args="<<arg_visits<<" changed="<<action_changed<<'\n';
-        tool_visits=arg_visits=action_changed=0;
+            std::cerr<<recipe<<" answers="<<answer_visits<<" tools="<<tool_visits<<" changed="<<action_changed<<'\n';
+        answer_visits=tool_visits=action_changed=0;
         if(exit_policy.enabled && std::getenv("NEMO_EXIT_STATS"))
             std::cerr<<recipe<<" probes="<<probes<<" near="<<near_exits<<" raised="<<raised<<" lowered="<<lowered<<'\n';
         probes=near_exits=raised=lowered=0;
@@ -46,8 +46,11 @@ struct Session : CommittedState, SpeculativeSlots {
         ExitPolicy policy(name);
         ActionPolicy next_action(name);
         Depth depth((policy.enabled || next_action.enabled)?"off":name,ctx);
-        if(next_action.enabled && (!split || args_id<0 || stages[3]->global.model.think.tools<0))
-            throw std::runtime_error("action requires split head and tool tokens");
+        if(next_action.enabled) {
+            const auto& ids=stages[3]->global.model.think;
+            if(!split || ids.open<0 || ids.close<0 || ids.tools<0 || ids.inst<0 || ids.results<0 ||
+               inst_end<0 || tool_end<0) throw std::runtime_error("answer requires split head and turn tokens");
+        }
         if(policy.enabled) {
             const auto& ids=stages[3]->global.model.think;
             if(!split || ids.open<0 || ids.close<0 || ids.close>=vocab || ids.tools<0)
@@ -197,6 +200,7 @@ struct Session : CommittedState, SpeculativeSlots {
         return age>=0;
     }
     void discard() {
+        action.discard();
         phase_prefix=0;
         age=-1;
         if (pipe3) for (int d=0;d<3;++d) stages[d]->flush_spec();
@@ -225,12 +229,12 @@ struct Session : CommittedState, SpeculativeSlots {
         tokens.insert(tokens.end(),ids,ids+count);
         // This is the one publication point for Pipe3 hits, restarts, bulk
         // prefill and target-only. Restores already own adjusted scores.
-        const int tools=stages[3]->global.model.think.tools;
-        if(action.active(tokens.data(),int(tokens.size()),tools,args_id)) {
-            if(tokens.back()==tools) ++tool_visits;
-            else ++arg_visits;
+        const auto& controls=stages[3]->global.model.think;
+        if(action.active(tokens.data(),int(tokens.size()),controls,inst_end,tool_end)) {
+            ++answer_visits;
+            if(tokens.back()==controls.tools) ++tool_visits;
             const int first=device_winner;
-            device_winner=split->second_action(*stages[3],(count-1)%step,action.gain);
+            device_winner=split->second_action(*stages[3],(count-1)%step,action);
             action_changed+=device_winner!=first;
         }
         const float brake=stages[1]->depth.brake;

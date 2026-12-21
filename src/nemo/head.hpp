@@ -123,7 +123,7 @@ struct SplitHead {
         repack_plane(w,4*row,width,4);
         exit_rows=static_cast<const plane_detail::Pair*>(w);
     }
-    int second_action(Stage& last,int row,float gain) {
+    int second_action(Stage& last,int row,const ActionPolicy& policy) {
         last.select();
         auto& b=*last.blocks.back();
         auto s=last.stream;
@@ -133,10 +133,16 @@ struct SplitHead {
         static_assert(tile_rows*width>=wide);
         float* repeat=b.shortcut;
         move_rows(repeat,original,wide,hipMemcpyDeviceToDevice,s);
-        b.ffn->input(repeat,b.x,s,1);
-        b.dense->run(b.x,b.y,s);
-        b.ffn->add(repeat,b.y,s,1);
-        depth_output<<<wide/256,256,0,s>>>(repeat,original,gain,false);
+        // The last tile's dense output survives the flush and split head.
+        // DAL holds it fixed, including for a nonzero row in a bulk tile.
+        const float* update=b.y+row*width;
+        if(!policy.frozen) {
+            b.ffn->input(repeat,b.x,s,1);
+            b.dense->run(b.x,b.y,s);
+            update=b.y;
+        }
+        b.ffn->add(repeat,update,s,1);
+        depth_output<<<wide/256,256,0,s>>>(repeat,original,policy.gain,false);
         HIP_OK(hipGetLastError());
         wide_input(repeat,last.read,last.gain,b.x,s,1);
         return project(b.x,s);

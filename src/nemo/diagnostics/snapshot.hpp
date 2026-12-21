@@ -34,6 +34,7 @@ std::string layout(Session& s) {
     std::ostringstream o;
     o<<"gfx906:E4M3/128:fp16-index:fp16-mtp:"<<s.chunk<<':'<<s.micro<<':'<<s.pipe_tail;
     o<<":depth1:"<<s.recipe<<":"<<s.split2();
+    if(s.action.enabled) o<<":answer1";
     for(int cut:cuts) o<<':'<<cut;
     for(auto& stage:s.stages) for(auto& b:stage->blocks){
         o<<'/'<<b->l.prefix;

@@ -103,11 +103,31 @@ static void check_action() {
     }
     assert(!ActionPolicy("exit:0:0").enabled && !ActionPolicy("off").enabled);
     assert(ActionPolicy("action:+0.25").gain==0.25f && ActionPolicy("action:-0.25").gain==-0.25f);
-    const int ids[]={9,1000,32,1001,1002,1003,1004,1005,1006,1007,1008,1009,32,2,1000,32,9,1000};
-    for(auto name:{"action:0","action:1","action:-1"}) {
+    for(auto invalid:{"dal:","dal:1.1","dal:nan","dal:0:1"}) {
+        try { ActionPolicy p(invalid); assert(false); } catch(const std::runtime_error&) {}
+    }
+    const nemo::ThinkTokens controls{10,11,9,20,30};
+    // Neutral tool calls, THINK, close, tool selection and long arguments,
+    // EOS, another thought and turn boundaries even without a preceding EOS.
+    const int ids[]={1,9,32,10,1000,11,9,1000,32,1001,1002,1003,1004,1005,1006,1007,1008,1009,
+                     2,1000,10,11,10,11,20,11,21,11,30,11,31,11,1};
+    for(auto name:{"action:0","action:1","action:-1","dal:0","dal:-.25"}) {
         ActionPolicy p(name);
-        for(int n=18;n>=0;--n)
-            assert(p.active(ids,n,9,32)==(n==1 || (n>=3 && n<=11) || n==13 || n==16 || n==17));
+        assert(p.frozen==(name[0]=='d'));
+        auto active=[&](int n){ return p.active(ids,n,controls,21,31); };
+        auto expected=[](int n){ return (n>=6 && n<=18) || (n>=22 && n<=32 && n%2==0); };
+        const int size=sizeof(ids)/sizeof(int);
+        for(int n=0;n<=size;++n) assert(active(n)==expected(n));
+        for(int n=size;n>=0;--n) {
+            p.discard();
+            assert(active(n)==expected(n));
+            assert(active(n)==expected(n)); // repeated digest
+            if(n<size) assert(active(n+1)==expected(n+1));
+        }
+        p.discard();
+        assert(active(18));
+        p.discard();
+        assert(!active(4));
     }
 }
 
