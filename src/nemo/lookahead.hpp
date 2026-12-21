@@ -104,13 +104,15 @@ struct Lookahead {
         prepare(hidden,&id,1);
         mtp.step(h,e,pos,true,stream);
     }
-    void chain(int id,int pos) {
+    template<class Project> void chain(int id,int pos,Project& projection_model) {
         owner.select();
         HIP_OK(hipMemcpyAsync(h,mtp.x,width*4,hipMemcpyDeviceToDevice,stream));
         std::copy_n(table+size_t(id)*blocks,blocks,rows.data());
         HIP_OK(hipMemcpyAsync(encoded,rows.data(),blocks*sizeof(QBlock),hipMemcpyHostToDevice,stream));
         unpack_rows<<<width/256,256,0,stream>>>(encoded,e);
-        mtp.step(h,e,pos,true,stream);
+        mtp.project(h,e,mtp.r,stream);
+        if (projection_model.weights || projection_model.collect) projection_model.apply(mtp,h,e,stream);
+        mtp.finish(pos,true,stream);
     }
     int pick(int pos) {
         int winner=project(pos);

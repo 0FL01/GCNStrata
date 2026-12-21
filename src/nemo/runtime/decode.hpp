@@ -25,6 +25,9 @@ inline void Session::decode(int id,bool ranked) {
     const bool recover=sibling>=0 && sibling==id && pos+2<ctx;
     const bool check=check_next && pos>=long_gate;
     const bool need_gap=pos+1>=long_gate;
+    auto* training=projection.collect.get();
+    if (training && training->verify(pos,tentative,next,hit,pos+2<ctx && next>=0))
+        projection.teach(*draft,previous,id);
     resolve(pos,hit,recover);
     auto* host=ranked ? reinterpret_cast<top_detail::Best*>(cdf_host) : nullptr;
     int projected=-1;
@@ -37,7 +40,7 @@ inline void Session::decode(int id,bool ranked) {
         if (spec) stages[d]->settle();
     };
     const bool speculate=pos+2<ctx;
-    bool do_check=false;
+    bool do_check=false, chained=false;
     if (hit && speculate && next>=0) {
         // Steady: A = id finishes; B = next crosses stages 1..2; C is drafted
         // from hidden[pos-1], id and B, and enters stage 0.
@@ -75,7 +78,8 @@ inline void Session::decode(int id,bool ranked) {
                     }
                 }
                 draft_head->pair=need_gap;
-                draft->chain(next,pos);
+                draft->chain(next,pos,projection);
+                chained=true;
                 g=draft->pick(pos);
                 draft_head->pair=false;
                 do_check=need_gap && draft_head->gap<cutoff;
@@ -97,6 +101,7 @@ inline void Session::decode(int id,bool ranked) {
         int g=-1;
         try { g=c_task.get(); } catch (...) { if (!failure) failure=std::current_exception(); }
         if (failure) { discard(); std::rethrow_exception(failure); }
+        if (training && chained) training->issued={pos,next,g,false};
         tentative=next; tentative2=g;check_next=do_check;
         commit(&id,1,projected);
         if (time_chain) { ++p3n; p3[0]+=ta1; p3[1]+=ta2; p3[2]+=tb1; p3[3]+=tb2; p3[4]+=tc1; p3[5]+=tc2; p3[6]+=since(); }
@@ -150,7 +155,7 @@ inline void Session::decode(int id,bool ranked) {
             // Chain after B leaves stage 0: the chained MTP and its projection
             // would otherwise slow B's stage 0 on GPU 0 (restart -0.4 ms).
             if (!wait([&]{return drafted && b_done>0;})) return -1;
-            draft->chain(b_guess,pos);
+            draft->chain(b_guess,pos,projection);
             draft_head->pair=need_gap;
             const int g=draft->pick(pos);
             draft_head->pair=false;
@@ -184,6 +189,7 @@ inline void Session::decode(int id,bool ranked) {
     draft_head->restart=false;
     if (failure || failed) { discard(); if (failure) std::rethrow_exception(failure); throw std::runtime_error("pipelined draft failed"); }
     if(recover)alt_t+=rms();
+    if (training) training->issued={pos,b_guess,g,true};
     tentative=b_guess; tentative2=g;check_next=do_check;
     commit(&id,1,projected);
     if (time_chain) { rt[5]=rms(); ++rsn; for (int i=0;i<6;++i) rs[i]+=rt[i]; }

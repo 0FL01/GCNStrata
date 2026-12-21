@@ -10,7 +10,12 @@ int main(int argc,char** argv) try {
     nemo::Model model(argv[1]);
     nemo::Session session(model,ctx);
     session.warmup();
+    if (session.draft) {
+        session.draft->owner.select();
+        session.projection.init(session.draft->layer);
+    }
     nemo::serve(session);
+    if (session.projection.collect) session.projection.collect->stats.save(session.projection.config);
     // Q answered: release ~15 GiB per GPU and the model mapping through process
     // exit (KFD reclaims them) instead of seconds of explicit frees. Lab timing
     // reports print from destructors, so keep the orderly path for them.

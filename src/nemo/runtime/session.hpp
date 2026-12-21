@@ -1,6 +1,8 @@
 #pragma once
 #include "../graph.hpp"
+#include "../project.hpp"
 namespace nemo {
+#include "../project_chain.hpp"
 #include "../pinned_alloc.hpp"
 using Tokens = std::vector<int>;
 #include "../state/checkpoint.hpp"
@@ -23,6 +25,7 @@ struct CommittedState {
 };
 
 struct Session : CommittedState, SpeculativeSlots {
+    project::Chain projection{pipe3};
     int ctx;
     std::array<std::unique_ptr<Stage>,4> stages;
     int chunk=8192, micro=tile_rows;
@@ -132,6 +135,7 @@ struct Session : CommittedState, SpeculativeSlots {
     }
     void discard() {
         if (pipe3) for (int d=0;d<3;++d) stages[d]->flush_spec();
+        if (projection.collect) projection.collect->discard();
         reset_proposal();
     }
     void resolve(int pos, bool hit, bool recover);

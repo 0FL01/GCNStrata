@@ -67,10 +67,17 @@ struct MTP {
         work = l.workspace(tile_rows*3*width);
     }
 
-    void step(const float* hidden, const float* embed, int pos, bool predict, hipStream_t s) {
+    void project(const float* hidden,const float* embed,float* dst,hipStream_t s) {
         using namespace mtp_detail;
         pair_norm<<<2,256,0,s>>>(embed, hidden, eg, hg, cat);
-        q8(proj, cat, r, 2*width, width, s);
+        q8(proj, cat, dst, 2*width, width, s);
+    }
+    void step(const float* hidden, const float* embed, int pos, bool predict, hipStream_t s) {
+        project(hidden,embed,r,s);
+        finish(pos,predict,s);
+    }
+    void finish(int pos,bool predict,hipStream_t s) {
+        using namespace mtp_detail;
         row_norm<<<1,256,0,s>>>(r, attn_gain, x, nullptr);
         if (!predict) return dsa.append(x, pos, s);
 
