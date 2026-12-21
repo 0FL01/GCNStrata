@@ -67,6 +67,11 @@ void serve(Session& session) {
         int row=std::exchange(cold_edge_row,-1);
         if(session.plan && (cmd=="P" || cmd=="K" || cmd=="X" || cmd=="R" || cmd=="N" || cmd=="V"))
             sharp.set(-1);
+        if(session.plan && sharp.verify && cmd=="YC" && end(in)) {
+            std::ostringstream result; result.precision(17);
+            result<<"YC "<<sharp.gpu_checks<<' '<<sharp.host_checks<<' '<<sharp.max_error;
+            std::cout<<result.str()<<std::endl; continue;
+        }
         if(session.plan && (cmd=="Y" || cmd=="Y?")) {
             if(!prompt_ready || !pending.empty()) throw std::runtime_error("D12 Y requires completed prompt");
             if(cmd=="Y") {

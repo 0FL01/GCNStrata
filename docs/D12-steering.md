@@ -144,3 +144,5 @@ checks the full dense margin (absolute tolerance 1e-10) and the dense CPU ID
 at both the applied and reference temperatures. A mismatch aborts; on normal
 Q inspect stderr `D12_VERIFY gpu=N host=M max_abs_margin_error=E`. Require
 nonzero GPU checks; a single S after each prefill can test only host tips.
+
+In verify mode `YC` returns `YC gpu_checks host_checks max_error` cumulatively via IPC. Use it before Q; the normal Python engine discards child stderr.
