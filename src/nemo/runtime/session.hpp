@@ -24,6 +24,18 @@ struct CommittedState {
 
 struct Session : CommittedState, SpeculativeSlots {
     int ctx;
+    std::string recipe="off";
+    int cut=architecture::split2;
+    int split2() const {return cut;}
+    void configure(const std::string& name) {
+        if(!tokens.empty() || !snapshots.empty() || trace) throw std::runtime_error("depth change requires empty session and split head");
+        Depth depth(name);
+        cut=architecture::split2;
+        if(depth.lo>=cuts[2] && depth.lo<cuts[2]+cut)
+            cut=std::max(cut,depth.hi+1-cuts[2])+depth.extra();
+        for(auto& stage:stages) stage->configure(depth);
+        recipe=name;
+    }
     std::array<std::unique_ptr<Stage>,4> stages;
     int chunk=8192, micro=tile_rows;
     double* cdf_host=nullptr;
@@ -70,6 +82,7 @@ struct Session : CommittedState, SpeculativeSlots {
             if (!trace) draft->mtp.work=draft->layer.alloc(tile_rows*3*width);
         }
         if (pipe3) for (int d=0;d<3;++d) stages[d]->ring_init();
+        if(auto loop=std::getenv("NEMO_LOOP")) configure(loop);
         if (!split) {
             stages[3]->select();
             top_buffer=static_cast<top_detail::Best*>(stages[3]->global.reserve(topk_detail::scratch_bytes(vocab)));

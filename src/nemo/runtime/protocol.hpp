@@ -57,6 +57,27 @@ void serve(Session& session) {
         if (cmd=="Q" && end(in)) break;
         // V count LF, then count little-endian (int32 position, float32[3072]) records.
         // Only the trusted adapter writes this pipe. Fail closed on framing errors.
+        // Sweeps can change the graph only at a hard reset, without RAM
+        // parking. Ordinary RAM runs use a fixed recipe for their lifetime.
+        if(state_test && cmd=="L" && !ram.limit && session.tokens.empty() && pending.empty() && !prompt_ready) {
+            std::string recipe;
+            if(!(in>>recipe) || !end(in)) throw std::runtime_error("bad loop recipe");
+            session.configure(recipe);
+            session.rewind(0);
+            if(session.draft_head) session.draft_head->foreign=DraftHead::window;
+            std::cout<<"OK 0"<<std::endl;
+            continue;
+        }
+        if(state_test && cmd=="Z" && prompt_ready && pending.empty()) {
+            int ids[4];
+            for(int& id:ids) if(!number(in,id) || id<0 || id>=vocab) throw std::runtime_error("invalid score index");
+            if(!end(in)) throw std::runtime_error("too many score indices");
+            if(session.device_winner>=0) session.materialize();
+            std::ostringstream result; result.precision(9);
+            for(int i=0;i<4;i++) result<<(i?" ":"")<<session.scores[ids[i]];
+            std::cout<<result.str()<<std::endl;
+            continue;
+        }
         if (cmd=="M" && end(in) && prompt_ready && ram.limit) {
             std::cout<<"RAM "<<ram.source<<' '<<ram.lcp<<' '<<reused<<' '<<session.tokens.size()-reused
                      <<' '<<long(ram.save_ms*1000)<<' '<<long(ram.restore_ms*1000)<<' '<<long(replay_ms*1000)

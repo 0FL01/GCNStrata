@@ -37,6 +37,7 @@ std::string state_digest(bool draft_only=false) {
     } else {
         // GDP before KV, independent of physical partition boundaries.
         add(&pos,sizeof(pos));
+        if(recipe!="off") add(recipe.c_str(),recipe.size()+1);
         history([&](Span h){device(h.ptr,h.count*sizeof(float));});
         for (auto& stage:stages) {
             stage->select();

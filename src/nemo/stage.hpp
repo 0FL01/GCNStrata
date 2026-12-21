@@ -1,5 +1,6 @@
 #pragma once
 #include "block.hpp"
+#include "depth.hpp"
 
 namespace nemo {
 const bool use_mtp = std::getenv("NEMO_MTP") != nullptr;
@@ -77,20 +78,54 @@ struct Stage {
         (void)hipStreamDestroy(stream);
     }
     // Pipelined speculation over GDP bank rings (stages 0..2 only).
+    static void ring_block(Block* b) {
+        auto& g=*b->gdp;
+        g.bank_history[0]=g.history; g.bank_matrix[0]=g.matrix;
+        if (b->l.states.size()!=2 || b->l.states[0].ptr!=g.history || b->l.states[1].ptr!=g.matrix)
+            throw std::runtime_error("unexpected GDP state");
+        for(int i=1;i<3;i++) {
+            g.bank_history[i]=b->l.alloc(b->l.states[0].count);
+            g.bank_matrix[i]=b->l.alloc(b->l.states[1].count);
+        }
+        g.committed=0;
+    }
     void ring_init() {
         select();
-        for (auto& b:blocks) if (b->gdp) {
-            auto& g=*b->gdp;
-            g.bank_history[0]=g.history; g.bank_matrix[0]=g.matrix;
-            if (b->l.states.size()!=2 || b->l.states[0].ptr!=g.history || b->l.states[1].ptr!=g.matrix)
-                throw std::runtime_error("unexpected GDP state");
-            g.bank_history[1]=global.alloc(b->l.states[0].count);
-            g.bank_matrix[1]=global.alloc(b->l.states[1].count);
-            g.bank_history[2]=global.alloc(b->l.states[0].count);
-            g.bank_matrix[2]=global.alloc(b->l.states[1].count);
-            g.committed=0;
-        }
+        for (auto& b:blocks) if (b->gdp) ring_block(b.get());
         slots=global.alloc(3*size_t(wide));
+    }
+    Depth depth{"off"};
+    float *entry=nullptr, *first_out=nullptr;
+    void configure(const Depth& recipe) {
+        if(depth.lo<0 && (recipe.lo<cuts[device] || recipe.lo>=cuts[device+1])) return;
+        select();
+        HIP_OK(hipStreamSynchronize(stream));
+        blocks.erase(std::remove_if(blocks.begin(),blocks.end(),[](auto& b){return b->visit>1;}),blocks.end());
+        depth=Depth("off");
+        if(recipe.lo<cuts[device] || recipe.lo>=cuts[device+1]) return;
+        depth=recipe;
+        if(!entry) entry=global.alloc(tile_rows*wide);
+        if(depth.visits>1 && !first_out) first_out=global.alloc(tile_rows*wide);
+        int dest=depth.hi-cuts[device]+1;
+        for(int v=2;v<=depth.visits;++v) for(int i=depth.lo;i<=depth.hi;++i) {
+            auto clone=std::make_unique<Block>(*blocks[i-cuts[device]],v);
+            if(slots) ring_block(clone.get());
+            blocks.insert(blocks.begin()+dest++,std::move(clone));
+        }
+        HIP_OK(hipDeviceSynchronize());
+    }
+    void execute(Block& b,float* row,int pos,int n) {
+        if(b.idx==depth.lo && b.visit==1) {
+            flush(row,pending,stream);
+            move_rows(entry,row,size_t(n)*wide,hipMemcpyDeviceToDevice,stream);
+        }
+        b.run(row,pos,n,stream,n==1?fork.get():nullptr,n==1?fused():nullptr);
+        if(b.idx!=depth.hi) return;
+        flush(row,pending,stream);
+        if(b.visit<depth.visits)
+            feedback<<<3*n,256,0,stream>>>(row,entry,b.visit==1?first_out:nullptr,depth.carry);
+        else depth_output<<<n*wide/256,256,0,stream>>>(row,b.visit==1?entry:first_out,depth.gain,b.visit==1);
+        HIP_OK(hipGetLastError());
     }
     void speculate() { for (auto& b:blocks) if (b->gdp) b->gdp->ring_speculate(); }
     // Blocks [first,last) of one single-token pass on a slot residual; the
@@ -106,7 +141,7 @@ struct Stage {
             auto& b=blocks[i];
             if (spec && b->gdp) b->gdp->ring_speculate();
             else if (b->gdp && !b->gdp->spec.empty()) throw std::runtime_error("verified token over speculative banks");
-            b->run(rb,pos,1,stream,fork.get(),fused());
+            execute(*b,rb,pos,1);
             if (spec && b->gdp) b->gdp->speculative=false;
         }
         flush(rb,pending,stream);
@@ -138,7 +173,7 @@ struct Stage {
             visual.overlay(r,pos,n,3,s);
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"embed",-1,r+t*wide,wide,s);
         } else move_rows(r,input,size_t(n)*wide,hipMemcpyHostToDevice,s);
-        for (auto& b : blocks) b->run(r,pos,n,s,n==1 ? fork.get() : nullptr,n==1 ? fused() : nullptr);
+        for (auto& b : blocks) execute(*b,r,pos,n);
         flush(r,pending,s);
         if (device!=3) move_rows(output,r,size_t(n)*wide,hipMemcpyDeviceToHost,s);
         else {
