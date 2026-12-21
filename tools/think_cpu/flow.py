@@ -86,7 +86,7 @@ def job(a):
     e, ctx, mode, kw, n, seed = a; p = P(**{**ENS[e], 'ctx': ctx, **kw})
     return simulate(p, tape(n, .62, seed), mode)[0]
 if __name__ == '__main__':
-    m = json.load(open(D+'/map.json'))['owner']; xr = tuple(m.get(str(i)) for i in range(44))
+    m = json.load(open(D+'/map_robust.json'))['owner']; xr = tuple(m.get(str(i)) for i in range(44))
     n = int(sys.argv[1]) if len(sys.argv) > 1 else 120
     cases = [('lock', {}), ('flow', {}), ('lock', dict(helper=xr)), ('flow', dict(helper=xr))]
     from arch import cost

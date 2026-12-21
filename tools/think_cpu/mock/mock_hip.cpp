@@ -94,7 +94,7 @@ void execute(const Kernel& k,const std::vector<Arg>& a,dim3 g,int dev) {
     auto tmpl=[&](const char* x){ return s.find(x)!=string::npos; };
     if (base("split_mx")||base("split_pairs")||base("prepare_wide")) return;
     if (base("relay")) { memcpy(a[0].p,a[1].p,size_t(a[2].i)*16); return; }
-    if (base("embedding")) { loading=false; for (unsigned t=0;t<g.y;++t) { Acc c("embed"); c.n(((int*)a[1].p)[t]); st(F(2,t*W3),c.out()); } return; }
+    if (base("embedding")) { if (loading.exchange(false)) { std::lock_guard<std::mutex> l(mem_lock); long u[5]={}; for (auto& m:mem) u[m.second.dev+1]+=m.second.n; fprintf(stderr,"MOCK allocated MiB cards %ld %ld %ld %ld pinned %ld\n",u[1]>>20,u[2]>>20,u[3]>>20,u[4]>>20,u[0]>>20); } for (unsigned t=0;t<g.y;++t) { Acc c("embed"); c.n(((int*)a[1].p)[t]); st(F(2,t*W3),c.out()); } return; }
     if (base("unpack_rows")) { for (unsigned t=0;t<g.x*256/W1;++t) { Acc c("unpack"); c.w(P(0)+t*3264); st(F(1,t*W1),c.out()); } return; }
     if (base("wide_norm")) { for (unsigned t=0;t<g.x;++t) { Acc c("norm"); c.r(F(0,t*W3)); Acc d=c; c.w(P(1)); c.w(P(2)); st(F(3,t*W1),c.out()); if (a[4].p) { d.w(P(4)); d.w(P(5)); st(F(6,t*W1),d.out()); } } return; }
     if (base("update")||base("update_route")||base("update_norm")) { // canonical: residual, then norm of the result

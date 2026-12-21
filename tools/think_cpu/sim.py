@@ -38,6 +38,7 @@ class P:
     rt_in: float = 6.        # reply publish + poll + receive, us
     sample: float = 140.     # exposed draw (CDF ~100 + margin ~40)
     helper: tuple = None     # MoE bank owner per block, None = local
+    mtp_route: str = 'serial' # serial (today), side (same card), or a card number
     probe: bool = False      # T2 second route in block 12
     probe_remote: bool = False
     tail: int = 5            # blocks of stage 2 in slot A
@@ -166,9 +167,13 @@ def mtp(s, g=0):
     p = s.p; long = p.ctx == '90k'
     yield ('t', 12.)
     yield ('k', g, K('pair', 10)); yield ('k', g, K('eh', 4, 20., 780)); yield ('k', g, NORM); yield ('k', g, NORM)
+    side = None
+    if p.mtp_route != 'serial': side = s.spawn(route(p, g) if p.mtp_route == 'side' else remote(p, int(p.mtp_route)))
     for k in mixer(p, '*'): yield ('k', g, k)
-    yield ('k', g, NORM); yield from route(p, g)
+    yield ('k', g, NORM)
+    if side is None: yield from route(p, g)
     for k in FFN: yield ('k', g, k)
+    if side is not None: yield ('w', side)
     yield ('k', g, NORM)
 
 def steady(p, late=True):

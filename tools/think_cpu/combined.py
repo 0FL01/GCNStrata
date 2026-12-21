@@ -8,7 +8,7 @@ from arch import ENS, TEST, D, cost
 from flow import tape, simulate
 from sim import P
 from baseline import receipt, CELLS, fit
-OWN = json.load(open(D+'/map.json'))['owner']; XR = tuple(OWN.get(str(i)) for i in range(44))
+OWN = json.load(open(D+'/map_robust.json'))['owner']; XR = tuple(OWN.get(str(i)) for i in range(44))
 DRAW = (60, 100)            # us/ID: two removed round trips minus 8 us host, 6 us device (D6: draw ~100, D11: one trip ~31)
 def one(a):
     e, ctx, ex, acc = a; kw = dict(ctx=ctx, helper=XR, rt_out=13*ex, rt_in=6*ex)

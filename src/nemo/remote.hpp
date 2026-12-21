@@ -16,7 +16,7 @@ __global__ void relay(float4* __restrict__ dst, const float4* __restrict__ src, 
 }
 
 namespace remote_detail {
-// Memory-neutral owner per block, from tools/think_cpu/arch.py; -1 keeps home.
+// Memory-neutral owner per block, from tools/think_cpu/robust.py; -1 keeps home.
 constexpr std::array<signed char,44> owner{
 #include "remote_map.inc"
 };
