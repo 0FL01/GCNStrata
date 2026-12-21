@@ -135,6 +135,30 @@ struct SplitHead {
             HIP_OK(hipGetLastError());
             HIP_OK(hipMemcpyAsync(tile_host+d*n,p.tiles,n*sizeof(draw_detail::Tile),hipMemcpyDeviceToHost,p.stream));
         }
+        // A contiguous draw tile already carries its first maximum. Reuse
+        // that receipt instead of another reduction, finish and DMA per GPU.
+        // As with the top-k path, finish *every* stream before reporting a
+        // bad projection. Leave the adaptive margin reduction unchanged.
+        if (draw.base && !margin_host && !host) {
+            for (int d=0;d<4;++d) {
+                HIP_OK(hipSetDevice(d));
+                HIP_OK(hipStreamSynchronize(part[d].stream));
+            }
+            int winner=0;
+            constexpr int n=rows/draw_detail::tile;
+            for (int d=0;d<4;++d) {
+                top_detail::Best local{-__builtin_inff(),-1};
+                for (int i=0;i<n;++i) {
+                    const auto& t=tile_host[d*n+i];
+                    if (t.id/draw_detail::tile!=d*n+i || t.id<0 || !std::isfinite(t.score))
+                        throw std::runtime_error("invalid draw summary");
+                    if (t.score>local.score) local={t.score,t.id-d*rows};
+                }
+                best[d]=local;
+                if (local.score>best[winner].score) winner=d;
+            }
+            return winner*rows+best[winner].id;
+        }
         if (margin_host) {
             int id=host ? measure<topk_detail::keep>(host) : measure<2>(nullptr);
             if (id>=0) {
