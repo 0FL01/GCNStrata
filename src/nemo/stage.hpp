@@ -94,22 +94,26 @@ struct Stage {
         for (auto& b:blocks) if (b->gdp) ring_block(b.get());
         slots=global.alloc(3*size_t(wide));
     }
-    Depth depth{"off"};
+    Depth depth{"off",global.ctx};
+    std::unique_ptr<Layer> loop_buffers;
     float *entry=nullptr, *first_out=nullptr;
     void configure(const Depth& recipe) {
         if(depth.lo<0 && (recipe.lo<cuts[device] || recipe.lo>=cuts[device+1])) return;
         select();
         HIP_OK(hipStreamSynchronize(stream));
         blocks.erase(std::remove_if(blocks.begin(),blocks.end(),[](auto& b){return b->visit>1;}),blocks.end());
-        depth=Depth("off");
+        depth=Depth("off",global.ctx);
+        loop_buffers.reset();
+        entry=first_out=nullptr;
         if(recipe.lo<cuts[device] || recipe.lo>=cuts[device+1]) return;
         depth=recipe;
-        if(!entry) entry=global.alloc(tile_rows*wide);
-        if(depth.visits>1 && !first_out) first_out=global.alloc(tile_rows*wide);
+        loop_buffers=std::make_unique<Layer>(global.model,"",global.ctx);
+        entry=loop_buffers->alloc(tile_rows*wide);
+        if(depth.visits>1) first_out=loop_buffers->alloc(tile_rows*wide);
         int dest=depth.hi-cuts[device]+1;
         for(int v=2;v<=depth.visits;++v) for(int i=depth.lo;i<=depth.hi;++i) {
             auto clone=std::make_unique<Block>(*blocks[i-cuts[device]],v);
-            if(slots) ring_block(clone.get());
+            if(slots && clone->gdp) ring_block(clone.get());
             blocks.insert(blocks.begin()+dest++,std::move(clone));
         }
         HIP_OK(hipDeviceSynchronize());

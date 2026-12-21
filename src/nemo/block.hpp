@@ -111,8 +111,18 @@ struct Block {
     // is serialized by the owning stage and rejoins before scratch reuse.
     int visit=1;
     Block(const Block& src,int depth):idx(src.idx),l(src.l.model,src.l.prefix,src.l.ctx,src.l.scratch),
-        gdp(std::make_unique<GDP>(*src.gdp)),moe(src.moe),mixer(src.mixer),ffn(src.ffn),
+        moe(src.moe),mixer(src.mixer),ffn(src.ffn),
         sc_read(src.sc_read),sc_gain(src.sc_gain),x(src.x),y(src.y),shortcut(src.shortcut),visit(depth) {
+        if(src.dsa) {
+            // Query, selection and reduction scratch are stream-local; only
+            // the two append-only arrays survive a visit. Register in KV,
+            // index order on this block for digest, RAM and snapshot walks.
+            dsa=std::make_unique<TargetDSA>(*src.dsa);
+            dsa->cache=l.cache(dsa_detail::row_slots<true>);
+            dsa->index=l.cache(dsa_detail::index_stride);
+            return;
+        }
+        gdp=std::make_unique<GDP>(*src.gdp);
         gdp->ring_flush();
         gdp->history=l.state(src.l.states[0].count);
         gdp->matrix=l.state(src.l.states[1].count);

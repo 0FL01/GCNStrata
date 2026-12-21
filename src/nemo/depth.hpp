@@ -5,7 +5,7 @@ struct Depth {
     int lo=-1, hi=-1, visits=1;
     float carry=0, gain=0;
     int extra() const { return (hi-lo+1)*(visits-1); }
-    explicit Depth(const std::string& name) {
+    explicit Depth(const std::string& name,int ctx) {
         if(name=="off") return;
         auto text=name;
         std::replace(text.begin(),text.end(),':',' ');
@@ -14,8 +14,14 @@ struct Depth {
            || visits<1 || visits>4 || !std::isfinite(carry) || !std::isfinite(gain) || fabsf(carry)>2 || fabsf(gain)>3
            || architecture::graph.blocks[lo].device!=architecture::graph.blocks[hi].device)
             throw std::runtime_error("expected NEMO_LOOP=lo:hi:visits:carry:gain");
+        // Bound extra KV to one short-context target pair. Both loops stay
+        // wholly outside the Pipe3 split stage (14 speculative, 34 verified).
+        if(visits==2 && ((lo==14 && hi==17) || (lo==34 && hi==36))) {
+            if(ctx>16384) throw std::runtime_error("DSA depth requires ctx <= 16384");
+            return;
+        }
         for(int i=lo;i<=hi;i++) if(architecture::graph.blocks[i].mixer!=architecture::Mixer::GDP)
-            throw std::runtime_error("depth requires a contiguous GDP span");
+            throw std::runtime_error("expected a GDP span or DSA T2 at 14:17 or 34:36");
     }
 };
 // One CTA per lane and position. Each feedback visit mixes towards the last
