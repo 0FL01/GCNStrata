@@ -3,9 +3,11 @@
 namespace nemo {
 struct Depth {
     int lo=-1, hi=-1, visits=1;
-    bool think=false;
+    bool think=false, burst=false;
     float carry=0, gain=0, steer=0;
     bool adaptive() const { return steer<0; }
+    // Age is one-based from the latest [THINK], not the absolute position.
+    bool repeat(int age) const { return age>0 && (!burst || (age-1)%32<4); }
     int extra() const { return (hi-lo+1)*(visits-1); }
     explicit Depth(const std::string& name,int ctx) {
         if(name=="off") return;
@@ -14,6 +16,9 @@ struct Depth {
             std::istringstream arg(text.substr(pos+7));
             if(!(arg>>steer) || !(arg>>std::ws).eof() || !std::isfinite(steer) || steer==0 || fabsf(steer)>16)
                 throw std::runtime_error("invalid effort vector scale");
+            // Reserve [8,16] for a sparse visit with optional ordinary
+            // THINK steering. S=8 needs neither a vector nor a vector hash.
+            if(steer>=8) { burst=true; steer-=8; }
             think=true;
             text.resize(pos);
         } else if(text.size()>=6 && text.compare(text.size()-6,6,":think")==0) {
@@ -28,7 +33,8 @@ struct Depth {
             throw std::runtime_error("expected NEMO_LOOP=lo:hi:visits:carry:gain[:think]");
         // Stage 1 sees only the primary; siblings restart here from the
         // committed parent. No partial stage ranges or speculative chains.
-        if(think && ((visits!=2 && !(steer && visits==1 && carry==0 && gain==0)) || architecture::graph.blocks[lo].device!=1))
+        const bool control=(steer || burst) && visits==1 && carry==0 && gain==0;
+        if(think && ((visits!=2 && !control) || architecture::graph.blocks[lo].device!=1))
             throw std::runtime_error("THINK depth requires stage 1 GDP T2");
         // Only the first block sees the residual where the vector was fit.
         if(adaptive() && (lo!=architecture::cuts[1] || hi!=lo || !architecture::graph.blocks[lo].moe))

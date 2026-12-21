@@ -189,29 +189,41 @@ struct Stage {
     }
     // Segment boundaries only split the GDP span, never a DSA batch. All
     // first-visit parents must be captured before the first row mutates them.
-    bool segment(const int* tokens,int pos,int n,bool active) {
+    int segment(const int* tokens,int pos,int n,int age) {
         const auto& controls=global.model.think;
         const int lo=depth.lo-cuts[device], span=depth.hi-depth.lo+1;
-        if(depth.steer) {
-            bool on=active;
-            for(int t=0;t<n;) {
-                on=controls.active(on,tokens[t]);
-                int end=t+1;
-                while(end<n && controls.active(on,tokens[end])==on) ++end;
-                if(on) translate<<<(end-t)*wide/256,256,0,stream>>>(r+t*wide,direction,depth.steer);
-                HIP_OK(hipGetLastError());
-                t=end;
+        // Matched T1 and T2 get the same translation on every THINK row,
+        // even in the gap between bursts. T1 needs no secondary banks.
+        if(depth.steer || depth.visits==1) {
+            int phase=age, start=0;
+            for(int t=0;t<n;++t) {
+                phase=controls.age(phase,tokens[t]);
+                if(!phase) start=t+1;
+                else if(depth.steer && (t+1==n || !controls.active(true,tokens[t+1]))) {
+                    translate<<<(t+1-start)*wide/256,256,0,stream>>>(r+start*wide,direction,depth.steer);
+                    HIP_OK(hipGetLastError());
+                }
             }
             if(depth.visits==1) {
                 for(auto& b:blocks) b->run(r,pos,n,stream,n==1?fork.get():nullptr,n==1?fused():nullptr);
-                return on;
+                return phase;
             }
         }
         for(int i=0;i<lo;++i) execute(*blocks[i],r,pos,n);
         for(int t=0;t<n;) {
-            active=controls.active(active,tokens[t]);
+            const int parent=age;
+            age=controls.age(parent,tokens[t]);
+            const bool active=depth.repeat(age);
+            // A tile can start mid-burst. Only a genuine rising edge or
+            // another opening ID resets the secondary GDP recurrence.
+            const bool seed=active && (age==1 || !depth.repeat(parent));
             int end=t+1;
-            while(end<n && tokens[end]!=controls.open && controls.active(active,tokens[end])==active) ++end;
+            while(end<n) {
+                const int next=controls.age(age,tokens[end]);
+                if(next==1 || depth.repeat(next)!=active) break;
+                age=next;
+                ++end;
+            }
             for(int i=lo;i<lo+span;++i) {
                 auto& a=*blocks[i]->gdp;
                 auto& b=*blocks[i+span]->gdp;
@@ -219,7 +231,7 @@ struct Stage {
                     // Logical no-op. Keep one proposal slot for SW/SL and
                     // commit order, but never publish the unwritten bank.
                     b.spec.back()=b.committed;
-                } else if(tokens[t]==controls.open) {
+                } else if(seed) {
                     if(b.speculative) {
                         b.read_history=a.read_history;
                         b.read_matrix=a.read_matrix;
@@ -244,7 +256,7 @@ struct Stage {
             t=end;
         }
         for(int i=lo+2*span;i<int(blocks.size());++i) execute(*blocks[i],r,pos,n);
-        return active;
+        return age;
     }
     void speculate() { for (auto& b:blocks) if (b->gdp) b->gdp->ring_speculate(); }
     // Blocks [first,last) of one single-token pass on a slot residual; the

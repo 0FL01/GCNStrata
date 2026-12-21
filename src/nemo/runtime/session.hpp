@@ -37,6 +37,7 @@ struct Session : CommittedState, SpeculativeSlots {
             cut=std::max(cut,depth.hi+1-cuts[2])+depth.extra();
         for(auto& stage:stages) stage->configure(depth);
         recipe=name;
+        if(depth.burst) recipe+=":burst4of32-v1";
         if(depth.adaptive()) recipe+=":route-ramp1";
         if(depth.steer) {
             auto path=std::getenv("NEMO_STEER");
