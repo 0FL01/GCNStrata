@@ -905,3 +905,7 @@ Fixed 15–17 mixes the change in input with the change in write. Expert-only re
 ### H-Nemo-secants and centered closure — different counters to simple tuning (D11)
 
 - Verdict: partial. [H5 4×MI50](https://github.com/0FL01/strata-mi50-lain/blob/e4463f2/artifacts/nemo-d11-20261221/README.md#moving-the-expert-input-vs-evaluating-it-twice). At ×4 midpoint replaces two expert writes on selected holdout; same solves but −4.24 vs −12.38% for actual depth relative to ramp. At ×1 routed −10% loses on validation (+9.32% TTCR vs off), light feedback slower than plain steering (+2.57%). Do not repeat scalar search. Centered exit +2/1 −8.65% vs off, −10.84% vs +2, largely on two max solves. Require full hard controls before any depth claim.
+
+### H-Nemo-depth deadline price — lower max cost only by avoiding cuts (D11)
+
+- Verdict: partial. [H5 on four MI50s, 64 hard + transfer tasks × both efforts](https://github.com/0FL01/strata-mi50-lain/blob/46e6bf4/artifacts/nemo-d11-20261221/README.md#why-the-1536-limit-matters). Scale 1 T2 vs T1 max at 1536: 36 vs 30 solves, 11.124 vs 14.016 s/solve including failures (−20.63%, task interval −33.97..−7.80%). Six cuts converted, no completed wrong answer repaired. On low 44 vs 50, +15.89%; aggregate solves tie. A low-T1/max-T2 rule selected after half the sample loses four observed successes vs D10. Do not equate this with a general speedup, live productivity or earlier correct answers. Test longer deadlines on a separate untouched bank, not a pooled result.
