@@ -5,6 +5,7 @@ struct Depth {
     int lo=-1, hi=-1, visits=1;
     bool think=false;
     float carry=0, gain=0, steer=0;
+    bool post_tool=false;
     bool adaptive() const { return steer<0; }
     int extra() const { return (hi-lo+1)*(visits-1); }
     explicit Depth(const std::string& name,int ctx) {
@@ -12,8 +13,11 @@ struct Depth {
         auto text=name;
         if(auto pos=text.find(":steer:"); pos!=std::string::npos) {
             std::istringstream arg(text.substr(pos+7));
-            if(!(arg>>steer) || !(arg>>std::ws).eof() || !std::isfinite(steer) || steer==0 || fabsf(steer)>16)
+            if(!(arg>>steer) || !(arg>>std::ws).eof() || !std::isfinite(steer) || steer==0)
                 throw std::runtime_error("invalid effort vector scale");
+            // Reserve -(64+S) for round-conditioned steering, 0<S<=16.
+            if(steer < -64 && steer >= -80) { post_tool=true; steer+=64; }
+            else if(fabsf(steer)>16) throw std::runtime_error("invalid effort vector scale");
             think=true;
             text.resize(pos);
         } else if(text.size()>=6 && text.compare(text.size()-6,6,":think")==0) {
@@ -49,11 +53,12 @@ __global__ void translate(float* r,const float* delta,float scale) {
     int i=blockIdx.x*256+threadIdx.x;
     r[i]+=scale*delta[i%wide];
 }
-// Leave the first 64 IDs alone, then ramp over 128 IDs. The probe
+// A delayed linear ramp on active rows only. The probe
 // changes only the shortcut input, never the main GDP or shared expert.
-__global__ void ramp_input(float* r,float* probe,const float* delta,int age,float scale,float carry) {
+__global__ void ramp_input(float* r,float* probe,const float* delta,int age,float scale,float carry,bool post_tool) {
     int i=blockIdx.x*256+threadIdx.x;
-    float ramp=fminf(1.f,(age+int(i/wide)-64)*(1.f/128));
+    int a=age+int(i/wide);
+    float ramp=fminf(1.f,post_tool ? (a-128)*(1.f/384) : (a-64)*(1.f/128));
     float shift=(scale*ramp)*delta[i%wide];
     float v=r[i]+shift;
     r[i]=v;

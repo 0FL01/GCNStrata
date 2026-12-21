@@ -109,6 +109,8 @@ struct Stage {
         const auto& controls=global.model.think;
         if(recipe.think && (controls.open<0 || controls.close<0 || controls.tools<0))
             throw std::runtime_error("missing THINK control tokens");
+        if(recipe.post_tool && (controls.inst_end<0 || controls.result<0 || controls.result_end<0))
+            throw std::runtime_error("missing tool feedback control tokens");
         depth=recipe;
         loop_buffers=std::make_unique<Layer>(global.model,"",global.ctx);
         if(depth.steer) direction=loop_buffers->alloc(wide);
@@ -144,26 +146,27 @@ struct Stage {
     // A counterfactual shortcut uses the same block-12 router and experts
     // before the primary overwrites their scratch. No additional GDP write.
     // Only split this block: downstream DSA still receives the whole tile.
-    int adapt(const int* tokens,int pos,int n,int age) {
+    ThinkPhase adapt(const int* tokens,int pos,int n,ThinkPhase phase) {
         const auto& controls=global.model.think;
         auto& b=*blocks.front();
         auto& moe=*b.moe;
         for(int t=0;t<n;) {
-            age=controls.age(age,tokens[t]);
-            const int start=age;
-            const bool late=start>64;
+            phase=controls.advance(phase,tokens[t],depth.post_tool);
+            const int start=phase.age;
+            const bool late=phase.late(depth.post_tool);
             int end=t+1;
             while(end<n) {
-                int next=controls.age(age,tokens[end]);
-                if((next>64)!=late) break;
-                age=next;
+                auto next=controls.advance(phase,tokens[end],depth.post_tool);
+                if(next.late(depth.post_tool)!=late) break;
+                phase=next;
                 ++end;
             }
             int count=end-t;
             float* row=r+t*wide;
             const float* route=count==1 ? moe.routed : moe.scratch->h;
             if(late) {
-                ramp_input<<<count*wide/256,256,0,stream>>>(row,entry,direction,start,-depth.steer,depth.carry);
+                const float scale=-depth.steer*(depth.post_tool ? phase.multiplier() : 1.f);
+                ramp_input<<<count*wide/256,256,0,stream>>>(row,entry,direction,start,scale,depth.carry,depth.post_tool);
                 HIP_OK(hipGetLastError());
                 if(entry) {
                     wide_input(entry,b.sc_read,b.sc_gain,b.shortcut,stream,count);
@@ -185,7 +188,7 @@ struct Stage {
         }
         for(size_t i=1;i<blocks.size();++i)
             blocks[i]->run(r,pos,n,stream,n==1?fork.get():nullptr,n==1?fused():nullptr);
-        return age;
+        return phase;
     }
     // Segment boundaries only split the GDP span, never a DSA batch. All
     // first-visit parents must be captured before the first row mutates them.
@@ -284,7 +287,7 @@ struct Stage {
     }
     // Transfer only three 3072-wide vectors per edge. Pinned bounce buffers
     // avoid depending on P2P access across the host's two PCIe switches.
-    int step(const int* tokens, int pos, int n, float* input, float* output, bool last, int thinking=0) {
+    ThinkPhase step(const int* tokens, int pos, int n, float* input, float* output, bool last, ThinkPhase thinking={}) {
         auto s=stream;
         if (!device) {
             HIP_OK(hipMemcpyAsync(ids,tokens,n*sizeof(int),hipMemcpyHostToDevice,s));
@@ -293,7 +296,7 @@ struct Stage {
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"embed",-1,r+t*wide,wide,s);
         } else move_rows(r,input,size_t(n)*wide,hipMemcpyHostToDevice,s);
         if(depth.adaptive()) thinking=adapt(tokens,pos,n,thinking);
-        else if(depth.think) thinking=segment(tokens,pos,n,thinking);
+        else if(depth.think) thinking.age=segment(tokens,pos,n,thinking.age);
         else for (auto& b : blocks) execute(*b,r,pos,n);
         flush(r,pending,s);
         if (device!=3) move_rows(output,r,size_t(n)*wide,hipMemcpyDeviceToHost,s);
