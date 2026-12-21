@@ -130,9 +130,10 @@ struct Block {
     }
     // Single-token path with deferred residual updates: each update is folded
     // into the next norm of the same residual (possibly in the next block).
-    void step(float* r, int pos, hipStream_t s, Fork* fork, Pending& p) {
+    void step(float* r, int pos, hipStream_t s, Fork* fork, Pending& p, bool shortcut_ready) {
         if (mixer) {
-            pending_norm(r,p,mixer->read,mixer->gain,x,moe?sc_read:nullptr,moe?sc_gain:nullptr,shortcut,s);
+            const bool dual=moe && !shortcut_ready;
+            pending_norm(r,p,mixer->read,mixer->gain,x,dual?sc_read:nullptr,dual?sc_gain:nullptr,shortcut,s);
             if (moe) {
                 HIP_OK(hipGetLastError());
                 HIP_OK(hipEventRecord(fork->ready,s));
@@ -155,9 +156,9 @@ struct Block {
             p={y,routed,ffn->write,ffn->retain};
         }
     }
-    void run(float* r, int pos, int n, hipStream_t s, Fork* fork, Pending* p=nullptr) {
-        if (p && n==1) return step(r,pos,s,fork,*p);
-        const bool dual = bool(moe);
+    void run(float* r, int pos, int n, hipStream_t s, Fork* fork, Pending* p=nullptr, bool shortcut_ready=false) {
+        if (p && n==1) return step(r,pos,s,fork,*p,shortcut_ready);
+        const bool dual = moe && !shortcut_ready;
         if (dual) wide_norm<true><<<n,256,0,s>>>(r,mixer->read,mixer->gain,x,sc_read,sc_gain,shortcut);
         if (moe && fork) {
             HIP_OK(hipGetLastError());

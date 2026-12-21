@@ -112,10 +112,10 @@ struct Stage {
         depth=recipe;
         loop_buffers=std::make_unique<Layer>(global.model,"",global.ctx);
         if(depth.steer) direction=loop_buffers->alloc(wide);
-        if(depth.think && depth.visits==1) return;
+        if(depth.think && depth.visits==1 && !depth.secant()) return;
         if(depth.adaptive()) {
             entry=loop_buffers->alloc(tile_rows*wide);
-            first_out=loop_buffers->alloc(tile_rows*width);
+            if(depth.visits==2) first_out=loop_buffers->alloc(tile_rows*width);
             return;
         }
         entry=loop_buffers->alloc(tile_rows*wide);
@@ -162,11 +162,14 @@ struct Stage {
             int count=end-t;
             float* row=r+t*wide;
             const float* route=count==1 ? moe.routed : moe.scratch->h;
+            const bool single=late && depth.secant();
+            const bool probe=late && depth.visits==2;
             if(late) {
-                ramp_input<<<count*wide/256,256,0,stream>>>(row,entry,direction,start,-depth.steer,depth.carry);
+                ramp_input<<<count*wide/256,256,0,stream>>>(row,entry,direction,start,-depth.steer,depth.route_offset());
                 HIP_OK(hipGetLastError());
-                if(entry) {
-                    wide_input(entry,b.sc_read,b.sc_gain,b.shortcut,stream,count);
+                // T1 hands the normalized alternate input to the only route.
+                if(entry) wide_input(entry,b.sc_read,b.sc_gain,b.shortcut,stream,count);
+                if(probe) {
                     if(count==1) moe.route(b.shortcut,stream);
                     else moe.batch_route(b.shortcut,count,stream);
                     HIP_OK(hipGetLastError());
@@ -175,9 +178,9 @@ struct Stage {
             }
             // Block::step records fork.ready on this stream after the probe
             // copy. finish joins the primary route before flush consumes it.
-            b.run(row,pos+t,count,stream,count==1?fork.get():nullptr,count==1?fused():nullptr);
-            if(n>1 || (late && entry)) flush(row,pending,stream);
-            if(late && entry && depth.gain!=0) {
+            b.run(row,pos+t,count,stream,count==1?fork.get():nullptr,count==1?fused():nullptr,single);
+            if(n>1 || probe) flush(row,pending,stream);
+            if(probe && depth.gain!=0) {
                 route_response<<<count*width/256,256,0,stream>>>(row,route,first_out,b.ffn->write,depth.gain);
                 HIP_OK(hipGetLastError());
             }

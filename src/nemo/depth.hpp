@@ -6,6 +6,9 @@ struct Depth {
     bool think=false;
     float carry=0, gain=0, steer=0;
     bool adaptive() const { return steer<0; }
+    // T1 evaluates at the interpolated input; T2 interpolates the writes.
+    bool secant() const { return adaptive() && visits==1 && carry!=0 && gain!=0; }
+    float route_offset() const { return visits==1 ? carry*gain : carry; }
     int extra() const { return (hi-lo+1)*(visits-1); }
     explicit Depth(const std::string& name,int ctx) {
         if(name=="off") return;
@@ -28,8 +31,9 @@ struct Depth {
             throw std::runtime_error("expected NEMO_LOOP=lo:hi:visits:carry:gain[:think]");
         // Stage 1 sees only the primary; siblings restart here from the
         // committed parent. No partial stage ranges or speculative chains.
-        if(think && ((visits!=2 && !(steer && visits==1 && carry==0 && gain==0)) || architecture::graph.blocks[lo].device!=1))
-            throw std::runtime_error("THINK depth requires stage 1 GDP T2");
+        const bool steer_once=visits==1 && (adaptive() || (steer>0 && carry==0 && gain==0));
+        if(think && ((visits!=2 && !steer_once) || architecture::graph.blocks[lo].device!=1))
+            throw std::runtime_error("THINK depth requires stage 1 GDP T2 or steering T1");
         // Only the first block sees the residual where the vector was fit.
         if(adaptive() && (lo!=architecture::cuts[1] || hi!=lo || !architecture::graph.blocks[lo].moe))
             throw std::runtime_error("negative steering requires block 12 alone");
