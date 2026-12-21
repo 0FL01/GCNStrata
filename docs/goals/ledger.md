@@ -954,3 +954,11 @@ Open, [owner gate](2026-12-21-nemo-d12.md#final-client-gate--owner-dec-21-after-
 ### H-Nemo-d12-green — a correct edit can be lost before submission
 
 [Packages 15701](https://github.com/0FL01/strata-mi50-lain/commit/38a5dec), paired development, H5 MAX on four MI50s, 32 GiB eager. At turn 48 D10's R3 checked revision passes all hidden cases. At 62 an edit selects withdrawn v1 where the lock specifies v2. Same sole wrong value on R3 case 7 at 65, 66, R3 submission 75 and final submission 87. No cut or timeout. R4 passes its own rules, not the cumulative contract. D10 2/4 durable, 747.68 s failed; T1, T2, T2 THINK all 4/4 in 547.48/715.56/895.94 s. T2 THINK slower than T2 by 25.21% (122.59 s more prefill) in contrast to canvas. Post-green work can damage correctness **or** rescue it (slices). No inference that probes caused damage; do not inject first-green heuristics. Neither project nor one seed decides promotion.
+
+### H-Nemo-d12-green — T1 plus adaptive sampling, not a second MoE query
+
+Open per owner refinement, before the screen. Independent regrade of canvas + packages 15701 confirms T1 vs T2-THINK 72657 vs 63600 THINK through first release greens and 40342 vs 74980 afterwards, all eight durable each. Different trajectories and prefill; no causal claim. Add no-depth `y-think` as well as `t1-think` on the same MAX projects. [Fixed design](https://github.com/0FL01/strata-mi50-lain/commit/b2076f8). No locked-test access for selection.
+
+### H-Nemo-d12-release — the arithmetic bridge alone does not demonstrate sharpening
+
+[Release2](https://github.com/0FL01/strata-mi50-lain/commit/2ec27f9) H5, 32 GiB on 4 MI50s: 24 exact graph comparisons, 32K D/J, MTP, cancel, HTTP and Vision pass. But T2 and T2-THINK outputs identical at all four arithmetic prefixes, even the final two under different sampling settings. Fail activity until confirmed by matched discriminating first draws and replay. No promotion.
