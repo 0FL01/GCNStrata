@@ -116,3 +116,31 @@ Host check: `g++ -std=c++17 tests/nemo_steering.cpp -o build/d12-test` then
 first compare fixed IDs and D/J against `55b28ae3` without W/A for each
 recipe across THINK ages 64/65 and 192, then compare no-op vs paid zero, Pipe3 vs target D and captures, bulk vs micro=1
 D/J, divergent P vs cold clipped schedule, and X/re-arm including rejected guesses.
+
+## Adaptive sharpening (sampling only)
+
+Under `NEMO_D12=1`, **after** final P/K/C `OK`, send `Y omega` → `OK n`
+(current committed length). Applies immediately to subsequent S draws until
+replaced. `Y -1` disables (initial state), `Y 0` pays for the margin but
+leaves T unchanged, finite positive values sharpen. Every P/K (even STALE),
+X/R/N/V disables and clears diagnostics. Y does not discard guesses or alter
+U/W. No phase gate: send Y after the opener to affect the first THINK draw,
+then disable after the closer. No payload, model file or direction needed
+for Y itself. D/J and ordinary S replies are unchanged.
+
+For an enabled draw, use all current H5 target logits z (including any active
+model-side interventions), without sampling filters or temperature. Let m be
+the gap between the two largest probabilities of softmax(z), counting ties
+as separate IDs. Draw with the stock sampler at `T/(1+omega*(1-m))`, same
+seed, k, p and min-p. Greedy stays greedy. Positive T rounding to zero is
+fatal. The split path borrows top-1 partials, returning 8 KiB per draw;
+materialized tips (including ordinary prompt checkpoints) use CPU logits.
+FP64 reduction order can differ slightly between these paths.
+
+Optional `Y?` → `Y m effective_T` (17 significant digits), valid only after
+an enabled S since the last Y/reset. Invalid Y commands are fatal. For an
+untimed validation run add `NEMO_D12_VERIFY=1`. Each enabled draw independently
+checks the full dense margin (absolute tolerance 1e-10) and the dense CPU ID
+at both the applied and reference temperatures. A mismatch aborts; on normal
+Q inspect stderr `D12_VERIFY gpu=N host=M max_abs_margin_error=E`. Require
+nonzero GPU checks; a single S after each prefill can test only host tips.

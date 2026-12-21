@@ -41,9 +41,15 @@ bool number(std::istringstream& in, T& value) {
 #include "../ram_cache.hpp"
 #include "../command_input.hpp"
 #include "steering.hpp"
+#include "sharpen.hpp"
 void serve(Session& session) {
     RamCache ram(session);
     enable_steering(session,ram);
+    d12::Sharpen sharp;
+    if(auto verify=std::getenv("NEMO_D12_VERIFY")) {
+        if(!session.plan || std::string(verify)!="1") throw std::runtime_error("invalid D12 verify mode");
+        sharp.verify=true;
+    }
     std::cout<<"READY"<<std::endl;
     std::string line;
     Tokens pending;
@@ -59,6 +65,24 @@ void serve(Session& session) {
         if (cmd=="Q" && end(in)) break;
         const bool can_select=std::exchange(after_reset,false);
         int row=std::exchange(cold_edge_row,-1);
+        if(session.plan && (cmd=="P" || cmd=="K" || cmd=="X" || cmd=="R" || cmd=="N" || cmd=="V"))
+            sharp.set(-1);
+        if(session.plan && (cmd=="Y" || cmd=="Y?")) {
+            if(!prompt_ready || !pending.empty()) throw std::runtime_error("D12 Y requires completed prompt");
+            if(cmd=="Y") {
+                double omega;
+                if(!number(in,omega) || !end(in) || !std::isfinite(omega) || (omega<0 && omega!=-1))
+                    throw std::runtime_error("invalid D12 omega");
+                sharp.set(omega);
+                std::cout<<"OK "<<session.tokens.size()<<std::endl;
+            } else {
+                if(!end(in) || sharp.margin<0) throw std::runtime_error("missing D12 sample");
+                std::ostringstream result; result.precision(17);
+                result<<"Y "<<sharp.margin<<' '<<sharp.effective;
+                std::cout<<result.str()<<std::endl;
+            }
+            continue;
+        }
         if(session.plan && (cmd=="U" || cmd=="W" || cmd=="A" || cmd=="G")) {
             if(!pending.empty()) throw std::runtime_error("D12 command during prefill");
             steering_command(session,input,cmd,in);
@@ -265,7 +289,7 @@ void serve(Session& session) {
             if (number(in,temp) && number(in,p) && number(in,k) && number(in,seed) &&
                 (end(in) || (number(in,min_p) && end(in))) &&
                 min_p>=0 && min_p<=1 && std::isfinite(temp) && temp>=0 && p>0 && p<=1 && k>=0 && k<=vocab) {
-                int id=session.sample(temp,p,k,seed,min_p);
+                int id=sharp.sample(session,temp,p,k,seed,min_p);
                 // Reply before decoding: the client handles the token while
                 // the GPUs advance (every sampled token is decoded, as before;
                 // the next command is read once decode returns).
