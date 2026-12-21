@@ -28,12 +28,15 @@ inline void Session::decode(int id,bool ranked) {
     resolve(pos,hit,recover);
     auto* host=ranked ? reinterpret_cast<top_detail::Best*>(cdf_host) : nullptr;
     int projected=-1;
-    auto run=[&](int d, int token, int position, bool spec) {
+    // A, B and C each use their own causal prefix. A sibling replaces B.
+    const bool a_phase=phase.after(phase.prefix(tokens),id);
+    const bool b_phase=phase.after(a_phase,next);
+    auto run=[&](int d, int token, int position, bool spec, bool active) {
         stages[d]->select();
         if (spec) stages[d]->speculate();
         else if (!stages[d]->clean()) throw std::runtime_error("verified token over speculative banks");
         stages[d]->step(&token,position,1,d?slot_edge(d-1,position):nullptr,
-                        d==3?previous+width:slot_edge(d,position),true);
+                        d==3?previous+width:slot_edge(d,position),true,{active});
         if (spec) stages[d]->settle();
     };
     const bool speculate=pos+2<ctx;
@@ -46,8 +49,8 @@ inline void Session::decode(int id,bool ranked) {
         auto since=[&]{ return std::chrono::duration<double,std::milli>(Clock::now()-t0).count(); };
         double tb1=0,tb2=0,tc1=0,tc2=0,ta1=0,ta2=0;
         auto b_task=std::async(std::launch::async,[&] {
-            run(1,next,pos+1,true); tb1=since();
-            stages[2]->range(pos+1,slot_edge(1,pos+1),nullptr,0,split2(),true);
+            run(1,next,pos+1,true,b_phase); tb1=since();
+            stages[2]->range(pos+1,slot_edge(1,pos+1),nullptr,0,split2(),true,b_phase);
             tb2=since();
         });
         auto c_task=std::async(std::launch::async,[&] {
@@ -69,7 +72,7 @@ inline void Session::decode(int id,bool ranked) {
                             u.read_history=u.history;u.read_matrix=u.matrix;
                         }
                         tc1=since();
-                        stages[0]->step(&alt,pos+1,1,nullptr,slot_edge(0,pos+2),true);
+                        stages[0]->step(&alt,pos+1,1,nullptr,slot_edge(0,pos+2),true,{phase.after(a_phase,alt)});
                         stages[0]->settle(); tc2=since();sibling=alt;
                         return -1;
                     }
@@ -84,13 +87,13 @@ inline void Session::decode(int id,bool ranked) {
                 draft->append(previous,&id,pos-1,1); // also fences the stream
             }
             tc1=since();
-            run(0,g,pos+2,true); tc2=since();
+            run(0,g,pos+2,true,phase.after(b_phase,g)); tc2=since();
             return g;
         });
         std::exception_ptr failure;
         try {
-            stages[2]->range(pos,nullptr,slot_edge(2,pos),split2(),int(stages[2]->blocks.size()),false);
-            run(3,id,pos,false); ta1=since();
+            stages[2]->range(pos,nullptr,slot_edge(2,pos),split2(),int(stages[2]->blocks.size()),false,a_phase);
+            run(3,id,pos,false,a_phase); ta1=since();
             projected=split->project_host(previous+width,host); ta2=since();
         } catch (...) { failure=std::current_exception(); }
         try { b_task.get(); } catch (...) { if (!failure) failure=std::current_exception(); }
@@ -107,8 +110,8 @@ inline void Session::decode(int id,bool ranked) {
         // MTP row pos-1 still holds the chained estimate: write the real pair.
         stages[0]->flush_spec();
         draft->append(previous,&id,pos-1,1);
-        stages[2]->range(pos,nullptr,slot_edge(2,pos),split2(),int(stages[2]->blocks.size()),false);
-        run(3,id,pos,false);
+        stages[2]->range(pos,nullptr,slot_edge(2,pos),split2(),int(stages[2]->blocks.size()),false,a_phase);
+        run(3,id,pos,false,a_phase);
         commit(&id,1);
         return;
     }
@@ -139,8 +142,8 @@ inline void Session::decode(int id,bool ranked) {
             mark([&]{ b_guess=g; drafted=true; });
             for (int d=0;d<3;++d) {
                 if (!wait([&]{return done>d;})) return;
-                if (d==2) stages[2]->range(pos+1,slot_edge(1,pos+1),nullptr,0,split2(),true);
-                else run(d,g,pos+1,true);
+                if (d==2) stages[2]->range(pos+1,slot_edge(1,pos+1),nullptr,0,split2(),true,phase.after(a_phase,g));
+                else run(d,g,pos+1,true,phase.after(a_phase,g));
                 mark([&]{ b_done=d+1; });
             }
         } catch (...) { mark([&]{ failed=true; }); throw; }
@@ -155,7 +158,7 @@ inline void Session::decode(int id,bool ranked) {
             const int g=draft->pick(pos);
             draft_head->pair=false;
             do_check=need_gap && draft_head->gap<cutoff;
-            run(0,g,pos+2,true);
+            run(0,g,pos+2,true,phase.after(phase.after(a_phase,b_guess),g));
             return g;
         } catch (...) { mark([&]{ failed=true; }); throw; }
     };
@@ -170,8 +173,8 @@ inline void Session::decode(int id,bool ranked) {
     double rt[6]={};
     try {
         for (int d=int(recover);d<4;++d) {
-            if (d==2) stages[2]->range(pos,slot_edge(1,pos),slot_edge(2,pos),0,int(stages[2]->blocks.size()),false);
-            else run(d,id,pos,false);
+            if (d==2) stages[2]->range(pos,slot_edge(1,pos),slot_edge(2,pos),0,int(stages[2]->blocks.size()),false,a_phase);
+            else run(d,id,pos,false,a_phase);
             rt[d]=rms();
             mark([&]{ done=d+1; });
         }

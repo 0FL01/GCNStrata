@@ -23,6 +23,8 @@ struct CommittedState {
 };
 
 struct Session : CommittedState, SpeculativeSlots {
+    d12::Phase phase;
+    std::unique_ptr<d12::Capture> capture;
     int ctx;
     std::array<std::unique_ptr<Stage>,4> stages;
     int chunk=8192, micro=tile_rows;
@@ -39,6 +41,10 @@ struct Session : CommittedState, SpeculativeSlots {
     int early_anchor=0;
     PromptAnchors anchors;
     explicit Session(Model& m, int cap): ctx(cap), args_id(m.args_token()),inst_end(m.inst_end()),tool_end(m.tool_end()) {
+        if (d12::recipe().think) {
+            phase.open=m.think_token();
+            if (phase.open<0) throw std::runtime_error("missing [THINK] token");
+        }
         if (std::getenv("NEMO_CHUNK")) chunk=std::stoi(std::getenv("NEMO_CHUNK"));
         if (chunk<1 || chunk>16384) throw std::runtime_error("invalid NEMO_CHUNK");
         if (std::getenv("NEMO_MICRO")) micro=std::stoi(std::getenv("NEMO_MICRO"));

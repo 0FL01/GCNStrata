@@ -97,7 +97,7 @@ struct Stage {
     // split stage is shared by two in-flight tokens, so passes serialize.
     std::mutex busy;
     float* slots=nullptr;
-    void range(int pos, const float* input, float* output, int first, int last, bool spec) {
+    void range(int pos, const float* input, float* output, int first, int last, bool spec, bool active) {
         std::lock_guard<std::mutex> guard(busy);
         select();
         float* rb=slots+size_t(pos%3)*wide;
@@ -106,7 +106,7 @@ struct Stage {
             auto& b=blocks[i];
             if (spec && b->gdp) b->gdp->ring_speculate();
             else if (b->gdp && !b->gdp->spec.empty()) throw std::runtime_error("verified token over speculative banks");
-            b->run(rb,pos,1,stream,fork.get(),fused());
+            b->run(rb,pos,1,stream,fork.get(),fused(),{active});
             if (spec && b->gdp) b->gdp->speculative=false;
         }
         flush(rb,pending,stream);
@@ -130,7 +130,7 @@ struct Stage {
     }
     // Transfer only three 3072-wide vectors per edge. Pinned bounce buffers
     // avoid depending on P2P access across the host's two PCIe switches.
-    void step(const int* tokens, int pos, int n, float* input, float* output, bool last) {
+    void step(const int* tokens, int pos, int n, float* input, float* output, bool last, d12::Rows lab={}) {
         auto s=stream;
         if (!device) {
             HIP_OK(hipMemcpyAsync(ids,tokens,n*sizeof(int),hipMemcpyHostToDevice,s));
@@ -138,7 +138,7 @@ struct Stage {
             visual.overlay(r,pos,n,3,s);
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"embed",-1,r+t*wide,wide,s);
         } else move_rows(r,input,size_t(n)*wide,hipMemcpyHostToDevice,s);
-        for (auto& b : blocks) b->run(r,pos,n,s,n==1 ? fork.get() : nullptr,n==1 ? fused() : nullptr);
+        for (auto& b : blocks) b->run(r,pos,n,s,n==1 ? fork.get() : nullptr,n==1 ? fused() : nullptr,lab);
         flush(r,pending,s);
         if (device!=3) move_rows(output,r,size_t(n)*wide,hipMemcpyDeviceToHost,s);
         else {

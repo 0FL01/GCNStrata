@@ -1,5 +1,6 @@
 #pragma once
 #include "memory.hpp"
+#include "d12.hpp"
 
 namespace nemo {
 __global__ void embedding(const QBlock* table, const int* ids, float* r) {
@@ -101,7 +102,7 @@ struct Block {
             if (spec.mixer==architecture::Mixer::DSA) dsa=std::make_unique<TargetDSA>(l);
             else gdp=std::make_unique<GDP>(l);
             if (spec.moe) {
-                moe=std::make_unique<MoE>(l);
+                moe=std::make_unique<MoE>(l,i);
                 sc_read=wide_read(l,"moe_sc_read.weight"); sc_gain=l.f32("moe_sc_norm.weight");
             }
         }
@@ -109,14 +110,14 @@ struct Block {
     }
     // Single-token path with deferred residual updates: each update is folded
     // into the next norm of the same residual (possibly in the next block).
-    void step(float* r, int pos, hipStream_t s, Fork* fork, Pending& p) {
+    void step(float* r, int pos, hipStream_t s, Fork* fork, Pending& p, d12::Rows lab) {
         if (mixer) {
             pending_norm(r,p,mixer->read,mixer->gain,x,moe?sc_read:nullptr,moe?sc_gain:nullptr,shortcut,s);
             if (moe) {
                 HIP_OK(hipGetLastError());
                 HIP_OK(hipEventRecord(fork->ready,s));
                 HIP_OK(hipStreamWaitEvent(fork->stream,fork->ready,0));
-                moe->route(shortcut,fork->stream);
+                moe->route(shortcut,fork->stream,lab);
                 HIP_OK(hipGetLastError());
                 HIP_OK(hipEventRecord(fork->done,fork->stream));
             }
@@ -129,20 +130,20 @@ struct Block {
             pending_norm(r,p,ffn->read,ffn->gain,x,nullptr,nullptr,nullptr,s);
             const float* routed=nullptr;
             if (dense) dense->run(x,y,s);
-            else { moe->finish(x,y,s,fork->done,false); routed=moe->routed; }
+            else { moe->finish(x,y,s,fork->done,false,lab); routed=moe->routed; }
             HIP_OK(hipGetLastError());
             p={y,routed,ffn->write,ffn->retain};
         }
     }
-    void run(float* r, int pos, int n, hipStream_t s, Fork* fork, Pending* p=nullptr) {
-        if (p && n==1) return step(r,pos,s,fork,*p);
+    void run(float* r, int pos, int n, hipStream_t s, Fork* fork, Pending* p=nullptr, d12::Rows lab={}) {
+        if (p && n==1) return step(r,pos,s,fork,*p,lab);
         const bool dual = bool(moe);
         if (dual) wide_norm<true><<<n,256,0,s>>>(r,mixer->read,mixer->gain,x,sc_read,sc_gain,shortcut);
         if (moe && fork) {
             HIP_OK(hipGetLastError());
             HIP_OK(hipEventRecord(fork->ready,s));
             HIP_OK(hipStreamWaitEvent(fork->stream,fork->ready,0));
-            moe->route(shortcut,fork->stream);
+            moe->route(shortcut,fork->stream,lab);
             HIP_OK(hipGetLastError());
             HIP_OK(hipEventRecord(fork->done,fork->stream));
         }
@@ -161,9 +162,9 @@ struct Block {
             ffn->input(r,x,s,n);
             if (n==1) {
                 if (dense) dense->run(x,y,s);
-                else moe->finish(x,y,s,fork->done);
+                else moe->finish(x,y,s,fork->done,true,lab);
             } else if (dense) dense->batch(x,y,n,s);
-            else moe->batch(shortcut,x,y,n,s);
+            else moe->batch(shortcut,x,y,n,s,lab);
             HIP_OK(hipGetLastError());
             ffn->add(r,y,s,n);
         }

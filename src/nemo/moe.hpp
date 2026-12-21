@@ -571,7 +571,9 @@ struct Dense {
     }
 };
 
+#include "d12_lora.hpp"
 struct MoE {
+    d12::Writer shared_delta, route_delta;
     bool gate_bf16 = false;
     // Raw router rows as BF16 high halves when every low half is zero.
     static const float* load_gate(Layer& l, bool& bf16) {
@@ -597,7 +599,7 @@ struct MoE {
     moe_detail::Packed* packed = nullptr;
     moe_detail::BatchScratch* scratch;
 
-    explicit MoE(Layer& l) {
+    explicit MoE(Layer& l,int idx=-1): shared_delta(l,idx,0),route_delta(l,idx,1) {
         using namespace moe_detail;
         scratch = reinterpret_cast<BatchScratch*>(l.workspace(sizeof(BatchScratch)/sizeof(float)));
         gate = load_gate(l, gate_bf16);
@@ -622,7 +624,7 @@ struct MoE {
     }
 
     void batch(const float* normalized_shortcut, const float* normalized_ffn, float* y,
-               int n, hipStream_t s) {
+               int n, hipStream_t s, d12::Rows lab={}) {
         using namespace moe_detail;
         auto& b = *scratch;
         if (n >= gate_side) {
@@ -643,6 +645,7 @@ struct MoE {
 
         // The expert hidden rows are dead; publish the expanded route here.
         q8_batch(expand, b.z, b.h, latent, embed, n, s);
+        route_delta.apply(b.z,b.h,n,s,lab);
         // Keep the route in the first n*embed elements until the add.
         static_assert(embed + hidden <= picks * hidden);
         float* shared = b.h + n*embed;
@@ -650,11 +653,12 @@ struct MoE {
         activate_rows<<<n*hidden/256, 256, 0, s>>>(shared);
         HIP_OK(hipGetLastError());
         q8_batch(shared_down, shared, y, hidden, embed, n, s);
+        shared_delta.apply(shared,y,n,s,lab);
         add_route<<<n*embed/256, 256, 0, s>>>(b.h, y);
         HIP_OK(hipGetLastError());
     }
 
-    void route(const float* normalized_shortcut, hipStream_t s) {
+    void route(const float* normalized_shortcut, hipStream_t s, d12::Rows lab={}) {
         using namespace moe_detail;
         // Router and expert selection in one launch.
         (gate_bf16 ? route_raw<true> : route_raw<false>)<<<experts/4, 256, 0, s>>>(gate, normalized_shortcut, logits, bias, ids, weights, counter);
@@ -664,15 +668,17 @@ struct MoE {
         mix_norm<<<1, 256, 0, s>>>(rows, weights, norm, z);
         HIP_OK(hipGetLastError());
         q8(expand, z, routed, latent, embed, s);
+        route_delta.apply(z,routed,1,s,lab);
     }
 
     // A concurrent route is consumed only by add_route.
     // add=false leaves y without the routed row; the caller folds it into the
     // residual update (same float add as add_route). The stream still joins.
-    void finish(const float* normalized_ffn, float* y, hipStream_t s, hipEvent_t ready=nullptr, bool add=true) {
+    void finish(const float* normalized_ffn, float* y, hipStream_t s, hipEvent_t ready=nullptr, bool add=true, d12::Rows lab={}) {
         using namespace moe_detail;
         activated_up(shared_up, normalized_ffn, shared_h, embed, hidden, s);
         q8(shared_down, shared_h, y, hidden, embed, s);
+        shared_delta.apply(shared_h,y,1,s,lab);
         if (ready) HIP_OK(hipStreamWaitEvent(s,ready,0));
         if (!add) return;
         add_route<<<embed/256, 256, 0, s>>>(routed, y);

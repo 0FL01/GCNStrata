@@ -55,6 +55,15 @@ void serve(Session& session) {
     while (input.line(line,[&]{ram.maintain();})) {
         std::istringstream in(line); std::string cmd; in>>cmd;
         if (cmd=="Q" && end(in)) break;
+        if (session.capture && cmd!="C" && cmd!="X" && cmd!="R")
+            throw std::runtime_error("expected D12 continuation or reset");
+        if (cmd=="D12P") {
+            std::string tag; int pos;
+            if (!pending.empty() || !session.tokens.empty() || !(in>>tag) || !number(in,pos) || pos<0 || pos>=session.ctx)
+                throw std::runtime_error("D12P requires reset, tag and absolute index");
+            session.capture=std::make_unique<d12::Capture>(pos,tag);
+            cmd="P";
+        }
         // V count LF, then count little-endian (int32 position, float32[3072]) records.
         // Only the trusted adapter writes this pipe. Fail closed on framing errors.
         if (cmd=="M" && end(in) && prompt_ready && ram.limit) {
@@ -99,7 +108,7 @@ void serve(Session& session) {
         if (state_test && (cmd=="SW" || cmd=="SL") && pending.empty()) {
             std::string key, ids;
             const bool load=cmd=="SL";
-            bool ok=(in>>key>>ids) && end(in) && (load || prompt_ready) &&
+            bool ok=!d12::recipe().loaded && (in>>key>>ids) && end(in) && (load || prompt_ready) &&
                 snapshot::transfer(session,load,key,ids,args_saved);
             if (ok && load) {
                 ram.completed=0; // lab snapshots do not encode the P boundary
@@ -111,6 +120,7 @@ void serve(Session& session) {
             continue;
         }
         if (cmd=="R" && end(in)) {
+            session.capture.reset();
             ram.clear(); ram.completed=0;
             pending.clear();
             prompt_ready=false;
@@ -121,6 +131,7 @@ void serve(Session& session) {
             continue;
         }
         if (cmd=="X" && end(in)) {
+            session.capture.reset();
             session.discard();
             prompt_ready=args_saved=false;
             pending.clear();
@@ -164,11 +175,14 @@ void serve(Session& session) {
             }
             for (const auto& row:session.stages[0]->visual.rows)
                 if (row.first>=int(ids.size()) || ids[row.first]!=10) { valid=false; break; }
+            if (session.capture && (!valid || session.capture->pos>=int(ids.size())))
+                throw std::runtime_error("invalid D12P prompt or index");
             if (!valid) ids.clear();
             if (!ids.empty()) {
                 prompt_ready=false;
                 args_saved=false;
                 reused=ram.begin(ids);
+                if (session.capture && reused) throw std::runtime_error("D12P requires cold prefix");
                 ram.completed=0; // partial P/C and X never imply generated output
                 replay_ms=0;
                 session.anchors.clear();
@@ -204,6 +218,10 @@ void serve(Session& session) {
             bool finished=session.advance(pending);
             replay_ms+=1000*snapshot::elapsed(start);
             if (finished) {
+                if (session.capture) {
+                    session.capture->save();
+                    session.capture.reset();
+                }
                 ram.completed=int(pending.size());
                 prompt_ready=true;
                 pending.clear();
