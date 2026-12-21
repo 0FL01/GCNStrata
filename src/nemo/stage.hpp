@@ -30,7 +30,39 @@ struct VisualRows {
                                       width*sizeof(float),hipMemcpyHostToDevice,stream));
     }
 };
+// Inspect the mean of the three pre-block lanes. A common translation
+// changes this coordinate by exactly gain*direction (up to FP rounding).
+__global__ void d12_mean(const float* r,float* out) {
+    int i=blockIdx.x*256+threadIdx.x;
+    out[i]=(r[i]+r[i+width]+r[i+2*width])*(1.f/3);
+}
+__global__ void d12_add(float* r,const float* delta,float gain) {
+    int i=blockIdx.x*256+threadIdx.x;
+    float shift=delta[i%width]*gain;
+    if(shift!=0) r[i]+=shift;
+}
 struct Stage {
+    d12::Plan* plan=nullptr;
+    std::vector<float*> directions;
+    float* observation=nullptr;
+    int observed_pos=-1;
+    void steer(float* base,int pos,int n) {
+        if(plan->capture>=pos && plan->capture<pos+n) {
+            flush(base,pending,stream);
+            d12_mean<<<width/256,256,0,stream>>>(base+(plan->capture-pos)*wide,observation);
+            HIP_OK(hipGetLastError());
+            observed_pos=plan->capture;
+        }
+        for(int i=0;i<n;++i) {
+            int k=plan->rows[pos+i].event;
+            if(k<0) continue;
+            const auto& w=plan->windows[k];
+            if(!(w.mask & (1<<(device-1)))) continue;
+            flush(base,pending,stream);
+            d12_add<<<wide/256,256,0,stream>>>(base+i*wide,directions[k],w.gain);
+            HIP_OK(hipGetLastError());
+        }
+    }
     VisualRows visual;
     int device;
     hipStream_t stream{};
@@ -106,6 +138,7 @@ struct Stage {
             auto& b=blocks[i];
             if (spec && b->gdp) b->gdp->ring_speculate();
             else if (b->gdp && !b->gdp->spec.empty()) throw std::runtime_error("verified token over speculative banks");
+            if(plan && b->idx==d12::site[device]) steer(rb,pos,1);
             b->run(rb,pos,1,stream,fork.get(),fused());
             if (spec && b->gdp) b->gdp->speculative=false;
         }
@@ -138,7 +171,10 @@ struct Stage {
             visual.overlay(r,pos,n,3,s);
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"embed",-1,r+t*wide,wide,s);
         } else move_rows(r,input,size_t(n)*wide,hipMemcpyHostToDevice,s);
-        for (auto& b : blocks) b->run(r,pos,n,s,n==1 ? fork.get() : nullptr,n==1 ? fused() : nullptr);
+        for (auto& b : blocks) {
+            if(plan && b->idx==d12::site[device]) steer(r,pos,n);
+            b->run(r,pos,n,s,n==1 ? fork.get() : nullptr,n==1 ? fused() : nullptr);
+        }
         flush(r,pending,s);
         if (device!=3) move_rows(output,r,size_t(n)*wide,hipMemcpyDeviceToHost,s);
         else {

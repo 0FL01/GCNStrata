@@ -23,6 +23,7 @@ struct CommittedState {
 };
 
 struct Session : CommittedState, SpeculativeSlots {
+    std::unique_ptr<d12::Plan> plan;
     int ctx;
     std::array<std::unique_ptr<Stage>,4> stages;
     int chunk=8192, micro=tile_rows;
@@ -179,6 +180,11 @@ struct Session : CommittedState, SpeculativeSlots {
     }
     int begin_prompt(const Tokens& ids) {
         int common=int(std::mismatch(tokens.begin(),tokens.end(),ids.begin(),ids.end()).first-tokens.begin());
+        if(plan && common<int(tokens.size())) {
+            if(plan->capture>=int(tokens.size()) || (!plan->windows.empty() && plan->windows.back().start>=int(tokens.size())))
+                throw std::runtime_error("D12 armed on divergent prefix: rewind before arming");
+            plan->truncate(common);
+        }
         rewind(common);
         return int(tokens.size());
     }

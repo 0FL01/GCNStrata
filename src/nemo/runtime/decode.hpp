@@ -19,6 +19,9 @@ inline void Session::resolve(int pos, bool hit, bool recover) {
 inline void Session::decode(int id,bool ranked) {
     if (!pipe3) return forward(&id,1); // target oracle or unsplit tracer
     const int pos=int(tokens.size());
+    // A hit already used this same ID and parent. On sibling recovery or
+    // restart overwrite the rejected row before its real child can enter S1.
+    if(plan) plan->set(pos,id);
     const bool hit=tentative>=0 && tentative==id;
     if (tentative>=0 && !std::exchange(observed,false)) draft->observe(hit);
     const int next=tentative2; // in flight at pos+1 (stage 0 done) when hit
@@ -29,6 +32,7 @@ inline void Session::decode(int id,bool ranked) {
     auto* host=ranked ? reinterpret_cast<top_detail::Best*>(cdf_host) : nullptr;
     int projected=-1;
     auto run=[&](int d, int token, int position, bool spec) {
+        if(plan && d==1 && spec) plan->set(position,token);
         stages[d]->select();
         if (spec) stages[d]->speculate();
         else if (!stages[d]->clean()) throw std::runtime_error("verified token over speculative banks");

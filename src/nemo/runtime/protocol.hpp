@@ -40,8 +40,10 @@ bool number(std::istringstream& in, T& value) {
 #include "../diagnostics/snapshot.hpp"
 #include "../ram_cache.hpp"
 #include "../command_input.hpp"
+#include "steering.hpp"
 void serve(Session& session) {
     RamCache ram(session);
+    enable_steering(session,ram);
     std::cout<<"READY"<<std::endl;
     std::string line;
     Tokens pending;
@@ -55,6 +57,11 @@ void serve(Session& session) {
     while (input.line(line,[&]{ram.maintain();})) {
         std::istringstream in(line); std::string cmd; in>>cmd;
         if (cmd=="Q" && end(in)) break;
+        if(session.plan && (cmd=="W" || cmd=="A" || cmd=="G")) {
+            if(!pending.empty()) throw std::runtime_error("D12 command during prefill");
+            steering_command(session,input,cmd,in);
+            continue;
+        }
         // V count LF, then count little-endian (int32 position, float32[3072]) records.
         // Only the trusted adapter writes this pipe. Fail closed on framing errors.
         if (cmd=="M" && end(in) && prompt_ready && ram.limit) {
@@ -69,6 +76,7 @@ void serve(Session& session) {
                 throw std::runtime_error("invalid namespace");
             pending.clear(); prompt_ready=args_saved=false;
             ram.transition();
+            if(session.plan) session.plan->truncate(0);
             session.stages[0]->visual.rows.clear();
             if(session.draft) session.draft->reset_policy();
             if(session.draft_head) session.draft_head->foreign=DraftHead::window;
@@ -91,12 +99,13 @@ void serve(Session& session) {
             pending.clear();
             prompt_ready=args_saved=false;
             ram.transition();
+            if(session.plan) session.plan->truncate(0);
             session.stages[0]->visual=std::move(next);
             if(session.draft_head) session.draft_head->foreign=DraftHead::window;
             std::cout<<"OK "<<count<<std::endl;
             continue;
         }
-        if (state_test && (cmd=="SW" || cmd=="SL") && pending.empty()) {
+        if (state_test && !session.plan && (cmd=="SW" || cmd=="SL") && pending.empty()) {
             std::string key, ids;
             const bool load=cmd=="SL";
             bool ok=(in>>key>>ids) && end(in) && (load || prompt_ready) &&
@@ -116,12 +125,14 @@ void serve(Session& session) {
             prompt_ready=false;
             args_saved=false;
             session.rewind(0);
+            if(session.plan) session.plan->truncate(0);
             if (session.draft) session.draft->reset_policy();
             std::cout<<"OK"<<std::endl;
             continue;
         }
         if (cmd=="X" && end(in)) {
             session.discard();
+            if(session.plan) session.plan->truncate(int(session.tokens.size()));
             prompt_ready=args_saved=false;
             pending.clear();
             std::cout<<"OK 0"<<std::endl;

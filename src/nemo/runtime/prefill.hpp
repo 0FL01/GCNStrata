@@ -13,6 +13,7 @@ inline void Session::forward(const int* ids, int count) {
     std::array<double,5> busy{};
     auto start=stage_stats ? Clock::now() : Clock::time_point{};
     int base=int(tokens.size());
+    if(plan) for(int i=0;i<count;++i) plan->set(base+i,ids[i]);
     // A stage serializes all its own recurrence. Different stages can
     // execute different positions concurrently without shifting history.
     std::mutex lock;
