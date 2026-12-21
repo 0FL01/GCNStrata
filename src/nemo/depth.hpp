@@ -3,7 +3,7 @@
 namespace nemo {
 struct Depth {
     int lo=-1, hi=-1, visits=1;
-    bool think=false;
+    bool think=false, step=false;
     float carry=0, gain=0, steer=0;
     int extra() const { return (hi-lo+1)*(visits-1); }
     explicit Depth(const std::string& name,int ctx) {
@@ -15,6 +15,9 @@ struct Depth {
                 throw std::runtime_error("invalid effort vector scale");
             think=true;
             text.resize(pos);
+        } else if(text.size()>=5 && text.compare(text.size()-5,5,":step")==0) {
+            think=step=true;
+            text.resize(text.size()-5);
         } else if(text.size()>=6 && text.compare(text.size()-6,6,":think")==0) {
             think=true;
             text.resize(text.size()-6);
@@ -24,11 +27,12 @@ struct Depth {
         if(!(in>>lo>>hi>>visits>>carry>>gain) || !(in>>std::ws).eof() || lo<0 || hi<lo || hi>=architecture::cuts.back()
            || visits<1 || visits>4 || !std::isfinite(carry) || !std::isfinite(gain) || fabsf(carry)>2 || fabsf(gain)>3
            || architecture::graph.blocks[lo].device!=architecture::graph.blocks[hi].device)
-            throw std::runtime_error("expected NEMO_LOOP=lo:hi:visits:carry:gain[:think]");
+            throw std::runtime_error("expected NEMO_LOOP=lo:hi:visits:carry:gain[:think|:step]");
         // Stage 1 sees only the primary; siblings restart here from the
         // committed parent. No partial stage ranges or speculative chains.
         if(think && ((visits!=2 && !(steer && visits==1 && carry==0 && gain==0)) || architecture::graph.blocks[lo].device!=1))
             throw std::runtime_error("THINK depth requires stage 1 GDP T2");
+        if(step && hi-lo>=3) throw std::runtime_error("step depth supports 1-3 GDP blocks");
         // Bound extra KV to one short-context target pair. Both loops stay
         // wholly outside the Pipe3 split stage (14 speculative, 34 verified).
         if(!think && visits==2 && ((lo==14 && hi==17) || (lo==34 && hi==36))) {

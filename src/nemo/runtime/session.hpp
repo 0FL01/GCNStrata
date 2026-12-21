@@ -163,10 +163,11 @@ struct Session : CommittedState, SpeculativeSlots {
     // SL all discard before replacing IDs. Rebuild lazily after installation.
     size_t phase_prefix=0;
     bool phase=false;
-    bool think_phase() {
+    int think_phase() {
         if(!stages[1]->depth.think) return false;
         const auto& ids=stages[1]->global.model.think;
-        while(phase_prefix<tokens.size()) phase=ids.active(phase,tokens[phase_prefix++]);
+        if(stages[1]->depth.step) return ids.tail(tokens.data(),int(tokens.size()));
+        while(phase_prefix<tokens.size()) phase=ids.advance(phase,tokens[phase_prefix++],false);
         return phase;
     }
     void discard() {

@@ -109,6 +109,8 @@ struct Stage {
         const auto& controls=global.model.think;
         if(recipe.think && (controls.open<0 || controls.close<0 || controls.tools<0))
             throw std::runtime_error("missing THINK control tokens");
+        if(recipe.step && (controls.inst<0 || controls.tool<0))
+            throw std::runtime_error("missing [/INST] or [/TOOL_RESULTS]");
         depth=recipe;
         loop_buffers=std::make_unique<Layer>(global.model,"",global.ctx);
         if(depth.steer) direction=loop_buffers->alloc(wide);
@@ -138,15 +140,13 @@ struct Stage {
     }
     // Segment boundaries only split the GDP span, never a DSA batch. All
     // first-visit parents must be captured before the first row mutates them.
-    bool segment(const int* tokens,int pos,int n,bool active) {
+    int segment(const int* tokens,int pos,int n,int phase) {
         const auto& controls=global.model.think;
         const int lo=depth.lo-cuts[device], span=depth.hi-depth.lo+1;
         if(depth.steer) {
-            bool on=active;
+            int on=phase;
             for(int t=0;t<n;) {
-                on=controls.active(on,tokens[t]);
-                int end=t+1;
-                while(end<n && controls.active(on,tokens[end])==on) ++end;
+                int end=controls.run_end(tokens,t,n,on,false);
                 if(on) translate<<<(end-t)*wide/256,256,0,stream>>>(r+t*wide,direction,depth.steer);
                 HIP_OK(hipGetLastError());
                 t=end;
@@ -158,9 +158,8 @@ struct Stage {
         }
         for(int i=0;i<lo;++i) execute(*blocks[i],r,pos,n);
         for(int t=0;t<n;) {
-            active=controls.active(active,tokens[t]);
-            int end=t+1;
-            while(end<n && tokens[end]!=controls.open && controls.active(active,tokens[end])==active) ++end;
+            int end=controls.run_end(tokens,t,n,phase,depth.step);
+            const bool active=phase!=0;
             for(int i=lo;i<lo+span;++i) {
                 auto& a=*blocks[i]->gdp;
                 auto& b=*blocks[i+span]->gdp;
@@ -168,7 +167,7 @@ struct Stage {
                     // Logical no-op. Keep one proposal slot for SW/SL and
                     // commit order, but never publish the unwritten bank.
                     b.spec.back()=b.committed;
-                } else if(tokens[t]==controls.open) {
+                } else if(controls.seed(tokens[t],depth.step)) {
                     if(b.speculative) {
                         b.read_history=a.read_history;
                         b.read_matrix=a.read_matrix;
@@ -193,7 +192,7 @@ struct Stage {
             t=end;
         }
         for(int i=lo+2*span;i<int(blocks.size());++i) execute(*blocks[i],r,pos,n);
-        return active;
+        return phase;
     }
     void speculate() { for (auto& b:blocks) if (b->gdp) b->gdp->ring_speculate(); }
     // Blocks [first,last) of one single-token pass on a slot residual; the
@@ -233,7 +232,7 @@ struct Stage {
     }
     // Transfer only three 3072-wide vectors per edge. Pinned bounce buffers
     // avoid depending on P2P access across the host's two PCIe switches.
-    bool step(const int* tokens, int pos, int n, float* input, float* output, bool last, bool thinking=false) {
+    int step(const int* tokens, int pos, int n, float* input, float* output, bool last, int thinking=0) {
         auto s=stream;
         if (!device) {
             HIP_OK(hipMemcpyAsync(ids,tokens,n*sizeof(int),hipMemcpyHostToDevice,s));
