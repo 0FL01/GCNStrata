@@ -23,11 +23,34 @@ static void summarize_cpu(const std::vector<float>& x, double temp, std::vector<
         }
     }
 }
+// Model cdf_detail::choose, including the 64-lane inclusive scan and
+// sequential replay of each lane. A near boundary must decline, not guess.
+static int settle_cpu(const std::vector<float>& x, double peak, double temp, const Draw& d) {
+    const int start=d.block*tile;
+    double w[tile], mass[64]={};
+    for (int i=0;i<tile;++i) mass[i/4]+=w[i]=std::exp((double(x[start+i])-peak)/temp);
+    for (int shift=1;shift<64;shift*=2)
+        for (int lane=63;lane>=shift;--lane) mass[lane]+=mass[lane-shift];
+    int id=-1;
+    for (int lane=0;lane<64;++lane) {
+        double prefix=lane ? mass[lane-1] : 0;
+        for (int j=0;j<4;++j) {
+            const int i=lane*4+j;
+            const double end=prefix+w[i];
+            if (d.target-prefix>d.slack && end-d.target>d.slack) {
+                if (id!=-1) throw std::runtime_error("overlapping intervals");
+                id=start+i;
+            }
+            prefix=end;
+        }
+    }
+    return id;
+}
 int main(int argc,char** argv) {
     const int rounds=argc>1 ? std::atoi(argv[1]) : 60, shard=argc>2 ? std::atoi(argv[2]) : 0;
     std::mt19937_64 rng(1701+shard);
     auto uni=[&]{ return double(rng()>>11)*0x1p-53; };
-    std::vector<float> x(vocab); std::vector<Tile> t; Draw d; long n=0, bad=0, second=0, dense=0; double ns=0;
+    std::vector<float> x(vocab); std::vector<Tile> t; Draw d; long n=0, bad=0, second=0, settled=0, dense=0; double ns=0;
     const char* names[]={"reasoning","uncertain","flat","ties","near-one","edge tiles","steep"};
     long per[7][4]={};
     for (int c=0;c<7;++c) for (int r=0;r<rounds;++r) {
@@ -61,13 +84,19 @@ int main(int argc,char** argv) {
             ns+=std::chrono::duration<double,std::nano>(std::chrono::steady_clock::now()-a).count(); ++n;
             if (s<150) ++per[c][0];
             if (id>=0) { bad+=id!=truth; if (s<150) ++per[c][1]; }
-            else if (d.block>=0) { bad+=truth/tile!=d.block; ++second; if (s<150) ++per[c][2]; }
+            else if (d.block>=0) {
+                bad+=truth/tile!=d.block; ++second;
+                const int one=settle_cpu(x,peak,eff,d);
+                if (one>=0) { bad+=one!=truth; ++settled; }
+                if (s<150) ++per[c][one>=0 ? 2 : 3];
+            }
             else { ++dense; if (s<150) ++per[c][3]; }
             if (s==0 && sampling_detail::sample_full(x,eff,seed)!=truth) throw std::runtime_error("oracle mismatch");
         }
     }
     std::printf("%ld draws, wrong %ld, host %.2f us/draw\n%-11s %8s %8s %8s\n",n,bad,ns/n/1e3,"ordinary","direct%","1 pass%","2 pass%");
     for (int c=0;c<7;++c) std::printf("%-11s %8.2f %8.2f %8.2f\n",names[c],100.*per[c][1]/per[c][0],100.*per[c][2]/per[c][0],100.*per[c][3]/per[c][0]);
-    if (bad) return 1;
+    std::printf("settled %ld/%ld, dense fallback %ld\n",settled,second,dense+second-settled);
+    if (bad || !settled || !dense) return 1;
     std::puts("Nemo certified draw OK");
 }

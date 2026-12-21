@@ -79,8 +79,6 @@ struct Stage {
             b->bank=std::make_unique<RemoteBank>(m,b->idx,ctx,*hosts[d]);
             b->link=link.get(); b->side=fork.get();
         }
-        select();
-        HIP_OK(hipDeviceSynchronize());
     }
     ~Stage() {
         (void)hipSetDevice(device);

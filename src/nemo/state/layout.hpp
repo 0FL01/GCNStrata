@@ -71,6 +71,9 @@ template<class S> struct StateLayout {
     }
     void restore_policy(int hits) const {
         s.split->ranked=false; // regenerate from exact scores
+        // The serialized projection may be device-resident (SL). The tile
+        // certificate belongs to the old projection, never to its replacement.
+        s.split->draw.base=0;
         s.observed=false;
         s.draft->reset_policy();
         s.draft->hits=hits;

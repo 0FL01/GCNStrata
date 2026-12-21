@@ -43,7 +43,7 @@ struct Session {
     bool pipe3=true,observed=false;
     Stage st; Stage* stages[4]={&st,&st,&st,&st};
     Draft d,*draft=&d; DraftHead h,*draft_head=&h;
-    struct Split {bool ranked=false;} sp,*split=&sp;
+    struct Split {bool ranked=false; struct {double base=0;} draw;} sp,*split=&sp;
     Tokens tokens; std::deque<Checkpoint> snapshots;
     size_t words=1;
     template<class F> void history(F f){f(Span{nullptr,words});}
@@ -92,7 +92,9 @@ int main(){
     Tokens target=s.tokens; s.tokens.clear();
     for(int i=0;i<6;++i) {s.tokens.push_back(2);s.save(false);}
     s.tokens.push_back(3);
+    s.split->draw.base=1;
     assert(c.begin(target)==8192 && pinned_calls==8 && !c.alloc_failures);
+    assert(!s.split->draw.base);
     s.snapshots.clear(); s.tokens.clear();
     {
         std::array<State,8> live;

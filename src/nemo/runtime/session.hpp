@@ -97,6 +97,9 @@ struct Session : CommittedState, SpeculativeSlots {
             if (trace) throw std::runtime_error("remote routes have no tracer");
             for (int d=0;d<4;++d) route_hosts[d]=std::make_unique<RouteHost>(d);
             for (auto& stage:stages) stage->attach(m,ctx,route_hosts);
+            // The final stage can issue repacks on any earlier owner. Fence
+            // owners after the last attachment, not the home of each bank.
+            for (auto& stage:stages) { stage->select(); HIP_OK(hipDeviceSynchronize()); }
         }
         if (split_head) split=std::make_unique<SplitHead>(m,stages);
         // The draft projects over GPUs 0, 1 and 3; GPU 2 runs the target meanwhile.
@@ -125,6 +128,11 @@ struct Session : CommittedState, SpeculativeSlots {
     }
     ~Session() {
         std::cerr<<"GD checks="<<checks<<" dis="<<dis<<" wins="<<wins<<" kept="<<kept<<" alt_ms="<<alt_t/std::max(1,wins)<<"\n";
+        if (time_chain && split) {
+            const auto& d=split->draw;
+            std::cerr<<"draws direct="<<d.direct<<" tile="<<d.tile_direct<<" settle="<<d.one_pass
+                     <<" full="<<d.full<<" copies="<<copies<<"\n";
+        }
         if (pinned) (void)hipHostFree(pinned);
         if (time_chain && rsn) std::cerr<<"pipe3 restart n="<<rsn<<" x: S0 "<<rs[0]/rsn<<" S1 "<<rs[1]/rsn<<" S2 "<<rs[2]/rsn<<" S3 "<<rs[3]/rsn<<" head "<<rs[4]/rsn<<" total "<<rs[5]/rsn<<'\n';
         if (time_chain && p3n) std::cerr<<"pipe3 steady n="<<p3n<<" A: S3 "<<p3[0]/p3n<<" head "<<p3[1]/p3n<<" | B: S1 "<<p3[2]/p3n<<" S2 "<<p3[3]/p3n<<" | C: draft "<<p3[4]/p3n<<" S0 "<<p3[5]/p3n<<" | total "<<p3[6]/p3n<<'\n';
