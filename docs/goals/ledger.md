@@ -821,3 +821,5 @@ The D9 return had 123.5 ms outside native save/restore/replay vs its other five 
 ### H-nemo-trace-warmup — D9 cannot run a 64-slot trace
 
 Rejected fixture, not a D10 candidate failure. On D9 H5 with Q8I, the fixed 320+16 warmup runs before READY even if ctx is smaller. A 64-slot diagnostic job hit an illegal DSA store (320 rows) on GPU0, before the prompt. Guard restored verified D9. D10 skips warmup below 336. For matched traces use 512 on both, rotate the dump directory at READY and require the complete finite per-position set from the actual fixture. Never put such a small context on D9.
+
+[Matched repeat](https://github.com/0FL01/strata-mi50-lain/tree/master/artifacts/nemo-d10-20261220/diagnostics): 512 slots, 9 IDs, 791/791 buffer hashes and D/J equal. D10 parallel load 18.63 s vs serial 30.10 s with identical 8192 D/J (one pair only, parallel first). Keep opt-in pending repeated cold starts and failure coverage.
