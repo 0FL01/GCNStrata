@@ -6,6 +6,7 @@ namespace nemo {
 #include "top1.hpp"
 #include "cdf.hpp"
 #include "topk.hpp"
+#include "race.hpp"
 #include "head.hpp"
 #include "lookahead.hpp"
 

@@ -60,7 +60,7 @@ struct Session : CommittedState, SpeculativeSlots {
         } else for (int d=0; d<4; ++d) stages[d]=std::make_unique<Stage>(m,d,ctx);
         if (split_head) split=std::make_unique<SplitHead>(m,stages);
         // The draft projects over GPUs 0, 1 and 3; GPU 2 runs the target meanwhile.
-        if (split && use_mtp) draft_head=std::make_unique<DraftHead>(m,stages,split.get());
+        if (split && use_mtp) draft_head=std::make_unique<DraftHead>(m,stages,split.get(),state_test && ctx<=8192);
         if (use_mtp) {
             auto& owner=*stages[0];
             owner.select();
@@ -135,7 +135,7 @@ struct Session : CommittedState, SpeculativeSlots {
         reset_proposal();
     }
     void resolve(int pos, bool hit, bool recover);
-    void decode(int id,bool ranked);
+    void decode(int id,bool ranked, race_detail::Forecast forecast={});
     void forward(const int* ids,int count);
 #include "../state/committed.hpp"
     void materialize() {

@@ -16,7 +16,7 @@ inline void Session::resolve(int pos, bool hit, bool recover) {
     reset_proposal();
 }
 
-inline void Session::decode(int id,bool ranked) {
+inline void Session::decode(int id,bool ranked, race_detail::Forecast forecast) {
     if (!pipe3) return forward(&id,1); // target oracle or unsplit tracer
     const int pos=int(tokens.size());
     const bool hit=tentative>=0 && tentative==id;
@@ -76,7 +76,7 @@ inline void Session::decode(int id,bool ranked) {
                 }
                 draft_head->pair=need_gap;
                 draft->chain(next,pos);
-                g=draft->pick(pos);
+                g=draft->pick(pos,forecast.child);
                 draft_head->pair=false;
                 do_check=need_gap && draft_head->gap<cutoff;
             } else {
@@ -135,7 +135,7 @@ inline void Session::decode(int id,bool ranked) {
             if (!wait([&]{return done>0;})) return;
             // Restart picks run on GPUs 0 and 3, off the target token's path.
             draft_head->restart=true;
-            const int g=draft->predict(previous,id,pos-1);
+            const int g=draft->predict(previous,id,pos-1,forecast.next);
             mark([&]{ b_guess=g; drafted=true; });
             for (int d=0;d<3;++d) {
                 if (!wait([&]{return done>d;})) return;
@@ -152,7 +152,7 @@ inline void Session::decode(int id,bool ranked) {
             if (!wait([&]{return drafted && b_done>0;})) return -1;
             draft->chain(b_guess,pos);
             draft_head->pair=need_gap;
-            const int g=draft->pick(pos);
+            const int g=draft->pick(pos,forecast.child);
             draft_head->pair=false;
             do_check=need_gap && draft_head->gap<cutoff;
             run(0,g,pos+2,true);

@@ -211,21 +211,35 @@ void serve(Session& session) {
             } else std::cout<<"MORE "<<session.tokens.size()<<std::endl;
             continue;
         }
-        if (cmd=="S" && prompt_ready && !session.tokens.empty() && int(session.tokens.size())<session.ctx) {
-            double temp,p,min_p=0; int k; uint64_t seed;
-            if (number(in,temp) && number(in,p) && number(in,k) && number(in,seed) &&
-                (end(in) || (number(in,min_p) && end(in))) &&
-                min_p>=0 && min_p<=1 && std::isfinite(temp) && temp>=0 && p>0 && p<=1 && k>=0 && k<=vocab) {
-                int id=session.sample(temp,p,k,seed,min_p);
-                // Reply before decoding: the client handles the token while
-                // the GPUs advance (every sampled token is decoded, as before;
-                // the next command is read once decode returns).
+        if ((cmd=="S" || cmd=="G") && prompt_ready && !session.tokens.empty() && int(session.tokens.size())<session.ctx) {
+            // Reply before decoding: the next command is read after commit.
+            auto emit=[&](int id, bool ranked, race_detail::Forecast forecast={}) {
                 session.observe(id);
                 std::cout<<"T "<<id;
                 if (report) std::cout<<" "<<(session.draft->attempts-attempts)<<" "<<(session.draft->accepted-accepted);
                 std::cout<<std::endl;
-                session.decode(id,topk_detail::supported(temp,p,k,min_p));
+                session.decode(id,ranked,forecast);
                 if (id==session.args_id && !std::exchange(args_saved,true)) session.save();
+            };
+            // Below long_gate neither sibling checks nor copy proposals run.
+            static_assert(8192<SpeculativeSlots::long_gate);
+            if (cmd=="G" && state_test && session.split && !ram.limit && session.ctx<=8192 && session.sibling<0) {
+                uint64_t now,next,child;
+                double amp;
+                if (number(in,now) && number(in,next) && number(in,child) && number(in,amp) && end(in) &&
+                    ((now|next|child)>>63)==0 && amp>=0 && amp<=1) {
+                    auto* host=reinterpret_cast<race_detail::Win*>(session.cdf_host);
+                    const float* restored=session.device_winner<0 ? session.scores.data() : nullptr;
+                    int id=session.split->race(now,restored,host);
+                    emit(id,false,{{next,amp},{child,amp}});
+                    continue;
+                }
+            }
+            double temp,p,min_p=0; int k; uint64_t seed;
+            if (cmd=="S" && number(in,temp) && number(in,p) && number(in,k) && number(in,seed) &&
+                (end(in) || (number(in,min_p) && end(in))) &&
+                min_p>=0 && min_p<=1 && std::isfinite(temp) && temp>=0 && p>0 && p<=1 && k>=0 && k<=vocab) {
+                emit(session.sample(temp,p,k,seed,min_p),topk_detail::supported(temp,p,k,min_p));
                 continue;
             }
         }

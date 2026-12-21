@@ -111,6 +111,23 @@ struct SplitHead {
         }
         return shards;
     }
+    // Restored prefixes own host scores only. Upload into the stale projection
+    // slots; never perturb the committed logits or the saved greedy peaks.
+    int race(uint64_t seed, const float* restored, race_detail::Win* host) {
+        static_assert(rows%8192==0 && race_detail::scratch(rows)<=topk_detail::capacity*sizeof(top_detail::Best));
+        ranked=false;
+        for (int d=0;d<4;++d) {
+            HIP_OK(hipSetDevice(d));
+            auto& p=part[d];
+            if (restored) HIP_OK(hipMemcpyAsync(p.scores,restored+d*rows,rows*sizeof(float),hipMemcpyHostToDevice,p.stream));
+            race_detail::launch(p.scores,rows,d*rows,nullptr,{seed,1},p.picks,host+d,p.stream);
+        }
+        for (int d=0;d<4;++d) {
+            HIP_OK(hipSetDevice(d));
+            HIP_OK(hipStreamSynchronize(part[d].stream));
+        }
+        return race_detail::result(host);
+    }
     int sample_full(int winner, double* host, double temp, uint64_t seed) const {
         return cdf_detail::sample(shards(),best[winner/rows].score,host,temp,seed);
     }
@@ -179,10 +196,13 @@ struct DraftHead {
         }
     }
     void* shortw[parts]={};
+    int* short_ids[parts]={};
     // `target` (the SplitHead) already holds every full quarter on its own GPU
     // with the identical repack; share those immutable weights (separate
     // streams, inputs, scores and picks) instead of a second 204 MiB copy.
-    DraftHead(Model& model, std::array<std::unique_ptr<Stage>,4>& stages, const SplitHead* target) {
+    DraftHead(Model& model, std::array<std::unique_ptr<Stage>,4>& stages, const SplitHead* target, bool race) {
+        static_assert(small%8192==0 && count[0]==SplitHead::rows);
+        const size_t pick_bytes=race ? race_detail::scratch(count[0]) : (count[0]/256+2)*sizeof(top_detail::Best);
         if (!target) throw std::runtime_error("missing split head");
         constexpr size_t row=width/32*sizeof(QBlock);
         if (model.bytes("output.weight")!=size_t(vocab)*row) throw std::runtime_error("invalid head");
@@ -209,11 +229,15 @@ struct DraftHead {
                 shortw[i]=stage.global.reserve(data.size());
                 HIP_OK(hipMemcpy(shortw[i],data.data(),data.size(),hipMemcpyHostToDevice));
                 repack_plane(shortw[i],data.size(),width,small);
+                if (race) {
+                    short_ids[i]=static_cast<int*>(stage.global.reserve(small*sizeof(int)));
+                    HIP_OK(hipMemcpy(short_ids[i],lex.data()+i*small,small*sizeof(int),hipMemcpyHostToDevice));
+                }
             }
             p.w=target->part[device[i]].w;
             p.input=stage.global.alloc(width);
             p.scores=stage.global.alloc(count[i]);
-            p.picks=static_cast<top_detail::Best*>(stage.global.reserve((count[i]/256+2)*sizeof(top_detail::Best)));
+            p.picks=static_cast<top_detail::Best*>(stage.global.reserve(pick_bytes));
             HIP_OK(hipStreamCreateWithFlags(&p.stream,hipStreamNonBlocking));
         }
         for (int i:{1,2}) {
@@ -225,7 +249,7 @@ struct DraftHead {
             HIP_OK(hipMemcpy(x.w,raw+size_t(first[i])*row,bytes,hipMemcpyHostToDevice));
             repack_plane(x.w,bytes,width,count[i]);
             x.scores=stage.global.alloc(count[i]);
-            x.picks=static_cast<top_detail::Best*>(stage.global.reserve((count[i]/256+2)*sizeof(top_detail::Best)));
+            x.picks=static_cast<top_detail::Best*>(stage.global.reserve(pick_bytes));
         }
         HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),width*4+2*parts*sizeof(*best),hipHostMallocPortable));
         best=reinterpret_cast<top_detail::Best*>(pinned+width);
@@ -237,7 +261,9 @@ struct DraftHead {
         }
         (void)hipHostFree(pinned);
     }
-    int project(const float* hidden, hipStream_t source) {
+    int project(const float* hidden, hipStream_t source, race_detail::Noise noise) {
+        static_assert(sizeof(race_detail::Win)==2*sizeof(*best));
+        auto* winners=reinterpret_cast<race_detail::Win*>(best);
         HIP_OK(hipMemcpyAsync(pinned,hidden,width*4,hipMemcpyDeviceToHost,source));
         HIP_OK(hipStreamSynchronize(source));
         const bool full=restart || foreign>0;
@@ -263,6 +289,11 @@ struct DraftHead {
             HIP_OK(hipSetDevice(device[at]));
             float* scores=moved ? extra[i].scores : part[i].scores;
             top_detail::Best* picks=moved ? extra[i].picks : part[i].picks;
+            if (noise.amplitude) {
+                if (pair || (!full && !short_ids[i])) throw std::runtime_error("unsupported draft race");
+                race_detail::launch(scores,n,first[i],full ? nullptr : short_ids[i],noise,picks,winners+i,p.stream);
+                continue;
+            }
             top_detail::reduce<<<n/1024,256,0,p.stream>>>(scores,picks);
             auto* result=picks+n/256;
             if(pair){
@@ -278,6 +309,7 @@ struct DraftHead {
             HIP_OK(hipSetDevice(device[i]));
             HIP_OK(hipStreamSynchronize(part[i].stream));
         }
+        if (noise.amplitude) return race_detail::result(winners);
         int winner=0;
         for (int i=0;i<parts;++i) {
             if (best[2*i].id<0 || best[2*i].id>=n) throw std::runtime_error("invalid draft scores");
