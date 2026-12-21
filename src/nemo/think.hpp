@@ -30,9 +30,9 @@ struct ForecastPolicy {
         std::string suffix;
         if(!(in>>block>>a>>end>>b>>visits>>c>>threshold) || block!=43 || end!=43 ||
            a!=':' || b!=':' || c!=':' || in.get()!=':' || !(in>>margin>>suffix) ||
-           suffix!=":value" || !(in>>std::ws).eof() || (visits!=1 && visits!=2) ||
+           suffix!=":forecast" || !(in>>std::ws).eof() || (visits!=1 && visits!=2) ||
            !(threshold==-1 || (threshold>=0 && std::isfinite(threshold))) || !(margin>=0 && margin<=4))
-            throw std::runtime_error("expected 43:43:visits(1..2):gap:margin:value");
+            throw std::runtime_error("expected 43:43:visits(1..2):gap:margin:forecast");
     }
     template<class Read> bool confident(Read read) const {
         auto valid=[&](Forecast f) {

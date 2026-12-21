@@ -87,7 +87,7 @@ static void check_ready() {
     }
     for(int visits:{1,2}) for(float a:{.74f,.75f}) for(float b:{.74f,.75f})
     for(int id:{1,2}) for(int margin:{0,1}) {
-        ForecastPolicy policy("43:43:"+std::to_string(visits)+":0.75:"+std::to_string(margin)+":value");
+        ForecastPolicy policy("43:43:"+std::to_string(visits)+":0.75:"+std::to_string(margin)+":forecast");
         int calls=0;
         bool pass=policy.confident([&](int visit){
             calls=calls*10+visit;
@@ -97,8 +97,8 @@ static void check_ready() {
         assert(pass==(a>=.75f && (visits==1 || (b>=.75f && id==1))));
         assert(ready_score(-50,10,pass ? policy.margin : 0)==(pass && margin ? 11 : -50));
     }
-    assert(ForecastPolicy("43:43:1:-1:1:value").confident([](int){return Forecast{1,0};}));
-    for(auto invalid:{"43:43:3:0:1:value","43:43:1:-2:1:value","43:43:1:0:5:value","43:43:1:0:1:value:x"}) {
+    assert(ForecastPolicy("43:43:1:-1:1:forecast").confident([](int){return Forecast{1,0};}));
+    for(auto invalid:{"43:43:3:0:1:forecast","43:43:1:-2:1:forecast","43:43:1:0:5:forecast","43:43:1:0:1:forecast:x"}) {
         bool failed=false;
         try { ForecastPolicy policy(invalid); } catch(const std::runtime_error&) { failed=true; }
         assert(failed);
