@@ -144,21 +144,22 @@ struct Stage {
     // A counterfactual shortcut uses the same block-12 router and experts
     // before the primary overwrites their scratch. No additional GDP write.
     // Only split this block: downstream DSA still receives the whole tile.
-    int adapt(const int* tokens,int pos,int n,int age) {
+    int adapt(const int* tokens,int pos,int n,int age,Stall& cursor) {
         const auto& controls=global.model.think;
         auto& b=*blocks.front();
         auto& moe=*b.moe;
-        for(int t=0;t<n;) {
+        int levels[tile_rows];
+        for(int t=0;t<n;++t) {
             age=controls.age(age,tokens[t]);
-            const int start=age;
-            const bool late=start>64;
+            levels[t]=cursor.push(age,tokens[t]);
+        }
+        for(int t=0;t<n;) {
+            const int start=levels[t];
+            const bool late=start!=0;
             int end=t+1;
-            while(end<n) {
-                int next=controls.age(age,tokens[end]);
-                if((next>64)!=late) break;
-                age=next;
-                ++end;
-            }
+            // Positive runs decay by exactly one per row. Controls cancel
+            // the pulse and the refractory interval prevents pulse overlap.
+            while(end<n && (levels[end]!=0)==late) ++end;
             int count=end-t;
             float* row=r+t*wide;
             const float* route=count==1 ? moe.routed : moe.scratch->h;
@@ -284,7 +285,7 @@ struct Stage {
     }
     // Transfer only three 3072-wide vectors per edge. Pinned bounce buffers
     // avoid depending on P2P access across the host's two PCIe switches.
-    int step(const int* tokens, int pos, int n, float* input, float* output, bool last, int thinking=0) {
+    int step(const int* tokens, int pos, int n, float* input, float* output, bool last, int thinking=0, Stall* cursor=nullptr) {
         auto s=stream;
         if (!device) {
             HIP_OK(hipMemcpyAsync(ids,tokens,n*sizeof(int),hipMemcpyHostToDevice,s));
@@ -292,7 +293,10 @@ struct Stage {
             visual.overlay(r,pos,n,3,s);
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"embed",-1,r+t*wide,wide,s);
         } else move_rows(r,input,size_t(n)*wide,hipMemcpyHostToDevice,s);
-        if(depth.adaptive()) thinking=adapt(tokens,pos,n,thinking);
+        if(depth.adaptive()) {
+            if(!cursor) throw std::runtime_error("missing stall cursor");
+            thinking=adapt(tokens,pos,n,thinking,*cursor);
+        }
         else if(depth.think) thinking=segment(tokens,pos,n,thinking);
         else for (auto& b : blocks) execute(*b,r,pos,n);
         flush(r,pending,s);

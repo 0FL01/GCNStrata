@@ -827,3 +827,7 @@ Rejected fixture, not a D10 candidate failure. On D9 H5 with Q8I, the fixed 320+
 ### H-nemo-tied-depth — functioning, cost hurdle (D11)
 
 [Goal](2026-12-21-nemo-d11.md) · [control evidence](https://github.com/0FL01/strata-mi50-lain/tree/master/artifacts/nemo-d11-20261221). `d476d34b` on H5 ×4 gfx906. Job db5ad4d1959a0c1fe419a73b65bd1f42: disabled matches D10, c=0 and g=0 same IDs and MTP as disabled. Pipe3 agrees with target-only for the two active T2 arms and full prefill D/J matches incremental on all measured arms. One 256-ID max pilot through last sample reply: disabled 5.58 ms, extra 15–17 pass without output correction 6.20 (+11%), c=.25/g=.2 6.43 (different IDs and fewer accepts). Need ~13% shorter decode just to pay for that active ratio. On 16 dev tasks × two efforts four-way forced choice 14/32 → 14/32, T3 15/32. Not a solve rate, not enough to pick. Next: free generation, tuned T1, and repeat attention with an independent cache for a fresh context lookup. No deployment.
+
+### H-Nemo-stall — selective block-12 counterfactual (D11, unmeasured)
+
+[Branch design and oracle](2026-12-21-nemo-d11.md#controller-witness-for-thinkpy). Age-only steering changed productive low traces as well as rescuing some max cuts. Test short decaying exposure on exact long-distance THINK repeats instead; control for the same shift without an extra expert. CPU-only detector checks cover onset, diversity, cooldown, boundaries, wraparound, forks and reconstruction. No H5 execution, quality/performance result or deployment on this branch.

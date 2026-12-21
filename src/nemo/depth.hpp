@@ -49,11 +49,11 @@ __global__ void translate(float* r,const float* delta,float scale) {
     int i=blockIdx.x*256+threadIdx.x;
     r[i]+=scale*delta[i%wide];
 }
-// Leave the first 64 IDs alone, then ramp over 128 IDs. The probe
+// A positive run starts at level and decays by one per row. The probe
 // changes only the shortcut input, never the main GDP or shared expert.
-__global__ void ramp_input(float* r,float* probe,const float* delta,int age,float scale,float carry) {
+__global__ void ramp_input(float* r,float* probe,const float* delta,int level,float scale,float carry) {
     int i=blockIdx.x*256+threadIdx.x;
-    float ramp=fminf(1.f,(age+int(i/wide)-64)*(1.f/128));
+    float ramp=(level-int(i/wide))*(1.f/Stall::pulse);
     float shift=(scale*ramp)*delta[i%wide];
     float v=r[i]+shift;
     r[i]=v;

@@ -41,8 +41,12 @@ std::string state_digest(bool draft_only=false) {
         if(stages[1]->depth.think) {
             const int age=think_phase();
             const uint8_t active=age!=0;
-            if(stages[1]->depth.adaptive()) add(&age,sizeof(age));
-            else add(&active,sizeof(active));
+            if(stages[1]->depth.adaptive()) {
+                add(&age,sizeof(age));
+                add(&stall.length,sizeof(stall.length));
+                add(&stall.remaining,sizeof(stall.remaining));
+                add(stall.ring.data(),std::min(stall.length,Stall::window)*sizeof(int));
+            } else add(&active,sizeof(active));
         }
         history([&](Span h){device(h.ptr,h.count*sizeof(float));});
         for (auto& stage:stages) {

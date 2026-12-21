@@ -2,21 +2,10 @@
 
 #include "strata/artifact/gguf_reader.hpp"
 #include "architecture.hpp"
+#include "stall.hpp"
 #include <variant>
 
 namespace nemo {
-
-// Only input IDs drive depth. EOS is pinned by metadata validation below.
-struct ThinkTokens {
-    int open=-1, close=-1, tools=-1;
-    // One-based age includes the opening ID. Reopening restarts the ramp.
-    int age(int parent,int id) const {
-        return id==open ? 1 : active(parent!=0,id) ? parent+1 : 0;
-    }
-    bool active(bool parent,int id) const {
-        return id==open || (parent && id!=close && id!=tools && id!=2);
-    }
-};
 
 // Single-file MC Fidelity preview. Pin the directory contract, not the weight contents.
 struct Model {

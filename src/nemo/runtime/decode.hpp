@@ -36,8 +36,15 @@ inline void Session::decode(int id,bool ranked) {
         stages[d]->select();
         if (spec) stages[d]->speculate();
         else if (!stages[d]->clean()) throw std::runtime_error("verified token over speculative banks");
+        // The steady path skips the verified parent's stage 1. Always
+        // reconstruct the proposal's prefix from committed IDs + verified id.
+        Stall cursor;
+        if(stages[d]->depth.adaptive()) {
+            cursor=stall;
+            if(position==pos+1) cursor.push(child,id);
+        }
         stages[d]->step(&token,position,1,d?slot_edge(d-1,position):nullptr,
-                        d==3?previous+width:slot_edge(d,position),true,position==pos?parent:child);
+                        d==3?previous+width:slot_edge(d,position),true,position==pos?parent:child,&cursor);
         if (spec) stages[d]->settle();
     };
     const bool speculate=pos+2<ctx;

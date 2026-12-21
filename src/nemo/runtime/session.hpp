@@ -37,7 +37,7 @@ struct Session : CommittedState, SpeculativeSlots {
             cut=std::max(cut,depth.hi+1-cuts[2])+depth.extra();
         for(auto& stage:stages) stage->configure(depth);
         recipe=name;
-        if(depth.adaptive()) recipe+=":route-ramp1";
+        if(depth.adaptive()) recipe+=":route-stall1";
         if(depth.steer) {
             auto path=std::getenv("NEMO_STEER");
             std::array<float,wide> delta;
@@ -164,15 +164,25 @@ struct Session : CommittedState, SpeculativeSlots {
     // SL all discard before replacing IDs. Rebuild lazily after installation.
     size_t phase_prefix=0;
     int phase=0;
+    Stall stall;
     int think_phase() {
         if(!stages[1]->depth.think) return 0;
         const auto& ids=stages[1]->global.model.think;
-        while(phase_prefix<tokens.size()) phase=ids.age(phase,tokens[phase_prefix++]);
+        if(!phase_prefix && stages[1]->depth.adaptive()) {
+            phase=stall.restore(ids,tokens.data(),tokens.size());
+            phase_prefix=tokens.size();
+        }
+        while(phase_prefix<tokens.size()) {
+            const int id=tokens[phase_prefix++];
+            phase=ids.age(phase,id);
+            if(stages[1]->depth.adaptive()) stall.push(phase,id);
+        }
         return phase;
     }
     void discard() {
         phase_prefix=0;
         phase=0;
+        stall.length=stall.remaining=0;
         if (pipe3) for (int d=0;d<3;++d) stages[d]->flush_spec();
         reset_proposal();
     }
