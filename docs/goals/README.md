@@ -1,5 +1,9 @@
 # Goal map
 
+## Queued research
+
+[D12: long-horizon agentic steering](2026-12-21-nemo-d12.md) — corrected donor provenance; experiments follow D11.
+
 ## Nemo baseline
 
 [D10 — NemoChonk Nano on four gfx906](2026-12-20-nemo-d10.md) is complete. D11 recurrence is a separate research branch, not a release. Consult the [ledger](ledger.md) before repeating experiments. [Production and rollback](../OPERATIONS.md) track deployments separately: the 2026-12-21 02:23 UTC snapshot is D10 H5.
