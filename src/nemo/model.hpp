@@ -6,15 +6,28 @@
 
 namespace nemo {
 
+// Only input IDs drive depth. EOS is pinned by metadata validation below.
+struct ThinkTokens {
+    int open=-1, close=-1, tools=-1;
+    // One-based age includes the opening ID. Reopening restarts the ramp.
+    int age(int parent,int id) const {
+        return id==open ? 1 : active(parent!=0,id) ? parent+1 : 0;
+    }
+    bool active(bool parent,int id) const {
+        return id==open || (parent && id!=close && id!=tools && id!=2);
+    }
+};
+
 // Single-file MC Fidelity preview. Pin the directory contract, not the weight contents.
 struct Model {
+    ThinkTokens think;
     explicit Model(const char* path) : file_(path) {
         Header h{file_.base};
         if (h.read<uint32_t>() != 0x46554747 || h.read<uint32_t>() != 3)
             throw std::runtime_error("Nemo: expected GGUF v3");
         const auto count = h.read<uint64_t>();
         if (count != 1139) throw std::runtime_error("Nemo: expected 1139 tensors");
-        metadata(h, ascii_, args_, inst_, tool_);
+        metadata(h, ascii_, args_, inst_, tool_, think);
         directory(h, count);
         validate_shapes();
     }
@@ -102,7 +115,7 @@ private:
         }
         return true;
     }
-    static void metadata(Header& h, std::vector<uint8_t>& ascii, int& args, int& inst, int& tool) {
+    static void metadata(Header& h, std::vector<uint8_t>& ascii, int& args, int& inst, int& tool, ThinkTokens& think) {
         using Type = strata::MetaType;
         struct Strings { uint64_t count; };
         using Value = std::variant<uint32_t, float, std::string_view, Strings>;
@@ -180,6 +193,9 @@ private:
                     if (tokens && j >= 1000) ascii[j] = ascii_token(text);
                     if (tokens && j < 1000 && text == "[/INST]") inst = int(j);
                     if (tokens && j < 1000 && text == "[/TOOL_RESULTS]") tool = int(j);
+                    if (tokens && j < 1000 && text == "[THINK]") think.open = int(j);
+                    if (tokens && j < 1000 && text == "[/THINK]") think.close = int(j);
+                    if (tokens && j < 1000 && text == "[TOOL_CALLS]") think.tools = int(j);
                     if (tokens && j < 1000 && text == "[ARGS]") args = int(j);
                 }
             }

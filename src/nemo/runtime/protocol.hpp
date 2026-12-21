@@ -40,14 +40,16 @@ bool number(std::istringstream& in, T& value) {
 #include "../diagnostics/snapshot.hpp"
 #include "../ram_cache.hpp"
 #include "../command_input.hpp"
+#include "steering.hpp"
 void serve(Session& session) {
     RamCache ram(session);
+    enable_steering(session,ram);
     std::cout<<"READY"<<std::endl;
     std::string line;
     Tokens pending;
-    bool prompt_ready=false;
+    bool prompt_ready=false, after_reset=false;
     bool args_saved=false; // one argument checkpoint per reply
-    int reused=0;
+    int reused=0, cold_edge_row=-1;
     double replay_ms=0;
     uint64_t attempts=0, accepted=0;
     const bool report=session.draft && std::getenv("NEMO_DRAFT_STATS");
@@ -55,8 +57,48 @@ void serve(Session& session) {
     while (input.line(line,[&]{ram.maintain();})) {
         std::istringstream in(line); std::string cmd; in>>cmd;
         if (cmd=="Q" && end(in)) break;
+        const bool can_select=std::exchange(after_reset,false);
+        int row=std::exchange(cold_edge_row,-1);
+        if(session.plan && (cmd=="W" || cmd=="A" || cmd=="G")) {
+            if(!pending.empty()) throw std::runtime_error("D12 command during prefill");
+            steering_command(session,input,cmd,in);
+            continue;
+        }
         // V count LF, then count little-endian (int32 position, float32[3072]) records.
         // Only the trusted adapter writes this pipe. Fail closed on framing errors.
+        // Sweeps can change the graph only at a hard reset, without RAM
+        // parking. Ordinary RAM runs use a fixed recipe for their lifetime.
+        if(state_test && cmd=="L" && !ram.limit && session.tokens.empty() && pending.empty() && !prompt_ready) {
+            std::string recipe;
+            if(!(in>>recipe) || !end(in)) throw std::runtime_error("bad loop recipe");
+            if(session.plan && (!can_select || !d12::recipe_allowed(recipe)))
+                throw std::runtime_error("D12 requires R then L with off or exact T1/T2 recipe");
+            session.configure(recipe);
+            session.rewind(0);
+            if(session.draft_head) session.draft_head->foreign=DraftHead::window;
+            std::cout<<"OK 0"<<std::endl;
+            continue;
+        }
+        // Only the last row of one small, fresh cold P is valid. Invalidate
+        // on every command: decode, restore and rewind reuse edge slots.
+        const bool direct_prompt=cmd=="P";
+        if(state_test && cmd=="E" && end(in) && row>=0 && prompt_ready && pending.empty()) {
+            auto edge=session.pinned+row*wide;
+            std::ostringstream result; result.precision(9);
+            for(int i=0;i<wide;++i) result<<(i?" ":"")<<edge[i];
+            std::cout<<result.str()<<std::endl;
+            continue;
+        }
+        if(state_test && cmd=="Z" && prompt_ready && pending.empty()) {
+            int ids[4];
+            for(int& id:ids) if(!number(in,id) || id<0 || id>=vocab) throw std::runtime_error("invalid score index");
+            if(!end(in)) throw std::runtime_error("too many score indices");
+            if(session.device_winner>=0) session.materialize();
+            std::ostringstream result; result.precision(9);
+            for(int i=0;i<4;i++) result<<(i?" ":"")<<session.scores[ids[i]];
+            std::cout<<result.str()<<std::endl;
+            continue;
+        }
         if (cmd=="M" && end(in) && prompt_ready && ram.limit) {
             std::cout<<"RAM "<<ram.source<<' '<<ram.lcp<<' '<<reused<<' '<<session.tokens.size()-reused
                      <<' '<<long(ram.save_ms*1000)<<' '<<long(ram.restore_ms*1000)<<' '<<long(replay_ms*1000)
@@ -69,6 +111,7 @@ void serve(Session& session) {
                 throw std::runtime_error("invalid namespace");
             pending.clear(); prompt_ready=args_saved=false;
             ram.transition();
+            if(session.plan) session.plan->truncate(0);
             session.stages[0]->visual.rows.clear();
             if(session.draft) session.draft->reset_policy();
             if(session.draft_head) session.draft_head->foreign=DraftHead::window;
@@ -91,12 +134,13 @@ void serve(Session& session) {
             pending.clear();
             prompt_ready=args_saved=false;
             ram.transition();
+            if(session.plan) session.plan->truncate(0);
             session.stages[0]->visual=std::move(next);
             if(session.draft_head) session.draft_head->foreign=DraftHead::window;
             std::cout<<"OK "<<count<<std::endl;
             continue;
         }
-        if (state_test && (cmd=="SW" || cmd=="SL") && pending.empty()) {
+        if (state_test && !session.plan && (cmd=="SW" || cmd=="SL") && pending.empty()) {
             std::string key, ids;
             const bool load=cmd=="SL";
             bool ok=(in>>key>>ids) && end(in) && (load || prompt_ready) &&
@@ -111,17 +155,20 @@ void serve(Session& session) {
             continue;
         }
         if (cmd=="R" && end(in)) {
+            after_reset=true;
             ram.clear(); ram.completed=0;
             pending.clear();
             prompt_ready=false;
             args_saved=false;
             session.rewind(0);
+            if(session.plan) session.plan->truncate(0);
             if (session.draft) session.draft->reset_policy();
             std::cout<<"OK"<<std::endl;
             continue;
         }
         if (cmd=="X" && end(in)) {
             session.discard();
+            if(session.plan) session.plan->truncate(int(session.tokens.size()));
             prompt_ready=args_saved=false;
             pending.clear();
             std::cout<<"OK 0"<<std::endl;
@@ -204,6 +251,8 @@ void serve(Session& session) {
             bool finished=session.advance(pending);
             replay_ms+=1000*snapshot::elapsed(start);
             if (finished) {
+                if(state_test && direct_prompt && !reused && !ram.limit && session.recipe=="off" &&
+                   pending.size()<=size_t(std::min(256,session.chunk))) cold_edge_row=int(pending.size())-1;
                 ram.completed=int(pending.size());
                 prompt_ready=true;
                 pending.clear();

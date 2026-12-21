@@ -87,9 +87,9 @@ struct Block {
     Layer l;
     std::unique_ptr<GDP> gdp;
     std::unique_ptr<TargetDSA> dsa;
-    std::unique_ptr<MoE> moe;
+    std::shared_ptr<MoE> moe;
     std::unique_ptr<Dense> dense;
-    std::unique_ptr<Residual> mixer, ffn;
+    std::shared_ptr<Residual> mixer, ffn;
     const float *sc_read=nullptr, *sc_gain=nullptr;
     float *x, *y, *shortcut;
     Block(Model& m, int i, int ctx, float* scratch, float* buf): idx(i), l(m,"blk."+std::to_string(i)+".",ctx,scratch) {
@@ -106,6 +106,27 @@ struct Block {
             }
         }
         if (dense || moe) ffn=std::make_unique<Residual>(l,"ffn");
+    }
+    // A second visit shares weights and transient workspace. All GPU work
+    // is serialized by the owning stage and rejoins before scratch reuse.
+    int visit=1;
+    Block(const Block& src,int depth):idx(src.idx),l(src.l.model,src.l.prefix,src.l.ctx,src.l.scratch),
+        moe(src.moe),mixer(src.mixer),ffn(src.ffn),
+        sc_read(src.sc_read),sc_gain(src.sc_gain),x(src.x),y(src.y),shortcut(src.shortcut),visit(depth) {
+        if(src.dsa) {
+            // Query, selection and reduction scratch are stream-local; only
+            // the two append-only arrays survive a visit. Register in KV,
+            // index order on this block for digest, RAM and snapshot walks.
+            dsa=std::make_unique<TargetDSA>(*src.dsa);
+            dsa->cache=l.cache(dsa_detail::row_slots<true>);
+            dsa->index=l.cache(dsa_detail::index_stride);
+            return;
+        }
+        gdp=std::make_unique<GDP>(*src.gdp);
+        gdp->ring_flush();
+        gdp->history=l.state(src.l.states[0].count);
+        gdp->matrix=l.state(src.l.states[1].count);
+        gdp->read_history=gdp->read_matrix=gdp->next_history=gdp->next_matrix=nullptr;
     }
     // Single-token path with deferred residual updates: each update is folded
     // into the next norm of the same residual (possibly in the next block).

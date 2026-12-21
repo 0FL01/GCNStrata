@@ -1,5 +1,6 @@
 #pragma once
 #include "../graph.hpp"
+#include <fstream>
 namespace nemo {
 #include "../pinned_alloc.hpp"
 using Tokens = std::vector<int>;
@@ -22,8 +23,37 @@ struct CommittedState {
     CommittedState(): scores(vocab) {}
 };
 
+namespace snapshot { std::string sha(const void*,size_t); }
 struct Session : CommittedState, SpeculativeSlots {
+    std::unique_ptr<d12::Plan> plan;
     int ctx;
+    std::string recipe="off";
+    int cut=architecture::split2;
+    int split2() const {return cut;}
+    void configure(const std::string& name) {
+        if(!tokens.empty() || !snapshots.empty() || trace) throw std::runtime_error("depth change requires empty session and split head");
+        Depth depth(name,ctx);
+        cut=architecture::split2;
+        if(depth.lo>=cuts[2] && depth.lo<cuts[2]+cut)
+            cut=std::max(cut,depth.hi+1-cuts[2])+depth.extra();
+        for(auto& stage:stages) stage->configure(depth);
+        recipe=name;
+        if(depth.adaptive()) recipe+=":route-ramp1";
+        if(depth.steer) {
+            auto path=std::getenv("NEMO_STEER");
+            std::array<float,wide> delta;
+            std::ifstream input(path?path:"",std::ios::binary);
+            if(!input.read(reinterpret_cast<char*>(delta.data()),sizeof(delta)) || input.peek()!=EOF ||
+               !std::all_of(delta.begin(),delta.end(),[](float v){return std::isfinite(v);}))
+                throw std::runtime_error("expected finite FP32 NEMO_STEER");
+            auto sha=snapshot::sha(delta.data(),sizeof(delta));
+            if(sha.size()!=64) throw std::runtime_error("effort vector SHA failed");
+            recipe+=":"+sha;
+            std::cerr<<"edge0_sha256="<<sha<<'\n';
+            stages[1]->select();
+            HIP_OK(hipMemcpy(stages[1]->direction,delta.data(),sizeof(delta),hipMemcpyHostToDevice));
+        }
+    }
     std::array<std::unique_ptr<Stage>,4> stages;
     int chunk=8192, micro=tile_rows;
     double* cdf_host=nullptr;
@@ -70,6 +100,10 @@ struct Session : CommittedState, SpeculativeSlots {
             if (!trace) draft->mtp.work=draft->layer.alloc(tile_rows*3*width);
         }
         if (pipe3) for (int d=0;d<3;++d) stages[d]->ring_init();
+        if(auto loop=std::getenv("NEMO_LOOP")) {
+            if(std::getenv("NEMO_D12")) throw std::runtime_error("D12 selects depth via R/L only");
+            configure(loop);
+        }
         if (!split) {
             stages[3]->select();
             top_buffer=static_cast<top_detail::Best*>(stages[3]->global.reserve(topk_detail::scratch_bytes(vocab)));
@@ -130,7 +164,19 @@ struct Session : CommittedState, SpeculativeSlots {
     void observe(int id) {
         if (draft && tentative>=0) { draft->observe(tentative==id); observed=true; }
     }
+    // A derived cache, never a second token cursor. Rewind, RAM restore and
+    // SL all discard before replacing IDs. Rebuild lazily after installation.
+    size_t phase_prefix=0;
+    int phase=0;
+    int think_phase() {
+        if(!stages[1]->depth.think) return 0;
+        const auto& ids=stages[1]->global.model.think;
+        while(phase_prefix<tokens.size()) phase=ids.age(phase,tokens[phase_prefix++]);
+        return phase;
+    }
     void discard() {
+        phase_prefix=0;
+        phase=0;
         if (pipe3) for (int d=0;d<3;++d) stages[d]->flush_spec();
         reset_proposal();
     }
@@ -179,6 +225,7 @@ struct Session : CommittedState, SpeculativeSlots {
     }
     int begin_prompt(const Tokens& ids) {
         int common=int(std::mismatch(tokens.begin(),tokens.end(),ids.begin(),ids.end()).first-tokens.begin());
+        if(plan) plan->begin_prompt(common,int(tokens.size()));
         rewind(common);
         return int(tokens.size());
     }

@@ -19,6 +19,11 @@ inline void Session::resolve(int pos, bool hit, bool recover) {
 inline void Session::decode(int id,bool ranked) {
     if (!pipe3) return forward(&id,1); // target oracle or unsplit tracer
     const int pos=int(tokens.size());
+    // Only the verified ID and its direct child can enter stage 1 here.
+    // Even on a sibling win the rejected primary is not the child's parent.
+    if(plan) plan->set(pos,id); // overwrite rejected primary before its child enters S1
+    const int parent=think_phase();
+    const int child=stages[1]->depth.think ? stages[1]->global.model.think.age(parent,id) : 0;
     const bool hit=tentative>=0 && tentative==id;
     if (tentative>=0 && !std::exchange(observed,false)) draft->observe(hit);
     const int next=tentative2; // in flight at pos+1 (stage 0 done) when hit
@@ -29,11 +34,12 @@ inline void Session::decode(int id,bool ranked) {
     auto* host=ranked ? reinterpret_cast<top_detail::Best*>(cdf_host) : nullptr;
     int projected=-1;
     auto run=[&](int d, int token, int position, bool spec) {
+        if(plan && d==1 && spec) plan->set(position,token);
         stages[d]->select();
         if (spec) stages[d]->speculate();
         else if (!stages[d]->clean()) throw std::runtime_error("verified token over speculative banks");
         stages[d]->step(&token,position,1,d?slot_edge(d-1,position):nullptr,
-                        d==3?previous+width:slot_edge(d,position),true);
+                        d==3?previous+width:slot_edge(d,position),true,position==pos?parent:child);
         if (spec) stages[d]->settle();
     };
     const bool speculate=pos+2<ctx;
