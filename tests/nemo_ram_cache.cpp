@@ -4,6 +4,7 @@
 #include <dlfcn.h>
 #include <poll.h>
 #include "../src/nemo/command_input.hpp"
+#include "../src/nemo/steering.hpp"
 static thread_local int fail_at=-1;
 void* operator new(size_t n) {
     if(fail_at>=0 && fail_at--==0) throw std::bad_alloc();
@@ -47,10 +48,27 @@ struct Session {
     Tokens tokens; std::deque<Checkpoint> snapshots;
     size_t words=1;
     template<class F> void history(F f){f(Span{nullptr,words});}
-    void discard(){}
+    nemo::d12::Plan* plan=nullptr;
+    int phase=0;
+    size_t phase_prefix=0;
+    int think_phase(){
+        while(phase_prefix<tokens.size()) {
+            int id=tokens[phase_prefix++];
+            phase=id==plan->ids.open ? 1 : phase && id!=plan->ids.close ? phase+1 : 0;
+        }
+        return phase;
+    }
+    void discard(){phase=0;phase_prefix=0;}
     void save(bool){if(snapshots.empty() || snapshots.back().pos!=int(tokens.size()))
         snapshots.push_back({int(tokens.size()),State(words, tokens.front()),{0,0},{0}});}
-    void rewind(int n){tokens.resize(n);}
+    void rewind(int n){
+        discard();
+        if(plan && n!=int(tokens.size())) {
+            while(!snapshots.empty() && snapshots.back().pos>n) snapshots.pop_back();
+            n=snapshots.empty()?0:snapshots.back().pos;
+        }
+        tokens.resize(n);
+    }
     int begin_prompt(const Tokens& ids){return ids==tokens?tokens.size():0;}
 };
 #define HIP_OK(x) ((void)0)
@@ -185,6 +203,57 @@ int main(){
     held.reset(); assert(!c.used);
     s.tokens.clear(); s.words=1;
     { RamCache restart(s); assert(restart.begin(Tokens(500,12))==0); }
+    // D12 plain donor, interior checkpoint, and a token-equivalent but
+    // stateful active history. The host double never allocates the budget.
+    setenv("NEMO_RAM_MIB","32768",1);
+    {
+        Session lab; lab.st.blocks.push_back(&block);
+        nemo::d12::Plan plan;
+        lab.plan=&plan; plan.rows.resize(128);
+        plan.inst=10; plan.results=11; plan.args=12; plan.ids={13,14,15};
+        RamCache ram(lab); ram.memory_probe=[](){return 64*RamCache::GiB;};
+        Tokens tape(96,20); tape[0]=10; tape[1]=13; tape[90]=14;
+        auto append=[&](int n){
+            for(int i=int(lab.tokens.size());i<n;++i) {
+                lab.tokens.push_back(tape[i]); plan.set(i,tape[i]);
+            }
+            lab.save(false);
+        };
+        append(80); append(96); ram.transition();
+        assert(ram.used && ram.entries.size()==1);
+        Tokens fork=tape; fork[85]=21;
+        lab.tokens={15,15}; plan.set(0,15); plan.set(1,15); plan.capture=1;
+        lab.think_phase();
+        assert(ram.begin(fork)==80 && ram.source==2 && ram.lcp==85);
+        assert(plan.capture==-1 && !plan.rows[79].blocked && plan.rows[79].opened==1);
+        assert(lab.phase_prefix==80 && lab.phase==79);
+        const auto bytes=ram.used;
+        const auto branches=ram.entries.size();
+        for(int mode=0;mode<3;++mode) {
+            if(mode==0) plan.windows.push_back({80,81,1,1,0});
+            if(mode==1) plan.select_depth(80,80,1,0);
+            if(mode==2) plan.capture=95;
+            ram.transition_ms=12;
+            assert(ram.begin(tape)==80 && ram.source==1 && ram.lcp==80 && ram.save_ms==12);
+            append(96);
+            if(!mode) assert(plan.rows[80].event==0);
+            if(mode==2) { assert(plan.capture==95); break; }
+            // Diverge after an expired event. Replay from the earlier
+            // checkpoint but retain causal history to LCP, not to CP.
+            assert(ram.begin(fork)==80 && ram.lcp==85 && ram.source==1 && !plan.plain());
+            append(85); lab.tokens.push_back(21); plan.set(85,21);
+            ram.transition();
+            assert(plan.plain() && ram.used==bytes && ram.entries.size()==branches);
+            assert(ram.begin(fork)==80 && ram.source==2);
+        }
+        plan.capture=-1;
+        plan.select_depth(96,96,0,1);
+        bool failed=false;
+        try {ram.begin(fork);} catch(const std::runtime_error&) {failed=true;}
+        assert(failed && lab.tokens==tape && !plan.plain());
+        ram.transition(); ram.clear();
+        assert(plan.plain() && !ram.used && !ram.begin(tape) && !ram.source);
+    }
     s.pipe3=false; bool rejected=false;
     try {RamCache unsupported(s);} catch(const std::runtime_error&) {rejected=true;}
     assert(rejected);

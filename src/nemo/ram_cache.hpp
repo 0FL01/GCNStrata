@@ -1,6 +1,6 @@
 #pragma once
 // Included after Session. One cache per serving graph: model, arithmetic,
-// layout and device ownership cannot change during its lifetime.
+// layout and device ownership cannot change while any entries survive.
 #include "ram_radix.hpp"
 #include "state/layout.hpp"
 struct RamCache {
@@ -216,6 +216,7 @@ struct RamCache {
     void park(const Entry& donor) try {
         maintain();
         if(!limit || paused || s.tokens.empty() || !s.stages[0]->visual.rows.empty()) return;
+        if(s.plan && !s.plan->plain()) return;
         auto match=lookup(s.tokens);
         // An unchanged committed tip is already recoverable. Do not copy
         // IDs or re-publish its blocks just because the GPU is leaving it.
@@ -312,6 +313,7 @@ struct RamCache {
         auto start=Clock::now();
         park({});
         s.rewind(0); completed=0;
+        if(s.plan) s.plan->truncate(0);
         transition_ms+=ms(start);
     }
     int begin(const Tokens& ids) {
@@ -334,7 +336,11 @@ struct RamCache {
         for(auto& cp:s.snapshots) if(cp.pos<=common) active=std::max(active,cp.pos);
         Entry donor;
         Point best{};
-        auto match=lookup(ids);
+        // Decide before clipping the old branch. A token-only donor cannot
+        // replace W/U history or skip a row armed for observation. M only
+        // credits eligible prefixes, even if the radix holds the same IDs.
+        const bool local=s.plan && (!s.plan->plain() || s.plan->capture>=int(s.tokens.size()));
+        auto match=local ? RamRadix<Branch>::Match{} : lookup(ids);
         lcp=std::max(lcp,match.common);
         // Replay saved per position exceeds transfer cost, so the deepest
         // exact endpoint dominates every shallower RAM candidate.
@@ -374,6 +380,7 @@ struct RamCache {
         start=Clock::now();
         source=donor?2:active?1:0;
         if(!donor) {
+            if(s.plan) s.plan->begin_prompt(common,int(s.tokens.size()));
             s.rewind(common);
             if(!active) s.draft->reset_policy();
         } else {
@@ -384,6 +391,12 @@ struct RamCache {
             s.tokens.clear(); // force recurrent restore even at equal lengths
             s.rewind(best.pos);
             std::copy_n(ids.begin(),best.pos,s.tokens.begin());
+            if(s.plan) {
+                s.plan->restore_plain(s.tokens);
+                // rewind discarded the old phase cursor; only now are the
+                // exact donor IDs installed, including an interior endpoint.
+                (void)s.think_phase();
+            }
             Layout{s}.restore_policy(donor->hits);
         }
         restore_ms=prepare_ms+ms(start);

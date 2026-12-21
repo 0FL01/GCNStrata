@@ -45,6 +45,13 @@ struct Plan {
         const auto& w=*--it;
         return pos<w.end ? w.mode : 2;
     }
+    // Expired and paid-zero events still belong to the committed history.
+    bool plain() const { return windows.empty() && depths.empty(); }
+    void restore_plain(const std::vector<int>& tokens) {
+        if(!plain()) throw std::runtime_error("D12 donor over causal history");
+        capture=-1;
+        for(int i=0;i<int(tokens.size());++i) set(i,tokens[i]);
+    }
     void begin_prompt(int common,int committed) {
         if(common==committed) return;
         if(capture>=committed || (!windows.empty() && windows.back().start>=committed) ||

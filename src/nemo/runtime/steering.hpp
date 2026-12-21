@@ -1,11 +1,12 @@
 #pragma once
-// Private trusted lab pipe, after warmup. No cache that can replace the
-// active branch without its corresponding causal plan is allowed here.
+// Private trusted lab pipe, after warmup. RAM holds only plain branches.
 void enable_steering(Session& s,const RamCache& ram) {
     auto opt=std::getenv("NEMO_D12");
     if(!opt) return;
     auto ids=s.stages[0]->global.model.think;
-    if(std::string(opt)!="1" || ram.limit || trace || ids.open<0 || ids.close<0 || ids.tools<0 ||
+    auto mib=std::getenv("NEMO_RAM_MIB");
+    if(std::string(opt)!="1" || !mib || std::string_view(mib)!="32768" || ram.limit!=32*RamCache::GiB ||
+       trace || !s.split || ids.open<0 || ids.close<0 || ids.tools<0 ||
        s.inst_end<0 || s.tool_end<0 || s.args_id<0) throw std::runtime_error("invalid D12 configuration");
     s.plan=std::make_unique<d12::Plan>();
     auto& p=*s.plan;

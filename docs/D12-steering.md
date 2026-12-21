@@ -3,11 +3,11 @@
 No adapter or production integration. In a guarded lab job, use binary stdin/stdout:
 
 ```sh
-NEMO_STEER="$EDGE_F32" NEMO_D12=1 NEMO_STATE_TEST=1 NEMO_MTP=1 NEMO_RAM_MIB=0 "$ELF" "$H5" 500000
+NEMO_STEER="$EDGE_F32" NEMO_D12=1 NEMO_STATE_TEST=1 NEMO_MTP=1 NEMO_RAM_MIB=32768 "$ELF" "$H5" 500000
 ```
 
-Leave `NEMO_LOOP` and tracing unset. Unset `NEMO_MTP` for target-only. Wait for `READY`. D10 P/K/C/S/D/J framing
-unchanged. RAM branches forbidden, SW/SL disabled; D/J hash **physical committed
+Leave `NEMO_LOOP` and tracing unset. Only Pipe3 with exactly 32768 MiB RAM is supported. Wait for `READY`. D10 P/K/C/S/D/J framing
+unchanged. SW/SL disabled; D/J hash **physical committed
 state as in D11-adapt** (D includes recipe, edge SHA and THINK age when active; off matches D10), not D12 schedule identity. Record commands/seeds/vector hashes
 separately. Use only own H5 executions, verified outcomes for fits and selection;
 keep vectors private. Malformed lab commands are fatal. Never issue during MORE.
@@ -31,6 +31,40 @@ retain depth. R/N/V all erase windows and captures. Never send V after arming.
 The block-12 observation precedes both D12 and D11. D12 translates the common
 input once, then D11 applies its unchanged THINK ramp and optional T2 shortcut
 probe. There is no second GDP update. The two later sites see upstream changes.
+
+## RAM and replay diagnostics
+
+Cold means **R with the cache still enabled**. R drops all parked branches;
+N/V reset the active history but may park plain text and leave other entries
+in RAM. Clear any visual binding with `V 0` **before** R if selecting L.
+L without an immediately preceding R, twice, during MORE or after `R,V 0`
+is fatal in D12. Test each rejection in a separate process.
+
+Stock and fixed Y use normal RAM. Y is not saved: reissue after every P/K.
+A pending capture forces active replay so a donor cannot skip the observation.
+A plain donor invalidates old captures and reconstructs row ancestry and THINK
+age from the installed IDs, not the parked tip. No branch retaining W/U (even
+expired, default or zero-gain) parks or uses donors. Divergence clips at token
+LCP **after** deciding eligibility. Reuse resumes on subsequent plain requests.
+A different schedule over the same IDs needs reset and explicit replay; N/V
+cannot recover a discarded schedule. During MORE send only C or X.
+
+Hardware diagnostic, draining C to OK and reading M after each prompt:
+
+1. Load T2. Use 96 synthetic IDs with `[/INST]` at 0, THINK opener at 1,
+   closer at 90 and ordinary filler elsewhere. P first 80 then P all 96;
+   record D/J. `V 0`, P all again: expect M source 2, reused 96, same D/J.
+   Compare fixed Y draws with identical seeds against cold replay.
+2. Repeat parking without sampling. `V 0`, P with ID 85 changed: expect
+   source 2, LCP 85, reused 80, replay 16. Compare D/J and a subsequent
+   mode-1 W continuation inside open THINK against the same cold split tape
+   (omit the closer for this variant). Check `reused + replay = prompt length`.
+3. With the plain 96 donor still available, `V 0`, P first 80, `U 80 1 0`,
+   extend to 96. Require source 1, LCP/reused 80, never source 2. K keep 85
+   with changed suffix: LCP 85, reused 80; compare D/J with cold clipped U.
+   Repeat with W alone and both. `V 0` or N must not park that fork; return
+   to plain original IDs and compare against plain D/J. Repeat extension
+   with `A 95` alone and require G succeeds. `R,L off` then P must be cold.
 
 ## Warm depth protocol
 
@@ -66,7 +100,7 @@ recipes, not `L off` or `L ...T1` vs U under T2. For those cross-recipe
 checks compare fixed-tape Z logits, G captures, IDs and J. Require uniform
 U modes vs their cold graphs, mixed U vs identical cold schedule under T2,
 including off→T1→T2 across 64/65 and 191/192 inside one bulk tile. Repeat
-with micro=1, Pipe3 hits/misses vs target, W paid-zero and active, X/re-arm,
+with micro=1, Pipe3 hits/misses vs fixed-tape replay, W paid-zero and active, X/re-arm,
 P/K rewind to earlier checkpoint and cold clipped replay. Verify exact warm
 reuse, invalid framing rejection and STOP/reset before drawing conclusions.
 
@@ -114,7 +148,7 @@ delayed window that has not begun. A/W discard guesses even at zero gain.
 Host check: `g++ -std=c++17 tests/nemo_steering.cpp -o build/d12-test` then
 `build/d12-test` (existing build directory). Hardware checks still required:
 first compare fixed IDs and D/J against `55b28ae3` without W/A for each
-recipe across THINK ages 64/65 and 192, then compare no-op vs paid zero, Pipe3 vs target D and captures, bulk vs micro=1
+recipe across THINK ages 64/65 and 192, then compare no-op vs paid zero, Pipe3 vs fixed-tape D and captures, bulk vs micro=1
 D/J, divergent P vs cold clipped schedule, and X/re-arm including rejected guesses.
 
 ## Adaptive sharpening (sampling only)

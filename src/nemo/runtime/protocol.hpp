@@ -93,16 +93,21 @@ void serve(Session& session) {
             steering_command(session,input,cmd,in);
             continue;
         }
-        // V count LF, then count little-endian (int32 position, float32[3072]) records.
-        // Only the trusted adapter writes this pipe. Fail closed on framing errors.
-        // Sweeps can change the graph only at a hard reset, without RAM
-        // parking. Ordinary RAM runs use a fixed recipe for their lifetime.
-        if(state_test && cmd=="L" && !ram.limit && session.tokens.empty() && pending.empty() && !prompt_ready) {
+        // Only D12 can change the graph with RAM enabled. R must have
+        // removed every parked branch and active rewind point first.
+        if(cmd=="L" && session.plan && (!state_test || !can_select || !session.tokens.empty() ||
+           !session.snapshots.empty() || !pending.empty() || prompt_ready || !session.plan->plain() ||
+           session.plan->capture>=0 || !session.stages[0]->visual.rows.empty() || ram.completed ||
+           ram.used || !ram.entries.empty() || !ram.radix.roots.empty()))
+            throw std::runtime_error("D12 L requires immediate R and empty session");
+        if(state_test && cmd=="L" && (!ram.limit || session.plan) && session.tokens.empty() && pending.empty() && !prompt_ready) {
             std::string recipe;
             if(!(in>>recipe) || !end(in)) throw std::runtime_error("bad loop recipe");
-            if(session.plan && (!can_select || !d12::recipe_allowed(recipe)))
+            if(session.plan && !d12::recipe_allowed(recipe))
                 throw std::runtime_error("D12 requires R then L with off or exact T1/T2 recipe");
             session.configure(recipe);
+            if(session.plan && session.committed().words()!=ram.words)
+                throw std::runtime_error("D12 changed RAM checkpoint layout");
             session.rewind(0);
             if(session.draft_head) session.draft_head->foreign=DraftHead::window;
             std::cout<<"OK 0"<<std::endl;
@@ -129,7 +134,8 @@ void serve(Session& session) {
             continue;
         }
         if (cmd=="M" && end(in) && prompt_ready && ram.limit) {
-            std::cout<<"RAM "<<ram.source<<' '<<ram.lcp<<' '<<reused<<' '<<session.tokens.size()-reused
+            const size_t prompt=session.plan ? size_t(ram.completed) : session.tokens.size();
+            std::cout<<"RAM "<<ram.source<<' '<<ram.lcp<<' '<<reused<<' '<<prompt-reused
                      <<' '<<long(ram.save_ms*1000)<<' '<<long(ram.restore_ms*1000)<<' '<<long(replay_ms*1000)
                      <<' '<<ram.used<<' '<<ram.evicted<<' '<<ram.expired<<' '<<ram.pressure<<' '<<ram.alloc_failures<<std::endl;
             continue;
@@ -140,7 +146,6 @@ void serve(Session& session) {
                 throw std::runtime_error("invalid namespace");
             pending.clear(); prompt_ready=args_saved=false;
             ram.transition();
-            if(session.plan) session.plan->truncate(0);
             session.stages[0]->visual.rows.clear();
             if(session.draft) session.draft->reset_policy();
             if(session.draft_head) session.draft_head->foreign=DraftHead::window;
@@ -148,6 +153,7 @@ void serve(Session& session) {
             std::cout<<"OK 0"<<std::endl;
             continue;
         }
+        // V count LF, then count little-endian (int32 position, float32[3072]) records.
         if (cmd=="V") {
             int count;
             if (!number(in,count) || !end(in) || count<0 || count>16384 || count>=session.ctx)
@@ -163,7 +169,6 @@ void serve(Session& session) {
             pending.clear();
             prompt_ready=args_saved=false;
             ram.transition();
-            if(session.plan) session.plan->truncate(0);
             session.stages[0]->visual=std::move(next);
             if(session.draft_head) session.draft_head->foreign=DraftHead::window;
             std::cout<<"OK "<<count<<std::endl;
@@ -185,7 +190,7 @@ void serve(Session& session) {
         }
         if (cmd=="R" && end(in)) {
             after_reset=true;
-            ram.clear(); ram.completed=0;
+            ram.clear(); ram.completed=0; ram.transition_ms=0;
             pending.clear();
             prompt_ready=false;
             args_saved=false;
