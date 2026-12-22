@@ -170,12 +170,15 @@ struct Stage {
     // prefix keeps its rows. doses is tile scratch.
     loop::Effort* effort=nullptr;
     float* doses=nullptr;
+    // Reread only. again.known is a cache of block 12 like effort, written for the
+    // whole tile before this stage's attention blocks read it.
+    loop::Reread again;
     void configure_loop(loop::Mode mode,const loop::Exit& exit,int ctx) {
         if(mode==loop::Mode::Off) return;
         select();
         loop_mode=mode;
-        // Fixed, Exit, Memory and Deep use T2's entry and first_out from
-        // configure_depth. Steady has no second visit.
+        // Fixed, Exit, Memory, Deep and Reread use T2's entry and first_out
+        // from configure_depth. Steady has no second visit.
         if(mode==loop::Mode::Shadow || mode==loop::Mode::Replay || mode==loop::Mode::Reroute)
             first_mix=global.alloc(tile_rows*moe_detail::latent);
         if(mode==loop::Mode::Steady) {
@@ -200,6 +203,23 @@ struct Stage {
         }
         visits=static_cast<loop::Visit*>(global.reserve(size_t(ctx)*sizeof(loop::Visit)));
         HIP_OK(hipMemset(visits,0,size_t(ctx)*sizeof(loop::Visit)));
+        if(mode==loop::Mode::Reread) {
+            again.known=reinterpret_cast<int*>(blocks.front()->l.cache(1));
+            again.visits=visits;
+            for(auto& b:blocks) if(b->dsa) {
+                if(b->idx!=14 && b->idx!=19) throw std::runtime_error("unexpected reread block"); // named in the recipe
+                b->dsa->other=b->l.alloc(dsa_detail::heads*dsa_detail::dim+1);
+                b->dsa->again=&again;
+            }
+        }
+    }
+    void mark(const int* tokens,int pos,int n,int age) {
+        again.runs.clear();
+        for(const auto& x:loop::segments(global.model.think,tokens,n,age)) {
+            mark_rows<<<(x.count+255)/256,256,0,stream>>>(x.age,pos+x.at,x.count,again.known,visits);
+            if(loop::deciding(x.age)) again.runs.push_back(x);
+        }
+        HIP_OK(hipGetLastError());
     }
     template<class Record>
     std::vector<Record> records(const Record* all,int from,int count) {
@@ -308,6 +328,9 @@ struct Stage {
         auto& moe=*b.moe;
         const bool held=loop_mode==loop::Mode::Fixed || readout, gated=loop_mode==loop::Mode::Exit;
         const bool deep=loop_mode==loop::Mode::Deep, steady=loop_mode==loop::Mode::Steady;
+        // Reread leaves block 12 to shipped T2; its records are not block 12's.
+        const bool rereads=again.known!=nullptr;
+        if(rereads) mark(tokens,pos,n,age);
         for(int t=0;t<n;) {
             age=controls.age(age,tokens[t]);
             const int start=age;
@@ -358,7 +381,7 @@ struct Stage {
                 route_response<<<count*width/256,256,0,stream>>>(row,primary,probe,b.ffn->write,0.5f);
                 HIP_OK(hipGetLastError());
             }
-            if(visits) {
+            if(visits && !rereads) {
                 if(late) {
                     if(gated) conditional_exit(row,pos+t,start,count);
                     else if(rest) {

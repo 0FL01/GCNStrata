@@ -8,8 +8,9 @@
 // shared FFN, route and steering included), so it sees this block's own output.
 // Fixed is not a post mode: it is shipped T2 with the primary's route held.
 // Exit is not a post mode either: it splits T2's own correction (see Exit).
-// GDP, retain and shared FFN never repeat. Only Steady adds committed data: two
-// doubles per position in block 12's append-only cache, handled like a KV row.
+// GDP, retain and shared FFN never repeat. Two modes add committed data to block
+// 12's append-only cache, handled like a KV row: Steady two doubles per position,
+// Reread one int.
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -43,7 +44,10 @@ namespace nemo::loop {
 //          model keeps open past onset IDs continues as shipped T2.
 // Steady:  no second visit at all. T1 with a dose that answers what the blocks
 //          below it read, instead of the same shift for every token (see steady).
-enum class Mode { Off, Shadow, Replay, Reroute, Fixed, Exit, Memory, Deep, Steady };
+// Reread:  shipped T2, and on the rows T2 leaves alone (the start of a thought and
+//          of the action after it) the attention of blocks 14 and 19 reads the
+//          context a second time without private reasoning (see acting).
+enum class Mode { Off, Shadow, Replay, Reroute, Fixed, Exit, Memory, Deep, Steady, Reread };
 inline const char* label(Mode mode) {
     switch(mode) {
         case Mode::Shadow: return "shadow";
@@ -54,12 +58,14 @@ inline const char* label(Mode mode) {
         case Mode::Memory: return "memory";
         case Mode::Deep: return "deep";
         case Mode::Steady: return "steady";
+        case Mode::Reread: return "reread";
         default: return "off";
     }
 }
 inline Mode read(const char* value) {
     if(!value) return Mode::Off;
-    for(Mode mode:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Deep,Mode::Steady})
+    for(Mode mode:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Deep,Mode::Steady,
+                    Mode::Reread})
         if(std::string_view(value)==label(mode)) return mode;
     throw std::runtime_error("invalid NEMO_LOOP");
 }
@@ -99,6 +105,7 @@ NEMO_LOOP_FN inline float ramp(int age) {
 // witness, capped = a changed expert set admitted at less than T2's gain.
 // Memory: rel and dose exactly as in Fixed; capped = the readout was shortened
 // to the effort step's angle, otherwise it entered at its own size.
+// Reread records other rows, by signed age, see summarize_reread.
 struct Visit { int age, flags; float rel, dose; };
 constexpr int capped=1, switched=2;
 static_assert(sizeof(Visit)==16);
@@ -152,6 +159,59 @@ NEMO_LOOP_FN inline void follow(int age,int pos,int n,float* values,Effort* rows
     }
 }
 inline bool consecutive(int age,int next) { return next==(age ? age+1 : 0); }
+
+// Reread. The other modes all act past the 64th ID of a thought, so a short thought
+// and the action after it are stock MAX. Those are the rows that choose the next
+// step. Attention has no positions and keeps 2048 rows per query, so there the
+// user's request, the calls made and their results compete on content alone with
+// every thought the context still holds. Ask the same query twice: once as shipped,
+// once with THINK rows withheld before the selection, which lets rows in that the
+// thoughts had crowded out. Attention output = the mean of both reads:
+//   first + gain*(again-first)
+// It is a mixture of stored values, never an extrapolation, and moves only as far
+// as private rows had pulled the first read. The current thought is still in the
+// first read and, with the older ones, in every GDP state.
+//
+// Signed age: THINK rows count up from 1. The ID that ends a thought is -1 and the
+// rows after it count down to EOS. 0 everywhere else. For ages above 0 this is
+// ThinkTokens::age, so T2 is unchanged. Only IDs enter, hence equal in prefill,
+// decode, drafts and after any rewind.
+inline int acting(int parent,int id,int open,int close,int tools) {
+    if(id==open) return 1;
+    if(!parent || id==2) return 0;
+    if(parent<0) return parent-1;
+    return id==close || id==tools ? -1 : parent+1;
+}
+constexpr int reads=2048; // rows one sparse attention query keeps
+NEMO_LOOP_FN inline bool deciding(int age) { return age && age<=hold && age>=-hold; }
+NEMO_LOOP_FN inline int row_age(int age,int i) { return age>0 ? age+i : age-i; } // deciding rows only
+// The int per position: how many rows up to and including it are outside THINK.
+// It marks private rows and says whether a full read without them exists; with
+// fewer than reads such rows the second read is not applied.
+NEMO_LOOP_FN inline int tally(int before,int age,int i) { return age>0 ? before : before+i+1; }
+NEMO_LOOP_FN inline bool withheld(const int* known,int i) { return known[i]==(i ? known[i-1] : 0); }
+// Rows of a tile that share one launch: all private or none, all deciding at
+// consecutive ages or none. age is the parent on entry and the last row on return.
+struct Segment { int at, count, age; };
+template<class Ids>
+std::vector<Segment> segments(const Ids& ids,const int* tokens,int n,int& age) {
+    std::vector<Segment> out;
+    for(int i=0;i<n;++i) {
+        const int next=ids.age(age,tokens[i]);
+        const bool joined=i && (next>0)==(age>0) && deciding(next)==deciding(age) &&
+                          (!deciding(next) || next==row_age(age,1));
+        if(joined) ++out.back().count;
+        else out.push_back({i,1,next});
+        age=next;
+    }
+    return out;
+}
+// What the attention blocks of a stage need; runs are the deciding rows of the tile.
+struct Reread {
+    int* known=nullptr;
+    Visit* visits=nullptr;
+    std::vector<Segment> runs;
+};
 
 // Memory's expert input. p is what the experts read in the first visit, m the
 // step the GDP write adds to it, s the effort step. Clamp the orthogonal
@@ -307,6 +367,7 @@ inline std::string recipe(Mode mode,const Exit& exit={}) {
     if(mode==Mode::Fixed) return "12:12:2:1:0.5:held1:steer:-1";
     if(mode==Mode::Memory) return "12:12:2:1:0.5:held1:memory1:steer:-1";
     if(mode==Mode::Steady) return "12:12:1:0:0:steady1:"+std::to_string(hold)+":steer:-1";
+    if(mode==Mode::Reread) return "12:12:2:1:0.5:reread1:14,19:"+std::to_string(hold)+":0.5:steer:-1";
     if(mode==Mode::Deep) return "12:12:2:1:0.5:onset"+std::to_string(onset)+":steer:-1";
     std::ostringstream out;
     out<<"12:12:2:post-"<<label(mode)<<"1:"<<gain<<':'<<quiet<<':'<<limit<<":steer:-1";
@@ -362,6 +423,53 @@ Summary summarize(const Ids& ids,const std::vector<int>& tokens,const std::vecto
 inline long misplaced(const std::vector<Visit>& visits) {
     long out=0;
     for(const Visit& v:visits) out+=bool(v.flags&capped)!=shallow(v.age);
+    return out;
+}
+
+// Reread, over the deciding rows instead of late THINK. A record holds the signed
+// age, capped if the second read was not applied, and in the bits above switched
+// how many of the first read's rows were private. rel = |again-first|/|first| of
+// the attention output and dose = gain*rel. rel and the count are each the larger
+// of the two blocks'. In the summary:
+//   open      second read applied; the quantiles and means below cover these
+//   capped    rows after the thought, the others open it
+//   switched  open rows whose first read was mostly private
+//   switch_energy  mean private share of the first read, ppm
+template<class Ids>
+Summary summarize_reread(const Ids& ids,const std::vector<int>& tokens,const std::vector<Visit>& visits,int reused,int prompt) {
+    if(reused<0 || reused>prompt || size_t(prompt)>tokens.size() || visits.size()!=tokens.size()-reused)
+        throw std::runtime_error("invalid loop range");
+    Summary out;
+    std::vector<float> rel;
+    double dose=0, crowd=0;
+    int age=0;
+    for(int i=0;i<int(tokens.size());++i) {
+        age=ids.age(age,tokens[i]);
+        if(i<reused) continue;
+        const Visit& v=visits[i-reused];
+        const int count=v.flags>>2;
+        if(v.age!=(deciding(age) ? age : 0) || !std::isfinite(v.rel) || !std::isfinite(v.dose) || count<0 || count>reads) {
+            ++out.mismatched;
+            continue;
+        }
+        if(!v.age) continue;
+        ++out.rows;
+        out.output+=i>=prompt;
+        out.capped+=v.age<0;
+        if(v.flags&capped) continue;
+        ++out.open;
+        out.switched+=2*count>reads;
+        rel.push_back(v.rel);
+        dose+=v.dose;
+        crowd+=double(count)/reads;
+    }
+    if(rel.empty()) return out;
+    std::sort(rel.begin(),rel.end());
+    auto ppm=[](double x) { return long(x*1e6+.5); };
+    out.rel_p50=ppm(rel[(rel.size()-1)/2]);
+    out.rel_p90=ppm(rel[(rel.size()-1)*9/10]);
+    out.dose=ppm(dose/rel.size());
+    out.switch_energy=ppm(crowd/rel.size());
     return out;
 }
 

@@ -2,6 +2,7 @@
 
 #include "strata/artifact/gguf_reader.hpp"
 #include "architecture.hpp"
+#include "loop.hpp"
 #include <variant>
 
 namespace nemo {
@@ -9,8 +10,10 @@ namespace nemo {
 // Only input IDs drive depth. EOS is pinned by metadata validation below.
 struct ThinkTokens {
     int open=-1, close=-1, tools=-1;
+    bool acts=false; // NEMO_LOOP=reread: negative ages after a thought
     // One-based age includes the opening ID. Reopening restarts the ramp.
     int age(int parent,int id) const {
+        if(acts) return loop::acting(parent,id,open,close,tools);
         return id==open ? 1 : active(parent!=0,id) ? parent+1 : 0;
     }
     bool active(bool parent,int id) const {

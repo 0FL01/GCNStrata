@@ -19,7 +19,8 @@ template<class F> static bool throws(F f) {
 
 static void selection() {
     assert(read(nullptr)==Mode::Off);
-    for(Mode m:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Deep,Mode::Steady})
+    for(Mode m:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Deep,Mode::Steady,
+                Mode::Reread})
         assert(read(label(m))==m);
     assert(read("fixed")==Mode::Fixed);
     for(const char* bad:{"","off","1","Replay","replay "}) assert(throws([&]{ read(bad); }));
@@ -377,8 +378,102 @@ static void steadiness() {
     assert(same(whole,drafted));
 }
 
+static void rereading() {
+    assert(recipe(Mode::Reread)=="12:12:2:1:0.5:reread1:14,19:64:0.5:steer:-1");
+    struct Acts { int age(int parent,int id) const { return acting(parent,id,1,3,4); } };
+    const Acts ids{};
+    assert(ids.age(-3,1)==1 && !ids.age(5,2) && !ids.age(-5,2) && !ids.age(0,3) && !ids.age(0,4));
+    assert(!deciding(0) && deciding(1) && deciding(hold) && !deciding(hold+1) && deciding(-1) && deciding(-hold) && !deciding(-hold-1));
+
+    // 7 and 8 delimit a tool result, 6 closes a user block.
+    std::vector<int> all;
+    auto put=[&](int id,int n=1) { all.insert(all.end(),n,id); return int(all.size()); };
+    const int first=put(6)+50;
+    put(9,50); put(1);
+    const int done=put(9,99);                             // a thought of 100 IDs
+    put(3); put(9,5); put(4); put(9,80); put(2);          // text, then a call
+    put(7); put(9,300); put(8); put(9,30);
+    const int brief=put(6);
+    put(1);
+    const int call=put(9,19);                             // ends in a call, never closed
+    put(4); put(9,3); put(2); put(6);
+    const int n=int(all.size());
+
+    std::vector<int> ages;
+    int plain=0, open=0;
+    for(int i=0;i<n;++i) {
+        ages.push_back(ids.age(i ? ages.back() : 0,all[i]));
+        plain=Ids{}.age(plain,all[i]);
+        assert((ages[i]>0 ? ages[i] : 0)==plain);         // T2 sees the ages it always saw
+    }
+    assert(ages[first]==1 && ages[done-1]==100 && ages[done]==-1 && ages[done+6]==-7);
+    assert(ages[done+86]==-87 && !ages[done+87] && ages[brief]==1 && ages[call]==-1 && ages[call+3]==-4 && !ages[call+4]);
+
+    // mark_rows over the segments Stage::mark launches.
+    struct Trace { std::vector<int> known; std::vector<Visit> visits; };
+    auto mark=[&](Trace& out,int pos,const int* tokens,int count,int age) {
+        int covered=0;
+        for(const Segment& x:segments(ids,tokens,count,age)) {
+            assert(x.at==covered && x.count>0);
+            covered+=x.count;
+            const int at=pos+x.at, before=at ? out.known[at-1] : 0;
+            for(int i=0;i<x.count;++i) {
+                out.known[at+i]=tally(before,x.age,i);
+                out.visits[at+i]=deciding(x.age) ? Visit{row_age(x.age,i),capped,0,0} : Visit{0,0,0,0};
+            }
+        }
+        assert(covered==count);
+    };
+    auto blank=[&] { return Trace{std::vector<int>(n+1,-7),std::vector<Visit>(n+1,Visit{9,9,9,9})}; };
+    auto walk=[&](Trace& out,int from,int tile) {
+        for(int i=from;i<n;i+=tile) mark(out,i,all.data()+i,std::min(tile,n-i),i ? ages[i-1] : 0);
+    };
+    auto same=[&](const Trace& a,const Trace& b) {
+        return !std::memcmp(a.known.data(),b.known.data(),n*sizeof(int)) &&
+               !std::memcmp(a.visits.data(),b.visits.data(),n*sizeof(Visit));
+    };
+    Trace whole=blank();
+    walk(whole,0,n);
+    for(int i=0;i<n;++i) {
+        open+=ages[i]<=0;
+        assert(whole.known[i]==open && withheld(whole.known.data(),i)==(ages[i]>0));
+        assert(whole.visits[i].age==(deciding(ages[i]) ? ages[i] : 0));
+    }
+    // The same from any partition, after a cut anywhere, and with a wrong draft
+    // (another thought, or its end) written ahead of every token.
+    for(int tile:{1,7,64,256}) { Trace t=blank(); walk(t,0,tile); assert(same(whole,t)); }
+    for(int cut:{1,first+3,first+64,done,done+64,brief,call+1}) {
+        Trace t=whole;
+        std::fill(t.known.begin()+cut,t.known.end(),-7);
+        walk(t,cut,64);
+        assert(same(whole,t));
+    }
+    for(int wrong:{1,3}) {
+        Trace t=blank();
+        for(int i=0;i<n;++i) {
+            mark(t,i,&all[i],1,i ? ages[i-1] : 0);
+            mark(t,i+1,&wrong,1,ages[i]);
+        }
+        assert(same(whole,t));
+    }
+
+    whole.visits.resize(n);
+    auto report=[&](int prompt) { return summarize_reread(ids,all,whole.visits,0,prompt); };
+    Summary x=report(call);
+    assert(x.rows==64+64+20+4 && x.capped==64+4 && x.output==4 && !x.open && !x.mismatched && !x.rel_p50);
+    whole.visits[first+3]={4,1500<<2,.2f,.1f};            // mostly thoughts
+    whole.visits[done]={-1,500<<2,.4f,.2f};
+    x=report(n);
+    assert(x.rows==152 && x.open==2 && x.switched==1 && x.capped==68 && !x.output && !x.mismatched);
+    assert(x.rel_p50==200000 && x.dose==150000 && x.switch_energy==488281);
+    whole.visits[done-1].age=100;                         // late THINK is T2's
+    whole.visits[brief].flags=(reads+1)<<2;
+    assert(report(n).mismatched==2);
+    assert(throws([&]{ report(n+1); }));
+}
+
 int main() {
-    steadiness();
+    steadiness(); rereading();
     selection(); persistence(); turning(); gate(); accounting(); exits(); witness();
     std::puts("NEMO_LOOP selection, one-pass identity, bound, exit corners and exposure accounting hold");
 }

@@ -96,6 +96,22 @@ block 12's cache, so prefill, drafts, rewind and RAM donors handle it like KV.
 The reading precedes all steering, so replaying recorded IDs gives the dose
 this mode would have chosen on them, whatever profile sampled them.
 
+`NEMO_LOOP=reread` is shipped `t2` plus a second attention read on the rows `t2`
+leaves alone: the first 64 IDs of each thought, and the first 64 from the ID that
+ends it (text, tool name, start of the arguments). Blocks 14 and 19 repeat the
+same query with every THINK row withheld before the top-2048 selection, and the
+attention output becomes the mean of both reads. No text, tool, result or length
+is interpreted; control IDs alone decide. GDP states and the first read still hold
+the thoughts. One int per position in block 12's cache counts rows outside THINK,
+so rewind, drafts and RAM donors handle it like KV. With fewer than 2048 such rows
+the second read is not applied; until one is, the draft state must equal `t2`
+(compare `J`). The `L` fields describe these rows, not late THINK: `rows` counts
+them, `open` those with the second read applied, `capped` those after the thought.
+Over `open` rows, `rel_*` is the difference of the two reads over the first
+(larger of the two blocks), `dose_mean_ppm` half its mean, `switch_energy_ppm` the
+mean share of the first selection that was THINK, and `switched` counts rows where
+that share exceeds one half. None of these measures whether an action is better.
+
 `NEMO_LOOP=exit` splits T2's correction into the same experts on the shifted
 input (held) and the change of route on top of it (route), each with its own
 gain `0.5*clip(w . (1, familiar, decisive, familiar*decisive), -1, 1)`.

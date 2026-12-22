@@ -39,7 +39,8 @@ struct Session : CommittedState, SpeculativeSlots {
     const Profile profile=read_profile();
     // Research refinement of t2 only: fixed holds the route of its probe, memory
     // also changes its input, exit evaluates it both ways, deep starts it late in
-    // the thought, steady drops it and doses T1's shift, the others replace it.
+    // the thought, steady drops it and doses T1's shift, reread keeps it and adds a
+    // second attention read elsewhere, the others replace it.
     const loop::Mode loop_mode=loop::read(std::getenv("NEMO_LOOP"));
     const loop::Exit loop_exit=loop::read_exit(loop_mode,std::getenv("NEMO_LOOP_EXIT"));
     std::string digest_recipe;
@@ -63,7 +64,7 @@ struct Session : CommittedState, SpeculativeSlots {
         }
         const bool probe=t2 && (loop_mode==loop::Mode::Off || loop_mode==loop::Mode::Fixed ||
                                 loop_mode==loop::Mode::Exit || loop_mode==loop::Mode::Memory ||
-                                loop_mode==loop::Mode::Deep);
+                                loop_mode==loop::Mode::Deep || loop_mode==loop::Mode::Reread);
         stages[1]->configure_depth(delta.data(),probe);
         stages[1]->configure_loop(loop_mode,loop_exit,ctx);
     }
@@ -117,6 +118,7 @@ struct Session : CommittedState, SpeculativeSlots {
             if (!trace) draft->mtp.work=draft->layer.alloc(tile_rows*3*width);
         }
         if (pipe3) for (int d=0;d<3;++d) stages[d]->ring_init();
+        m.think.acts=loop_mode==loop::Mode::Reread; // before any ID is folded
         if(profile!=Profile::Off) configure_depth(m.think);
         if (!split) {
             stages[3]->select();

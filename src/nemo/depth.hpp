@@ -111,6 +111,15 @@ __global__ void loop_rest(int age,int n,loop::Visit* visits) {
     const int i=blockIdx.x*256+threadIdx.x;
     if(i<n) visits[i]={age+i,loop::capped,0.f,0.f};
 }
+// NEMO_LOOP=reread: one loop::Segment starting at pos. Records stay capped until an
+// attention block has applied a second read. known[pos-1] is of an earlier launch.
+__global__ void mark_rows(int age,int pos,int n,int* known,loop::Visit* visits) {
+    const int i=blockIdx.x*256+threadIdx.x;
+    if(i>=n) return;
+    known[pos+i]=loop::tally(pos ? known[pos-1] : 0,age,i);
+    if(loop::deciding(age)) visits[pos+i]={loop::row_age(age,i),loop::capped,0.f,0.f};
+    else visits[pos+i]={0,0,0.f,0.f};
+}
 // Research second visit (loop.hpp). One CTA per row: replace the second mix
 // by the gated difference from the first. Gating before the expansion keeps
 // its 8-bit input scale relative to the difference, not to two full writes.

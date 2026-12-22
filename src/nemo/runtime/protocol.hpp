@@ -102,7 +102,10 @@ void serve(Session& session) {
         if (cmd=="L" && end(in) && session.loop_mode!=loop::Mode::Off && prompt_ready && pending.empty()) {
             auto& stage=*session.stages[1];
             const auto visits=stage.visited(reused,int(session.tokens.size())-reused);
-            auto x=loop::summarize(stage.global.model.think,session.tokens,visits,reused,ram.completed);
+            const auto& ids=stage.global.model.think;
+            auto x=session.loop_mode==loop::Mode::Reread
+                ? loop::summarize_reread(ids,session.tokens,visits,reused,ram.completed)
+                : loop::summarize(ids,session.tokens,visits,reused,ram.completed);
             if(session.loop_mode==loop::Mode::Deep) x.mismatched+=loop::misplaced(visits);
             std::cout<<"LOOP "<<loop::label(session.loop_mode)<<' '<<x.rows<<' '<<x.output<<' '<<x.open<<' '<<x.capped
                      <<' '<<x.switched<<' '<<x.mismatched<<' '<<x.rel_p50<<' '<<x.rel_p90<<' '<<x.dose
