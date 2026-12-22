@@ -280,7 +280,7 @@ MxBank load_planes(Layer& l, const char* name) {
         std::ostringstream line;
         line << (Up ? "mx_row " : "mx_mask ") << key << " base=" << (Up ? 0 : image.base) << " groups=" << bank_groups
              << " raw=" << image.escapes*4 << " bytes=" << plane_bytes<Up> + raw_bytes
-             << " saved=" << size_t(bank_blocks)*17 - plane_bytes<Up> - raw_bytes
+             << " saved=" << (int64_t(bank_blocks)*17 - int64_t(plane_bytes<Up> + raw_bytes))
              << " hbm_delta=" << before - after
              << " codes=" << sum[1] << " bad=" << sum[0] << " scales=" << sum[3] << " bad=" << sum[2] << '\n';
         std::cerr << line.str();

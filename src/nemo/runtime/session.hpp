@@ -223,6 +223,14 @@ struct Session : CommittedState, SpeculativeSlots {
         begin_prompt(short_ids);
         while (!advance(short_ids)) {}
         for (int i=0;i<4;++i) decode(sample(0,1,0,7,0),false);
+        // A two-token append dispatches distinct Q8 panels on every GPU.
+        // Pay their lazy setup before READY, not on the first short edit.
+        if (mi50_plan()) {
+            Tokens tail=tokens;
+            tail.insert(tail.end(),ids.begin(),ids.begin()+2);
+            begin_prompt(tail);
+            while (!advance(tail)) {}
+        }
         rewind(0);
         if (draft) { draft->reset_policy(); draft->attempts=draft->accepted=0; }
     }
