@@ -478,8 +478,11 @@ __global__ void project_rows(const Words* __restrict__ bank, const int* __restri
 }
 } // namespace mx_single
 
+#include "w64.hpp"
+
+// w64_base: 0 for a raw Down bank, otherwise the exponent base of a v1 bank.
 void project_pair(const void* up, const void* down, const int* ids, const float* z,
-                  Packed* p, float* h, float* rows, int n, hipStream_t s) {
+                  Packed* p, float* h, float* rows, int n, hipStream_t s, unsigned w64_base = 0) {
     pack<latent/32><<<n*latent/64, 64, 0, s>>>(z, p);
     HIP_OK(hipGetLastError());
     if (n == 1) {
@@ -491,7 +494,9 @@ void project_pair(const void* up, const void* down, const int* ids, const float*
     HIP_OK(hipGetLastError());
     pack<hidden/32><<<n*picks*hidden/64, 64, 0, s>>>(h, p);
     HIP_OK(hipGetLastError());
-    if (n == 1) {
+    if (w64_base) {
+        w64::down(down, ids, p, rows, n, w64_base, s);
+    } else if (n == 1) {
         mx_single::project_rows<false><<<dim3(latent/mx_single::tile<false>, picks), mx_single::threads<false>, 0, s>>>(
             static_cast<const Words*>(down), ids, p, rows);
     } else {
@@ -596,6 +601,7 @@ struct MoE {
     unsigned* counter;
     moe_detail::Packed* packed = nullptr;
     moe_detail::BatchScratch* scratch;
+    unsigned down_base = 0; // nonzero: Down is an H5W64 v1 bank
 
     explicit MoE(Layer& l) {
         using namespace moe_detail;
@@ -606,7 +612,9 @@ struct MoE {
         compress = l.get("moe_down_proj.weight");
         expand = l.get("moe_up_proj.weight");
         up = load_bank(l, "ffn_up_exps.weight");
-        down = load_bank(l, "ffn_down_exps.weight");
+        if (w64::enabled()) down_base = w64::base_for(l.prefix);
+        down = down_base ? w64::load(l, "ffn_down_exps.weight", down_base)
+                         : load_bank(l, "ffn_down_exps.weight");
         shared_up = l.get("ffn_up_shexp.weight");
         shared_down = l.get("ffn_down_shexp.weight");
         logits = l.alloc(experts);
@@ -635,8 +643,8 @@ struct MoE {
         select_experts<<<n, 64, 0, s>>>(b.logits, bias, b.ids, b.weights);
         HIP_OK(hipGetLastError());
         q8_batch(compress, normalized_shortcut, b.z, embed, latent, n, s);
-        if (n >= 64) mx_batch_pair(up, down, b, n, s);
-        else project_pair(up, down, b.ids, b.z, b.packed, b.h, b.rows, n, s);
+        if (n >= 64) mx_batch_pair(up, down, b, n, s, down_base);
+        else project_pair(up, down, b.ids, b.z, b.packed, b.h, b.rows, n, s, down_base);
         mix_norm<<<n, 256, 0, s>>>(b.rows, b.weights, norm, b.z);
         HIP_OK(hipGetLastError());
 
@@ -666,7 +674,7 @@ struct MoE {
         (gate_bf16 ? route_raw<true> : route_raw<false>)<<<experts/4, 256, 0, s>>>(gate, normalized_shortcut, logits, bias, ids, weights, counter);
         HIP_OK(hipGetLastError());
         q8(compress, normalized_shortcut, z, embed, latent, s);
-        project_pair(up, down, ids, z, packed, h, rows, 1, s);
+        project_pair(up, down, ids, z, packed, h, rows, 1, s, down_base);
         mix_norm<<<1, 256, 0, s>>>(rows, weights, norm, z);
         HIP_OK(hipGetLastError());
         q8(expand, z, routed, latent, embed, s);

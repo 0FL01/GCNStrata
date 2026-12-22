@@ -162,7 +162,74 @@ mx_ws_down(const void* __restrict__ weights, const unsigned* __restrict__ tiles,
     }
 }
 
-void mx_batch_pair(const void* up, const void* down, BatchScratch& b, int n, hipStream_t s) {
+// mx_ws_down over an H5W64 v1 bank: scalar tags and masks, decoded once per
+// tile. The pick loop is unchanged.
+__global__ void __launch_bounds__(mx_down_threads)
+mx_ws_down_w64(const Words* __restrict__ bank, const unsigned* __restrict__ tiles, const int* __restrict__ counts,
+               const int* __restrict__ order, const Packed* __restrict__ packed, float* __restrict__ y, unsigned base) {
+    constexpr int rows = latent, lanes = 64, blocks = hidden/32, J = blocks/lanes;
+    static_assert(J == 2);
+    const unsigned tile = tiles[blockIdx.y];
+    if (tile == ~0u) return;
+    const int live = counts[blockIdx.y];
+    const int first = tile & ((1u << offset_bits)-1);
+    const int expert = __builtin_amdgcn_readfirstlane(tile >> offset_bits);
+    const int lane = threadIdx.x % lanes;
+    const int row = __builtin_amdgcn_readfirstlane(int(blockIdx.x)*mx_down_rows + 2*(int(threadIdx.x)/lanes));
+    using Panel = ActivationRow<blocks>;
+    const unsigned char* image = w64::pool(bank);
+    w64::Scales e;
+    e.heads(image, expert, 2*row);
+    const Words* weights = bank + (expert*rows + row)*blocks;
+    Words payload[J][2];
+#pragma unroll
+    for (int j = 0; j < J; ++j)
+#pragma unroll
+        for (int r = 0; r < 2; ++r) payload[j][r] = weights[lane + j*lanes + r*blocks];
+    e.tails(image, lane);
+    float scale[4];
+    e.resolve(lane, base, scale);
+    unsigned q[J][2][8];
+#pragma unroll
+    for (int j = 0; j < J; ++j)
+#pragma unroll
+        for (int r = 0; r < 2; ++r)
+#pragma unroll
+            for (int k = 0; k < 8; ++k) q[j][r][k] = mx_single::unpack(payload[j][r][k&3] >> (k >= 4 ? 4 : 0));
+    const Panel* x = reinterpret_cast<const Panel*>(packed);
+#pragma unroll 1
+    for (int p = 0; p < live; ++p) {
+        const int slot = order[first+p];
+        const Panel& a = x[slot];
+        float v[2] = {};
+#pragma unroll
+        for (int j = 0; j < J; ++j) {
+            const int b = lane + j*lanes;
+            Words digit[4];
+#pragma unroll
+            for (int d = 0; d < 4; ++d) digit[d] = a.digit[d][b];
+            const float factor = a.scale[b];
+#pragma unroll
+            for (int r = 0; r < 2; ++r) {
+                int hi = 0, lo = 0;
+#pragma unroll
+                for (int k = 0; k < 8; ++k) {
+                    hi = __builtin_amdgcn_sdot4(q[j][r][k], digit[k/4][k&3], hi, false);
+                    lo = __builtin_amdgcn_sdot4(q[j][r][k], digit[2+k/4][k&3], lo, false);
+                }
+                float dot = float(hi*254 + lo) * factor;
+                v[r] += scale[2*r+j] * (0.5f * dot);
+            }
+        }
+#pragma unroll
+        for (int r = 0; r < 2; ++r) {
+            float sum = mx_single::reduce<lanes>(v[r]);
+            if (!lane) y[slot*rows + row+r] = sum;
+        }
+    }
+}
+
+void mx_batch_pair(const void* up, const void* down, BatchScratch& b, int n, hipStream_t s, unsigned w64_base = 0) {
     const int count = n*picks;
     pack<latent/32><<<n*latent/64, 64, 0, s>>>(b.z, b.packed);
     HIP_OK(hipGetLastError());
@@ -173,7 +240,9 @@ void mx_batch_pair(const void* up, const void* down, BatchScratch& b, int n, hip
     HIP_OK(hipGetLastError());
     pack<hidden/32><<<count*hidden/64, 64, 0, s>>>(b.h, b.packed);
     HIP_OK(hipGetLastError());
-    mx_ws_down<<<dim3(latent/mx_down_rows, glimit), mx_down_threads, 0, s>>>(
+    if (w64_base) mx_ws_down_w64<<<dim3(latent/mx_down_rows, glimit), mx_down_threads, 0, s>>>(
+        static_cast<const Words*>(down), b.group_tiles, b.group_counts, b.group_order, b.packed, b.rows, w64_base);
+    else mx_ws_down<<<dim3(latent/mx_down_rows, glimit), mx_down_threads, 0, s>>>(
         down, b.group_tiles, b.group_counts, b.group_order, b.packed, b.rows);
     HIP_OK(hipGetLastError());
 }
