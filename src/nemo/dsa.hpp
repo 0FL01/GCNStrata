@@ -733,6 +733,7 @@ __global__ void merge(const float* partial, int max_tiles, float* out, int count
 #include "dsa_mqa.hpp"
 #include "dsa_projection.hpp"
 #include "dsa_front.hpp"
+#include "dsa_select.hpp"
 
 } // namespace dsa_detail
 
@@ -744,6 +745,7 @@ struct BasicDSA {
     unsigned *keys, *hist, *state;
     int* selected;
     float* work;
+    std::unique_ptr<dsa_detail::Select> fast; // lab NEMO_DSA_SELECT
     static constexpr int work_slots = 32000000;
 
     explicit BasicDSA(Layer& l) {
@@ -774,6 +776,7 @@ struct BasicDSA {
         state = reinterpret_cast<unsigned*>(l.alloc(2));
         selected = reinterpret_cast<int*>(l.alloc(top));
         work = l.workspace(work_slots);
+        if (select_enabled()) fast = std::make_unique<Select>(reinterpret_cast<unsigned*>(l.alloc(Select::words)));
     }
 
     template<bool append_only>
@@ -797,8 +800,13 @@ struct BasicDSA {
         using namespace dsa_detail;
         project_cache<false>(x, pos, s);
         const int n = pos + 1;
-        if (n > top) select_rows(index, iq, iw, keys, hist, state, selected, n, 1, s);
+        if (n > top) select_one(n, s);
         attention(y, n, s, after);
+    }
+    // Rank the n > top visible rows of one decode query into selected.
+    void select_one(int n, hipStream_t s) {
+        if (fast && fast->on) fast->run(index, iq, iw, keys, selected, n, s);
+        else select_rows(index, iq, iw, keys, hist, state, selected, n, 1, s);
     }
 
     // Lab NEMO_DSA_FRONT, pos >= top only. The stock dense grid projects K, V
@@ -815,7 +823,7 @@ struct BasicDSA {
         using namespace dsa_detail;
         index_front<<<front_blocks,512,0,s>>>(wik, wiq, wiw, x, qn, qb, kn, kb,
                                               qin, iq, iw, index + pos*index_stride, f.counter);
-        select_rows(index, iq, iw, keys, hist, state, selected, pos+1, 1, s);
+        select_one(pos+1, s);
         HIP_OK(hipGetLastError());
         HIP_OK(hipStreamWaitEvent(s,f.cached,0));
         attention(y, pos+1, s, after);

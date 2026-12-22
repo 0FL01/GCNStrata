@@ -166,6 +166,11 @@ void execute(const Kernel& k,const std::vector<Arg>& a,dim3 g,int dev) {
     if (base("score")) { for (unsigned t=0;t<g.x;++t) scores(t,a[4].i+t,F(3,size_t(t)*g.y*32)); return; }
     if (base("score_tiled")) { for (long t=0;t<a[5].i;++t) scores(t,a[4].i+t,F(3,t*a[6].i)); return; }
     if (base("resident")) { select(P(0),a[1].i,P(2)); return; }
+    // NEMO_DSA_SELECT: words of score + resident. The counters and the edge list carry the
+    // tag of the scores they came from; a stale or uncleared one stops the run.
+    if (base("score_count")) { if (ld(P(4))) die("score_count: counters not cleared"); scores(0,a[6].i,F(3,0)); st(P(4),ld(P(3))); return; }
+    if (base("rank_gather")) { if (ld(P(2))!=ld(P(0))) die("rank_gather: counters of other scores"); st(P(5),ld(P(0))); return; }
+    if (base("rank_place")) { if (ld(P(4))!=ld(P(0))) die("rank_place: edge keys of other scores"); st(P(5),0); select(P(0),a[1].i,P(6)); return; }
     if (base("compact")&&a.size()==6) { static const long top=getenv("MOCK_TOP")?atol(getenv("MOCK_TOP")):2048; if (tmpl("<true")) for (unsigned t=0;t<g.y;++t) select(F(0,t*a[5].i),a[1].i+t,F(4,t*top)); return; }
     if (base("histogram")||base("prefix")||(base("choose")&&a.size()==4)) return; // compact<true> stands for the radix passes
     if (base("attend_mqa")) { const long cs=tmpl("<true")?132:256; for (unsigned t=0;t<g.z;++t) { const u64 ids=ld(F(2,size_t(t)*g.y*32)); Acc c("attn"); c.r(F(0,t*4096)); c.v(ids); for (u64 i=0;i<=(ids&POSM);++i) c.r(F(1,i*cs)); st(F(3,size_t(t)*16*g.y*258),c.out()); } return; }
