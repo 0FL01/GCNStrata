@@ -2,7 +2,7 @@
 
 The maintained inference target is Linux with a gfx906-capable ROCm/HIP stack. Use Python 3.10+, Git, a C++20 compiler, CMake 3.24+, a build tool, and the libraries for the selected target. The existing lab and weights are already provisioned; cleanup does not reinstall them.
 
-## Standalone Nemo (D10 and D12)
+## Standalone Nemo (D10–D13)
 
 Use the [GPU build](../README.md#standalone-nemo-build) for `strata-nemo` and Pixtral. The standalone build skips GGML; the GPU vision adapter needs rocBLAS. Add `-DSTRATA_NEMO_PROBES=ON` for the HIP oracle executables. For host tests without ROCm use a separate directory:
 
@@ -10,6 +10,22 @@ Use the [GPU build](../README.md#standalone-nemo-build) for `strata-nemo` and Pi
 cmake -S . -B build-nemo-host -DSTRATA_NEMO_ONLY=ON -DSTRATA_BUILD_TESTS=ON
 cmake --build build-nemo-host --parallel 2
 ctest --test-dir build-nemo-host --output-on-failure
+```
+
+For the D13 H5MX1 text server use the matching adapter and engine, original
+read-only H5 GGUF, explicit `profile=off`, `decode_plan=mi50` and
+`ram_cache_mib=32768`. The MI50 plan checks the model hash and repacks the
+experts during startup. No conversion step or second GGUF is needed. Allow at
+least 1 GiB memlock for the embedding table. Check `weight_layout=h5mx1` in
+`/health`; an older D12 engine also reports `mi50` but lacks that layout.
+
+Install Python `regex` and the system `libxxhash.so.0` in the serving runtime.
+The [RAM cache](../src/nemo/ram_cache.hpp) loads XXH3 **dynamically**, so the
+build can pass even if the server would fail before `READY`. Check in that
+same environment:
+
+```sh
+python3 -c 'import ctypes, regex; ctypes.CDLL("libxxhash.so.0").XXH3_64bits'
 ```
 
 For amude use `tools/lab/push-build NAME` or `tools/lab/push-build NAME --probes` with the matching installed [builder](../tools/lab/nemo-build). See the [D10 goal](goals/2026-12-20-nemo-d10.md), [ledger](goals/ledger.md), [Nemo API](../serve/nemo/README.md) and [deployment checks](OPERATIONS.md). A lab build does not replace the selected service.
