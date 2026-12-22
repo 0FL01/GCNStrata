@@ -1010,3 +1010,7 @@ Open per owner refinement, before the screen. Independent regrade of canvas + pa
 ### H-Nemo-d12-cli — T1 passes the real path; no natural edit exposure
 
 [OpenCode 2.6.4 MAX A/B/C](https://github.com/0FL01/strata-mi50-lain/commit/1bb0e1d), H5 / four MI50s / 32 GiB cache, release2 19318231. All retain three phases, resume after the switch, receive child results and pass final checks. T1 stock +7.47% project wall vs D10 (385.333 vs 358.550 s) despite 171.80 vs 170.99 decode IDs/s. Defer on T1 444.661 s. No notes/exclusions on any of the three runs; this is compatibility, not a projection cost estimate. Keep [Waybill](#h-nemo-d12-nomination--freeze-t1-charge-the-memory-regression) separate. No change to transfer or production.
+
+### H-Nemo-d12-heads — reject fused head completion at the static gate
+
+[Opus projection variant and named stopping rule](https://github.com/0FL01/GCNStrata/commit/1a9cec7f): preserve the implementation, but **do not launch** it. Local clang 17 gfx906 `project_heads` consumes 95 VGPR vs 22 for `project<0>` (zero scratch both); fails the predeclared same-register-tier condition. Symbolic 258-target runs and four state/history mutations cover ordering, **not** device arithmetic. No MI50 speed claim. Revisit only if the projection need not reserve registers for the per-head continuation.
