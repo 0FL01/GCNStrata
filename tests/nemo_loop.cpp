@@ -19,7 +19,8 @@ template<class F> static bool throws(F f) {
 
 static void selection() {
     assert(read(nullptr)==Mode::Off);
-    for(Mode m:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory}) assert(read(label(m))==m);
+    for(Mode m:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Settle})
+        assert(read(label(m))==m);
     assert(read("fixed")==Mode::Fixed);
     for(const char* bad:{"","off","1","Replay","replay "}) assert(throws([&]{ read(bad); }));
     // Shadow claims T1's digest; the others share it with nothing.
@@ -28,6 +29,75 @@ static void selection() {
     assert(recipe(Mode::Replay)!=recipe(Mode::Reroute));
     assert(recipe(Mode::Fixed)=="12:12:2:1:0.5:held1:steer:-1"); // neither T1's nor T2's
     assert(recipe(Mode::Memory)=="12:12:2:1:0.5:held1:memory1:steer:-1");
+    assert(recipe(Mode::Settle)=="12:12:2:1:0.5:settle1:512:steer:-1");
+}
+
+// 4 is [TOOL_CALLS], 5 [ARGS], 6 [/INST]; 9 is any text.
+struct Turns : Ids { int tools=4, args=5, user=6; };
+static void settling() {
+    const Turns ids{};
+    std::vector<int> all;
+    auto put=[&](int id,int n=1) { all.insert(all.end(),n,id); };
+    auto fold=[&](Phase p,size_t from,size_t to) {
+        for(size_t i=from;i<to;++i) p=advance(ids,p,all[i]);
+        return p;
+    };
+    auto settled=[&] { return fold({},0,all.size()).settled; };
+    auto think=[&](int n) { put(1); put(9,n); put(3); };
+    auto call=[&](int n) { put(4); put(9,2); put(5); put(9,n); };
+
+    put(9,2000); put(6);                                 // a long prompt is not the model's work
+    think(3000); put(9,900);                             // nor is a long thought or a long answer
+    call(artifact-1); call(artifact-1); put(2);          // calls do not add up
+    put(9,5000);                                         // nor does what a tool returned
+    put(1); put(5); put(9,2*artifact); put(3);           // nor arguments inside a thought
+    assert(!settled());
+    think(100); const size_t before=all.size();
+    call(artifact-1); assert(!settled() && fold({},0,all.size()).run==artifact-1);
+    put(9); assert(settled());                           // exactly at the bound
+    put(9,50); put(2); put(9,700); think(200); call(3); put(2); think(80);
+    assert(settled());                                   // short later calls do not reopen it
+    const size_t next=all.size();
+    put(1); put(6); put(3); assert(settled());           // nor does [/INST] inside a thought
+    put(9,20); put(6); assert(!settled());               // new user message
+    think(100); call(artifact); put(2); assert(settled());
+
+    // Same age as every other mode, and constant within a thought.
+    Phase p;
+    int age=0;
+    for(int id:all) {
+        const Phase q=advance(ids,p,id);
+        age=ids.age(age,id);
+        assert(q.age==age && (!q.age || q.settled==p.settled));
+        p=q;
+    }
+    // Any split of the IDs, as in tiles, decode or a reused prefix, agrees.
+    const Phase whole=fold({},0,all.size());
+    for(size_t cut=0;cut<=all.size();cut+=cut>=before && cut<before+600 ? 1 : 97) {
+        const Phase q=fold(fold({},0,cut),cut,all.size());
+        assert(q.age==whole.age && q.run==whole.run && q.settled==whole.settled);
+    }
+
+    // The device's phase must be the one the IDs imply.
+    std::vector<Visit> visits;
+    p={};
+    for(int id:all) {
+        p=advance(ids,p,id);
+        const bool late=p.age>hold;
+        visits.push_back({late ? p.age : 0,late && p.settled ? capped : 0,late && !p.settled ? .04f : 0.f,
+                          late && !p.settled ? .02f : 0.f});
+    }
+    const Summary x=summarize(ids,all,visits,0,int(all.size()));
+    assert(!x.mismatched && x.open+x.capped==x.rows && x.capped==(201-64)+(81-64));
+    assert(!misplaced(ids,all,visits,0));
+    // The rows before the second message alone, their history reused.
+    all.resize(next); visits.resize(next);
+    const int from=int(next)-10;                         // age 73, inside the last thought
+    std::vector<Visit> tail(visits.begin()+from,visits.end());
+    assert(!misplaced(ids,all,tail,from));
+    tail[0].flags=0;
+    assert(misplaced(ids,all,tail,from)==1);
+    assert(throws([&]{ misplaced(ids,all,tail,from+1); }));
 }
 
 static void turning() {
@@ -171,6 +241,6 @@ static void exits() {
 }
 
 int main() {
-    selection(); turning(); gate(); accounting(); exits();
+    selection(); settling(); turning(); gate(); accounting(); exits();
     std::puts("NEMO_LOOP selection, one-pass identity, bound, exit corners and exposure accounting hold");
 }

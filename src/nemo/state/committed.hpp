@@ -39,8 +39,13 @@ std::string state_digest(bool draft_only=false) {
         add(&pos,sizeof(pos));
         if(profile!=Profile::Off) {
             add(digest_recipe.c_str(),digest_recipe.size()+1);
-            const int age=think_phase();
+            const auto phase=think_phase();
+            const int age=phase.age;
             add(&age,sizeof(age));
+            if(loop_mode==loop::Mode::Settle) {
+                const int written[2]={phase.run,phase.settled};
+                add(written,sizeof(written));
+            }
         }
         history([&](Span h){device(h.ptr,h.count*sizeof(float));});
         for (auto& stage:stages) {

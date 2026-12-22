@@ -38,7 +38,8 @@ struct Session : CommittedState, SpeculativeSlots {
     // Immutable for the entire graph, including every RAM donor.
     const Profile profile=read_profile();
     // Research refinement of t2 only: fixed holds the route of its probe, memory
-    // also changes its input, exit evaluates it both ways, the others replace it.
+    // also changes its input, exit evaluates it both ways, settle drops it once
+    // the committed IDs hold a substantial tool argument, the others replace it.
     const loop::Mode loop_mode=loop::read(std::getenv("NEMO_LOOP"));
     const loop::Exit loop_exit=loop::read_exit(loop_mode,std::getenv("NEMO_LOOP_EXIT"));
     std::string digest_recipe;
@@ -61,7 +62,10 @@ struct Session : CommittedState, SpeculativeSlots {
             digest_recipe+=":route-ramp1:"+sha;
         }
         const bool probe=t2 && (loop_mode==loop::Mode::Off || loop_mode==loop::Mode::Fixed ||
-                                loop_mode==loop::Mode::Exit || loop_mode==loop::Mode::Memory);
+                                loop_mode==loop::Mode::Exit || loop_mode==loop::Mode::Memory ||
+                                loop_mode==loop::Mode::Settle);
+        if(loop_mode==loop::Mode::Settle && (ids.args<0 || ids.user<0))
+            throw std::runtime_error("NEMO_LOOP=settle requires [ARGS] and [/INST]");
         stages[1]->configure_depth(delta.data(),probe);
         stages[1]->configure_loop(loop_mode,loop_exit,ctx);
     }
@@ -179,16 +183,16 @@ struct Session : CommittedState, SpeculativeSlots {
     // Derived only from committed IDs. Rewind invalidates before RAM can
     // replace even an equal-length prefix with an interior donor endpoint.
     size_t phase_prefix=0;
-    int phase=0;
-    int think_phase() {
-        if(profile==Profile::Off) return 0;
+    loop::Phase phase;
+    loop::Phase think_phase() {
+        if(profile==Profile::Off) return {};
         const auto& ids=stages[1]->global.model.think;
-        while(phase_prefix<tokens.size()) phase=ids.age(phase,tokens[phase_prefix++]);
+        while(phase_prefix<tokens.size()) phase=loop::advance(ids,phase,tokens[phase_prefix++]);
         return phase;
     }
     void discard() {
         phase_prefix=0;
-        phase=0;
+        phase={};
         if (pipe3) for (int d=0;d<3;++d) stages[d]->flush_spec();
         reset_proposal();
     }

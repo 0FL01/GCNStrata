@@ -164,8 +164,8 @@ struct Stage {
         if(mode==loop::Mode::Off) return;
         select();
         loop_mode=mode;
-        // Fixed, Exit and Memory reuse T2's entry and first_out from configure_depth.
-        if(mode!=loop::Mode::Fixed && mode!=loop::Mode::Exit && mode!=loop::Mode::Memory)
+        // Fixed, Exit, Memory and Settle use T2's entry and first_out from configure_depth.
+        if(mode!=loop::Mode::Fixed && mode!=loop::Mode::Exit && mode!=loop::Mode::Memory && mode!=loop::Mode::Settle)
             first_mix=global.alloc(tile_rows*moe_detail::latent);
         if(mode==loop::Mode::Memory) {
             readout=global.alloc(tile_rows*width);
@@ -277,20 +277,24 @@ struct Stage {
     // A counterfactual shortcut uses the same block-12 router and experts
     // before the primary overwrites their scratch. No additional GDP write.
     // Only split this block: downstream DSA still receives the whole tile.
-    int adapt(const int* tokens,int pos,int n,int age) {
+    loop::Phase adapt(const int* tokens,int pos,int n,loop::Phase phase) {
         const auto& controls=global.model.think;
         auto& b=*blocks.front();
         auto& moe=*b.moe;
         const bool held=loop_mode==loop::Mode::Fixed || readout, gated=loop_mode==loop::Mode::Exit;
+        const bool settles=loop_mode==loop::Mode::Settle;
         for(int t=0;t<n;) {
-            age=controls.age(age,tokens[t]);
-            const int start=age;
+            phase=loop::advance(controls,phase,tokens[t]);
+            const int start=phase.age;
             const bool late=start>64;
+            // One late segment lies within one THINK, where settled is constant.
+            const bool rest=settles && phase.settled;
+            float* entry=rest ? nullptr : this->entry; // null is T1
             int end=t+1;
             while(end<n) {
-                int next=controls.age(age,tokens[end]);
-                if((next>64)!=late) break;
-                age=next;
+                const auto next=loop::advance(controls,phase,tokens[end]);
+                if((next.age>64)!=late) break;
+                phase=next;
                 ++end;
             }
             int count=end-t;
@@ -319,20 +323,23 @@ struct Stage {
                 if(held) held_probe(pos+t,start,count);
                 const float* primary=held ? first_out : route;
                 const float* probe=held ? route : first_out;
+                if(settles) loop_response<<<count,256,0,stream>>>(primary,probe,start,0.5f,visits+pos+t);
                 route_response<<<count*width/256,256,0,stream>>>(row,primary,probe,b.ffn->write,0.5f);
                 HIP_OK(hipGetLastError());
             }
             if(visits) {
                 if(late) {
                     if(gated) conditional_exit(row,pos+t,start,count);
-                    else if(!held) revisit(row,pos+t,start,count);
+                    else if(rest) loop_rest<<<(count+255)/256,256,0,stream>>>(start,count,visits+pos+t);
+                    else if(!held && !settles) revisit(row,pos+t,start,count);
+                    HIP_OK(hipGetLastError());
                 } else HIP_OK(hipMemsetAsync(visits+pos+t,0,size_t(count)*sizeof(loop::Visit),stream));
             }
             t=end;
         }
         for(size_t i=1;i<blocks.size();++i)
             blocks[i]->run(r,pos,n,stream,n==1?fork.get():nullptr,n==1?fused():nullptr);
-        return age;
+        return phase;
     }
     void speculate() { for (auto& b:blocks) if (b->gdp) b->gdp->ring_speculate(); }
     // Blocks [first,last) of one single-token pass on a slot residual; the
@@ -372,7 +379,7 @@ struct Stage {
     }
     // Transfer only three 3072-wide vectors per edge. Pinned bounce buffers
     // avoid depending on P2P access across the host's two PCIe switches.
-    int step(const int* tokens, int pos, int n, float* input, float* output, bool last, int thinking=0) {
+    loop::Phase step(const int* tokens, int pos, int n, float* input, float* output, bool last, loop::Phase thinking={}) {
         auto s=stream;
         if (!device) {
             embed(tokens,n);

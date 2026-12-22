@@ -86,6 +86,11 @@ __global__ void loop_flags(const int* flags,int n,loop::Visit* visits) {
     const int i=blockIdx.x*256+threadIdx.x;
     if(i<n) visits[i].flags=flags[i];
 }
+// NEMO_LOOP=settle: these rows ran as T1.
+__global__ void loop_rest(int age,int n,loop::Visit* visits) {
+    const int i=blockIdx.x*256+threadIdx.x;
+    if(i<n) visits[i]={age+i,loop::capped,0.f,0.f};
+}
 // Research second visit (loop.hpp). One CTA per row: replace the second mix
 // by the gated difference from the first. Gating before the expansion keeps
 // its 8-bit input scale relative to the difference, not to two full writes.

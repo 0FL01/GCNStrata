@@ -9,6 +9,7 @@ namespace nemo {
 // Only input IDs drive depth. EOS is pinned by metadata validation below.
 struct ThinkTokens {
     int open=-1, close=-1, tools=-1;
+    int args=-1, user=-1; // [ARGS] and [/INST], read by loop::advance only
     // One-based age includes the opening ID. Reopening restarts the ramp.
     int age(int parent,int id) const {
         return id==open ? 1 : active(parent!=0,id) ? parent+1 : 0;
@@ -28,6 +29,8 @@ struct Model {
         const auto count = h.read<uint64_t>();
         if (count != 1139) throw std::runtime_error("Nemo: expected 1139 tensors");
         metadata(h, ascii_, args_, inst_, tool_, think);
+        think.args = args_;
+        think.user = inst_;
         directory(h, count);
         validate_shapes();
     }

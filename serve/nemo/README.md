@@ -72,6 +72,14 @@ effort step length and its angular displacement **before** RMS gain. These are
 not bounds on the expanded write. Held route, gain 0.5 and all ten counters are those
 of `fixed` and directly comparable, except that `capped` counts shortened rows.
 
+`NEMO_LOOP=settle` runs shipped `t2` until one tool call since the last user
+message has at least 512 argument IDs, then the `t1` update on future rows
+until the next user message. This does not rewrite the prior `t2` history. It reads control IDs and the length between them, not text or tool
+names, and cannot change within a thought. It measures **attempted** writes:
+a failed call can trigger it and a series of small edits may never do so. Subagents and compacted contexts start in `t2` again; a synthetic user
+notification can reset the phase. `open` counts nonzero `t2` responses, `capped` rows that ran as `t1`, and `mismatched` also
+covers the phase. `rel_*` and `dose_mean_ppm` include the `t1` rows as zero.
+
 `NEMO_LOOP=exit` splits T2's correction into the same experts on the shifted
 input (held) and the change of route on top of it (route), each with its own
 gain `0.5*clip(w . (1, familiar, decisive, familiar*decisive), -1, 1)`.

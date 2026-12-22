@@ -38,7 +38,9 @@ namespace nemo::loop {
 // Memory:  Fixed with another input direction and nothing else: this token's
 //          own GDP readout instead of the effort vector, turned by no more than
 //          the effort step would have turned the same input (see turn).
-enum class Mode { Off, Shadow, Replay, Reroute, Fixed, Exit, Memory };
+// Settle:  no new arithmetic. Shipped T2 until the model has written something
+//          substantial for the current user message, exact T1 after (see Phase).
+enum class Mode { Off, Shadow, Replay, Reroute, Fixed, Exit, Memory, Settle };
 inline const char* label(Mode mode) {
     switch(mode) {
         case Mode::Shadow: return "shadow";
@@ -47,12 +49,13 @@ inline const char* label(Mode mode) {
         case Mode::Fixed: return "fixed";
         case Mode::Exit: return "exit";
         case Mode::Memory: return "memory";
+        case Mode::Settle: return "settle";
         default: return "off";
     }
 }
 inline Mode read(const char* value) {
     if(!value) return Mode::Off;
-    for(Mode mode:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory})
+    for(Mode mode:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Settle})
         if(std::string_view(value)==label(mode)) return mode;
     throw std::runtime_error("invalid NEMO_LOOP");
 }
@@ -76,12 +79,36 @@ NEMO_LOOP_FN inline float ramp(int age) {
     return x<1.f ? x : 1.f;
 }
 
+// What the stages carry from one ID to the next: a fold over the committed IDs,
+// so a draft, a cold prefill and a reused prefix all reach the same value. Only
+// control IDs and the length between them count, never the text.
+// settled: since the last user message, some single tool call had at least
+// artifact argument IDs. Nothing inside THINK counts, so it cannot change within
+// one thought. It says that something was written, not that it is correct, and
+// it neither ends nor shortens a thought. A subagent or a compacted context has
+// its own user message and starts unsettled.
+constexpr int artifact=512;
+struct Phase { int age=0, run=-1; bool settled=false; }; // run: argument IDs so far, or -1
+template<class Ids>
+Phase advance(const Ids& ids,Phase p,int id) {
+    p.age=ids.age(p.age,id);
+    if(p.age) p.run=-1; // a control ID sampled inside a thought means nothing
+    else if(id==ids.user) { p.run=-1; p.settled=false; }
+    else if(id==ids.args) p.run=0;
+    else if(id==ids.tools || id==2) p.run=-1; // EOS, as in ThinkTokens
+    else if(p.run>=0 && ++p.run==artifact) { p.run=-1; p.settled=true; }
+    return p;
+}
+
 // Written on the device for each row processed. A rejected draft is
 // overwritten by its replacement. Rows outside late THINK are cleared.
 // Fixed has no gate: rel = |probe-primary|/|primary| over the expanded
-// 3072-wide route (D11's relative response), dose = rel/2 without a ramp factor
-// (the ramp is in the input step), flags = 0. Do not compare its ratios with
+// 3072-wide route, dose = rel/2 is what is applied, without a ramp factor (the
+// ramp is in the input step), flags = 0. D11 reported the applied response, so
+// compare it with dose; rel is twice that. Do not compare these ratios with
 // those of the post modes, which are measured before the expansion.
+// Settle: rel and dose as in Fixed but for shipped T2's rerouted probe, both
+// zero and capped set on the rows that ran as T1.
 // Exit: rel and switched describe T2's whole ungated response, also expanded;
 // dose = |written correction|/|primary|; capped = a gain at its bound.
 // Memory: rel and dose exactly as in Fixed; capped = the readout was shortened
@@ -192,6 +219,7 @@ inline std::string recipe(Mode mode,const Exit& exit={}) {
     if(mode==Mode::Shadow) return "12:12:1:0:0:steer:-1";
     if(mode==Mode::Fixed) return "12:12:2:1:0.5:held1:steer:-1";
     if(mode==Mode::Memory) return "12:12:2:1:0.5:held1:memory1:steer:-1";
+    if(mode==Mode::Settle) return "12:12:2:1:0.5:settle1:"+std::to_string(artifact)+":steer:-1";
     std::ostringstream out;
     out<<"12:12:2:post-"<<label(mode)<<"1:"<<gain<<':'<<quiet<<':'<<limit<<":steer:-1";
     return out.str();
@@ -238,6 +266,21 @@ Summary summarize(const Ids& ids,const std::vector<int>& tokens,const std::vecto
     out.rel_p90=ppm(rel[(rel.size()-1)*9/10]);
     out.dose=ppm(dose/rel.size());
     out.switch_energy=all>0 ? ppm(moved/all) : 0;
+    return out;
+}
+
+// Settle only: late THINK rows that ran in the other phase than the committed
+// IDs imply. Added to mismatched.
+template<class Ids>
+long misplaced(const Ids& ids,const std::vector<int>& tokens,const std::vector<Visit>& visits,int reused) {
+    if(reused<0 || size_t(reused)>tokens.size() || visits.size()!=tokens.size()-reused)
+        throw std::runtime_error("invalid loop range");
+    long out=0;
+    Phase p;
+    for(int i=0;i<int(tokens.size());++i) {
+        p=advance(ids,p,tokens[i]);
+        if(i>=reused && p.age>hold) out+=bool(visits[i-reused].flags&capped)!=p.settled;
+    }
     return out;
 }
 
