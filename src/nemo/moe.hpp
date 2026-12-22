@@ -573,6 +573,8 @@ struct Dense {
 };
 
 struct MoE {
+    // Host dispatch counters, owned by this stage (or the draft), not shared.
+    size_t route_runs=0, mx_runs=0, joint_runs=0;
     bool gate_bf16 = false;
     // Raw router rows as BF16 high halves when every low half is zero.
     static const float* load_gate(Layer& l, bool& bf16) {
@@ -665,6 +667,7 @@ struct MoE {
         using namespace moe_detail;
         if (d13::on(d13::skip)) return;
         if (gate_bf16 && d13::on(d13::route)) {
+            ++route_runs;
             lane_front<<<lane_gate+lane_compress, 512, 0, s>>>(gate, bias, compress, normalized_shortcut,
                 logits, ids, weights, counter, z, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
             HIP_OK(hipGetLastError());
@@ -680,6 +683,7 @@ struct MoE {
     void experts_row(hipStream_t s) {
         using namespace moe_detail;
         if (d13::on(d13::mx)) {
+            ++mx_runs;
             using namespace mx_single;
             up_pack<<<dim3(hidden/tile<true>, picks), threads<true>, 0, s>>>(static_cast<const Words*>(up), ids, z, packed);
             HIP_OK(hipGetLastError());
@@ -700,6 +704,7 @@ struct MoE {
         using namespace moe_detail;
         const bool joint = gate_bf16 && d13::on(d13::dsa);
         if (joint) {
+            ++joint_runs;
             lane_front<<<lane_gate+lane_compress+lane_attention, 512, 0, s>>>(gate, bias, compress, normalized_shortcut,
                 logits, ids, weights, counter, z, a.wk, a.wv, a.wq, x, a.kv, a.q);
             a.keep(pos, s);

@@ -14,12 +14,20 @@ int main(int argc,char** argv) try {
     session.warmup();
     nemo::serve(session);
     if (session.time_chain) {
-        size_t local=0,early=0;
+        size_t local=0,early=0,route=0,mx=0,joint=0;
+        auto count=[&](const nemo::MoE& m){
+            route+=m.route_runs; mx+=m.mx_runs; joint+=m.joint_runs;
+        };
         for (auto& stage:session.stages) for (auto& b:stage->blocks) {
             if (b->gdp) local+=b->gdp->local_runs;
             early+=b->early_runs;
+            if (b->moe) count(*b->moe);
         }
         std::cerr<<"local step="<<local<<" front="<<early<<"\n";
+        if (nemo::d13::mode()) {
+            if (session.draft) count(session.draft->mtp.moe);
+            std::cerr<<"d13 launches route="<<route<<" mx="<<mx<<" joint="<<joint<<'\n';
+        }
         if (nemo::d13::mode() && session.draft) std::cerr<<"d13 mtp forks="<<session.draft->mtp.forked_runs<<'\n';
     }
     // Q answered: release ~15 GiB per GPU and the model mapping through process
