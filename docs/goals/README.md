@@ -2,7 +2,7 @@
 
 ## Active research
 
-[D13 — Native gfx906](2026-12-22-nemo-d13.md) · H5 MAX, lossless HBM and decode, separate precision and frozen T1 transfer.
+[D13 — Native gfx906](2026-12-22-nemo-d13.md) · H5 MAX, lossless HBM and decode, real OpenCode reasoning trials; original 16/48 T1 transfer archived.
 
 [D12](2026-12-21-nemo-d12.md) — [unsteered MI50 plan shipped](../OPERATIONS.md#current-production), steering transfer incomplete. Qualitative reference only, no donor distillation; after [D11 closure](https://github.com/0FL01/GCNStrata/commit/1dc816d3).
 
