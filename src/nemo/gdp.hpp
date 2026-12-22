@@ -157,6 +157,7 @@ __global__ void gate_norm(float* output, const float* gate, const float* weight)
 #include "gdp_step.hpp"
 #include "gdp_projection.hpp"
 #include "gdp_chain.hpp"
+#include "gdp_heads.hpp"
 } // namespace gdp_detail
 
 struct GDP {
@@ -173,6 +174,10 @@ struct GDP {
     // also runs the output projection in that launch. Replaces step_rows.
     int chain_level = chain_value("NEMO_GDP_CHAIN", 2);
     std::unique_ptr<Chain> chain;
+    // Lab NEMO_GDP_HEADS, same scope: the input launch also runs prepare and the
+    // recurrence, head by head. Replaces both of the above.
+    int by_head = gdp_detail::lab_value("NEMO_GDP_HEADS", {1});
+    int heads_late = 0; // probe only: reversed dispatch order
 
     // Only speculative single-row launches write the inactive bank.
     bool speculative = false;
@@ -229,13 +234,29 @@ struct GDP {
         scratch = l.workspace(tile_rows * (2 * channels + heads + steps * heads + nv));
         if (chain_level && step_rows) throw std::runtime_error("NEMO_GDP_CHAIN replaces NEMO_GDP_STEP: set one");
         if (chain_level) chain = std::make_unique<Chain>(l);
+        if (by_head && (chain_level || step_rows)) throw std::runtime_error("NEMO_GDP_HEADS replaces NEMO_GDP_STEP and NEMO_GDP_CHAIN: set one");
     }
 
     // after: lab NEMO_TAIL_NORM, the output projection runs the next norm and
     // y is not written.
     void run(const float* x, float* y, int /*pos*/, hipStream_t s, const Tail* after = nullptr) {
+        if (by_head) {
+            headwise(x, s);
+            return emit(y, s, after);
+        }
         input<0>(x, s);
         advance(y, s, after);
+    }
+    void headwise(const float* x, hipStream_t s) {
+        using namespace gdp_detail;
+        project_heads<<<input_blocks, 512, 0, s>>>(
+            wq, wk, wv, wd, wb, wg, x, qkv, decay, beta, gate, cq, ck, cv, a_log, dt_bias, norm,
+            speculative ? read_matrix : matrix,
+            speculative ? next_matrix : matrix,
+            speculative ? read_history : history,
+            speculative ? next_history : history,
+            output, counter, heads_late);
+        HIP_OK(hipGetLastError());
     }
     // All input rows, or all but the last Moved rows of K. Those must be in
     // moved_rows() before advance, which consumes qkv in place.
@@ -252,7 +273,11 @@ struct GDP {
         const bool out = chain_level > 1 && !after;
         if (chain_level) chained(y, out, s);
         else recurrence(s);
-        if (out) return;
+        if (!out) emit(y, s, after);
+    }
+    // The output projection.
+    void emit(float* y, hipStream_t s, const Tail* after) {
+        using namespace gdp_detail;
         if (after) {
             if (out_prefetch) after->launch<nv / 32, 2>(wo, output, s);
             else after->launch<nv / 32, 0>(wo, output, s);

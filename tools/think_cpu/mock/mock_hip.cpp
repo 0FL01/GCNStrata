@@ -109,6 +109,10 @@ void execute(const Kernel& k,const std::vector<Arg>& a,dim3 g,int dev) {
         Acc c("hist"); c.r(P(12)); c.r(P(7)); c.r(F(7,QKV_TAIL)); const u64 hist=c.out(); Acc p("prep"); p.v(hist); p.w(P(0)); u64 g_[2]; for (int j:{5,6}) { Acc e("gate"); e.r(P(j+3)); g_[j-5]=e.out(j); }
         Acc t("state"); t.r(P(10)); t.v(p.out()); t.v(g_[0]); t.v(g_[1]); st(P(11),t.out()); st(P(13),hist); Acc n("gn"); n.v(t.out(1)); n.r(P(5)); n.w(P(6)); st(P(14),n.out());
         if (tmpl("<true")) { phase(P(17),a[18].i,a[19].i,g.x,24); Acc q("q8"); q.w(P(15)); q.r(P(14)); st(P(16),q.out()); } return; }
+    if (base("project_heads")) { // NEMO_GDP_HEADS: words of project<0> + prepare + quad_step; qkv, decay and beta stay raw
+        Acc c("gdp"); for (int j=0;j<6;++j) c.w(P(j)); c.r(P(6)); for (int j=0;j<4;++j) st(P(7+j),c.out(j)); Acc d("q8"); d.w(P(1)+K_TAIL); d.r(P(6)); st(F(7,QKV_TAIL),d.out());
+        Acc h("hist"); h.r(P(19)); h.r(P(7)); h.r(F(7,QKV_TAIL)); const u64 hist=h.out(); Acc p("prep"); p.v(hist); p.w(P(11)); u64 z[2]; for (int j:{5,6}) { Acc e("gate"); e.r(P(j+3)); z[j-5]=e.out(j); }
+        Acc t("state"); t.r(P(17)); t.v(p.out()); t.v(z[0]); t.v(z[1]); st(P(18),t.out()); st(P(20),hist); Acc n("gn"); n.v(t.out(1)); n.r(P(10)); n.w(P(16)); st(P(21),n.out()); return; }
     if (base("up_down")) { phase(P(5),a[6].i,a[7].i,g.x,512); Acc c("q8"); c.w(P(0)); c.r(P(2)); Acc d("act"); d.v(c.out()); st(P(3),d.out()); Acc e("q8"); e.w(P(1)); e.r(P(3)); st(P(4),e.out()); return; }
     if (base("tail_coefficients")) { st(P(2),ld(P(0))); st(P(2)+8,ld(P(1))); return; } // tags of write and retain
     if (base("project_norm")) { // NEMO_TAIL_NORM: words of q8 + update_norm; the projection row itself is never stored
