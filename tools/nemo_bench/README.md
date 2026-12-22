@@ -50,6 +50,12 @@ identity after READY, `null` for legacy adapters without identity), not just
 `weight_layout=h5mx1`. MI50 snapshot keys include this identity, so even a
 shared arithmetic tag cannot mix D12, H5MX1 or stock snapshots.
 
+Lab only: `NEMO_D13_BULK=control|lean|share` (or `UP+DOWN`, e.g. `share+lean`)
+picks the grouped MoE prefill kernels of H5MX1 banks for tiles of 64..256
+tokens. It has no effect on stock banks, shorter tiles or decode. Each prompt
+forward of at least 64 tokens prints cumulative `d13 bulk ... pairs= full=
+tokens=` to stderr. `nemo-bulk` checks bits and costs of all arms on one GPU.
+
 ## Decode snapshots
 
 Use a private directory under your labctl experiment's **declared expendable scratch**.

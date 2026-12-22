@@ -238,20 +238,19 @@ void launch_ws_planes(const MxBank& w, BatchScratch& b, float* y, int glimit, hi
         b.group_tiles, b.group_counts, b.group_order, b.packed, y, w.bias);
 }
 
-void mx_batch_pair(const MxBank& up, const MxBank& down, BatchScratch& b, int n, hipStream_t s) {
+#include "mx_bulk.hpp"
+
+void mx_batch_pair(const MxBank& up, const MxBank& down, BatchScratch& b, int n, hipStream_t s,
+                   const BulkPlan& plan = bulk_plan()) {
     const int count = n*picks;
+    if (plan.selected && up.raw && down.raw) bulk_count(n);
     pack<latent/32><<<n*latent/64, 64, 0, s>>>(b.z, b.packed);
     HIP_OK(hipGetLastError());
     const int glimit = group_bound(count);
     mx_group_tiles<<<1, experts, 0, s>>>(b.ids, b.group_order, b.group_tiles, b.group_counts, count, glimit);
     HIP_OK(hipGetLastError());
-    if (up.raw) launch_ws_planes<true>(up, b, b.h, glimit, s);
-    else mx_ws_up<<<dim3(hidden/32, glimit), 128, 0, s>>>(up.data, b.group_tiles, b.group_counts, b.group_order, b.packed, b.h);
-    HIP_OK(hipGetLastError());
+    launch_up(up, b, glimit, s, plan.up);
     pack<hidden/32><<<count*hidden/64, 64, 0, s>>>(b.h, b.packed);
     HIP_OK(hipGetLastError());
-    if (down.raw) launch_ws_planes<false>(down, b, b.rows, glimit, s);
-    else mx_ws_down<<<dim3(latent/mx_down_rows, glimit), mx_down_threads, 0, s>>>(
-        down.data, b.group_tiles, b.group_counts, b.group_order, b.packed, b.rows);
-    HIP_OK(hipGetLastError());
+    launch_down(down, b, glimit, s, plan.down);
 }

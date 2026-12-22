@@ -82,6 +82,7 @@ inline void Session::forward(const int* ids, int count) {
         }
     }
     commit(ids,count,-1,step);
+    if (count>=64) moe_detail::bulk_report(); // silent unless NEMO_D13_BULK is set
     if (stage_stats && count>=32) {
         std::cerr<<"tile count="<<count<<" step="<<step<<" seconds="<<std::chrono::duration<double>(Clock::now()-start).count()<<" busy";
         for (double s:busy) std::cerr<<" "<<s;
