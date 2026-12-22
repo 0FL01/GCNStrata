@@ -120,6 +120,14 @@ struct Session : CommittedState, SpeculativeSlots {
         if (draft || state_test) previous=pinned+3*batch*wide;
     }
     ~Session() {
+        // An engine error can unwind with copies and kernels still queued.
+        // Paired drafts borrow stage 0's streams, so destroying Lookahead's own
+        // stream does not drain them. Fence every GPU before the pinned edges
+        // and the draft's host staging rows are released.
+        for (auto& stage:stages) if (stage) {
+            (void)hipSetDevice(stage->device);
+            (void)hipDeviceSynchronize();
+        }
         std::cerr<<"GD checks="<<checks<<" dis="<<dis<<" wins="<<wins<<" kept="<<kept<<" alt_ms="<<alt_t/std::max(1,wins)<<"\n";
         if (pinned) (void)hipHostFree(pinned);
         if (time_chain && rsn) std::cerr<<"pipe3 restart n="<<rsn<<" x: S0 "<<rs[0]/rsn<<" S1 "<<rs[1]/rsn<<" S2 "<<rs[2]/rsn<<" S3 "<<rs[3]/rsn<<" head "<<rs[4]/rsn<<" total "<<rs[5]/rsn<<'\n';
