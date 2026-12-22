@@ -153,27 +153,44 @@ struct Stage {
     float* first_mix=nullptr;
     int* first_ids=nullptr;
     loop::Visit* visits=nullptr;
-    void configure_loop(loop::Mode mode,int ctx) {
+    // Exit only. All but signals (one record per position) are tile scratch.
+    loop::Exit loop_exit;
+    float *first_logits=nullptr, *held_out=nullptr, *fit=nullptr, *gains=nullptr;
+    loop::Signal* signals=nullptr;
+    void configure_loop(loop::Mode mode,const loop::Exit& exit,int ctx) {
         if(mode==loop::Mode::Off) return;
         select();
         loop_mode=mode;
-        // Fixed reuses T2's entry and first_out from configure_depth.
-        if(mode!=loop::Mode::Fixed) first_mix=global.alloc(tile_rows*moe_detail::latent);
-        if(mode==loop::Mode::Reroute)
+        // Fixed and Exit reuse T2's entry and first_out from configure_depth.
+        if(mode!=loop::Mode::Fixed && mode!=loop::Mode::Exit)
+            first_mix=global.alloc(tile_rows*moe_detail::latent);
+        if(mode==loop::Mode::Reroute || mode==loop::Mode::Exit)
             first_ids=static_cast<int*>(global.reserve(tile_rows*moe_detail::picks*sizeof(int)));
+        if(mode==loop::Mode::Exit) {
+            loop_exit=exit;
+            first_logits=global.alloc(tile_rows*moe_detail::experts);
+            held_out=global.alloc(tile_rows*width);
+            fit=global.alloc(size_t(tile_rows)*2*gdp_detail::nv);
+            gains=global.alloc(tile_rows*2);
+            signals=static_cast<loop::Signal*>(global.reserve(size_t(ctx)*sizeof(loop::Signal)));
+            HIP_OK(hipMemset(signals,0,size_t(ctx)*sizeof(loop::Signal)));
+        }
         visits=static_cast<loop::Visit*>(global.reserve(size_t(ctx)*sizeof(loop::Visit)));
         HIP_OK(hipMemset(visits,0,size_t(ctx)*sizeof(loop::Visit)));
     }
-    std::vector<loop::Visit> visited(int from,int count) {
-        std::vector<loop::Visit> out(count);
+    template<class Record>
+    std::vector<Record> records(const Record* all,int from,int count) {
+        std::vector<Record> out(count);
         if(!count) return out;
         int saved;
         HIP_OK(hipGetDevice(&saved));
         select();
-        HIP_OK(hipMemcpy(out.data(),visits+from,size_t(count)*sizeof(loop::Visit),hipMemcpyDeviceToHost));
+        HIP_OK(hipMemcpy(out.data(),all+from,size_t(count)*sizeof(Record),hipMemcpyDeviceToHost));
         HIP_OK(hipSetDevice(saved));
         return out;
     }
+    std::vector<loop::Visit> visited(int from,int count) { return records(visits,from,count); }
+    std::vector<loop::Signal> signaled(int from,int count) { return records(signals,from,count); }
     // row holds the finished block-12 residual: no update may be pending.
     // The first visit's mix, IDs and weights are intact in the MoE buffers.
     void revisit(float* row,int pos,int age,int n) {
@@ -214,6 +231,36 @@ struct Stage {
         loop_response<<<n,256,0,stream>>>(first_out,route,age,0.5f,visits+pos);
         HIP_OK(hipGetLastError());
     }
+    // Exit: T2's correction in two parts, each through its own gate (loop.hpp).
+    // row holds the finished T1 block with no update pending, entry the probe
+    // input, fit what recall measured inside this block's GDP. The held visit
+    // comes first because the rerouted one replaces the primary's IDs and
+    // weights. Zero runs all of it too, so its signals and its cost are real.
+    void conditional_exit(float* row,int pos,int age,int n) {
+        using moe_detail::experts;
+        using moe_detail::latent;
+        using moe_detail::picks;
+        auto& b=*blocks.front();
+        auto& moe=*b.moe;
+        float* route=n==1 ? moe.routed : moe.scratch->h;
+        const float* logits=n==1 ? moe.logits : moe.scratch->logits;
+        const int* ids=moe.second_ids(n);
+        move_rows(first_out,route,size_t(n)*width,hipMemcpyDeviceToDevice,stream);
+        move_rows(first_logits,logits,size_t(n)*experts,hipMemcpyDeviceToDevice,stream);
+        HIP_OK(hipMemcpyAsync(first_ids,ids,size_t(n)*picks*sizeof(int),hipMemcpyDeviceToDevice,stream));
+        wide_input(entry,b.sc_read,b.sc_gain,b.shortcut,stream,n);
+        HIP_OK(hipGetLastError());
+        for(bool reroute:{false,true}) {
+            moe.revisit(b.shortcut,n,reroute,stream);
+            q8_batch(moe.expand,moe.second_mix(n),reroute ? route : held_out,latent,width,n,stream);
+            HIP_OK(hipGetLastError());
+        }
+        exit_gate<<<n,256,0,stream>>>(first_out,held_out,route,fit,first_logits,logits,moe.bias,first_ids,ids,
+                                      loop_exit,age,gains,visits+pos,signals+pos);
+        HIP_OK(hipGetLastError());
+        exit_write<<<n*width/256,256,0,stream>>>(row,first_out,held_out,route,gains,b.ffn->write);
+        HIP_OK(hipGetLastError());
+    }
     // A counterfactual shortcut uses the same block-12 router and experts
     // before the primary overwrites their scratch. No additional GDP write.
     // Only split this block: downstream DSA still receives the whole tile.
@@ -221,7 +268,7 @@ struct Stage {
         const auto& controls=global.model.think;
         auto& b=*blocks.front();
         auto& moe=*b.moe;
-        const bool held=loop_mode==loop::Mode::Fixed;
+        const bool held=loop_mode==loop::Mode::Fixed, gated=loop_mode==loop::Mode::Exit;
         for(int t=0;t<n;) {
             age=controls.age(age,tokens[t]);
             const int start=age;
@@ -239,7 +286,7 @@ struct Stage {
             if(late) {
                 ramp_input<<<count*wide/256,256,0,stream>>>(row,entry,direction,start,1.f,entry ? 1.f : 0.f);
                 HIP_OK(hipGetLastError());
-                if(entry && !held) {
+                if(entry && !held && !gated) {
                     wide_input(entry,b.sc_read,b.sc_gain,b.shortcut,stream,count);
                     if(count==1) moe.route(b.shortcut,stream);
                     else moe.batch_route(b.shortcut,count,stream);
@@ -249,9 +296,11 @@ struct Stage {
             }
             // Block::step records fork.ready on this stream after the probe
             // copy. finish joins the primary route before flush consumes it.
+            if(gated && late) b.gdp->fit=fit;
             b.run(row,pos+t,count,stream,count==1?fork.get():nullptr,count==1?fused():nullptr);
+            b.gdp->fit=nullptr;
             if(n>1 || (late && (entry || visits))) flush(row,pending,stream);
-            if(late && entry) {
+            if(late && entry && !gated) {
                 if(held) held_probe(pos+t,start,count);
                 const float* primary=held ? first_out : route;
                 const float* probe=held ? route : first_out;
@@ -259,8 +308,10 @@ struct Stage {
                 HIP_OK(hipGetLastError());
             }
             if(visits) {
-                if(late) { if(!held) revisit(row,pos+t,start,count); }
-                else HIP_OK(hipMemsetAsync(visits+pos+t,0,size_t(count)*sizeof(loop::Visit),stream));
+                if(late) {
+                    if(gated) conditional_exit(row,pos+t,start,count);
+                    else if(!held) revisit(row,pos+t,start,count);
+                } else HIP_OK(hipMemsetAsync(visits+pos+t,0,size_t(count)*sizeof(loop::Visit),stream));
             }
             t=end;
         }

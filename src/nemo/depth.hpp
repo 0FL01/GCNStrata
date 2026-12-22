@@ -85,4 +85,74 @@ __global__ void loop_write(float* r,const float* delta,const float* write) {
     for(int lane=0;lane<3;++lane)
         r[(i/width)*wide+lane*width+i%width]+=d*(2.f*logistic(write[lane]));
 }
+// NEMO_LOOP=exit: signals and gains of one row per CTA. a, h and b are the
+// expanded primary, held and rerouted outputs; before and after the router
+// logits of a and b. dose is the norm of the actual correction over |a|, by
+// polarization, so that no second pass over the rows is needed.
+__global__ void exit_gate(const float* a,const float* h,const float* b,const float* fit,
+                          const float* before,const float* after,const float* bias,
+                          const int* first,const int* second,loop::Exit exit,int age,
+                          float* gains,loop::Visit* visits,loop::Signal* signals) {
+    using namespace moe_detail;
+    constexpr int sums=6, rows=gdp_detail::nv;
+    static_assert(width==12*256 && rows==6*256 && experts==2*256);
+    __shared__ float part[sums+3][4];
+    const int t=threadIdx.x, row=blockIdx.x;
+    a+=row*width; h+=row*width; b+=row*width; fit+=row*2*rows;
+    before+=row*experts; after+=row*experts; first+=row*picks; second+=row*picks;
+    float v[sums]={}; // |a|^2, |h-a|^2, |b-h|^2, |b-a|^2, miss, total
+    for(int j=0;j<12;++j) {
+        const float x=a[j*256+t], y=h[j*256+t], z=b[j*256+t];
+        v[0]+=x*x; v[1]+=(y-x)*(y-x); v[2]+=(z-y)*(z-y); v[3]+=(z-x)*(z-x);
+    }
+    for(int j=0;j<6;++j) { v[4]+=fit[2*(j*256+t)]; v[5]+=fit[2*(j*256+t)+1]; }
+    // Lowest selected and highest other score of the new route, and the largest
+    // score change over both selections. All as maxima.
+    const float none=-__builtin_inff();
+    float low=none, high=none, move=none;
+    for(int j=0;j<2;++j) {
+        const int id=j*256+t;
+        const float x=1.f/(1.f+expf(-before[id])), y=1.f/(1.f+expf(-after[id])), score=y+bias[id];
+        bool was=false, is=false;
+        for(int k=0;k<picks;++k) { was|=first[k]==id; is|=second[k]==id; }
+        if(is) low=fmaxf(low,-score); else high=fmaxf(high,score);
+        if(was || is) move=fmaxf(move,fabsf(y-x));
+    }
+    for(int j=0;j<sums;++j) v[j]=sum_wave(v[j]);
+    low=gate_detail::wave_max(low); high=gate_detail::wave_max(high); move=gate_detail::wave_max(move);
+    if(!(t&63)) {
+        for(int j=0;j<sums;++j) part[j][t>>6]=v[j];
+        part[sums][t>>6]=low; part[sums+1][t>>6]=high; part[sums+2][t>>6]=move;
+    }
+    __syncthreads();
+    if(t) return;
+    for(int j=0;j<sums;++j) v[j]=(part[j][0]+part[j][1])+(part[j][2]+part[j][3]);
+    float top[3];
+    for(int j=0;j<3;++j) {
+        const float* p=part[sums+j];
+        top[j]=fmaxf(fmaxf(p[0],p[1]),fmaxf(p[2],p[3]));
+    }
+    const float f=loop::familiar(v[4],v[5]), d=loop::decisive(-top[0]-top[1],top[2]);
+    const float held=loop::opening(exit.held,f,d), route=loop::opening(exit.route,f,d);
+    gains[2*row]=held; gains[2*row+1]=route;
+    // |held*(h-a)+route*(b-h)|^2 = held*route*|b-a|^2 + (held-route)*(held*|h-a|^2-route*|b-h|^2)
+    const float energy=fmaxf(0.f,held*route*v[3]+(held-route)*(held*v[1]-route*v[2]));
+    int flags=fabsf(held)>=loop::gain || fabsf(route)>=loop::gain ? loop::capped : 0;
+    for(int k=0;k<picks;++k) {
+        bool found=false;
+        for(int m=0;m<picks;++m) found|=first[m]==second[k];
+        if(!found) flags|=loop::switched;
+    }
+    const float size=v[0]+1e-20f;
+    visits[row]={age+row,flags,sqrtf(v[3]/size),sqrtf(energy/size)};
+    signals[row]={f,d,held,route,v[1]/size,v[2]/size};
+}
+__global__ void exit_write(float* r,const float* a,const float* h,const float* b,const float* gains,const float* write) {
+    int i=blockIdx.x*256+threadIdx.x;
+    const float* g=gains+2*(i/width);
+    const float d=loop::correction(a[i],h[i],b[i],g[0],g[1]);
+    if(d==0) return;
+    for(int lane=0;lane<3;++lane)
+        r[(i/width)*wide+lane*width+i%width]+=d*(2.f*logistic(write[lane]));
+}
 } // namespace nemo

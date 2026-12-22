@@ -7,14 +7,19 @@
 // modes the second visit reads the residual the first one produced (GDP,
 // shared FFN, route and steering included), so it sees this block's own output.
 // Fixed is not a post mode: it is shipped T2 with the primary's route held.
+// Exit is not a post mode either: it splits T2's own correction (see Exit).
 // GDP, retain and shared FFN never repeat, and no mode adds committed state.
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
+#include <cstring>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 #ifdef __HIPCC__
 #define NEMO_LOOP_FN __host__ __device__
@@ -29,19 +34,21 @@ namespace nemo::loop {
 // Fixed:   T2's extra steering step, expansion, write and gain .5, evaluated on
 //          the primary's expert IDs and weights. T1->Fixed changes only the
 //          expert input; Fixed->T2 releases the assignment and the mixture.
-enum class Mode { Off, Shadow, Replay, Reroute, Fixed };
+// Exit:    both parts of T2's correction, each through its own trainable gate.
+enum class Mode { Off, Shadow, Replay, Reroute, Fixed, Exit };
 inline const char* label(Mode mode) {
     switch(mode) {
         case Mode::Shadow: return "shadow";
         case Mode::Replay: return "replay";
         case Mode::Reroute: return "reroute";
         case Mode::Fixed: return "fixed";
+        case Mode::Exit: return "exit";
         default: return "off";
     }
 }
 inline Mode read(const char* value) {
     if(!value) return Mode::Off;
-    for(Mode mode:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed})
+    for(Mode mode:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit})
         if(std::string_view(value)==label(mode)) return mode;
     throw std::runtime_error("invalid NEMO_LOOP");
 }
@@ -71,12 +78,95 @@ NEMO_LOOP_FN inline float ramp(int age) {
 // 3072-wide route (D11's relative response), dose = rel/2 without a ramp factor
 // (the ramp is in the input step), flags = 0. Do not compare its ratios with
 // those of the post modes, which are measured before the expansion.
+// Exit: rel and switched describe T2's whole ungated response, also expanded;
+// dose = |written correction|/|primary|; capped = a gain at its bound.
 struct Visit { int age, flags; float rel, dose; };
 constexpr int capped=1, switched=2;
 static_assert(sizeof(Visit)==16);
 
-// D/J recipe. Shadow deliberately claims to be T1, which D then verifies.
-inline std::string recipe(Mode mode) {
+// Conditional exit. With A the primary route, H the probe on A's expert IDs and
+// weights and B the freshly routed probe, all at T2's own inputs, write
+//   held*(H-A) + route*(B-H),   each gain = .5*clip(w . (1,f,d,f*d), -1, 1).
+// f, familiar: the share of this token's GDP value energy that block 12's
+//    memory already predicted before the token was written. Zero on new ground.
+// d, decisive: selection margin of the probe's router against how far the extra
+//    step moved the scores. Zero at a tie, so the route part closes exactly
+//    where the expert set jumps instead of writing the jump at full gain.
+// Both are row-local to block 12, hence equal in prefill, decode and drafts.
+// w is signed and piecewise linear in the write, with zero in the interior.
+struct Exit { float held[4]={}, route[4]={}; };
+struct Signal {
+    float familiar, decisive, held, route;
+    float activation2=0, routing2=0; // same row: |H-A|²/|A|² and |B-H|²/|A|²
+};
+static_assert(sizeof(Exit)==32 && sizeof(Signal)==24);
+NEMO_LOOP_FN inline float familiar(float miss,float total) {
+    const float x=1.f-miss/total;
+    if(!(x>0.f)) return 0.f; // also an empty total
+    return x;
+}
+NEMO_LOOP_FN inline float decisive(float margin,float move) {
+    const float x=margin/(margin+move);
+    if(!(margin>0.f) || !(x>0.f)) return 0.f;
+    return x;
+}
+NEMO_LOOP_FN inline float opening(const float* w,float f,float d) {
+    const float x=w[0]+w[1]*f+w[2]*d+w[3]*(f*d);
+    if(x>=1.f) return gain;
+    if(x<=-1.f) return -gain;
+    if(!(x==x)) return 0.f;
+    return gain*x;
+}
+// Equal gains must give T2's own expression, bit for bit, and a closed route
+// gate Fixed's; the split form would round differently.
+NEMO_LOOP_FN inline float correction(float a,float h,float b,float held,float route) {
+    if(held==route) return held==0.f ? 0.f : held*(b-a);
+    if(route==0.f) return held*(h-a);
+    return held*(h-a)+route*(b-h);
+}
+// NEMO_LOOP_EXIT=zero|live|h1,hf,hd,hfd,r1,rf,rd,rfd. Required by exit and
+// rejected elsewhere. The READY line echoes it, so its length is bounded.
+constexpr size_t spec_limit=80;
+inline Exit read_exit(Mode mode,const char* value) {
+    if((mode==Mode::Exit)!=(value!=nullptr)) throw std::runtime_error("NEMO_LOOP_EXIT belongs to NEMO_LOOP=exit");
+    Exit out;
+    if(!value || std::string_view(value)=="zero") return out;
+    if(std::string_view(value)=="live") {
+        out.held[1]=1;  // activation in proportion to familiarity
+        out.route[3]=1; // routing only if the new assignment is also decisive
+        return out;
+    }
+    const char *at=value, *end=value+std::strlen(value);
+    if(size_t(end-at)>spec_limit) throw std::runtime_error("invalid NEMO_LOOP_EXIT");
+    for(int i=0;i<8;++i) {
+        float& w=i<4 ? out.held[i] : out.route[i-4];
+        const auto [next,error]=std::from_chars(at,end,w);
+        if(error!=std::errc{} || !std::isfinite(w) || (i<7 ? next==end || *next!=',' : next!=end))
+            throw std::runtime_error("invalid NEMO_LOOP_EXIT");
+        if(i<7) at=next+1;
+    }
+    return out;
+}
+
+// D/J recipe. Shadow deliberately claims to be T1, which D then verifies. So do
+// the three corners of Exit that must reproduce T1, Fixed and T2.
+inline std::string recipe(Mode mode,const Exit& exit={}) {
+    if(mode==Mode::Exit) {
+        auto constant=[](const float* w,float x) { return w[0]==x && w[1]==0 && w[2]==0 && w[3]==0; };
+        if(constant(exit.held,0) && constant(exit.route,0)) return recipe(Mode::Shadow);
+        if(constant(exit.held,1) && constant(exit.route,0)) return recipe(Mode::Fixed);
+        if(constant(exit.held,1) && constant(exit.route,1)) return "12:12:2:1:0.5:steer:-1";
+        std::string out="12:12:2:exit1";
+        for(int i=0;i<8;++i) {
+            unsigned bits;
+            const float w=(i<4 ? exit.held[i] : exit.route[i-4])+0.f; // -0 acts as 0
+            std::memcpy(&bits,&w,sizeof(bits));
+            char hex[10];
+            std::snprintf(hex,sizeof(hex),":%08x",bits);
+            out+=hex;
+        }
+        return out+":steer:-1";
+    }
     if(mode==Mode::Shadow) return "12:12:1:0:0:steer:-1";
     if(mode==Mode::Fixed) return "12:12:2:1:0.5:held1:steer:-1";
     std::ostringstream out;
@@ -125,6 +215,53 @@ Summary summarize(const Ids& ids,const std::vector<int>& tokens,const std::vecto
     out.rel_p90=ppm(rel[(rel.size()-1)*9/10]);
     out.dose=ppm(dose/rel.size());
     out.switch_energy=all>0 ? ppm(moved/all) : 0;
+    return out;
+}
+
+// Exit only, ppm. Quantiles cover the rows summarize accepted. head and tail are
+// mean familiarity over the first and second half of the sampled ones: equal
+// means alone do not rule out token-level variation.
+struct ExitSummary {
+    long familiar_p10=0, familiar_p50=0, familiar_p90=0, familiar_head=0, familiar_tail=0;
+    long decisive_p10=0, decisive_p50=0;
+    long activation_rms=0, routing_rms=0, total_rms=0;
+    long held=0, route=0;                // mean absolute gain, at most gain
+};
+inline ExitSummary summarize_exit(const std::vector<Visit>& visits,const std::vector<Signal>& signals,int reused,int prompt) {
+    if(visits.size()!=signals.size()) throw std::runtime_error("invalid loop range");
+    ExitSummary out;
+    std::vector<float> f, d, sampled;
+    double held=0, route=0, activation=0, routing=0, total=0;
+    for(size_t i=0;i<visits.size();++i) {
+        const Signal& s=signals[i];
+        if(!visits[i].age || !std::isfinite(visits[i].rel) || !std::isfinite(visits[i].dose)) continue;
+        if(!std::isfinite(s.familiar) || !std::isfinite(s.decisive) || !std::isfinite(s.held) ||
+           !std::isfinite(s.route) || !std::isfinite(s.activation2) || !std::isfinite(s.routing2))
+            throw std::runtime_error("invalid loop signal");
+        activation+=s.activation2; routing+=s.routing2;
+        total+=double(visits[i].rel)*visits[i].rel;
+        f.push_back(s.familiar); d.push_back(s.decisive);
+        if(reused+int(i)>=prompt) sampled.push_back(s.familiar);
+        held+=std::fabs(s.held); route+=std::fabs(s.route);
+    }
+    if(f.empty()) return out;
+    auto ppm=[](double x) { return long(x*1e6+.5); };
+    auto mean=[&](size_t from,size_t to) {
+        double sum=0;
+        for(size_t i=from;i<to;++i) sum+=sampled[i];
+        return to>from ? ppm(sum/(to-from)) : 0;
+    };
+    out.familiar_head=mean(0,sampled.size()/2);
+    out.familiar_tail=mean(sampled.size()/2,sampled.size());
+    std::sort(f.begin(),f.end());
+    std::sort(d.begin(),d.end());
+    const size_t last=f.size()-1;
+    out.familiar_p10=ppm(f[last/10]); out.familiar_p50=ppm(f[last/2]); out.familiar_p90=ppm(f[last*9/10]);
+    out.decisive_p10=ppm(d[last/10]); out.decisive_p50=ppm(d[last/2]);
+    out.activation_rms=ppm(std::sqrt(activation/f.size()));
+    out.routing_rms=ppm(std::sqrt(routing/f.size()));
+    out.total_rms=ppm(std::sqrt(total/f.size()));
+    out.held=ppm(held/f.size()); out.route=ppm(route/f.size());
     return out;
 }
 } // namespace nemo::loop

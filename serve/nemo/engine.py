@@ -2,6 +2,7 @@
 
 import hashlib
 import os
+import re
 import select
 import zlib
 from array import array
@@ -22,9 +23,14 @@ RAM_FIELDS = ('source', 'lcp', 'installed', 'computed', 'save_us', 'restore_us',
               'bytes', 'budget_evictions', 'expired', 'pressure', 'allocation_failures')
 # Research only (src/nemo/loop.hpp): ambient NEMO_LOOP on a standalone t2 process.
 # production_policy already rejects it for --config. Ratios are parts per million.
-LOOPS = ('shadow', 'replay', 'reroute', 'fixed')
+LOOPS = ('shadow', 'replay', 'reroute', 'fixed', 'exit')
 LOOP_FIELDS = ('rows', 'output_rows', 'open', 'capped', 'switched', 'mismatched',
                'rel_p50_ppm', 'rel_p90_ppm', 'dose_mean_ppm', 'switch_energy_ppm')
+EXIT_FIELDS = ('familiar_p10_ppm', 'familiar_p50_ppm', 'familiar_p90_ppm', 'familiar_head_ppm',
+               'familiar_tail_ppm', 'decisive_p10_ppm', 'decisive_p50_ppm', 'held_gain_ppm', 'route_gain_ppm',
+               'activation_rms_ppm', 'routing_rms_ppm', 'total_rms_ppm')
+# NEMO_LOOP_EXIT, required by exit alone. Native parses the numbers; READY echoes it.
+EXIT_SPEC = re.compile(r'(?=.{1,80}\Z)(?:zero|live|[0-9.e+-]+(?:,[0-9.e+-]+){7})')
 # Below this common prefix a full P is cheap enough; above it, K sends only the
 # suffix with checksums of the kept prefix (verified natively, else STALE).
 DELTA_MIN_KEEP = 4096
@@ -57,7 +63,7 @@ class Engine:
     tokens can seed K; X abandons the pending suffix, not the native prefix.
     """
 
-    loop = None
+    loop = loop_exit = None
 
     def __init__(self, binary, model, ctx, *, profile='off', steering=None, decode_plan='stock'):
         if profile not in ('off', 't1', 't2', 't2-think') or (profile == 'off') != (steering is None):
@@ -75,6 +81,10 @@ class Engine:
         self.loop = env.get('NEMO_LOOP')
         if self.loop is not None and (self.loop not in LOOPS or profile != 't2'):
             raise ValueError('invalid research loop')
+        self.loop_exit = env.get('NEMO_LOOP_EXIT')
+        if ((self.loop == 'exit') != (self.loop_exit is not None) or
+                self.loop_exit is not None and not EXIT_SPEC.fullmatch(self.loop_exit)):
+            raise ValueError('invalid research exit')
         self.ram_enabled = bool(int(env.get('NEMO_RAM_MIB', '0')))
         for key in ('STRATA_API_KEY', 'NEMO_PROFILE', 'NEMO_STEER', 'NEMO_DECODE_PLAN'):
             env.pop(key, None)
@@ -93,7 +103,7 @@ class Engine:
             if decode_plan != 'stock':
                 ready += f' {decode_plan} h5mx1'
             if self.loop:
-                ready += f' loop-{self.loop}'
+                ready += f' loop-{self._loop_name}'
             if self._round_trip(b'', STARTUP_TIMEOUT_S) != ready + '\n':
                 raise EngineError()
         except BaseException:
@@ -106,6 +116,10 @@ class Engine:
         return self._profile
 
     @property
+    def _loop_name(self):
+        return self.loop if self.loop_exit is None else f'{self.loop}={self.loop_exit}'
+
+    @property
     def identity(self):
         identity = {'profile': self.profile}
         if self.profile != 'off':
@@ -116,6 +130,8 @@ class Engine:
             identity['model_sha256'] = H5_SHA256
         if self.loop:
             identity['loop'] = self.loop
+        if self.loop_exit is not None:
+            identity['loop_exit'] = self.loop_exit
         return identity
 
     def _reset_prompt(self):
@@ -162,7 +178,7 @@ class Engine:
             fd = self.proc.stdout.fileno()
             poller.register(fd, select.POLLIN)
             reply = bytearray()
-            # M can contain twelve 64-bit counters, L ten; other replies are short.
+            # M can contain twelve 64-bit counters, L twenty-two small ones; other replies are short.
             limit = 256 if command in (b'M\n', b'L\n') else 128
             while True:
                 wait()
@@ -238,7 +254,7 @@ class Engine:
         if not isinstance(space, bytes) or len(space) != 32:
             raise EngineError()
         if self.profile != 'off':
-            profile = f'{self.profile}+{self.loop}' if self.loop else self.profile
+            profile = f'{self.profile}+{self._loop_name}' if self.loop else self.profile
             domain = f'nemo:{profile}:{H5_SHA256}:{STEERING_SHA256}'.encode('ascii')
             space = hashlib.sha256(domain + space).digest()
         if self._space == space:
@@ -306,12 +322,13 @@ class Engine:
 
     def read_loop(self):
         """Second visits of the committed rows computed since P/K. Once per request."""
+        names = LOOP_FIELDS + (EXIT_FIELDS if self.loop == 'exit' else ())
         fields = self._round_trip(b'L\n', COMMAND_TIMEOUT_S).split()
-        if (len(fields) != len(LOOP_FIELDS) + 2 or fields[:2] != ['LOOP', self.loop] or
+        if (len(fields) != len(names) + 2 or fields[:2] != ['LOOP', self.loop] or
                 not all(v.isdigit() for v in fields[2:])):
             self.proc.kill()
             raise EngineError()
-        return dict(zip(LOOP_FIELDS, map(int, fields[2:])))
+        return dict(zip(names, map(int, fields[2:])))
 
     def set_think(self, enabled):
         command = b'Y 0.5\n' if enabled else b'Y -1\n'

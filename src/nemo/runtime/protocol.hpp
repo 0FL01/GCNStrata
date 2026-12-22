@@ -61,6 +61,7 @@ void serve(Session& session) {
     if(session.profile!=Profile::Off) std::cout<<' '<<std::getenv("NEMO_PROFILE");
     if(mi50_plan()) std::cout<<" mi50 h5mx1";
     if(session.loop_mode!=loop::Mode::Off) std::cout<<" loop-"<<loop::label(session.loop_mode);
+    if(session.loop_mode==loop::Mode::Exit) std::cout<<'='<<std::getenv("NEMO_LOOP_EXIT");
     std::cout<<std::endl;
     std::string line;
     Tokens pending;
@@ -104,7 +105,15 @@ void serve(Session& session) {
             const auto x=loop::summarize(stage.global.model.think,session.tokens,visits,reused,ram.completed);
             std::cout<<"LOOP "<<loop::label(session.loop_mode)<<' '<<x.rows<<' '<<x.output<<' '<<x.open<<' '<<x.capped
                      <<' '<<x.switched<<' '<<x.mismatched<<' '<<x.rel_p50<<' '<<x.rel_p90<<' '<<x.dose
-                     <<' '<<x.switch_energy<<std::endl;
+                     <<' '<<x.switch_energy;
+            if(session.loop_mode==loop::Mode::Exit) {
+                const auto signals=stage.signaled(reused,int(visits.size()));
+                const auto e=loop::summarize_exit(visits,signals,reused,ram.completed);
+                std::cout<<' '<<e.familiar_p10<<' '<<e.familiar_p50<<' '<<e.familiar_p90<<' '<<e.familiar_head
+                         <<' '<<e.familiar_tail<<' '<<e.decisive_p10<<' '<<e.decisive_p50<<' '<<e.held<<' '<<e.route
+                         <<' '<<e.activation_rms<<' '<<e.routing_rms<<' '<<e.total_rms;
+            }
+            std::cout<<std::endl;
             continue;
         }
         if (cmd=="N") {

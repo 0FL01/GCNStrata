@@ -37,9 +37,10 @@ namespace snapshot { std::string sha(const void*,size_t); }
 struct Session : CommittedState, SpeculativeSlots {
     // Immutable for the entire graph, including every RAM donor.
     const Profile profile=read_profile();
-    // Research refinement of t2 only: fixed holds the route of its probe, the
-    // other modes replace the probe. None adds a third evaluation.
+    // Research refinement of t2 only: fixed holds the route of its probe, exit
+    // evaluates it both ways, the other modes replace the probe.
     const loop::Mode loop_mode=loop::read(std::getenv("NEMO_LOOP"));
+    const loop::Exit loop_exit=loop::read_exit(loop_mode,std::getenv("NEMO_LOOP_EXIT"));
     std::string digest_recipe;
     void configure_depth(const ThinkTokens& ids) {
         if(trace || ids.open<0 || ids.close<0 || ids.tools<0)
@@ -56,12 +57,12 @@ struct Session : CommittedState, SpeculativeSlots {
             auto sha=snapshot::sha(delta.data(),sizeof(delta));
             if(sha.size()!=64) throw std::runtime_error("effort vector SHA failed");
             digest_recipe=t2 ? "12:12:2:1:0.5:steer:-1" : "12:12:1:0:0:steer:-1";
-            if(loop_mode!=loop::Mode::Off) digest_recipe=loop::recipe(loop_mode);
+            if(loop_mode!=loop::Mode::Off) digest_recipe=loop::recipe(loop_mode,loop_exit);
             digest_recipe+=":route-ramp1:"+sha;
         }
-        const bool probe=t2 && (loop_mode==loop::Mode::Off || loop_mode==loop::Mode::Fixed);
+        const bool probe=t2 && (loop_mode==loop::Mode::Off || loop_mode==loop::Mode::Fixed || loop_mode==loop::Mode::Exit);
         stages[1]->configure_depth(delta.data(),probe);
-        stages[1]->configure_loop(loop_mode,ctx);
+        stages[1]->configure_loop(loop_mode,loop_exit,ctx);
     }
     int ctx;
     std::array<std::unique_ptr<Stage>,4> stages;

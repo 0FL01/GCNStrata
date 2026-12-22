@@ -19,7 +19,7 @@ template<class F> static bool throws(F f) {
 
 static void selection() {
     assert(read(nullptr)==Mode::Off);
-    for(Mode m:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed}) assert(read(label(m))==m);
+    for(Mode m:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit}) assert(read(label(m))==m);
     assert(read("fixed")==Mode::Fixed);
     for(const char* bad:{"","off","1","Replay","replay "}) assert(throws([&]{ read(bad); }));
     // Shadow claims T1's digest; the others share it with nothing.
@@ -75,7 +75,77 @@ static void accounting() {
     assert(throws([&]{ summarize(Ids{},tokens,from(101),101,100); }));
 }
 
+static void exits() {
+    const float nan=std::nanf(""), inf=std::numeric_limits<float>::infinity();
+    auto parse=[](const char* s) { return read_exit(Mode::Exit,s); };
+    // Parameters belong to exit alone, and exit has no silent default.
+    read_exit(Mode::Off,nullptr);
+    assert(throws([&]{ parse(nullptr); }) && throws([]{ read_exit(Mode::Fixed,"zero"); }) &&
+           throws([]{ read_exit(Mode::Off,"live"); }));
+    for(const char* bad:{"","Zero","live ","1","0,0,0,0,0,0,0","0,0,0,0,0,0,0,0,","0,0,0,0,0,0,0,0,0",
+                         "0,0,0,nan,0,0,0,0","0,0,0,inf,0,0,0,0","0,0,0, 1,0,0,0,0","0,0,0,,0,0,0,0","0,0,0,1e99,0,0,0,0"})
+        assert(throws([&]{ parse(bad); }));
+    assert(throws([&]{ parse(("0,0,0,0,0,0,0,"+std::string(spec_limit,'0')).c_str()); }));
+    const Exit live=parse("live"), mixed=parse("1,-1,0.5,0,0,0,2.5e-1,-3");
+    assert(mixed.held[0]==1 && mixed.held[1]==-1 && mixed.held[2]==.5f && mixed.route[2]==.25f && mixed.route[3]==-3);
+
+    // The corners claim the digests of the treatments they must reproduce.
+    assert(recipe(Mode::Exit,parse("zero"))==recipe(Mode::Shadow));
+    assert(recipe(Mode::Exit,parse("0,-0,0,0,0,0,0,0"))==recipe(Mode::Shadow));
+    assert(recipe(Mode::Exit,parse("1,0,0,0,0,0,0,0"))==recipe(Mode::Fixed));
+    assert(recipe(Mode::Exit,parse("1,0,0,0,1,0,0,0"))=="12:12:2:1:0.5:steer:-1");
+    assert(recipe(Mode::Exit,live)==recipe(Mode::Exit,parse("0,1,0,0,0,0,0,1")));
+    assert(recipe(Mode::Exit,live)=="12:12:2:exit1:00000000:3f800000:00000000:00000000"
+                                    ":00000000:00000000:00000000:3f800000:steer:-1");
+    assert(recipe(Mode::Exit,live)!=recipe(Mode::Exit,parse("0,1,0,0,0,0,0,1.0000001")));
+
+    // Signals abstain at exactly zero and stay in [0,1].
+    assert(familiar(0,4)==1.f && familiar(1,4)==.75f && familiar(4,4)==0.f && familiar(9,4)==0.f);
+    assert(familiar(0,0)==0.f && familiar(1,0)==0.f && familiar(nan,4)==0.f);
+    assert(decisive(0,0)==0.f && decisive(0,1)==0.f && decisive(-1,2)==0.f && decisive(nan,1)==0.f && decisive(1,nan)==0.f);
+    assert(decisive(1,0)==1.f && decisive(1,3)==.25f && decisive(1e-6f,1)<1.1e-6f && decisive(inf,1)==0.f);
+
+    const Exit zero;
+    for(int i=0;i<=10;++i) for(int j=0;j<=10;++j) {
+        const float f=i*.1f, d=j*.1f;
+        assert(opening(zero.held,f,d)==0.f && opening(zero.route,f,d)==0.f);
+        const float h=opening(live.held,f,d), r=opening(live.route,f,d);
+        assert(h>=0 && h<=gain && r<=h+1e-6f);          // routing never leads activation
+        assert(i || (h==0.f && r==0.f));                 // new ground: exactly T1
+        assert(j || r==0.f);                             // a tie: no jump
+        assert(std::fabs(opening(mixed.route,f,d))<=gain);
+    }
+    const Exit t2=parse("1,0,0,0,1,0,0,0");
+    assert(opening(t2.held,.3f,.7f)==gain && opening(t2.route,.3f,.7f)==gain);
+    const float big[4]={-9,0,0,0}, bad[4]={nan,0,0,0};
+    assert(opening(big,1,1)==-gain && opening(bad,1,1)==0.f);
+
+    // Shipped T2 and Fixed in their own arithmetic; the split form elsewhere.
+    const float a=.1f, h=.7f, b=-1.3f;
+    assert(correction(a,h,b,0,0)==0.f);
+    assert(correction(a,h,b,gain,gain)==gain*(b-a));
+    assert(correction(a,h,b,gain,0)==gain*(h-a));
+    assert(std::fabs(correction(a,h,b,.25f,.5f)-(.25f*(h-a)+.5f*(b-h)))<1e-6f);
+
+    std::vector<Visit> visits(12,Visit{0,0,0,0});
+    std::vector<Signal> signals(12,Signal{.9f,.9f,.5f,.5f});   // must be ignored at age 0
+    for(int i=2;i<12;++i) {
+        visits[i]={70+i,0,.1f,.05f};
+        signals[i]={i<8 ? .25f : .75f,.5f,-.25f,.125f,.0036f,.0064f};
+    }
+    const ExitSummary e=summarize_exit(visits,signals,100,104);  // rows 104.. were sampled
+    assert(e.activation_rms==60000 && e.routing_rms==80000 && e.total_rms==100000);
+    assert(e.familiar_p10==250000 && e.familiar_p50==250000 && e.familiar_p90==750000);
+    assert(e.familiar_head==250000 && e.familiar_tail==750000);
+    assert(e.decisive_p10==500000 && e.decisive_p50==500000 && e.held==250000 && e.route==125000);
+    const ExitSummary none=summarize_exit(visits,signals,100,200); // nothing sampled yet
+    assert(none.familiar_p50==250000 && !none.familiar_head && !none.familiar_tail);
+    assert(!summarize_exit({},{},5,5).held);
+    signals.pop_back();
+    assert(throws([&]{ summarize_exit(visits,signals,100,104); }));
+}
+
 int main() {
-    selection(); gate(); accounting();
-    std::puts("NEMO_LOOP selection, one-pass identity, bound and exposure accounting hold");
+    selection(); gate(); accounting(); exits();
+    std::puts("NEMO_LOOP selection, one-pass identity, bound, exit corners and exposure accounting hold");
 }

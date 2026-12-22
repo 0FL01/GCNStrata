@@ -34,7 +34,8 @@ class ProfileTests(HttpFixture):
                 with self.subTest(fields=fields), self.assertRaises(SystemExit):
                     self.parse(fields)
             digest.assert_not_called()
-        for name, value in [('NEMO_PROFILE', 'off'), ('NEMO_STEER', str(self.vector)), ('NEMO_LOOP', 'replay')]:
+        for name, value in [('NEMO_PROFILE', 'off'), ('NEMO_STEER', str(self.vector)), ('NEMO_LOOP', 'replay'),
+                            ('NEMO_LOOP_EXIT', 'live')]:
             with self.assertRaises(SystemExit):
                 self.parse({}, **{name: value})
         with self.assertRaises(SystemExit):
@@ -60,9 +61,9 @@ class ProfileTests(HttpFixture):
         mock.write_text('''#!/usr/bin/env python3
 import os, sys
 assert os.getenv('NEMO_PROFILE', 'off') == %r and os.getenv('NEMO_STEER') == %r
-loop = os.getenv('NEMO_LOOP')
+loop, spec = os.getenv('NEMO_LOOP'), os.getenv('NEMO_LOOP_EXIT')
 print(('READY' if 'NEMO_PROFILE' not in os.environ else 'READY ' + os.environ['NEMO_PROFILE']) +
-      (' loop-' + loop if loop else ''), flush=True)
+      (' loop-' + loop if loop else '') + ('=' + spec if spec else ''), flush=True)
 for line in sys.stdin:
     cmd, *args = line.split()
     if cmd == 'Q': break
@@ -72,7 +73,8 @@ for line in sys.stdin:
         tokens = iter([34, 1097, 1098, 35, 1099, 2])
         print('OK 0', flush=True)
     if cmd == 'Y': print('OK', pos, flush=True)
-    if cmd == 'L': print('LOOP', loop, 9, 8, 7, 6, 5, 0, 40000, 90000, 20000, 1000000, flush=True)
+    if cmd == 'L': print('LOOP', loop, 9, 8, 7, 6, 5, 0, 40000, 90000, 20000, 1000000,
+                         *(range(1, 13) if spec else ()), flush=True)
     if cmd == 'S':
         pos += 1
         print('T', next(tokens), flush=True)
@@ -152,6 +154,27 @@ for line in sys.stdin:
                 self.assertNotIn(b'L\n', commands)
                 self.assertNotIn('loop', {**timings, **latest})
         self.assertEqual(len(spaces), 5)
+
+    def test_research_exit(self):
+        spaces = set()
+        for spec in ('zero', 'live', '0,1,0,0,0,0,0,1', '1,-1,0,0,0,0,0,2.5e-1'):
+            with patch.dict(os.environ, NEMO_LOOP='exit', NEMO_LOOP_EXIT=spec):
+                engine = self.start('t2')
+            self.assertTrue(engine.bind_space(bytes(32)))
+            spaces.add(engine._space)
+            self.assertEqual((engine.identity['loop'], engine.identity['loop_exit']), ('exit', spec))
+            loop = json.load(self.request(chat()))['timings']['loop']
+            self.assertEqual((len(loop), loop['rows'], loop['familiar_p10_ppm'], loop['route_gain_ppm']), (22, 9, 1, 9))
+        self.assertEqual(len(spaces), 4)
+        # Parameters without the mode, the mode without parameters, and malformed
+        # ones never reach the binary.
+        steering = str(self.vector)
+        bad = [dict(NEMO_LOOP='exit'), dict(NEMO_LOOP_EXIT='zero'), dict(NEMO_LOOP='fixed', NEMO_LOOP_EXIT='zero')]
+        bad += [dict(NEMO_LOOP='exit', NEMO_LOOP_EXIT=x) for x in
+                ('', 'Live', 'zero ', 'live\n', '1', '0,0,0,0,0,0,0', '0,0,0,0,0,0,0,0,0', '0,' * 7 + '0' * 80)]
+        for env in bad:
+            with self.subTest(env=env), patch.dict(os.environ, env), self.assertRaises(ValueError):
+                Engine('/nonexistent', self.model, 512, profile='t2', steering=steering)
 
     def test_research_loop_fails_closed(self):
         from serve.nemo.chat import EngineError

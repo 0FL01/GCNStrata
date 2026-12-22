@@ -65,6 +65,25 @@ differed from the primary at all. `capped`, `switched` and
 `switch_energy_ppm` are zero by construction in `fixed` and say nothing about
 how often T2 would have switched experts.
 
+`NEMO_LOOP=exit` splits T2's correction into the same experts on the shifted
+input (held) and the change of route on top of it (route), each with its own
+gain `0.5*clip(w . (1, familiar, decisive, familiar*decisive), -1, 1)`.
+`familiar` is the share of a token's GDP value energy that block 12's memory
+predicted before writing it; `decisive` is the probe's selection margin over
+margin plus the largest score move. It requires `NEMO_LOOP_EXIT`: `zero` (must be
+bit-identical to `t1`), `live` (`0,1,0,0,0,0,0,1`) or eight numbers, held then
+route. `1,0,0,0,0,0,0,0` must equal `fixed` and `1,0,0,0,1,0,0,0` shipped `t2`.
+READY must end in `loop-exit=<value>`, which is also part of the RAM namespace.
+Every value runs the same work, so `zero` measures the signals and the cost
+without a treatment. `rel_*` and the switch counters describe T2's ungated
+response; `dose_mean_ppm` is what was written, `capped` a gain at ±0.5. Twelve
+more fields give the signals and mean absolute gains (0.5 is 500000);
+`familiar_head_ppm` and `familiar_tail_ppm` split the request's sampled rows in half.
+The last three report the ungated RMS of the activation, routing (including
+mixture weights), and combined differences divided by the primary norm per
+row, in ppm. The two components need not be orthogonal. These are local
+changes to the expanded route, not a measure of task utility.
+
 The optional JSON string `decode_plan` defaults to `"stock"` (legacy behavior).
 The only [qualified MI50 deployment](../../docs/OPERATIONS.md#current-production)
 is `"decode_plan": "mi50"` with `"profile": "off"` on H5, 32768 MiB RAM,

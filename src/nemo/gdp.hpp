@@ -147,6 +147,43 @@ __global__ void recur(float* __restrict__ state, const float* __restrict__ qkv,
     s[64] = b;
 }
 
+// Research only (loop.hpp): how well each token's values were predicted by the
+// memory as it stood before that token, all three keys against the same decayed
+// state. A read-only mirror of recur, launched before the state is written.
+// Its products are spelled as in the step kernels so that a batch replays the
+// states decode commits. fit is [frame][value row][miss, total].
+__global__ void recall(const float* __restrict__ state, const float* __restrict__ qkv,
+                       const float* decay, const float* beta, float* __restrict__ fit, int n) {
+    const int row = blockIdx.x, lane = threadIdx.x, h = row / dv, j = row % dv;
+    float a = state[row * dk + lane], b = state[row * dk + lane + 64];
+    for (int f = 0; f < n; ++f) {
+        const float* k = qkv + nq + lane;
+        const float* v = qkv + nq + nk + j;
+        a *= decay[h];
+        b *= decay[h];
+        const float pa = a, pb = b;
+        float miss = 0, total = 0;
+#pragma unroll
+        for (int u = 0; u < steps; ++u) {
+            const int t = h * steps + u;
+            const float ka = k[t * dk], kb = k[t * dk + 64], value = v[t * dv];
+            const float e = value - sum64(fmaf(pa, ka, pb * kb));
+            miss += e * e;
+            total += value * value;
+            const float delta = beta[t] * (value - sum64(fmaf(a, ka, b * kb)));
+            a = fmaf(ka, delta, a);
+            b = fmaf(kb, delta, b);
+        }
+        if (!lane) {
+            fit[2 * (f * nv + row)] = miss;
+            fit[2 * (f * nv + row) + 1] = total;
+        }
+        qkv += channels;
+        beta += steps * heads;
+        decay += heads;
+    }
+}
+
 __global__ void gate_norm(float* output, const float* gate, const float* weight) {
     const int i = blockIdx.x * dv + threadIdx.x;
     const float z = output[i] * (gate[i] * sigmoid(gate[i]));
@@ -193,6 +230,7 @@ struct GDP {
     }
     void ring_flush() { spec.clear(); speculative = false; }
     float* scratch;
+    float* fit = nullptr; // set around one call by Stage::adapt; null launches nothing
 
     explicit GDP(Layer& l) {
         using namespace gdp_detail;
@@ -231,6 +269,7 @@ struct GDP {
             prepare<false><<<conv_waves + 2, 64, 0, s>>>(
                 qkv, history, cq, ck, cv, decay, beta, a_log, dt_bias, nullptr, nullptr);
         }
+        if (fit) recall<<<nv, 64, 0, s>>>(speculative ? read_matrix : matrix, qkv, decay, beta, fit, 1);
         // Four rows per wave, with gate normalization in the same kernel.
         if (local) {
             ++local_runs;
@@ -261,6 +300,7 @@ struct GDP {
         prepare<true><<<dim3(conv_waves + 2, n), 64, 0, s>>>(
             prepared, history, cq, ck, cv, d, b, a_log, dt_bias, raw, nullptr);
         finish_history<<<(channels + 255) / 256, 256, 0, s>>>(history, raw, n);
+        if (fit) recall<<<nv, 64, 0, s>>>(matrix, prepared, d, b, fit, n);
         float* out = raw; // Raw projections are dead after the history commit.
         recur<<<nv, 64, 0, s>>>(matrix, prepared, d, b, out, n);
         gate_norm<<<n * heads, 64, 0, s>>>(out, g, norm);
