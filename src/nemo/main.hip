@@ -12,6 +12,12 @@ int main(int argc,char** argv) try {
     session.warmup();
     nemo::serve(session);
     if (session.time_chain) {
+        if (nemo::dsa_detail::d13_score()) {
+            size_t target=0;
+            for (auto& stage:session.stages) for (auto& b:stage->blocks)
+                if (b->dsa) target+=b->dsa->pair_calls;
+            std::cerr<<"d13 score target="<<target<<" draft="<<(session.draft ? session.draft->mtp.dsa.pair_calls : 0)<<"\n";
+        }
         size_t local=0,early=0;
         for (auto& stage:session.stages) for (auto& b:stage->blocks) {
             if (b->gdp) local+=b->gdp->local_runs;

@@ -334,6 +334,80 @@ __global__ __launch_bounds__(128) void score_long(const float* __restrict__ inde
     }
 }
 
+// Two rows per octet: issue both sets of contiguous 64-byte K segments
+// before the barrier. Each Q read now feeds two independent dot products.
+// Keep the stock lane mapping, per-head FMA chains and leader-only DPP tree.
+__global__ __launch_bounds__(256) void score_pair(const float* __restrict__ index,
+        const float* __restrict__ q, const float* __restrict__ weights,
+        unsigned* __restrict__ keys, unsigned* hist, int n) {
+    __shared__ KV4 panel[128];
+    const int t = threadIdx.x, lane = t & 7, base = blockIdx.x*64 + t/8;
+    using Q2 = float __attribute__((ext_vector_type(2)));
+    Q2 part;
+    __builtin_memcpy(&part, q+t*2, sizeof(part));
+    H4 packed[2][4];
+#pragma unroll
+    for (int r=0; r<2; ++r) {
+        const int row = base + r*32;
+        // The entire 500K index fits in a 32-bit byte offset (256 B/row).
+        const unsigned offset = (unsigned(row < n ? row : n-1)*index_stride + lane*2*pair_slots)*sizeof(float);
+        const auto* k = reinterpret_cast<const unsigned char*>(index) + offset;
+#pragma unroll
+        for (int i=0; i<4; ++i) __builtin_memcpy(&packed[r][i], k + i*8*sizeof(H4), sizeof(H4));
+    }
+    __builtin_amdgcn_sched_barrier(0);
+    __builtin_memcpy(reinterpret_cast<float*>(panel)+t*2, &part, sizeof(part));
+    if (blockIdx.x < 4) hist[blockIdx.x*256+t] = 0;
+    __syncthreads();
+    float dot[2][ih] = {};
+#pragma unroll
+    for (int i=0; i<4; ++i) {
+        const KV4 v[2] = {__builtin_convertvector(packed[0][i], KV4),
+                           __builtin_convertvector(packed[1][i], KV4)};
+#pragma unroll
+        for (int h=0; h<ih; ++h) {
+            const KV4 a = panel[h*32+lane+8*i];
+#pragma unroll
+            for (int r=0; r<2; ++r) {
+#pragma unroll
+                for (int j=0; j<4; ++j) dot[r][h] += a[j]*v[r][j];
+            }
+        }
+        // Bound live LDS reads to one stripe; no device instruction.
+        asm volatile("" :: "v"(dot[0][0]), "v"(dot[0][1]), "v"(dot[0][2]), "v"(dot[0][3]),
+                           "v"(dot[1][0]), "v"(dot[1][1]), "v"(dot[1][2]), "v"(dot[1][3]) : "memory");
+    }
+#pragma unroll
+    for (int r=0; r<2; ++r) {
+        float s = 0;
+#pragma unroll
+        for (int h=0; h<ih; ++h)
+            s += fmaxf(sum_octet_leader(dot[r][h]), 0.f) * (weights[h]*0.04419417382415922f);
+        const int row = base + r*32;
+        if (!lane && row < n) {
+            unsigned u = __float_as_uint(s);
+            if ((u << 1) == 0) u = 0;
+            keys[row] = u ^ ((u >> 31) ? ~0u : 0x80000000u);
+        }
+    }
+}
+
+inline bool d13_score() {
+    static const bool enabled=[] {
+        const char* p=std::getenv("NEMO_D13_SCORE");
+        if (!p || std::string_view(p)=="0") return false;
+        if (std::string_view(p)=="1") return true;
+        throw std::runtime_error("invalid NEMO_D13_SCORE (expected 0 or 1)");
+    }();
+    return enabled;
+}
+
+inline void launch_score(bool paired, const float* index, const float* iq, const float* iw,
+                         unsigned* keys, unsigned* hist, int n, hipStream_t s) {
+    if (paired) score_pair<<<(n+63)/64,256,0,s>>>(index,iq,iw,keys,hist,n);
+    else score_long<<<(n+15)/16,128,0,s>>>(index,iq,iw,keys,hist,n);
+}
+
 // The previous pass left a single global histogram. Every CTA independently
 // resolves its digit, avoiding both a separate reduction launch and any
 // assumptions about simultaneous residency. Each pass owns disjoint bins.
@@ -444,6 +518,16 @@ inline void select_long(const unsigned* keys, int n, unsigned* hist, unsigned* s
     refine<0,items><<<blocks,256,0,s>>>(keys,n,hist,state);
     refine<-8,items><<<blocks,256,0,s>>>(keys,n,hist,state);
     scatter_long<items><<<blocks,64,0,s>>>(keys,n,hist,state,selected);
+}
+
+inline void finish_long(const unsigned* keys, int last, unsigned* hist, unsigned* state,
+                        int* selected, hipStream_t s) {
+    if (last <= 131072) select_long<2>(keys,last,hist,state,selected,s);
+    else if (last <= 262144) select_long<4>(keys,last,hist,state,selected,s);
+    // scatter_long scans at most 4*64 preceding CTA counts. Each
+    // packed half-counter covers one CTA only (<=2048 positions).
+    else if (last <= 393216) select_long<6>(keys,last,hist,state,selected,s);
+    else select_long<8>(keys,last,hist,state,selected,s);
 }
 
 __global__ void choose(const unsigned* hist, int blocks, unsigned* state, int shift) {
@@ -738,6 +822,7 @@ __global__ void merge(const float* partial, int max_tiles, float* out, int count
 
 template<bool compressed>
 struct BasicDSA {
+    size_t pair_calls=0;
     const void *wq, *wk, *wv, *wo, *wiq, *wik, *wiw;
     const float *qn, *qb, *kn, *kb;
     float *q, *kv, *o, *qin, *iq, *ik, *iw, *cache, *index, *partial;
@@ -748,6 +833,7 @@ struct BasicDSA {
 
     explicit BasicDSA(Layer& l) {
         using namespace dsa_detail;
+        (void)d13_score(); // Validate even for sessions below the long-row threshold.
         wq = l.get("attn_q.weight");
         wk = l.get("attn_k.weight");
         wv = l.get("attn_v.weight");
@@ -795,6 +881,7 @@ struct BasicDSA {
         using namespace dsa_detail;
         project_cache<false>(x, pos, s);
         const int n = pos + 1;
+        if (n>16384 && d13_score()) ++pair_calls;
         if (n > top) select_rows(index, iq, iw, keys, hist, state, selected, n, 1, s);
         attention(y, n, s);
     }
@@ -813,6 +900,7 @@ struct BasicDSA {
         using namespace dsa_detail;
         index_front<<<front_blocks,512,0,s>>>(wik, wiq, wiw, x, qn, qb, kn, kb,
                                               qin, iq, iw, index + pos*index_stride, f.counter);
+        if (pos>=16384 && d13_score()) ++pair_calls;
         select_rows(index, iq, iw, keys, hist, state, selected, pos+1, 1, s);
         HIP_OK(hipGetLastError());
         HIP_OK(hipStreamWaitEvent(s,f.cached,0));
@@ -844,13 +932,8 @@ struct BasicDSA {
         const int last = first + rows - 1;
         const int pitch = (last+31)/32 * 32;
         if (decode && rows == 1 && last > 16384) {
-            score_long<<<(last+15)/16,128,0,s>>>(index,iq,iw,keys,hist,last);
-            if (last <= 131072) select_long<2>(keys,last,hist,state,selected,s);
-            else if (last <= 262144) select_long<4>(keys,last,hist,state,selected,s);
-            // scatter_long scans at most 4*64 preceding CTA counts. Each
-            // packed half-counter covers one CTA only (<=2048 positions).
-            else if (last <= 393216) select_long<6>(keys,last,hist,state,selected,s);
-            else select_long<8>(keys,last,hist,state,selected,s);
+            launch_score(d13_score(),index,iq,iw,keys,hist,last,s);
+            finish_long(keys,last,hist,state,selected,s);
             return;
         }
         if (rows > 1)
