@@ -2,7 +2,7 @@
 
 // Included inside nemo::moe_detail, after mx_single. Lab layout, off unless
 // NEMO_D13_PLANES is set: 1 stores the Down exponents as mx_codec.hpp planes,
-// 2 also Up. Payload codes and all arithmetic after the block scale are those
+// 2 also Up as row deltas, 3 Up only. Payload codes and all arithmetic after the block scale are those
 // of the raw layout. The raw kernels are not touched by this file.
 inline int plane_mode() {
     static const int mode = [] {
@@ -11,13 +11,14 @@ inline int plane_mode() {
         const std::string_view v = p;
         if (v == "1") return 1;
         if (v == "2") return 2;
+        if (v == "3") return 3;
         throw std::runtime_error("invalid NEMO_D13_PLANES");
     }();
     return mode;
 }
 
 // raw == nullptr: 16-byte payloads, then one exponent byte per block.
-// Otherwise: 16-byte payloads, then 16-byte groups; raw holds the escapes.
+// Down: then 16-byte groups; raw holds the escapes. Up: raw points to row pairs.
 struct MxBank {
     const void* data = nullptr;
     const unsigned char* raw = nullptr;
@@ -28,7 +29,8 @@ struct MxBank {
 };
 
 constexpr int bank_groups = bank_blocks / 64;
-constexpr size_t plane_bytes = 16 * (size_t(bank_blocks) + bank_groups);
+template<bool Up> constexpr size_t plane_bytes = 16*size_t(bank_blocks) +
+    (Up ? size_t(bank_blocks/24)*8 : size_t(bank_groups)*16);
 static_assert(sizeof(Words) == 16 && sizeof(mx_planes::Group) == 16);
 static_assert(mx_planes::Shape<true>::rows == hidden && mx_planes::Shape<true>::blocks == latent/32);
 static_assert(mx_planes::Shape<false>::rows == latent && mx_planes::Shape<false>::blocks == hidden/32);
@@ -51,6 +53,40 @@ __device__ __forceinline__ WavePlanes<Up> wave_planes(const Words* bank, int wav
 #pragma unroll
     for (int i = 0; i < steps; ++i) out.pair[i] = uniform_load(p + i);
     return out;
+}
+
+// Each Up output row in H5 spans <=4 consecutive positive E8M0 values,
+// including the very small outliers in early banks. Pack 24 two-bit deltas
+// and the FP32 base exponent into two words. One wave consumes 16 rows;
+// each group of eight lanes reads the same pair (128 unique bytes/wave).
+template<> struct WavePlanes<true> { Words rows; };
+template<>
+__device__ __forceinline__ WavePlanes<true> wave_planes<true>(const Words* bank, int wave) {
+    return {bank[bank_blocks + wave*8 + (threadIdx.x%64)/8]};
+}
+
+__global__ void pack_up_rows(const unsigned char* e, Words* pairs, unsigned* tally) {
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    Words out{};
+#pragma unroll
+    for (int r = 0; r < 2; ++r) {
+        const auto* src = e + 24*(2*i+r);
+        unsigned low = 255, high = 0;
+#pragma unroll
+        for (int j = 0; j < 24; ++j) {
+            low = min(low, unsigned(src[j]));
+            high = max(high, unsigned(src[j]));
+        }
+        if (!low || high > 254 || high-low > 3) atomicAdd(tally+2,1u);
+        unsigned a = 0, b = low << 23;
+#pragma unroll
+        for (int j = 0; j < 8; ++j) {
+            a |= ((src[j]-low) | ((src[j+8]-low)<<2)) << (4*j);
+            b |= (src[j+16]-low) << (2*j);
+        }
+        out[2*r] = a; out[2*r+1] = b;
+    }
+    pairs[i] = out;
 }
 
 // (base + lo + 2*hi) << 23 in three VALU instructions, as many as the raw
@@ -97,6 +133,19 @@ __device__ __forceinline__ void wave_scales(const WavePlanes<Up>& planes, const 
     }
 }
 
+template<>
+__device__ __forceinline__ void wave_scales<true>(const WavePlanes<true>& p, const unsigned char*, int k,
+                                                  unsigned, float (&scale)[3][2]) {
+#pragma unroll
+    for (int r = 0; r < 2; ++r) {
+        const unsigned a = p.rows[2*r], b = p.rows[2*r+1], base = b & 0x7f800000u;
+        const unsigned lane = k%8;
+        scale[0][r] = __uint_as_float(base + (((a >> (4*lane)) & 3u) << 23));
+        scale[1][r] = __uint_as_float(base + (((a >> (4*lane+2)) & 3u) << 23));
+        scale[2][r] = __uint_as_float(base + (((b >> (2*lane)) & 3u) << 23));
+    }
+}
+
 // tally: code mismatches, blocks compared, scale mismatches, blocks compared.
 // Staged GGUF bytes against the stored payload and the exponent copy.
 __global__ void check_codes(const unsigned char* src, const Words* payload, const unsigned char* exponents,
@@ -136,13 +185,22 @@ __global__ void check_scales(const Words* bank, const unsigned char* raw, const 
 template<bool Up, class Reserve>
 MxBank attach_planes(Words* words, const unsigned char* exponents, unsigned* tally,
                      mx_planes::Image& image, Reserve reserve) {
-    std::vector<unsigned char> host(bank_blocks);
-    HIP_OK(hipMemcpy(host.data(), exponents, host.size(), hipMemcpyDeviceToHost));
-    image = mx_planes::encode<Up>(host.data(), bank_groups);
-    auto* raw = static_cast<unsigned char*>(reserve(std::max<size_t>(image.raw.size(), 64)));
-    HIP_OK(hipMemcpy(words + bank_blocks, image.groups.data(), image.groups.size()*16, hipMemcpyHostToDevice));
-    if (!image.raw.empty()) HIP_OK(hipMemcpy(raw, image.raw.data(), image.raw.size(), hipMemcpyHostToDevice));
-    const unsigned bias = mx_planes::scale_bias(image.base);
+    unsigned bias = 0;
+    unsigned char* raw;
+    if constexpr (Up) {
+        static_assert(bank_blocks % (48*256) == 0);
+        raw = reinterpret_cast<unsigned char*>(words + bank_blocks);
+        pack_up_rows<<<bank_blocks/(48*256),256>>>(exponents, words + bank_blocks, tally);
+        HIP_OK(hipGetLastError());
+    } else {
+        std::vector<unsigned char> host(bank_blocks);
+        HIP_OK(hipMemcpy(host.data(), exponents, host.size(), hipMemcpyDeviceToHost));
+        image = mx_planes::encode<false>(host.data(), bank_groups);
+        raw = static_cast<unsigned char*>(reserve(std::max<size_t>(image.raw.size(), 64)));
+        HIP_OK(hipMemcpy(words + bank_blocks, image.groups.data(), image.groups.size()*16, hipMemcpyHostToDevice));
+        if (!image.raw.empty()) HIP_OK(hipMemcpy(raw, image.raw.data(), image.raw.size(), hipMemcpyHostToDevice));
+        bias = mx_planes::scale_bias(image.base);
+    }
     check_scales<Up><<<bank_groups/mx_planes::Shape<Up>::groups, 64>>>(words, raw, exponents, tally, bias);
     HIP_OK(hipGetLastError());
     return MxBank(words, raw, bias);
@@ -164,7 +222,7 @@ MxBank load_planes(Layer& l, const char* name) {
     HIP_OK(hipMemset(tally, 0, 4*sizeof(unsigned)));
     size_t before, after, total;
     HIP_OK(hipMemGetInfo(&before, &total));
-    auto* words = static_cast<Words*>(l.reserve(plane_bytes));
+    auto* words = static_cast<Words*>(l.reserve(plane_bytes<Up>));
     const auto* src = static_cast<const unsigned char*>(l.model.data(key));
     for (int i = 0; i < bank_blocks; i += chunk) {
         HIP_OK(hipMemcpy(staged, src + 17*size_t(i), 17*size_t(chunk), hipMemcpyHostToDevice));
@@ -177,11 +235,11 @@ MxBank load_planes(Layer& l, const char* name) {
     unsigned sum[4];
     HIP_OK(hipMemcpy(sum, tally, sizeof(sum), hipMemcpyDeviceToHost));
     HIP_OK(hipMemGetInfo(&after, &total));
-    const size_t raw_bytes = std::max<size_t>(image.raw.size(), 64);
+    const size_t raw_bytes = Up ? 0 : std::max<size_t>(image.raw.size(), 64);
     std::ostringstream line;
-    line << "mx_planes " << key << " base=" << image.base << " groups=" << bank_groups
-         << " raw=" << image.raw.size()/64 << " bytes=" << plane_bytes + raw_bytes
-         << " saved=" << size_t(bank_blocks)*17 - plane_bytes - raw_bytes
+    line << (Up ? "mx_row " : "mx_planes ") << key << " base=" << (Up ? 0 : image.base) << " groups=" << bank_groups
+         << " raw=" << image.raw.size()/64 << " bytes=" << plane_bytes<Up> + raw_bytes
+         << " saved=" << size_t(bank_blocks)*17 - plane_bytes<Up> - raw_bytes
          << " hbm_delta=" << before - after
          << " codes=" << sum[1] << " bad=" << sum[0] << " scales=" << sum[3] << " bad=" << sum[2] << '\n';
     std::cerr << line.str();

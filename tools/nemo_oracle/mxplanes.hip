@@ -32,6 +32,11 @@ __global__ void synth(Byte* gguf, unsigned seed, unsigned rate) {
     unsigned e = 119 + (x >> 30);
     if (h%1000000u < rate && unsigned(k) == u%64) e = (u >> 8)%3 ? 110 + ((u >> 8)%3)*8 : 0;
     if (!(u >> 20)) e = 122;
+    // Generate row-local codes with large cross-row outliers as in H5.
+    if constexpr (Up) {
+        const unsigned row = nemo::mx_planes::Shape<true>::logical(g, k)/24;
+        e = 64 + mix(row)%56 + (x >> 30);
+    }
     dst[0] = e;
     for (int j = 1; j <= 16; ++j) {
         x ^= x << 13; x ^= x >> 17; x ^= x << 5;
@@ -57,7 +62,7 @@ struct Pair {
         auto* e = reinterpret_cast<Byte*>(a + bank_blocks);
         split_mx<<<bank_blocks/256, 256>>>(gguf.get(), a, e);
         HIP_OK(hipGetLastError());
-        auto* b = static_cast<Words*>(reserve(plane_bytes));
+        auto* b = static_cast<Words*>(reserve(plane_bytes<Up>));
         HIP_OK(hipMemcpy(b, a, 16*size_t(bank_blocks), hipMemcpyDeviceToDevice));
         check_codes<<<bank_blocks/256, 256>>>(gguf.get(), b, e, tally.get());
         HIP_OK(hipGetLastError());
