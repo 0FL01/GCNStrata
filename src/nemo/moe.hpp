@@ -478,24 +478,28 @@ __global__ void project_rows(const Words* __restrict__ bank, const int* __restri
 }
 } // namespace mx_single
 
-void project_pair(const void* up, const void* down, const int* ids, const float* z,
+#include "mx_planes.hpp"
+
+void project_pair(const MxBank& up, const MxBank& down, const int* ids, const float* z,
                   Packed* p, float* h, float* rows, int n, hipStream_t s) {
     pack<latent/32><<<n*latent/64, 64, 0, s>>>(z, p);
     HIP_OK(hipGetLastError());
-    if (n == 1) {
+    if (up.raw) launch_planes<true>(up, ids, p, h, n, s);
+    else if (n == 1) {
         mx_single::project_rows<true><<<dim3(hidden/mx_single::tile<true>, picks), mx_single::threads<true>, 0, s>>>(
-            static_cast<const Words*>(up), ids, p, h);
+            static_cast<const Words*>(up.data), ids, p, h);
     } else {
-        project<true><<<dim3(hidden/16, picks, n), 128, 0, s>>>(up, ids, p, h);
+        project<true><<<dim3(hidden/16, picks, n), 128, 0, s>>>(up.data, ids, p, h);
     }
     HIP_OK(hipGetLastError());
     pack<hidden/32><<<n*picks*hidden/64, 64, 0, s>>>(h, p);
     HIP_OK(hipGetLastError());
-    if (n == 1) {
+    if (down.raw) launch_planes<false>(down, ids, p, rows, n, s);
+    else if (n == 1) {
         mx_single::project_rows<false><<<dim3(latent/mx_single::tile<false>, picks), mx_single::threads<false>, 0, s>>>(
-            static_cast<const Words*>(down), ids, p, rows);
+            static_cast<const Words*>(down.data), ids, p, rows);
     } else {
-        project<false><<<dim3(latent/2, picks, n), 128, 0, s>>>(down, ids, p, rows);
+        project<false><<<dim3(latent/2, picks, n), 128, 0, s>>>(down.data, ids, p, rows);
     }
     HIP_OK(hipGetLastError());
 }
@@ -590,7 +594,8 @@ struct MoE {
         return out;
     }
     const float *gate, *bias, *norm;
-    const void *compress, *expand, *up, *down, *shared_up, *shared_down;
+    const void *compress, *expand, *shared_up, *shared_down;
+    moe_detail::MxBank up, down;
     float *logits, *weights, *z, *h, *rows, *routed, *shared_h;
     int* ids;
     unsigned* counter;
@@ -605,8 +610,9 @@ struct MoE {
         norm = static_cast<const float*>(l.get("moe_up_norm.weight"));
         compress = l.get("moe_down_proj.weight");
         expand = l.get("moe_up_proj.weight");
-        up = load_bank(l, "ffn_up_exps.weight");
-        down = load_bank(l, "ffn_down_exps.weight");
+        const int planes = plane_mode();
+        up = planes == 2 ? load_planes<true>(l, "ffn_up_exps.weight") : MxBank(load_bank(l, "ffn_up_exps.weight"));
+        down = planes ? load_planes<false>(l, "ffn_down_exps.weight") : MxBank(load_bank(l, "ffn_down_exps.weight"));
         shared_up = l.get("ffn_up_shexp.weight");
         shared_down = l.get("ffn_down_shexp.weight");
         logits = l.alloc(experts);

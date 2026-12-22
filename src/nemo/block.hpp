@@ -1,5 +1,6 @@
 #pragma once
 #include "memory.hpp"
+#include "mx_codec.hpp"
 
 namespace nemo {
 __global__ void embedding(const QBlock* table, const int* ids, float* r) {

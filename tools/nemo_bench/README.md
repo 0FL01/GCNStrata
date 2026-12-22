@@ -14,7 +14,7 @@ After integration run `tools/lab/install` on the controller, then
 `STRATA_HIP_GFX906=ON`, `CMAKE_HIP_ARCHITECTURES=gfx906` and
 `STRATA_NEMO_PIXTRAL=ON` (`pixtral.so` links rocBLAS, not hipBLAS).
 `--probes` adds `STRATA_NEMO_PROBES=ON` (`nemo-plane`, `nemo-rank`,
-`nemo-route`, `nemo-sparse`); builds only, no GPU execution. For a D9 arm
+`nemo-route`, `nemo-sparse`, `nemo-mxplanes`); builds only, no GPU execution. For a D9 arm
 use an existing D9 build with its own adapter, not the D10 source builder.
 
 The historic default is **MC**, not Heretic. For a matched **H5** run prepare
