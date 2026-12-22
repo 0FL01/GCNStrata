@@ -19,6 +19,13 @@ experts during startup. No conversion step or second GGUF is needed. Allow at
 least 1 GiB memlock for the embedding table. Check `weight_layout=h5mx1` in
 `/health`; an older D12 engine also reports `mi50` but lacks that layout.
 
+`python3 -m serve.nemo --config /models/d13/mi50.json` requires the engine
+at **`/qualified-strata`**. Bind-mount the `strata-nemo` executable there;
+changing `exe` in this JSON to point at a build directory is not supported.
+Use `--config` alone and supply one key via `STRATA_API_KEY`. The public
+text configuration omits Pixtral; Vision also needs Python 3.11+ for
+`hashlib.file_digest`.
+
 Install Python `regex` and the system `libxxhash.so.0` in the serving runtime.
 The [RAM cache](../src/nemo/ram_cache.hpp) loads XXH3 **dynamically**, so the
 build can pass even if the server would fail before `READY`. Check in that
