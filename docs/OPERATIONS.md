@@ -4,6 +4,13 @@ Installed control plane on amude: `/home/radneon/strata/stratactl`. Source main 
 
 ## Current production
 
+**amude snapshot — 2026-12-22 05:16 UTC: [D12 MI50 H5](goals/2026-12-21-nemo-d12.md)**. [Deployment](https://github.com/0FL01/strata-mi50-lain/blob/master/artifacts/nemo-d12-20261221/mi50-production.json) · [text-only HF template](https://huggingface.co/MECHUK/NemoChonk-Nano-95B-A7B-Heretic-MC-GGUF/tree/2b16f712c4d982283392d2a264a36d7d1d71686c/d12) · [matched evidence](https://github.com/0FL01/strata-mi50-lain/blob/master/artifacts/nemo-d12-20261221/mi50.md).
+
+- `nemo-mc-heretic-h5-c1a233f6f3c3-9bb6ad45566b-d12-off`, source `9bb6ad45`, ELF `c1a233f6f3c3b2b7a8803759d0bc0b94a0ffd283fa134a04873d0fa377076132`. Same D10 H5 model, 500K, RAM 32768 MiB, MTP and Pixtral GPU. Only `profile=off` with `decode_plan=mi50` was approved. No steering vector or adapter.
+- Tested rollback to D10 H5 from this release only, following the [runbook](https://github.com/0FL01/strata-mi50-lain/blob/master/docs/RUNBOOK.md). In `~/strata` after checking traffic, GPU ownership, idle guard and backup SHA: `./stratactl lab rollback /home/radneon/strata/compose.yaml.before-nemo-mc-heretic-h5-c1a233f6f3c3-9bb6ad45566b-d12-off --gate /home/radneon/strata/tools/d10/gate`. Verify D10 LKG, live ELF, warm authenticated inference and `./tools/d10/gate`. Do not reuse snapshots across releases.
+
+### Previous — D10 H5
+
 **amude snapshot — 2026-12-21 02:23 UTC: [D10 H5](goals/2026-12-20-nemo-d10.md)** on 4×gfx906. [Live receipt](https://github.com/0FL01/strata-mi50-lain/blob/master/artifacts/nemo-d10-20261220/production.json) · [runbook](https://github.com/0FL01/strata-mi50-lain/blob/master/docs/RUNBOOK.md) · [weight qualification](https://github.com/0FL01/strata-mi50-lain/tree/master/artifacts/mc-fidelity-h1).
 
 - Tag `nemo-mc-heretic-h5-84a52e59362a-e1125bf6e850-d10`, source `e1125bf6`, ELF SHA-256 `84a52e59362ac36614a44d2202919e126786560fa81a5785cb1770dfd38dc62e`.

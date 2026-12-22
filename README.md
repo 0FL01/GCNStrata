@@ -4,9 +4,11 @@ GCNStrata runs **Mistral 5 NemoChonk Nano 95B-A7B** on four AMD Instinct MI50 GP
 
 Start with [Nemo architecture, gates and results](docs/goals/2026-12-17-nemo-gfx906.md), [HTTP API](serve/nemo/README.md), [D10 graph and qualification](docs/goals/2026-12-20-nemo-d10.md) and [decision ledger](docs/goals/ledger.md). [Swift Qwen4 35B-A3B Horizon61](docs/goals/2026-12-16-flow61.md) is the separate multimodal fallback. Check [deployment and rollback](docs/OPERATIONS.md) against the host; a source revision alone does not identify the running service.
 
-**amude snapshot, 2026-12-21 02:23 UTC:** [D10 H5](docs/OPERATIONS.md#current-production), 500K including output, E4M3 target KV, FP16 index and MTP, 32768 MiB RAM cache and Pixtral GPU vision with CPU fallback. [H5 weight evidence](https://github.com/0FL01/strata-mi50-lain/tree/master/artifacts/mc-fidelity-h1). [Deployment receipt](https://github.com/0FL01/strata-mi50-lain/blob/master/artifacts/nemo-d10-20261220/production.json).
+**amude snapshot, 2026-12-22 05:16 UTC:** [D12 MI50](docs/OPERATIONS.md#current-production), unsteered H5 (`profile=off`, `decode_plan=mi50`), 500K, MTP, 32768 MiB RAM cache and Pixtral GPU. [Live receipt](https://github.com/0FL01/strata-mi50-lain/blob/master/artifacts/nemo-d12-20261221/mi50-production.json) · [HF runtime configuration](https://huggingface.co/MECHUK/NemoChonk-Nano-95B-A7B-Heretic-MC-GGUF/tree/2b16f712c4d982283392d2a264a36d7d1d71686c/d12).
 
 ## NemoChonk Nano H5 on 4× MI50
+
+[D10 → D12 MI50](https://github.com/0FL01/strata-mi50-lain/blob/master/artifacts/nemo-d12-20261221/mi50.md): fixed MAX engineering continuation, 1024 identical generated IDs per run, mirrored order on each prefix. At 8192 inputs **164.33 → 171.21 IDs/s**, at 90112 **139.03 → 145.26 IDs/s**. These rates are not agent task speedups. No changes to H5; steering was not released.
 
 Matched [D10 qualification](https://github.com/0FL01/strata-mi50-lain/tree/master/artifacts/nemo-d10-20261220) on the same [Heretic H5 GGUF](https://huggingface.co/MECHUK/NemoChonk-Nano-95B-A7B-Heretic-MC-GGUF/tree/29db24ebfc99ca927131ba735ce90a95f9596bdf) (`c2fd1d7a…`). D10 specializes D9's production graph. The goal here is **equivalent execution**, not a performance record. See [lab instructions](tools/nemo_bench/README.md) for H5: the native bench default is still the original MC.
 
@@ -27,7 +29,7 @@ The extra live solve followed different timestamps in a tool reply. Five pairs h
 - **Qwen3.8-Flash-Next:** see [model preparation](docs/MODELS.md) and the [research evidence catalog](docs/EVIDENCE.md) for historical results.
 - **Inkling-2-Mini:** separate [`strata-poly` engine and profiles](docs/INKLING.md). Its results are not part of the NemoChonk table.
 
-## Standalone Nemo build (D10)
+## Standalone Nemo build
 
 ```sh
 cmake -S . -B build-gfx906 \

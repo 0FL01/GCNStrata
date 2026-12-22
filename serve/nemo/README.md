@@ -21,7 +21,7 @@ For production, run `python3 -m serve.nemo --config /configs/nemo.json` with
 one `STRATA_API_KEY` supplied by the service environment. No CLI overrides,
 duplicate or extra fields are allowed. D10 builds the D9 production graph and
 its 8192-token chunks / 256-token microbatches into the native engine. Use the
-matching D10 binary and adapter together; a D9 binary still depends on the old
+binary and adapter from the same revision; a D9 binary still depends on the old
 switches. Roll back the pair, not just the executable.
 
 Baseline `--config` sets `NEMO_MTP=1` and `NEMO_LOCK_EMBED=1` as execution policy.
@@ -47,7 +47,11 @@ and `y_changes` in timings and latest request metrics count enabled draws
 and explicit sampler changes, not implicit prompt resets.
 
 The optional JSON string `decode_plan` defaults to `"stock"` (legacy behavior).
-`"mi50"` is experimental and **not qualified for production**. Production JSON requires an explicit `profile` (including `off`), H5 and 32768 MiB RAM. For standalone
+The only [qualified MI50 deployment](../../docs/OPERATIONS.md#current-production)
+is `"decode_plan": "mi50"` with `"profile": "off"` on H5, 32768 MiB RAM,
+500000 context and four gfx906 cards. Steering configurations remain research
+options, not part of this qualification. The MI50 plan requires an explicit
+`profile` in production JSON, even when off. For standalone
 runs use `--decode-plan mi50`. The plan is process-wide and independent of
 `profile`. Never export `NEMO_DECODE_PLAN`: only the child receives it for
 `mi50`. Startup then requires `READY mi50` or `READY <profile> mi50`, and
@@ -63,6 +67,11 @@ warmup/discarded kernel work or sampler attempts, not user-visible tokens.
 Changing the plan requires a process restart, not an in-session toggle.
 
 For diagnostic runs use explicit `--engine` and `--model` instead.
+
+Example stock JSON, **not** the MI50 plan. The matching
+[MI50 template](https://huggingface.co/MECHUK/NemoChonk-Nano-95B-A7B-Heretic-MC-GGUF/tree/2b16f712c4d982283392d2a264a36d7d1d71686c/d12) explicitly sets `"profile": "off"` and
+`"decode_plan": "mi50"`; both examples omit Vision. The MAX reasoning
+setting belongs to requests, not this file.
 
 ```json
 {

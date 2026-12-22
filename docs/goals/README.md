@@ -2,11 +2,11 @@
 
 ## Active research
 
-[D12: long-horizon agentic steering](2026-12-21-nemo-d12.md) — qualitative reference only, no donor distillation; after [D11 closure](https://github.com/0FL01/GCNStrata/commit/1dc816d3).
+[D12](2026-12-21-nemo-d12.md) — [unsteered MI50 plan shipped](../OPERATIONS.md#current-production), steering transfer incomplete. Qualitative reference only, no donor distillation; after [D11 closure](https://github.com/0FL01/GCNStrata/commit/1dc816d3).
 
 ## Nemo baseline
 
-[D10 — NemoChonk Nano on four gfx906](2026-12-20-nemo-d10.md) is complete. D11 recurrence is a separate research branch, not a release. Consult the [ledger](ledger.md) before repeating experiments. [Production and rollback](../OPERATIONS.md) track deployments separately: the 2026-12-21 02:23 UTC snapshot is D10 H5.
+[D10 — NemoChonk Nano on four gfx906](2026-12-20-nemo-d10.md) is complete. D11 recurrence is a separate research branch, not a release. Consult the [ledger](ledger.md) before repeating experiments. [Production and rollback](../OPERATIONS.md) track deployments separately: the 2026-12-22 snapshot is D12 MI50 on unmodified H5 (`profile=off`, `decode_plan=mi50`), with D10 H5 as rollback.
 
 ## Nemo history
 

@@ -2,9 +2,9 @@
 
 The maintained inference target is Linux with a gfx906-capable ROCm/HIP stack. Use Python 3.10+, Git, a C++20 compiler, CMake 3.24+, a build tool, and the libraries for the selected target. The existing lab and weights are already provisioned; cleanup does not reinstall them.
 
-## Standalone Nemo (D10)
+## Standalone Nemo (D10 and D12)
 
-Use the [GPU build](../README.md#standalone-nemo-build-d10) for `strata-nemo` and Pixtral. The standalone build skips GGML; the GPU vision adapter needs rocBLAS. Add `-DSTRATA_NEMO_PROBES=ON` for the HIP oracle executables. For host tests without ROCm use a separate directory:
+Use the [GPU build](../README.md#standalone-nemo-build) for `strata-nemo` and Pixtral. The standalone build skips GGML; the GPU vision adapter needs rocBLAS. Add `-DSTRATA_NEMO_PROBES=ON` for the HIP oracle executables. For host tests without ROCm use a separate directory:
 
 ```sh
 cmake -S . -B build-nemo-host -DSTRATA_NEMO_ONLY=ON -DSTRATA_BUILD_TESTS=ON
