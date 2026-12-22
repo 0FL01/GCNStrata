@@ -45,7 +45,53 @@ struct Stage {
     float *r, *hidden=nullptr, *logits=nullptr;
     float *scratch=nullptr;
     int* ids=nullptr;
+    // A target stage has a single writer. Stage::step fences before returning,
+    // including before publishing done/b_done during a restart. Lookahead
+    // shares only the immutable mmap; it owns a separate staging buffer.
+    static constexpr int row_blocks=width/32;
+    static constexpr size_t row_bytes=row_blocks*sizeof(QBlock);
     const QBlock* table=nullptr;
+    QBlock* device_tile=nullptr;
+    struct FreeHost { void operator()(QBlock* p) const { (void)hipHostFree(p); } };
+    std::unique_ptr<QBlock,FreeHost> tile;
+    bool direct=false;
+    void load_embedding(Model& model) {
+        const char* mode=std::getenv("NEMO_D13_EMBED");
+        if (!mode) {
+            ids=static_cast<int*>(global.reserve(tile_rows*sizeof(int)));
+            table=static_cast<const QBlock*>(global.get("token_embd.weight"));
+            return;
+        }
+        direct=std::string_view(mode)=="1";
+        if (!direct && std::string_view(mode)!="2") throw std::runtime_error("invalid NEMO_D13_EMBED");
+        table=static_cast<const QBlock*>(model.data("token_embd.weight"));
+        // Lookahead already locks this range for MTP. Also cover target-only.
+        if (!use_mtp && std::getenv("NEMO_LOCK_EMBED") && ::mlock(table,model.bytes("token_embd.weight")))
+            throw std::runtime_error("Nemo: cannot lock target embedding table");
+        void* host=nullptr;
+        HIP_OK(hipHostMalloc(&host,tile_rows*row_bytes,hipHostMallocPortable|hipHostMallocCoherent));
+        tile.reset(static_cast<QBlock*>(host));
+        device_tile=static_cast<QBlock*>(global.reserve(tile_rows*row_bytes));
+    }
+    void embed(const int* tokens,int n) {
+        if (!tile) {
+            HIP_OK(hipMemcpyAsync(ids,tokens,n*sizeof(int),hipMemcpyHostToDevice,stream));
+            embedding<false><<<dim3(12,n),256,0,stream>>>(table,ids,r);
+        } else {
+            if (n<1 || n>tile_rows) throw std::runtime_error("invalid embedding tile");
+            for (int i=0;i<n;++i) {
+                if (unsigned(tokens[i])>=vocab) throw std::runtime_error("invalid embedding ID");
+                std::memcpy(tile.get()+i*row_blocks,table+size_t(tokens[i])*row_blocks,row_bytes);
+            }
+            // Single-token path reads the coherent host tile like relay().
+            // For a full tile batch the transfer rather than issuing PCIe
+            // reads for every scale and code from the unpack kernel.
+            const bool mapped=direct && n==1;
+            if (!mapped) HIP_OK(hipMemcpyAsync(device_tile,tile.get(),n*row_bytes,hipMemcpyHostToDevice,stream));
+            embedding<true><<<dim3(12,n),256,0,stream>>>(mapped?tile.get():device_tile,nullptr,r);
+        }
+        HIP_OK(hipGetLastError());
+    }
     const float *read=nullptr, *gain=nullptr;
     const void* head=nullptr;
     Stage(Model& m, int d, int ctx): device(d), global(m,"",ctx) {
@@ -59,8 +105,7 @@ struct Stage {
         r=global.alloc(tile_rows*wide);
         scratch=global.alloc(scratch_words);
         auto* buf=global.alloc(tile_rows*wide);
-        if (!d) ids=static_cast<int*>(global.reserve(tile_rows*sizeof(int)));
-        if (!d) table=static_cast<const QBlock*>(global.get("token_embd.weight"));
+        if (!d) load_embedding(m);
         for (int i=cuts[d]; i<cuts[d+1]; ++i) blocks.push_back(std::make_unique<Block>(m,i,ctx,scratch,buf));
         if (d==3) {
             read=wide_read(global,"output_wide_read.weight"); gain=global.f32("output_norm.weight");
@@ -75,6 +120,7 @@ struct Stage {
     void select() { HIP_OK(hipSetDevice(device)); }
     ~Stage() {
         (void)hipSetDevice(device);
+        if (tile) (void)hipStreamSynchronize(stream); // also drain failed steps before releasing staging
         (void)hipStreamDestroy(stream);
     }
     // Pipelined speculation over GDP bank rings (stages 0..2 only).
@@ -191,8 +237,7 @@ struct Stage {
     int step(const int* tokens, int pos, int n, float* input, float* output, bool last, int thinking=0) {
         auto s=stream;
         if (!device) {
-            HIP_OK(hipMemcpyAsync(ids,tokens,n*sizeof(int),hipMemcpyHostToDevice,s));
-            embedding<<<dim3(12,n),256,0,s>>>(table,ids,r);
+            embed(tokens,n);
             visual.overlay(r,pos,n,3,s);
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"embed",-1,r+t*wide,wide,s);
         } else move_rows(r,input,size_t(n)*wide,hipMemcpyHostToDevice,s);
