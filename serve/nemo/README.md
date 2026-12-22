@@ -53,6 +53,15 @@ runs use `--decode-plan mi50`. The plan is process-wide and independent of
 `mi50`. Startup then requires `READY mi50` or `READY <profile> mi50`, and
 `/health` and the `engine` object in `/metrics` report `"decode_plan": "mi50"`.
 
+The MI50 plan overlaps the sparse DSA index path with K/V/Q projection
+on the existing MoE fork and stages per-head GDP inputs in shared memory.
+For unfiltered unit-temperature draws a split-head DMA reduction may certify
+the original CDF choice; uncertified draws reuse the same scores and seed.
+Check `local step=… front=…` and `unit direct=… fallback=…` at orderly
+`NEMO_CHAIN_TIMES=1` lab teardown for actual exposure. These counters include
+warmup/discarded kernel work or sampler attempts, not user-visible tokens.
+Changing the plan requires a process restart, not an in-session toggle.
+
 For diagnostic runs use explicit `--engine` and `--model` instead.
 
 ```json

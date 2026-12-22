@@ -11,6 +11,14 @@ int main(int argc,char** argv) try {
     nemo::Session session(model,ctx);
     session.warmup();
     nemo::serve(session);
+    if (session.time_chain) {
+        size_t local=0,early=0;
+        for (auto& stage:session.stages) for (auto& b:stage->blocks) {
+            if (b->gdp) local+=b->gdp->local_runs;
+            early+=b->early_runs;
+        }
+        std::cerr<<"local step="<<local<<" front="<<early<<"\n";
+    }
     // Q answered: release ~15 GiB per GPU and the model mapping through process
     // exit (KFD reclaims them) instead of seconds of explicit frees. Lab timing
     // reports print from destructors, so keep the orderly path for them.

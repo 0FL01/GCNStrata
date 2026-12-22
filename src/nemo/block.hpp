@@ -92,6 +92,8 @@ struct Block {
     std::unique_ptr<Residual> mixer, ffn;
     const float *sc_read=nullptr, *sc_gain=nullptr;
     float *x, *y, *shortcut;
+    std::unique_ptr<dsa_detail::Front> front;
+    size_t early_runs=0;
     Block(Model& m, int i, int ctx, float* scratch, float* buf): idx(i), l(m,"blk."+std::to_string(i)+".",ctx,scratch) {
         x=buf; y=x+tile_rows*width; shortcut=y+tile_rows*width;
         const auto spec=architecture::graph.blocks[i];
@@ -105,6 +107,7 @@ struct Block {
                 sc_read=wide_read(l,"moe_sc_read.weight"); sc_gain=l.f32("moe_sc_norm.weight");
             }
         }
+        if (dsa && moe && mi50_plan()) front=std::make_unique<dsa_detail::Front>(l);
         if (dense || moe) ffn=std::make_unique<Residual>(l,"ffn");
     }
     // Single-token path with deferred residual updates: each update is folded
@@ -112,15 +115,23 @@ struct Block {
     void step(float* r, int pos, hipStream_t s, Fork* fork, Pending& p) {
         if (mixer) {
             pending_norm(r,p,mixer->read,mixer->gain,x,moe?sc_read:nullptr,moe?sc_gain:nullptr,shortcut,s);
+            const bool early=front && pos>=dsa_detail::top;
             if (moe) {
                 HIP_OK(hipGetLastError());
                 HIP_OK(hipEventRecord(fork->ready,s));
                 HIP_OK(hipStreamWaitEvent(fork->stream,fork->ready,0));
+                if (early) {
+                    ++early_runs;
+                    dsa->branch(x,pos,fork->stream);
+                    HIP_OK(hipGetLastError());
+                    HIP_OK(hipEventRecord(front->cached,fork->stream));
+                }
                 moe->route(shortcut,fork->stream);
                 HIP_OK(hipGetLastError());
                 HIP_OK(hipEventRecord(fork->done,fork->stream));
             }
             if (gdp) gdp->run(x,y,pos,s);
+            else if (early) dsa->run_front(x,y,pos,*front,s);
             else dsa->run(x,y,pos,s);
             HIP_OK(hipGetLastError());
             p={y,nullptr,mixer->write,mixer->retain};
