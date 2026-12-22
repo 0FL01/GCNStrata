@@ -2,8 +2,9 @@
 #include "memory.hpp"
 
 namespace nemo {
+template<bool gathered>
 __global__ void embedding(const QBlock* table, const int* ids, float* r) {
-    const QBlock* row=table+size_t(ids[blockIdx.y])*(width/32);
+    const QBlock* row=table+size_t(gathered ? blockIdx.y : ids[blockIdx.y])*(width/32);
     r+=blockIdx.y*wide;
     int i = blockIdx.x * 256 + threadIdx.x;
     float v = __half2float(row[i/32].d) * row[i/32].q[i%32];
