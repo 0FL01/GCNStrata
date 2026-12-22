@@ -266,6 +266,7 @@ struct DraftHead {
     std::vector<int> lex;
     std::vector<unsigned char> inlex;
     int foreign=window;
+    int frozen=-1; // D13: the window at the verdict, if commits run concurrently
     void note(const int* ids, int n) {
         for (int i=0;i<n;++i) {
             if (ids[i]<0 || ids[i]>=vocab || !inlex[ids[i]]) foreign=window;
@@ -334,7 +335,7 @@ struct DraftHead {
     int project(const float* hidden, hipStream_t source) {
         HIP_OK(hipMemcpyAsync(pinned,hidden,width*4,hipMemcpyDeviceToHost,source));
         HIP_OK(hipStreamSynchronize(source));
-        const bool full=restart || foreign>0;
+        const bool full=restart || (frozen<0 ? foreign : frozen)>0;
         const int n=full ? count[0] : small;
         constexpr int order[parts]={0,3,1,2}; // host parts load their input first
         for (int i:order) {

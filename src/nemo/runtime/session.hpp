@@ -1,11 +1,13 @@
 #pragma once
 #include "../graph.hpp"
 #include <fstream>
+#include "flow.hpp"
 namespace nemo {
 #include "../pinned_alloc.hpp"
 using Tokens = std::vector<int>;
 #include "../state/checkpoint.hpp"
 #include "speculation.hpp"
+#include "flow_ops.hpp"
 // Lab-only, in-process SHA-256 via Linux AF_ALG. No files or raw state IPC.
 const bool state_test=[] {
     const char* p=std::getenv("NEMO_STATE_TEST");
@@ -116,8 +118,26 @@ struct Session : CommittedState, SpeculativeSlots {
         HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),words*4+extra,hipHostMallocPortable));
         cdf_host=reinterpret_cast<double*>(pinned+words);
         if (draft || state_test) previous=pinned+3*batch*wide;
+        if (const char* value=std::getenv("NEMO_D13_PIPE")) {
+            const std::string_view mode=value;
+            if (mode!="1" && mode!="late") throw std::runtime_error("invalid NEMO_D13_PIPE");
+            if (!pipe3 || !mi50_plan() || profile!=Profile::Off)
+                throw std::runtime_error("NEMO_D13_PIPE requires MTP, the mi50 plan and profile off");
+            flow_ops=std::make_unique<FlowOps>(*this);
+            flow=std::make_unique<d13::Flow<FlowOps>>(*flow_ops,mode=="late");
+            std::cerr<<"d13 pipe="<<mode<<'\n';
+        }
     }
+    // D13 lab only, null by default. Workers stop before anything they use.
+    std::unique_ptr<FlowOps> flow_ops;
+    std::unique_ptr<d13::Flow<FlowOps>> flow;
+    void decode_flow(int id,bool ranked);
     ~Session() {
+        if (flow) {
+            flow->shutdown();
+            if (time_chain) flow->report(std::cerr);
+            flow.reset();
+        }
         std::cerr<<"GD checks="<<checks<<" dis="<<dis<<" wins="<<wins<<" kept="<<kept<<" alt_ms="<<alt_t/std::max(1,wins)<<"\n";
         if (pinned) (void)hipHostFree(pinned);
         if (time_chain && rsn) std::cerr<<"pipe3 restart n="<<rsn<<" x: S0 "<<rs[0]/rsn<<" S1 "<<rs[1]/rsn<<" S2 "<<rs[2]/rsn<<" S3 "<<rs[3]/rsn<<" head "<<rs[4]/rsn<<" total "<<rs[5]/rsn<<'\n';
@@ -176,6 +196,7 @@ struct Session : CommittedState, SpeculativeSlots {
         return phase;
     }
     void discard() {
+        if (flow) flow->halt(int(tokens.size())-1);
         phase_prefix=0;
         phase=0;
         if (pipe3) for (int d=0;d<3;++d) stages[d]->flush_spec();
@@ -288,4 +309,5 @@ struct Session : CommittedState, SpeculativeSlots {
 
 #include "prefill.hpp"
 #include "decode.hpp"
+#include "decode_flow.hpp"
 } // namespace nemo

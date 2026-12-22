@@ -81,6 +81,7 @@ void serve(Session& session) {
         // V count LF, then count little-endian (int32 position, float32[3072]) records.
         // Only the trusted adapter writes this pipe. Fail closed on framing errors.
         if (cmd=="M" && end(in) && prompt_ready && ram.limit) {
+            if (session.flow) session.flow->quiet(int(session.tokens.size())-1);
             std::cout<<"RAM "<<ram.source<<' '<<ram.lcp<<' '<<reused<<' '<<session.tokens.size()-reused
                      <<' '<<long(ram.save_ms*1000)<<' '<<long(ram.restore_ms*1000)<<' '<<long(replay_ms*1000)
                      <<' '<<ram.used<<' '<<ram.evicted<<' '<<ram.expired<<' '<<ram.pressure<<' '<<ram.alloc_failures<<std::endl;
@@ -119,7 +120,8 @@ void serve(Session& session) {
             std::cout<<"OK "<<count<<std::endl;
             continue;
         }
-        if (state_test && session.profile==Profile::Off && (cmd=="SW" || cmd=="SL") && pending.empty()) {
+        // Lab snapshots describe Pipe3's in-flight banks, not the D13 pipeline's.
+        if (state_test && session.profile==Profile::Off && !session.flow && (cmd=="SW" || cmd=="SL") && pending.empty()) {
             std::string key, ids;
             const bool load=cmd=="SL";
             bool ok=(in>>key>>ids) && end(in) && (load || prompt_ready) &&

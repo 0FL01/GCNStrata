@@ -5,6 +5,7 @@ Layout committed() {return {*this};}
 template<class F> void history(F fn) {committed().history(fn);}
 
 std::string state_digest(bool draft_only=false) {
+    if (flow) flow->quiet(int(tokens.size())-1);
     struct FD { int fd; ~FD() { if (fd>=0) ::close(fd); } };
     sockaddr_alg addr{AF_ALG,"hash",0,0,"sha256"};
     FD alg{::socket(AF_ALG,SOCK_SEQPACKET|SOCK_CLOEXEC,0)};
@@ -67,6 +68,7 @@ std::string state_digest(bool draft_only=false) {
 void save(bool parking=false) {
     int pos=int(tokens.size());
     if (!pos || (!snapshots.empty() && snapshots.back().pos==pos)) return;
+    if (flow) flow->quiet(pos-1);
     // The temporary parking tip must not evict the planned rewind point.
     if (!parking && snapshots.size()==6) {
         if (early_anchor && snapshots.front().pos==early_anchor)

@@ -18,6 +18,7 @@ inline void Session::resolve(int pos, bool hit, bool recover) {
 
 inline void Session::decode(int id,bool ranked) {
     if (!pipe3) return forward(&id,1); // target oracle or unsplit tracer
+    if (flow) return decode_flow(id,ranked); // NEMO_D13_PIPE lab
     const int pos=int(tokens.size());
     // Only the verified ID and its direct child can enter stage 1 here.
     // Even on a sibling win the rejected primary is not the child's parent.
