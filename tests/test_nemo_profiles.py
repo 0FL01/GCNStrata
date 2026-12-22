@@ -136,7 +136,7 @@ for line in sys.stdin:
 
     def test_research_loop(self):
         spaces = set()
-        for loop in (None, 'shadow', 'replay', 'reroute', 'fixed', 'memory', 'evidence'):
+        for loop in (None, 'shadow', 'replay', 'reroute', 'fixed', 'memory', 'deep'):
             with patch.dict(os.environ, {'NEMO_LOOP': loop} if loop else {}):
                 engine = self.start('t2')
             self.assertTrue(engine.bind_space(bytes(32)))

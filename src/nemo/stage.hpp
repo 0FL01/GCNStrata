@@ -160,16 +160,12 @@ struct Stage {
     // Memory only, tile scratch: the GDP output and one flag per row.
     float* readout=nullptr;
     int* bounded=nullptr;
-    // Evidence only. Owned by Session, which has read every verified ID up to
-    // the end of a tile before stage 1 sees it; a draft row looks up the marks
-    // before itself.
-    const loop::Evidence* evidence=nullptr;
     void configure_loop(loop::Mode mode,const loop::Exit& exit,int ctx) {
         if(mode==loop::Mode::Off) return;
         select();
         loop_mode=mode;
-        // Fixed, Exit, Memory and Evidence use T2's entry and first_out from configure_depth.
-        if(mode!=loop::Mode::Fixed && mode!=loop::Mode::Exit && mode!=loop::Mode::Memory && mode!=loop::Mode::Evidence)
+        // Fixed, Exit, Memory and Deep use T2's entry and first_out from configure_depth.
+        if(mode!=loop::Mode::Fixed && mode!=loop::Mode::Exit && mode!=loop::Mode::Memory && mode!=loop::Mode::Deep)
             first_mix=global.alloc(tile_rows*moe_detail::latent);
         if(mode==loop::Mode::Memory) {
             readout=global.alloc(tile_rows*width);
@@ -286,17 +282,17 @@ struct Stage {
         auto& b=*blocks.front();
         auto& moe=*b.moe;
         const bool held=loop_mode==loop::Mode::Fixed || readout, gated=loop_mode==loop::Mode::Exit;
+        const bool deep=loop_mode==loop::Mode::Deep;
         for(int t=0;t<n;) {
             age=controls.age(age,tokens[t]);
             const int start=age;
             const bool late=start>64;
-            // A late segment lies within one THINK, where the mark is constant.
-            const bool rest=late && evidence && evidence->repeated(pos+t);
+            const bool rest=deep && loop::shallow(start);
             float* entry=rest ? nullptr : this->entry; // null is T1
             int end=t+1;
             while(end<n) {
                 int next=controls.age(age,tokens[end]);
-                if((next>64)!=late) break;
+                if((next>64)!=late || (deep && loop::shallow(next)!=rest)) break;
                 age=next;
                 ++end;
             }
@@ -326,16 +322,17 @@ struct Stage {
                 if(held) held_probe(pos+t,start,count);
                 const float* primary=held ? first_out : route;
                 const float* probe=held ? route : first_out;
-                if(evidence) loop_response<<<count,256,0,stream>>>(primary,probe,start,0.5f,visits+pos+t);
+                if(deep) loop_response<<<count,256,0,stream>>>(primary,probe,start,0.5f,visits+pos+t);
                 route_response<<<count*width/256,256,0,stream>>>(row,primary,probe,b.ffn->write,0.5f);
                 HIP_OK(hipGetLastError());
             }
             if(visits) {
                 if(late) {
                     if(gated) conditional_exit(row,pos+t,start,count);
-                    else if(rest) loop_rest<<<(count+255)/256,256,0,stream>>>(start,count,visits+pos+t);
-                    else if(!held && !evidence) revisit(row,pos+t,start,count);
-                    HIP_OK(hipGetLastError());
+                    else if(rest) {
+                        loop_rest<<<(count+255)/256,256,0,stream>>>(start,count,visits+pos+t);
+                        HIP_OK(hipGetLastError());
+                    } else if(!held && !deep) revisit(row,pos+t,start,count);
                 } else HIP_OK(hipMemsetAsync(visits+pos+t,0,size_t(count)*sizeof(loop::Visit),stream));
             }
             t=end;

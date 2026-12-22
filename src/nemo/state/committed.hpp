@@ -4,7 +4,7 @@ using Layout=StateLayout<Session>;
 Layout committed() {return {*this};}
 template<class F> void history(F fn) {committed().history(fn);}
 
-std::string state_digest(bool draft_only=false) {
+std::string state_digest(bool draft_only=false, bool include_recipe=true) {
     struct FD { int fd; ~FD() { if (fd>=0) ::close(fd); } };
     sockaddr_alg addr{AF_ALG,"hash",0,0,"sha256"};
     FD alg{::socket(AF_ALG,SOCK_SEQPACKET|SOCK_CLOEXEC,0)};
@@ -38,7 +38,7 @@ std::string state_digest(bool draft_only=false) {
         // GDP before KV, independent of physical partition boundaries.
         add(&pos,sizeof(pos));
         if(profile!=Profile::Off) {
-            add(digest_recipe.c_str(),digest_recipe.size()+1);
+            if (include_recipe) add(digest_recipe.c_str(),digest_recipe.size()+1);
             const int age=think_phase();
             add(&age,sizeof(age));
         }

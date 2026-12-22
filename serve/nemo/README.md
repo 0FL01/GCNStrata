@@ -72,13 +72,16 @@ effort step length and its angular displacement **before** RMS gain. These are
 not bounds on the expanded write. Held route, gain 0.5 and all ten counters are those
 of `fixed` and directly comparable, except that `capped` counts shortened rows.
 
-`NEMO_LOOP=evidence` runs each thought as shipped `t2` or exact `t1`. It is `t1`
-if more than half of the IDs in the latest tool results end a run of eight IDs
-that already occurred in the context, and `t2` after anything newer, including
-every user message. Only control IDs and exact ID runs count; the rule does not
-know success from failure and ends nothing. `open` counts rows with a `t2`
-response, `capped` rows that ran as `t1`, `mismatched` also covers that choice,
-and `rel_*` and `dose_mean_ppm` include the `t1` rows as zero.
+`NEMO_LOOP=deep` runs every thought as exact `t1` through its first 2048 IDs and
+as shipped `t2` from there until it closes. The count is the THINK age both
+profiles already use, so nothing before the thought affects it and there is no
+new state. While no thought in the context is longer, target and MTP state must
+equal `t1`. Compare `D0` (target without the recipe string, including age)
+and `J` (draft) on the same tokens. `D0` is a state-test diagnostic only on
+`t1` and `deep`; `D` still hashes the recipe. No forced stop or correctness label. `open` counts rows with a `t2` response, `capped` late rows
+that ran as `t1`, `mismatched` also covers that choice, and `rel_*` and
+`dose_mean_ppm` include the `t1` rows as zero. A request with `open` 0 had no measured new correction;
+previously cached rows can still influence it.
 
 `NEMO_LOOP=exit` splits T2's correction into the same experts on the shifted
 input (held) and the change of route on top of it (route), each with its own

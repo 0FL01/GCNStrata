@@ -86,7 +86,7 @@ __global__ void loop_flags(const int* flags,int n,loop::Visit* visits) {
     const int i=blockIdx.x*256+threadIdx.x;
     if(i<n) visits[i].flags=flags[i];
 }
-// NEMO_LOOP=evidence: these rows ran as T1.
+// NEMO_LOOP=deep: these rows ran as T1.
 __global__ void loop_rest(int age,int n,loop::Visit* visits) {
     const int i=blockIdx.x*256+threadIdx.x;
     if(i<n) visits[i]={age+i,loop::capped,0.f,0.f};

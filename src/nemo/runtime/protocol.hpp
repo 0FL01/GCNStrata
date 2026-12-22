@@ -103,8 +103,7 @@ void serve(Session& session) {
             auto& stage=*session.stages[1];
             const auto visits=stage.visited(reused,int(session.tokens.size())-reused);
             auto x=loop::summarize(stage.global.model.think,session.tokens,visits,reused,ram.completed);
-            if(session.loop_mode==loop::Mode::Evidence)
-                x.mismatched+=loop::misplaced(stage.global.model.think,session.tokens,visits,reused);
+            if(session.loop_mode==loop::Mode::Deep) x.mismatched+=loop::misplaced(visits);
             std::cout<<"LOOP "<<loop::label(session.loop_mode)<<' '<<x.rows<<' '<<x.output<<' '<<x.open<<' '<<x.capped
                      <<' '<<x.switched<<' '<<x.mismatched<<' '<<x.rel_p50<<' '<<x.rel_p90<<' '<<x.dose
                      <<' '<<x.switch_energy;
@@ -184,6 +183,12 @@ void serve(Session& session) {
         }
         if (state_test && cmd=="D" && end(in) && pending.empty() && !session.tokens.empty()) {
             std::cout<<session.state_digest()<<std::endl;
+            continue;
+        }
+        // Numerical comparison across recipes only. Never a cache key or a replacement for D.
+        if (state_test && cmd=="D0" && end(in) && pending.empty() && !session.tokens.empty() &&
+            (session.profile==Profile::T1 || session.loop_mode==loop::Mode::Deep)) {
+            std::cout<<session.state_digest(false,false)<<std::endl;
             continue;
         }
         if (state_test && cmd=="J" && session.draft && end(in) && pending.empty() && !session.tokens.empty()) {

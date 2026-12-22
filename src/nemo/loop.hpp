@@ -13,7 +13,6 @@
 #include <charconv>
 #include <cmath>
 #include <cstddef>
-#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <sstream>
@@ -39,9 +38,9 @@ namespace nemo::loop {
 // Memory:  Fixed with another input direction and nothing else: this token's
 //          own GDP readout instead of the effort vector, turned by no more than
 //          the effort step would have turned the same input (see turn).
-// Evidence: no new arithmetic. Each thought is shipped T2 or exact T1, by
-//          whether the last tool results told the model anything new.
-enum class Mode { Off, Shadow, Replay, Reroute, Fixed, Exit, Memory, Evidence };
+// Deep:    no new arithmetic. Every thought starts as exact T1; only one the
+//          model keeps open past onset IDs continues as shipped T2.
+enum class Mode { Off, Shadow, Replay, Reroute, Fixed, Exit, Memory, Deep };
 inline const char* label(Mode mode) {
     switch(mode) {
         case Mode::Shadow: return "shadow";
@@ -50,13 +49,13 @@ inline const char* label(Mode mode) {
         case Mode::Fixed: return "fixed";
         case Mode::Exit: return "exit";
         case Mode::Memory: return "memory";
-        case Mode::Evidence: return "evidence";
+        case Mode::Deep: return "deep";
         default: return "off";
     }
 }
 inline Mode read(const char* value) {
     if(!value) return Mode::Off;
-    for(Mode mode:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Evidence})
+    for(Mode mode:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Deep})
         if(std::string_view(value)==label(mode)) return mode;
     throw std::runtime_error("invalid NEMO_LOOP");
 }
@@ -87,8 +86,8 @@ NEMO_LOOP_FN inline float ramp(int age) {
 // ramp is in the input step), flags = 0. D11 reported the applied response:
 // compare it with dose, rel is twice that. Do not compare these ratios with
 // those of the post modes, which are measured before the expansion.
-// Evidence: rel and dose likewise, but of shipped T2's rerouted probe. Rows that
-// ran as T1 have both zero and capped set.
+// Deep: rel and dose likewise, but of shipped T2's rerouted probe. Late rows up
+// to onset ran as T1: both zero, capped set.
 // Exit: rel and switched describe T2's whole ungated response, also expanded;
 // dose = |written correction|/|primary|; capped = a gain at its bound.
 // Memory: rel and dose exactly as in Fixed; capped = the readout was shortened
@@ -97,95 +96,12 @@ struct Visit { int age, flags; float rel, dose; };
 constexpr int capped=1, switched=2;
 static_assert(sizeof(Visit)==16);
 
-// Which thoughts follow a tool result that only repeats the context. A fold over
-// the IDs alone: control IDs delimit the results, their content is compared by
-// exact ID runs and never interpreted, so there is no notion of a command, a
-// language, success or failure. An ID of a result is repeated if the run of
-// gram IDs ending there occurred anywhere earlier in the context, the model's
-// own thoughts and arguments included. A run never reaches back over the
-// opening ID, so short status lines compare whole. Consecutive results (parallel
-// calls) are judged together; more than half repeated means nothing new. A user
-// message is always new. The same failure twice and the same success twice both
-// count as repeated: either way the last action taught the model nothing.
-//
-// Only the closing control ID of a result or user message sets a mark, and only
-// outside THINK. So a thought is never split, and a late draft row never needs
-// a mark that its own, still unverified ID would set.
-class Evidence {
-public:
-    static constexpr int gram=8;
-    struct Mark { int from; bool repeated; long seen, total; };
-    void reset() {
-        if(!count) return;
-        std::fill(slots.begin(),slots.end(),0);
-        fresh.clear(); marks.clear();
-        used=0; count=age=0; previous=-1; open=false; seen=total=0;
-        std::fill(last,last+gram,-1);
-    }
-    template<class Ids> void read(const Ids& ids,int id) {
-        age=ids.age(age,id);
-        if(age && open) close(); // not a rendered result; keep its runs only
-        const bool opens=!age && !open && id==ids.results;
-        if(opens) {
-            if(previous!=ids.results_end) seen=total=0;
-            open=true;
-            std::fill(last,last+gram,id);
-        } else {
-            std::copy(last+1,last+gram,last);
-            last[gram-1]=id;
-            if(!open) add(key());
-            else {
-                fresh.push_back(key());
-                if(id==ids.results_end) {
-                    for(uint64_t k:fresh) seen+=slots[slot(k)]!=0;
-                    total+=long(fresh.size());
-                    close();
-                    marks.push_back({count,seen*2>total,seen,total});
-                }
-            }
-        }
-        if(!age && !open && id==ids.user) marks.push_back({count,false,0,0});
-        previous=id;
-        ++count;
-    }
-    size_t size() const { return size_t(count); }
-    const std::vector<Mark>& boundaries() const { return marks; }
-    bool repeated(int pos) const {
-        for(auto m=marks.rbegin();m!=marks.rend();++m) if(m->from<=pos) return m->repeated;
-        return false;
-    }
-private:
-    std::vector<uint64_t> slots=std::vector<uint64_t>(1<<16), fresh; // open addressing, 0 is free
-    std::vector<Mark> marks;
-    size_t used=0;
-    long seen=0, total=0;
-    int last[gram]={-1,-1,-1,-1,-1,-1,-1,-1}, count=0, age=0, previous=-1;
-    bool open=false;
-    uint64_t key() const {
-        uint64_t h=0;
-        for(int id:last) { h=(h^uint32_t(id))*0x9E3779B97F4A7C15ull; h^=h>>29; }
-        return h ? h : 1;
-    }
-    size_t slot(uint64_t k) const {
-        size_t i=k&(slots.size()-1);
-        while(slots[i] && slots[i]!=k) i=(i+1)&(slots.size()-1);
-        return i;
-    }
-    void add(uint64_t k) {
-        const size_t i=slot(k);
-        if(slots[i]) return;
-        slots[i]=k;
-        if(++used*2<=slots.size()) return;
-        std::vector<uint64_t> old(slots.size()*2);
-        old.swap(slots);
-        for(uint64_t x:old) if(x) slots[slot(x)]=x;
-    }
-    void close() {
-        for(uint64_t k:fresh) add(k);
-        fresh.clear();
-        open=false;
-    }
-};
+// Deep: age through which this thought uses T1. Length is observable, not
+// proof of difficulty. No T2 row in this thought can cause the first switch;
+// previous thoughts can still influence it via the committed prefix.
+constexpr int onset=2048;
+static_assert(onset>=hold);
+inline bool shallow(int age) { return age>hold && age<=onset; }
 
 // Memory's expert input. p is what the experts read in the first visit, m the
 // step the GDP write adds to it, s the effort step. Clamp the orthogonal
@@ -289,7 +205,7 @@ inline std::string recipe(Mode mode,const Exit& exit={}) {
     if(mode==Mode::Shadow) return "12:12:1:0:0:steer:-1";
     if(mode==Mode::Fixed) return "12:12:2:1:0.5:held1:steer:-1";
     if(mode==Mode::Memory) return "12:12:2:1:0.5:held1:memory1:steer:-1";
-    if(mode==Mode::Evidence) return "12:12:2:1:0.5:evidence1:"+std::to_string(Evidence::gram)+":steer:-1";
+    if(mode==Mode::Deep) return "12:12:2:1:0.5:onset"+std::to_string(onset)+":steer:-1";
     std::ostringstream out;
     out<<"12:12:2:post-"<<label(mode)<<"1:"<<gain<<':'<<quiet<<':'<<limit<<":steer:-1";
     return out.str();
@@ -339,20 +255,11 @@ Summary summarize(const Ids& ids,const std::vector<int>& tokens,const std::vecto
     return out;
 }
 
-// Evidence only: late THINK rows that ran in the other profile than the
-// committed IDs imply. Added to mismatched.
-template<class Ids>
-long misplaced(const Ids& ids,const std::vector<int>& tokens,const std::vector<Visit>& visits,int reused) {
-    if(reused<0 || size_t(reused)>tokens.size() || visits.size()!=tokens.size()-reused)
-        throw std::runtime_error("invalid loop range");
-    Evidence evidence;
+// Deep only: rows that ran in the other profile than their age implies. Added to
+// mismatched, where summarize has checked the ages against the committed IDs.
+inline long misplaced(const std::vector<Visit>& visits) {
     long out=0;
-    int age=0;
-    for(int i=0;i<int(tokens.size());++i) {
-        evidence.read(ids,tokens[i]);
-        age=ids.age(age,tokens[i]);
-        if(i>=reused && age>hold) out+=bool(visits[i-reused].flags&capped)!=evidence.repeated(i);
-    }
+    for(const Visit& v:visits) out+=bool(v.flags&capped)!=shallow(v.age);
     return out;
 }
 
