@@ -41,11 +41,13 @@ __global__ void row_norm(const float* x, const float* gain, float* out, float* r
     const int off = blockIdx.x*width;
     rms(x + off, gain, out + off, sums, residual ? residual + off : nullptr);
 }
+
 } // namespace mtp_detail
 
 struct MTP {
     DSA dsa;
     MoE moe;
+    size_t forked_runs = 0;
     const void *proj;
     const float *eg, *hg, *attn_gain, *sc_gain, *ffn_gain, *head_gain;
     float *cat, *r, *x, *shortcut, *y, *work;
@@ -67,7 +69,7 @@ struct MTP {
         work = l.workspace(tile_rows*3*width);
     }
 
-    void step(const float* hidden, const float* embed, int pos, bool predict, hipStream_t s) {
+    void step(const float* hidden, const float* embed, int pos, bool predict, hipStream_t s, Fork* fork = nullptr) {
         using namespace mtp_detail;
         pair_norm<<<2,256,0,s>>>(embed, hidden, eg, hg, cat);
         q8(proj, cat, r, 2*width, width, s);
@@ -77,9 +79,22 @@ struct MTP {
         // Router and latent experts see the pre-attention shortcut; only the
         // shared expert sees the post-attention FFN input.
         row_norm<<<1,256,0,s>>>(r, sc_gain, shortcut, nullptr);
+        // Preserve the actual MTP kernels: split_norm changes which square
+        // rounds first on gfx906, and the target's index_front is not the
+        // draft's FP16 store. Only overlap the independent expert work.
+        if (fork) {
+            ++forked_runs;
+            HIP_OK(hipGetLastError());
+            HIP_OK(hipEventRecord(fork->ready, s));
+            HIP_OK(hipStreamWaitEvent(fork->stream, fork->ready, 0));
+            moe.route(shortcut, fork->stream);
+            HIP_OK(hipGetLastError());
+            HIP_OK(hipEventRecord(fork->done, fork->stream));
+        }
         dsa.run(x, y, pos, s);
         row_norm<<<1,256,0,s>>>(y, ffn_gain, x, r);
-        moe.run(shortcut, x, y, s);
+        if (fork) moe.finish(x, y, s, fork->done);
+        else moe.run(shortcut, x, y, s);
         row_norm<<<1,256,0,s>>>(y, head_gain, x, r);
     }
 
