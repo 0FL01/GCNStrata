@@ -238,13 +238,19 @@ __device__ __forceinline__ Quad blend4(Quad x, Quad u, float keep, float lw2) {
         blend_coeff(x[3], u[3], keep, lw2)
     };
 }
+// D12 amude ISA (c1a233f6), all six wide_norm/update_norm variants:
+// the compiler contracts the first two products differently on stripes
+// 4,6,8,10. Pin which product rounds first even when four lanes share a thread.
+__device__ __forceinline__ float dot3(WideCoeff rd, float x0, float x1, float x2, int stripe) {
+    const bool swapped = stripe >= 4 && !(stripe & 1);
+    const float pair = swapped ? fmaf(rd.c[1], x1, rd.c[0]*x0) : fmaf(rd.c[0], x0, rd.c[1]*x1);
+    return fmaf(rd.c[2], x2, pair);
+}
 __device__ __forceinline__ Quad dot3_4(WideCoeff rd, Quad x0, Quad x1, Quad x2) {
-    return Quad{
-        rd.c[0] * x0[0] + rd.c[1] * x1[0] + rd.c[2] * x2[0],
-        rd.c[0] * x0[1] + rd.c[1] * x1[1] + rd.c[2] * x2[1],
-        rd.c[0] * x0[2] + rd.c[1] * x1[2] + rd.c[2] * x2[2],
-        rd.c[0] * x0[3] + rd.c[1] * x1[3] + rd.c[2] * x2[3]
-    };
+    Quad z;
+#pragma unroll
+    for (int c=0; c<4; ++c) z[c]=dot3(rd,x0[c],x1[c],x2[c],threadIdx.x >> 6);
+    return z;
 }
 __device__ __forceinline__ Quad scale4(Quad a, float inv, Quad g) {
     return Quad{
@@ -461,7 +467,7 @@ wide_norm_split256(const float* __restrict__ r, WideCoeff rd, const float* __res
     float ss = 0;
 #pragma unroll
     for (int j = 0; j < 12; ++j) {
-        a[j] = coeff.c[0] * lr[j][0] + coeff.c[1] * lr[j][1] + coeff.c[2] * lr[j][2];
+        a[j] = dot3(coeff, lr[j][0], lr[j][1], lr[j][2], j);
         ss += a[j] * a[j];
     }
     ss = d13_wave_sum(ss);
@@ -521,7 +527,7 @@ update_norm_split256(const float* __restrict__ r_src, float* __restrict__ r_dst,
         const float x0 = blend_coeff(lr[j][0], v, bc.keep[0], bc.lw2[0]);
         const float x1 = blend_coeff(lr[j][1], v, bc.keep[1], bc.lw2[1]);
         const float x2 = blend_coeff(lr[j][2], v, bc.keep[2], bc.lw2[2]);
-        a[j] = coeff.c[0] * x0 + coeff.c[1] * x1 + coeff.c[2] * x2;
+        a[j] = dot3(coeff, x0, x1, x2, j);
         ss += a[j] * a[j];
     }
     ss = d13_wave_sum(ss);
@@ -564,10 +570,10 @@ wide_norm_inplace256(const float* __restrict__ r, WideCoeff rd, const float* __r
 #pragma unroll
     for (int j = 0; j < 12; ++j) {
         const float x0 = lr[j][0], x1 = lr[j][1], x2 = lr[j][2];
-        a[j] = rd.c[0] * x0 + rd.c[1] * x1 + rd.c[2] * x2;
+        a[j] = dot3(rd, x0, x1, x2, j);
         ss += a[j] * a[j];
         if constexpr (Dual) {
-            b[j] = sc_rd.c[0] * x0 + sc_rd.c[1] * x1 + sc_rd.c[2] * x2;
+            b[j] = dot3(sc_rd, x0, x1, x2, j);
             sc += b[j] * b[j];
         }
     }
@@ -626,10 +632,10 @@ update_norm_inplace256(float* __restrict__ r, const float* __restrict__ u, const
         const float x1 = blend_coeff(lr[j][1], v, bc.keep[1], bc.lw2[1]);
         const float x2 = blend_coeff(lr[j][2], v, bc.keep[2], bc.lw2[2]);
         r[i] = x0; r[i + width] = x1; r[i + 2 * width] = x2;
-        a[j] = rd.c[0] * x0 + rd.c[1] * x1 + rd.c[2] * x2;
+        a[j] = dot3(rd, x0, x1, x2, j);
         ss += a[j] * a[j];
         if constexpr (Dual) {
-            b[j] = sc_rd.c[0] * x0 + sc_rd.c[1] * x1 + sc_rd.c[2] * x2;
+            b[j] = dot3(sc_rd, x0, x1, x2, j);
             sc += b[j] * b[j];
         }
     }
