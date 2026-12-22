@@ -184,6 +184,8 @@ class Engine:
             reply = bytearray()
             # M can contain twelve 64-bit counters, L twenty-two small ones; other replies are short.
             limit = 256 if command in (b'M\n', b'L\n') else 128
+            if command.startswith((b"H ", b"B ")) and self.loop in ("ready", "ready-shadow"):
+                limit = 512  # single measured thought or 16-ID branch
             while True:
                 wait()
                 chunk = os.read(fd, limit - len(reply))
