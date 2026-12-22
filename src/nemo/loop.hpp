@@ -8,7 +8,8 @@
 // shared FFN, route and steering included), so it sees this block's own output.
 // Fixed is not a post mode: it is shipped T2 with the primary's route held.
 // Exit is not a post mode either: it splits T2's own correction (see Exit).
-// GDP, retain and shared FFN never repeat, and no mode adds committed state.
+// GDP, retain and shared FFN never repeat. Only Steady adds committed data: two
+// doubles per position in block 12's append-only cache, handled like a KV row.
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -40,7 +41,9 @@ namespace nemo::loop {
 //          the effort step would have turned the same input (see turn).
 // Deep:    no new arithmetic. Every thought starts as exact T1; only one the
 //          model keeps open past onset IDs continues as shipped T2.
-enum class Mode { Off, Shadow, Replay, Reroute, Fixed, Exit, Memory, Deep };
+// Steady:  no second visit at all. T1 with a dose that answers what the blocks
+//          below it read, instead of the same shift for every token (see steady).
+enum class Mode { Off, Shadow, Replay, Reroute, Fixed, Exit, Memory, Deep, Steady };
 inline const char* label(Mode mode) {
     switch(mode) {
         case Mode::Shadow: return "shadow";
@@ -50,12 +53,13 @@ inline const char* label(Mode mode) {
         case Mode::Exit: return "exit";
         case Mode::Memory: return "memory";
         case Mode::Deep: return "deep";
+        case Mode::Steady: return "steady";
         default: return "off";
     }
 }
 inline Mode read(const char* value) {
     if(!value) return Mode::Off;
-    for(Mode mode:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Deep})
+    for(Mode mode:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Deep,Mode::Steady})
         if(std::string_view(value)==label(mode)) return mode;
     throw std::runtime_error("invalid NEMO_LOOP");
 }
@@ -88,6 +92,8 @@ NEMO_LOOP_FN inline float ramp(int age) {
 // those of the post modes, which are measured before the expansion.
 // Deep: rel and dose likewise, but of shipped T2's rerouted probe. Late rows up
 // to onset ran as T1: both zero, capped set.
+// Steady: dose is the applied multiple of T1's shift (before the ramp), rel its
+// distance from 1; switched = more than T1, capped = at 0 or 2.
 // Exit: rel and switched describe T2's whole ungated response, also expanded;
 // dose = |written correction|/|primary|; capped = a gain at its bound. Under
 // witness, capped = a changed expert set admitted at less than T2's gain.
@@ -103,6 +109,49 @@ static_assert(sizeof(Visit)==16);
 constexpr int onset=2048;
 static_assert(onset>=hold);
 inline bool shallow(int age) { return age>hold && age<=onset; }
+
+// Steady. The effort vector s is low minus max effort, so x = r.s/|s|^2 is a
+// calibrated reading of the residual r that enters block 12: one unit is the
+// distance between the two efforts and also exactly T1's shift. T1 adds one unit
+// to every token, wherever x already is. That cannot hold an effort level: a
+// thought drifting towards max effort gets no more than one that never did.
+// Close the loop. level is the mean x of the last hold IDs of this thought, usual
+// the mean over every THINK ID of the context before this thought opened:
+//   dose = 1 - clip(level - usual, -1, 1)
+// Unit gain, because x is measured in shifts; the ends are no shift and T2's two.
+// The sign is the stable one. Following the drift instead would amplify a runaway
+// thought. x is read below the first steered block, so for given IDs it is the
+// same in every profile, and the dose acts on it only through sampled tokens.
+// The context supplies its own usual, child contexts too; until it holds that many
+// earlier THINK IDs the dose is 1 and the arithmetic T1's.
+// At 500K, subtracting two FP32 prefixes can invent an entire shift even
+// when every reading is identical. Both fields are hashed; leave no padding.
+struct Effort { double sum=0., count=0.; }; // over the THINK IDs up to a position
+static_assert(sizeof(Effort)==2*sizeof(double));
+NEMO_LOOP_FN inline float steady(Effort now,Effort recent,Effort before) {
+    if(before.count<hold) return 1.f;
+    const float drift=float((now.sum-recent.sum)/hold-before.sum/before.count);
+    if(drift>=1.f) return 0.f;
+    if(drift<=-1.f) return 2.f;
+    return 1.f-drift;
+}
+// Rows pos..pos+n, all outside THINK (age 0) or at consecutive ages from age.
+// values holds x on entry and the dose of late rows on return. Strictly in order,
+// so that every partition into tiles rounds alike.
+NEMO_LOOP_FN inline void follow(int age,int pos,int n,float* values,Effort* rows,Visit* visits) {
+    Effort now;
+    if(pos) now=rows[pos-1];
+    for(int i=0;i<n;++i) {
+        const int at=pos+i, a=age ? age+i : 0;
+        if(a) { now.sum+=values[i]; now.count+=1.f; }
+        rows[at]=now;
+        if(a<=hold) continue;
+        const float dose=steady(now,rows[at-hold],at>=a ? rows[at-a] : Effort{});
+        values[i]=dose;
+        visits[at]={a,(dose>1.f ? switched : 0)|(dose<=0.f || dose>=2.f ? capped : 0),fabsf(dose-1.f),dose};
+    }
+}
+inline bool consecutive(int age,int next) { return next==(age ? age+1 : 0); }
 
 // Memory's expert input. p is what the experts read in the first visit, m the
 // step the GDP write adds to it, s the effort step. Clamp the orthogonal
@@ -257,6 +306,7 @@ inline std::string recipe(Mode mode,const Exit& exit={}) {
     if(mode==Mode::Shadow) return "12:12:1:0:0:steer:-1";
     if(mode==Mode::Fixed) return "12:12:2:1:0.5:held1:steer:-1";
     if(mode==Mode::Memory) return "12:12:2:1:0.5:held1:memory1:steer:-1";
+    if(mode==Mode::Steady) return "12:12:1:0:0:steady1:"+std::to_string(hold)+":steer:-1";
     if(mode==Mode::Deep) return "12:12:2:1:0.5:onset"+std::to_string(onset)+":steer:-1";
     std::ostringstream out;
     out<<"12:12:2:post-"<<label(mode)<<"1:"<<gain<<':'<<quiet<<':'<<limit<<":steer:-1";

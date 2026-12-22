@@ -7,13 +7,33 @@ static_assert(architecture::cuts[1]==12 && architecture::graph.blocks[12].moe &&
               architecture::graph.blocks[12].mixer==architecture::Mixer::GDP);
 // Leave the first 64 IDs alone, then ramp over 128 IDs. The probe
 // changes only the shortcut input, never the main GDP or shared expert.
-__global__ void ramp_input(float* r,float* probe,const float* delta,int age,float scale,float carry) {
+// doses, if any, replaces scale per row (NEMO_LOOP=steady).
+__global__ void ramp_input(float* r,float* probe,const float* delta,int age,float scale,float carry,const float* doses) {
     int i=blockIdx.x*256+threadIdx.x;
+    if(doses) scale=doses[i/wide];
     float ramp=fminf(1.f,(age+int(i/wide)-64)*(1.f/128));
     float shift=(scale*ramp)*delta[i%wide];
     float v=r[i]+shift;
     r[i]=v;
     if(probe) probe[i]=carry==0 ? v : v+carry*shift;
+}
+// NEMO_LOOP=steady: where the unsteered residual stands along delta, in units of
+// delta. One CTA per row; size2 is |delta|^2.
+__global__ void effort_read(const float* r,const float* delta,float size2,float* x) {
+    static_assert(wide==36*256);
+    __shared__ float part[4];
+    const int t=threadIdx.x, row=blockIdx.x;
+    r+=row*wide;
+    float v=0;
+    for(int j=0;j<36;++j) v+=r[j*256+t]*delta[j*256+t];
+    v=moe_detail::sum_wave(v);
+    if(!(t&63)) part[t>>6]=v;
+    __syncthreads();
+    if(!t) x[row]=size2>0.f ? ((part[0]+part[1])+(part[2]+part[3]))/size2 : 0.f;
+}
+// One thread for the whole segment: a running sum has one order.
+__global__ void effort_follow(int age,int pos,int n,float* values,loop::Effort* rows,loop::Visit* visits) {
+    if(!threadIdx.x) loop::follow(age,pos,n,values,rows,visits);
 }
 // Condition the correction on expert sensitivity to effort. Apply only
 // the difference in writes, never a second retain or shared-FFN update.

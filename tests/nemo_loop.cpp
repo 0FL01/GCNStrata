@@ -19,7 +19,7 @@ template<class F> static bool throws(F f) {
 
 static void selection() {
     assert(read(nullptr)==Mode::Off);
-    for(Mode m:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Deep})
+    for(Mode m:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Deep,Mode::Steady})
         assert(read(label(m))==m);
     assert(read("fixed")==Mode::Fixed);
     for(const char* bad:{"","off","1","Replay","replay "}) assert(throws([&]{ read(bad); }));
@@ -284,7 +284,101 @@ static void witness() {
     apply(.5f,.0360555f,switched|capped);                 // |.5*.06 , .25*.08|
 }
 
+static void steadiness() {
+    assert(recipe(Mode::Steady)=="12:12:1:0:0:steady1:64:steer:-1");
+    const Effort usual{50,100};                           // mean .5
+    auto dose=[&](float level) { return steady({level*hold+7,164},{7,100},usual); };
+    assert(dose(.5f)==1.f && dose(.25f)==1.25f && dose(.75f)==.75f); // towards max effort: more shift
+    assert(dose(1.5f)==0.f && dose(9)==0.f && dose(-.5f)==2.f && dose(-9)==2.f);
+    assert(steady({9,64},{0,0},{})==1.f && steady({900,127},{0,63},{0,63})==1.f); // nothing to compare with
+    assert(consecutive(0,0) && consecutive(4,5) && !consecutive(0,1) && !consecutive(5,0) && !consecutive(1,1));
+
+    // A long prefix must not create spurious drift by cancellation.
+    for(float x:{.3f,3.3f,30.3f,130.3f}) {
+        Effort old;
+        for(int i=0;i<490000;++i) { old.sum+=x; ++old.count; }
+        Effort now=old;
+        for(int i=0;i<hold;++i) { now.sum+=x; ++now.count; }
+        assert(steady(now,old,old)==1.f);
+    }
+
+    // Tiles as Stage::adapt cuts them. x stands for effort_read.
+    std::vector<int> ids;
+    std::vector<float> x;
+    auto put=[&](int id,float v,int n=1) { while(n--) { ids.push_back(id); x.push_back(v); } };
+    auto think=[&](float v,int n) { const int from=int(ids.size()); put(1,v); put(9,v,n-1); put(3,99); return from; };
+    struct Trace { std::vector<Effort> rows; std::vector<Visit> visits; };
+    auto walk=[&](Trace& out,int from,int tile) {
+        const Ids control{};
+        const int n=int(ids.size());
+        out.rows.resize(n); out.visits.resize(n);
+        int age=0;
+        for(int i=0;i<from;++i) age=control.age(age,ids[i]);
+        for(int lo=from;lo<n;lo+=tile) for(int t=lo, hi=std::min(lo+tile,n);t<hi;) {
+            age=control.age(age,ids[t]);
+            const int start=age;
+            int end=t+1;
+            for(;end<hi;++end) {
+                const int next=control.age(age,ids[end]);
+                if((next>hold)!=(start>hold) || !consecutive(age,next)) break;
+                age=next;
+            }
+            std::vector<float> values(x.begin()+t,x.begin()+end);
+            std::fill(out.visits.begin()+t,out.visits.begin()+end,Visit{0,0,0,0});
+            follow(start,t,end-t,values.data(),out.rows.data(),out.visits.data());
+            t=end;
+        }
+    };
+    auto same=[](const Trace& a,const Trace& b) {
+        return a.rows.size()==b.rows.size() &&
+               !std::memcmp(a.rows.data(),b.rows.data(),a.rows.size()*sizeof(Effort)) &&
+               !std::memcmp(a.visits.data(),b.visits.data(),a.visits.size()*sizeof(Visit));
+    };
+
+    put(9,99,70);                                         // outside THINK x must not matter
+    const int first=think(.5f,400);  put(9,-99,30);
+    const int harder=think(.25f,300); put(9,99,5);
+    // usual is now 275/700. A thought may change on the way.
+    const int mixed=int(ids.size());
+    put(1,275.f/700); put(9,275.f/700,199); put(9,-4,100); put(9,8,100); put(3,0);
+    Trace whole;
+    walk(whole,0,256);
+    auto at=[&](int from,int age) { return whole.visits[from+age-1]; };
+    for(int age=65;age<=400;++age) assert(at(first,age).dose==1.f && !at(first,age).rel && !at(first,age).flags);
+    for(int age=65;age<=300;++age) assert(at(harder,age).dose==1.25f && at(harder,age).flags==switched);
+    assert(!at(harder,64).age && at(harder,65).age==65);
+    assert(std::fabs(at(mixed,200).dose-1)<1e-4f && at(mixed,205).dose>1.f);
+    assert(at(mixed,264).dose==2.f && at(mixed,264).flags==(switched|capped));
+    assert(at(mixed,364).dose==0.f && at(mixed,364).flags==capped);
+    const Summary all=summarize(Ids{},ids,whole.visits,0,int(ids.size()));
+    assert(!all.mismatched && all.rows==336+236+336);
+
+    // Uneven values: the same bits from any partition, after a cut anywhere on
+    // a restored prefix, and with a wrong draft written ahead of every token.
+    for(size_t i=0;i<x.size();++i) x[i]=.3f+.17f*float(int(i*7919%101)-50)/50;
+    walk(whole,0,256);
+    for(int tile:{1,7,64,100}) { Trace t; walk(t,0,tile); assert(same(whole,t)); }
+    for(int cut:{1,first+64,first+65,harder,harder+100,mixed+1}) {
+        Trace t=whole;
+        std::fill(t.rows.begin()+cut,t.rows.end(),Effort{1e9f,5});
+        walk(t,cut,64);
+        assert(same(whole,t));
+    }
+    Trace drafted;
+    drafted.rows.resize(ids.size()); drafted.visits.resize(ids.size());
+    const Ids control{};
+    for(int i=0,age=0;i<int(ids.size());++i) {
+        age=control.age(age,ids[i]);
+        float v=x[i], wrong=-3;
+        drafted.visits[i]={0,0,0,0};
+        follow(age,i,1,&v,drafted.rows.data(),drafted.visits.data());
+        if(i+1<int(ids.size())) follow(control.age(age,9),i+1,1,&wrong,drafted.rows.data(),drafted.visits.data());
+    }
+    assert(same(whole,drafted));
+}
+
 int main() {
+    steadiness();
     selection(); persistence(); turning(); gate(); accounting(); exits(); witness();
     std::puts("NEMO_LOOP selection, one-pass identity, bound, exit corners and exposure accounting hold");
 }

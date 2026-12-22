@@ -39,7 +39,7 @@ struct Session : CommittedState, SpeculativeSlots {
     const Profile profile=read_profile();
     // Research refinement of t2 only: fixed holds the route of its probe, memory
     // also changes its input, exit evaluates it both ways, deep starts it late in
-    // the thought, the others replace it.
+    // the thought, steady drops it and doses T1's shift, the others replace it.
     const loop::Mode loop_mode=loop::read(std::getenv("NEMO_LOOP"));
     const loop::Exit loop_exit=loop::read_exit(loop_mode,std::getenv("NEMO_LOOP_EXIT"));
     std::string digest_recipe;

@@ -83,6 +83,19 @@ that ran as `t1`, `mismatched` also covers that choice, and `rel_*` and
 `dose_mean_ppm` include the `t1` rows as zero. A request with `open` 0 had no measured new correction;
 previously cached rows can still influence it.
 
+`NEMO_LOOP=steady` has no second visit. It is `t1` with a dose between 0 and 2
+shifts instead of always 1. The residual entering block 12 is read along the
+effort vector, where one shift is one unit. If the last 64 IDs of a thought read
+closer to max effort than the THINK IDs before that thought did on average, the
+dose rises by that difference; if closer to low effort, it falls. Each context,
+including a child's, is its own reference, and a context without 64 earlier THINK
+IDs is exact `t1` (compare `J`). The running sum and count are two FP64 values per position in
+block 12's cache, so prefill, drafts, rewind and RAM donors handle it like KV.
+`dose_mean_ppm` is the mean dose (1000000 is `t1`), `rel_*` its distance from 1,
+`switched` counts rows above 1, `capped` rows at 0 or 2 and `open` rows above 0.
+The reading precedes all steering, so replaying recorded IDs gives the dose
+this mode would have chosen on them, whatever profile sampled them.
+
 `NEMO_LOOP=exit` splits T2's correction into the same experts on the shifted
 input (held) and the change of route on top of it (route), each with its own
 gain `0.5*clip(w . (1, familiar, decisive, familiar*decisive), -1, 1)`.

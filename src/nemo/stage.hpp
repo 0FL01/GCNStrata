@@ -137,8 +137,12 @@ struct Stage {
     }
     // Only stage 1 owns a direction. T1 needs no probe scratch.
     float *direction=nullptr, *entry=nullptr, *first_out=nullptr;
+    float effort2=0; // |direction|^2, read by Steady only
     void configure_depth(const float* delta,bool t2) {
         select();
+        double sum=0;
+        for(int i=0;i<wide;++i) sum+=double(delta[i])*delta[i];
+        effort2=float(sum);
         direction=global.alloc(wide);
         HIP_OK(hipMemcpy(direction,delta,wide*sizeof(float),hipMemcpyHostToDevice));
         if(t2) {
@@ -161,13 +165,23 @@ struct Stage {
     // Memory only, tile scratch: the GDP output and one flag per row.
     float* readout=nullptr;
     int* bounded=nullptr;
+    // Steady only. effort is a cache of block 12, so rewind, RAM donors and D
+    // treat it as they treat KV: a rejected draft row is overwritten, a reused
+    // prefix keeps its rows. doses is tile scratch.
+    loop::Effort* effort=nullptr;
+    float* doses=nullptr;
     void configure_loop(loop::Mode mode,const loop::Exit& exit,int ctx) {
         if(mode==loop::Mode::Off) return;
         select();
         loop_mode=mode;
-        // Fixed, Exit, Memory and Deep use T2's entry and first_out from configure_depth.
-        if(mode!=loop::Mode::Fixed && mode!=loop::Mode::Exit && mode!=loop::Mode::Memory && mode!=loop::Mode::Deep)
+        // Fixed, Exit, Memory and Deep use T2's entry and first_out from
+        // configure_depth. Steady has no second visit.
+        if(mode==loop::Mode::Shadow || mode==loop::Mode::Replay || mode==loop::Mode::Reroute)
             first_mix=global.alloc(tile_rows*moe_detail::latent);
+        if(mode==loop::Mode::Steady) {
+            effort=reinterpret_cast<loop::Effort*>(blocks.front()->l.cache(sizeof(loop::Effort)/sizeof(float)));
+            doses=global.alloc(tile_rows);
+        }
         if(mode==loop::Mode::Memory) {
             readout=global.alloc(tile_rows*width);
             bounded=static_cast<int*>(global.reserve(tile_rows*sizeof(int)));
@@ -293,7 +307,7 @@ struct Stage {
         auto& b=*blocks.front();
         auto& moe=*b.moe;
         const bool held=loop_mode==loop::Mode::Fixed || readout, gated=loop_mode==loop::Mode::Exit;
-        const bool deep=loop_mode==loop::Mode::Deep;
+        const bool deep=loop_mode==loop::Mode::Deep, steady=loop_mode==loop::Mode::Steady;
         for(int t=0;t<n;) {
             age=controls.age(age,tokens[t]);
             const int start=age;
@@ -303,15 +317,22 @@ struct Stage {
             int end=t+1;
             while(end<n) {
                 int next=controls.age(age,tokens[end]);
-                if((next>64)!=late || (deep && loop::shallow(next)!=rest)) break;
+                if((next>64)!=late || (deep && loop::shallow(next)!=rest) ||
+                   (steady && !loop::consecutive(age,next))) break;
                 age=next;
                 ++end;
             }
             int count=end-t;
             float* row=r+t*wide;
             const float* route=count==1 ? moe.routed : moe.scratch->h;
+            if(steady) {
+                // Every row extends the running sum; only THINK rows are read.
+                if(start) effort_read<<<count,256,0,stream>>>(row,direction,effort2,doses);
+                effort_follow<<<1,64,0,stream>>>(start,pos+t,count,doses,effort,visits);
+                HIP_OK(hipGetLastError());
+            }
             if(late) {
-                ramp_input<<<count*wide/256,256,0,stream>>>(row,entry,direction,start,1.f,entry && !readout ? 1.f : 0.f);
+                ramp_input<<<count*wide/256,256,0,stream>>>(row,entry,direction,start,1.f,entry && !readout ? 1.f : 0.f,doses);
                 HIP_OK(hipGetLastError());
                 if(entry && !held && !gated) {
                     wide_input(entry,b.sc_read,b.sc_gain,b.shortcut,stream,count);
@@ -343,7 +364,7 @@ struct Stage {
                     else if(rest) {
                         loop_rest<<<(count+255)/256,256,0,stream>>>(start,count,visits+pos+t);
                         HIP_OK(hipGetLastError());
-                    } else if(!held && !deep) revisit(row,pos+t,start,count);
+                    } else if(!held && !deep && !steady) revisit(row,pos+t,start,count);
                 } else HIP_OK(hipMemsetAsync(visits+pos+t,0,size_t(count)*sizeof(loop::Visit),stream));
             }
             t=end;
