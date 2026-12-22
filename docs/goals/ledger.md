@@ -1070,3 +1070,12 @@ Partial. [pg1](https://github.com/0FL01/strata-mi50-lain/blob/e17a971/artifacts/
 [Receipts and mirrored measurements](https://github.com/0FL01/strata-mi50-lain/blob/f945d8b/artifacts/nemo-d13-20261222/README.md#clean-h5mx1-versus-d12-rg2--pt8--pt90--ptile). Off/mi50, H5 MAX, four MI50s. H5MX1 `5abb4b25` releases 2787 MiB versus D12; matched 1024 IDs at 8192: 170.918 → 171.836 IDs/s, 90112: 145.270 → 145.494. Do not equate this with TTCR: 90K cold +0.49 s and first two-ID replay +468 ms (active restore took only 3 µs). `566fbe1a` tests warming the two-token Q8 panels; compare startup too. D/J and MTP unchanged on these workloads; release gates not complete.
 
 `f05270e3` recovered greedy equivalence across 512 IDs ×4 orders at 8K and 90K. Reject target route+MX+DSA overlap (5.884 → 6.114 and 6.058 → 6.279 ms/ID). Keep the MTP-only branch for MAX: miss −0.212/−0.191 ms, hit +0.024/−0.018 ms. Test isolated from `e1b9edbf` (pre-recurrence block-zero projections with fresh-row oracle) and then on H5MX1. No steering inference from speed work.
+
+### H-Nemo-d13-cut — preserve the D14 starting points
+
+See the [release cut](2026-12-22-nemo-d13.md#release-cut--2026-12-22-1245-utc). All names here are pushed `research/d13-<name>` refs; build receipts and offline gates live in [the control plane](https://github.com/0FL01/strata-mi50-lain/tree/bce9afc/tools/d13). No speed or correctness claim from compilation alone.
+
+- Draft tails: `margin` 9227d7ac. Stage-zero pre-convolution reuse: `first` df0987fc, `speed` e1b9edbf. Do not equate greedy savings with sampled MTP equivalence.
+- Precision: `precision` c0e455b9; test real H5 activation error separately from exact BF16 storage. `dense` 3fa320f2 is a census, not a sparse kernel speedup.
+- Layout and dispatch: `stripe` fdac714b, `panel` cc311e09, `shared` 5537fc2f (check contraction against released ISA), `score` 1304fdaa, `gather` aff70b95, `rank` 358fb33f. Retain `native`, `row`, `mask`, `pack`, `w64`, `embed`, `joint` as controls, not more release candidates.
+- Head, placement and scheduling: `lex` b2e5a48a, `relay` 1799755a, `octet` e5c9edad, `queue` c702760d, `pipe` c1eba2f5. Before considering a future release require real end-to-end overlap, cold prices, and fenced state verification rather than idle kernels.
