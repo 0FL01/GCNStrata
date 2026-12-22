@@ -22,7 +22,7 @@ RAM_FIELDS = ('source', 'lcp', 'installed', 'computed', 'save_us', 'restore_us',
               'bytes', 'budget_evictions', 'expired', 'pressure', 'allocation_failures')
 # Research only (src/nemo/loop.hpp): ambient NEMO_LOOP on a standalone t2 process.
 # production_policy already rejects it for --config. Ratios are parts per million.
-LOOPS = ('shadow', 'replay', 'reroute')
+LOOPS = ('shadow', 'replay', 'reroute', 'fixed')
 LOOP_FIELDS = ('rows', 'output_rows', 'open', 'capped', 'switched', 'mismatched',
                'rel_p50_ppm', 'rel_p90_ppm', 'dose_mean_ppm', 'switch_energy_ppm')
 # Below this common prefix a full P is cheap enough; above it, K sends only the

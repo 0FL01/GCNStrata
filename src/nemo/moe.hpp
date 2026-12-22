@@ -657,9 +657,10 @@ struct MoE {
         q8_batch(expand, scratch->z, scratch->h, latent, embed, n, s);
     }
 
-    // Research second visit, after finish/batch has consumed the first route
-    // of the same n rows. Leaves the normalized mix in second_mix(n), before
-    // expansion. Unless reroute, ids and weights are still the first visit's.
+    // Research second visit (also T2's held probe), after the first route of
+    // the same n rows was consumed or copied out. Leaves the normalized mix in
+    // second_mix(n), before expansion. Unless reroute, ids and weights are
+    // still the first visit's. The batch path overwrites the first route.
     float* second_mix(int n) { return n == 1 ? z : scratch->z; }
     int* second_ids(int n) { return n == 1 ? ids : scratch->ids; }
     void revisit(const float* normalized_shortcut, int n, bool reroute, hipStream_t s) {

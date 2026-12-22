@@ -146,8 +146,9 @@ struct Stage {
             first_out=global.alloc(tile_rows*width);
         }
     }
-    // Research second visit (loop.hpp) after an otherwise unchanged T1 block.
-    // visits is non-null only while it is selected, one record per position.
+    // Research second visit (loop.hpp) after an otherwise unchanged T1 block,
+    // or for Fixed, T2's own probe held on the primary route. visits is
+    // non-null only while a mode is selected, one record per position.
     loop::Mode loop_mode=loop::Mode::Off;
     float* first_mix=nullptr;
     int* first_ids=nullptr;
@@ -156,7 +157,8 @@ struct Stage {
         if(mode==loop::Mode::Off) return;
         select();
         loop_mode=mode;
-        first_mix=global.alloc(tile_rows*moe_detail::latent);
+        // Fixed reuses T2's entry and first_out from configure_depth.
+        if(mode!=loop::Mode::Fixed) first_mix=global.alloc(tile_rows*moe_detail::latent);
         if(mode==loop::Mode::Reroute)
             first_ids=static_cast<int*>(global.reserve(tile_rows*moe_detail::picks*sizeof(int)));
         visits=static_cast<loop::Visit*>(global.reserve(size_t(ctx)*sizeof(loop::Visit)));
@@ -194,6 +196,24 @@ struct Stage {
         loop_write<<<n*width/256,256,0,stream>>>(row,delta,b.ffn->write);
         HIP_OK(hipGetLastError());
     }
+    // T2's probe on the primary's IDs and weights (Fixed). They exist only once
+    // the primary has routed, so this runs after the block; entry still holds
+    // the twice-shifted residual from before the GDP, T2's exact probe input.
+    // Leaves primary in first_out and probe in the MoE route buffer.
+    void held_probe(int pos,int age,int n) {
+        auto& b=*blocks.front();
+        auto& moe=*b.moe;
+        float* route=n==1 ? moe.routed : moe.scratch->h;
+        // The batch expert rows overwrite route before the expansion does.
+        move_rows(first_out,route,size_t(n)*width,hipMemcpyDeviceToDevice,stream);
+        wide_input(entry,b.sc_read,b.sc_gain,b.shortcut,stream,n);
+        HIP_OK(hipGetLastError());
+        moe.revisit(b.shortcut,n,false,stream);
+        q8_batch(moe.expand,moe.second_mix(n),route,moe_detail::latent,width,n,stream);
+        HIP_OK(hipGetLastError());
+        loop_response<<<n,256,0,stream>>>(first_out,route,age,0.5f,visits+pos);
+        HIP_OK(hipGetLastError());
+    }
     // A counterfactual shortcut uses the same block-12 router and experts
     // before the primary overwrites their scratch. No additional GDP write.
     // Only split this block: downstream DSA still receives the whole tile.
@@ -201,6 +221,7 @@ struct Stage {
         const auto& controls=global.model.think;
         auto& b=*blocks.front();
         auto& moe=*b.moe;
+        const bool held=loop_mode==loop::Mode::Fixed;
         for(int t=0;t<n;) {
             age=controls.age(age,tokens[t]);
             const int start=age;
@@ -218,7 +239,7 @@ struct Stage {
             if(late) {
                 ramp_input<<<count*wide/256,256,0,stream>>>(row,entry,direction,start,1.f,entry ? 1.f : 0.f);
                 HIP_OK(hipGetLastError());
-                if(entry) {
+                if(entry && !held) {
                     wide_input(entry,b.sc_read,b.sc_gain,b.shortcut,stream,count);
                     if(count==1) moe.route(b.shortcut,stream);
                     else moe.batch_route(b.shortcut,count,stream);
@@ -231,11 +252,14 @@ struct Stage {
             b.run(row,pos+t,count,stream,count==1?fork.get():nullptr,count==1?fused():nullptr);
             if(n>1 || (late && (entry || visits))) flush(row,pending,stream);
             if(late && entry) {
-                route_response<<<count*width/256,256,0,stream>>>(row,route,first_out,b.ffn->write,0.5f);
+                if(held) held_probe(pos+t,start,count);
+                const float* primary=held ? first_out : route;
+                const float* probe=held ? route : first_out;
+                route_response<<<count*width/256,256,0,stream>>>(row,primary,probe,b.ffn->write,0.5f);
                 HIP_OK(hipGetLastError());
             }
             if(visits) {
-                if(late) revisit(row,pos+t,start,count);
+                if(late) { if(!held) revisit(row,pos+t,start,count); }
                 else HIP_OK(hipMemsetAsync(visits+pos+t,0,size_t(count)*sizeof(loop::Visit),stream));
             }
             t=end;

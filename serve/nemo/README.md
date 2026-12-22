@@ -46,7 +46,7 @@ sampler at reasoning boundaries (`Y 0.5` inside, `Y -1` outside); `y_draws`
 and `y_changes` in timings and latest request metrics count enabled draws
 and explicit sampler changes, not implicit prompt resets.
 
-Research only: `NEMO_LOOP=shadow|replay|reroute` in the environment of a
+Research only: `NEMO_LOOP=shadow|replay|reroute|fixed` in the environment of a
 standalone `--profile t2` process replaces the T2 probe with a second block-12
 expert visit ([src/nemo/loop.hpp](../../src/nemo/loop.hpp)); `--config` rejects
 it. READY must end in `loop-<mode>`. `shadow` computes and records the visit but
@@ -56,6 +56,14 @@ as one `[LOOP]` log line, for committed THINK rows past the 64-ID hold computed
 since P/K. Any nonzero `mismatched` invalidates the run as treatment evidence;
 `open` counts rows with a nonzero gate (in `shadow`, rows that would have had
 one). Cancelled and failed requests report nothing.
+`fixed` instead keeps T2's own probe but holds the primary's expert IDs and
+weights: `t1` → `fixed` changes only the expert input, `fixed` → `t2` releases
+routing. Its `rel_*` is the change of the expanded route over the primary route
+and `dose_mean_ppm` half the mean `rel`; the other modes measure the mix before
+expansion, so their ratios are not comparable. `open` counts rows whose probe
+differed from the primary at all. `capped`, `switched` and
+`switch_energy_ppm` are zero by construction in `fixed` and say nothing about
+how often T2 would have switched experts.
 
 The optional JSON string `decode_plan` defaults to `"stock"` (legacy behavior).
 The only [qualified MI50 deployment](../../docs/OPERATIONS.md#current-production)

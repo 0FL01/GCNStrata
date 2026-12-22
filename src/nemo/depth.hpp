@@ -24,6 +24,25 @@ __global__ void route_response(float* r,const float* primary,const float* probe,
     for(int lane=0;lane<3;++lane)
         r[(i/width)*wide+lane*width+i%width]+=d*(2.f*logistic(write[lane]));
 }
+// Record what route_response is about to apply (NEMO_LOOP=fixed). Reads both
+// expanded routes, one CTA per row; the correction itself stays T2's kernel.
+__global__ void loop_response(const float* primary,const float* probe,int age,float gain,loop::Visit* visits) {
+    static_assert(width==12*256);
+    __shared__ float size[4], moved[4];
+    const int t=threadIdx.x, row=blockIdx.x;
+    primary+=row*width; probe+=row*width;
+    float a=0, b=0;
+    for(int j=0;j<12;++j) {
+        const float x=primary[j*256+t], d=probe[j*256+t]-x;
+        a+=x*x; b+=d*d;
+    }
+    a=moe_detail::sum_wave(a); b=moe_detail::sum_wave(b);
+    if(!(t&63)) { size[t>>6]=a; moved[t>>6]=b; }
+    __syncthreads();
+    if(t) return;
+    const float rel=sqrtf(((moved[0]+moved[1])+(moved[2]+moved[3]))/((size[0]+size[1])+(size[2]+size[3])+1e-20f));
+    visits[row]={age+row,0,rel,gain*rel};
+}
 // Research second visit (loop.hpp). One CTA per row: replace the second mix
 // by the gated difference from the first. Gating before the expansion keeps
 // its 8-bit input scale relative to the difference, not to two full writes.

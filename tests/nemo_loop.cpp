@@ -19,12 +19,14 @@ template<class F> static bool throws(F f) {
 
 static void selection() {
     assert(read(nullptr)==Mode::Off);
-    for(Mode m:{Mode::Shadow,Mode::Replay,Mode::Reroute}) assert(read(label(m))==m);
+    for(Mode m:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed}) assert(read(label(m))==m);
+    assert(read("fixed")==Mode::Fixed);
     for(const char* bad:{"","off","1","Replay","replay "}) assert(throws([&]{ read(bad); }));
     // Shadow claims T1's digest; the others share it with nothing.
     assert(recipe(Mode::Shadow)=="12:12:1:0:0:steer:-1");
     assert(recipe(Mode::Replay)=="12:12:2:post-replay1:0.5:0.02:0.1:steer:-1");
     assert(recipe(Mode::Replay)!=recipe(Mode::Reroute));
+    assert(recipe(Mode::Fixed)=="12:12:2:1:0.5:held1:steer:-1"); // neither T1's nor T2's
 }
 
 static void gate() {

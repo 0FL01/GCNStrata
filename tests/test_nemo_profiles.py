@@ -134,7 +134,7 @@ for line in sys.stdin:
 
     def test_research_loop(self):
         spaces = set()
-        for loop in (None, 'shadow', 'replay', 'reroute'):
+        for loop in (None, 'shadow', 'replay', 'reroute', 'fixed'):
             with patch.dict(os.environ, {'NEMO_LOOP': loop} if loop else {}):
                 engine = self.start('t2')
             self.assertTrue(engine.bind_space(bytes(32)))
@@ -151,7 +151,7 @@ for line in sys.stdin:
             else:
                 self.assertNotIn(b'L\n', commands)
                 self.assertNotIn('loop', {**timings, **latest})
-        self.assertEqual(len(spaces), 4)
+        self.assertEqual(len(spaces), 5)
 
     def test_research_loop_fails_closed(self):
         from serve.nemo.chat import EngineError

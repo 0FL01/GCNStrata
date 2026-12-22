@@ -3,10 +3,11 @@
 // process by NEMO_LOOP on profile t2. No HIP here: tests/nemo_loop.cpp
 // compiles the same gate and the same accounting on the host.
 //
-// The experts of a block read the residual from before its mixer. The second
-// visit reads the residual the first one produced (GDP, shared FFN, route and
-// steering included), so it sees this block's own output. GDP, retain and
-// shared FFN never repeat, and no state is added to the committed layout.
+// The experts of a block read the residual from before its mixer. In the post
+// modes the second visit reads the residual the first one produced (GDP,
+// shared FFN, route and steering included), so it sees this block's own output.
+// Fixed is not a post mode: it is shipped T2 with the primary's route held.
+// GDP, retain and shared FFN never repeat, and no mode adds committed state.
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -25,19 +26,28 @@ namespace nemo::loop {
 // Shadow:  computes and records Replay, writes nothing. Must equal T1.
 // Replay:  keeps the first visit's expert IDs and weights, new input only.
 // Reroute: the same input and gate, but routes again.
-enum class Mode { Off, Shadow, Replay, Reroute };
+// Fixed:   T2's extra steering step, expansion, write and gain .5, evaluated on
+//          the primary's expert IDs and weights. T1->Fixed changes only the
+//          expert input; Fixed->T2 releases the assignment and the mixture.
+enum class Mode { Off, Shadow, Replay, Reroute, Fixed };
 inline const char* label(Mode mode) {
-    return mode==Mode::Shadow ? "shadow" : mode==Mode::Replay ? "replay" : mode==Mode::Reroute ? "reroute" : "off";
+    switch(mode) {
+        case Mode::Shadow: return "shadow";
+        case Mode::Replay: return "replay";
+        case Mode::Reroute: return "reroute";
+        case Mode::Fixed: return "fixed";
+        default: return "off";
+    }
 }
 inline Mode read(const char* value) {
     if(!value) return Mode::Off;
-    for(Mode mode:{Mode::Shadow,Mode::Replay,Mode::Reroute})
+    for(Mode mode:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed})
         if(std::string_view(value)==label(mode)) return mode;
     throw std::runtime_error("invalid NEMO_LOOP");
 }
 
-// rel = |second-first|/|first| over the normalized 768-wide expert mix.
-// The applied correction has relative size min(gain*(rel-quiet), limit):
+// Post modes only: rel = |second-first|/|first| over the normalized 768-wide
+// expert mix. The applied correction has relative size min(gain*(rel-quiet), limit):
 // exactly one pass below quiet, damped above it, bounded for large moves.
 // quiet is a margin over the 8-bit activation encoding of the latent input.
 constexpr float gain=.5f, quiet=.02f, limit=.10f;
@@ -55,8 +65,12 @@ NEMO_LOOP_FN inline float ramp(int age) {
     return x<1.f ? x : 1.f;
 }
 
-// Written by the gate kernel for each row it processed. A rejected draft is
+// Written on the device for each row processed. A rejected draft is
 // overwritten by its replacement. Rows outside late THINK are cleared.
+// Fixed has no gate: rel = |probe-primary|/|primary| over the expanded
+// 3072-wide route (D11's relative response), dose = rel/2 without a ramp factor
+// (the ramp is in the input step), flags = 0. Do not compare its ratios with
+// those of the post modes, which are measured before the expansion.
 struct Visit { int age, flags; float rel, dose; };
 constexpr int capped=1, switched=2;
 static_assert(sizeof(Visit)==16);
@@ -64,6 +78,7 @@ static_assert(sizeof(Visit)==16);
 // D/J recipe. Shadow deliberately claims to be T1, which D then verifies.
 inline std::string recipe(Mode mode) {
     if(mode==Mode::Shadow) return "12:12:1:0:0:steer:-1";
+    if(mode==Mode::Fixed) return "12:12:2:1:0.5:held1:steer:-1";
     std::ostringstream out;
     out<<"12:12:2:post-"<<label(mode)<<"1:"<<gain<<':'<<quiet<<':'<<limit<<":steer:-1";
     return out.str();

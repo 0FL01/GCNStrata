@@ -37,7 +37,8 @@ namespace snapshot { std::string sha(const void*,size_t); }
 struct Session : CommittedState, SpeculativeSlots {
     // Immutable for the entire graph, including every RAM donor.
     const Profile profile=read_profile();
-    // Research refinement of t2 only; replaces its probe, never adds to it.
+    // Research refinement of t2 only: fixed holds the route of its probe, the
+    // other modes replace the probe. None adds a third evaluation.
     const loop::Mode loop_mode=loop::read(std::getenv("NEMO_LOOP"));
     std::string digest_recipe;
     void configure_depth(const ThinkTokens& ids) {
@@ -58,7 +59,8 @@ struct Session : CommittedState, SpeculativeSlots {
             if(loop_mode!=loop::Mode::Off) digest_recipe=loop::recipe(loop_mode);
             digest_recipe+=":route-ramp1:"+sha;
         }
-        stages[1]->configure_depth(delta.data(),t2 && loop_mode==loop::Mode::Off);
+        const bool probe=t2 && (loop_mode==loop::Mode::Off || loop_mode==loop::Mode::Fixed);
+        stages[1]->configure_depth(delta.data(),probe);
         stages[1]->configure_loop(loop_mode,ctx);
     }
     int ctx;
