@@ -20,6 +20,8 @@ STARTUP_TIMEOUT_S = 600
 COMMAND_TIMEOUT_S = 300
 RAM_FIELDS = ('source', 'lcp', 'installed', 'computed', 'save_us', 'restore_us', 'replay_us',
               'bytes', 'budget_evictions', 'expired', 'pressure', 'allocation_failures')
+EXPOSURE_FIELDS = ('input_think', 'input_steered', 'input_full',
+                   'output_think', 'output_steered', 'output_full', 'mismatched')
 # Below this common prefix a full P is cheap enough; above it, K sends only the
 # suffix with checksums of the kept prefix (verified natively, else STALE).
 DELTA_MIN_KEEP = 4096
@@ -46,15 +48,19 @@ class Cancelled(Exception):
 
 
 class Engine:
-    """Within a session: [N] [V] (P | K [STALE → P]) C* [M] ([Y] S)*.
+    """Within a session: [N] [V] (P | K [STALE → P]) C* [M] ([Y] S)* [E].
 
     MORE parks native prefill until C or X. Only complete prompts and sampled
     tokens can seed K; X abandons the pending suffix, not the native prefix.
     """
 
-    def __init__(self, binary, model, ctx, *, profile='off', steering=None, decode_plan='stock'):
+    def __init__(self, binary, model, ctx, *, profile='off', steering=None, decode_plan='stock',
+                 exposure=False):
         if profile not in ('off', 't1', 't2', 't2-think') or (profile == 'off') != (steering is None):
             raise ValueError('invalid engine profile')
+        if exposure and profile == 'off':
+            raise ValueError('exposure requires an active profile')
+        self.exposure = exposure
         if decode_plan not in DECODE_PLANS:
             raise ValueError('invalid decode plan')
         self._decode_plan = decode_plan
@@ -66,10 +72,12 @@ class Engine:
         self.lock = threading.Lock()
         env = os.environ.copy()
         self.ram_enabled = bool(int(env.get('NEMO_RAM_MIB', '0')))
-        for key in ('STRATA_API_KEY', 'NEMO_PROFILE', 'NEMO_STEER', 'NEMO_DECODE_PLAN'):
+        for key in ('STRATA_API_KEY', 'NEMO_PROFILE', 'NEMO_STEER', 'NEMO_DECODE_PLAN', 'NEMO_EXPOSURE'):
             env.pop(key, None)
         if profile != 'off':
             env.update(NEMO_PROFILE=profile, NEMO_STEER=steering)
+        if exposure:
+            env['NEMO_EXPOSURE'] = '1'
         if decode_plan != 'stock':
             env['NEMO_DECODE_PLAN'] = decode_plan
         env['NEMO_DRAFT_STATS'] = '1'
@@ -82,6 +90,8 @@ class Engine:
             ready = 'READY' if profile == 'off' else f'READY {profile}'
             if decode_plan != 'stock':
                 ready += f' {decode_plan} h5mx1'
+            if exposure:
+                ready += ' exposure'
             if self._round_trip(b'', STARTUP_TIMEOUT_S) != ready + '\n':
                 raise EngineError()
         except BaseException:
@@ -288,6 +298,15 @@ class Engine:
         self.position = len(ids)
         self._mirror = target
         return value
+
+    def read_exposure(self):
+        """Counts of steered rows executed since P/K. One command per request."""
+        fields = self._round_trip(b'E\n', COMMAND_TIMEOUT_S).split()
+        if (len(fields) != len(EXPOSURE_FIELDS) + 1 or fields[0] != 'EXPOSURE' or
+                not all(v.isdigit() for v in fields[1:])):
+            self.proc.kill()
+            raise EngineError()
+        return dict(zip(EXPOSURE_FIELDS, map(int, fields[1:])))
 
     def set_think(self, enabled):
         command = b'Y 0.5\n' if enabled else b'Y -1\n'

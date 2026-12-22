@@ -57,6 +57,15 @@ struct Session : CommittedState, SpeculativeSlots {
         }
         stages[1]->configure_depth(delta.data(),t2);
     }
+    // Host-side only: one int per position, read once per request by E.
+    const bool report_exposure=[] {
+        const char* p=std::getenv("NEMO_EXPOSURE");
+        return p && p[0]=='1' && !p[1];
+    }();
+    Exposure exposure(int reused,int prompt) const {
+        const auto& stage=*stages[1];
+        return measure_exposure(stage.global.model.think,tokens,stage.applied,reused,prompt);
+    }
     int ctx;
     std::array<std::unique_ptr<Stage>,4> stages;
     int chunk=8192, micro=tile_rows;
@@ -107,6 +116,10 @@ struct Session : CommittedState, SpeculativeSlots {
         }
         if (pipe3) for (int d=0;d<3;++d) stages[d]->ring_init();
         if(profile!=Profile::Off) configure_depth(m.think);
+        if(report_exposure) {
+            if(profile==Profile::Off) throw std::runtime_error("NEMO_EXPOSURE requires an active profile");
+            stages[1]->applied.assign(ctx,0);
+        }
         if (!split) {
             stages[3]->select();
             top_buffer=static_cast<top_detail::Best*>(stages[3]->global.reserve(topk_detail::scratch_bytes(vocab)));

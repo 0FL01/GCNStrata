@@ -46,6 +46,23 @@ sampler at reasoning boundaries (`Y 0.5` inside, `Y -1` outside); `y_draws`
 and `y_changes` in timings and latest request metrics count enabled draws
 and explicit sampler changes, not implicit prompt resets.
 
+For steering sessions add `"exposure": true` to the JSON (or `--exposure`
+standalone); it is off by default and rejected with `"profile": "off"`. READY
+must then end in `exposure`. After the last draw the adapter sends one `E` and
+publishes seven counts as `exposure` in timings and latest metrics, and as one
+`[EXPOSURE]` log line. They count target rows dispatched by block 12 and then
+committed since the last P/K; no IDs or text. `input_*` covers prompt rows
+computed after `reused`, `output_*` sampled rows. `think` is rows inside
+`[THINK]`, `steered` those past the 64-ID hold, `full` those at full ramp
+(age 192 and later). Rejected drafts and reused rows are excluded.
+`mismatched` compares dispatched ages with ages derived again from the
+committed IDs; anything but zero invalidates the run as treatment evidence.
+Nonzero `input_think` means earlier reasoning was prefilled again: a history
+edit, or a reply whose tail could not be reused. Cancelled and failed requests
+report nothing. When enabled, the final event waits for the last sampled
+token's decode. The counts prove dispatch and phase, not that the vector's
+arithmetic or the outcome is correct; keep the D/J gates.
+
 The optional JSON string `decode_plan` defaults to `"stock"` (legacy behavior).
 The only [qualified MI50 deployment](../../docs/OPERATIONS.md#current-production)
 is `"decode_plan": "mi50"` with `"profile": "off"` on H5, 32768 MiB RAM,

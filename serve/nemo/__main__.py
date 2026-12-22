@@ -76,6 +76,9 @@ def production_config(path):
         raise ValueError('invalid profile')
     if profile != 'off':
         optional['steering'] = cfg.pop('steering', None)
+    exposure = cfg.pop('exposure', False)
+    if type(exposure) is not bool or (exposure and profile == 'off'):
+        raise ValueError('invalid exposure')
     if 'vision' in cfg:
         optional['vision'] = cfg.pop('vision')
         if 'vision_gpu' in cfg:
@@ -97,6 +100,8 @@ def production_config(path):
         verify_file(model, H5_SHA256)
     if decode_plan != 'stock':
         optional['decode_plan'] = decode_plan
+    if exposure:
+        optional['exposure'] = True
     if mib:
         optional['ram_cache_mib'] = mib
     return argparse.Namespace(model=model, engine=cfg['exe'], model_id=cfg['model_name'],
@@ -111,6 +116,8 @@ def parse_args(argv=None):
     parser.add_argument('--profile', choices=('off', 't1', 't2', 't2-think'))
     parser.add_argument('--decode-plan', choices=DECODE_PLANS)
     parser.add_argument('--steering')
+    parser.add_argument('--exposure', action='store_true',
+                        help='report content-free counts of steered tokens per request (active profile only)')
     parser.add_argument('--vision-gpu', help='trusted local Pixtral HIP shared library')
     parser.add_argument('--vision', help='pinned Pixtral safetensors (CPU)')
     parser.add_argument('--engine')
@@ -144,6 +151,8 @@ def parse_args(argv=None):
         parser.error('--vision-gpu requires --vision')
     if not hasattr(args, 'model') or not hasattr(args, 'engine'):
         parser.error('provide --model and --engine or --config')
+    if hasattr(args, 'exposure') and getattr(args, 'profile', 'off') == 'off':
+        parser.error('--exposure requires an active profile')
     if getattr(args, 'profile', 'off') != 'off':
         if not hasattr(args, 'steering'):
             parser.error('active profile requires --steering')
@@ -192,7 +201,8 @@ def main():
         tok = Tekken(args.model)
         with closing(Engine(args.engine, args.model, args.ctx, profile=getattr(args, 'profile', 'off'),
                             steering=getattr(args, 'steering', None),
-                            decode_plan=getattr(args, 'decode_plan', 'stock'))) as engine:
+                            decode_plan=getattr(args, 'decode_plan', 'stock'),
+                            exposure=getattr(args, 'exposure', False))) as engine:
             with StrataServer((args.host, args.port), engine, tok, args.model_id, keys) as server:
                 if getattr(args, 'vision', None):
                     from .vision import Vision

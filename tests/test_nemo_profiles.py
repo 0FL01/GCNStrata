@@ -60,10 +60,13 @@ class ProfileTests(HttpFixture):
         mock.write_text('''#!/usr/bin/env python3
 import os, sys
 assert os.getenv('NEMO_PROFILE', 'off') == %r and os.getenv('NEMO_STEER') == %r
-print('READY' if 'NEMO_PROFILE' not in os.environ else 'READY ' + os.environ['NEMO_PROFILE'], flush=True)
+counted = os.getenv('NEMO_EXPOSURE') == '1'
+print('READY' if 'NEMO_PROFILE' not in os.environ else 'READY ' + os.environ['NEMO_PROFILE'] +
+      (' exposure' if counted else ''), flush=True)
 for line in sys.stdin:
     cmd, *args = line.split()
     if cmd == 'Q': break
+    if cmd == 'E': print('EXPOSURE 0 0 0 3 2 1 0' if counted else 'ERR', flush=True)
     if cmd == 'N': print('OK 0', flush=True)
     if cmd == 'P':
         pos = len(args)
@@ -75,12 +78,14 @@ for line in sys.stdin:
         print('T', next(tokens), flush=True)
 ''' % (self.profile, self.steering))
         mock.chmod(0o700)
-        engine = Engine(mock, self.model, 512, profile=self.profile, steering=self.steering)
+        engine = Engine(mock, self.model, 512, profile=self.profile, steering=self.steering,
+                        exposure=self.exposure)
         self.addCleanup(engine.close)
         return engine
 
-    def start(self, profile='t2-think'):
+    def start(self, profile='t2-think', exposure=False):
         self.profile = profile
+        self.exposure = exposure
         self.steering = str(self.vector) if profile != 'off' else None
         self.start_server()
         return self.server.engine
@@ -128,6 +133,31 @@ for line in sys.stdin:
                     self.assertEqual(response['choices'][0]['message']['content'], 'c')
                     pulse.assert_not_called()
         self.assertEqual(len(spaces), 4)
+
+    def test_exposure_is_one_command_per_request(self):
+        expected = dict(input_think=0, input_steered=0, input_full=0,
+                        output_think=3, output_steered=2, output_full=1, mismatched=0)
+        for enabled in (False, True):
+            engine = self.start('t1', exposure=enabled)
+            lines = []
+            with patch.object(engine, '_round_trip', wraps=engine._round_trip) as ipc, \
+                    patch.object(self.server, 'log_progress', lines.append):
+                body = json.load(self.request(chat()))
+            self.assertEqual(b''.join(c.args[0][:1] for c in ipc.call_args_list),
+                             b'PSSSSSS' + b'E' * enabled)
+            self.assertEqual(body['timings'].get('exposure'), expected if enabled else None)
+            latest, = json.load(self.request(path='/metrics'))['requests']
+            self.assertEqual(latest.get('exposure'), expected if enabled else None)
+            self.assertEqual([line.split(' ', 2)[2] for line in lines if line.startswith('[EXPOSURE]')],
+                             [' '.join(f'{k}={v}' for k, v in expected.items()) + '\n'] * enabled)
+
+    def test_bad_exposure_fails_closed(self):
+        engine = self.start('t1', exposure=True)
+        original = engine._round_trip
+        with patch.object(engine, '_round_trip',
+                          side_effect=lambda c, t: 'EXPOSURE 1\n' if c == b'E\n' else original(c, t)):
+            self.assertEqual(self.request(chat()).status, 502)
+        self.assertNotEqual(engine.proc.wait(timeout=2), 0)
 
     def test_wrong_y_cursor_fails_closed(self):
         engine = self.start()

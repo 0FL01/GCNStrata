@@ -137,6 +137,9 @@ struct Stage {
     }
     // Only stage 1 owns a direction. T1 needs no probe scratch.
     float *direction=nullptr, *entry=nullptr, *first_out=nullptr;
+    // Optional host record of the ramp age dispatched at each position. Empty
+    // unless NEMO_EXPOSURE=1. Steps are joined before the session reads it.
+    std::vector<int> applied;
     void configure_depth(const float* delta,bool t2) {
         select();
         direction=global.alloc(wide);
@@ -186,6 +189,8 @@ struct Stage {
                 route_response<<<count*width/256,256,0,stream>>>(row,route,first_out,b.ffn->write,0.5f);
                 HIP_OK(hipGetLastError());
             }
+            if(!applied.empty())
+                for(int j=0;j<count;++j) applied[pos+t+j]=late ? start+j : 0;
             t=end;
         }
         for(size_t i=1;i<blocks.size();++i)

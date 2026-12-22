@@ -80,6 +80,31 @@ class DecodePlanTests(unittest.TestCase):
             self.assertEqual(server.health()['weight_layout'], 'h5mx1')
             self.assertEqual(server.metrics()['engine']['decode_plan'], 'mi50')
 
+    def test_exposure_opt_in(self):
+        active = dict(profile='t1', steering='/vector', decode_plan='mi50')
+        _, env = self.start('READY t1 mi50 h5mx1\n', **active)
+        self.assertNotIn('NEMO_EXPOSURE', env)
+        _, env = self.start('READY t1 mi50 h5mx1 exposure\n', exposure=True, **active)
+        self.assertEqual(env['NEMO_EXPOSURE'], '1')
+        # An older engine ignores the variable; refuse it before serving.
+        with self.assertRaises(EngineError):
+            self.start('READY t1 mi50 h5mx1\n', exposure=True, **active)
+        with self.assertRaises(ValueError):
+            self.start('READY exposure\n', exposure=True)
+        fields = dict(active, ram_cache_mib=32768)
+        with patch.object(service, 'verify_inputs'):
+            self.assertTrue(self.config(**fields, exposure=True).exposure)
+            self.assertEqual(self.config(**fields, exposure=False), self.config(**fields))
+            for value in (1, 'true', None):
+                with self.subTest(value=value), self.assertRaises(ValueError):
+                    self.config(**fields, exposure=value)
+        with self.assertRaises(ValueError):
+            self.config(exposure=True)
+        with self.assertRaises(ValueError):
+            service.production_policy({'NEMO_EXPOSURE': '1'})
+        with patch.dict(os.environ, {}, clear=True), patch('sys.stderr'), self.assertRaises(SystemExit):
+            service.parse_args(['--model', '/model', '--engine', 'engine', '--exposure'])
+
     def test_exact_handshake(self):
         for reply in ('READY mi50\n', 'READY mi50 h5mx2\n', 'READY\n', 'READY off mi50\n', 'READY MI50\n', 'READY mi50 \n'):
             with self.subTest(reply=reply), self.assertRaises(EngineError):

@@ -6,6 +6,7 @@ static_assert(architecture::cuts[1]==12 && architecture::graph.blocks[12].moe &&
               architecture::graph.blocks[12].mixer==architecture::Mixer::GDP);
 // Leave the first 64 IDs alone, then ramp over 128 IDs. The probe
 // changes only the shortcut input, never the main GDP or shared expert.
+static_assert(ThinkTokens::hold==64 && ThinkTokens::full==64+128);
 __global__ void ramp_input(float* r,float* probe,const float* delta,int age,float scale,float carry) {
     int i=blockIdx.x*256+threadIdx.x;
     float ramp=fminf(1.f,(age+int(i/wide)-64)*(1.f/128));

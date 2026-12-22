@@ -60,6 +60,7 @@ void serve(Session& session) {
     std::cout<<"READY";
     if(session.profile!=Profile::Off) std::cout<<' '<<std::getenv("NEMO_PROFILE");
     if(mi50_plan()) std::cout<<" mi50 h5mx1";
+    if(session.report_exposure) std::cout<<" exposure";
     std::cout<<std::endl;
     std::string line;
     Tokens pending;
@@ -93,6 +94,14 @@ void serve(Session& session) {
             std::cout<<"RAM "<<ram.source<<' '<<ram.lcp<<' '<<reused<<' '<<session.tokens.size()-reused
                      <<' '<<long(ram.save_ms*1000)<<' '<<long(ram.restore_ms*1000)<<' '<<long(replay_ms*1000)
                      <<' '<<ram.used<<' '<<ram.evicted<<' '<<ram.expired<<' '<<ram.pressure<<' '<<ram.alloc_failures<<std::endl;
+            continue;
+        }
+        // Counts for the rows executed since the last P/K. Every S has been
+        // decoded and joined before this command is read.
+        if (cmd=="E" && end(in) && session.report_exposure && prompt_ready && pending.empty()) {
+            const auto x=session.exposure(reused,ram.completed);
+            std::cout<<"EXPOSURE "<<x.input.think<<' '<<x.input.steered<<' '<<x.input.full<<' '
+                     <<x.output.think<<' '<<x.output.steered<<' '<<x.output.full<<' '<<x.mismatched<<std::endl;
             continue;
         }
         if (cmd=="N") {
