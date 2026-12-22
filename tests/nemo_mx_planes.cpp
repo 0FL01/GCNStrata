@@ -26,6 +26,54 @@ template<bool Up> static void layout() {
     for (int n : seen) assert(n == 1);
 }
 
+// Up wave-striped payload bijection: physical (wave*6 + 2*j + r)*64 + lane
+// <-> Shape<true>::logical(wave*6 + 2*j + r, lane), self-contained per wave/chunk.
+static void up_stripe_bijection() {
+    using S = Shape<true>;
+    constexpr int wave_blocks = S::wave_rows * S::blocks;
+    static_assert(wave_blocks == 384 && S::groups * 64 == wave_blocks);
+    constexpr int expert = S::rows * S::blocks;
+    constexpr int test_experts = 2, total = test_experts * expert;
+    std::vector<int> seen_logical(total), seen_phys(total);
+    for (int wave = 0; wave < test_experts * S::waves; ++wave)
+        for (int j = 0; j < S::steps; ++j)
+            for (int r = 0; r < 2; ++r) {
+                const int g = wave * S::groups + S::slot(j, r);
+                const int start = up_stripe_word(wave, j, r, 0);
+                for (int lane = 0; lane < 64; ++lane) {
+                    const int phys = up_stripe_word(wave, j, r, lane);
+                    assert(phys == (wave*6 + 2*j + r)*64 + lane);
+                    assert(phys == start + lane);
+                    assert(phys >= wave*wave_blocks && phys < (wave + 1)*wave_blocks);
+                    const int logical = up_logical_from_stripe(phys);
+                    assert(logical == S::logical(g, lane));
+                    const int row = wave*16 + 2*(lane / 8) + r, col = j*8 + lane % 8;
+                    assert(logical == row*24 + col);
+                    assert(logical >= wave*wave_blocks && logical < (wave + 1)*wave_blocks);
+                    assert(up_stripe_from_logical(logical) == phys);
+                    ++seen_logical[logical];
+                    ++seen_phys[phys];
+                }
+            }
+    for (int i = 0; i < total; ++i) {
+        assert(seen_logical[i] == 1 && seen_phys[i] == 1);
+        assert(up_logical_from_stripe(up_stripe_from_logical(i)) == i);
+    }
+    constexpr int bank_blocks = 512 * expert, chunk = bank_blocks / 16;
+    static_assert(bank_blocks % chunk == 0 && chunk % wave_blocks == 0);
+    for (int c = 0; c < 16; ++c) {
+        const int base = c * chunk;
+        for (int off : {0, 384, chunk - 384})
+            for (int local = 0; local < wave_blocks; ++local) {
+                const int p = base + off + local;
+                const int l = up_logical_from_stripe(p);
+                assert(l == base + off + up_logical_from_stripe(local));
+                assert(up_stripe_from_logical(l) == p);
+                assert(up_stripe_from_logical(p) == base + off + up_stripe_from_logical(local));
+            }
+    }
+}
+
 // Straight per-element encoder: independent of the packed one's base search.
 template<bool Up> static size_t escapes(const std::vector<uint8_t>& e, size_t groups, int base) {
     size_t n = 0;
@@ -88,6 +136,7 @@ template<bool Up> static void codec() {
 
 int main() {
     layout<true>(); layout<false>();
+    up_stripe_bijection();
     codec<true>(); codec<false>();
     // plane_scale: selects 2.0/4.0 by lo and 1.0/4.0 by hi, then adds bias.
     for (int base = 1; base <= max_base; ++base) for (int x = 0; x < 4; ++x) {
@@ -96,5 +145,5 @@ int main() {
         std::memcpy(&i, &a, 4); std::memcpy(&j, &b, 4);
         assert(i + j + scale_bias(base) == uint32_t(base+x) << 23);
     }
-    std::puts("MX exponent planes: layout, bases, collisions and roundtrip exact");
+    std::puts("MX exponent planes: layout, Up stripe bijection, bases, collisions and roundtrip exact");
 }

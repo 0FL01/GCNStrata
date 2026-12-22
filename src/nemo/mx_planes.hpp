@@ -2,7 +2,9 @@
 
 // Included inside nemo::moe_detail, after mx_single. Lab layout, off unless
 // NEMO_D13_PLANES is set: 1 stores the Down exponents as GPU-packed wave masks,
-// 2 also Up as row deltas, 3 Up only. Payload codes and all arithmetic after the block scale are those
+// 2 also Up as row deltas, 3 Up only. NEMO_D13_STRIPE=1 (only with mode 2 or 3)
+// additionally stripes Up payloads into 64x16B wave-contiguous segments.
+// Payload codes and all arithmetic after the block scale are those
 // of the raw layout. The raw kernels are not touched by this file.
 inline int plane_mode() {
     static const int mode = [] {
@@ -17,15 +19,34 @@ inline int plane_mode() {
     return mode;
 }
 
+inline bool stripe_mode() {
+    static const bool enabled = [] {
+        const char* p = std::getenv("NEMO_D13_STRIPE");
+        if (!p) return false;
+        if (std::string_view(p) != "1") throw std::runtime_error("invalid NEMO_D13_STRIPE");
+        const int planes = plane_mode();
+        if (planes != 2 && planes != 3) throw std::runtime_error("NEMO_D13_STRIPE requires NEMO_D13_PLANES=2 or 3");
+        return true;
+    }();
+    return enabled;
+}
+
+inline std::atomic<unsigned>& stripe_banks() {
+    static std::atomic<unsigned> n{0};
+    return n;
+}
+
 // raw == nullptr: 16-byte payloads, then one exponent byte per block.
 // Down: then 64 bytes per wave; raw holds whole-wave escapes. Up: raw points to row pairs.
 struct MxBank {
     const void* data = nullptr;
     const unsigned char* raw = nullptr;
     unsigned bias = 0;
+    bool striped = false;
     MxBank() = default;
     MxBank(const void* p) : data(p) {}
-    MxBank(const void* p, const unsigned char* r, unsigned b) : data(p), raw(r), bias(b) {}
+    MxBank(const void* p, const unsigned char* r, unsigned b, bool s = false)
+        : data(p), raw(r), bias(b), striped(s) {}
 };
 
 constexpr int bank_groups = bank_blocks / 64;
@@ -62,7 +83,7 @@ __device__ __forceinline__ WavePlanes<Up> wave_planes(const Words* bank, int wav
 template<> struct WavePlanes<true> { Words rows; };
 template<>
 __device__ __forceinline__ WavePlanes<true> wave_planes<true>(const Words* bank, int wave) {
-    return {bank[bank_blocks + wave*8 + (threadIdx.x%64)/8]};
+    return {(bank + bank_blocks + size_t(unsigned(wave) * 8u))[unsigned(threadIdx.x & 63) >> 3]};
 }
 
 __global__ void pack_up_rows(const unsigned char* e, Words* pairs, unsigned* tally) {
@@ -185,28 +206,45 @@ __device__ __forceinline__ void wave_scales(const WavePlanes<Up>& planes, const 
     }
 }
 
+__device__ __forceinline__ float up_scale(const WavePlanes<true>& p, int j, int r, unsigned lane) {
+    const unsigned a = p.rows[2*r], b = p.rows[2*r+1], base = b & 0x7f800000u;
+    const unsigned d = j == 0 ? ((a >> (4*lane)) & 3u)
+                     : j == 1 ? ((a >> (4*lane + 2)) & 3u)
+                              : ((b >> (2*lane)) & 3u);
+    return __uint_as_float(base + (d << 23));
+}
+
 template<>
 __device__ __forceinline__ void wave_scales<true>(const WavePlanes<true>& p, const unsigned char*, int k,
                                                   unsigned, float (&scale)[3][2]) {
+    const unsigned lane = unsigned(k) & 7u;
 #pragma unroll
     for (int r = 0; r < 2; ++r) {
-        const unsigned a = p.rows[2*r], b = p.rows[2*r+1], base = b & 0x7f800000u;
-        const unsigned lane = k%8;
-        scale[0][r] = __uint_as_float(base + (((a >> (4*lane)) & 3u) << 23));
-        scale[1][r] = __uint_as_float(base + (((a >> (4*lane+2)) & 3u) << 23));
-        scale[2][r] = __uint_as_float(base + (((b >> (2*lane)) & 3u) << 23));
+        scale[0][r] = up_scale(p, 0, r, lane);
+        scale[1][r] = up_scale(p, 1, r, lane);
+        scale[2][r] = up_scale(p, 2, r, lane);
     }
+}
+
+// Split GGUF Up blocks directly into wave-striped payloads while keeping
+// exponents in logical order. Self-contained on any multiple of 384 blocks.
+__global__ void split_mx_stripe(const unsigned char* src, Words* payload, unsigned char* exponents) {
+    const int p = blockIdx.x * blockDim.x + threadIdx.x;
+    const int logical = mx_planes::up_logical_from_stripe(p);
+    exponents[logical] = src[17*size_t(logical)];
+    __builtin_memcpy(payload + p, src + 17*size_t(logical) + 1, 16);
 }
 
 // tally: code mismatches, blocks compared, scale mismatches, blocks compared.
 // Staged GGUF bytes against the stored payload and the exponent copy.
+template<bool Stripe = false>
 __global__ void check_codes(const unsigned char* src, const Words* payload, const unsigned char* exponents,
                             unsigned* tally) {
     const int t = threadIdx.x, size = blockDim.x, i = blockIdx.x * size + t;
     Words a;
-    __builtin_memcpy(&a, src+17*i+1, 16);
-    const Words b = payload[i];
-    if ((a[0]^b[0]) | (a[1]^b[1]) | (a[2]^b[2]) | (a[3]^b[3]) | unsigned(src[17*i]^exponents[i]))
+    __builtin_memcpy(&a, src + 17*size_t(i) + 1, 16);
+    const Words b = payload[Stripe ? mx_planes::up_stripe_from_logical(i) : i];
+    if ((a[0]^b[0]) | (a[1]^b[1]) | (a[2]^b[2]) | (a[3]^b[3]) | unsigned(src[17*size_t(i)]^exponents[i]))
         atomicAdd(tally, 1u);
     if (!t) atomicAdd(tally+1, unsigned(size));
 }
@@ -236,7 +274,8 @@ __global__ void check_scales(const Words* bank, const unsigned char* raw, const 
 // reserve(bytes) returns device memory which outlives the bank.
 template<bool Up, class Reserve>
 MxBank attach_planes(Words* words, const unsigned char* exponents, unsigned* tally,
-                     MaskStats& image, Reserve reserve) {
+                     MaskStats& image, Reserve reserve, bool stripe = false) {
+    if (!Up && stripe) throw std::runtime_error("invalid MX Down stripe");
     unsigned bias = 0;
     unsigned char* raw;
     if constexpr (Up) {
@@ -265,18 +304,19 @@ MxBank attach_planes(Words* words, const unsigned char* exponents, unsigned* tal
     }
     check_scales<Up><<<bank_groups/mx_planes::Shape<Up>::groups, 64>>>(words, raw, exponents, tally, bias);
     HIP_OK(hipGetLastError());
-    return MxBank(words, raw, bias);
+    return MxBank(words, raw, bias, Up && stripe);
 }
 
 // GGUF rows are staged through the idle batch workspace, so the full 17-byte
 // bank is never allocated. Throws unless the stored bank reproduces it.
 template<bool Up>
-MxBank load_planes(Layer& l, const char* name) {
+MxBank load_planes(Layer& l, const char* name, bool stripe = false) {
+    if (!Up && stripe) throw std::runtime_error("invalid MX Down stripe");
     const auto key = l.prefix + name;
     if (l.model.bytes(key) != size_t(bank_blocks)*17) throw std::runtime_error("invalid MXFP4 bank size");
     constexpr int chunk = bank_blocks / 16;
     constexpr size_t used = size_t(bank_blocks) + 17*size_t(chunk);
-    static_assert(bank_blocks % chunk == 0 && chunk % 256 == 0 && used % 4 == 0);
+    static_assert(bank_blocks % chunk == 0 && chunk % 256 == 0 && chunk % 384 == 0 && used % 4 == 0);
     static_assert(used/4 + 4 + pages <= scratch_words);
     auto* exponents = reinterpret_cast<unsigned char*>(l.workspace(used/4 + 4 + pages));
     auto* staged = exponents + bank_blocks;
@@ -288,12 +328,17 @@ MxBank load_planes(Layer& l, const char* name) {
     const auto* src = static_cast<const unsigned char*>(l.model.data(key));
     for (int i = 0; i < bank_blocks; i += chunk) {
         HIP_OK(hipMemcpy(staged, src + 17*size_t(i), 17*size_t(chunk), hipMemcpyHostToDevice));
-        split_mx<<<chunk/256, 256>>>(staged, words+i, exponents+i);
-        check_codes<<<chunk/256, 256>>>(staged, words+i, exponents+i, tally);
+        if (Up && stripe) {
+            split_mx_stripe<<<chunk/256, 256>>>(staged, words+i, exponents+i);
+            check_codes<true><<<chunk/256, 256>>>(staged, words+i, exponents+i, tally);
+        } else {
+            split_mx<<<chunk/256, 256>>>(staged, words+i, exponents+i);
+            check_codes<false><<<chunk/256, 256>>>(staged, words+i, exponents+i, tally);
+        }
         HIP_OK(hipGetLastError());
     }
     MaskStats image{Up ? 0u : (l.prefix=="mtp." ? 120u : 119u)};
-    const MxBank bank = attach_planes<Up>(words, exponents, tally, image, [&](size_t n) { return l.reserve(n); });
+    const MxBank bank = attach_planes<Up>(words, exponents, tally, image, [&](size_t n) { return l.reserve(n); }, stripe);
     unsigned sum[4];
     HIP_OK(hipMemcpy(sum, tally, sizeof(sum), hipMemcpyDeviceToHost));
     HIP_OK(hipMemGetInfo(&after, &total));
@@ -307,22 +352,24 @@ MxBank load_planes(Layer& l, const char* name) {
     std::cerr << line.str();
     if (sum[0] || sum[2] || sum[1] != unsigned(bank_blocks) || sum[3] != unsigned(bank_blocks))
         throw std::runtime_error("MX plane roundtrip failed: " + key);
+    if constexpr (Up) if (stripe) stripe_banks().fetch_add(1u, std::memory_order_relaxed);
     return bank;
 }
 
 // mx_single::project_rows with plane exponents, for 1..63 tokens (grid.z).
 // Same tiles, LDS staging, per-lane block order and reductions.
-template<bool Up>
+template<bool Up, bool Stripe = false>
 __global__ void project_planes(const Words* __restrict__ bank, const unsigned char* __restrict__ raw,
                                const int* __restrict__ ids, const Packed* __restrict__ packed,
                                float* __restrict__ y, unsigned bias) {
+    static_assert(!Stripe || Up);
     constexpr int threads = mx_single::threads<Up>, tile = mx_single::tile<Up>;
     constexpr int rows = Up ? hidden : latent, blocks = (Up ? latent : hidden)/32;
     constexpr int lanes = Up ? 8 : 64, steps = blocks/lanes;
     using Panel = ActivationRow<blocks>;
     __shared__ Panel panel;
     const int t = threadIdx.x, k = blockIdx.z*picks + blockIdx.y;
-    const int lane = t % lanes, row = blockIdx.x*tile + 2*(t / lanes);
+    const int lane = t % lanes;
     const int wave = blockIdx.x*(threads/64) + __builtin_amdgcn_readfirstlane(threadIdx.x / 64);
     const auto& src = reinterpret_cast<const Panel*>(packed)[Up ? int(blockIdx.z) : k];
 
@@ -342,13 +389,27 @@ __global__ void project_planes(const Words* __restrict__ bank, const unsigned ch
 
     // The planes share the HBM latency of the payload; issue them first.
     const int expert = uniform_load(ids + k);
-    const auto planes = wave_planes<Up>(bank, expert*mx_planes::Shape<Up>::waves + wave);
-    const int base = (expert*rows + row)*blocks + lane;
+    const int gwave = expert*mx_planes::Shape<Up>::waves + wave;
+    const auto planes = wave_planes<Up>(bank, gwave);
     Words w[steps][2];
+    if constexpr (Up && Stripe) {
+        static_assert(mx_planes::up_stripe_word(1, 0, 0, 0) == 384 &&
+                      mx_planes::up_stripe_word(0, 1, 0, 0) == 128 &&
+                      mx_planes::up_stripe_word(0, 0, 1, 0) == 64);
+        const Words* wbase = bank + size_t(unsigned(gwave) * 384u);
+        const unsigned k64 = unsigned(t) & 63u;
 #pragma unroll
-    for (int j = 0; j < steps; ++j)
+        for (int j = 0; j < steps; ++j)
 #pragma unroll
-        for (int r = 0; r < 2; ++r) w[j][r] = bank[base + r*blocks + j*lanes];
+            for (int r = 0; r < 2; ++r) w[j][r] = (wbase + (2*j + r)*64)[k64];
+    } else {
+        const int row = blockIdx.x*tile + 2*(t / lanes);
+        const int base = (expert*rows + row)*blocks + lane;
+#pragma unroll
+        for (int j = 0; j < steps; ++j)
+#pragma unroll
+            for (int r = 0; r < 2; ++r) w[j][r] = bank[base + r*blocks + j*lanes];
+    }
     __builtin_amdgcn_sched_barrier(0);
     if (t < 4*blocks) panel.digit[plane][col] = first;
     if constexpr (!Up) panel.digit[plane+2][col] = second;
@@ -356,37 +417,57 @@ __global__ void project_planes(const Words* __restrict__ bank, const unsigned ch
     __builtin_amdgcn_sched_barrier(0);
     // The barrier drains scalar loads anyway (shared LDS/SMEM counter).
     // Resolve here so that an escape load overlaps it and the payload.
-    float scale[steps][2];
-    wave_scales<Up>(planes, raw, t % 64, bias, scale);
+    [[maybe_unused]] float scale[steps][2];
+    if constexpr (!(Up && Stripe)) wave_scales<Up>(planes, raw, t % 64, bias, scale);
     __syncthreads();
     float v[2] = {};
 #pragma unroll
     for (int j = 0; j < steps; ++j) {
         const int b = lane + j*lanes;
-        Words digit[4];
-#pragma unroll
-        for (int p = 0; p < 4; ++p) digit[p] = panel.digit[p][b];
         const float factor = panel.scale[b];
         int hi[2] = {}, lo[2] = {};
+        if constexpr (Up && Stripe) {
 #pragma unroll
-        for (int q = 0; q < 8; ++q) {
+            for (int h = 0; h < 2; ++h) {
+                const Words dh = panel.digit[h][b], dl = panel.digit[2+h][b];
 #pragma unroll
-            for (int r = 0; r < 2; ++r) {
-                const unsigned a = mx_single::unpack(w[j][r][q&3] >> (q >= 4 ? 4 : 0));
-                hi[r] = __builtin_amdgcn_sdot4(a, digit[q/4][q&3], hi[r], false);
-                lo[r] = __builtin_amdgcn_sdot4(a, digit[2+q/4][q&3], lo[r], false);
+                for (int q = 0; q < 4; ++q) {
+#pragma unroll
+                    for (int r = 0; r < 2; ++r) {
+                        const unsigned a = mx_single::unpack(w[j][r][q] >> (h ? 4 : 0));
+                        hi[r] = __builtin_amdgcn_sdot4(a, dh[q], hi[r], false);
+                        lo[r] = __builtin_amdgcn_sdot4(a, dl[q], lo[r], false);
+                    }
+                }
+            }
+        } else {
+            Words digit[4];
+#pragma unroll
+            for (int p = 0; p < 4; ++p) digit[p] = panel.digit[p][b];
+#pragma unroll
+            for (int q = 0; q < 8; ++q) {
+#pragma unroll
+                for (int r = 0; r < 2; ++r) {
+                    const unsigned a = mx_single::unpack(w[j][r][q&3] >> (q >= 4 ? 4 : 0));
+                    hi[r] = __builtin_amdgcn_sdot4(a, digit[q/4][q&3], hi[r], false);
+                    lo[r] = __builtin_amdgcn_sdot4(a, digit[2+q/4][q&3], lo[r], false);
+                }
             }
         }
 #pragma unroll
         for (int r = 0; r < 2; ++r) {
+            float s;
+            if constexpr (Up && Stripe) s = up_scale(planes, j, r, unsigned(lane));
+            else s = scale[j][r];
             const float dot = float(hi[r]*254 + lo[r]) * factor;
-            v[r] += scale[j][r] * (0.5f * dot);
+            v[r] += s * (0.5f * dot);
         }
         if (j+1 < steps) __builtin_amdgcn_sched_barrier(0);
     }
 #pragma unroll
     for (int r = 0; r < 2; ++r) v[r] = mx_single::reduce<lanes>(v[r]);
     if (!lane) {
+        const int row = blockIdx.x*tile + 2*(t / lanes);
 #pragma unroll
         for (int r = 0; r < 2; ++r) y[k*rows + row+r] = Up ? activate(v[r]) : v[r];
     }
@@ -396,6 +477,13 @@ template<bool Up>
 void launch_planes(const MxBank& w, const int* ids, const Packed* p, float* y, int n, hipStream_t s) {
     constexpr int threads = mx_single::threads<Up>, tile = mx_single::tile<Up>;
     constexpr int tiles = (Up ? hidden : latent) / tile;
-    project_planes<Up><<<dim3(tiles, picks, n), threads, 0, s>>>(
+    if constexpr (Up) {
+        if (w.striped) {
+            project_planes<true, true><<<dim3(tiles, picks, n), threads, 0, s>>>(
+                static_cast<const Words*>(w.data), w.raw, ids, p, y, w.bias);
+            return;
+        }
+    }
+    project_planes<Up, false><<<dim3(tiles, picks, n), threads, 0, s>>>(
         static_cast<const Words*>(w.data), w.raw, ids, p, y, w.bias);
 }

@@ -16,6 +16,7 @@
 #include <condition_variable>
 #include <csignal>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <climits>
 #include <cmath>

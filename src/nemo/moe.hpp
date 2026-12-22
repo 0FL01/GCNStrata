@@ -611,7 +611,8 @@ struct MoE {
         compress = l.get("moe_down_proj.weight");
         expand = l.get("moe_up_proj.weight");
         const int planes = plane_mode();
-        up = planes >= 2 ? load_planes<true>(l, "ffn_up_exps.weight") : MxBank(load_bank(l, "ffn_up_exps.weight"));
+        const bool stripe = stripe_mode();
+        up = planes >= 2 ? load_planes<true>(l, "ffn_up_exps.weight", stripe) : MxBank(load_bank(l, "ffn_up_exps.weight"));
         down = planes && planes != 3 ? load_planes<false>(l, "ffn_down_exps.weight") : MxBank(load_bank(l, "ffn_down_exps.weight"));
         shared_up = l.get("ffn_up_shexp.weight");
         shared_down = l.get("ffn_down_shexp.weight");

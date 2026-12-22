@@ -35,6 +35,23 @@ template<bool Up> struct Shape {
     static constexpr int period = Up ? 6 : 1;
 };
 
+static_assert(Shape<true>::groups == 6 && Shape<true>::wave_rows == 16 &&
+              Shape<true>::blocks == 24 && Shape<true>::lanes == 8);
+
+// Wave-striped Up payload order: each wave (16 rows x 24 blocks = 384 blocks)
+// stores 6 contiguous 64x16B segments, one per (j, r) load across the wave.
+constexpr int up_stripe_word(int wave, int j, int r, int lane) {
+    return (wave*6 + 2*j + r)*64 + lane;
+}
+constexpr int up_logical_from_stripe(int word) {
+    return Shape<true>::logical(word / 64, word % 64);
+}
+constexpr int up_stripe_from_logical(int index) {
+    const int wave = index / 384, local = index % 384;
+    const int row = local / 24, col = local % 24;
+    return up_stripe_word(wave, col / 8, row & 1, (row >> 1)*8 + col % 8);
+}
+
 // Every code of a base stays a finite E8M0 value; 0 and 255 are always raw.
 constexpr int max_base = 251;
 // See plane_scale in mx_planes.hpp: cancels the offsets of its two selects.

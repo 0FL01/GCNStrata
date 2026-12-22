@@ -163,12 +163,13 @@ mx_ws_down(const void* __restrict__ weights, const unsigned* __restrict__ tiles,
 }
 
 // mx_ws_up / mx_ws_down with plane exponents (mx_planes.hpp). Same tiles,
-// workgroups and token loop; only the block scales are loaded differently.
-template<bool Up>
+// workgroups and token loop; Stripe=true reads 64x16B wave-contiguous Up payloads.
+template<bool Up, bool Stripe = false>
 __global__ void __launch_bounds__(Up ? 128 : mx_down_threads)
 mx_ws_planes(const Words* __restrict__ bank, const unsigned char* __restrict__ raw, const unsigned* __restrict__ tiles,
              const int* __restrict__ counts, const int* __restrict__ order, const Packed* __restrict__ packed,
              float* __restrict__ y, unsigned bias) {
+    static_assert(!Stripe || Up);
     constexpr int threads = Up ? 128 : mx_down_threads;
     constexpr int rows = Up ? hidden : latent, lanes = Up ? 8 : 64, blocks = (Up ? latent : hidden)/32;
     constexpr int J = blocks/lanes, tile_rows = 2*threads/lanes;
@@ -179,15 +180,28 @@ mx_ws_planes(const Words* __restrict__ bank, const unsigned char* __restrict__ r
     const int expert = tile >> offset_bits;
     const int lane = threadIdx.x % lanes;
     const int row = blockIdx.x*tile_rows + 2*(threadIdx.x/lanes);
-    const int base = (expert*rows + row)*blocks;
     const int wave = blockIdx.x*(threads/64) + __builtin_amdgcn_readfirstlane(threadIdx.x / 64);
+    const int gwave = expert*mx_planes::Shape<Up>::waves + wave;
     using Panel = ActivationRow<blocks>;
-    const auto planes = wave_planes<Up>(bank, expert*mx_planes::Shape<Up>::waves + wave);
+    const auto planes = wave_planes<Up>(bank, gwave);
     Words w[J][2];
+    if constexpr (Up && Stripe) {
+        static_assert(mx_planes::up_stripe_word(1, 0, 0, 0) == 384 &&
+                      mx_planes::up_stripe_word(0, 1, 0, 0) == 128 &&
+                      mx_planes::up_stripe_word(0, 0, 1, 0) == 64);
+        const Words* wbase = bank + size_t(unsigned(gwave) * 384u);
+        const unsigned k64 = unsigned(threadIdx.x) & 63u;
 #pragma unroll
-    for (int j = 0; j < J; ++j)
+        for (int j = 0; j < J; ++j)
 #pragma unroll
-        for (int r = 0; r < 2; ++r) w[j][r] = bank[base + lane + j*lanes + r*blocks];
+            for (int r = 0; r < 2; ++r) w[j][r] = (wbase + (2*j + r)*64)[k64];
+    } else {
+        const int base = (expert*rows + row)*blocks;
+#pragma unroll
+        for (int j = 0; j < J; ++j)
+#pragma unroll
+            for (int r = 0; r < 2; ++r) w[j][r] = bank[base + lane + j*lanes + r*blocks];
+    }
     float scale[J][2];
     wave_scales<Up>(planes, raw, threadIdx.x % 64, bias, scale);
     unsigned q[J][2][8];
@@ -234,7 +248,14 @@ template<bool Up>
 void launch_ws_planes(const MxBank& w, BatchScratch& b, float* y, int glimit, hipStream_t s) {
     constexpr int threads = Up ? 128 : mx_down_threads;
     constexpr int tiles = Up ? hidden/32 : latent/mx_down_rows;
-    mx_ws_planes<Up><<<dim3(tiles, glimit), threads, 0, s>>>(static_cast<const Words*>(w.data), w.raw,
+    if constexpr (Up) {
+        if (w.striped) {
+            mx_ws_planes<true, true><<<dim3(tiles, glimit), threads, 0, s>>>(static_cast<const Words*>(w.data), w.raw,
+                b.group_tiles, b.group_counts, b.group_order, b.packed, y, w.bias);
+            return;
+        }
+    }
+    mx_ws_planes<Up, false><<<dim3(tiles, glimit), threads, 0, s>>>(static_cast<const Words*>(w.data), w.raw,
         b.group_tiles, b.group_counts, b.group_order, b.packed, y, w.bias);
 }
 

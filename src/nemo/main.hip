@@ -19,6 +19,8 @@ int main(int argc,char** argv) try {
         }
         std::cerr<<"local step="<<local<<" front="<<early<<"\n";
     }
+    if (const unsigned banks=nemo::moe_detail::stripe_banks().load(std::memory_order_relaxed))
+        std::cerr<<"d13 stripe banks="<<banks<<'\n';
     // Q answered: release ~15 GiB per GPU and the model mapping through process
     // exit (KFD reclaims them) instead of seconds of explicit frees. Lab timing
     // reports print from destructors, so keep the orderly path for them.
