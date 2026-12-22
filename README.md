@@ -4,9 +4,11 @@ GCNStrata runs **Mistral 5 NemoChonk Nano 95B-A7B** on four AMD Instinct MI50 GP
 
 Start with [Nemo architecture, gates and results](docs/goals/2026-12-17-nemo-gfx906.md), [HTTP API](serve/nemo/README.md), [D10 graph and qualification](docs/goals/2026-12-20-nemo-d10.md) and [decision ledger](docs/goals/ledger.md). [Swift Qwen4 35B-A3B Horizon61](docs/goals/2026-12-16-flow61.md) is the separate multimodal fallback. Check [deployment and rollback](docs/OPERATIONS.md) against the host; a source revision alone does not identify the running service.
 
-**amude snapshot, 2026-12-22 05:16 UTC:** [D12 MI50](docs/OPERATIONS.md#current-production), unsteered H5 (`profile=off`, `decode_plan=mi50`), 500K, MTP, 32768 MiB RAM cache and Pixtral GPU. [Live receipt](https://github.com/0FL01/strata-mi50-lain/blob/master/artifacts/nemo-d12-20261221/mi50-production.json) · [HF runtime configuration](https://huggingface.co/MECHUK/NemoChonk-Nano-95B-A7B-Heretic-MC-GGUF/tree/2b16f712c4d982283392d2a264a36d7d1d71686c/d12).
+**amude snapshot, 2026-12-22 18:00 UTC:** [D13 H5MX1](docs/OPERATIONS.md#current-production), unsteered H5 (`profile=off`, `decode_plan=mi50`), 500K, MTP, 32768 MiB RAM cache and Pixtral GPU. [Live receipt](https://github.com/0FL01/strata-mi50-lain/blob/master/artifacts/nemo-d13-20261222/mi50-production.json) · [HF runtime configuration](https://huggingface.co/MECHUK/NemoChonk-Nano-95B-A7B-Heretic-MC-GGUF/tree/ee438d1bf0be277be08d2c920dcf6c5fb1811798/d13).
 
 ## NemoChonk Nano H5 on 4× MI50
+
+[D12 → D13 H5MX1](https://github.com/0FL01/strata-mi50-lain/blob/master/artifacts/nemo-d13-20261222/README.md): 2787 MiB less HBM across four cards with the same GGUF. On matched MAX continuations, 170.72 → 171.82 IDs/s at 8192 inputs and 145.35 → 145.52 at 90112. A trace of 14 short edits (+16…192 tokens) took 17.5% less time. These are native measurements, not end-to-end speedups.
 
 [D10 → D12 MI50](https://github.com/0FL01/strata-mi50-lain/blob/master/artifacts/nemo-d12-20261221/mi50.md): fixed MAX engineering continuation, 1024 identical generated IDs per run, mirrored order on each prefix. At 8192 inputs **164.33 → 171.21 IDs/s**, at 90112 **139.03 → 145.26 IDs/s**. These rates are not agent task speedups. No changes to H5; steering was not released.
 

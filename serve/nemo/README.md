@@ -82,7 +82,7 @@ Changing the plan requires a process restart, not an in-session toggle.
 For diagnostic runs use explicit `--engine` and `--model` instead.
 
 Example stock JSON, **not** the MI50 plan. The matching
-[MI50 template](https://huggingface.co/MECHUK/NemoChonk-Nano-95B-A7B-Heretic-MC-GGUF/tree/2b16f712c4d982283392d2a264a36d7d1d71686c/d12) explicitly sets `"profile": "off"` and
+[MI50 template](https://huggingface.co/MECHUK/NemoChonk-Nano-95B-A7B-Heretic-MC-GGUF/tree/ee438d1bf0be277be08d2c920dcf6c5fb1811798/d13) explicitly sets `"profile": "off"` and
 `"decode_plan": "mi50"`; both examples omit Vision. The MAX reasoning
 setting belongs to requests, not this file.
 

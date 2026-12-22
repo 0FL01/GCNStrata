@@ -4,6 +4,13 @@ Installed control plane on amude: `/home/radneon/strata/stratactl`. Source main 
 
 ## Current production
 
+**amude snapshot — 2026-12-22 18:00 UTC: [D13 H5MX1](goals/2026-12-22-nemo-d13.md)**. [Deployment](https://github.com/0FL01/strata-mi50-lain/blob/master/artifacts/nemo-d13-20261222/mi50-production.json) · [public runtime](https://huggingface.co/MECHUK/NemoChonk-Nano-95B-A7B-Heretic-MC-GGUF/tree/ee438d1bf0be277be08d2c920dcf6c5fb1811798/d13) · [matched evidence](https://github.com/0FL01/strata-mi50-lain/blob/master/artifacts/nemo-d13-20261222/README.md).
+
+- `nemo-mc-heretic-h5-fff9c2559117-566fbe1a0cb1-d13-off`, source `566fbe1a`, ELF `fff9c25591179df80a5d94b6f1b153b63bfa5980ce9d89cef7a690e9bc7bd23a`. Unchanged H5 GGUF, 500K, MTP, RAM 32768 MiB, Pixtral GPU. `profile=off`, `decode_plan=mi50`; require `weight_layout=h5mx1` in health and LKG. The JSON digest alone does not distinguish D12 and D13. Never carry snapshots over.
+- Tested rollback to D12, **not directly to D10**. Follow the [runbook](https://github.com/0FL01/strata-mi50-lain/blob/master/docs/RUNBOOK.md). In `~/strata` after checking traffic, GPU ownership, idle guard and backup SHA: `./stratactl lab rollback "$PWD/compose.yaml.before-nemo-mc-heretic-h5-fff9c2559117-566fbe1a0cb1-d13-off" --gate "$PWD/tools/d12/rc_gate.py"`. Verify D12 LKG, live ELF `c1a233f6…` and `./tools/d12/rc_gate.py`. Return via `lab deploy` with the matching `select` file and the same gate.
+
+### Previous — D12 MI50
+
 **amude snapshot — 2026-12-22 05:16 UTC: [D12 MI50 H5](goals/2026-12-21-nemo-d12.md)**. [Deployment](https://github.com/0FL01/strata-mi50-lain/blob/master/artifacts/nemo-d12-20261221/mi50-production.json) · [text-only HF template](https://huggingface.co/MECHUK/NemoChonk-Nano-95B-A7B-Heretic-MC-GGUF/tree/2b16f712c4d982283392d2a264a36d7d1d71686c/d12) · [matched evidence](https://github.com/0FL01/strata-mi50-lain/blob/master/artifacts/nemo-d12-20261221/mi50.md).
 
 - `nemo-mc-heretic-h5-c1a233f6f3c3-9bb6ad45566b-d12-off`, source `9bb6ad45`, ELF `c1a233f6f3c3b2b7a8803759d0bc0b94a0ffd283fa134a04873d0fa377076132`. Same D10 H5 model, 500K, RAM 32768 MiB, MTP and Pixtral GPU. Only `profile=off` with `decode_plan=mi50` was approved. No steering vector or adapter.
