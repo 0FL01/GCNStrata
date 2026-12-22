@@ -1064,3 +1064,9 @@ Partial. Four MI50s, H5 MAX off/mi50 8192, D12 `c1a233f6…` control. [First GPU
 ### H-Nemo-d13-joined — the savings survive joint allocation
 
 Partial. [pg1](https://github.com/0FL01/strata-mi50-lain/blob/e17a971/artifacts/nemo-d13-20261222/README.md#joint-hbm-gate-pg1) on 4× MI50, H5 MAX 8192, off/mi50: `2c8191c2` mapped target + Up rows + Down masks **−2787.14 MiB** vs D12 and −2787.50 vs same-ELF control with matched D/J, 128 IDs, MTP and resume. Startup 27.47 vs 19.48 s D12, not mirrored. `5abb4b25` passes the synthetic probe; first release receipt invalid because the validator expected no mapped staging without a lab flag. Require one exact `835584`-byte marker unconditionally for this plan; rerun, not a waiver. No inference about speed or steering.
+
+### H-Nemo-d13-exposure — distinguish first use from steady prices
+
+[Receipts and mirrored measurements](https://github.com/0FL01/strata-mi50-lain/blob/f945d8b/artifacts/nemo-d13-20261222/README.md#clean-h5mx1-versus-d12-rg2--pt8--pt90--ptile). Off/mi50, H5 MAX, four MI50s. H5MX1 `5abb4b25` releases 2787 MiB versus D12; matched 1024 IDs at 8192: 170.918 → 171.836 IDs/s, 90112: 145.270 → 145.494. Do not equate this with TTCR: 90K cold +0.49 s and first two-ID replay +468 ms (active restore took only 3 µs). `566fbe1a` tests warming the two-token Q8 panels; compare startup too. D/J and MTP unchanged on these workloads; release gates not complete.
+
+`f05270e3` recovered greedy equivalence across 512 IDs ×4 orders at 8K and 90K. Reject target route+MX+DSA overlap (5.884 → 6.114 and 6.058 → 6.279 ms/ID). Keep the MTP-only branch for MAX: miss −0.212/−0.191 ms, hit +0.024/−0.018 ms. Test isolated from `e1b9edbf` (pre-recurrence block-zero projections with fresh-row oracle) and then on H5MX1. No steering inference from speed work.
