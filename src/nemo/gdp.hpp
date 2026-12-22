@@ -156,6 +156,7 @@ __global__ void gate_norm(float* output, const float* gate, const float* weight)
 
 #include "gdp_step.hpp"
 #include "gdp_projection.hpp"
+#include "gdp_chain.hpp"
 } // namespace gdp_detail
 
 struct GDP {
@@ -168,6 +169,10 @@ struct GDP {
     int step_rows = gdp_detail::lab_value("NEMO_GDP_STEP", {16, 32, 64});
     int out_prefetch = gdp_detail::lab_value("NEMO_GDP_OUT", {2});
     unsigned* counter; // finished CTAs per head, zero between launches
+    // Lab NEMO_GDP_CHAIN, same scope: 1 folds prepare into the recurrence, 2
+    // also runs the output projection in that launch. Replaces step_rows.
+    int chain_level = chain_value("NEMO_GDP_CHAIN", 2);
+    std::unique_ptr<Chain> chain;
 
     // Only speculative single-row launches write the inactive bank.
     bool speculative = false;
@@ -222,6 +227,8 @@ struct GDP {
         history = l.state(3 * channels);
         matrix = l.state(nv * dk);
         scratch = l.workspace(tile_rows * (2 * channels + heads + steps * heads + nv));
+        if (chain_level && step_rows) throw std::runtime_error("NEMO_GDP_CHAIN replaces NEMO_GDP_STEP: set one");
+        if (chain_level) chain = std::make_unique<Chain>(l);
     }
 
     // after: lab NEMO_TAIL_NORM, the output projection runs the next norm and
@@ -241,6 +248,32 @@ struct GDP {
     float* moved_rows() const { return qkv + gdp_detail::nq + gdp_detail::nk - gdp_detail::moved; }
     void advance(float* y, hipStream_t s, const Tail* after = nullptr) {
         using namespace gdp_detail;
+        // The tail norm brings its own output projection.
+        const bool out = chain_level > 1 && !after;
+        if (chain_level) chained(y, out, s);
+        else recurrence(s);
+        if (out) return;
+        if (after) {
+            if (out_prefetch) after->launch<nv / 32, 2>(wo, output, s);
+            else after->launch<nv / 32, 0>(wo, output, s);
+        } else if (out_prefetch) q8i::launch_prefetch<nv / 32, 4, 2>(wo, output, y, 3072, s);
+        else q8(wo, output, y, nv, 3072, s);
+    }
+    void chained(float* y, bool out, hipStream_t s) {
+        using namespace gdp_detail;
+        const float* past = speculative ? read_history : history;
+        float* next = speculative ? next_history : history;
+        const float* state = speculative ? read_matrix : matrix;
+        float* to = speculative ? next_matrix : matrix;
+        const int groups = chain_steps + (out ? chain_outs : 0);
+        const unsigned first = out ? chain->open(groups, heads) : 0;
+        (out ? fused_step<true> : fused_step<false>)<<<groups, 256, 0, s>>>(
+            cq, ck, cv, a_log, dt_bias, gate, norm, qkv, decay, beta, state, to, past, next, output,
+            static_cast<const q8i::I*>(wo), y, chain->words, first, chain->done);
+        HIP_OK(hipGetLastError());
+    }
+    void recurrence(hipStream_t s) {
+        using namespace gdp_detail;
         if (speculative) {
             prepare<false, true><<<conv_waves + 2, 64, 0, s>>>(
                 qkv, read_history, cq, ck, cv, decay, beta, a_log, dt_bias, nullptr, next_history);
@@ -257,11 +290,6 @@ struct GDP {
             case 16: step<16>(from, to, s); break;
             default: quad_step<<<heads,1024,0,s>>>(from, qkv, decay, beta, output, to, gate, norm);
         }
-        if (after) {
-            if (out_prefetch) after->launch<nv / 32, 2>(wo, output, s);
-            else after->launch<nv / 32, 0>(wo, output, s);
-        } else if (out_prefetch) q8i::launch_prefetch<nv / 32, 4, 2>(wo, output, y, 3072, s);
-        else q8(wo, output, y, nv, 3072, s);
     }
     template<int Rows> void step(const float* from, float* to, hipStream_t s) {
         using namespace gdp_detail;

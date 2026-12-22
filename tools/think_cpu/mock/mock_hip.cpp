@@ -103,6 +103,13 @@ void execute(const Kernel& k,const std::vector<Arg>& a,dim3 g,int dev) {
         const bool fused=base("update_norm"), plain=base("update"); const char* routed=plain?nullptr:P(2); const int wr=plain?2:3;
         for (unsigned t=0;t<(plain?g.y:1);++t) { Acc c("blend"); c.r(F(0,t*W3)); Acc u("sum"); u.r(F(1,t*W1)); if (routed) u.r(routed); c.v(routed?u.out():ld(F(1,t*W1))); c.w(P(wr)); c.w(P(wr+1)); st(F(0,t*W3),c.out()); }
         if (fused) { Acc c("norm"); c.r(P(0)); Acc d=c; c.w(P(5)); c.w(P(6)); st(P(7),c.out()); if (a[8].p) { d.w(P(8)); d.w(P(9)); st(P(10),d.out()); } } return; }
+    // One launch, two steps: the host must predict the ticket and the count the second step waits for.
+    auto phase=[&](char* words,long first,long target,unsigned jobs,unsigned groups) { unsigned* w=(unsigned*)words; if (w[0]!=(unsigned)first) die(s+" first ticket"); w[0]+=jobs; w[64]+=groups; if (w[64]!=(unsigned)target) die(s+" step target"); };
+    if (base("fused_step")) { // NEMO_GDP_CHAIN: words of prepare + quad_step (+ q8); qkv, decay and beta stay raw
+        Acc c("hist"); c.r(P(12)); c.r(P(7)); c.r(F(7,QKV_TAIL)); const u64 hist=c.out(); Acc p("prep"); p.v(hist); p.w(P(0)); u64 g_[2]; for (int j:{5,6}) { Acc e("gate"); e.r(P(j+3)); g_[j-5]=e.out(j); }
+        Acc t("state"); t.r(P(10)); t.v(p.out()); t.v(g_[0]); t.v(g_[1]); st(P(11),t.out()); st(P(13),hist); Acc n("gn"); n.v(t.out(1)); n.r(P(5)); n.w(P(6)); st(P(14),n.out());
+        if (tmpl("<true")) { phase(P(17),a[18].i,a[19].i,g.x,24); Acc q("q8"); q.w(P(15)); q.r(P(14)); st(P(16),q.out()); } return; }
+    if (base("up_down")) { phase(P(5),a[6].i,a[7].i,g.x,512); Acc c("q8"); c.w(P(0)); c.r(P(2)); Acc d("act"); d.v(c.out()); st(P(3),d.out()); Acc e("q8"); e.w(P(1)); e.r(P(3)); st(P(4),e.out()); return; }
     if (base("tail_coefficients")) { st(P(2),ld(P(0))); st(P(2)+8,ld(P(1))); return; } // tags of write and retain
     if (base("project_norm")) { // NEMO_TAIL_NORM: words of q8 + update_norm; the projection row itself is never stored
         Acc q("q8"); q.w(P(0)); q.r(P(1)); u64 u=q.out(); if (a[3].p) { Acc c("sum"); c.v(u); c.r(P(3)); u=c.out(); }

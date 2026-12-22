@@ -58,6 +58,7 @@ struct Residual {
 };
 
 #include "tail_norm.hpp"
+#include "chain.hpp"
 #include "gdp.hpp"
 #include "dsa.hpp"
 #include "moe.hpp"

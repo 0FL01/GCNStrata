@@ -596,6 +596,7 @@ struct MoE {
     unsigned* counter=nullptr;
     moe_detail::Packed* packed = nullptr;
     moe_detail::BatchScratch* scratch;
+    std::unique_ptr<Chain> chain; // lab NEMO_SHARED_CHAIN, single-token finish only
 
     // The routed bank and the shared expert may be on different cards.
     // Each half keeps its own routed row: result there, received copy here.
@@ -608,6 +609,7 @@ struct MoE {
             shared_up = l.get("ffn_up_shexp.weight");
             shared_down = l.get("ffn_down_shexp.weight");
             shared_h = l.alloc(hidden);
+            if (chain_value("NEMO_SHARED_CHAIN", 1)) chain = std::make_unique<Chain>(l);
         }
         if (part == Part::Shared) return;
         gate = load_gate(l, gate_bf16);
@@ -690,12 +692,20 @@ struct MoE {
     // runs the next norm, so the join moves ahead of it and y is not written.
     void finish(const float* normalized_ffn, float* y, hipStream_t s, hipEvent_t ready=nullptr, bool add=true, const Tail* after=nullptr) {
         using namespace moe_detail;
-        activated_up(shared_up, normalized_ffn, shared_h, embed, hidden, s);
+        const bool one = chain && chain->on && !after; // both projections in one launch
+        if (one) {
+            static_assert(hidden == shared_hidden && embed == width);
+            const unsigned first = chain->open(shared_groups, shared_ups);
+            up_down<Activated><<<shared_groups, 256, 0, s>>>(
+                static_cast<const q8i::I*>(shared_up), static_cast<const q8i::I*>(shared_down),
+                reinterpret_cast<const q8i::F*>(normalized_ffn), shared_h, y, chain->words, first, chain->done);
+            HIP_OK(hipGetLastError());
+        } else activated_up(shared_up, normalized_ffn, shared_h, embed, hidden, s);
         if (after) {
             if (ready) HIP_OK(hipStreamWaitEvent(s,ready,0));
             return after->launch<hidden/32, 4>(shared_down, shared_h, s);
         }
-        q8(shared_down, shared_h, y, hidden, embed, s);
+        if (!one) q8(shared_down, shared_h, y, hidden, embed, s);
         if (ready) HIP_OK(hipStreamWaitEvent(s,ready,0));
         if (!add) return;
         add_route<<<embed/256, 256, 0, s>>>(routed, y);
