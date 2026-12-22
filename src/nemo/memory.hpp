@@ -31,12 +31,25 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <utility>
 #include "model.hpp"
 
 namespace nemo {
 constexpr int width = 3072, wide = width * 3, vocab = 262144;
+// Chosen once, including when stage constructors run in parallel. This is
+// independent of the model profile; neither may change on a live session.
+inline bool mi50_plan() {
+    static const bool enabled=[] {
+        const char* p=std::getenv("NEMO_DECODE_PLAN");
+        const std::string_view name=p?p:"stock";
+        if(name=="stock") return false;
+        if(name=="mi50") return true;
+        throw std::runtime_error("invalid NEMO_DECODE_PLAN");
+    }();
+    return enabled;
+}
 void check(hipError_t err, const char* op) {
     if (err != hipSuccess) throw std::runtime_error(std::string(op) + ": " + hipGetErrorString(err));
 }

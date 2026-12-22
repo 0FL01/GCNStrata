@@ -15,6 +15,11 @@ struct SplitHead {
     } part[4];
     float* pinned=nullptr;
     top_detail::Best* best=nullptr;
+    // DMA certificates are scratch for one projection. The preceding
+    // request predicts eligibility; sample() checks the actual parameters.
+    unit_draw::Tile* unit=nullptr;
+    bool anticipate=false, current=false;
+    long direct=0, fallback=0;
     SplitHead(Model& model, std::array<std::unique_ptr<Stage>,4>& stages) {
         constexpr size_t bytes=size_t(rows)*width/32*sizeof(QBlock);
         if (model.bytes("output.weight")!=4*bytes) throw std::runtime_error("invalid head");
@@ -33,6 +38,8 @@ struct SplitHead {
         }
         HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),width*4+4*sizeof(*best),hipHostMallocPortable));
         best=reinterpret_cast<top_detail::Best*>(pinned+width);
+        if (mi50_plan()) HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&unit),unit_draw::count*sizeof(*unit),
+                                           hipHostMallocPortable|hipHostMallocCoherent));
     }
     ~SplitHead() {
         for (int d=0;d<4;++d) {
@@ -40,6 +47,40 @@ struct SplitHead {
             (void)hipStreamDestroy(part[d].stream);
         }
         (void)hipHostFree(pinned);
+        if (unit) {
+            std::cerr<<"unit direct="<<direct<<" fallback="<<fallback<<"\n";
+            (void)hipHostFree(unit);
+        }
+    }
+    int unit_projection() {
+        constexpr int tiles=rows/unit_draw::size;
+        if (tiles*sizeof(*unit)>topk_detail::scratch_bytes(rows)) throw std::runtime_error("unit tile scratch");
+        for (int d=0;d<4;++d) {
+            HIP_OK(hipSetDevice(d));
+            auto& p=part[d];
+            auto* host=unit+d*tiles;
+            auto* out=reinterpret_cast<unit_draw::Tile*>(p.picks);
+            unit_draw::reduce<<<tiles/4,256,0,p.stream>>>(p.scores,out,d*rows);
+            HIP_OK(hipGetLastError());
+            HIP_OK(hipMemcpyAsync(host,out,tiles*sizeof(*unit),hipMemcpyDeviceToHost,p.stream));
+        }
+        for (int d=0;d<4;++d) {
+            HIP_OK(hipSetDevice(d));
+            HIP_OK(hipStreamSynchronize(part[d].stream));
+        }
+        int winner=0;
+        for (int d=0;d<4;++d) {
+            top_detail::Best local{-__builtin_inff(),-1};
+            for (int i=d*tiles;i<(d+1)*tiles;++i) {
+                const auto& t=unit[i];
+                if (t.id<0 || t.id/unit_draw::size!=i) return -1;
+                if (t.peak>local.score) local={t.peak,t.id-d*rows};
+            }
+            best[d]=local;
+            if (local.score>best[winner].score) winner=d;
+        }
+        current=true;
+        return winner*rows+best[winner].id;
     }
     static constexpr int count=rows/topk_detail::tile*topk_detail::keep;
     static_assert(rows%(4*topk_detail::tile)==0);
@@ -101,6 +142,11 @@ struct SplitHead {
             HIP_OK(hipMemcpyAsync(p.input,hidden,width*4,hipMemcpyHostToDevice,p.stream));
             q8_plane(p.w,p.input,p.scores,width,rows,p.stream);
             HIP_OK(hipGetLastError());
+        }
+        current=false;
+        if (unit && anticipate && !host && !margin_host) {
+            int id=unit_projection();
+            if (id>=0) return id;
         }
         if (margin_host) {
             int id=host ? measure<topk_detail::keep>(host) : measure<2>(nullptr);

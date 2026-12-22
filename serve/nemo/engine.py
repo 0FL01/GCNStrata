@@ -15,6 +15,7 @@ from .chat import EngineError
 
 H5_SHA256 = 'c2fd1d7ac804df54ec06fb0dc3c4aa2d73ee53dd14fef1ab7f7447064fd6214d'
 STEERING_SHA256 = '37dd65586cabc3ec7a2d6c5d51fc6c65943be8c729ec8393b782c8e755fe161b'
+DECODE_PLANS = ('stock', 'mi50')
 STARTUP_TIMEOUT_S = 600
 COMMAND_TIMEOUT_S = 300
 RAM_FIELDS = ('source', 'lcp', 'installed', 'computed', 'save_us', 'restore_us', 'replay_us',
@@ -51,9 +52,12 @@ class Engine:
     tokens can seed K; X abandons the pending suffix, not the native prefix.
     """
 
-    def __init__(self, binary, model, ctx, *, profile='off', steering=None):
+    def __init__(self, binary, model, ctx, *, profile='off', steering=None, decode_plan='stock'):
         if profile not in ('off', 't1', 't2', 't2-think') or (profile == 'off') != (steering is None):
             raise ValueError('invalid engine profile')
+        if decode_plan not in DECODE_PLANS:
+            raise ValueError('invalid decode plan')
+        self._decode_plan = decode_plan
         self._profile = profile
         self.ctx = ctx
         self._space = None
@@ -62,10 +66,12 @@ class Engine:
         self.lock = threading.Lock()
         env = os.environ.copy()
         self.ram_enabled = bool(int(env.get('NEMO_RAM_MIB', '0')))
-        for key in ('STRATA_API_KEY', 'NEMO_PROFILE', 'NEMO_STEER'):
+        for key in ('STRATA_API_KEY', 'NEMO_PROFILE', 'NEMO_STEER', 'NEMO_DECODE_PLAN'):
             env.pop(key, None)
         if profile != 'off':
             env.update(NEMO_PROFILE=profile, NEMO_STEER=steering)
+        if decode_plan != 'stock':
+            env['NEMO_DECODE_PLAN'] = decode_plan
         env['NEMO_DRAFT_STATS'] = '1'
         self.proc = subprocess.Popen([binary, model, str(ctx)], stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -73,8 +79,10 @@ class Engine:
         try:
             os.set_blocking(self.proc.stdin.fileno(), False)
             os.set_blocking(self.proc.stdout.fileno(), False)
-            ready = 'READY\n' if profile == 'off' else f'READY {profile}\n'
-            if self._round_trip(b'', STARTUP_TIMEOUT_S) != ready:
+            ready = 'READY' if profile == 'off' else f'READY {profile}'
+            if decode_plan != 'stock':
+                ready += f' {decode_plan}'
+            if self._round_trip(b'', STARTUP_TIMEOUT_S) != ready + '\n':
                 raise EngineError()
         except BaseException:
             self.proc.kill()
@@ -87,9 +95,12 @@ class Engine:
 
     @property
     def identity(self):
-        if self.profile == 'off':
-            return {'profile': 'off'}
-        return {'profile': self.profile, 'model_sha256': H5_SHA256, 'steering_sha256': STEERING_SHA256}
+        identity = {'profile': self.profile}
+        if self.profile != 'off':
+            identity.update(model_sha256=H5_SHA256, steering_sha256=STEERING_SHA256)
+        if self._decode_plan != 'stock':
+            identity['decode_plan'] = self._decode_plan
+        return identity
 
     def _reset_prompt(self):
         self.position = 0

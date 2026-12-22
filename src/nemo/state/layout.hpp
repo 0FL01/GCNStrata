@@ -71,6 +71,7 @@ template<class S> struct StateLayout {
     }
     void restore_policy(int hits) const {
         s.split->ranked=false; // regenerate from exact scores
+        s.split->current=false; // unit tiles belong to the overwritten projection
         s.observed=false;
         s.draft->reset_policy();
         s.draft->hits=hits;

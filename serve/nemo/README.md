@@ -46,6 +46,13 @@ sampler at reasoning boundaries (`Y 0.5` inside, `Y -1` outside); `y_draws`
 and `y_changes` in timings and latest request metrics count enabled draws
 and explicit sampler changes, not implicit prompt resets.
 
+The optional JSON string `decode_plan` defaults to `"stock"` (legacy behavior).
+`"mi50"` is experimental and **not qualified for production**. Production JSON requires an explicit `profile` (including `off`), H5 and 32768 MiB RAM. For standalone
+runs use `--decode-plan mi50`. The plan is process-wide and independent of
+`profile`. Never export `NEMO_DECODE_PLAN`: only the child receives it for
+`mi50`. Startup then requires `READY mi50` or `READY <profile> mi50`, and
+`/health` and the `engine` object in `/metrics` report `"decode_plan": "mi50"`.
+
 For diagnostic runs use explicit `--engine` and `--model` instead.
 
 ```json

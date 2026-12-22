@@ -32,6 +32,7 @@ struct Sharpen {
         if(s.device_winner<0) {
             auto& head=*s.split;
             head.ranked=false;
+            head.current=false;
             head.margin=-1;
             for(int d=0;d<4;++d) {
                 HIP_OK(hipSetDevice(d));

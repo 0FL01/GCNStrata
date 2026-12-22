@@ -267,6 +267,11 @@ struct Session : CommittedState, SpeculativeSlots {
             }
             if (temp>0 && !k && p==1 && !min_p) {
                 int id;
+                if (split && split->current && temp==1) {
+                    id=unit_draw::pick(split->unit,sampling_detail::uniform(seed));
+                    if (id>=0) { ++split->direct; return id; }
+                    ++split->fallback;
+                }
                 if (split) id=split->sample_full(device_winner,cdf_host,temp,seed);
                 else {
                     auto& tail=*stages[3];

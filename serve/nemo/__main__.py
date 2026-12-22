@@ -11,7 +11,7 @@ import sys
 from contextlib import closing
 
 from .chat import EngineError
-from .engine import Engine, H5_SHA256, STEERING_SHA256
+from .engine import DECODE_PLANS, Engine, H5_SHA256, STEERING_SHA256
 from .progress import ProgressLog
 from .server import Server, unique_object
 from .tekken import Tekken
@@ -40,17 +40,19 @@ class StrataServer(Server):
             raise SystemExit('NemoChonk engine exited unexpectedly')
 
 
+def verify_file(path, expected):
+    if not os.path.isfile(path):
+        raise ValueError('missing profile input')
+    with open(path, 'rb') as file:
+        digest = hashlib.sha256()
+        while block := file.read(4 << 20):
+            digest.update(block)
+        if digest.hexdigest() != expected:
+            raise ValueError('unqualified profile input')
 def verify_inputs(model, steering):
     # Installed release manifests pin code/config, not external weight bytes.
-    for path, expected in ((steering, STEERING_SHA256), (model, H5_SHA256)):
-        if not os.path.isfile(path):
-            raise ValueError('missing profile input')
-        with open(path, 'rb') as file:
-            digest = hashlib.sha256()
-            while block := file.read(4 << 20):
-                digest.update(block)
-            if digest.hexdigest() != expected:
-                raise ValueError('unqualified profile input')
+    verify_file(steering, STEERING_SHA256)
+    verify_file(model, H5_SHA256)
 
 
 def production_config(path):
@@ -63,6 +65,9 @@ def production_config(path):
     mib = cfg.pop('ram_cache_mib', 0)
     if type(mib) is not int or not 0 <= mib <= 49152:
         raise ValueError('invalid RAM budget')
+    decode_plan = cfg.pop('decode_plan', 'stock')
+    if decode_plan not in DECODE_PLANS or (decode_plan == 'mi50' and ('profile' not in cfg or mib != 32768)):
+        raise ValueError('invalid decode plan')
     optional = {}
     profile = cfg.pop('profile', 'off')
     if profile not in ('off', 't1', 't2', 't2-think'):
@@ -86,6 +91,10 @@ def production_config(path):
     if profile != 'off':
         verify_inputs(model, optional['steering'])
         optional['profile'] = profile
+    elif decode_plan == 'mi50':
+        verify_file(model, H5_SHA256)
+    if decode_plan != 'stock':
+        optional['decode_plan'] = decode_plan
     if mib:
         optional['ram_cache_mib'] = mib
     return argparse.Namespace(model=model, engine=cfg['exe'], model_id=cfg['model_name'],
@@ -98,6 +107,7 @@ def parse_args(argv=None):
     parser.add_argument('--config', action='append', help='production JSON; use alone')
     parser.add_argument('--model')
     parser.add_argument('--profile', choices=('off', 't1', 't2', 't2-think'))
+    parser.add_argument('--decode-plan', choices=DECODE_PLANS)
     parser.add_argument('--steering')
     parser.add_argument('--vision-gpu', help='trusted local Pixtral HIP shared library')
     parser.add_argument('--vision', help='pinned Pixtral safetensors (CPU)')
@@ -174,7 +184,8 @@ def main():
     try:
         tok = Tekken(args.model)
         with closing(Engine(args.engine, args.model, args.ctx, profile=getattr(args, 'profile', 'off'),
-                            steering=getattr(args, 'steering', None))) as engine:
+                            steering=getattr(args, 'steering', None),
+                            decode_plan=getattr(args, 'decode_plan', 'stock'))) as engine:
             with StrataServer((args.host, args.port), engine, tok, args.model_id, keys) as server:
                 if getattr(args, 'vision', None):
                     from .vision import Vision

@@ -46,8 +46,11 @@ void serve(Session& session) {
     d12::Sharpen sharp;
     // A D10 binary ignores unknown environment options. Require the exact
     // profile handshake so a mismatched release cannot silently serve stock.
+    if(mi50_plan() && (!session.split || !session.split->unit))
+        throw std::runtime_error("mi50 plan requires the split head");
     std::cout<<"READY";
     if(session.profile!=Profile::Off) std::cout<<' '<<std::getenv("NEMO_PROFILE");
+    if(mi50_plan()) std::cout<<" mi50";
     std::cout<<std::endl;
     std::string line;
     Tokens pending;
@@ -61,6 +64,8 @@ void serve(Session& session) {
     while (input.line(line,[&]{ram.maintain();})) {
         std::istringstream in(line); std::string cmd; in>>cmd;
         if (cmd=="Q" && end(in)) break;
+        if (session.split && (cmd=="P" || cmd=="K" || cmd=="X" || cmd=="N" || cmd=="R" || cmd=="SL"))
+            session.split->anticipate=false;
         if(session.profile==Profile::T2Think) {
             if(cmd=="P" || cmd=="K" || cmd=="X" || cmd=="R" || cmd=="N" || cmd=="V")
                 sharp.set(session,-1);
@@ -234,6 +239,7 @@ void serve(Session& session) {
             if (number(in,temp) && number(in,p) && number(in,k) && number(in,seed) &&
                 (end(in) || (number(in,min_p) && end(in))) &&
                 min_p>=0 && min_p<=1 && std::isfinite(temp) && temp>=0 && p>0 && p<=1 && k>=0 && k<=vocab) {
+                if (session.split) session.split->anticipate=temp==1 && p==1 && !k && !min_p;
                 int id=sharp.sample(session,temp,p,k,seed,min_p);
                 // Reply before decoding: the client handles the token while
                 // the GPUs advance (every sampled token is decoded, as before;
