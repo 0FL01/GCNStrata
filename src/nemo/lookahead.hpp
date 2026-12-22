@@ -63,8 +63,8 @@ struct Lookahead {
     // enters stage 0; a restart drafts after stage 0 published). Its stream
     // pair already overlaps; one more stream could share a hardware queue
     // with the first. Appends stay on the private stream: prefill overlaps.
-    // Every step ends in project(), which drains lead() before stage 0 runs.
-    bool paired() const { return !trace && mtp.front && d13::on(d13::mtp); }
+    // Each step or step+chain ends in project(), which drains lead() before stage 0 runs.
+    bool paired() const { return !trace && draft_head && owner.fork && d13::on(d13::mtp); }
     hipStream_t lead() const { return paired() ? owner.stream : stream; }
     Fork* side() const { return paired() ? owner.fork.get() : nullptr; }
     void prepare(const float* hidden,const int* ids,int n,hipStream_t s) {
@@ -116,8 +116,12 @@ struct Lookahead {
         const auto s=lead();
         owner.select();
         HIP_OK(hipMemcpyAsync(h,mtp.x,width*4,hipMemcpyDeviceToDevice,s));
-        std::copy_n(table+size_t(id)*blocks,blocks,rows.data());
-        HIP_OK(hipMemcpyAsync(encoded,rows.data(),blocks*sizeof(QBlock),hipMemcpyHostToDevice,s));
+        // A step can feed chain without an intervening host fence. Keep
+        // its source row intact until the final pick drains both launches.
+        static_assert(tile_rows >= 2);
+        auto* second=rows.data()+blocks;
+        std::copy_n(table+size_t(id)*blocks,blocks,second);
+        HIP_OK(hipMemcpyAsync(encoded,second,blocks*sizeof(QBlock),hipMemcpyHostToDevice,s));
         unpack_rows<<<width/256,256,0,s>>>(encoded,e);
         mtp.step(h,e,pos,true,s,side());
     }

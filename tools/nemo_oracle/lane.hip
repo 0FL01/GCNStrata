@@ -175,15 +175,45 @@ void reset(Session& s,int base,unsigned mode) {
     s.rewind(base);
     if(int(s.tokens.size())!=base) throw std::runtime_error("lost the prompt checkpoint");
     s.draft->reset_policy();
-    s.draft_head->foreign=DraftHead::window;
+    s.committed().lexical_window();
 }
 
-struct Run {Tokens ids; std::string target,draft; Times hit,miss; double p3[7]={},rs[6]={}; long p3n=0,rsn=0;};
+// Negative control from speed2, not used by the engine. A repeated lane
+// pattern keeps the first two products visible after the wave reduction.
+using namespace nemo::mtp_detail;
+// Attention input and expert shortcut: one row under two gains.
+__global__ void split_norm(const float* r, const float* attn_gain, const float* sc_gain,
+                           float* x, float* shortcut) {
+    __shared__ float sums[4];
+    const bool sc = blockIdx.x;
+    rms(r, sc ? sc_gain : attn_gain, sc ? shortcut : x, sums);
+}
+void contraction() {
+    constexpr int n=256;
+    std::mt19937 local(1309);
+    std::vector<float> r(width), gain(width,1.f), x(width), y(width);
+    Buffer<float> in(width), g(gain), a(width), b(width), sc(width);
+    int changed=0;
+    for(int k=0;k<n;++k) {
+        for(int j=0;j<2;++j) std::fill_n(r.data()+j*256,256,(1+(local()>>8))*0x1p-24f);
+        in.put(r);
+        row_norm<<<1,256>>>(in.p,g.p,a.p,nullptr);
+        split_norm<<<2,256>>>(in.p,g.p,g.p,b.p,sc.p);
+        HIP_OK(hipGetLastError());
+        HIP_OK(hipMemcpy(x.data(),a.p,width*sizeof(float),hipMemcpyDeviceToHost));
+        HIP_OK(hipMemcpy(y.data(),b.p,width*sizeof(float),hipMemcpyDeviceToHost));
+        changed+=std::memcmp(x.data(),y.data(),width*sizeof(float))!=0;
+    }
+    std::printf("retired split_norm differences=%d/%d\n",changed,n);
+}
+
+struct Run {Tokens ids,proposals; std::string target,draft; Times hit,miss; double p3[7]={},rs[6]={}; long p3n=0,rsn=0;};
 Run decode(Session& s,int base,int count,unsigned mode) {
     reset(s,base,mode);
     std::fill(std::begin(s.p3),std::end(s.p3),0.); s.p3n=0;
     std::fill(std::begin(s.rs),std::end(s.rs),0.); s.rsn=0;
     Run r;
+    r.proposals.reserve(3*count);
     for(int i=0;i<count;++i) {
         const int id=s.sample(0,1,0,7,0);
         const bool steady=s.tentative==id && s.tentative2>=0;
@@ -191,6 +221,7 @@ Run decode(Session& s,int base,int count,unsigned mode) {
         s.decode(id,false);
         (steady ? r.hit : r.miss).v.push_back(since(t0));
         r.ids.push_back(id);
+        r.proposals.insert(r.proposals.end(),{s.tentative,s.tentative2,s.sibling});
     }
     r.target=s.state_digest();
     r.draft=s.state_digest(true);
@@ -247,6 +278,7 @@ int probe(int argc,char** argv) {
     if(argc>5) throw std::runtime_error("usage: nemo-lane [H5.gguf [PROMPT [IDS [FILE]]]]");
     if(!mi50_plan()) throw std::runtime_error("set NEMO_DECODE_PLAN=mi50");
     synthetic();
+    contraction();
     if(argc==1) return 0;
     if(!use_mtp) throw std::runtime_error("set NEMO_MTP=1");
     const int base=argc>2 ? std::stoi(argv[2]) : 8192, count=argc>3 ? std::stoi(argv[3]) : 512;
@@ -279,8 +311,13 @@ int probe(int argc,char** argv) {
         const int a=round&1 ? kinds-1-j : j;
         const size_t before=s.draft->mtp.forked_runs;
         Run r=decode(s,base,count,arms[a].mode);
-        if(r.ids!=want.ids || r.target!=want.target || r.draft!=want.draft)
-            throw std::runtime_error(std::string("IDs or state differ: ")+arms[a].name);
+        if(r.ids!=want.ids || r.target!=want.target || r.draft!=want.draft || r.proposals!=want.proposals) {
+            std::fprintf(stderr,"mismatch %s round=%d ids=%d D=%d J=%d proposals=%d first=%td\n",
+                         arms[a].name,round,r.ids!=want.ids,r.target!=want.target,r.draft!=want.draft,
+                         r.proposals!=want.proposals,
+                         (std::mismatch(r.proposals.begin(),r.proposals.end(),want.proposals.begin()).first-r.proposals.begin())/3);
+            throw std::runtime_error("lane trajectory drift");
+        }
         if((s.draft->mtp.forked_runs>before)!=bool(arms[a].mode&mtp)) throw std::runtime_error("arm did not run");
         auto& sum=total[a];
         sum.hit.v.insert(sum.hit.v.end(),r.hit.v.begin(),r.hit.v.end());
@@ -289,7 +326,7 @@ int probe(int argc,char** argv) {
         for(int i=0;i<6;++i) sum.rs[i]+=r.rs[i];
         sum.p3n+=r.p3n; sum.rsn+=r.rsn;
     }
-    std::printf("decode %d+%d, 4 rounds, equal IDs, D and J\n",base,count);
+    std::printf("decode %d+%d, 4 rounds, equal IDs, D, J and proposals\n",base,count);
     for(int a=0;a<kinds;++a) {
         const auto& r=total[a];
         std::printf("%-14s %.3f ms/ID | hit %.3f (median %.3f, n=%zu) | miss %.3f (median %.3f, n=%zu)\n",arms[a].name,
