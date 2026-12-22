@@ -2,12 +2,62 @@
 // normalizer and the tiled normalizer lead to different sampled IDs.
 #include "../../src/nemo/runtime/protocol.hpp"
 
+// Use the actual split buffers and DMA path before testing Y. The CPU test
+// models the wave sums but cannot catch a broken lane or shard index.
+static void check_unit(nemo::SplitHead& head) {
+    using namespace nemo;
+    namespace u=unit_draw;
+    std::vector<float> logits(vocab);
+    std::vector<double> cdf(vocab);
+    auto project=[&] {
+        head.current=false;
+        for(int d=0;d<4;++d) {
+            HIP_OK(hipSetDevice(d));
+            HIP_OK(hipMemcpy(head.part[d].scores,logits.data()+d*head.rows,head.rows*sizeof(float),hipMemcpyHostToDevice));
+        }
+        return head.unit_projection();
+    };
+    int direct=0, deferred=0;
+    for(int test=0;test<4;++test) {
+        std::fill(logits.begin(),logits.end(),test ? -256.f : 0.f);
+        if(test) {
+            const int edge=test==1 ? u::size : (test-1)*head.rows;
+            for(int i:{edge-1,edge,edge+63,edge+64,edge+255,vocab-1}) logits[i]=256.f;
+        }
+        const int expected=int(std::max_element(logits.begin(),logits.end())-logits.begin());
+        if(project()!=expected || !head.current) throw std::runtime_error("wrong split maximum");
+        double total=0;
+        for(int i=0;i<vocab;++i) {
+            total+=std::exp(double(logits[i])-logits[expected]);
+            cdf[i]=total;
+        }
+        for(int i=0;i<4096;++i) {
+            double p=sampling_detail::uniform(5000+i);
+            int id=u::pick(head.unit,p);
+            if(id<0) { ++deferred; continue; }
+            ++direct;
+            if(id!=std::upper_bound(cdf.begin(),cdf.end(),p*total)-cdf.begin())
+                throw std::runtime_error("wrong certified draw");
+        }
+        if(u::pick(head.unit,0)>=0 || u::pick(head.unit,1.-0x1p-53)>=0)
+            throw std::runtime_error("unguarded CDF boundary");
+    }
+    if(direct<1000 || deferred<1000) throw std::runtime_error("missing draw coverage");
+    for(float special:{std::numeric_limits<float>::denorm_min(),257.f,-257.f,
+                       std::numeric_limits<float>::infinity(),std::numeric_limits<float>::quiet_NaN()}) {
+        logits[vocab-2]=special;
+        if(project()!=-1 || head.current) throw std::runtime_error("special tile certified");
+    }
+    std::printf("unit: %d certified, %d deferred, 5 special tiles rejected\n",direct,deferred);
+}
+
 int main(int argc,char** argv) try {
     using namespace nemo;
     if(argc!=2) throw std::runtime_error("usage: nemo-margin H5.gguf");
     Model model(argv[1]);
     Session s(model,32768);
     if(s.profile!=Profile::T2Think) throw std::runtime_error("requires t2-think");
+    if(mi50_plan()) check_unit(*s.split);
     d12::Sharpen policy;
     policy.set(s,.5);
     constexpr double p=.78056148285435;
