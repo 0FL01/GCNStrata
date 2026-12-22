@@ -137,8 +137,12 @@ struct Stage {
     }
     // Only stage 1 owns a direction. T1 needs no probe scratch.
     float *direction=nullptr, *entry=nullptr, *first_out=nullptr;
+    float effort2=0; // |direction|^2, read by Neutral only
     void configure_depth(const float* delta,bool t2) {
         select();
+        double sum=0;
+        for(int i=0;i<wide;++i) sum+=double(delta[i])*delta[i];
+        effort2=float(sum);
         direction=global.alloc(wide);
         HIP_OK(hipMemcpy(direction,delta,wide*sizeof(float),hipMemcpyHostToDevice));
         if(t2) {
@@ -165,8 +169,8 @@ struct Stage {
         if(mode==loop::Mode::Off) return;
         select();
         loop_mode=mode;
-        // Fixed, Exit, Memory and Deep use T2's entry and first_out from configure_depth.
-        if(mode!=loop::Mode::Fixed && mode!=loop::Mode::Exit && mode!=loop::Mode::Memory && mode!=loop::Mode::Deep)
+        // Only the post modes keep a first mix; the others use T2's entry and first_out.
+        if(mode==loop::Mode::Shadow || mode==loop::Mode::Replay || mode==loop::Mode::Reroute)
             first_mix=global.alloc(tile_rows*moe_detail::latent);
         if(mode==loop::Mode::Memory) {
             readout=global.alloc(tile_rows*width);
@@ -293,7 +297,7 @@ struct Stage {
         auto& b=*blocks.front();
         auto& moe=*b.moe;
         const bool held=loop_mode==loop::Mode::Fixed || readout, gated=loop_mode==loop::Mode::Exit;
-        const bool deep=loop_mode==loop::Mode::Deep;
+        const bool deep=loop_mode==loop::Mode::Deep, neutral=loop_mode==loop::Mode::Neutral;
         for(int t=0;t<n;) {
             age=controls.age(age,tokens[t]);
             const int start=age;
@@ -334,7 +338,9 @@ struct Stage {
                 const float* primary=held ? first_out : route;
                 const float* probe=held ? route : first_out;
                 if(deep) loop_response<<<count,256,0,stream>>>(primary,probe,start,0.5f,visits+pos+t);
-                route_response<<<count*width/256,256,0,stream>>>(row,primary,probe,b.ffn->write,0.5f);
+                if(neutral) neutral_response<<<count,256,0,stream>>>(row,primary,probe,direction,b.ffn->write,0.5f,
+                                                                     effort2,start,visits+pos+t);
+                else route_response<<<count*width/256,256,0,stream>>>(row,primary,probe,b.ffn->write,0.5f);
                 HIP_OK(hipGetLastError());
             }
             if(visits) {
@@ -343,7 +349,7 @@ struct Stage {
                     else if(rest) {
                         loop_rest<<<(count+255)/256,256,0,stream>>>(start,count,visits+pos+t);
                         HIP_OK(hipGetLastError());
-                    } else if(!held && !deep) revisit(row,pos+t,start,count);
+                    } else if(!held && !deep && !neutral) revisit(row,pos+t,start,count);
                 } else HIP_OK(hipMemsetAsync(visits+pos+t,0,size_t(count)*sizeof(loop::Visit),stream));
             }
             t=end;

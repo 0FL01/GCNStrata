@@ -19,7 +19,7 @@ template<class F> static bool throws(F f) {
 
 static void selection() {
     assert(read(nullptr)==Mode::Off);
-    for(Mode m:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Deep})
+    for(Mode m:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Deep,Mode::Neutral})
         assert(read(label(m))==m);
     assert(read("fixed")==Mode::Fixed);
     for(const char* bad:{"","off","1","Replay","replay "}) assert(throws([&]{ read(bad); }));
@@ -284,7 +284,55 @@ static void witness() {
     apply(.5f,.0360555f,switched|capped);                 // |.5*.06 , .25*.08|
 }
 
+static void neutrality() {
+    assert(recipe(Mode::Neutral)=="12:12:2:1:0.5:neutral1:steer:-1");
+    // One expert row d, written to three lanes of different strength, against an
+    // effort vector over all lanes. Same arithmetic as neutral_response.
+    constexpr int n=4;
+    using Wide=std::vector<float>;
+    const Wide s{1,-2,.5f,0, 0,1,1,-1, 2,0,-.5f,1};
+    const float lane[3]={.5f,1.f,1.5f};
+    auto dot=[](const Wide& a,const Wide& b) { float x=0; for(size_t i=0;i<a.size();++i) x+=a[i]*b[i]; return x; };
+    auto expand=[&](const Wide& d) { Wide u; for(float k:lane) for(float x:d) u.push_back(k*x); return u; };
+    auto dose=[&](const Wide& u) { return redosed(dot(u,s),dot(s,s)); };
+    auto write=[&](const Wide& u) { Wide out; const float c=dose(u); for(int i=0;i<3*n;++i) out.push_back(neutral(u[i],c,s[i])); return out; };
+
+    for(const Wide& d:{Wide{1,2,-1,.5f},Wide{-3,.25f,0,1},Wide{0,0,0,2}}) {
+        const Wide u=expand(d), kept=write(u);
+        assert(std::fabs(dose(u))>.01f && std::fabs(dose(kept))<1e-6f); // T1's dose, whatever the experts did
+        assert(dot(kept,kept)<dot(u,u));                  // only ever removes
+        // Anything across the effort vector is untouched.
+        Wide q{3,1,-2,1, 1,0,2,1, -1,2,0,1};
+        const float c=dose(q);
+        for(int i=0;i<3*n;++i) q[i]-=c*s[i];
+        assert(std::fabs(dot(kept,q)-dot(u,q))<1e-4f);
+    }
+    // No component along s: shipped T2's write, bit for bit. No vector: likewise.
+    const Wide across=expand({0,1,0,0});                  // the lanes cancel
+    assert(dose(across)==0.f && write(across)==across);
+    assert(neutral(.3f,redosed(0,7),5)==.3f && redosed(3,0)==0.f);
+
+    // A pure change of dose is all that can be removed, and has a unit.
+    Wide less=s;
+    for(float& x:less) x*=-.25f;
+    assert(dose(less)==-.25f);
+    for(float x:write(less)) assert(x==0.f);
+
+    // The ten counters: share, size and energy of the dose T2 takes back.
+    const Visit back=taken(100,-.25f), more=taken(101,.125f);
+    assert(back.age==100 && back.flags==switched && back.rel==.25f && back.dose==.25f);
+    assert(more.flags==0 && more.rel==.125f && more.dose==0.f);
+    std::vector<int> tokens{1};
+    std::vector<Visit> visits(64,Visit{0,0,0,0});
+    while(tokens.size()<68) tokens.push_back(9);
+    for(int age=65;age<=68;++age) visits.push_back(taken(age,age<68 ? -.25f : .25f));
+    const Summary x=summarize(Ids{},tokens,visits,0,68);
+    assert(!x.mismatched && x.rows==4 && x.open==3 && x.switched==3 && !x.capped);
+    assert(x.rel_p50==250000 && x.dose==187500 && x.switch_energy==750000);
+}
+
 int main() {
+    neutrality();
     selection(); persistence(); turning(); gate(); accounting(); exits(); witness();
     std::puts("NEMO_LOOP selection, one-pass identity, bound, exit corners and exposure accounting hold");
 }

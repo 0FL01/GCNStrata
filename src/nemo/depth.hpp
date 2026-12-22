@@ -24,6 +24,32 @@ __global__ void route_response(float* r,const float* primary,const float* probe,
     for(int lane=0;lane<3;++lane)
         r[(i/width)*wide+lane*width+i%width]+=d*(2.f*logistic(write[lane]));
 }
+// NEMO_LOOP=neutral: route_response less its component along delta, one CTA per
+// row. size2 is |delta|^2 over all three lanes.
+__global__ void neutral_response(float* r,const float* primary,const float* probe,const float* delta,
+                                 const float* write,float gain,float size2,int age,loop::Visit* visits) {
+    static_assert(width==12*256 && wide==3*width);
+    __shared__ float part[4];
+    const int t=threadIdx.x, row=blockIdx.x;
+    r+=row*wide; primary+=row*width; probe+=row*width;
+    float lane[3], d[12], along=0;
+    for(int k=0;k<3;++k) lane[k]=2.f*logistic(write[k]);
+    for(int j=0;j<12;++j) {
+        const int i=j*256+t;
+        d[j]=gain*(probe[i]-primary[i]);
+        along+=d[j]*(lane[0]*delta[i]+lane[1]*delta[i+width]+lane[2]*delta[i+2*width]);
+    }
+    along=moe_detail::sum_wave(along);
+    if(!(t&63)) part[t>>6]=along;
+    __syncthreads();
+    const float c=loop::redosed((part[0]+part[1])+(part[2]+part[3]),size2);
+    for(int j=0;j<12;++j) for(int k=0;k<3;++k) {
+        const int i=k*width+j*256+t;
+        const float u=loop::neutral(d[j]*lane[k],c,delta[i]);
+        if(u!=0) r[i]+=u;
+    }
+    if(!t) visits[row]=loop::taken(age+row,c);
+}
 // Record what route_response is about to apply (NEMO_LOOP=fixed). Reads both
 // expanded routes, one CTA per row; the correction itself stays T2's kernel.
 __global__ void loop_response(const float* primary,const float* probe,int age,float gain,loop::Visit* visits) {

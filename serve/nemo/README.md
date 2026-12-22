@@ -83,6 +83,16 @@ that ran as `t1`, `mismatched` also covers that choice, and `rel_*` and
 `dose_mean_ppm` include the `t1` rows as zero. A request with `open` 0 had no measured new correction;
 previously cached rows can still influence it.
 
+Archive only: `NEMO_LOOP=neutral` removes the projection of `t2`'s extra write
+onto the effort vector (up to FP rounding). That preserves the immediate
+`t1` component at the same input; it does not restore an entire T1 history.
+Its counters measure that component `c` in units of `t1`'s full shift, not a
+response size: `rel_*` is `|c|`, `open` and `switched` count rows where `t2` would
+take part of the dose back (`c` < 0), `dose_mean_ppm` is the mean amount taken
+back, with zero for other rows, and `switch_energy_ppm` the share of `c` squared
+on those rows. `c` is measured before this mode writes anything for the row, so
+on a fixed token prefix it describes shipped `t2`.
+
 `NEMO_LOOP=exit` splits T2's correction into the same experts on the shifted
 input (held) and the change of route on top of it (route), each with its own
 gain `0.5*clip(w . (1, familiar, decisive, familiar*decisive), -1, 1)`.

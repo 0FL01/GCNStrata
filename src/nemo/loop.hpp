@@ -40,7 +40,8 @@ namespace nemo::loop {
 //          the effort step would have turned the same input (see turn).
 // Deep:    no new arithmetic. Every thought starts as exact T1; only one the
 //          model keeps open past onset IDs continues as shipped T2.
-enum class Mode { Off, Shadow, Replay, Reroute, Fixed, Exit, Memory, Deep };
+// Neutral: T2's own correction without its component along the effort vector.
+enum class Mode { Off, Shadow, Replay, Reroute, Fixed, Exit, Memory, Deep, Neutral };
 inline const char* label(Mode mode) {
     switch(mode) {
         case Mode::Shadow: return "shadow";
@@ -50,12 +51,13 @@ inline const char* label(Mode mode) {
         case Mode::Exit: return "exit";
         case Mode::Memory: return "memory";
         case Mode::Deep: return "deep";
+        case Mode::Neutral: return "neutral";
         default: return "off";
     }
 }
 inline Mode read(const char* value) {
     if(!value) return Mode::Off;
-    for(Mode mode:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Deep})
+    for(Mode mode:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Deep,Mode::Neutral})
         if(std::string_view(value)==label(mode)) return mode;
     throw std::runtime_error("invalid NEMO_LOOP");
 }
@@ -88,6 +90,9 @@ NEMO_LOOP_FN inline float ramp(int age) {
 // those of the post modes, which are measured before the expansion.
 // Deep: rel and dose likewise, but of shipped T2's rerouted probe. Late rows up
 // to onset ran as T1: both zero, capped set.
+// Neutral: not a response size. rel = |c|, the change of T1's effort dose that T2
+// would have made; dose = the part it takes back, max(0,-c); switched = taken
+// back, not an expert change.
 // Exit: rel and switched describe T2's whole ungated response, also expanded;
 // dose = |written correction|/|primary|; capped = a gain at its bound. Under
 // witness, capped = a changed expert set admitted at less than T2's gain.
@@ -118,6 +123,19 @@ NEMO_LOOP_FN inline Turn turn(float pp,float mm,float pm,float ss,float ps) {
     const float bound=room*stretch*stretch;
     const float share=step<=bound ? 1.f : sqrtf(bound/step);
     return {share,pm/pp,pp+share*share*step};
+}
+
+// Neutral. T1 adds the effort vector s to the residual. T2 lets the experts
+// answer a second step along s and writes half of that answer D back, so D can
+// itself move the residual along s: T2 then runs at another effort dose than T1,
+// decided by the experts' reaction and by nobody else. c = D.s/|s|^2 is that
+// change in units of T1's full shift; below zero T2 takes back part of the dose.
+// Write D-c*s: what the experts found stays, and the residual leaves the block
+// with the T1 component along s in real arithmetic at this same input.
+NEMO_LOOP_FN inline float redosed(float along,float size2) { return size2>0.f ? along/size2 : 0.f; }
+NEMO_LOOP_FN inline float neutral(float write,float c,float s) { return write-c*s; }
+NEMO_LOOP_FN inline Visit taken(int age,float c) {
+    return {age,c<0.f ? switched : 0,fabsf(c),c<0.f ? -c : 0.f};
 }
 
 // Conditional exit. With A the primary route, H the probe on A's expert IDs and
@@ -257,6 +275,7 @@ inline std::string recipe(Mode mode,const Exit& exit={}) {
     if(mode==Mode::Shadow) return "12:12:1:0:0:steer:-1";
     if(mode==Mode::Fixed) return "12:12:2:1:0.5:held1:steer:-1";
     if(mode==Mode::Memory) return "12:12:2:1:0.5:held1:memory1:steer:-1";
+    if(mode==Mode::Neutral) return "12:12:2:1:0.5:neutral1:steer:-1";
     if(mode==Mode::Deep) return "12:12:2:1:0.5:onset"+std::to_string(onset)+":steer:-1";
     std::ostringstream out;
     out<<"12:12:2:post-"<<label(mode)<<"1:"<<gain<<':'<<quiet<<':'<<limit<<":steer:-1";

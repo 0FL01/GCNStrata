@@ -63,7 +63,7 @@ struct Session : CommittedState, SpeculativeSlots {
         }
         const bool probe=t2 && (loop_mode==loop::Mode::Off || loop_mode==loop::Mode::Fixed ||
                                 loop_mode==loop::Mode::Exit || loop_mode==loop::Mode::Memory ||
-                                loop_mode==loop::Mode::Deep);
+                                loop_mode==loop::Mode::Deep || loop_mode==loop::Mode::Neutral);
         stages[1]->configure_depth(delta.data(),probe);
         stages[1]->configure_loop(loop_mode,loop_exit,ctx);
     }
