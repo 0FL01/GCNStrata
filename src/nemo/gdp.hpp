@@ -156,6 +156,7 @@ __global__ void gate_norm(float* output, const float* gate, const float* weight)
 
 #include "gdp_step.hpp"
 #include "gdp_projection.hpp"
+#include "gdp_token.hpp"
 } // namespace gdp_detail
 
 struct GDP {
@@ -219,11 +220,18 @@ struct GDP {
         scratch = l.workspace(tile_rows * (2 * channels + heads + steps * heads + nv));
     }
 
-    void run(const float* x, float* y, int /*pos*/, hipStream_t s) {
+    // kept: a row of TokenRows. Ready rows replace the projection, others take
+    // its output; either way prepare works on a copy, as it writes in place.
+    void run(const float* x, float* y, int /*pos*/, hipStream_t s, float* kept = nullptr, bool ready = false) {
         using namespace gdp_detail;
-        project<<<integer_rows / q8i::fused_rows, 512, 0, s>>>(
+        float *q = qkv, *d = decay, *b = beta, *g = gate;
+        if (kept) { q = kept; d = q + channels; b = d + heads; g = b + steps * heads; }
+        if (!ready) project<<<integer_rows / q8i::fused_rows, 512, 0, s>>>(
             wq, wk, wv, wd, wb, wg, x,
-            qkv, decay, beta, gate);
+            q, d, b, g);
+        if (kept) recall<<<token_grid, 256, 0, s>>>(
+            reinterpret_cast<const float4*>(kept), reinterpret_cast<float4*>(qkv), reinterpret_cast<float4*>(decay),
+            reinterpret_cast<float4*>(beta), reinterpret_cast<float4*>(gate));
         if (speculative) {
             prepare<false, true><<<conv_waves + 2, 64, 0, s>>>(
                 qkv, read_history, cq, ck, cv, decay, beta, a_log, dt_bias, nullptr, next_history);
@@ -244,7 +252,7 @@ struct GDP {
         q8(wo, output, y, nv, 3072, s);
     }
 
-    void batch(const float* x, float* y, int /*pos*/, int n, hipStream_t s) {
+    void batch(const float* x, float* y, int /*pos*/, int n, hipStream_t s, const int* slots = nullptr, float* bank = nullptr) {
         using namespace gdp_detail;
         if (!n) return;
         float* raw = scratch;
@@ -258,6 +266,11 @@ struct GDP {
         q8_batch(wd, x, d, 3072, heads, n, s);
         q8_batch(wb, x, b, 3072, steps * heads, n, s);
         q8_batch(wg, x, g, 3072, nv, n, s);
+        if (slots) { // before prepare: it overwrites decay and beta
+            auto in = [](const float* p) { return reinterpret_cast<const float4*>(p); };
+            remember<<<dim3(token_grid, n), 256, 0, s>>>(reinterpret_cast<float4*>(bank), slots,
+                in(raw), in(raw + n * nq), in(raw + n * (nq + nk)), in(d), in(b), in(g));
+        }
         prepare<true><<<dim3(conv_waves + 2, n), 64, 0, s>>>(
             prepared, history, cq, ck, cv, d, b, a_log, dt_bias, raw, nullptr);
         finish_history<<<(channels + 255) / 256, 256, 0, s>>>(history, raw, n);

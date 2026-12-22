@@ -29,6 +29,7 @@ int main(int argc,char** argv) try {
             std::cerr<<"d13 launches route="<<route<<" mx="<<mx<<" joint="<<joint<<'\n';
         }
         if (nemo::d13::mode() && session.draft) std::cerr<<"d13 mtp forks="<<session.draft->mtp.forked_runs<<'\n';
+        if (const auto& memo=session.stages[0]->memo) std::cerr<<"d13 token hits="<<memo->hits<<" fills="<<memo->fills<<'\n';
     }
     // Q answered: release ~15 GiB per GPU and the model mapping through process
     // exit (KFD reclaims them) instead of seconds of explicit frees. Lab timing

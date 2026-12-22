@@ -95,6 +95,7 @@ struct Block {
     const float *sc_read=nullptr, *sc_gain=nullptr;
     float *x, *y, *shortcut;
     std::unique_ptr<dsa_detail::Front> front;
+    gdp_detail::TokenRows* memo=nullptr; // block 0 only, owned by stage 0
     size_t early_runs=0;
     Block(Model& m, int i, int ctx, float* scratch, float* buf): idx(i), l(m,"blk."+std::to_string(i)+".",ctx,scratch) {
         x=buf; y=x+tile_rows*width; shortcut=y+tile_rows*width;
@@ -116,7 +117,10 @@ struct Block {
     // into the next norm of the same residual (possibly in the next block).
     void step(float* r, int pos, hipStream_t s, Fork* fork, Pending& p) {
         if (mixer) {
-            pending_norm(r,p,mixer->read,mixer->gain,x,moe?sc_read:nullptr,moe?sc_gain:nullptr,shortcut,s);
+            // A ready row stands for this norm and the projection of its output.
+            const auto kept=memo ? memo->take() : gdp_detail::TokenRows::Row{};
+            if (kept.ready && p) throw std::runtime_error("token row over a pending update");
+            if (!kept.ready) pending_norm(r,p,mixer->read,mixer->gain,x,moe?sc_read:nullptr,moe?sc_gain:nullptr,shortcut,s);
             const bool early=front && pos>=dsa_detail::top;
             if (moe) {
                 HIP_OK(hipGetLastError());
@@ -129,7 +133,7 @@ struct Block {
                 HIP_OK(hipGetLastError());
                 HIP_OK(hipEventRecord(fork->done,fork->stream));
             }
-            if (gdp) gdp->run(x,y,pos,s);
+            if (gdp) gdp->run(x,y,pos,s,kept.raw,kept.ready);
             else if (early) dsa->run_front(x,y,pos,*front,s);
             else dsa->run(x,y,pos,s);
             HIP_OK(hipGetLastError());
@@ -161,7 +165,7 @@ struct Block {
             if (n==1) {
                 if (gdp) gdp->run(x,y,pos,s);
                 else dsa->run(x,y,pos,s);
-            } else if (gdp) gdp->batch(x,y,pos,n,s);
+            } else if (gdp) gdp->batch(x,y,pos,n,s,memo?memo->take_tile():nullptr,memo?memo->bank:nullptr);
             else dsa->batch(x,y,pos,n,s);
             HIP_OK(hipGetLastError());
             mixer->add(r,y,s,n);

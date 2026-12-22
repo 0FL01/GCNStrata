@@ -46,6 +46,7 @@ struct Stage {
     float *scratch=nullptr;
     int* ids=nullptr;
     const QBlock* table=nullptr;
+    std::unique_ptr<gdp_detail::TokenRows> memo; // stage 0, NEMO_D13_SPEED=token
     const float *read=nullptr, *gain=nullptr;
     const void* head=nullptr;
     Stage(Model& m, int d, int ctx): device(d), global(m,"",ctx) {
@@ -62,6 +63,10 @@ struct Stage {
         if (!d) ids=static_cast<int*>(global.reserve(tile_rows*sizeof(int)));
         if (!d) table=static_cast<const QBlock*>(global.get("token_embd.weight"));
         for (int i=cuts[d]; i<cuts[d+1]; ++i) blocks.push_back(std::make_unique<Block>(m,i,ctx,scratch,buf));
+        if (!d && fuse && d13::on(d13::token)) {
+            memo=std::make_unique<gdp_detail::TokenRows>(global);
+            blocks.front()->memo=memo.get();
+        }
         if (d==3) {
             read=wide_read(global,"output_wide_read.weight"); gain=global.f32("output_norm.weight");
             hidden=global.alloc(tile_rows*width);
@@ -194,6 +199,7 @@ struct Stage {
             HIP_OK(hipMemcpyAsync(ids,tokens,n*sizeof(int),hipMemcpyHostToDevice,s));
             embedding<<<dim3(12,n),256,0,s>>>(table,ids,r);
             visual.overlay(r,pos,n,3,s);
+            if (memo) memo->expect(d13::on(d13::token),tokens,n,[&](int t){return !visual.rows.count(pos+t);},s);
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"embed",-1,r+t*wide,wide,s);
         } else move_rows(r,input,size_t(n)*wide,hipMemcpyHostToDevice,s);
         if(direction) thinking=adapt(tokens,pos,n,thinking);
