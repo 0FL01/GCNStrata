@@ -59,6 +59,7 @@ struct Residual {
 
 #include "gdp.hpp"
 #include "dsa.hpp"
+#include "columns.hpp"
 #include "moe.hpp"
 #include "mtp.hpp"
 

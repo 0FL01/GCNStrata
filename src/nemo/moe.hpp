@@ -552,9 +552,11 @@ static_assert(sizeof(BatchScratch) <= scratch_words * sizeof(float));
 struct Dense {
     const void *up, *down;
     float *h, *batch_h;
+    columns::Down<moe_detail::dense/32> column;
     explicit Dense(Layer& l) : up(l.get("ffn_up.weight")), down(l.get("ffn_down.weight")),
                               h(l.alloc(moe_detail::dense)),
-                              batch_h(l.workspace(tile_rows * moe_detail::dense)) {}
+                              batch_h(l.workspace(tile_rows * moe_detail::dense)),
+                              column(l, "ffn_down.weight", columns::Mode::Ffn) {}
 
     void batch(const float* x, float* y, int n, hipStream_t s) {
         using namespace moe_detail;
@@ -567,7 +569,7 @@ struct Dense {
     void run(const float* normalized_ffn, float* y, hipStream_t s) {
         using namespace moe_detail;
         activated_up(up, normalized_ffn, h, embed, dense, s);
-        q8(down, h, y, dense, embed, s);
+        if (!column.run(h, y, s)) q8(down, h, y, dense, embed, s);
     }
 };
 
@@ -596,8 +598,9 @@ struct MoE {
     unsigned* counter;
     moe_detail::Packed* packed = nullptr;
     moe_detail::BatchScratch* scratch;
+    columns::Down<moe_detail::hidden/32> column;
 
-    explicit MoE(Layer& l) {
+    explicit MoE(Layer& l) : column(l, "ffn_down_shexp.weight", columns::Mode::Shared) {
         using namespace moe_detail;
         scratch = reinterpret_cast<BatchScratch*>(l.workspace(sizeof(BatchScratch)/sizeof(float)));
         gate = load_gate(l, gate_bf16);
@@ -678,7 +681,7 @@ struct MoE {
     void finish(const float* normalized_ffn, float* y, hipStream_t s, hipEvent_t ready=nullptr, bool add=true) {
         using namespace moe_detail;
         activated_up(shared_up, normalized_ffn, shared_h, embed, hidden, s);
-        q8(shared_down, shared_h, y, hidden, embed, s);
+        if (!column.run(shared_h, y, s)) q8(shared_down, shared_h, y, hidden, embed, s);
         if (ready) HIP_OK(hipStreamWaitEvent(s,ready,0));
         if (!add) return;
         add_route<<<embed/256, 256, 0, s>>>(routed, y);

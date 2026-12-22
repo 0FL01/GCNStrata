@@ -11,6 +11,22 @@ int main(int argc,char** argv) try {
     nemo::Session session(model,ctx);
     session.warmup();
     nemo::serve(session);
+    if (nemo::columns::mode()!=nemo::columns::Mode::Off) {
+        // Lab exposure: which projections ran by column, or their live inputs.
+        for (auto& stage:session.stages) {
+            stage->select();
+            nemo::check(hipDeviceSynchronize(),"hipDeviceSynchronize");
+            for (auto& b:stage->blocks) {
+                const auto name="blk."+std::to_string(b->idx);
+                if (b->moe) b->moe->column.report(std::cerr,name+".shared");
+                if (b->dense) b->dense->column.report(std::cerr,name+".ffn");
+            }
+        }
+        if (session.draft) {
+            session.draft->owner.select();
+            session.draft->mtp.moe.column.report(std::cerr,"mtp.shared");
+        }
+    }
     if (session.time_chain) {
         size_t local=0,early=0;
         for (auto& stage:session.stages) for (auto& b:stage->blocks) {
