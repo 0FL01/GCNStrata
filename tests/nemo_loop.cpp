@@ -19,7 +19,7 @@ template<class F> static bool throws(F f) {
 
 static void selection() {
     assert(read(nullptr)==Mode::Off);
-    for(Mode m:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit}) assert(read(label(m))==m);
+    for(Mode m:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory}) assert(read(label(m))==m);
     assert(read("fixed")==Mode::Fixed);
     for(const char* bad:{"","off","1","Replay","replay "}) assert(throws([&]{ read(bad); }));
     // Shadow claims T1's digest; the others share it with nothing.
@@ -27,6 +27,31 @@ static void selection() {
     assert(recipe(Mode::Replay)=="12:12:2:post-replay1:0.5:0.02:0.1:steer:-1");
     assert(recipe(Mode::Replay)!=recipe(Mode::Reroute));
     assert(recipe(Mode::Fixed)=="12:12:2:1:0.5:held1:steer:-1"); // neither T1's nor T2's
+    assert(recipe(Mode::Memory)=="12:12:2:1:0.5:held1:memory1:steer:-1");
+}
+
+static void turning() {
+    const float nan=std::nanf("");
+    // p, m, s in the plane: only the part of m across p enters, never further
+    // than the part of s across p.
+    auto at=[](float px,float py,float mx,float my,float sx,float sy) {
+        return turn(px*px+py*py,mx*mx+my*my,px*mx+py*my,sx*sx+sy*sy,px*sx+py*sy);
+    };
+    Turn x=at(2,0,3,4,0,1);                              // shortened: 4 across, 1 allowed
+    assert(x.share==.25f && x.along==1.5f && x.norm==5.f);
+    x=at(2,0,3,4,5,1); // tan(effort angle) = 1/7, not 1/2
+    assert(std::fabs(x.share*4.f/2.f-1.f/7.f)<1e-6f);
+    assert(std::fabs(x.norm-(4.f+4.f/49.f))<1e-6f);
+    x=at(2,0,3,4,-1,1); // a shrinking base must not increase the step
+    assert(x.share==.25f && x.norm==5.f);
+    x=at(2,0,-3,.5f,0,1);                                // smaller than the effort step: taken whole
+    assert(x.share==1.f && x.along==-1.5f && x.norm==4.25f);
+    x=at(2,0,0,-1,0,1);                                  // the same size is not a cut
+    assert(x.share==1.f && x.norm==5.f);
+    // Nothing recalled, a readout along p, or no effort step yet: the first input.
+    for(Turn same:{at(2,0,0,0,0,1),at(2,0,7,0,0,1),at(2,0,3,4,0,0),at(2,0,3,4,1,0)})
+        assert(same.share==0.f && same.norm==4.f);
+    for(Turn none:{turn(0,1,0,1,0),turn(nan,1,0,1,0),turn(4,nan,0,1,0),turn(4,1,0,nan,0)}) assert(none.share==0.f);
 }
 
 static void gate() {
@@ -146,6 +171,6 @@ static void exits() {
 }
 
 int main() {
-    selection(); gate(); accounting(); exits();
+    selection(); turning(); gate(); accounting(); exits();
     std::puts("NEMO_LOOP selection, one-pass identity, bound, exit corners and exposure accounting hold");
 }

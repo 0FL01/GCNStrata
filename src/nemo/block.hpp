@@ -94,6 +94,7 @@ struct Block {
     std::unique_ptr<Residual> mixer, ffn;
     const float *sc_read=nullptr, *sc_gain=nullptr;
     float *x, *y, *shortcut;
+    float* mixed=nullptr; // research: keep the GDP output here, the FFN reuses y
     std::unique_ptr<dsa_detail::Front> front;
     size_t early_runs=0;
     Block(Model& m, int i, int ctx, float* scratch, float* buf): idx(i), l(m,"blk."+std::to_string(i)+".",ctx,scratch) {
@@ -132,11 +133,12 @@ struct Block {
                 HIP_OK(hipGetLastError());
                 HIP_OK(hipEventRecord(fork->done,fork->stream));
             }
-            if (gdp) gdp->run(x,y,pos,s);
+            float* u=gdp && mixed ? mixed : y;
+            if (gdp) gdp->run(x,u,pos,s);
             else if (early) dsa->run_front(x,y,pos,*front,s);
             else dsa->run(x,y,pos,s);
             HIP_OK(hipGetLastError());
-            p={y,nullptr,mixer->write,mixer->retain};
+            p={u,nullptr,mixer->write,mixer->retain};
         }
         if (ffn) {
             pending_norm(r,p,ffn->read,ffn->gain,x,nullptr,nullptr,nullptr,s);
@@ -161,13 +163,14 @@ struct Block {
         }
         if (mixer) {
             if (!dual) mixer->input(r,x,s,n);
+            float* u=gdp && mixed ? mixed : y;
             if (n==1) {
-                if (gdp) gdp->run(x,y,pos,s);
+                if (gdp) gdp->run(x,u,pos,s);
                 else dsa->run(x,y,pos,s);
-            } else if (gdp) gdp->batch(x,y,pos,n,s);
+            } else if (gdp) gdp->batch(x,u,pos,n,s);
             else dsa->batch(x,y,pos,n,s);
             HIP_OK(hipGetLastError());
-            mixer->add(r,y,s,n);
+            mixer->add(r,u,s,n);
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"mix",idx,r+t*wide,wide,s);
         }
         if (ffn) {

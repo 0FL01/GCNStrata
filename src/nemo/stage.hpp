@@ -157,13 +157,20 @@ struct Stage {
     loop::Exit loop_exit;
     float *first_logits=nullptr, *held_out=nullptr, *fit=nullptr, *gains=nullptr;
     loop::Signal* signals=nullptr;
+    // Memory only, tile scratch: the GDP output and one flag per row.
+    float* readout=nullptr;
+    int* bounded=nullptr;
     void configure_loop(loop::Mode mode,const loop::Exit& exit,int ctx) {
         if(mode==loop::Mode::Off) return;
         select();
         loop_mode=mode;
-        // Fixed and Exit reuse T2's entry and first_out from configure_depth.
-        if(mode!=loop::Mode::Fixed && mode!=loop::Mode::Exit)
+        // Fixed, Exit and Memory reuse T2's entry and first_out from configure_depth.
+        if(mode!=loop::Mode::Fixed && mode!=loop::Mode::Exit && mode!=loop::Mode::Memory)
             first_mix=global.alloc(tile_rows*moe_detail::latent);
+        if(mode==loop::Mode::Memory) {
+            readout=global.alloc(tile_rows*width);
+            bounded=static_cast<int*>(global.reserve(tile_rows*sizeof(int)));
+        }
         if(mode==loop::Mode::Reroute || mode==loop::Mode::Exit)
             first_ids=static_cast<int*>(global.reserve(tile_rows*moe_detail::picks*sizeof(int)));
         if(mode==loop::Mode::Exit) {
@@ -216,6 +223,8 @@ struct Stage {
     // T2's probe on the primary's IDs and weights (Fixed). They exist only once
     // the primary has routed, so this runs after the block; entry still holds
     // the twice-shifted residual from before the GDP, T2's exact probe input.
+    // For Memory, entry is that residual with T1's shift alone and the second
+    // step comes from this block's GDP output; everything after it is Fixed's.
     // Leaves primary in first_out and probe in the MoE route buffer.
     void held_probe(int pos,int age,int n) {
         auto& b=*blocks.front();
@@ -223,12 +232,16 @@ struct Stage {
         float* route=n==1 ? moe.routed : moe.scratch->h;
         // The batch expert rows overwrite route before the expansion does.
         move_rows(first_out,route,size_t(n)*width,hipMemcpyDeviceToDevice,stream);
-        wide_input(entry,b.sc_read,b.sc_gain,b.shortcut,stream,n);
+        if(readout) memory_input<<<n,256,0,stream>>>(entry,readout,direction,b.sc_read,b.mixer->write,b.sc_gain,
+                                                     age,b.shortcut,bounded);
+        else wide_input(entry,b.sc_read,b.sc_gain,b.shortcut,stream,n);
         HIP_OK(hipGetLastError());
         moe.revisit(b.shortcut,n,false,stream);
         q8_batch(moe.expand,moe.second_mix(n),route,moe_detail::latent,width,n,stream);
         HIP_OK(hipGetLastError());
         loop_response<<<n,256,0,stream>>>(first_out,route,age,0.5f,visits+pos);
+        HIP_OK(hipGetLastError());
+        if(bounded) loop_flags<<<(n+255)/256,256,0,stream>>>(bounded,n,visits+pos);
         HIP_OK(hipGetLastError());
     }
     // Exit: T2's correction in two parts, each through its own gate (loop.hpp).
@@ -268,7 +281,7 @@ struct Stage {
         const auto& controls=global.model.think;
         auto& b=*blocks.front();
         auto& moe=*b.moe;
-        const bool held=loop_mode==loop::Mode::Fixed, gated=loop_mode==loop::Mode::Exit;
+        const bool held=loop_mode==loop::Mode::Fixed || readout, gated=loop_mode==loop::Mode::Exit;
         for(int t=0;t<n;) {
             age=controls.age(age,tokens[t]);
             const int start=age;
@@ -284,7 +297,7 @@ struct Stage {
             float* row=r+t*wide;
             const float* route=count==1 ? moe.routed : moe.scratch->h;
             if(late) {
-                ramp_input<<<count*wide/256,256,0,stream>>>(row,entry,direction,start,1.f,entry ? 1.f : 0.f);
+                ramp_input<<<count*wide/256,256,0,stream>>>(row,entry,direction,start,1.f,entry && !readout ? 1.f : 0.f);
                 HIP_OK(hipGetLastError());
                 if(entry && !held && !gated) {
                     wide_input(entry,b.sc_read,b.sc_gain,b.shortcut,stream,count);
@@ -297,8 +310,10 @@ struct Stage {
             // Block::step records fork.ready on this stream after the probe
             // copy. finish joins the primary route before flush consumes it.
             if(gated && late) b.gdp->fit=fit;
+            if(late) b.mixed=readout; // null in every mode but Memory
             b.run(row,pos+t,count,stream,count==1?fork.get():nullptr,count==1?fused():nullptr);
             b.gdp->fit=nullptr;
+            b.mixed=nullptr;
             if(n>1 || (late && (entry || visits))) flush(row,pending,stream);
             if(late && entry && !gated) {
                 if(held) held_probe(pos+t,start,count);

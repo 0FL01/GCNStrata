@@ -65,6 +65,13 @@ differed from the primary at all. `capped`, `switched` and
 `switch_energy_ppm` are zero by construction in `fixed` and say nothing about
 how often T2 would have switched experts.
 
+`NEMO_LOOP=memory` is `fixed` with one change: the second expert input moves
+toward block 12's own GDP readout for the token instead of along the effort
+vector. Use the orthogonal part of the readout, bounded by both the orthogonal
+effort step length and its angular displacement **before** RMS gain. These are
+not bounds on the expanded write. Held route, gain 0.5 and all ten counters are those
+of `fixed` and directly comparable, except that `capped` counts shortened rows.
+
 `NEMO_LOOP=exit` splits T2's correction into the same experts on the shifted
 input (held) and the change of route on top of it (route), each with its own
 gain `0.5*clip(w . (1, familiar, decisive, familiar*decisive), -1, 1)`.

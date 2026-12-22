@@ -35,7 +35,10 @@ namespace nemo::loop {
 //          the primary's expert IDs and weights. T1->Fixed changes only the
 //          expert input; Fixed->T2 releases the assignment and the mixture.
 // Exit:    both parts of T2's correction, each through its own trainable gate.
-enum class Mode { Off, Shadow, Replay, Reroute, Fixed, Exit };
+// Memory:  Fixed with another input direction and nothing else: this token's
+//          own GDP readout instead of the effort vector, turned by no more than
+//          the effort step would have turned the same input (see turn).
+enum class Mode { Off, Shadow, Replay, Reroute, Fixed, Exit, Memory };
 inline const char* label(Mode mode) {
     switch(mode) {
         case Mode::Shadow: return "shadow";
@@ -43,12 +46,13 @@ inline const char* label(Mode mode) {
         case Mode::Reroute: return "reroute";
         case Mode::Fixed: return "fixed";
         case Mode::Exit: return "exit";
+        case Mode::Memory: return "memory";
         default: return "off";
     }
 }
 inline Mode read(const char* value) {
     if(!value) return Mode::Off;
-    for(Mode mode:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit})
+    for(Mode mode:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory})
         if(std::string_view(value)==label(mode)) return mode;
     throw std::runtime_error("invalid NEMO_LOOP");
 }
@@ -80,9 +84,27 @@ NEMO_LOOP_FN inline float ramp(int age) {
 // those of the post modes, which are measured before the expansion.
 // Exit: rel and switched describe T2's whole ungated response, also expanded;
 // dose = |written correction|/|primary|; capped = a gain at its bound.
+// Memory: rel and dose exactly as in Fixed; capped = the readout was shortened
+// to the effort step's angle, otherwise it entered at its own size.
 struct Visit { int age, flags; float rel, dose; };
 constexpr int capped=1, switched=2;
 static_assert(sizeof(Visit)==16);
+
+// Memory's expert input. p is what the experts read in the first visit, m the
+// step the GDP write adds to it, s the effort step. Clamp the orthogonal
+// displacement to |s_perp| AND the angle to angle(p,p+s) before RMS gain.
+// A positive parallel effort step narrows that angle by stretching the base.
+// s carries the ramp, so there is no step at all through age 64.
+struct Turn { float share, along, norm; }; // x = p + share*(m - along*p), norm = |x|^2
+NEMO_LOOP_FN inline Turn turn(float pp,float mm,float pm,float ss,float ps) {
+    if(!(pp>0.f)) return {0.f,0.f,0.f};
+    const float step=mm-pm*pm/pp, room=ss-ps*ps/pp;
+    if(!(step>0.f) || !(room>0.f)) return {0.f,0.f,pp};
+    const float stretch=ps>0.f ? pp/(pp+ps) : 1.f;
+    const float bound=room*stretch*stretch;
+    const float share=step<=bound ? 1.f : sqrtf(bound/step);
+    return {share,pm/pp,pp+share*share*step};
+}
 
 // Conditional exit. With A the primary route, H the probe on A's expert IDs and
 // weights and B the freshly routed probe, all at T2's own inputs, write
@@ -169,6 +191,7 @@ inline std::string recipe(Mode mode,const Exit& exit={}) {
     }
     if(mode==Mode::Shadow) return "12:12:1:0:0:steer:-1";
     if(mode==Mode::Fixed) return "12:12:2:1:0.5:held1:steer:-1";
+    if(mode==Mode::Memory) return "12:12:2:1:0.5:held1:memory1:steer:-1";
     std::ostringstream out;
     out<<"12:12:2:post-"<<label(mode)<<"1:"<<gain<<':'<<quiet<<':'<<limit<<":steer:-1";
     return out.str();

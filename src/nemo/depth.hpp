@@ -43,6 +43,49 @@ __global__ void loop_response(const float* primary,const float* probe,int age,fl
     const float rel=sqrtf(((moved[0]+moved[1])+(moved[2]+moved[3]))/((size[0]+size[1])+(size[2]+size[3])+1e-20f));
     visits[row]={age+row,0,rel,gain*rel};
 }
+// NEMO_LOOP=memory: the normalized expert input of the held visit, one CTA per
+// row. r is the residual the first visit read (T1's shift included), u the raw
+// GDP output of the same token, delta the effort vector. A GDP write is one row
+// scaled per lane, so the expert read turns it into a multiple of u; retain is
+// left out, it only decays p. With no step this is wide_norm of r.
+__global__ void memory_input(const float* r,const float* u,const float* delta,const float* read,const float* write,
+                             const float* gain,int age,float* y,int* bounded) {
+    static_assert(width==12*256 && wide==3*width);
+    constexpr int sums=5;
+    __shared__ float part[sums][4];
+    const int t=threadIdx.x, row=blockIdx.x;
+    r+=row*wide; u+=row*width; y+=row*width;
+    const float ramp=loop::ramp(age+row);
+    float scale=0;
+    for(int k=0;k<3;++k) scale+=read[k]*(2.f*logistic(write[k]));
+    float a[12], m[12], v[sums]={}; // pp, mm, pm, ss, ps
+    for(int j=0;j<12;++j) {
+        const int i=j*256+t;
+        a[j]=read[0]*r[i]+read[1]*r[i+width]+read[2]*r[i+2*width];
+        m[j]=scale*u[i];
+        const float s=ramp*(read[0]*delta[i]+read[1]*delta[i+width]+read[2]*delta[i+2*width]);
+        v[0]+=a[j]*a[j]; v[1]+=m[j]*m[j]; v[2]+=a[j]*m[j]; v[3]+=s*s; v[4]+=a[j]*s;
+    }
+    for(int j=0;j<sums;++j) {
+        v[j]=moe_detail::sum_wave(v[j]);
+        if(!(t&63)) part[j][t>>6]=v[j];
+    }
+    __syncthreads();
+    for(int j=0;j<sums;++j) v[j]=part[j][0]+part[j][1]+part[j][2]+part[j][3];
+    const loop::Turn x=loop::turn(v[0],v[1],v[2],v[3],v[4]);
+    const float inv=rsqrtf(x.norm/width+1e-5f);
+    for(int j=0;j<12;++j) {
+        const int i=j*256+t;
+        const float z=x.share==0.f ? a[j] : a[j]+x.share*(m[j]-x.along*a[j]);
+        y[i]=z*inv*gain[i];
+    }
+    if(!t) bounded[row]=x.share>0.f && x.share<1.f ? loop::capped : 0;
+}
+// loop_response wrote the records of these rows just before.
+__global__ void loop_flags(const int* flags,int n,loop::Visit* visits) {
+    const int i=blockIdx.x*256+threadIdx.x;
+    if(i<n) visits[i].flags=flags[i];
+}
 // Research second visit (loop.hpp). One CTA per row: replace the second mix
 // by the gated difference from the first. Gating before the expansion keeps
 // its 8-bit input scale relative to the difference, not to two full writes.
