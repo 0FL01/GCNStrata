@@ -30,7 +30,7 @@ EXIT_FIELDS = ('familiar_p10_ppm', 'familiar_p50_ppm', 'familiar_p90_ppm', 'fami
                'familiar_tail_ppm', 'decisive_p10_ppm', 'decisive_p50_ppm', 'held_gain_ppm', 'route_gain_ppm',
                'activation_rms_ppm', 'routing_rms_ppm', 'total_rms_ppm')
 # NEMO_LOOP_EXIT, required by exit alone. Native parses the numbers; READY echoes it.
-EXIT_SPEC = re.compile(r'(?=.{1,80}\Z)(?:zero|live|[0-9.e+-]+(?:,[0-9.e+-]+){7})')
+EXIT_SPEC = re.compile(r'(?=.{1,80}\Z)(?:zero|live|witness|[0-9.e+-]+(?:,[0-9.e+-]+){7})')
 # Below this common prefix a full P is cheap enough; above it, K sends only the
 # suffix with checksums of the kept prefix (verified natively, else STALE).
 DELTA_MIN_KEEP = 4096

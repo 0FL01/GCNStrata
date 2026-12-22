@@ -229,7 +229,62 @@ static void exits() {
     assert(throws([&]{ summarize_exit(visits,signals,100,104); }));
 }
 
+static void witness() {
+    const Exit exit=read_exit(Mode::Exit,"witness");
+    assert(exit.witness && !read_exit(Mode::Exit,"live").witness);
+    assert(throws([]{ read_exit(Mode::Exit,"witness "); }));
+    // Starts from T2's gains but never claims T2's digest.
+    assert(opening(exit.held,.6f,.2f)==gain && opening(exit.route,.6f,.2f)==gain);
+    assert(recipe(Mode::Exit,exit)=="12:12:2:1:0.5:witness1:steer:-1");
+
+    // The step replaces expert 9 by 10. Everything familiar, decisive and hence
+    // any eight weights can see is fixed from here on; only the finished block
+    // differs, and it must be able to decide both ways.
+    constexpr int picks=10, experts=12;
+    const int first[picks]={0,1,2,3,4,5,6,7,8,9}, second[picks]={10,8,7,6,5,4,3,2,1,0};
+    float probe[experts], block[experts], bias[experts]={};
+    for(int i=0;i<experts;++i) probe[i]=block[i]=3;
+    probe[9]=0; probe[10]=1; block[9]=0;
+    auto trust=[&](float newcomer) {
+        block[10]=newcomer;
+        return corroborated(first,second,picks,probe,block,bias);
+    };
+    assert(trust(-1)==0.f && trust(0)==0.f);              // prefers the old expert, or neither
+    assert(trust(1)==1.f && trust(2)==1.f);               // at least as sure as the probe
+    const float some=trust(.5f);
+    assert(some>.52f && some<.54f);                       // (s(.5)-s(0))/(s(1)-s(0))
+    float last=0;
+    for(int i=-20;i<=20;++i) { const float t=trust(i*.1f); assert(t>=last && t<=1.f); last=t; }
+    assert(trust(std::nanf(""))==0.f);
+    bias[9]=.2f;                                          // the router ranks with its bias
+    assert(trust(.5f)==0.f && trust(2)==1.f);
+    bias[9]=0;
+    block[10]=-9;                                         // no change, only another order: T2
+    const int same[picks]={9,8,7,6,5,4,3,2,1,0};
+    assert(corroborated(first,same,picks,probe,block,bias)==1.f);
+    // Two changes are judged together, in either order.
+    const int two[picks]={11,10,0,1,2,3,4,5,6,7}, swapped[picks]={10,11,7,6,5,4,3,2,1,0};
+    probe[8]=0; probe[11]=1; block[8]=0; block[10]=2; block[11]=-1;
+    const float pair=corroborated(first,two,picks,probe,block,bias);
+    assert(pair>.32f && pair<.33f && std::fabs(pair-corroborated(first,swapped,picks,probe,block,bias))<1e-5f);
+
+    // Full trust is T2's own expression, none is Fixed's, bit for bit.
+    const float a=.1f, h=.7f, b=-1.3f;
+    auto apply=[&](float t,float dose,int flags) {
+        float gains[2]={gain,gain};
+        Visit v{200,switched|capped,.1f,.05f};
+        Signal s{.6f,.2f,gain,gain,.0036f,.0064f};        // orthogonal parts, .06 and .08
+        admit(t,gains,v,s);
+        assert(gains[0]==gain && gains[1]==t*gain && s.route==gains[1] && s.decisive==t && s.familiar==.6f);
+        assert(v.age==200 && v.rel==.1f && v.flags==flags && std::fabs(v.dose-dose)<1e-6f);
+        return correction(a,h,b,gains[0],gains[1]);
+    };
+    assert(apply(1,.05f,switched)==gain*(b-a));
+    assert(apply(0,.03f,switched|capped)==gain*(h-a));
+    apply(.5f,.0360555f,switched|capped);                 // |.5*.06 , .25*.08|
+}
+
 int main() {
-    selection(); persistence(); turning(); gate(); accounting(); exits();
+    selection(); persistence(); turning(); gate(); accounting(); exits(); witness();
     std::puts("NEMO_LOOP selection, one-pass identity, bound, exit corners and exposure accounting hold");
 }

@@ -157,6 +157,7 @@ struct Stage {
     loop::Exit loop_exit;
     float *first_logits=nullptr, *held_out=nullptr, *fit=nullptr, *gains=nullptr;
     loop::Signal* signals=nullptr;
+    float* block_logits=nullptr; // witness only
     // Memory only, tile scratch: the GDP output and one flag per row.
     float* readout=nullptr;
     int* bounded=nullptr;
@@ -176,6 +177,7 @@ struct Stage {
         if(mode==loop::Mode::Exit) {
             loop_exit=exit;
             first_logits=global.alloc(tile_rows*moe_detail::experts);
+            if(exit.witness) block_logits=global.alloc(tile_rows*moe_detail::experts);
             held_out=global.alloc(tile_rows*width);
             fit=global.alloc(size_t(tile_rows)*2*gdp_detail::nv);
             gains=global.alloc(tile_rows*2);
@@ -271,6 +273,15 @@ struct Stage {
         exit_gate<<<n,256,0,stream>>>(first_out,held_out,route,fit,first_logits,logits,moe.bias,first_ids,ids,
                                       loop_exit,age,gains,visits+pos,signals+pos);
         HIP_OK(hipGetLastError());
+        if(block_logits) {
+            // row is still the finished T1 block: exit_write comes last.
+            wide_input(row,b.sc_read,b.sc_gain,b.shortcut,stream,n);
+            HIP_OK(hipGetLastError());
+            moe.score(b.shortcut,n,block_logits,stream);
+            exit_witness<<<(n+255)/256,256,0,stream>>>(first_ids,ids,logits,block_logits,moe.bias,n,
+                                                       gains,visits+pos,signals+pos);
+            HIP_OK(hipGetLastError());
+        }
         exit_write<<<n*width/256,256,0,stream>>>(row,first_out,held_out,route,gains,b.ffn->write);
         HIP_OK(hipGetLastError());
     }

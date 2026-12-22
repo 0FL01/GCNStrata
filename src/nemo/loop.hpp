@@ -89,7 +89,8 @@ NEMO_LOOP_FN inline float ramp(int age) {
 // Deep: rel and dose likewise, but of shipped T2's rerouted probe. Late rows up
 // to onset ran as T1: both zero, capped set.
 // Exit: rel and switched describe T2's whole ungated response, also expanded;
-// dose = |written correction|/|primary|; capped = a gain at its bound.
+// dose = |written correction|/|primary|; capped = a gain at its bound. Under
+// witness, capped = a changed expert set admitted at less than T2's gain.
 // Memory: rel and dose exactly as in Fixed; capped = the readout was shortened
 // to the effort step's angle, otherwise it entered at its own size.
 struct Visit { int age, flags; float rel, dose; };
@@ -129,12 +130,14 @@ NEMO_LOOP_FN inline Turn turn(float pp,float mm,float pm,float ss,float ps) {
 //    where the expert set jumps instead of writing the jump at full gain.
 // Both are row-local to block 12, hence equal in prefill, decode and drafts.
 // w is signed and piecewise linear in the write, with zero in the interior.
-struct Exit { float held[4]={}, route[4]={}; };
+// witness: both gains at .5, then a changed expert set only as far as the router
+//    confirms it on the finished block (see corroborated).
+struct Exit { float held[4]={}, route[4]={}; bool witness=false; };
 struct Signal {
     float familiar, decisive, held, route;
     float activation2=0, routing2=0; // same row: |H-A|²/|A|² and |B-H|²/|A|²
 };
-static_assert(sizeof(Exit)==32 && sizeof(Signal)==24);
+static_assert(sizeof(Exit)==36 && sizeof(Signal)==24);
 NEMO_LOOP_FN inline float familiar(float miss,float total) {
     const float x=1.f-miss/total;
     if(!(x>0.f)) return 0.f; // also an empty total
@@ -159,7 +162,50 @@ NEMO_LOOP_FN inline float correction(float a,float h,float b,float held,float ro
     if(route==0.f) return held*(h-a);
     return held*(h-a)+route*(b-h);
 }
-// NEMO_LOOP_EXIT=zero|live|h1,hf,hd,hfd,r1,rf,rd,rfd. Required by exit and
+// Witness. T2's extra step is one constant vector for every token, so a changed
+// expert set says how close the scores were, not that this token needs other
+// experts. familiar and decisive cannot tell: the first ignores the experts, the
+// second only rereads the probe's own scores. The finished T1 block can. It holds
+// what this token recalled from the context and the primary answer, but not the
+// extra step. Score the experts at stake there with the same router:
+//   push    = newcomers minus the experts they replace, by the probe's scores
+//   support = the same difference by the finished block's scores
+// Trust is support/push in [0,1]: zero if the block still prefers the replaced
+// experts, one if it wants the newcomers at least as much as the probe does.
+// Without a change nothing is at stake and the row stays shipped T2.
+NEMO_LOOP_FN inline float standing(float logit,float bias) { return 1.f/(1.f+expf(-logit))+bias; } // as select_row
+NEMO_LOOP_FN inline float corroborated(const int* first,const int* second,int picks,
+                                       const float* probe,const float* block,const float* bias) {
+    float push=0.f, support=0.f;
+    bool changed=false;
+    for(int i=0;i<picks;++i) {
+        const int in=second[i], out=first[i];
+        bool was=false, stays=false;
+        for(int j=0;j<picks;++j) { was|=first[j]==in; stays|=second[j]==out; }
+        if(!was) {
+            changed=true;
+            push+=standing(probe[in],bias[in]); support+=standing(block[in],bias[in]);
+        }
+        if(!stays) { push-=standing(probe[out],bias[out]); support-=standing(block[out],bias[out]); }
+    }
+    if(!changed) return 1.f;
+    if(!(support>0.f)) return 0.f; // also NaN
+    return support<push ? support/push : 1.f;
+}
+// Applies trust to the route gain and restates the row's records. Trust 1 leaves
+// equal gains and trust 0 a closed route, so correction() is then T2's or Fixed's
+// own expression.
+NEMO_LOOP_FN inline void admit(float trust,float* gains,Visit& visit,Signal& signal) {
+    const float held=gains[0], route=trust*gains[1];
+    const float energy=held*route*(visit.rel*visit.rel)+
+                       (held-route)*(held*signal.activation2-route*signal.routing2);
+    gains[1]=route;
+    visit.dose=energy>0.f ? sqrtf(energy) : 0.f;
+    visit.flags=(visit.flags&switched)|(trust<1.f ? capped : 0);
+    signal.decisive=trust;
+    signal.route=route;
+}
+// NEMO_LOOP_EXIT=zero|live|witness|h1,hf,hd,hfd,r1,rf,rd,rfd. Required by exit and
 // rejected elsewhere. The READY line echoes it, so its length is bounded.
 constexpr size_t spec_limit=80;
 inline Exit read_exit(Mode mode,const char* value) {
@@ -169,6 +215,11 @@ inline Exit read_exit(Mode mode,const char* value) {
     if(std::string_view(value)=="live") {
         out.held[1]=1;  // activation in proportion to familiarity
         out.route[3]=1; // routing only if the new assignment is also decisive
+        return out;
+    }
+    if(std::string_view(value)=="witness") {
+        out.held[0]=out.route[0]=1; // shipped T2 until the block objects
+        out.witness=true;
         return out;
     }
     const char *at=value, *end=value+std::strlen(value);
@@ -187,6 +238,7 @@ inline Exit read_exit(Mode mode,const char* value) {
 // the three corners of Exit that must reproduce T1, Fixed and T2.
 inline std::string recipe(Mode mode,const Exit& exit={}) {
     if(mode==Mode::Exit) {
+        if(exit.witness) return "12:12:2:1:0.5:witness1:steer:-1";
         auto constant=[](const float* w,float x) { return w[0]==x && w[1]==0 && w[2]==0 && w[3]==0; };
         if(constant(exit.held,0) && constant(exit.route,0)) return recipe(Mode::Shadow);
         if(constant(exit.held,1) && constant(exit.route,0)) return recipe(Mode::Fixed);

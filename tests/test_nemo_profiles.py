@@ -157,7 +157,7 @@ for line in sys.stdin:
 
     def test_research_exit(self):
         spaces = set()
-        for spec in ('zero', 'live', '0,1,0,0,0,0,0,1', '1,-1,0,0,0,0,0,2.5e-1'):
+        for spec in ('zero', 'live', 'witness', '0,1,0,0,0,0,0,1', '1,-1,0,0,0,0,0,2.5e-1'):
             with patch.dict(os.environ, NEMO_LOOP='exit', NEMO_LOOP_EXIT=spec):
                 engine = self.start('t2')
             self.assertTrue(engine.bind_space(bytes(32)))
@@ -165,13 +165,13 @@ for line in sys.stdin:
             self.assertEqual((engine.identity['loop'], engine.identity['loop_exit']), ('exit', spec))
             loop = json.load(self.request(chat()))['timings']['loop']
             self.assertEqual((len(loop), loop['rows'], loop['familiar_p10_ppm'], loop['route_gain_ppm']), (22, 9, 1, 9))
-        self.assertEqual(len(spaces), 4)
+        self.assertEqual(len(spaces), 5)
         # Parameters without the mode, the mode without parameters, and malformed
         # ones never reach the binary.
         steering = str(self.vector)
         bad = [dict(NEMO_LOOP='exit'), dict(NEMO_LOOP_EXIT='zero'), dict(NEMO_LOOP='fixed', NEMO_LOOP_EXIT='zero')]
         bad += [dict(NEMO_LOOP='exit', NEMO_LOOP_EXIT=x) for x in
-                ('', 'Live', 'zero ', 'live\n', '1', '0,0,0,0,0,0,0', '0,0,0,0,0,0,0,0,0', '0,' * 7 + '0' * 80)]
+                ('', 'Live', 'zero ', 'live\n', 'witness,1', '1', '0,0,0,0,0,0,0', '0,0,0,0,0,0,0,0,0', '0,' * 7 + '0' * 80)]
         for env in bad:
             with self.subTest(env=env), patch.dict(os.environ, env), self.assertRaises(ValueError):
                 Engine('/nonexistent', self.model, 512, profile='t2', steering=steering)

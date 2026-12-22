@@ -626,17 +626,22 @@ struct MoE {
         packed = reinterpret_cast<Packed*>(l.alloc(picks*hidden/32 * sizeof(Packed)/sizeof(float)));
     }
 
-    void batch_select(const float* normalized_shortcut, int n, hipStream_t s) {
+    // Router logits only: selects nothing, touches no other buffer.
+    void score(const float* normalized_shortcut, int n, float* out, hipStream_t s) {
         using namespace moe_detail;
-        auto& b = *scratch;
         if (n >= gate_side) {
             int groups = (n+gate_side-1)/gate_side;
             dim3 grid(gate_stripe, groups, experts/(gate_stripe*gate_side));
-            (gate_bf16 ? gate_logits_tile<true> : gate_logits_tile<false>)<<<grid, 256, 0, s>>>(gate, normalized_shortcut, b.logits, n);
+            (gate_bf16 ? gate_logits_tile<true> : gate_logits_tile<false>)<<<grid, 256, 0, s>>>(gate, normalized_shortcut, out, n);
         } else {
-            (gate_bf16 ? gate_logits<true> : gate_logits<false>)<<<dim3(experts, n), 64, 0, s>>>(gate, normalized_shortcut, b.logits);
+            (gate_bf16 ? gate_logits<true> : gate_logits<false>)<<<dim3(experts, n), 64, 0, s>>>(gate, normalized_shortcut, out);
         }
         HIP_OK(hipGetLastError());
+    }
+    void batch_select(const float* normalized_shortcut, int n, hipStream_t s) {
+        using namespace moe_detail;
+        auto& b = *scratch;
+        score(normalized_shortcut, n, b.logits, s);
         select_experts<<<n, 64, 0, s>>>(b.logits, bias, b.ids, b.weights);
         HIP_OK(hipGetLastError());
     }

@@ -102,6 +102,15 @@ mixture weights), and combined differences divided by the primary norm per
 row, in ppm. The two components need not be orthogonal. These are local
 changes to the expanded route, not a measure of task utility.
 
+`NEMO_LOOP_EXIT=witness` is shipped `t2` except where the extra effort step
+changed the expert set. There the same router also scores the finished `t1`
+block, and the route part is scaled by how much of the probe's preference for
+the new experts over the replaced ones that score confirms, from 0 (`fixed`'s
+write) to 1 (`t2`'s). It costs one more router scoring than the other values.
+Here `capped` counts changed sets admitted at less than `t2`'s gain, and
+`decisive_*` reports this trust, which is 1 on rows without a change. Mean trust
+on changed rows is `1 - rows*(1 - route_gain_ppm/500000)/switched`.
+
 The optional JSON string `decode_plan` defaults to `"stock"` (legacy behavior).
 The only [qualified MI50 deployment](../../docs/OPERATIONS.md#current-production)
 is `"decode_plan": "mi50"` with `"profile": "off"` on H5, 32768 MiB RAM,

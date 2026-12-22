@@ -195,6 +195,17 @@ __global__ void exit_gate(const float* a,const float* h,const float* b,const flo
     visits[row]={age+row,flags,sqrtf(v[3]/size),sqrtf(energy/size)};
     signals[row]={f,d,held,route,v[1]/size,v[2]/size};
 }
+// NEMO_LOOP_EXIT=witness, after exit_gate at T2's gains; one thread per row.
+// probe and block are the router logits of b and of the finished T1 block.
+__global__ void exit_witness(const int* first,const int* second,const float* probe,const float* block,
+                             const float* bias,int n,float* gains,loop::Visit* visits,loop::Signal* signals) {
+    using moe_detail::experts;
+    using moe_detail::picks;
+    const int i=blockIdx.x*256+threadIdx.x;
+    if(i>=n) return;
+    const float trust=loop::corroborated(first+i*picks,second+i*picks,picks,probe+i*experts,block+i*experts,bias);
+    loop::admit(trust,gains+2*i,visits[i],signals[i]);
+}
 __global__ void exit_write(float* r,const float* a,const float* h,const float* b,const float* gains,const float* write) {
     int i=blockIdx.x*256+threadIdx.x;
     const float* g=gains+2*(i/width);
