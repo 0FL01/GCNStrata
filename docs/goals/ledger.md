@@ -1014,3 +1014,7 @@ Open per owner refinement, before the screen. Independent regrade of canvas + pa
 ### H-Nemo-d12-heads — reject fused head completion at the static gate
 
 [Opus projection variant and named stopping rule](https://github.com/0FL01/GCNStrata/commit/1a9cec7f): preserve the implementation, but **do not launch** it. Local clang 17 gfx906 `project_heads` consumes 95 VGPR vs 22 for `project<0>` (zero scratch both); fails the predeclared same-register-tier condition. Symbolic 258-target runs and four state/history mutations cover ordering, **not** device arithmetic. No MI50 speed claim. Revisit only if the projection need not reserve registers for the per-head continuation.
+
+### H-Nemo-d12-local — exact sparse front and per-head GDP pass the short engine test
+
+[Speed8 and speed9](https://github.com/0FL01/strata-mi50-lain/commit/a93e7fc), four MI50s, H5 T1 MAX, 32 GiB, 8192 + 1024 IDs, 474/1023 MTP. Same ELF, opposite orders: local GDP −37.82, DSA overlap −121.71, both −180.42 µs/ID (143.505 → 147.319 t/s, −2.59% time/ID; +0.04% cold). Paired miss 9.520 → 9.319 ms, hit 4.002 → 3.845. Test both with DMA independently of transfer; no TTCR or long speed inference. Reject stage fusion on `14bf1ae9`: relative to GDP64+out2, GDP2 alone costs more and stage gain only 0.69/0.55%, GDP1 and both shared arms lose on each stage. All exact. Revisit only with a different scheduling mechanism. No deployment.
