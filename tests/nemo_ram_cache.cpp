@@ -53,13 +53,86 @@ struct Session {
     void rewind(int n){tokens.resize(n);}
     int begin_prompt(const Tokens& ids){return ids==tokens?tokens.size():0;}
 };
-#define HIP_OK(x) ((void)0)
+// Enable real byte copies only for the disjoint four-owner fixture below.
+static bool simulate=false;
+static thread_local int device=-1;
+static std::array<std::thread::id,4> owners;
+static int fail_device=-1;
+static std::array<int,4> copies;
+constexpr int hipMemcpyDeviceToHost=0,hipMemcpyHostToDevice=1;
+void hipSetDevice(int d){device=d;}
+void hipMemcpy(void* dst,const void* src,size_t n,int kind){
+    if(!simulate) return;
+    if(kind==hipMemcpyHostToDevice) {
+        owners.at(device)=std::this_thread::get_id();
+        ++copies[device];
+        if(device==fail_device) throw std::bad_alloc();
+    }
+    std::memcpy(dst,src,n);
+}
+#define HIP_OK(x) (x)
 #include "../src/nemo/ram_cache.hpp"
 static int id_hashes;
 static RamCache::Hash real_hash;
 static uint64_t count_hash(const void* ptr,size_t n) {
     if(n==32768) ++id_hashes;
     return real_hash(ptr,n);
+}
+static void parallel_restore_test(){
+    setenv("NEMO_LAB_PARALLEL_RESTORE","1",1);
+    Session s;
+    RamCache c(s); c.memory_probe=[](){return 40*RamCache::GiB;};
+    unsetenv("NEMO_LAB_PARALLEL_RESTORE");
+    assert(c.parallel_restore);
+    constexpr int n=8193;
+    std::array<Stage,4> stages;
+    std::array<Block,4> blocks;
+    std::array<std::vector<float>,5> data;
+    for(int i=0;i<5;++i){
+        data[i].resize(n);
+        std::iota(data[i].begin(),data[i].end(),float((i+1)*n));
+        if(i==4) s.d.layer.caches.push_back({data[i].data(),1});
+        else {
+            blocks[i].l.caches.push_back({data[i].data(),1});
+            stages[i].blocks.push_back(&blocks[i]); s.stages[i]=&stages[i];
+        }
+    }
+    simulate=true;
+    s.tokens.assign(n,1000); c.park({}); auto& b=*c.entries.front();
+    auto main=std::this_thread::get_id();
+    // Fail each launch allocation, including after workers are waiting.
+    // Serial fallback must run exactly once and only on the caller.
+    int failures=0;
+    for(int i=0;i<32;++i){
+        owners={}; copies={}; auto before=c.alloc_failures;
+        fail_at=i; c.transfer(b,0,n,true); fail_at=-1;
+        if(c.alloc_failures==before) break;
+        ++failures;
+        for(auto id:owners) assert(id==main);
+        assert((copies==std::array<int,4>{10,5,5,5})); // 5 target + 5 shifted MTP blocks
+    }
+    assert(failures>=3 && owners[0]!=main && owners[1]!=main && owners[2]!=main && owners[3]==main);
+    for(auto [from,end]:{std::pair{2049,n-300},{n-4096,n},{n-4095,n}}){
+        for(auto& row:data) std::fill(row.begin(),row.end(),-1);
+        c.transfer(b,from,end,true);
+        for(int i=0;i<5;++i){
+            int shift=i==4;
+            for(int j=0;j<n;++j)
+                assert(data[i][j]==(j>=from-shift && j<end-shift ? float((i+1)*n+j) : -1));
+        }
+        assert((owners[0]!=main)==(end-from>=4096));
+    }
+    for(int d:{0,3}){
+        fail_device=d; bool failed=false; auto before=c.alloc_failures;
+        try { c.transfer(b,0,n,true); } catch(const std::bad_alloc&) {failed=true;}
+        assert(failed && before==c.alloc_failures);
+    }
+    fail_device=-1;
+    b.rows[1]->data->p[0]^=1;
+    bool corrupt=false;
+    try { c.transfer(b,0,n,true); } catch(const std::runtime_error&) {corrupt=true;}
+    assert(corrupt);
+    simulate=false;
 }
 int main(){
     int fds[2]; assert(!pipe(fds));
@@ -72,9 +145,11 @@ int main(){
     assert(input.line(cmd,idle,10) && cmd==" C");
     assert(input.line(cmd,idle,10) && cmd=="X");
     close(fds[0]); close(fds[1]);
+    unsetenv("NEMO_LAB_PARALLEL_RESTORE");
     setenv("NEMO_RAM_MIB","65",1);
     Session s; float data[20000]={}; Block block; block.l.caches.push_back({data,1}); s.st.blocks.push_back(&block); RamCache c(s); c.memory_probe=[](){return 40*RamCache::GiB;};
-    assert(pinned_calls==8);
+    assert(pinned_calls==8 && !c.parallel_restore);
+    parallel_restore_test();
     {
         std::array<State,8> live;
         exhaust=true;
