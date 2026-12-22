@@ -1018,3 +1018,11 @@ Open per owner refinement, before the screen. Independent regrade of canvas + pa
 ### H-Nemo-d12-local — exact sparse front and per-head GDP pass the short engine test
 
 [Speed8 and speed9](https://github.com/0FL01/strata-mi50-lain/commit/a93e7fc), four MI50s, H5 T1 MAX, 32 GiB, 8192 + 1024 IDs, 474/1023 MTP. Same ELF, opposite orders: local GDP −37.82, DSA overlap −121.71, both −180.42 µs/ID (143.505 → 147.319 t/s, −2.59% time/ID; +0.04% cold). Paired miss 9.520 → 9.319 ms, hit 4.002 → 3.845. Test both with DMA independently of transfer; no TTCR or long speed inference. Reject stage fusion on `14bf1ae9`: relative to GDP64+out2, GDP2 alone costs more and stage gain only 0.69/0.55%, GDP1 and both shared arms lose on each stage. All exact. Revisit only with a different scheduling mechanism. No deployment.
+
+### H-Nemo-d12-select — exact bin selection fails the long cost gate
+
+[Opus implementation](https://github.com/0FL01/GCNStrata/commit/7fe40cb9) and [closeout](https://github.com/0FL01/GCNStrata/commit/3406524f), [MI50 receipt](https://github.com/0FL01/strata-mi50-lain/blob/bef5317/artifacts/nemo-d12-20261221/sp-select1.jsonl). Correct on 180 synthetic cases. Score + selection saved 9.9 µs at 9215 rows but only 4.8 µs at 90112, below the required 8 µs at both. Slower by 5.8 / 3.4 µs at 262145 / 500000. Stop before taking H5 slots. Revisit only with a cheaper rank extraction or a different parallel decomposition. This is **not** the sparse projection overlap in the release candidate.
+
+### H-Nemo-d12-mi50 — separate exact execution from the effect of steering
+
+[Short qualification](https://github.com/0FL01/strata-mi50-lain/blob/bef5317/artifacts/nemo-d12-20261221/mi50.md) of `9bb6ad45`, H5 MAX / 32768 MiB, four MI50s. At 8192 + 1024, 636/1023 MTP, D10 → same-ELF control → combined plan: 164.329 → 163.421 → 171.213 IDs/s. Both orders improve vs D10 with matching target, draft and accepted IDs. Cold prefill essentially unchanged. About 60% of decode still goes to misses. Do not attribute this to a change in answers or carry it over to filtered sampling. No steering, rollout or deployment conclusion from this measurement alone.
