@@ -19,6 +19,12 @@ int main(int argc,char** argv) try {
         }
         std::cerr<<"local step="<<local<<" front="<<early<<"\n";
     }
+    if (nemo::d13_queue_mode()) {
+        const uint64_t target=session.split ? session.split->queue_launches() : 0;
+        const uint64_t draft=session.draft_head ? session.draft_head->queue_launches() : 0;
+        std::cerr<<"d13 queue mode="<<nemo::d13_queue_mode()<<" launches="<<(target+draft)
+                 <<" target="<<target<<" draft="<<draft<<"\n";
+    }
     // Q answered: release ~15 GiB per GPU and the model mapping through process
     // exit (KFD reclaims them) instead of seconds of explicit frees. Lab timing
     // reports print from destructors, so keep the orderly path for them.

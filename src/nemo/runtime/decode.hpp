@@ -94,8 +94,14 @@ inline void Session::decode(int id,bool ranked) {
         std::exception_ptr failure;
         try {
             stages[2]->range(pos,nullptr,slot_edge(2,pos),split2(),int(stages[2]->blocks.size()),false);
-            run(3,id,pos,false); ta1=since();
-            projected=split->project_host(previous+width,host); ta2=since();
+            if (split->queued()) {
+                stages[3]->step_tail_async(pos,slot_edge(2,pos));
+                projected=split->project_stage3(stages[3]->hidden,stages[3]->stream,previous+width,host,[&]{ ta1=since(); });
+                ta2=since();
+            } else {
+                run(3,id,pos,false); ta1=since();
+                projected=split->project_host(previous+width,host); ta2=since();
+            }
         } catch (...) { failure=std::current_exception(); }
         try { b_task.get(); } catch (...) { if (!failure) failure=std::current_exception(); }
         int g=-1;
@@ -175,12 +181,22 @@ inline void Session::decode(int id,bool ranked) {
     try {
         for (int d=int(recover);d<4;++d) {
             if (d==2) stages[2]->range(pos,slot_edge(1,pos),slot_edge(2,pos),0,int(stages[2]->blocks.size()),false);
-            else run(d,id,pos,false);
+            else if (d==3 && split->queued()) {
+                stages[3]->step_tail_async(pos,slot_edge(2,pos));
+                projected=split->project_stage3(stages[3]->hidden,stages[3]->stream,previous+width,host,[&]{
+                    rt[3]=rms();
+                    mark([&]{ done=4; });
+                });
+                rt[4]=rms();
+                break;
+            } else run(d,id,pos,false);
             rt[d]=rms();
             mark([&]{ done=d+1; });
         }
-        projected=split->project_host(previous+width,host);
-        rt[4]=rms();
+        if (!split->queued()) {
+            projected=split->project_host(previous+width,host);
+            rt[4]=rms();
+        }
     } catch (...) { failure=std::current_exception(); mark([&]{ failed=true; }); }
     try { b_task.get(); } catch (...) { if (!failure) failure=std::current_exception(); }
     int g=-1;

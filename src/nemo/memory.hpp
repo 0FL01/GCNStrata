@@ -9,6 +9,7 @@
 #include <unistd.h>
 #include <poll.h>
 #include <algorithm>
+#include <atomic>
 #include <future>
 #include <thread>
 #include <map>
@@ -49,6 +50,20 @@ inline bool mi50_plan() {
         throw std::runtime_error("invalid NEMO_DECODE_PLAN");
     }();
     return enabled;
+}
+inline int d13_queue_mode() {
+    static const int mode=[] {
+        const char* p=std::getenv("NEMO_D13_QUEUE");
+        if(!p) return 0;
+        const std::string_view name=p;
+        if(name=="0") return 0;
+        if(!mi50_plan()) throw std::runtime_error("NEMO_D13_QUEUE requires mi50");
+        if(name=="1") return 1;
+        if(name=="2") return 2;
+        if(name=="3") return 3;
+        throw std::runtime_error("invalid NEMO_D13_QUEUE");
+    }();
+    return mode;
 }
 void check(hipError_t err, const char* op) {
     if (err != hipSuccess) throw std::runtime_error(std::string(op) + ": " + hipGetErrorString(err));

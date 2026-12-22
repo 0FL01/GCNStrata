@@ -218,6 +218,19 @@ struct Stage {
         HIP_OK(hipStreamSynchronize(s));
         return thinking;
     }
+    // Single-token stage-3 launch without D2H relay or host sync so SplitHead
+    // can attach hardware dependencies directly to `hidden` on `stream`.
+    void step_tail_async(int pos, const float* input) {
+        if (device!=3 || direction || trace || !split_head || !clean())
+            throw std::runtime_error("invalid async tail stage");
+        select();
+        auto s=stream;
+        move_rows(r,input,wide,hipMemcpyHostToDevice,s);
+        for (auto& b : blocks) b->run(r,pos,1,s,fork.get(),fused());
+        flush(r,pending,s);
+        wide_input(r,read,gain,hidden,s,1);
+        HIP_OK(hipGetLastError());
+    }
 };
 
 } // namespace nemo
