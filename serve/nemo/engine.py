@@ -100,6 +100,7 @@ class Engine:
             identity.update(model_sha256=H5_SHA256, steering_sha256=STEERING_SHA256)
         if self._decode_plan != 'stock':
             identity['decode_plan'] = self._decode_plan
+            identity['model_sha256'] = H5_SHA256
         return identity
 
     def _reset_prompt(self):

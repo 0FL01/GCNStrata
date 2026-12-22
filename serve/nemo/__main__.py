@@ -49,6 +49,8 @@ def verify_file(path, expected):
             digest.update(block)
         if digest.hexdigest() != expected:
             raise ValueError('unqualified profile input')
+
+
 def verify_inputs(model, steering):
     # Installed release manifests pin code/config, not external weight bytes.
     verify_file(steering, STEERING_SHA256)
@@ -151,6 +153,11 @@ def parse_args(argv=None):
             parser.error('missing or unqualified profile inputs')
     elif hasattr(args, 'steering'):
         parser.error('--steering requires an active profile')
+    elif getattr(args, "decode_plan", "stock") == "mi50":
+        try:
+            verify_file(args.model, H5_SHA256)
+        except (OSError, ValueError):
+            parser.error("missing or unqualified mi50 weights")
     defaults = dict(ctx=8192, host='127.0.0.1', port=8080, model_id='mistral-5-nano',
                     api_key=os.environ.get('STRATA_API_KEY'))
     args = argparse.Namespace(**(defaults | vars(args)))

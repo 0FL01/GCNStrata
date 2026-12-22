@@ -42,7 +42,7 @@ class DecodePlanTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 service.production_policy({'NEMO_DECODE_PLAN': value})
         cli = ['--model', '/model', '--engine', 'engine', '--decode-plan']
-        with patch.dict(os.environ, {}, clear=True), patch('sys.stderr'):
+        with patch.dict(os.environ, {}, clear=True), patch('sys.stderr'), patch.object(service, 'verify_file'):
             for plan in ('stock', 'mi50'):
                 self.assertEqual(service.parse_args(cli + [plan])[0].decode_plan, plan)
             with self.assertRaises(SystemExit):
@@ -73,7 +73,7 @@ class DecodePlanTests(unittest.TestCase):
             fast, env = self.start(ready + ' mi50\n', decode_plan='mi50', **options)
             self.assertEqual(env['NEMO_DECODE_PLAN'], 'mi50')
             self.assertEqual(env.get('NEMO_PROFILE', 'off'), profile)
-            self.assertEqual(fast.identity, expected | {'decode_plan': 'mi50'})
+            self.assertEqual(fast.identity, expected | {'decode_plan': 'mi50', 'model_sha256': H5_SHA256})
             with patch('http.server.ThreadingHTTPServer.__init__', return_value=None):
                 server = service.StrataServer(('', 0), fast, None, 'fixture')
             self.assertEqual(server.health()['decode_plan'], 'mi50')
