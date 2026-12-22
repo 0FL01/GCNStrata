@@ -1,7 +1,7 @@
 #pragma once
 
 // Included inside nemo::moe_detail, after mx_single. Lab layout, off unless
-// NEMO_D13_PLANES is set: 1 stores the Down exponents as mx_codec.hpp planes,
+// NEMO_D13_PLANES is set: 1 stores the Down exponents as GPU-packed wave masks,
 // 2 also Up as row deltas, 3 Up only. Payload codes and all arithmetic after the block scale are those
 // of the raw layout. The raw kernels are not touched by this file.
 inline int plane_mode() {
@@ -18,7 +18,7 @@ inline int plane_mode() {
 }
 
 // raw == nullptr: 16-byte payloads, then one exponent byte per block.
-// Down: then 16-byte groups; raw holds the escapes. Up: raw points to row pairs.
+// Down: then 64 bytes per wave; raw holds whole-wave escapes. Up: raw points to row pairs.
 struct MxBank {
     const void* data = nullptr;
     const unsigned char* raw = nullptr;
@@ -103,33 +103,85 @@ __device__ __forceinline__ float byte_scale(unsigned e) {
     return __uint_as_float(e ? e << 23 : 0x00400000u);
 }
 
-// Block scales of the wave's two rows, k = lane in the wave. The escape test
-// is scalar, with a single uniform branch for all groups of the wave.
+// A Down wave consumes four groups of 64 scales. Escape the whole wave,
+// including marker collisions. Its four bytes per lane are one coalesced
+// read, not four dependent scalar branches. Ordinary waves test one word.
+constexpr unsigned marker = 0x9e3779b9u;
+constexpr int down_waves = bank_blocks/256, pages = down_waves/256;
+static_assert(down_waves == experts*mx_planes::Shape<false>::waves && pages*256==down_waves);
+struct MaskStats { unsigned base=0, escapes=0; };
+
+__global__ void pack_masks(const unsigned char* e, PlanePair* out, unsigned base) {
+    const int lane = threadIdx.x % 64, w = blockIdx.x*4 + threadIdx.x/64;
+    PlanePair masks[2];
+    unsigned over = 0;
+#pragma unroll
+    for (int j=0; j<4; ++j) {
+        unsigned v = unsigned(e[256*w+64*j+lane])-base;
+        over |= v;
+        masks[j/2][(j%2)*2] = __ballot(v&1);
+        masks[j/2][(j%2)*2+1] = __ballot(v&2);
+    }
+    const bool escape = __ballot(over>3) || unsigned(masks[0][0])==marker;
+    if (!lane) {
+        if (escape) masks[0][0] = marker;
+        out[2*w] = masks[0];
+        out[2*w+1] = masks[1];
+    }
+}
+
+// Deterministic escape slots in physical wave order. Only page counts
+// travel through the host (768 words per Down bank, rather than 48 MiB).
+__global__ void rank_masks(PlanePair* masks, unsigned* counts) {
+    const int t=threadIdx.x, l=t%64, w=blockIdx.x*256+t;
+    const bool escape = unsigned(masks[2*w][0])==marker;
+    const auto bits = __ballot(escape);
+    __shared__ unsigned n[4];
+    if (!l) n[t/64]=__popcll(bits);
+    __syncthreads();
+    if (!t) counts[blockIdx.x]=n[0]+n[1]+n[2]+n[3];
+    if (escape) {
+        unsigned slot = __popcll(bits & ((1ull<<l)-1));
+        for (int i=0;i<t/64;++i) slot+=n[i];
+        masks[2*w][0] = marker | (static_cast<unsigned long long>(slot)<<32);
+    }
+}
+
+__global__ void scatter_masks(const unsigned char* e, PlanePair* masks, const unsigned* offsets,
+                              unsigned* raw) {
+    const int lane = threadIdx.x%64, w=blockIdx.x*4+threadIdx.x/64;
+    // Lane zero alone reads and rewrites this header. Broadcast to the wave.
+    unsigned a=0, b=0;
+    if (!lane) {
+        const auto m=masks[2*w][0];
+        a=unsigned(m); b=unsigned(m>>32);
+    }
+    if (__builtin_amdgcn_readfirstlane(a)!=marker) return;
+    unsigned slot = offsets[w/256]+__builtin_amdgcn_readfirstlane(b);
+    unsigned word=0;
+#pragma unroll
+    for (int j=0;j<4;++j) word|=unsigned(e[256*w+64*j+lane])<<(j*8);
+    raw[slot*64+lane]=word;
+    if (!lane) masks[2*w][0]=marker | (static_cast<unsigned long long>(slot)<<32);
+}
+
 template<bool Up>
 __device__ __forceinline__ void wave_scales(const WavePlanes<Up>& planes, const unsigned char* raw, int k,
                                             unsigned bias, float (&scale)[mx_planes::Shape<Up>::steps][2]) {
-    using S = mx_planes::Shape<Up>;
-    unsigned open = ~0u;
+    static_assert(!Up);
+    const auto tag=planes.pair[0][0];
+    if (__builtin_expect(unsigned(tag)==marker,0)) {
+        const unsigned word=reinterpret_cast<const unsigned*>(raw)[unsigned(tag>>32)*64+k];
 #pragma unroll
-    for (int j = 0; j < S::steps; ++j)
+        for (int r=0;r<2;++r)
 #pragma unroll
-        for (int r = 0; r < 2; ++r) {
-            const int s = S::slot(j, r);
-            const unsigned long long lo = planes.pair[s/2][2*(s%2)], hi = planes.pair[s/2][2*(s%2)+1];
-            scale[j][r] = plane_scale(lo, hi, bias);
-            const unsigned miss = ~(unsigned(lo) & unsigned(hi)) & 0xffffu;
-            open = miss < open ? miss : open;
-        }
-    if (__builtin_expect(!open, 0)) {
+            for (int j=0;j<2;++j) scale[j][r]=byte_scale((word>>(16*r+8*j))&255u);
+    } else {
 #pragma unroll
-        for (int j = 0; j < S::steps; ++j)
+        for (int r=0;r<2;++r)
 #pragma unroll
-            for (int r = 0; r < 2; ++r) {
-                const int s = S::slot(j, r);
-                const unsigned long long lo = planes.pair[s/2][2*(s%2)], hi = planes.pair[s/2][2*(s%2)+1];
-                if (!(~(unsigned(lo) & unsigned(hi)) & 0xffffu))
-                    scale[j][r] = byte_scale(raw[unsigned(hi >> 16)*64 + k]);
-            }
+            for (int j=0;j<2;++j)
+                scale[j][r]=plane_scale(planes.pair[r][2*j],planes.pair[r][2*j+1],bias);
     }
 }
 
@@ -184,7 +236,7 @@ __global__ void check_scales(const Words* bank, const unsigned char* raw, const 
 // reserve(bytes) returns device memory which outlives the bank.
 template<bool Up, class Reserve>
 MxBank attach_planes(Words* words, const unsigned char* exponents, unsigned* tally,
-                     mx_planes::Image& image, Reserve reserve) {
+                     MaskStats& image, Reserve reserve) {
     unsigned bias = 0;
     unsigned char* raw;
     if constexpr (Up) {
@@ -193,12 +245,22 @@ MxBank attach_planes(Words* words, const unsigned char* exponents, unsigned* tal
         pack_up_rows<<<bank_blocks/(48*256),256>>>(exponents, words + bank_blocks, tally);
         HIP_OK(hipGetLastError());
     } else {
-        std::vector<unsigned char> host(bank_blocks);
-        HIP_OK(hipMemcpy(host.data(), exponents, host.size(), hipMemcpyDeviceToHost));
-        image = mx_planes::encode<false>(host.data(), bank_groups);
-        raw = static_cast<unsigned char*>(reserve(std::max<size_t>(image.raw.size(), 64)));
-        HIP_OK(hipMemcpy(words + bank_blocks, image.groups.data(), image.groups.size()*16, hipMemcpyHostToDevice));
-        if (!image.raw.empty()) HIP_OK(hipMemcpy(raw, image.raw.data(), image.raw.size(), hipMemcpyHostToDevice));
+        auto* masks = reinterpret_cast<PlanePair*>(words + bank_blocks);
+        auto* counts = tally+4;
+        pack_masks<<<down_waves/4,256>>>(exponents,masks,image.base);
+        HIP_OK(hipGetLastError());
+        rank_masks<<<pages,256>>>(masks,counts);
+        HIP_OK(hipGetLastError());
+        unsigned offsets[pages];
+        HIP_OK(hipMemcpy(offsets,counts,sizeof(offsets),hipMemcpyDeviceToHost));
+        for (auto& n:offsets) {
+            if (n>256) throw std::runtime_error("invalid MX mask page");
+            image.escapes+=std::exchange(n,image.escapes);
+        }
+        raw = static_cast<unsigned char*>(reserve(std::max<size_t>(image.escapes*256,64)));
+        HIP_OK(hipMemcpy(counts,offsets,sizeof(offsets),hipMemcpyHostToDevice));
+        scatter_masks<<<down_waves/4,256>>>(exponents,masks,counts,reinterpret_cast<unsigned*>(raw));
+        HIP_OK(hipGetLastError());
         bias = mx_planes::scale_bias(image.base);
     }
     check_scales<Up><<<bank_groups/mx_planes::Shape<Up>::groups, 64>>>(words, raw, exponents, tally, bias);
@@ -215,8 +277,8 @@ MxBank load_planes(Layer& l, const char* name) {
     constexpr int chunk = bank_blocks / 16;
     constexpr size_t used = size_t(bank_blocks) + 17*size_t(chunk);
     static_assert(bank_blocks % chunk == 0 && chunk % 256 == 0 && used % 4 == 0);
-    static_assert(used/4 + 4 <= scratch_words);
-    auto* exponents = reinterpret_cast<unsigned char*>(l.workspace(used/4 + 4));
+    static_assert(used/4 + 4 + pages <= scratch_words);
+    auto* exponents = reinterpret_cast<unsigned char*>(l.workspace(used/4 + 4 + pages));
     auto* staged = exponents + bank_blocks;
     auto* tally = reinterpret_cast<unsigned*>(exponents + used);
     HIP_OK(hipMemset(tally, 0, 4*sizeof(unsigned)));
@@ -230,15 +292,15 @@ MxBank load_planes(Layer& l, const char* name) {
         check_codes<<<chunk/256, 256>>>(staged, words+i, exponents+i, tally);
         HIP_OK(hipGetLastError());
     }
-    mx_planes::Image image;
+    MaskStats image{Up ? 0u : (l.prefix=="mtp." ? 120u : 119u)};
     const MxBank bank = attach_planes<Up>(words, exponents, tally, image, [&](size_t n) { return l.reserve(n); });
     unsigned sum[4];
     HIP_OK(hipMemcpy(sum, tally, sizeof(sum), hipMemcpyDeviceToHost));
     HIP_OK(hipMemGetInfo(&after, &total));
-    const size_t raw_bytes = Up ? 0 : std::max<size_t>(image.raw.size(), 64);
+    const size_t raw_bytes = Up ? 0 : std::max<size_t>(image.escapes*256, 64);
     std::ostringstream line;
-    line << (Up ? "mx_row " : "mx_planes ") << key << " base=" << (Up ? 0 : image.base) << " groups=" << bank_groups
-         << " raw=" << image.raw.size()/64 << " bytes=" << plane_bytes<Up> + raw_bytes
+    line << (Up ? "mx_row " : "mx_mask ") << key << " base=" << (Up ? 0 : image.base) << " groups=" << bank_groups
+         << " raw=" << image.escapes*4 << " bytes=" << plane_bytes<Up> + raw_bytes
          << " saved=" << size_t(bank_blocks)*17 - plane_bytes<Up> - raw_bytes
          << " hbm_delta=" << before - after
          << " codes=" << sum[1] << " bad=" << sum[0] << " scales=" << sum[3] << " bad=" << sum[2] << '\n';

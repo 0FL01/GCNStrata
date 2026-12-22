@@ -22,7 +22,7 @@ __device__ unsigned mix(unsigned x) {
     return x;
 }
 // Thread = lane k of group g. `rate` groups per million leave the four codes
-// of the base in one lane; one in 4096 is an exact marker collision.
+// of the base in one lane; insert exact whole-wave marker collisions as well.
 template<bool Up>
 __global__ void synth(Byte* gguf, unsigned seed, unsigned rate) {
     const int g = blockIdx.x*4 + threadIdx.x/64, k = threadIdx.x%64;
@@ -31,7 +31,10 @@ __global__ void synth(Byte* gguf, unsigned seed, unsigned rate) {
     unsigned x = mix(seed ^ (g*64u + k + 1u)) | 1u;
     unsigned e = 119 + (x >> 30);
     if (h%1000000u < rate && unsigned(k) == u%64) e = (u >> 8)%3 ? 110 + ((u >> 8)%3)*8 : 0;
-    if (!(u >> 20)) e = 122;
+    if (!(g/4 % 4096)) {
+        e = 119;
+        if (!(g%4) && k<32) e += (marker>>k)&1u;
+    }
     // Generate row-local codes with large cross-row outliers as in H5.
     if constexpr (Up) {
         const unsigned row = nemo::mx_planes::Shape<true>::logical(g, k)/24;
@@ -55,7 +58,7 @@ struct Pair {
     }
     template<bool Up> void build(unsigned seed, unsigned rate) {
         auto gguf = device<Byte>(17*size_t(bank_blocks));
-        auto tally = device<unsigned>(4);
+        auto tally = device<unsigned>(4 + pages);
         HIP_OK(hipMemset(tally.get(), 0, 16));
         synth<Up><<<bank_groups/4, 256>>>(gguf.get(), seed, rate);
         auto* a = static_cast<Words*>(reserve(17*size_t(bank_blocks)));
@@ -66,13 +69,14 @@ struct Pair {
         HIP_OK(hipMemcpy(b, a, 16*size_t(bank_blocks), hipMemcpyDeviceToDevice));
         check_codes<<<bank_blocks/256, 256>>>(gguf.get(), b, e, tally.get());
         HIP_OK(hipGetLastError());
-        nemo::mx_planes::Image image;
+        MaskStats image{Up ? 0u : 119u};
         planes = attach_planes<Up>(b, e, tally.get(), image, [&](size_t n) { return reserve(n); });
+        if (!Up && image.escapes < down_waves/4096) throw std::runtime_error("missed marker collision");
         flat = MxBank(a);
         unsigned sum[4];
         HIP_OK(hipMemcpy(sum, tally.get(), 16, hipMemcpyDeviceToHost));
-        std::printf("%s base=%d raw=%.4f%% codes=%u bad=%u scales=%u bad=%u\n", Up ? "up" : "down", image.base,
-                    100.*(image.raw.size()/64)/bank_groups, sum[1], sum[0], sum[3], sum[2]);
+        std::printf("%s base=%u raw=%.4f%% codes=%u bad=%u scales=%u bad=%u\n", Up ? "up" : "down", image.base,
+                    100.*(image.escapes*4)/bank_groups, sum[1], sum[0], sum[3], sum[2]);
         if (sum[0] || sum[2] || sum[1] != unsigned(bank_blocks) || sum[3] != unsigned(bank_blocks))
             throw std::runtime_error("bank roundtrip");
     }
