@@ -7,6 +7,7 @@ int main(int argc,char** argv) try {
     if (cap.find_first_not_of("0123456789")!=std::string::npos) throw std::runtime_error("expected decimal context");
     int ctx=std::stoi(cap);
     if (ctx<=0 || ctx>500000) throw std::runtime_error("context outside 1..500000");
+    (void)nemo::plane_detail::d13_octet_mode();
     nemo::Model model(argv[1]);
     nemo::Session session(model,ctx);
     session.warmup();
@@ -27,6 +28,7 @@ int main(int argc,char** argv) try {
         std::cerr<<"GD checks="<<session.checks<<" dis="<<session.dis<<" wins="<<session.wins<<" kept="<<session.kept<<"\n";
         if (nemo::state_test) std::cerr<<"ac_copies="<<session.copies<<'\n';
         if (session.draft) std::cerr<<"mtp_verified="<<session.draft->attempts<<" accepted="<<session.draft->accepted<<'\n';
+        nemo::plane_detail::octet_stats.report();
         std::cerr.flush();
         std::fflush(stdout);
         std::_Exit(0);
