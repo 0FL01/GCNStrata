@@ -156,12 +156,17 @@ __global__ void gate_norm(float* output, const float* gate, const float* weight)
 
 #include "gdp_step.hpp"
 #include "gdp_projection.hpp"
+#include "gdp_panel.hpp"
 } // namespace gdp_detail
 
 struct GDP {
     const bool local=mi50_plan();
+    const bool panel_enabled=d13_panel_plan();
     size_t local_runs=0;
-    const void *wq, *wk, *wv, *wd, *wb, *wg, *wo;
+    size_t panel_runs=0, panel_fallback_runs=0, panel_batch_runs=0, panel_batch_tokens=0;
+    const void *wq=nullptr, *wk=nullptr, *wv=nullptr, *wd=nullptr, *wb=nullptr, *wg=nullptr, *wo=nullptr;
+    const gdp_detail::PanelTile* panel=nullptr;
+    q8i::ActQ8* act_q8=nullptr;
     const float *cq, *ck, *cv, *a_log, *dt_bias, *norm;
     float *qkv, *decay, *beta, *gate, *output, *history, *matrix;
 
@@ -196,12 +201,49 @@ struct GDP {
 
     explicit GDP(Layer& l) {
         using namespace gdp_detail;
-        wq = l.get("gdp_q.weight");
-        wk = l.get("gdp_k.weight");
-        wv = l.get("gdp_v.weight");
-        wd = l.get("gdp_decay.weight");
-        wb = l.get("gdp_beta.weight");
-        wg = l.get("gdp_gate.weight");
+        if (panel_enabled) {
+            constexpr std::array<const char*, 6> names = {
+                "gdp_q.weight", "gdp_k.weight", "gdp_v.weight",
+                "gdp_decay.weight", "gdp_beta.weight", "gdp_gate.weight"
+            };
+            constexpr std::array<uint64_t, 6> expected_rows = {
+                nq, nk, steps * nv, heads, steps * heads, nv
+            };
+            std::array<const void*, 6> raws{};
+            std::array<size_t, 6> sizes{};
+            for (int m = 0; m < 6; ++m) {
+                const std::string key = l.prefix + names[m];
+                if (!l.model.is_q8(key)) throw std::runtime_error("expected Q8 matrix: " + key);
+                const auto& sh = l.model.shape(key);
+                if (sh.size() != 2 || sh[0] != width || sh[1] != expected_rows[m])
+                    throw std::runtime_error("unexpected GDP shape: " + key);
+                raws[m] = l.model.data(key);
+                sizes[m] = l.model.bytes(key);
+            }
+            const auto packed = pack_gdp_panel(raws, sizes);
+            const size_t nbytes = packed.size() * sizeof(PanelTile);
+            void* dst = l.reserve(nbytes);
+            HIP_OK(hipMemcpy(dst, packed.data(), nbytes, hipMemcpyHostToDevice));
+            panel = static_cast<const PanelTile*>(dst);
+            act_q8 = static_cast<q8i::ActQ8*>(l.reserve(sizeof(q8i::ActQ8)));
+            HIP_OK(hipMemset(act_q8, 0, sizeof(q8i::ActQ8)));
+            float* proj_out = l.alloc(panel_rows);
+            qkv = proj_out;
+            decay = proj_out + channels;
+            beta = decay + heads;
+            gate = beta + steps * heads;
+        } else {
+            wq = l.get("gdp_q.weight");
+            wk = l.get("gdp_k.weight");
+            wv = l.get("gdp_v.weight");
+            wd = l.get("gdp_decay.weight");
+            wb = l.get("gdp_beta.weight");
+            wg = l.get("gdp_gate.weight");
+            qkv = l.alloc(channels);
+            decay = l.alloc(heads);
+            beta = l.alloc(steps * heads);
+            gate = l.alloc(nv);
+        }
         wo = l.get("gdp_out.weight");
         cq = static_cast<const float*>(l.get("gdp_q_conv.weight"));
         ck = static_cast<const float*>(l.get("gdp_k_conv.weight"));
@@ -209,21 +251,28 @@ struct GDP {
         a_log = static_cast<const float*>(l.get("gdp_a_log.weight"));
         dt_bias = static_cast<const float*>(l.get("gdp_dt_bias.weight"));
         norm = static_cast<const float*>(l.get("gdp_o_norm.weight"));
-        qkv = l.alloc(channels);
-        decay = l.alloc(heads);
-        beta = l.alloc(steps * heads);
-        gate = l.alloc(nv);
         output = l.alloc(nv);
         history = l.state(3 * channels);
         matrix = l.state(nv * dk);
         scratch = l.workspace(tile_rows * (2 * channels + heads + steps * heads + nv));
     }
 
-    void run(const float* x, float* y, int /*pos*/, hipStream_t s) {
+    void run(const float* x, float* y, int /*pos*/, hipStream_t s, const q8i::ActQ8* pre_act = nullptr) {
         using namespace gdp_detail;
-        project<<<integer_rows / q8i::fused_rows, 512, 0, s>>>(
-            wq, wk, wv, wd, wb, wg, x,
-            qkv, decay, beta, gate);
+        if (panel_enabled) {
+            if (pre_act) {
+                ++panel_runs;
+                launch_panel_pre(panel, pre_act, qkv, s);
+            } else {
+                ++panel_fallback_runs;
+                encode_act_q8<<<1, 256, 0, s>>>(reinterpret_cast<const q8i::F*>(x), act_q8);
+                launch_panel_pre(panel, act_q8, qkv, s);
+            }
+        } else {
+            project<<<integer_rows / q8i::fused_rows, 512, 0, s>>>(
+                wq, wk, wv, wd, wb, wg, x,
+                qkv, decay, beta, gate);
+        }
         if (speculative) {
             prepare<false, true><<<conv_waves + 2, 64, 0, s>>>(
                 qkv, read_history, cq, ck, cv, decay, beta, a_log, dt_bias, nullptr, next_history);
@@ -252,12 +301,18 @@ struct GDP {
         float* d = prepared + n * channels;
         float* b = d + n * heads;
         float* g = b + n * steps * heads;
-        q8_batch(wq, x, raw, 3072, nq, n, s);
-        q8_batch(wk, x, raw + n * nq, 3072, nk, n, s);
-        q8_batch(wv, x, raw + n * (nq + nk), 3072, steps * nv, n, s);
-        q8_batch(wd, x, d, 3072, heads, n, s);
-        q8_batch(wb, x, b, 3072, steps * heads, n, s);
-        q8_batch(wg, x, g, 3072, nv, n, s);
+        if (panel_enabled) {
+            ++panel_batch_runs;
+            panel_batch_tokens += size_t(n);
+            launch_panel_batch(panel, x, raw, d, b, g, n, s);
+        } else {
+            q8_batch(wq, x, raw, 3072, nq, n, s);
+            q8_batch(wk, x, raw + n * nq, 3072, nk, n, s);
+            q8_batch(wv, x, raw + n * (nq + nk), 3072, steps * nv, n, s);
+            q8_batch(wd, x, d, 3072, heads, n, s);
+            q8_batch(wb, x, b, 3072, steps * heads, n, s);
+            q8_batch(wg, x, g, 3072, nv, n, s);
+        }
         prepare<true><<<dim3(conv_waves + 2, n), 64, 0, s>>>(
             prepared, history, cq, ck, cv, d, b, a_log, dt_bias, raw, nullptr);
         finish_history<<<(channels + 255) / 256, 256, 0, s>>>(history, raw, n);

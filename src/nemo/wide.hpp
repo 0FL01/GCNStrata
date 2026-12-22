@@ -15,18 +15,41 @@ const float* wide_read(Layer& l, const std::string& key) {
     return read;
 }
 
+// Encode the 3072-float normalized activation staged in LDS once into q8i::ActQ8.
+// Exact same per-32 G32 quantization as q8i::panel_rows / q8i::encode.
+__device__ __forceinline__ void encode_lds_act(const float* x_lds, q8i::ActQ8* __restrict__ act, int tid) {
+    static_assert(width == 3072);
+    __syncthreads();
+    const auto* xf = reinterpret_cast<const q8i::F*>(x_lds);
+    auto* a0_u = reinterpret_cast<unsigned*>(act->a);
+    auto* a1_u = reinterpret_cast<unsigned*>(act->a + 96);
+#pragma unroll
+    for (int h = 0; h < 3; ++h) {
+        const int idx = tid + 256 * h;
+        unsigned q;
+        float sv;
+        q8i::digits(xf[idx], q, sv);
+        const int blk = idx >> 3;
+        const int word = idx & 7;
+        if (word < 4) a0_u[blk * 4 + word] = q;
+        else a1_u[blk * 4 + (word - 4)] = q;
+        if (!word) act->sc[blk] = sv;
+    }
+}
+
 // One CTA per token. Keep the 256-stride scalar striping: adjacent float4
 // loads per lane would change both the 12-term sum and the wave reduction.
-template<bool Dual>
+template<bool Dual, bool Encode = false>
 __global__ void wide_norm(const float* __restrict__ r, const float* __restrict__ read,
                           const float* __restrict__ gain, float* __restrict__ y,
                           const float* __restrict__ sc_read, const float* __restrict__ sc_gain,
-                          float* __restrict__ shortcut) {
+                          float* __restrict__ shortcut, q8i::ActQ8* __restrict__ act = nullptr) {
     static_assert(width==12*256 && wide==3*width);
     r+=blockIdx.x*wide;
     y+=blockIdx.x*width;
     if constexpr (Dual) shortcut+=blockIdx.x*width;
     __shared__ float sums[4], sc_sums[4];
+    alignas(16) __shared__ float x_lds[Encode ? width : 1];
     int tid = threadIdx.x;
     float a[12], b[12], ss=0, sc=0;
 #pragma unroll
@@ -55,9 +78,13 @@ __global__ void wide_norm(const float* __restrict__ r, const float* __restrict__
 #pragma unroll
     for (int j=0; j<12; ++j) {
         int i = j*256+tid;
-        y[i]=a[j]*inv*gain[i];
+        float out_v = a[j]*inv*gain[i];
+        y[i]=out_v;
+        if constexpr (Encode) x_lds[i]=out_v;
         if constexpr (Dual) shortcut[i]=b[j]*sc_inv*sc_gain[i];
     }
+    if constexpr (Encode) encode_lds_act(x_lds, act, tid);
+    else { (void)x_lds; (void)act; }
 }
 
 // Single-token decode: apply a deferred residual update (u, plus an optional
@@ -67,13 +94,14 @@ struct Pending {
     const float *u=nullptr, *routed=nullptr, *write=nullptr, *retain=nullptr;
     explicit operator bool() const { return u; }
 };
-template<bool Dual, bool Route>
+template<bool Dual, bool Route, bool Encode = false>
 __global__ void update_norm(float* __restrict__ r, const float* __restrict__ u, const float* __restrict__ routed,
                             const float* __restrict__ write, const float* __restrict__ retain,
                             const float* __restrict__ read, const float* __restrict__ gain, float* __restrict__ y,
                             const float* __restrict__ sc_read, const float* __restrict__ sc_gain,
-                            float* __restrict__ shortcut) {
+                            float* __restrict__ shortcut, q8i::ActQ8* __restrict__ act = nullptr) {
     __shared__ float sums[4], sc_sums[4];
+    alignas(16) __shared__ float x_lds[Encode ? width : 1];
     int tid = threadIdx.x;
     float a[12], b[12], ss=0, sc=0;
     float keep[3], lw[3];
@@ -119,9 +147,13 @@ __global__ void update_norm(float* __restrict__ r, const float* __restrict__ u, 
 #pragma unroll
     for (int j=0; j<12; ++j) {
         int i = j*256+tid;
-        y[i]=a[j]*inv*gain[i];
+        float out_v = a[j]*inv*gain[i];
+        y[i]=out_v;
+        if constexpr (Encode) x_lds[i]=out_v;
         if constexpr (Dual) shortcut[i]=b[j]*sc_inv*sc_gain[i];
     }
+    if constexpr (Encode) encode_lds_act(x_lds, act, tid);
+    else { (void)x_lds; (void)act; }
 }
 // Routed rows are added by update_norm or flush; the plain update reads u only.
 __global__ void update_route(float* r, const float* u, const float* routed, const float* write, const float* retain) {
@@ -137,16 +169,28 @@ void flush(float* r, Pending& p, hipStream_t s) {
 }
 // Norm the residual for the next consumer, folding any pending update.
 void pending_norm(float* r, Pending& p, const float* read, const float* gain, float* y,
-                  const float* sc_read, const float* sc_gain, float* shortcut, hipStream_t s) {
+                  const float* sc_read, const float* sc_gain, float* shortcut, hipStream_t s,
+                  q8i::ActQ8* act = nullptr) {
     const bool dual = sc_read;
     if (!p) {
-        if (dual) wide_norm<true><<<1,256,0,s>>>(r,read,gain,y,sc_read,sc_gain,shortcut);
-        else wide_norm<false><<<1,256,0,s>>>(r,read,gain,y,nullptr,nullptr,nullptr);
+        if (act) {
+            if (dual) wide_norm<true,true><<<1,256,0,s>>>(r,read,gain,y,sc_read,sc_gain,shortcut,act);
+            else wide_norm<false,true><<<1,256,0,s>>>(r,read,gain,y,nullptr,nullptr,nullptr,act);
+        } else {
+            if (dual) wide_norm<true,false><<<1,256,0,s>>>(r,read,gain,y,sc_read,sc_gain,shortcut,nullptr);
+            else wide_norm<false,false><<<1,256,0,s>>>(r,read,gain,y,nullptr,nullptr,nullptr,nullptr);
+        }
         return;
     }
-    auto k = dual ? (p.routed ? update_norm<true,true> : update_norm<true,false>)
-                  : (p.routed ? update_norm<false,true> : update_norm<false,false>);
-    k<<<1,256,0,s>>>(r,p.u,p.routed,p.write,p.retain,read,gain,y,sc_read,sc_gain,shortcut);
+    if (act) {
+        auto k = dual ? (p.routed ? update_norm<true,true,true> : update_norm<true,false,true>)
+                      : (p.routed ? update_norm<false,true,true> : update_norm<false,false,true>);
+        k<<<1,256,0,s>>>(r,p.u,p.routed,p.write,p.retain,read,gain,y,sc_read,sc_gain,shortcut,act);
+    } else {
+        auto k = dual ? (p.routed ? update_norm<true,true,false> : update_norm<true,false,false>)
+                      : (p.routed ? update_norm<false,true,false> : update_norm<false,false,false>);
+        k<<<1,256,0,s>>>(r,p.u,p.routed,p.write,p.retain,read,gain,y,sc_read,sc_gain,shortcut,nullptr);
+    }
     p=Pending{};
 }
 

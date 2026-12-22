@@ -50,6 +50,16 @@ inline bool mi50_plan() {
     }();
     return enabled;
 }
+inline bool d13_panel_plan() {
+    static const bool enabled=[] {
+        const char* p=std::getenv("NEMO_D13_PANEL");
+        if(!p) return false;
+        if(std::string_view(p)!="1") throw std::runtime_error("invalid NEMO_D13_PANEL");
+        if(!mi50_plan()) throw std::runtime_error("NEMO_D13_PANEL=1 requires NEMO_DECODE_PLAN=mi50");
+        return true;
+    }();
+    return enabled;
+}
 void check(hipError_t err, const char* op) {
     if (err != hipSuccess) throw std::runtime_error(std::string(op) + ": " + hipGetErrorString(err));
 }

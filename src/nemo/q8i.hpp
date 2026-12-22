@@ -14,6 +14,14 @@ namespace q8i {
 using I = int __attribute__((ext_vector_type(4)));
 using F = float __attribute__((ext_vector_type(4)));
 
+// Pre-encoded single-token activation for K=96 (3072-wide) panel projections.
+// Separated lo/hi planes (a[0..95] and a[96..191]) give 0-conflict LDS reads.
+struct alignas(64) ActQ8 {
+    I a[192];
+    float sc[96];
+};
+static_assert(sizeof(ActQ8) == 3456);
+
 // Host conversion from GGUF Q8_0 rows (34-byte blocks, row-major).
 inline std::vector<unsigned char> convert(const void* raw, size_t bytes, size_t in, size_t out) {
     if (!in || in % 32 || bytes != out * (in / 32) * 34) throw std::runtime_error("invalid Q8 extent for q8i");

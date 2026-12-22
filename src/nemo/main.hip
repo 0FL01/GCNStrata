@@ -11,6 +11,17 @@ int main(int argc,char** argv) try {
     nemo::Session session(model,ctx);
     session.warmup();
     nemo::serve(session);
+    if (nemo::d13_panel_plan()) {
+        size_t panel_n1=0, panel_fb=0, panel_batch=0, panel_tokens=0;
+        for (auto& stage:session.stages) for (auto& b:stage->blocks) if (b->gdp) {
+            panel_n1+=b->gdp->panel_runs;
+            panel_fb+=b->gdp->panel_fallback_runs;
+            panel_batch+=b->gdp->panel_batch_runs;
+            panel_tokens+=b->gdp->panel_batch_tokens;
+        }
+        std::cerr<<"d13_panel n1="<<panel_n1<<" fallback="<<panel_fb
+                 <<" batch="<<panel_batch<<" batch_tokens="<<panel_tokens<<"\n";
+    }
     if (session.time_chain) {
         size_t local=0,early=0;
         for (auto& stage:session.stages) for (auto& b:stage->blocks) {

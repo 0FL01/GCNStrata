@@ -114,7 +114,8 @@ struct Block {
     // into the next norm of the same residual (possibly in the next block).
     void step(float* r, int pos, hipStream_t s, Fork* fork, Pending& p) {
         if (mixer) {
-            pending_norm(r,p,mixer->read,mixer->gain,x,moe?sc_read:nullptr,moe?sc_gain:nullptr,shortcut,s);
+            q8i::ActQ8* pre_act = (gdp && gdp->panel_enabled) ? gdp->act_q8 : nullptr;
+            pending_norm(r,p,mixer->read,mixer->gain,x,moe?sc_read:nullptr,moe?sc_gain:nullptr,shortcut,s,pre_act);
             const bool early=front && pos>=dsa_detail::top;
             if (moe) {
                 HIP_OK(hipGetLastError());
@@ -130,7 +131,7 @@ struct Block {
                 HIP_OK(hipGetLastError());
                 HIP_OK(hipEventRecord(fork->done,fork->stream));
             }
-            if (gdp) gdp->run(x,y,pos,s);
+            if (gdp) gdp->run(x,y,pos,s,pre_act);
             else if (early) dsa->run_front(x,y,pos,*front,s);
             else dsa->run(x,y,pos,s);
             HIP_OK(hipGetLastError());
@@ -148,7 +149,11 @@ struct Block {
     void run(float* r, int pos, int n, hipStream_t s, Fork* fork, Pending* p=nullptr) {
         if (p && n==1) return step(r,pos,s,fork,*p);
         const bool dual = bool(moe);
-        if (dual) wide_norm<true><<<n,256,0,s>>>(r,mixer->read,mixer->gain,x,sc_read,sc_gain,shortcut);
+        q8i::ActQ8* pre_act = (n==1 && gdp && gdp->panel_enabled) ? gdp->act_q8 : nullptr;
+        if (dual) {
+            if (pre_act) wide_norm<true,true><<<1,256,0,s>>>(r,mixer->read,mixer->gain,x,sc_read,sc_gain,shortcut,pre_act);
+            else wide_norm<true,false><<<n,256,0,s>>>(r,mixer->read,mixer->gain,x,sc_read,sc_gain,shortcut,nullptr);
+        }
         if (moe && fork) {
             HIP_OK(hipGetLastError());
             HIP_OK(hipEventRecord(fork->ready,s));
@@ -158,9 +163,12 @@ struct Block {
             HIP_OK(hipEventRecord(fork->done,fork->stream));
         }
         if (mixer) {
-            if (!dual) mixer->input(r,x,s,n);
+            if (!dual) {
+                if (pre_act) wide_norm<false,true><<<1,256,0,s>>>(r,mixer->read,mixer->gain,x,nullptr,nullptr,nullptr,pre_act);
+                else mixer->input(r,x,s,n);
+            }
             if (n==1) {
-                if (gdp) gdp->run(x,y,pos,s);
+                if (gdp) gdp->run(x,y,pos,s,pre_act);
                 else dsa->run(x,y,pos,s);
             } else if (gdp) gdp->batch(x,y,pos,n,s);
             else dsa->batch(x,y,pos,n,s);

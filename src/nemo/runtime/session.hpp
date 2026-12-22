@@ -116,6 +116,13 @@ struct Session : CommittedState, SpeculativeSlots {
         HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),words*4+extra,hipHostMallocPortable));
         cdf_host=reinterpret_cast<double*>(pinned+words);
         if (draft || state_test) previous=pinned+3*batch*wide;
+        if (d13_panel_plan()) {
+            size_t blocks_packed=0;
+            for (auto& st:stages) for (auto& b:st->blocks) if (b->gdp && b->gdp->panel_enabled) ++blocks_packed;
+            std::cerr<<"d13_panel enabled=1 blocks="<<blocks_packed
+                     <<" tiles="<<gdp_detail::panel_tiles
+                     <<" act_bytes="<<sizeof(q8i::ActQ8)<<'\n';
+        }
     }
     ~Session() {
         std::cerr<<"GD checks="<<checks<<" dis="<<dis<<" wins="<<wins<<" kept="<<kept<<" alt_ms="<<alt_t/std::max(1,wins)<<"\n";
@@ -223,6 +230,12 @@ struct Session : CommittedState, SpeculativeSlots {
         for (int i=0;i<4;++i) decode(sample(0,1,0,7,0),false);
         rewind(0);
         if (draft) { draft->reset_policy(); draft->attempts=draft->accepted=0; }
+        for (auto& st:stages) for (auto& b:st->blocks) if (b->gdp) {
+            b->gdp->panel_runs=0;
+            b->gdp->panel_fallback_runs=0;
+            b->gdp->panel_batch_runs=0;
+            b->gdp->panel_batch_tokens=0;
+        }
     }
     int begin_prompt(const Tokens& ids) {
         int common=int(std::mismatch(tokens.begin(),tokens.end(),ids.begin(),ids.end()).first-tokens.begin());
