@@ -7,12 +7,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 TOOLS = Path(__file__).resolve().parents[1] / 'tools'
 BENCH = TOOLS / 'nemo_bench'
 sys.path.insert(0, str(BENCH))
-from snapcache import Cache, identity
+from snapcache import Cache, engine_options, identity, negotiated
 
 H5 = 'c2fd1d7ac804df54ec06fb0dc3c4aa2d73ee53dd14fef1ab7f7447064fd6214d'
 D10 = {'NEMO_MTP': '1', 'NEMO_LOCK_EMBED': '1'}
@@ -88,6 +89,42 @@ class Lab(unittest.TestCase):
             run = subprocess.run([BENCH / 'ab-decode', out, '0', '2', '1', 'a'], env=self.env, capture_output=True)
             self.assertEqual(run.returncode == 0, text == valid, run.stderr)
             self.assertEqual((out / 'summary.txt').exists(), text == valid)
+
+    def test_plan_options(self):
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(engine_options(self.model), {})
+            self.assertIsNone(negotiated(object()))
+            for k, v in [('NEMO_DECODE_PLAN', ''), ('NEMO_DECODE_PLAN', 'other'),
+                         ('NEMO_PROFILE', 't2'), ('NEMO_STEER', 'unused')]:
+                with patch.dict(os.environ, {k: v}), self.assertRaises(ValueError):
+                    engine_options(self.model)
+            os.environ.update(NEMO_DECODE_PLAN='mi50', STRATA_MODEL_SHA256=H5)
+            with self.assertRaises(ValueError):
+                engine_options(self.model)
+            os.environ['STRATA_WEIGHTS_RECEIPT'] = str(self.receipt)
+            options = engine_options(self.model)
+            self.assertEqual(options, {'decode_plan': 'mi50'})
+            for actual in [None, dict(profile='off'), dict(profile='off', decode_plan='mi50', model_sha256='0'*64)]:
+                with self.assertRaises(RuntimeError):
+                    negotiated(SimpleNamespace(identity=actual), **options)
+            self.model.write_bytes(b'changed')
+            with self.assertRaises(ValueError):
+                engine_options(self.model)
+
+    def test_layout_namespace(self):
+        d12 = SimpleNamespace(identity=dict(profile='off', decode_plan='mi50', model_sha256=H5))
+        d13 = SimpleNamespace(identity=dict(d12.identity, weight_layout='h5mx1'))
+        with patch.dict(os.environ, {'NEMO_SNAP_ARITH': 'a'*64}, clear=True):
+            stock = Cache(self.root, self.model, 'b'*64, 500000)
+            os.environ['NEMO_DECODE_PLAN'] = 'mi50'
+            fast = Cache(self.root, self.model, 'c'*64, 500000)
+            ids = [1, 2]
+            self.assertEqual(len({stock.identify(ids), fast.identify(ids, d12), fast.identify(ids, d13)}), 3)
+            self.assertEqual(negotiated(d13, 'mi50'), d13.identity)
+            with self.assertRaises(RuntimeError):
+                fast.identify(ids)
+            with self.assertRaises(RuntimeError):
+                stock.transfer(d13, ids)
 
     def test_namespace(self):
         with patch.dict(os.environ, {'STRATA_POLICY':'D10', 'STRATA_MODEL_SHA256':H5}, clear=True):

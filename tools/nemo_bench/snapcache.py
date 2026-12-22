@@ -6,9 +6,46 @@ import os
 from pathlib import Path
 
 
+H5 = 'c2fd1d7ac804df54ec06fb0dc3c4aa2d73ee53dd14fef1ab7f7447064fd6214d'
+
+
+def file_identity(model):
+    info = os.stat(model)
+    return [info.st_dev, info.st_ino, info.st_size, info.st_ctime_ns]
+
+
+def engine_options(model):
+    # env.sh clears ambient NEMO_* before the wrappers apply per-arm flags.
+    if 'NEMO_PROFILE' in os.environ or 'NEMO_STEER' in os.environ:
+        raise ValueError('benchmark requires profile off without steering')
+    plan = os.getenv('NEMO_DECODE_PLAN', 'stock')
+    if plan == 'stock':
+        return {}  # D9/D10 adapters have no decode_plan keyword
+    if plan != 'mi50':
+        raise ValueError('invalid NEMO_DECODE_PLAN')
+    receipt = os.getenv('STRATA_WEIGHTS_RECEIPT')
+    if (os.getenv('STRATA_MODEL_SHA256') != H5 or not receipt or
+            json.loads(Path(receipt).read_text()) != dict(identity=file_identity(model), sha=H5)):
+        raise ValueError('mi50 requires a matching H5 receipt')
+    return dict(decode_plan=plan)
+
+
+def negotiated(engine, decode_plan='stock'):
+    actual = getattr(engine, 'identity', None)
+    if actual is None and decode_plan == 'stock':
+        return None  # legacy adapter; do not invent attestation
+    if (not isinstance(actual, dict) or actual.get('profile') != 'off' or
+            actual.get('decode_plan', 'stock') != decode_plan or
+            (decode_plan == 'mi50' and actual.get('model_sha256') != H5)):
+        raise RuntimeError('unexpected benchmark engine identity')
+    return actual
+
+
 def identity():
     # Engine always enables the extended draft-stat reply, including on SL.
     env = {k: v for k, v in sorted(os.environ.items()) if k.startswith('NEMO_')}
+    if env.get('NEMO_DECODE_PLAN') == 'stock':
+        del env['NEMO_DECODE_PLAN']
     env['NEMO_DRAFT_STATS'] = '1'
     return dict(policy=os.getenv('STRATA_POLICY', 'custom'),
                 chunk=int(env.get('NEMO_CHUNK', 8192)), micro=int(env.get('NEMO_MICRO', 256)),
@@ -27,8 +64,7 @@ class Cache:
         self.cap = int(os.getenv('SNAP_GIB', '9')) << 30
         self.ctx = ctx
         # Only reuse a receipt for the same immutable GGUF inode/version.
-        info = os.stat(model)
-        file_id = [info.st_dev, info.st_ino, info.st_size, info.st_ctime_ns]
+        file_id = file_identity(model)
         receipt = self.root / 'weights.json'
         try:
             rec = json.loads(receipt.read_text())
@@ -53,14 +89,20 @@ class Cache:
         os.environ.update(NEMO_STATE_TEST='1', NEMO_SNAP_DIR=str(self.root),
                           NEMO_SNAP_MODEL=self.model, NEMO_SNAP_ARITH=self.arith)
         policy = identity()
+        self.plan = policy['env'].get('NEMO_DECODE_PLAN', 'stock')
         policy['env'] = {k: v for k, v in policy['env'].items() if not k.startswith('NEMO_SNAP_')}
         self.namespace = json.dumps([ctx, self.arith, self.model, policy], sort_keys=True).encode()
         for tmp in self.root.glob('.publish-[0-9]*'):
             tmp.unlink()
 
-    def identify(self, seq):
+    def identify(self, seq, engine=None):
+        namespace = self.namespace
+        actual = negotiated(engine, self.plan)
+        if self.plan != 'stock':
+            # Bind the READY-attested layout even with a shared arithmetic tag.
+            namespace += json.dumps(actual, sort_keys=True).encode()
         digest = hashlib.sha256(array('i', seq)).hexdigest()
-        key = hashlib.sha256(self.namespace + b'prompt' + digest.encode()).hexdigest()
+        key = hashlib.sha256(namespace + b'prompt' + digest.encode()).hexdigest()
         return key, digest
 
     def room(self, n):
@@ -86,7 +128,7 @@ class Cache:
             victim.unlink()
 
     def transfer(self, engine, seq, save=False):
-        key, digest = self.identify(seq)
+        key, digest = self.identify(seq, engine)
         if save and not self.room(len(seq)):
             return False
         cmd = f'{"SW" if save else "SL"} {key} {digest}\n'.encode()

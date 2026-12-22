@@ -38,6 +38,18 @@ arm). `pp OUT SIZES REPS ARM...` and `ab-decode NEW_OUTDIR SIZES TOKENS
 ROUNDS ARM...` accept `BUILD[:NEMO_KEY=value,...]`. Use fresh outputs;
 a failing arm or incomplete/malformed decode JSONL fails the job.
 
+For `pp` and `ab-decode`, opt in **per arm** with
+`my-d12:NEMO_DECODE_PLAN=mi50` or `my-d13:NEMO_DECODE_PLAN=mi50` after
+preparing H5 as above. `env.sh` clears inherited `NEMO_*` before arm flags;
+do not export a global plan. Direct `ppbench.py` / `dec2.py` calls read the
+same variable after sourcing `env.sh`. Unset means stock, including D9/D10.
+MI50 requires the matching H5 receipt and a plan-aware adapter. Profile and
+steering overrides are rejected. Check each JSON row's `engine` (adapter
+identity after READY, `null` for legacy adapters without identity), not just
+`env`: D12 reports `decode_plan=mi50`; H5MX1 additionally reports
+`weight_layout=h5mx1`. MI50 snapshot keys include this identity, so even a
+shared arithmetic tag cannot mix D12, H5MX1 or stock snapshots.
+
 ## Decode snapshots
 
 Use a private directory under your labctl experiment's **declared expendable scratch**.

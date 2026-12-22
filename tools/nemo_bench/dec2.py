@@ -21,7 +21,7 @@ cwd = engine tree (serve/ and book next to native/).
 """
 import argparse, hashlib, json, os, random, statistics as st, subprocess as sp, sys, time
 from pathlib import Path
-from snapcache import Cache, identity
+from snapcache import Cache, engine_options, identity, negotiated
 
 VERSION = 'dec2/2'
 CAPS = Path(os.environ.get('STRATA_CAPTURES', Path.home() / 'strata-rd/inputs/captures/opencode-20261219'))
@@ -47,6 +47,7 @@ ap.add_argument('--ctx', type=int, default=int(os.getenv('DEC_CTX', '350000')))
 args = ap.parse_args()
 greedy = os.getenv('GREEDY') == '1'; api = os.getenv('APIMODE') == '1'
 mode = 'greedy' if greedy else 'api' if api else 'b3'
+options = engine_options(args.model)
 tok = Tekken(args.model); clock = time.perf_counter
 elf = hashlib.sha256(Path(args.binary).read_bytes()).hexdigest()
 cache = None
@@ -100,10 +101,11 @@ while remaining:
         remaining.remove(nxt); chain.append(nxt)
     plan.extend(chain)
 
-e = Engine(args.binary, args.model, args.ctx)
+e = Engine(args.binary, args.model, args.ctx, **options)
 out_f = open(args.store, 'a') if args.store else None
 prev = None
 try:
+    metadata['engine'] = negotiated(e, **options)
     for n, ids in plan:
         reuse = not cache and not args.cold and prev is not None and is_prefix(prev, ids) and len(prev) >= 4096
         if not reuse:
