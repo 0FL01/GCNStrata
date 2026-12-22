@@ -733,6 +733,7 @@ __global__ void merge(const float* partial, int max_tiles, float* out, int count
 #include "dsa_mqa.hpp"
 #include "dsa_projection.hpp"
 #include "dsa_front.hpp"
+#include "dsa_rank.hpp"
 
 } // namespace dsa_detail
 
@@ -746,6 +747,9 @@ struct BasicDSA {
     float* work;
     static constexpr int work_slots = 32000000;
 
+    const int shards=dsa_detail::stripes_mode();
+    size_t rank_calls=0;
+    std::unique_ptr<dsa_detail::Select> order;
     explicit BasicDSA(Layer& l) {
         using namespace dsa_detail;
         wq = l.get("attn_q.weight");
@@ -774,6 +778,7 @@ struct BasicDSA {
         state = reinterpret_cast<unsigned*>(l.alloc(2));
         selected = reinterpret_cast<int*>(l.alloc(top));
         work = l.workspace(work_slots);
+        if (shards) order=std::make_unique<Select>(reinterpret_cast<unsigned*>(l.alloc(Select::words)));
     }
 
     template<bool append_only>
@@ -795,7 +800,7 @@ struct BasicDSA {
         using namespace dsa_detail;
         project_cache<false>(x, pos, s);
         const int n = pos + 1;
-        if (n > top) select_rows(index, iq, iw, keys, hist, state, selected, n, 1, s);
+        if (n > top) select_one(n,s);
         attention(y, n, s);
     }
 
@@ -813,10 +818,17 @@ struct BasicDSA {
         using namespace dsa_detail;
         index_front<<<front_blocks,512,0,s>>>(wik, wiq, wiw, x, qn, qb, kn, kb,
                                               qin, iq, iw, index + pos*index_stride, f.counter);
-        select_rows(index, iq, iw, keys, hist, state, selected, pos+1, 1, s);
+        select_one(pos+1,s);
         HIP_OK(hipGetLastError());
         HIP_OK(hipStreamWaitEvent(s,f.cached,0));
         attention(y, pos+1, s);
+    }
+
+    void select_one(int n, hipStream_t s) {
+        if (!order || n<=4096 || n>131072) return select_rows(index,iq,iw,keys,hist,state,selected,n,1,s);
+        ++rank_calls;
+        if (shards==1) order->run<1>(index,iq,iw,keys,selected,n,s);
+        else order->run<4>(index,iq,iw,keys,selected,n,s);
     }
 
     void attention(float* y, int n, hipStream_t s) {
