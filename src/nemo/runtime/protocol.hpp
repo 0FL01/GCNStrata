@@ -43,10 +43,12 @@ bool number(std::istringstream& in, T& value) {
 #include "../command_input.hpp"
 #include "sharpen.hpp"
 #include "ready.hpp"
+#include "hazard.hpp"
 void serve(Session& session) {
     RamCache ram(session);
     d12::Sharpen sharp;
     Ready ready(session.loop_mode);
+    Hazard hazard(session,Ready::controls(session));
     // A D10 binary ignores unknown environment options. Require the exact
     // profile handshake so a mismatched release cannot silently serve stock.
     if(mi50_plan() && (!session.split || !session.split->unit))
@@ -208,6 +210,27 @@ void serve(Session& session) {
             std::cout<<session.state_digest(true)<<std::endl;
             continue;
         }
+        // H least: closing chances over the last prompt, and measure from the next on.
+        if (state_test && cmd=="H" && pending.empty() && hazard.available() && ready.enabled) {
+            int least;
+            if (number(in,least) && end(in) && least>=-1) {
+                hazard.print(std::cout,std::max(0,least));
+                hazard.armed=least>=0;
+                continue;
+            }
+        }
+        // B seed: one second pass at the tip, inside THINK, at temperature 1. The
+        // tip stays. Replies whether ready would close here and the agreed IDs.
+        if (state_test && cmd=="B" && ready.enabled && pending.empty() && prompt_ready && session.split && session.think_phase()>0) {
+            uint64_t seed;
+            if (number(in,seed) && end(in)) {
+                const auto x=ready.branch(session,Ready::controls(session),1,1,0,seed,0);
+                std::cout<<"BRANCH "<<x.supported<<' '<<x.size;
+                for (int i=0;i<x.size;++i) std::cout<<' '<<x.ids[i];
+                std::cout<<std::endl;
+                continue;
+            }
+        }
         // K keep crc32 adler32 [ids...]: the prompt is the first `keep` tokens
         // of the engine's own list plus the given suffix. Both checksums of the
         // kept prefix must match, else STALE <tokens> and the adapter resends P.
@@ -242,6 +265,7 @@ void serve(Session& session) {
                 prompt_ready=false;
                 args_saved=false;
                 ready.audit={};
+                hazard.begin();
                 reused=ram.begin(ids);
                 ram.completed=0; // partial P/C and X never imply generated output
                 replay_ms=0;
@@ -275,7 +299,9 @@ void serve(Session& session) {
         }
         if (cmd=="C" && end(in) && !pending.empty()) {
             auto start=snapshot::Clock::now();
+            if (hazard.armed) session.tape=[&](const int* ids,int count){hazard.rows(ids,count);};
             bool finished=session.advance(pending);
+            session.tape=nullptr;
             replay_ms+=1000*snapshot::elapsed(start);
             if (finished) {
                 ram.completed=int(pending.size());

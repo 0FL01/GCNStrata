@@ -25,7 +25,9 @@
 // ready-shadow runs all of it but never closes a thought: same IDs as shipped t2
 // for the same seeds, while the audit records what ready would have done.
 #include <array>
+#include <cmath>
 #include <cstdint>
+#include <vector>
 
 namespace nemo::proposal {
 constexpr int window=16;
@@ -120,4 +122,55 @@ int decide(int id,bool inside,bool act,const Controls& c,Audit& audit,Again agai
     audit.follow(id,inside,c);
     return id;
 }
+
+// Teacher-forced ceiling of all this, without a single draw. Along a recorded
+// thought a gate on the second draw closes at row t with chance p(t)*s(t), s<=1.
+// With every proposal accepted (s=1) the thought is still open after t with chance
+// prod(1-p), so the recorded IDs it would not have generated number at most
+//   saved = sum over t of 1-prod(1-p(i), i<=t)
+// in expectation. For a constant s the saving lies between s*saved and saved.
+inline double uniform(uint64_t x) { return double(x>>11)*0x1.0p-53; }
+inline float half(uint16_t x) { // binary16; Q8 block scales are finite
+    const int e=(x>>10)&31, m=x&1023;
+    const float v=e ? std::ldexp(float(1024+m),e-25) : std::ldexp(float(m),-24);
+    return x>>15 ? -v : v;
+}
+struct Chance { double p; bool exact; }; // of [/THINK]; an upper bound unless exact
+struct Thought {
+    int from=0, rows=0, exact=0;       // position of the opening ID; IDs that went on
+    double hazard=0, loose=0;          // sum of p, and its part that is only bounded
+    double saved=0, closed=0;          // closed: chance that s=1 has ended it by now
+    double last=0;                     // p where the recording did end
+    // Four independent positions distributed as the s=1 close: P the prefix of
+    // this length to stand where the gate would have run its second pass.
+    std::array<int,4> cuts{};
+    void go_on(int pos,Chance x) {
+        ++rows;
+        exact+=x.exact;
+        hazard+=x.p;
+        if(!x.exact) loose+=x.p;
+        const double w=(1-closed)*x.p;
+        closed+=w;
+        saved+=closed;
+        for(int i=0;i<int(cuts.size());++i)
+            if(uniform(reseed(uint64_t(pos),100+i))*closed<w) cuts[i]=pos;
+    }
+};
+struct Tape {
+    std::vector<Thought> done;         // thoughts seen from their opening ID to their end
+    Thought now;
+    bool open=false;
+    // Every ID in order. chance(exact) describes the scores id was drawn from.
+    template<class F> void row(int pos,int id,const Controls& c,F chance) {
+        if(open) {
+            if(stays(id,c)) now.go_on(pos,chance(false));
+            else {
+                now.last=chance(true).p;
+                done.push_back(now);
+                open=false;
+            }
+        }
+        if(id==c.open) { now={}; now.from=pos; open=true; }
+    }
+};
 } // namespace nemo::proposal

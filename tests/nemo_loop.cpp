@@ -572,8 +572,61 @@ static void readiness() {
     }
 }
 
+static void hazards() {
+    using namespace nemo::proposal;
+    assert(half(0x3c00)==1.f && half(0xc000)==-2.f && half(0x0001)==0x1p-24f && half(0x7bff)==65504.f && half(0)==0.f);
+    const Controls c{1,3,4,5};
+    Tape tape;
+    int pos=0;
+    bool forced=false;
+    auto feed=[&](int id,double p,bool exact=true) {
+        tape.row(pos++,id,c,[&](bool needed) { forced|=needed; return Chance{p,exact}; });
+    };
+    feed(9,.7); feed(3,.7);                               // outside THINK nothing is asked
+    assert(!forced && tape.done.empty());
+    feed(1,.7);                                           // position 2 opens
+    feed(9,0,false); feed(9,.25,false); feed(5,.5);
+    assert(!forced && tape.done.empty());
+    feed(3,.9);
+    assert(forced && tape.done.size()==1);
+    const Thought t=tape.done[0];
+    assert(t.from==2 && t.rows==3 && t.exact==1 && t.hazard==.75 && t.loose==.25 && t.last==.9);
+    assert(t.closed==.625 && t.saved==.875);              // 0 + .25 + (.25+.75*.5)
+    for(int cut:t.cuts) assert(cut==4 || cut==5);         // never where p was 0
+    feed(9,.7); feed(1,.7); feed(9,.1); feed(1,.2);       // reopening ends one and starts another
+    feed(4,.3);                                           // a call without [/THINK]
+    assert(tape.done.size()==3 && tape.done[1].rows==1 && tape.done[2].rows==0 && tape.done[2].last==.3);
+    assert(!tape.done[2].saved && !tape.open);
+
+    // No chance until the end means no saving, however long the thought.
+    feed(1,0);
+    for(int i=0;i<50000;++i) feed(9,0,false);
+    feed(3,1);
+    assert(tape.done.back().rows==50000 && !tape.done.back().saved && !tape.done.back().hazard);
+
+    // Cuts follow the closing law: .25 against .75*.5 above.
+    long early=0, all=0;
+    for(int i=0;i<4000;++i) {
+        Thought x;
+        x.go_on(3*i+1,{.25,true});
+        x.go_on(3*i+2,{.5,true});
+        for(int cut:x.cuts) { early+=cut==3*i+1; ++all; }
+    }
+    assert(std::fabs(double(early)/all-.4)<.02);
+    // A constant support s saves between s and all of the ceiling.
+    for(double s:{.1,.5,.9}) {
+        Thought full, part;
+        for(int i=0;i<300;++i) {
+            const double p=i%7 ? 0 : .03;
+            full.go_on(i,{p,true});
+            part.go_on(i,{p*s,true});
+        }
+        assert(part.saved>=s*full.saved && part.saved<=full.saved);
+    }
+}
+
 int main() {
-    steadiness(); rereading(); readiness();
+    steadiness(); rereading(); readiness(); hazards();
     selection(); persistence(); turning(); gate(); accounting(); exits(); witness();
     std::puts("NEMO_LOOP selection, one-pass identity, bound, exit corners and exposure accounting hold");
 }

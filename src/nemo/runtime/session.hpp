@@ -1,6 +1,7 @@
 #pragma once
 #include "../graph.hpp"
 #include <fstream>
+#include <functional>
 namespace nemo {
 #include "../pinned_alloc.hpp"
 using Tokens = std::vector<int>;
@@ -209,7 +210,10 @@ struct Session : CommittedState, SpeculativeSlots {
         for (float f:scores) if (!std::isfinite(f)) throw std::runtime_error("nonfinite logits");
         device_winner=-1;
     }
+    // Lab only (hazard.hpp), set around advance: sees all hiddens of a prompt chunk.
+    std::function<void(const int*,int)> tape;
     void commit(const int* ids, int count, int projected=-1, int step=1) {
+        if (tape) tape(ids,count);
         stages[3]->select();
         if (draft) std::copy_n(previous+count*width,width,previous);
         else if (state_test) HIP_OK(hipMemcpy(previous,stages[3]->hidden+((count-1)%step)*width,

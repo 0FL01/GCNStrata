@@ -7,9 +7,12 @@ struct Ready {
     proposal::Audit audit;
     explicit Ready(loop::Mode mode): enabled(loop::proposes(mode)), act(mode==loop::Mode::Ready) {}
 
-    int sample(Session& s,double temp,double p,int k,uint64_t seed,double min_p) {
+    static proposal::Controls controls(const Session& s) {
         const auto& ids=s.stages[1]->global.model.think;
-        const proposal::Controls c{ids.open,ids.close,ids.tools,s.args_id};
+        return {ids.open,ids.close,ids.tools,s.args_id};
+    }
+    int sample(Session& s,double temp,double p,int k,uint64_t seed,double min_p) {
+        const auto c=controls(s);
         // The first draw consumes the ranked shortlist but leaves it intact.
         const bool ranked=s.split->ranked;
         const int id=s.sample(temp,p,k,seed,min_p);

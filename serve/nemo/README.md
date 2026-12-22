@@ -134,6 +134,25 @@ on, which `ready` would not have generated; `compared`, supported openings later
 set against the action taken, with `same_tool` (equal through `[ARGS]`) and
 `same_action` (all previewed IDs); and the rows and microseconds of second passes.
 
+Two native lab commands judge such a gate on recorded IDs without decoding a
+thought. They need `NEMO_STATE_TEST=1` and MTP, work on the raw pipe only and
+require `ready-shadow` or `ready`. `H <least>` reports the last measured prompt
+and arms subsequent prefills (`H -1` reports all and disarms). Only newly
+computed rows count: append the entire recorded thought after its prompt,
+checking the exact reuse offset. The two-row screen uses the head’s FP32 octets
+and wave tree, cross-checked against both scores at every full projection. The reply is
+`HAZARD listed thoughts ids saved closing_ppm projections us`, then for each
+thought of at least `least` continuing IDs ` | from rows saved hazard_ppm loose_ppm last_ppm
+exact cut cut cut cut`. `hazard` sums the `[/THINK]` probability at temperature 1
+without filters over the IDs that went on; `loose` is the part counted by an upper bound; `last`
+is the probability where the thought ended. `saved` is the expected number of
+recorded IDs that `ready` would not have generated if its second pass always
+agreed: a ceiling on that path. `closing_ppm` averages `hazard+last` over all
+complete thoughts; for the model and sampler that generated them it should be near
+1000000. Each `cut` is a prefix length drawn from where that ceiling would close.
+`P` that prefix under `ready-shadow` and send `B <seed>`: `BRANCH supported n ids…` is one
+second pass there, and its mean over seeds and cuts estimates the support rate.
+
 `NEMO_LOOP=exit` splits T2's correction into the same experts on the shifted
 input (held) and the change of route on top of it (route), each with its own
 gain `0.5*clip(w . (1, familiar, decisive, familiar*decisive), -1, 1)`.
