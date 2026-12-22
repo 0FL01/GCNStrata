@@ -92,6 +92,8 @@ struct Session : CommittedState, SpeculativeSlots {
             for (auto& t:threads) t.join();
             for (auto& e:err) if (e) std::rethrow_exception(e);
         } else for (int d=0; d<4; ++d) stages[d]=std::make_unique<Stage>(m,d,ctx);
+        if (stages[0]->tile && std::getenv("NEMO_CHAIN_TIMES"))
+            std::cerr<<"d13 embed=1 target_bytes="<<tile_rows*Stage::row_bytes<<"\n";
         if (split_head) split=std::make_unique<SplitHead>(m,stages);
         // The draft projects over GPUs 0, 1 and 3; GPU 2 runs the target meanwhile.
         if (split && use_mtp) draft_head=std::make_unique<DraftHead>(m,stages,split.get());
@@ -221,6 +223,14 @@ struct Session : CommittedState, SpeculativeSlots {
         begin_prompt(short_ids);
         while (!advance(short_ids)) {}
         for (int i=0;i<4;++i) decode(sample(0,1,0,7,0),false);
+        // A two-token append dispatches distinct Q8 panels on every GPU.
+        // Pay their lazy setup before READY, not on the first short edit.
+        if (mi50_plan()) {
+            Tokens tail=tokens;
+            tail.insert(tail.end(),ids.begin(),ids.begin()+2);
+            begin_prompt(tail);
+            while (!advance(tail)) {}
+        }
         rewind(0);
         if (draft) { draft->reset_policy(); draft->attempts=draft->accepted=0; }
     }

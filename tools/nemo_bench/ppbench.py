@@ -2,7 +2,7 @@
 # (~/strata-rd/builds/NAME/src: serve/, book -> inputs/corpus/book.txt).
 # usage: ppbench.py MODEL BINARY SIZES(comma) REPS STDERR_PATH   (PP_CTX: engine context, default 350000)
 import sys, os, time, json, subprocess, contextlib, hashlib
-from snapcache import identity
+from snapcache import engine_options, identity, negotiated
 from pathlib import Path
 sys.path.insert(0, str(Path.cwd()))
 model, binary, sizes, reps, errpath = sys.argv[1], sys.argv[2], [int(x) for x in sys.argv[3].split(',')], int(sys.argv[4]), sys.argv[5]
@@ -14,6 +14,7 @@ subprocess.Popen = lambda *a, **k: _P(*a, **{**k, 'stderr': errf})
 from serve.nemo.engine import Engine
 from serve.nemo.chat import render
 from serve.nemo.tekken import Tekken
+options = engine_options(model)
 tok = Tekken(model)
 book = list(tok.encode(Path('book').read_text()))
 effort=os.getenv('PP_EFFORT', 'high')
@@ -24,7 +25,8 @@ metadata = dict(effort=effort, arm=os.getenv('PP_ARM'), elf=hashlib.sha256(Path(
 def say(**kw): print(json.dumps(dict(ctx=CTX, **metadata, **kw), separators=(',', ':')), flush=True)
 t0 = time.perf_counter()
 CTX = int(os.environ.get('PP_CTX', '350000'))
-with contextlib.closing(Engine(binary, model, CTX)) as e:
+with contextlib.closing(Engine(binary, model, CTX, **options)) as e:
+    metadata['engine'] = negotiated(e, **options)
     say(load_s=round(time.perf_counter() - t0, 2))
     for n in sizes:
         prompt = render(tok, {'reasoning_effort': effort, 'messages': [{'role': 'user', 'content': 'Read this excerpt:\n\n'}]}, CTX)

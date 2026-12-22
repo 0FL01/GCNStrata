@@ -48,9 +48,18 @@ void serve(Session& session) {
     // profile handshake so a mismatched release cannot silently serve stock.
     if(mi50_plan() && (!session.split || !session.split->unit))
         throw std::runtime_error("mi50 plan requires the split head");
+    if (mi50_plan()) {
+        // Attest the loaded banks, not just the requested decode plan.
+        int pairs=0;
+        for (const auto& stage:session.stages) for (const auto& b:stage->blocks)
+            if (b->moe && b->moe->up.raw && b->moe->down.raw) ++pairs;
+        if (!session.stages[0]->tile || pairs!=28 || (session.draft &&
+            (!session.draft->mtp.moe.up.raw || !session.draft->mtp.moe.down.raw)))
+            throw std::runtime_error("incomplete H5MX1 layout");
+    }
     std::cout<<"READY";
     if(session.profile!=Profile::Off) std::cout<<' '<<std::getenv("NEMO_PROFILE");
-    if(mi50_plan()) std::cout<<" mi50";
+    if(mi50_plan()) std::cout<<" mi50 h5mx1";
     std::cout<<std::endl;
     std::string line;
     Tokens pending;
