@@ -61,7 +61,7 @@ std::vector<int> oracle(const std::vector<unsigned>& key) {
     for (size_t i=0;i<key.size() && v.size()<size_t(top);++i) if (key[i]==cut) v.push_back(int(i));
     return v;
 }
-const char* const kinds[]={"any bits","normal","signed","all equal","mostly zero","two values","ascending","descending","one bin","extremes","high tail","low tail","subnormals","zero","same five"};
+const char* const kinds[]={"any bits","normal","signed","all equal","mostly zero","two values","ascending","descending","one bin","extremes","high tail","low tail","subnormals","zero","same five","saturated center"};
 std::vector<unsigned> synthetic(int kind,int n,std::mt19937& rng) {
     std::normal_distribution<float> normal;
     std::vector<unsigned> v(n);
@@ -80,7 +80,10 @@ std::vector<unsigned> synthetic(int kind,int n,std::mt19937& rng) {
         case 11: v[i]=rng()&0xfffffffu; break;
         case 12: v[i]=0x80000000u|(rng()&0x7fffffu); break;
         case 13: v[i]=0; break;
-        default: v[i]=i<1024 ? 0x38400000u : 0x38000000u;
+        case 14: v[i]=i<1024 ? 0x38400000u : 0x38000000u; break;
+        // Both neighbouring bins non-empty. A saturated winning bin overflows
+        // at long lengths, and the higher ordinal shares its top five bits.
+        default: v[i]=i<1024 ? 0x38400000u : i>=n-512 ? 0x00001000u : 0x38000000u;
     }
     return v;
 }
@@ -102,7 +105,7 @@ struct Ranking {
     template<int shards> int synthetic_keys() {
         std::mt19937 rng(906);
         int bad=0, runs=0;
-        for (int n:{2049,2050,2304,4096,4097,8192,8193,9215,16384,16385,32768,32769,65537,90112,131072,131073,262145,longest})
+        for (int n:{2049,2050,2304,4096,4097,8192,8193,9215,16384,16385,32768,32769,65537,90112,131072,131073,262144,262145,393216,393217,longest})
             for (int kind=0;kind<int(std::size(kinds));++kind) {
                 const auto key=synthetic(kind,n,rng);
                 const auto want=oracle(key);
@@ -122,6 +125,7 @@ struct Ranking {
                 else if (n<=16384) resident<16><<<1,1024,0,s>>>(keys,n,ids);
                 else if (n<=131072) select_long<2>(keys,n,hist,state,ids,s);
                 else if (n<=262144) select_long<4>(keys,n,hist,state,ids,s);
+                else if (n<=393216) select_long<6>(keys,n,hist,state,ids,s);
                 else select_long<8>(keys,n,hist,state,ids,s);
                 finish();
                 const bool stock=get(ids,top)==want;
@@ -159,13 +163,17 @@ struct Ranking {
                         else if (i==2) fast.run<4>(index,q,w,keys,ids,n,s);
                         else TargetDSA::select_rows(index,q,w,keys,hist,state,ids,n,1,s);
                     };
+                    HIP_OK(hipMemsetAsync(keys,0x71+i,n*sizeof(*keys),s));
+                    HIP_OK(hipMemsetAsync(ids,0xff,top*sizeof(*ids),s));
                     run(); finish();
+                    key[i]=get(keys,n); list[i]=get(ids,top);
+                    if (!cleared() || list[i]!=oracle(key[i])) throw std::runtime_error("untimed radix mismatch");
                     const auto t0=Clock::now();
                     for (int k=0;k<launches;++k) run();
                     finish();
                     time[i]=us(t0)/launches;
-                    key[i]=get(keys,n); list[i]=get(ids,top);
-                    if (!cleared()) throw std::runtime_error("bins not clear");
+                    if (!cleared() || key[i]!=get(keys,n) || list[i]!=get(ids,top))
+                        throw std::runtime_error("repeated selection drift");
                 }
                 const bool same=key[0]==key[1] && key[0]==key[2] && list[0]==list[1] &&
                     list[0]==list[2] && list[0]==oracle(key[0]);
