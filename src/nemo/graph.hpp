@@ -2,6 +2,7 @@
 // GPU graph shared by the runtime and HIP probes, without session or IPC.
 #include "stage.hpp"
 #include "sampling.hpp"
+#include "lexical.hpp"
 namespace nemo {
 #include "top1.hpp"
 #include "cdf.hpp"
