@@ -7,15 +7,19 @@ from unittest.mock import patch
 import time
 from pathlib import Path
 
+from snapcache import engine_options, negotiated
 sys.path.insert(0, str(Path.cwd()))
 from serve.nemo.engine import Engine
 
 progress = Path(os.environ['STRATA_PROGRESS'])
 assert __debug__ and os.environ['NEMO_STATE_TEST'] == '1'
+# The adapter drops an ambient plan. Pass it on, or this only tests stock.
+options = engine_options(os.environ['p'])
 # Preserve startup diagnostics in the private job, including pre-READY EOF.
 spawn = subprocess.Popen
 with patch.object(subprocess, 'Popen', lambda *a, **k: spawn(*a, **{**k, 'stderr': sys.stderr})):
-    e = Engine('./native/strata-nemo', os.environ['p'], 500000)
+    e = Engine('./native/strata-nemo', os.environ['p'], 500000, **options)
+negotiated(e, **options)
 
 
 def resources():

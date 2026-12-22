@@ -88,7 +88,11 @@ struct RamCache {
         return m;
     }
     static constexpr size_t GiB=size_t(1)<<30;
-    bool paused=false,parallel_restore=false;
+    bool paused=false;
+    // Execution policy only: never affects donor choice, bytes or bookkeeping.
+    const bool parallel_restore;
+    // Completed row transfers. A failed install is fatal and never counted.
+    long parallel_restores=0,serial_restores=0;
     size_t headroom=0;
     static size_t available() {
         std::ifstream mem("/proc/meminfo");
@@ -132,7 +136,7 @@ struct RamCache {
     std::deque<Entry> entries;
     using Hash=StateHash;
     Hash hash=nullptr;
-    explicit RamCache(Session& session):s(session) {
+    explicit RamCache(Session& session,bool parallel=false):s(session),parallel_restore(parallel) {
         auto opt=std::getenv("NEMO_RAM_MIB");
         if(!opt) return;
         int mib=std::stoi(opt);
@@ -142,15 +146,14 @@ struct RamCache {
         hash=state_hash();
         if(!hash) throw std::runtime_error("RAM cache requires XXH3");
         limit=size_t(mib)<<20;
-        if(auto flag=std::getenv("NEMO_LAB_PARALLEL_RESTORE")) {
-            if(std::strcmp(flag,"1")) throw std::runtime_error("invalid NEMO_LAB_PARALLEL_RESTORE");
-            parallel_restore=true;
-        }
         words=Layout{s}.words();
         // D8 warmup only fills one pool slot. Register all six active slots
         // plus donor and transient parking tip before READY.
         std::array<std::vector<float,PinnedAlloc<float>>,PinnedAlloc<float>::capacity> pool;
         for(auto& slot:pool) slot.resize(words);
+    }
+    ~RamCache() {
+        if(limit) std::cerr<<"ram restore parallel="<<parallel_restores<<" serial="<<serial_restores<<'\n';
     }
     static size_t rounded(size_t n) {return (n+4095)&~size_t(4095);}
     Memory allocate(size_t n) {
@@ -184,10 +187,13 @@ struct RamCache {
         return true;
     }
     // A launch failure must leave every row untouched. The lock releases
-    // before future destruction joins any partial set of cancelled workers.
-    // Once armed, propagate ALL failures (even bad_alloc); never retry a
-    // partially installed donor. Keep device 3 on the calling thread as in
-    // the serial path. Each worker selects its own device inside copy().
+    // before future destruction joins any partial set of cancelled workers,
+    // so the serial fallback never overlaps them. Once armed, propagate ALL
+    // failures (even bad_alloc); never retry a partially installed donor.
+    // Every owner stops writing before an error leaves this function: jobs
+    // are joined first, while copy() and the caller's donor are still alive.
+    // Keep device 3 on the calling thread, which ends selected as in the
+    // serial path. Each worker selects its own device inside copy().
     template<class Copy> bool restore_parallel(Copy& copy) {
         std::mutex gate;
         bool armed=false;
@@ -205,7 +211,8 @@ struct RamCache {
         } catch(const std::bad_alloc&) {
             ++alloc_failures;
             return false;
-        } catch(const std::system_error&) {
+        } catch(const std::system_error&) { // thread or PID limit
+            ++alloc_failures;
             return false;
         }
         copy(3);
@@ -239,16 +246,24 @@ struct RamCache {
         // Price only missing rows, not total donor length. No workers for
         // active appends, short tail repairs or forced-eviction parking.
         if(load && parallel_restore && end-from>=4096 && restore_parallel(copy)) {
-            if(std::getenv("NEMO_CHAIN_TIMES"))
-                std::fprintf(stderr,"d13 restore owners=4 from=%d end=%d\n",from,end);
+            ++parallel_restores;
             return;
         }
         if(load || serial) {
             for(int d=0;d<4;++d) copy(d);
+            serial_restores+=load;
             return;
         }
         std::array<std::future<void>,4> jobs;
-        for(int d=0;d<4;++d) jobs[d]=std::async(std::launch::async,copy,d);
+        try {
+            for(int d=0;d<4;++d) jobs[d]=std::async(std::launch::async,copy,d);
+        } catch(const std::system_error& error) {
+            // A PID limit is a resource miss while building a private save.
+            // Do not swallow errors from already launched copies or park().
+            if(error.code()!=std::errc::resource_unavailable_try_again) throw;
+            for(auto& job:jobs) if(job.valid()) job.get();
+            throw std::bad_alloc();
+        }
         for(auto& job:jobs) job.get();
     }
     void park(const Entry& donor) try {

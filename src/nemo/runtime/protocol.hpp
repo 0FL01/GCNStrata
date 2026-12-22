@@ -42,7 +42,8 @@ bool number(std::istringstream& in, T& value) {
 #include "../command_input.hpp"
 #include "sharpen.hpp"
 void serve(Session& session) {
-    RamCache ram(session);
+    // Four-owner restores are part of the MI50 plan; stock stays serial.
+    RamCache ram(session,mi50_plan());
     d12::Sharpen sharp;
     // A D10 binary ignores unknown environment options. Require the exact
     // profile handshake so a mismatched release cannot silently serve stock.

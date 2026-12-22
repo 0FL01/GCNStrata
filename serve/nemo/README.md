@@ -79,6 +79,13 @@ Check `local step=… front=…` and `unit direct=… fallback=…` at orderly
 warmup/discarded kernel work or sampler attempts, not user-visible tokens.
 Changing the plan requires a process restart, not an in-session toggle.
 
+With RAM enabled, the MI50 plan restores a donor missing at least 4096 rows
+with one host worker per GPU; shorter repairs and the stock plan stay serial.
+If a worker cannot start, no row has been written: the serial path runs and
+`allocation_failures` increases. Any later copy or checksum error ends the
+engine. Orderly exit prints `ram restore parallel=… serial=…` on native stderr,
+counting completed row transfers only.
+
 For diagnostic runs use explicit `--engine` and `--model` instead.
 
 Example stock JSON, **not** the MI50 plan. The matching

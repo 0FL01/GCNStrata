@@ -12,6 +12,14 @@ void* operator new(size_t n) {
 }
 void operator delete(void* p) noexcept { std::free(p); }
 void operator delete(void* p,size_t) noexcept { std::free(p); }
+// Refuse the nth thread this caller starts, as at a PID limit: std::async
+// then throws system_error, not bad_alloc. Interposes libstdc++'s call.
+static thread_local int fail_thread=-1;
+extern "C" int pthread_create(pthread_t* id,const pthread_attr_t* attr,void* (*run)(void*),void* arg) noexcept {
+    static auto real=reinterpret_cast<decltype(&pthread_create)>(dlsym(RTLD_NEXT,"pthread_create"));
+    if(fail_thread>=0 && fail_thread--==0) return EAGAIN;
+    return real(id,attr,run,arg);
+}
 
 using Tokens=std::vector<int>;
 // Only HIP calls are doubled. Exercise the real allocator, including its
@@ -57,12 +65,13 @@ struct Session {
 static bool simulate=false;
 static thread_local int device=-1;
 static std::array<std::thread::id,4> owners;
-static int fail_device=-1;
+static int fail_device=-1,fail_save=-1;
 static std::array<int,4> copies;
 constexpr int hipMemcpyDeviceToHost=0,hipMemcpyHostToDevice=1;
 void hipSetDevice(int d){device=d;}
 void hipMemcpy(void* dst,const void* src,size_t n,int kind){
     if(!simulate) return;
+    if(kind==hipMemcpyDeviceToHost && device==fail_save) throw std::system_error(EIO,std::generic_category());
     if(kind==hipMemcpyHostToDevice) {
         owners.at(device)=std::this_thread::get_id();
         ++copies[device];
@@ -79,11 +88,8 @@ static uint64_t count_hash(const void* ptr,size_t n) {
     return real_hash(ptr,n);
 }
 static void parallel_restore_test(){
-    setenv("NEMO_LAB_PARALLEL_RESTORE","1",1);
     Session s;
-    RamCache c(s); c.memory_probe=[](){return 40*RamCache::GiB;};
-    unsetenv("NEMO_LAB_PARALLEL_RESTORE");
-    assert(c.parallel_restore);
+    RamCache c(s,true); c.memory_probe=[](){return 40*RamCache::GiB;};
     constexpr int n=8193;
     std::array<Stage,4> stages;
     std::array<Block,4> blocks;
@@ -112,6 +118,40 @@ static void parallel_restore_test(){
         assert((copies==std::array<int,4>{10,5,5,5})); // 5 target + 5 shifted MTP blocks
     }
     assert(failures>=3 && owners[0]!=main && owners[1]!=main && owners[2]!=main && owners[3]==main);
+    assert(c.parallel_restores==1 && c.serial_restores==failures && device==3);
+    // A thread limit is the same miss: cancel, join, then one serial pass.
+    for(int i=0;i<3;++i){
+        owners={}; copies={}; auto before=c.alloc_failures;
+        fail_thread=i; c.transfer(b,0,n,true); assert(fail_thread==-1);
+        ++failures;
+        assert(c.alloc_failures==before+1 && c.serial_restores==failures && device==3);
+        for(auto id:owners) assert(id==main);
+        assert((copies==std::array<int,4>{10,5,5,5}));
+    }
+    // Same limit while parking the outgoing tip: skip the save, keep the store.
+    s.tokens.assign(n,2000);
+    auto used=c.used;
+    for(int i=0;i<4;++i){
+        auto before=c.alloc_failures;
+        fail_thread=i; c.park({}); assert(fail_thread==-1);
+        assert(c.alloc_failures==before+1 && c.used==used && c.entries.size()==1 && s.snapshots.empty());
+        assert(!c.lookup(s.tokens).donor && c.lookup(Tokens(n,1000)).donor);
+    }
+    for(int limit:{-1,2}){
+        fail_save=0; fail_thread=limit;
+        bool failed=false; auto before=c.alloc_failures;
+        try { c.park({}); } catch(const std::system_error& e) { failed=e.code()==std::errc::io_error; }
+        fail_save=-1;
+        assert(failed && before==c.alloc_failures && c.entries.size()==1 && c.used==used);
+    }
+    c.park({}); assert(c.entries.size()==2 && c.lookup(s.tokens).donor);
+    // The stock control installs the same donor on the caller only.
+    {
+        RamCache control(s); owners={};
+        control.transfer(b,0,n,true);
+        for(auto id:owners) assert(id==main);
+        assert(!control.parallel_restores && control.serial_restores==1);
+    }
     for(auto [from,end]:{std::pair{2049,n-300},{n-4096,n},{n-4095,n}}){
         for(auto& row:data) std::fill(row.begin(),row.end(),-1);
         c.transfer(b,from,end,true);
@@ -122,12 +162,22 @@ static void parallel_restore_test(){
         }
         assert((owners[0]!=main)==(end-from>=4096));
     }
-    for(int d:{0,3}){
+    assert(c.parallel_restores==3 && c.serial_restores==failures+1);
+    // Through begin(): after the barrier even bad_alloc is not a cache miss.
+    // It must escape uncounted, once every other owner has stopped writing.
+    const Tokens ids(n,1000);
+    for(int d=0;d<4;++d){
+        s.tokens.clear(); s.snapshots.clear(); copies={};
         fail_device=d; bool failed=false; auto before=c.alloc_failures;
-        try { c.transfer(b,0,n,true); } catch(const std::bad_alloc&) {failed=true;}
-        assert(failed && before==c.alloc_failures);
+        try { c.begin(ids); } catch(const std::bad_alloc&) {failed=true;}
+        assert(failed && before==c.alloc_failures && s.tokens.empty() && s.snapshots.empty());
+        assert(c.parallel_restores==3 && c.serial_restores==failures+1);
+        for(int i=0;i<4;++i) assert(copies[i]==(i==d?1:i?5:10));
     }
     fail_device=-1;
+    for(auto& row:data) std::fill(row.begin(),row.end(),-1);
+    assert(c.begin(ids)==n && c.source==2 && s.tokens==ids && c.parallel_restores==4);
+    for(int i=0;i<5;++i) for(int j=0;j<n-(i==4);++j) assert(data[i][j]==float((i+1)*n+j));
     b.rows[1]->data->p[0]^=1;
     bool corrupt=false;
     try { c.transfer(b,0,n,true); } catch(const std::runtime_error&) {corrupt=true;}
@@ -145,7 +195,6 @@ int main(){
     assert(input.line(cmd,idle,10) && cmd==" C");
     assert(input.line(cmd,idle,10) && cmd=="X");
     close(fds[0]); close(fds[1]);
-    unsetenv("NEMO_LAB_PARALLEL_RESTORE");
     setenv("NEMO_RAM_MIB","65",1);
     Session s; float data[20000]={}; Block block; block.l.caches.push_back({data,1}); s.st.blocks.push_back(&block); RamCache c(s); c.memory_probe=[](){return 40*RamCache::GiB;};
     assert(pinned_calls==8 && !c.parallel_restore);
