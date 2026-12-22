@@ -47,7 +47,37 @@ struct Stage {
     int* ids=nullptr;
     const QBlock* table=nullptr;
     const float *read=nullptr, *gain=nullptr;
+    size_t single_calls=0;
+    WideCoeff read_c{};
+    float *r_alt=nullptr;
     const void* head=nullptr;
+    void init_d13_coeffs() {
+        std::vector<Residual*> list;
+        for (auto& b : blocks) {
+            if (b->mixer) list.push_back(b->mixer.get());
+            if (b->ffn) list.push_back(b->ffn.get());
+        }
+        if (!list.empty()) {
+            void* raw = nullptr;
+            HIP_OK(hipMalloc(&raw, list.size() * sizeof(BlendCoeff)));
+            std::unique_ptr<BlendCoeff, decltype(&hipFree)> tmp(static_cast<BlendCoeff*>(raw), &hipFree);
+            for (size_t k = 0; k < list.size(); ++k)
+                prepare_blend<<<1, 64>>>(list[k]->write, list[k]->retain, tmp.get() + k);
+            HIP_OK(hipGetLastError());
+            std::vector<BlendCoeff> host(list.size());
+            HIP_OK(hipMemcpy(host.data(), tmp.get(), host.size() * sizeof(BlendCoeff), hipMemcpyDeviceToHost));
+            for (size_t k = 0; k < list.size(); ++k) {
+                list[k]->blend_c = host[k];
+                HIP_OK(hipMemcpy(list[k]->read_c.c, list[k]->read, 3 * sizeof(float), hipMemcpyDeviceToHost));
+            }
+        }
+        for (auto& b : blocks) {
+            if (b->sc_read) HIP_OK(hipMemcpy(b->sc_read_c.c, b->sc_read, 3 * sizeof(float), hipMemcpyDeviceToHost));
+        }
+        if (device == 3) HIP_OK(hipMemcpy(read_c.c, read, 3 * sizeof(float), hipMemcpyDeviceToHost));
+        const int mode = d13_residual();
+        if (mode == 1 || mode == 3) r_alt = global.alloc(wide);
+    }
     Stage(Model& m, int d, int ctx): device(d), global(m,"",ctx) {
         select();
         hipDeviceProp_t prop{};
@@ -68,6 +98,7 @@ struct Stage {
             if (!split_head) { head=global.get("output.weight"); logits=global.alloc(vocab); }
         }
         HIP_OK(hipDeviceSynchronize());
+        if (d13_residual() > 0) init_d13_coeffs();
         size_t free, total;
         HIP_OK(hipMemGetInfo(&free,&total));
         std::cerr<<"gpu="<<d<<" blocks=["<<cuts[d]<<","<<cuts[d+1]<<") free_mib="<<(free>>20)<<'\n';
@@ -150,6 +181,40 @@ struct Stage {
             blocks[i]->run(r,pos,n,stream,n==1?fork.get():nullptr,n==1?fused():nullptr);
         return age;
     }
+    int adapt_d13_single(int token, int pos, int age, const float* input, float*& cur, float*& alt) {
+        const auto& controls = global.model.think;
+        auto& b = *blocks.front();
+        auto& moe = *b.moe;
+        age = controls.age(age, token);
+        const bool late = age > 64;
+        if (!late) {
+            wide_d13::handoff_in_wide_norm_768<<<1, 768, 0, stream>>>(
+                input, cur, b.mixer->read_c, b.mixer->gain, b.x, b.sc_read_c, b.sc_gain, b.shortcut);
+            HIP_OK(hipGetLastError());
+            b.step_after_mixer_norm(cur, alt, pos, stream, fork.get(), pending);
+        } else {
+            move_rows(cur, input, wide, hipMemcpyHostToDevice, stream);
+            ramp_input<<<wide/256, 256, 0, stream>>>(cur, entry, direction, age, 1.f, entry ? 1.f : 0.f);
+            HIP_OK(hipGetLastError());
+            if (entry) {
+                wide_input_d13(entry, b.sc_read_c, b.sc_gain, b.shortcut, stream);
+                moe.route(b.shortcut, stream);
+                HIP_OK(hipGetLastError());
+                move_rows(first_out, moe.routed, width, hipMemcpyDeviceToDevice, stream);
+            }
+            b.step_d13(cur, alt, pos, stream, fork.get(), pending);
+            if (entry) {
+                flush_to_d13(cur, r, pending, stream);
+                cur = r;
+                alt = r_alt;
+                route_response<<<width/256, 256, 0, stream>>>(r, moe.routed, first_out, b.ffn->write, 0.5f);
+                HIP_OK(hipGetLastError());
+            }
+        }
+        for (size_t i = 1; i < blocks.size(); ++i)
+            blocks[i]->step_d13(cur, alt, pos, stream, fork.get(), pending);
+        return age;
+    }
     void speculate() { for (auto& b:blocks) if (b->gdp) b->gdp->ring_speculate(); }
     // Blocks [first,last) of one single-token pass on a slot residual; the
     // split stage is shared by two in-flight tokens, so passes serialize.
@@ -159,6 +224,38 @@ struct Stage {
         std::lock_guard<std::mutex> guard(busy);
         select();
         float* rb=slots+size_t(pos%3)*wide;
+        if (d13_residual() > 0 && fuse) {
+            static_assert(architecture::graph.blocks[cuts[2]].mixer != architecture::Mixer::Dense &&
+                          architecture::graph.blocks[cuts[2]].moe);
+            ++single_calls;
+            pending = Pending{};
+            float* cur = rb;
+            float* alt = r_alt;
+            int i = first;
+            if (!first && first < last) {
+                auto& b = *blocks[0];
+                if (spec && b.gdp) b.gdp->ring_speculate();
+                else if (b.gdp && !b.gdp->spec.empty()) throw std::runtime_error("verified token over speculative banks");
+                wide_d13::handoff_in_wide_norm_768<<<1, 768, 0, stream>>>(
+                    input, cur, b.mixer->read_c, b.mixer->gain, b.x, b.sc_read_c, b.sc_gain, b.shortcut);
+                HIP_OK(hipGetLastError());
+                b.step_after_mixer_norm(cur, alt, pos, stream, fork.get(), pending);
+                if (spec && b.gdp) b.gdp->speculative = false;
+                i = 1;
+            }
+            for (; i < last; ++i) {
+                auto& b = blocks[i];
+                if (spec && b->gdp) b->gdp->ring_speculate();
+                else if (b->gdp && !b->gdp->spec.empty()) throw std::runtime_error("verified token over speculative banks");
+                b->step_d13(cur, alt, pos, stream, fork.get(), pending);
+                if (spec && b->gdp) b->gdp->speculative = false;
+            }
+            if (last == int(blocks.size())) flush_to_d13(cur, output, pending, stream);
+            else flush_to_d13(cur, rb, pending, stream);
+            HIP_OK(hipGetLastError());
+            HIP_OK(hipStreamSynchronize(stream));
+            return;
+        }
         if (!first) move_rows(rb,input,wide,hipMemcpyHostToDevice,stream);
         for (int i=first;i<last;++i) {
             auto& b=blocks[i];
@@ -190,6 +287,57 @@ struct Stage {
     // avoid depending on P2P access across the host's two PCIe switches.
     int step(const int* tokens, int pos, int n, float* input, float* output, bool last, int thinking=0) {
         auto s=stream;
+        if (d13_residual() > 0 && n == 1 && fuse && split_head) {
+            static_assert(architecture::graph.blocks[cuts[0]].mixer == architecture::Mixer::GDP &&
+                          !architecture::graph.blocks[cuts[0]].moe);
+            static_assert(architecture::graph.blocks[cuts[1]].mixer != architecture::Mixer::Dense &&
+                          architecture::graph.blocks[cuts[1]].moe);
+            static_assert(architecture::graph.blocks[cuts[2]].mixer != architecture::Mixer::Dense &&
+                          architecture::graph.blocks[cuts[2]].moe);
+            static_assert(architecture::graph.blocks[cuts[3]].mixer != architecture::Mixer::Dense &&
+                          architecture::graph.blocks[cuts[3]].moe);
+            ++single_calls;
+            pending = Pending{};
+            float* cur = r;
+            float* alt = r_alt;
+            if (!device) {
+                const bool has_visual = !visual.rows.empty() && pos <= visual.rows.rbegin()->first && visual.rows.count(pos);
+                if (!has_visual) {
+                    auto& b0 = *blocks[0];
+                    wide_d13::embed_wide_norm_768<<<4, 768, 0, s>>>(
+                        table, tokens[0], cur, b0.mixer->read_c, b0.mixer->gain, b0.x);
+                    HIP_OK(hipGetLastError());
+                    b0.step_after_mixer_norm(cur, alt, pos, s, fork.get(), pending);
+                    for (size_t i = 1; i < blocks.size(); ++i)
+                        blocks[i]->step_d13(cur, alt, pos, s, fork.get(), pending);
+                } else {
+                    HIP_OK(hipMemcpyAsync(ids, tokens, sizeof(int), hipMemcpyHostToDevice, s));
+                    embedding<<<dim3(12, 1), 256, 0, s>>>(table, ids, cur);
+                    visual.overlay(cur, pos, 1, 3, s);
+                    for (auto& b : blocks) b->step_d13(cur, alt, pos, s, fork.get(), pending);
+                }
+            } else if (direction) {
+                thinking = adapt_d13_single(tokens[0], pos, thinking, input, cur, alt);
+            } else {
+                auto& b0 = *blocks[0];
+                wide_d13::handoff_in_wide_norm_768<<<1, 768, 0, s>>>(
+                    input, cur, b0.mixer->read_c, b0.mixer->gain, b0.x, b0.sc_read_c, b0.sc_gain, b0.shortcut);
+                HIP_OK(hipGetLastError());
+                b0.step_after_mixer_norm(cur, alt, pos, s, fork.get(), pending);
+                for (size_t i = 1; i < blocks.size(); ++i)
+                    blocks[i]->step_d13(cur, alt, pos, s, fork.get(), pending);
+            }
+            if (device != 3) {
+                flush_to_d13(cur, output, pending, s);
+            } else {
+                if (output) finish_hidden_d13(cur, pending, read_c, gain, hidden, output, s);
+                else if (last) finish_hidden_d13(cur, pending, read_c, gain, hidden, nullptr, s);
+                else flush_to_d13(cur, r, pending, s);
+            }
+            HIP_OK(hipGetLastError());
+            HIP_OK(hipStreamSynchronize(s));
+            return thinking;
+        }
         if (!device) {
             HIP_OK(hipMemcpyAsync(ids,tokens,n*sizeof(int),hipMemcpyHostToDevice,s));
             embedding<<<dim3(12,n),256,0,s>>>(table,ids,r);

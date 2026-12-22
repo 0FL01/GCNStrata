@@ -12,6 +12,11 @@ int main(int argc,char** argv) try {
     session.warmup();
     nemo::serve(session);
     if (session.time_chain) {
+        if (const int m=nemo::d13_residual()) {
+            std::cerr<<"d13 residual mode="<<m<<" target=";
+            for (int d=0;d<4;++d) std::cerr<<(d?"/":"")<<session.stages[d]->single_calls;
+            std::cerr<<" mtp="<<(session.draft?session.draft->mtp.single_calls:0)<<"\n";
+        }
         size_t local=0,early=0;
         for (auto& stage:session.stages) for (auto& b:stage->blocks) {
             if (b->gdp) local+=b->gdp->local_runs;

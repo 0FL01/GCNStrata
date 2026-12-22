@@ -50,6 +50,8 @@ __global__ void update(float* r, const float* u, const float* write, const float
 #include "wide.hpp"
 struct Residual {
     const float *read, *gain, *write, *retain;
+    WideCoeff read_c{};
+    BlendCoeff blend_c{};
     Residual(Layer& l, const std::string& stem):
         read(wide_read(l,stem+"_read.weight")), gain(l.f32(stem+"_norm.weight")),
         write(l.f32(stem+"_write.weight")), retain(l.f32(stem+"_retain.weight")) {}
@@ -91,6 +93,7 @@ struct Block {
     std::unique_ptr<Dense> dense;
     std::unique_ptr<Residual> mixer, ffn;
     const float *sc_read=nullptr, *sc_gain=nullptr;
+    WideCoeff sc_read_c{};
     float *x, *y, *shortcut;
     std::unique_ptr<dsa_detail::Front> front;
     size_t early_runs=0;
@@ -144,6 +147,47 @@ struct Block {
             HIP_OK(hipGetLastError());
             p={y,routed,ffn->write,ffn->retain};
         }
+    }
+    void step_mixer_body(int pos, hipStream_t s, Fork* fork, Pending& p) {
+        const bool early=front && pos>=dsa_detail::top;
+        if (moe) {
+            HIP_OK(hipGetLastError());
+            HIP_OK(hipEventRecord(fork->ready,s));
+            HIP_OK(hipStreamWaitEvent(fork->stream,fork->ready,0));
+            if (early) {
+                ++early_runs;
+                dsa->branch(x,pos,fork->stream);
+                HIP_OK(hipGetLastError());
+                HIP_OK(hipEventRecord(front->cached,fork->stream));
+            }
+            moe->route(shortcut,fork->stream);
+            HIP_OK(hipGetLastError());
+            HIP_OK(hipEventRecord(fork->done,fork->stream));
+        }
+        if (gdp) gdp->run(x,y,pos,s);
+        else if (early) dsa->run_front(x,y,pos,*front,s);
+        else dsa->run(x,y,pos,s);
+        HIP_OK(hipGetLastError());
+        p={y,nullptr,mixer->write,mixer->retain,mixer->blend_c};
+    }
+    void step_ffn_d13(float*& r, float*& alt, hipStream_t s, Fork* fork, Pending& p) {
+        pending_norm_d13(r,alt,p,ffn->read_c,ffn->gain,x,false,WideCoeff{},nullptr,nullptr,s);
+        const float* routed=nullptr;
+        if (dense) dense->run(x,y,s);
+        else { moe->finish(x,y,s,fork->done,false); routed=moe->routed; }
+        HIP_OK(hipGetLastError());
+        p={y,routed,ffn->write,ffn->retain,ffn->blend_c};
+    }
+    void step_after_mixer_norm(float*& r, float*& alt, int pos, hipStream_t s, Fork* fork, Pending& p) {
+        step_mixer_body(pos,s,fork,p);
+        if (ffn) step_ffn_d13(r,alt,s,fork,p);
+    }
+    void step_d13(float*& r, float*& alt, int pos, hipStream_t s, Fork* fork, Pending& p) {
+        if (mixer) {
+            pending_norm_d13(r,alt,p,mixer->read_c,mixer->gain,x,bool(moe),sc_read_c,moe?sc_gain:nullptr,shortcut,s);
+            step_mixer_body(pos,s,fork,p);
+        }
+        if (ffn) step_ffn_d13(r,alt,s,fork,p);
     }
     void run(float* r, int pos, int n, hipStream_t s, Fork* fork, Pending* p=nullptr) {
         if (p && n==1) return step(r,pos,s,fork,*p);

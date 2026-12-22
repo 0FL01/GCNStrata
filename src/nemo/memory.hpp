@@ -50,6 +50,26 @@ inline bool mi50_plan() {
     }();
     return enabled;
 }
+// Strict opt-in D13 single-row residual/norm/handoff mode. Absent or "0"
+// retains released behavior unchanged. Modes:
+//   1: split-CTA 768T float4 Quad-DPP (ping-pong residual) + fused handoffs + MTP
+//   2: in-place 768T float4 Quad-DPP + fused handoffs + MTP
+//   3: split-CTA 256T scalar DPP (ping-pong residual) + fused handoffs + MTP
+//   4: in-place 256T scalar DPP + fused handoffs + MTP
+inline int d13_residual() {
+    static const int mode=[] {
+        const char* p=std::getenv("NEMO_D13_RESIDUAL");
+        if (!p) return 0;
+        const std::string_view v(p);
+        if (v=="0") return 0;
+        if (v=="1") return 1;
+        if (v=="2") return 2;
+        if (v=="3") return 3;
+        if (v=="4") return 4;
+        throw std::runtime_error("invalid NEMO_D13_RESIDUAL");
+    }();
+    return mode;
+}
 void check(hipError_t err, const char* op) {
     if (err != hipSuccess) throw std::runtime_error(std::string(op) + ": " + hipGetErrorString(err));
 }
