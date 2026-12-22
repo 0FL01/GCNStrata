@@ -547,6 +547,7 @@ struct BatchScratch {
 static_assert(sizeof(BatchScratch) <= scratch_words * sizeof(float));
 
 #include "mx_batch.hpp"
+#include "moe_lane.hpp"
 } // namespace moe_detail
 
 struct Dense {
@@ -662,14 +663,51 @@ struct MoE {
 
     void route(const float* normalized_shortcut, hipStream_t s) {
         using namespace moe_detail;
+        if (d13::on(d13::skip)) return;
+        if (gate_bf16 && d13::on(d13::route)) {
+            lane_front<<<lane_gate+lane_compress, 512, 0, s>>>(gate, bias, compress, normalized_shortcut,
+                logits, ids, weights, counter, z, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+            HIP_OK(hipGetLastError());
+            return experts_row(s);
+        }
         // Router and expert selection in one launch.
         (gate_bf16 ? route_raw<true> : route_raw<false>)<<<experts/4, 256, 0, s>>>(gate, normalized_shortcut, logits, bias, ids, weights, counter);
         HIP_OK(hipGetLastError());
         q8(compress, normalized_shortcut, z, embed, latent, s);
-        project_pair(up, down, ids, z, packed, h, rows, 1, s);
-        mix_norm<<<1, 256, 0, s>>>(rows, weights, norm, z);
+        experts_row(s);
+    }
+    // Selected ids, weights and the latent row z to the expanded routed row.
+    void experts_row(hipStream_t s) {
+        using namespace moe_detail;
+        if (d13::on(d13::mx)) {
+            using namespace mx_single;
+            up_pack<<<dim3(hidden/tile<true>, picks), threads<true>, 0, s>>>(static_cast<const Words*>(up), ids, z, packed);
+            HIP_OK(hipGetLastError());
+            down_mix<<<dim3(latent/tile<false>, picks), threads<false>, 0, s>>>(static_cast<const Words*>(down), ids, packed,
+                rows, weights, norm, z, counter);
+        } else {
+            project_pair(up, down, ids, z, packed, h, rows, 1, s);
+            mix_norm<<<1, 256, 0, s>>>(rows, weights, norm, z);
+        }
         HIP_OK(hipGetLastError());
         q8(expand, z, routed, latent, embed, s);
+    }
+    // The side stream of a sparse decode row: K, V, Q and the cache row first
+    // (attention waits for f.cached), then the whole expert route.
+    template<class Attention>
+    void beside(Attention& a, const float* x, const float* normalized_shortcut, int pos,
+                dsa_detail::Front& f, hipStream_t s) {
+        using namespace moe_detail;
+        const bool joint = gate_bf16 && d13::on(d13::dsa);
+        if (joint) {
+            lane_front<<<lane_gate+lane_compress+lane_attention, 512, 0, s>>>(gate, bias, compress, normalized_shortcut,
+                logits, ids, weights, counter, z, a.wk, a.wv, a.wq, x, a.kv, a.q);
+            a.keep(pos, s);
+        } else a.branch(x, pos, s);
+        HIP_OK(hipGetLastError());
+        HIP_OK(hipEventRecord(f.cached, s));
+        if (joint) experts_row(s);
+        else route(normalized_shortcut, s);
     }
 
     // A concurrent route is consumed only by add_route.

@@ -57,12 +57,6 @@ struct Residual {
     void add(float* r, const float* y, hipStream_t s, int n) { update<<<dim3(12,n),256,0,s>>>(r,y,write,retain); }
 };
 
-#include "gdp.hpp"
-#include "dsa.hpp"
-#include "moe.hpp"
-#include "mtp.hpp"
-
-#include "diagnostics/trace.hpp"
 // The shortcut has no dependency on the current mixer. Its source
 // must be materialized before the mixer mutates the three residual lanes.
 // A stage owns a pair of events because it issues blocks in order and joins
@@ -81,6 +75,14 @@ struct Fork {
         (void)hipEventDestroy(done);
     }
 };
+
+#include "d13.hpp"
+#include "gdp.hpp"
+#include "dsa.hpp"
+#include "moe.hpp"
+#include "mtp.hpp"
+
+#include "diagnostics/trace.hpp"
 
 struct Block {
     int idx;
@@ -122,11 +124,8 @@ struct Block {
                 HIP_OK(hipStreamWaitEvent(fork->stream,fork->ready,0));
                 if (early) {
                     ++early_runs;
-                    dsa->branch(x,pos,fork->stream);
-                    HIP_OK(hipGetLastError());
-                    HIP_OK(hipEventRecord(front->cached,fork->stream));
-                }
-                moe->route(shortcut,fork->stream);
+                    moe->beside(*dsa,x,shortcut,pos,*front,fork->stream);
+                } else moe->route(shortcut,fork->stream);
                 HIP_OK(hipGetLastError());
                 HIP_OK(hipEventRecord(fork->done,fork->stream));
             }

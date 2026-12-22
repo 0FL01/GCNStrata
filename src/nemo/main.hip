@@ -7,6 +7,8 @@ int main(int argc,char** argv) try {
     if (cap.find_first_not_of("0123456789")!=std::string::npos) throw std::runtime_error("expected decimal context");
     int ctx=std::stoi(cap);
     if (ctx<=0 || ctx>500000) throw std::runtime_error("context outside 1..500000");
+    // Reject a bad lab switch before loading; the line proves which arm ran.
+    if (const unsigned mode=nemo::d13::mode()) std::cerr<<"d13 speed mode="<<mode<<'\n';
     nemo::Model model(argv[1]);
     nemo::Session session(model,ctx);
     session.warmup();
@@ -18,6 +20,7 @@ int main(int argc,char** argv) try {
             early+=b->early_runs;
         }
         std::cerr<<"local step="<<local<<" front="<<early<<"\n";
+        if (nemo::d13::mode() && session.draft) std::cerr<<"d13 mtp forks="<<session.draft->mtp.forked_runs<<'\n';
     }
     // Q answered: release ~15 GiB per GPU and the model mapping through process
     // exit (KFD reclaims them) instead of seconds of explicit frees. Lab timing

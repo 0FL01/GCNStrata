@@ -806,6 +806,10 @@ struct BasicDSA {
         using namespace dsa_detail;
         project<false><<<dense_rows/16,512,0,side>>>(
             wk, wv, wik, wq, wiq, wiw, x, qin, kv, ik, q, iq, iw);
+        keep(pos, side);
+    }
+    void keep(int pos, hipStream_t side) {
+        using namespace dsa_detail;
         store<compressed><<<4,64,0,side>>>(kv, kv+dim, nullptr, nullptr, nullptr, cache + pos*row_slots<compressed>, nullptr);
     }
     // qin is free on this path: the normalized query never leaves the kernel.
