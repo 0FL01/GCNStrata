@@ -89,7 +89,7 @@ struct Hazard {
            <<' '<<projections<<' '<<long(us);
         for(const auto& t:tape.done) if(t.rows>=least) {
             out<<" | "<<t.from<<' '<<t.rows<<' '<<long(t.saved+.5)<<' '<<ppm(t.hazard)<<' '<<ppm(t.loose)
-               <<' '<<ppm(t.last)<<' '<<t.exact;
+               <<' '<<ppm(t.last)<<' '<<t.exact<<' '<<ppm(t.closed);
             for(int cut:t.cuts) out<<' '<<cut;
         }
         out<<std::endl;

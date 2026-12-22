@@ -143,13 +143,13 @@ checking the exact reuse offset. The two-row screen uses the head’s FP32 octet
 and wave tree, cross-checked against both scores at every full projection. The reply is
 `HAZARD listed thoughts ids saved closing_ppm projections us`, then for each
 thought of at least `least` continuing IDs ` | from rows saved hazard_ppm loose_ppm last_ppm
-exact cut cut cut cut`. `hazard` sums the `[/THINK]` probability at temperature 1
+exact offer_ppm cut cut cut cut`. `hazard` sums the `[/THINK]` probability at temperature 1
 without filters over the IDs that went on; `loose` is the part counted by an upper bound; `last`
 is the probability where the thought ended. `saved` is the expected number of
 recorded IDs that `ready` would not have generated if its second pass always
 agreed: a ceiling on that path. `closing_ppm` averages `hazard+last` over all
 complete thoughts; for the model and sampler that generated them it should be near
-1000000. Each `cut` is a prefix length drawn from where that ceiling would close.
+1000000. `offer_ppm` gives the chance of any offer. Each `cut` is a prefix length drawn from where that ceiling would close.
 `P` that prefix under `ready-shadow` and send `B <seed>`: `BRANCH supported n ids…` is one
 second pass there, and its mean over seeds and cuts estimates the support rate.
 
