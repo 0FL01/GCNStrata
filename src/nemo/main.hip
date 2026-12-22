@@ -10,7 +10,11 @@ int main(int argc,char** argv) try {
     nemo::Model model(argv[1]);
     nemo::Session session(model,ctx);
     session.warmup();
+    auto& first=*session.stages[0];
+    first.tags.clear(); first.hits=first.misses=0;
     nemo::serve(session);
+    if (first.memo) std::cerr<<"d13 first hits="<<first.hits<<" misses="<<first.misses
+        <<" bytes="<<nemo::first::slots*nemo::first::words*sizeof(float)<<'\n';
     if (session.time_chain) {
         size_t local=0,early=0;
         for (auto& stage:session.stages) for (auto& b:stage->blocks) {

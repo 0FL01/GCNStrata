@@ -220,10 +220,17 @@ struct GDP {
     }
 
     void run(const float* x, float* y, int /*pos*/, hipStream_t s) {
+        input(x,s);
+        advance(y,s);
+    }
+    void input(const float* x, hipStream_t s) {
         using namespace gdp_detail;
         project<<<integer_rows / q8i::fused_rows, 512, 0, s>>>(
             wq, wk, wv, wd, wb, wg, x,
             qkv, decay, beta, gate);
+    }
+    void advance(float* y, hipStream_t s) {
+        using namespace gdp_detail;
         if (speculative) {
             prepare<false, true><<<conv_waves + 2, 64, 0, s>>>(
                 qkv, read_history, cq, ck, cv, decay, beta, a_log, dt_bias, nullptr, next_history);

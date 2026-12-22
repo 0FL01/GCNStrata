@@ -92,6 +92,7 @@ void serve(Session& session) {
                 throw std::runtime_error("invalid namespace");
             pending.clear(); prompt_ready=args_saved=false;
             ram.transition();
+            session.stages[0]->tags.clear();
             session.stages[0]->visual.rows.clear();
             if(session.draft) session.draft->reset_policy();
             if(session.draft_head) session.draft_head->foreign=DraftHead::window;
@@ -114,6 +115,7 @@ void serve(Session& session) {
             pending.clear();
             prompt_ready=args_saved=false;
             ram.transition();
+            session.stages[0]->tags.clear();
             session.stages[0]->visual=std::move(next);
             if(session.draft_head) session.draft_head->foreign=DraftHead::window;
             std::cout<<"OK "<<count<<std::endl;
@@ -135,6 +137,7 @@ void serve(Session& session) {
         }
         if (cmd=="R" && end(in)) {
             ram.clear(); ram.completed=0;
+            session.stages[0]->tags.clear();
             pending.clear();
             prompt_ready=false;
             args_saved=false;

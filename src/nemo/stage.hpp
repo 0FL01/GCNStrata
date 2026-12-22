@@ -1,6 +1,7 @@
 #pragma once
 #include "block.hpp"
 #include "depth.hpp"
+#include "first.hpp"
 
 namespace nemo {
 const bool use_mtp = std::getenv("NEMO_MTP") != nullptr;
@@ -31,6 +32,27 @@ struct VisualRows {
                                       width*sizeof(float),hipMemcpyHostToDevice,stream));
     }
 };
+namespace first {
+using namespace gdp_detail;
+constexpr size_t words=width+channels+heads*(1+steps)+nv;
+// One launch to spill or reload. prepare() overwrites the working vectors;
+// the immutable entry must never be its destination.
+template<bool Load>
+__global__ void transfer(float* slot,float* r,float* qkv,float* decay,float* beta,float* gate) {
+    int i=blockIdx.x*256+threadIdx.x;
+    if (i>=int(words)) return;
+    if (i<width) {
+        if constexpr (Load) r[i]=r[i+width]=r[i+2*width]=slot[i];
+        else slot[i]=r[i];
+        return;
+    }
+    const int j=i-width;
+    float* src=j<channels ? qkv+j : j<channels+heads ? decay+(j-channels) :
+               j<channels+heads*(1+steps) ? beta+(j-channels-heads) : gate+(j-channels-heads*(1+steps));
+    if constexpr (Load) *src=slot[i];
+    else slot[i]=*src;
+}
+} // namespace first
 struct Stage {
     VisualRows visual;
     int device;
@@ -94,6 +116,31 @@ struct Stage {
     }
     const float *read=nullptr, *gain=nullptr;
     const void* head=nullptr;
+    first::Tags tags;
+    float* memo=nullptr;
+    size_t hits=0, misses=0;
+    void first_row(int token) {
+        static_assert(architecture::graph.blocks[0].mixer==architecture::Mixer::GDP && !architecture::graph.blocks[0].moe);
+        if (unsigned(token)>=vocab || pending) throw std::runtime_error("invalid first block input");
+        auto& b=*blocks.front(); auto& g=*b.gdp; auto& m=*b.mixer;
+        float* slot=memo+first::words*tags.index(token);
+        constexpr int grid=(first::words+255)/256;
+        if (tags.hit(token)) {
+            ++hits;
+            first::transfer<true><<<grid,256,0,stream>>>(slot,r,g.qkv,g.decay,g.beta,g.gate);
+        } else {
+            ++misses;
+            tags.evict(token); // old occupant is invalid once the transfer is submitted
+            embed(&token,1);
+            pending_norm(r,pending,m.read,m.gain,b.x,nullptr,nullptr,nullptr,stream);
+            g.input(b.x,stream);
+            first::transfer<false><<<grid,256,0,stream>>>(slot,r,g.qkv,g.decay,g.beta,g.gate);
+        }
+        HIP_OK(hipGetLastError());
+        g.advance(b.y,stream);
+        HIP_OK(hipGetLastError());
+        pending={b.y,nullptr,m.write,m.retain};
+    }
     Stage(Model& m, int d, int ctx): device(d), global(m,"",ctx) {
         select();
         hipDeviceProp_t prop{};
@@ -105,7 +152,14 @@ struct Stage {
         r=global.alloc(tile_rows*wide);
         scratch=global.alloc(scratch_words);
         auto* buf=global.alloc(tile_rows*wide);
-        if (!d) load_embedding(m);
+        if (!d) {
+            load_embedding(m);
+            if (const char* flag=std::getenv("NEMO_D13_FIRST")) {
+                if (std::string_view(flag)!="1" || !fuse || !mi50_plan() || !direct)
+                    throw std::runtime_error("first requires mapped embeddings and MI50 decode");
+                memo=static_cast<float*>(global.reserve(first::slots*first::words*sizeof(float)));
+            }
+        }
         for (int i=cuts[d]; i<cuts[d+1]; ++i) blocks.push_back(std::make_unique<Block>(m,i,ctx,scratch,buf));
         if (d==3) {
             read=wide_read(global,"output_wide_read.weight"); gain=global.f32("output_norm.weight");
@@ -236,13 +290,16 @@ struct Stage {
     // avoid depending on P2P access across the host's two PCIe switches.
     int step(const int* tokens, int pos, int n, float* input, float* output, bool last, int thinking=0) {
         auto s=stream;
-        if (!device) {
+        const bool cached=memo && n==1 && !visual.rows.count(pos);
+        if (cached) first_row(tokens[0]);
+        else if (!device) {
             embed(tokens,n);
             visual.overlay(r,pos,n,3,s);
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"embed",-1,r+t*wide,wide,s);
         } else move_rows(r,input,size_t(n)*wide,hipMemcpyHostToDevice,s);
         if(direction) thinking=adapt(tokens,pos,n,thinking);
-        else for (auto& b : blocks) b->run(r,pos,n,s,n==1 ? fork.get() : nullptr,n==1 ? fused() : nullptr);
+        else for (size_t i=cached;i<blocks.size();++i)
+            blocks[i]->run(r,pos,n,s,n==1 ? fork.get() : nullptr,n==1 ? fused() : nullptr);
         flush(r,pending,s);
         if (device!=3) move_rows(output,r,size_t(n)*wide,hipMemcpyDeviceToHost,s);
         else {
@@ -261,6 +318,8 @@ struct Stage {
         }
         HIP_OK(hipGetLastError());
         HIP_OK(hipStreamSynchronize(s));
+        // Stage 0 has one owner; publish only after its stream has drained.
+        if (cached) tags.publish(tokens[0]);
         return thinking;
     }
 };
