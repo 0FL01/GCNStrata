@@ -182,7 +182,7 @@ __device__ __forceinline__ __half2 halves(unsigned v) {
 // V_DOT2_F32_F16: two exact FP16 products per FP32 accumulation.
 struct Dot2 {
     using Cell=Words;
-    static constexpr int tokens=16;
+    static constexpr int tokens=8;
     __device__ __forceinline__ static unsigned pair(float a, float b) {
         const __half2 h=__floats2half2_rn(a,b);
         unsigned v;
@@ -216,7 +216,7 @@ struct Fma {
 };
 
 // Weight-stationary: a lane holds its 2 rows x 3 cells and streams Tokens
-// inputs from LDS (24 KiB per full tile). Issue the input load first so that its
+// inputs from LDS (12/24 KiB per full tile). Issue the input load first so that its
 // encoding overlaps the weight latency.
 template<class Arm, int Tokens>
 __global__ void __launch_bounds__(threads)

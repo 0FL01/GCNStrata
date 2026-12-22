@@ -98,6 +98,18 @@ void serve(Session& session) {
                      <<' '<<ram.used<<' '<<ram.evicted<<' '<<ram.expired<<' '<<ram.pressure<<' '<<ram.alloc_failures<<std::endl;
             continue;
         }
+        // Teacher-forced lab readout, only at the saved tip of a completed P.
+        // Unlike a sampled continuation this already has materialized scores.
+        if (state_test && cmd=="TLOG" && end(in) && prompt_ready && pending.empty() &&
+            !session.tokens.empty() && ram.completed==int(session.tokens.size()) &&
+            session.device_winner==-1 && session.profile==Profile::Off) {
+            static_assert(sizeof(float)==4 && vocab==262144);
+            std::cout.write("D13LOG01",8);
+            std::cout.write(reinterpret_cast<const char*>(session.scores.data()),vocab*4);
+            std::cout.flush();
+            if (!std::cout) throw std::runtime_error("D13 logits frame");
+            continue;
+        }
         // F: active target and call counts. F <block>: numerical audit.
         if (cmd=="F" && precise) {
             int block=-1;
