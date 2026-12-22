@@ -112,6 +112,28 @@ Over `open` rows, `rel_*` is the difference of the two reads over the first
 mean share of the first selection that was THINK, and `switched` counts rows where
 that share exceeds one half. None of these measures whether an action is better.
 
+`NEMO_LOOP=ready` leaves the target exactly shipped `t2` and changes the sampler
+inside THINK ([src/nemo/proposal.hpp](../../src/nemo/proposal.hpp)). When the
+stock draw goes on thinking, a second independent draw is taken from the same
+scores. Only if that draw is `[/THINK]`, a second pass closes the thought on a
+temporary branch and follows the model's own first choices for up to 16 IDs. If a
+stock draw agrees at every one and the opening includes a tool name and `[ARGS]`, the thought closes;
+otherwise the first draw stands. With stock closing probability `p` and
+probability `s` of drawing that opening, closing becomes `p + P(stays)*p*s`: zero
+stays zero, stock closes stand, and there is no length, timer or forced exit.
+Actions and final answers are sampled as before, and a proposed final answer is
+never supported. It keeps no state, so equal IDs and seeds decide equally after
+rewind or from a RAM donor, and `D` equals `t2` on the same IDs. Tool-call
+arguments, results and correctness are not judged.
+
+`NEMO_LOOP=ready-shadow` does all of this but never closes a thought: with the
+same seeds it must return exactly the IDs of `t2`. Both report other `L` fields:
+`think_draws`; `proposals` (second passes); `supported`; `accepted` (0 in shadow);
+`after_support`, the THINK IDs drawn from a thought's first supported proposal
+on, which `ready` would not have generated; `compared`, supported openings later
+set against the action taken, with `same_tool` (equal through `[ARGS]`) and
+`same_action` (all previewed IDs); and the rows and microseconds of second passes.
+
 `NEMO_LOOP=exit` splits T2's correction into the same experts on the shifted
 input (held) and the change of route on top of it (route), each with its own
 gain `0.5*clip(w . (1, familiar, decisive, familiar*decisive), -1, 1)`.

@@ -47,7 +47,10 @@ namespace nemo::loop {
 // Reread:  shipped T2, and on the rows T2 leaves alone (the start of a thought and
 //          of the action after it) the attention of blocks 14 and 19 reads the
 //          context a second time without private reasoning (see acting).
-enum class Mode { Off, Shadow, Replay, Reroute, Fixed, Exit, Memory, Deep, Steady, Reread };
+// Ready:   shipped T2 as the target, unchanged. The second computation is in the
+//          sampler of THINK: see proposal.hpp. ReadyShadow records it only.
+enum class Mode { Off, Shadow, Replay, Reroute, Fixed, Exit, Memory, Deep, Steady, Reread, Ready, ReadyShadow };
+inline bool proposes(Mode mode) { return mode==Mode::Ready || mode==Mode::ReadyShadow; }
 inline const char* label(Mode mode) {
     switch(mode) {
         case Mode::Shadow: return "shadow";
@@ -59,13 +62,15 @@ inline const char* label(Mode mode) {
         case Mode::Deep: return "deep";
         case Mode::Steady: return "steady";
         case Mode::Reread: return "reread";
+        case Mode::Ready: return "ready";
+        case Mode::ReadyShadow: return "ready-shadow";
         default: return "off";
     }
 }
 inline Mode read(const char* value) {
     if(!value) return Mode::Off;
     for(Mode mode:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Deep,Mode::Steady,
-                    Mode::Reread})
+                    Mode::Reread,Mode::Ready,Mode::ReadyShadow})
         if(std::string_view(value)==label(mode)) return mode;
     throw std::runtime_error("invalid NEMO_LOOP");
 }
@@ -363,6 +368,8 @@ inline std::string recipe(Mode mode,const Exit& exit={}) {
         }
         return out+":steer:-1";
     }
+    // Shipped T2's own: on the same IDs D must be equal, whoever sampled them.
+    if(proposes(mode)) return "12:12:2:1:0.5:steer:-1";
     if(mode==Mode::Shadow) return "12:12:1:0:0:steer:-1";
     if(mode==Mode::Fixed) return "12:12:2:1:0.5:held1:steer:-1";
     if(mode==Mode::Memory) return "12:12:2:1:0.5:held1:memory1:steer:-1";

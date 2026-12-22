@@ -1,5 +1,6 @@
 #pragma once
 #include "session.hpp"
+#include "../proposal.hpp"
 namespace nemo {
 // zlib-compatible checksums of the engine's kept token prefix (int32 LE bytes),
 // matching zlib.crc32/zlib.adler32 in the adapter's K command.
@@ -41,9 +42,11 @@ bool number(std::istringstream& in, T& value) {
 #include "../ram_cache.hpp"
 #include "../command_input.hpp"
 #include "sharpen.hpp"
+#include "ready.hpp"
 void serve(Session& session) {
     RamCache ram(session);
     d12::Sharpen sharp;
+    Ready ready(session.loop_mode);
     // A D10 binary ignores unknown environment options. Require the exact
     // profile handshake so a mismatched release cannot silently serve stock.
     if(mi50_plan() && (!session.split || !session.split->unit))
@@ -95,6 +98,13 @@ void serve(Session& session) {
             std::cout<<"RAM "<<ram.source<<' '<<ram.lcp<<' '<<reused<<' '<<session.tokens.size()-reused
                      <<' '<<long(ram.save_ms*1000)<<' '<<long(ram.restore_ms*1000)<<' '<<long(replay_ms*1000)
                      <<' '<<ram.used<<' '<<ram.evicted<<' '<<ram.expired<<' '<<ram.pressure<<' '<<ram.alloc_failures<<std::endl;
+            continue;
+        }
+        if (cmd=="L" && end(in) && ready.enabled && prompt_ready && pending.empty()) {
+            const auto& x=ready.audit;
+            std::cout<<"LOOP "<<loop::label(session.loop_mode)<<' '<<x.draws<<' '<<x.proposals<<' '<<x.supported
+                     <<' '<<x.accepted<<' '<<x.after<<' '<<x.compared<<' '<<x.same_tool<<' '<<x.same_action
+                     <<' '<<x.rows<<' '<<long(x.us)<<std::endl;
             continue;
         }
         // Second visits of the committed rows computed since the last P/K.
@@ -231,6 +241,7 @@ void serve(Session& session) {
             if (!ids.empty()) {
                 prompt_ready=false;
                 args_saved=false;
+                ready.audit={};
                 reused=ram.begin(ids);
                 ram.completed=0; // partial P/C and X never imply generated output
                 replay_ms=0;
@@ -280,7 +291,7 @@ void serve(Session& session) {
                 (end(in) || (number(in,min_p) && end(in))) &&
                 min_p>=0 && min_p<=1 && std::isfinite(temp) && temp>=0 && p>0 && p<=1 && k>=0 && k<=vocab) {
                 if (session.split) session.split->anticipate=temp==1 && p==1 && !k && !min_p;
-                int id=sharp.sample(session,temp,p,k,seed,min_p);
+                int id=ready.enabled ? ready.sample(session,temp,p,k,seed,min_p) : sharp.sample(session,temp,p,k,seed,min_p);
                 // Reply before decoding: the client handles the token while
                 // the GPUs advance (every sampled token is decoded, as before;
                 // the next command is read once decode returns).

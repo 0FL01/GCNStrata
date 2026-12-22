@@ -155,6 +155,19 @@ for line in sys.stdin:
                 self.assertNotIn('loop', {**timings, **latest})
         self.assertEqual(len(spaces), 9)
 
+    def test_research_ready(self):
+        spaces = set()
+        for loop in ('ready', 'ready-shadow'):
+            with patch.dict(os.environ, {'NEMO_LOOP': loop}):
+                engine = self.start('t2')
+            self.assertTrue(engine.bind_space(bytes(32)))
+            spaces.add(engine._space)
+            self.assertEqual(engine.identity['loop'], loop)
+            loop = json.load(self.request(chat()))['timings']['loop']
+            self.assertEqual((len(loop), loop['think_draws'], loop['proposals'], loop['second_pass_us']), (10, 9, 8, 1000000))
+            self.assertNotIn('rows', loop)
+        self.assertEqual(len(spaces), 2)
+
     def test_research_exit(self):
         spaces = set()
         for spec in ('zero', 'live', 'witness', '0,1,0,0,0,0,0,1', '1,-1,0,0,0,0,0,2.5e-1'):

@@ -1,5 +1,6 @@
 // Block-12 second visit: selection, gate and committed-row accounting.
 #include "../src/nemo/loop.hpp"
+#include "../src/nemo/proposal.hpp"
 #include <cassert>
 #include <cstdio>
 #include <limits>
@@ -20,7 +21,7 @@ template<class F> static bool throws(F f) {
 static void selection() {
     assert(read(nullptr)==Mode::Off);
     for(Mode m:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Deep,Mode::Steady,
-                Mode::Reread})
+                Mode::Reread,Mode::Ready,Mode::ReadyShadow})
         assert(read(label(m))==m);
     assert(read("fixed")==Mode::Fixed);
     for(const char* bad:{"","off","1","Replay","replay "}) assert(throws([&]{ read(bad); }));
@@ -472,8 +473,107 @@ static void rereading() {
     assert(throws([&]{ report(n+1); }));
 }
 
+static void readiness() {
+    using namespace nemo::proposal;
+    // Neither changes the target, so both claim shipped T2's digest.
+    assert(recipe(Mode::Ready)=="12:12:2:1:0.5:steer:-1" && recipe(Mode::ReadyShadow)==recipe(Mode::Ready));
+    assert(proposes(Mode::Ready) && proposes(Mode::ReadyShadow) && !proposes(Mode::Off) && !proposes(Mode::Shadow));
+    const Controls c{1,3,4,5};                            // [ARGS] is 5, EOS 2, 9 and up are text
+    assert(stays(9,c) && stays(5,c) && !stays(1,c) && !stays(2,c) && !stays(3,c) && !stays(4,c));
+    assert(reseed(7,1)!=7 && reseed(7,1)!=reseed(7,2) && reseed(7,1)!=reseed(8,1) && reseed(7,1)==reseed(7,1));
+
+    // A branch that follows script; the draw differs from the first choice at odd.
+    auto run=[&](std::vector<int> script,int odd=-1) {
+        std::vector<int> fed;
+        const Opening o=rehearse(c,42,[&](int id,uint64_t seed) {
+            const int i=int(fed.size());
+            assert(seed==reseed(42,2+i));
+            fed.push_back(id);
+            const int next=i<int(script.size()) ? script[i] : 20;
+            return Choice{next,i==odd ? next+1 : next};
+        });
+        // It starts by ending the thought and feeds back its own choices.
+        assert(o.rows==int(fed.size()) && o.rows<=window && fed[0]==c.close);
+        for(size_t i=1;i<fed.size();++i) assert(fed[i]==o.ids[i-1]);
+        return o;
+    };
+    Opening o=run({4,30,5,31});
+    assert(o.supported && o.size==window && o.rows==window && o.ids[0]==4 && o.ids[3]==31);
+    o=run({4,30,5,2});
+    assert(o.supported && o.size==4 && o.rows==4);        // a whole call inside the window
+    o=run({40,41,4,30,5});
+    assert(o.supported);                                  // text before the call must agree too
+    for(int odd:{0,1,4,window-1}) {
+        o=run({4,30,5,31},odd);
+        assert(!o.supported && o.size==odd && o.rows==odd+1);
+    }
+    assert(!run({40,41,42}).supported);                   // no call in sight
+    assert(!run({4,30,2}).supported); // no arguments marker
+    assert(!run({4,5,2}).supported); // no name
+    assert(!run({40,2}).supported);                       // a final answer
+    assert(!run({1}).supported && !run({3}).supported);   // more thinking
+
+    const Opening call=run({4,30,5,2}), vague=run({4,30,5,2},1);
+    int asked=0, passes=0;
+    auto choose=[&](Audit& a,int id,bool inside,bool act,int other,const Opening& opening) {
+        return decide(id,inside,act,c,a,[&] { ++asked; return other; },[&] { ++passes; return opening; });
+    };
+    Audit a;
+    assert(choose(a,9,false,true,3,call)==9 && !asked);   // actions are never touched
+    for(int id:{1,2,3,4}) assert(choose(a,id,true,true,3,call)==id);
+    assert(!asked && a.draws==4 && !a.proposals);         // nor is a stock end of the thought
+    assert(choose(a,9,true,true,10,call)==9 && asked==1 && !passes);
+    assert(choose(a,9,true,true,3,vague)==9 && passes==1 && a.proposals==1 && !a.supported && a.rows==2);
+    assert(choose(a,9,true,true,3,call)==3 && a.supported==1 && a.accepted==1 && !a.after);
+    // The action itself is a fresh stock draw; the audit only compares it.
+    for(int id:{4,30,5}) assert(choose(a,id,false,true,3,call)==id);
+    assert(!a.compared);
+    choose(a,33,false,true,3,call);
+    assert(a.compared==1 && a.same_tool==1 && !a.same_action && passes==2);
+
+    // Shadow never changes an ID, keeps the first opening and counts what followed.
+    Audit s;
+    const Opening later=run({4,31,5,2});
+    assert(choose(s,9,true,false,3,call)==9);
+    assert(choose(s,9,true,false,3,later)==9 && choose(s,9,true,false,9,later)==9);
+    assert(s.proposals==2 && s.supported==2 && !s.accepted && s.after==3);
+    for(int id:{3,4,30,5,2}) choose(s,id,id==3,false,9,later);
+    assert(s.compared==1 && s.same_tool==1 && s.same_action==1 && s.after==3);
+    choose(s,9,true,false,3,call);                        // the next thought starts over
+    choose(s,4,true,false,9,call);                        // a call that ends it directly
+    choose(s,31,false,false,9,call);
+    assert(s.after==4 && s.compared==2 && s.same_tool==1 && s.same_action==1);
+    choose(s,9,true,false,3,call);
+    choose(s,2,true,false,9,call);                        // ended without any action
+    choose(s,4,false,false,9,call);
+    assert(s.compared==2 && !s.held.supported && s.at==-1);
+
+    // The law: a closing chance p becomes p+(1-p)*p*s, and one stock close is
+    // expected per thought, so proposals average at most 1-p. The slack is about
+    // seven standard deviations. Seeded, not timed.
+    auto lengths=[&](double p,double agree) {
+        auto uniform=[](uint64_t x) { return double(reseed(x,0)>>11)*0x1.0p-53; };
+        Audit law;
+        const int n=20000;
+        uint64_t seed=1;
+        for(int i=0;i<n;++i) for(int id=9;id!=3;) {
+            seed+=2;
+            id=decide(uniform(seed)<p ? 3 : 9,true,true,c,law,
+                [&] { return uniform(reseed(seed,1))<p ? 3 : 9; },
+                [&] { return uniform(reseed(seed,2))<agree ? call : vague; });
+            if(id==3) { law.held={}; law.at=-1; }
+        }
+        assert(law.proposals<1.05*n);
+        return double(law.draws)/n;
+    };
+    for(double agree:{0.,.5,1.}) {
+        const double p=.02, expected=1/(p+(1-p)*p*agree);
+        assert(std::fabs(lengths(p,agree)/expected-1)<.04);
+    }
+}
+
 int main() {
-    steadiness(); rereading();
+    steadiness(); rereading(); readiness();
     selection(); persistence(); turning(); gate(); accounting(); exits(); witness();
     std::puts("NEMO_LOOP selection, one-pass identity, bound, exit corners and exposure accounting hold");
 }

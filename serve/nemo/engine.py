@@ -23,12 +23,16 @@ RAM_FIELDS = ('source', 'lcp', 'installed', 'computed', 'save_us', 'restore_us',
               'bytes', 'budget_evictions', 'expired', 'pressure', 'allocation_failures')
 # Research only (src/nemo/loop.hpp): ambient NEMO_LOOP on a standalone t2 process.
 # production_policy already rejects it for --config. Ratios are parts per million.
-LOOPS = ('shadow', 'replay', 'reroute', 'fixed', 'exit', 'memory', 'deep', 'steady', 'reread')
+LOOPS = ('shadow', 'replay', 'reroute', 'fixed', 'exit', 'memory', 'deep', 'steady', 'reread',
+         'ready', 'ready-shadow')
 LOOP_FIELDS = ('rows', 'output_rows', 'open', 'capped', 'switched', 'mismatched',
                'rel_p50_ppm', 'rel_p90_ppm', 'dose_mean_ppm', 'switch_energy_ppm')
 EXIT_FIELDS = ('familiar_p10_ppm', 'familiar_p50_ppm', 'familiar_p90_ppm', 'familiar_head_ppm',
                'familiar_tail_ppm', 'decisive_p10_ppm', 'decisive_p50_ppm', 'held_gain_ppm', 'route_gain_ppm',
                'activation_rms_ppm', 'routing_rms_ppm', 'total_rms_ppm')
+# ready and ready-shadow (src/nemo/proposal.hpp) act in the sampler and report these instead.
+READY_FIELDS = ('think_draws', 'proposals', 'supported', 'accepted', 'after_support',
+                'compared', 'same_tool', 'same_action', 'second_pass_rows', 'second_pass_us')
 # NEMO_LOOP_EXIT, required by exit alone. Native parses the numbers; READY echoes it.
 EXIT_SPEC = re.compile(r'(?=.{1,80}\Z)(?:zero|live|witness|[0-9.e+-]+(?:,[0-9.e+-]+){7})')
 # Below this common prefix a full P is cheap enough; above it, K sends only the
@@ -323,6 +327,8 @@ class Engine:
     def read_loop(self):
         """Second visits of the committed rows computed since P/K. Once per request."""
         names = LOOP_FIELDS + (EXIT_FIELDS if self.loop == 'exit' else ())
+        if self.loop in ('ready', 'ready-shadow'):
+            names = READY_FIELDS
         fields = self._round_trip(b'L\n', COMMAND_TIMEOUT_S).split()
         if (len(fields) != len(names) + 2 or fields[:2] != ['LOOP', self.loop] or
                 not all(v.isdigit() for v in fields[2:])):
