@@ -46,6 +46,7 @@ std::string layout(Session& s) {
         if(v.substr(0,5)=="NEMO_" && v.substr(0,10)!="NEMO_SNAP_") flags[std::string(v)]=1;
     }
     for(auto& item:flags)o<<'\0'<<item.first;
+    o<<d13::recipe(); // sidecar contents, not just its path; empty by default
     auto str=o.str(); return sha(str.data(),str.size());
 }
 struct Region { void* data; size_t size; };

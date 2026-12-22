@@ -548,6 +548,7 @@ static_assert(sizeof(BatchScratch) <= scratch_words * sizeof(float));
 
 #include "mx_batch.hpp"
 } // namespace moe_detail
+#include "expand.hpp"
 
 struct Dense {
     const void *up, *down;
@@ -590,21 +591,24 @@ struct MoE {
         return out;
     }
     const float *gate, *bias, *norm;
-    const void *compress, *expand, *up, *down, *shared_up, *shared_down;
+    const void *compress, *expand=nullptr, *up, *down, *shared_up, *shared_down;
+    std::unique_ptr<d13::Expand> precise; // lab only, replaces expand
     float *logits, *weights, *z, *h, *rows, *routed, *shared_h;
     int* ids;
     unsigned* counter;
     moe_detail::Packed* packed = nullptr;
     moe_detail::BatchScratch* scratch;
 
-    explicit MoE(Layer& l) {
+    // Target block index; the draft bank has none and is never replaced.
+    explicit MoE(Layer& l, int block=-1) {
         using namespace moe_detail;
         scratch = reinterpret_cast<BatchScratch*>(l.workspace(sizeof(BatchScratch)/sizeof(float)));
         gate = load_gate(l, gate_bf16);
         bias = static_cast<const float*>(l.get("ffn_exp_probs_b"));
         norm = static_cast<const float*>(l.get("moe_up_norm.weight"));
         compress = l.get("moe_down_proj.weight");
-        expand = l.get("moe_up_proj.weight");
+        if (d13::replaces(block)) precise = std::make_unique<d13::Expand>(l, block);
+        else expand = l.get("moe_up_proj.weight");
         up = load_bank(l, "ffn_up_exps.weight");
         down = load_bank(l, "ffn_down_exps.weight");
         shared_up = l.get("ffn_up_shexp.weight");
@@ -619,6 +623,12 @@ struct MoE {
         routed = l.alloc(embed);
         shared_h = l.alloc(hidden);
         packed = reinterpret_cast<Packed*>(l.alloc(picks*hidden/32 * sizeof(Packed)/sizeof(float)));
+    }
+
+    // Every route ends here: decode fork, counterfactual query, prefill tile.
+    void expand_route(const float* in, float* out, int n, hipStream_t s) {
+        if (precise) precise->run(in, out, n, s);
+        else q8_batch(expand, in, out, moe_detail::latent, moe_detail::embed, n, s);
     }
 
     void batch_route(const float* normalized_shortcut, int n, hipStream_t s) {
@@ -641,7 +651,7 @@ struct MoE {
         HIP_OK(hipGetLastError());
 
         // The expert hidden rows are dead; publish the expanded route here.
-        q8_batch(expand, b.z, b.h, latent, embed, n, s);
+        expand_route(b.z, b.h, n, s);
     }
 
     void batch(const float* normalized_shortcut, const float* normalized_ffn, float* y,
@@ -669,7 +679,7 @@ struct MoE {
         project_pair(up, down, ids, z, packed, h, rows, 1, s);
         mix_norm<<<1, 256, 0, s>>>(rows, weights, norm, z);
         HIP_OK(hipGetLastError());
-        q8(expand, z, routed, latent, embed, s);
+        expand_route(z, routed, 1, s);
     }
 
     // A concurrent route is consumed only by add_route.

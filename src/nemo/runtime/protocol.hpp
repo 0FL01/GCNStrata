@@ -41,7 +41,19 @@ bool number(std::istringstream& in, T& value) {
 #include "../ram_cache.hpp"
 #include "../command_input.hpp"
 #include "sharpen.hpp"
+template<class F> void each_expand(Session& session, F fn) {
+    for (auto& stage:session.stages) for (auto& b:stage->blocks)
+        if (b->moe && b->moe->precise) fn(*b->moe->precise);
+}
 void serve(Session& session) {
+    // Lab target: all blocks or none, and no audit of the warm-up tokens. READY
+    // stays the qualified string; clients use F to verify the active target.
+    size_t precise=0;
+    each_expand(session,[&](d13::Expand& e) {
+        ++precise;
+        if (e.audit) e.audit->stats={};
+    });
+    if (precise!=(d13::options().path ? d13::blocks.size() : 0)) throw std::runtime_error("incomplete D13 target");
     RamCache ram(session);
     d12::Sharpen sharp;
     // A D10 binary ignores unknown environment options. Require the exact
@@ -85,6 +97,23 @@ void serve(Session& session) {
                      <<' '<<long(ram.save_ms*1000)<<' '<<long(ram.restore_ms*1000)<<' '<<long(replay_ms*1000)
                      <<' '<<ram.used<<' '<<ram.evicted<<' '<<ram.expired<<' '<<ram.pressure<<' '<<ram.alloc_failures<<std::endl;
             continue;
+        }
+        // F: active target and call counts. F <block>: numerical audit.
+        if (cmd=="F" && precise) {
+            int block=-1;
+            std::string reply;
+            if (end(in)) {
+                uint64_t single=0, batch=0;
+                each_expand(session,[&](d13::Expand& e){single+=e.single; batch+=e.batch;});
+                const auto& o=d13::options();
+                reply=std::string("D13 ")+(o.dot2?"dot2":"fma")+" blocks="+std::to_string(precise)+" single="+std::to_string(single)+
+                      " batch="+std::to_string(batch)+" audit="+(o.audit?"1":"0")+" sha="+d13::sidecar().sha.substr(0,16);
+            } else if (number(in,block) && end(in))
+                each_expand(session,[&](d13::Expand& e){if (e.block==block) reply=e.report();});
+            if (!reply.empty()) {
+                std::cout<<reply<<std::endl;
+                continue;
+            }
         }
         if (cmd=="N") {
             std::string space;
@@ -255,5 +284,6 @@ void serve(Session& session) {
         }
         std::cout<<"ERR invalid command or context"<<std::endl;
     }
+    each_expand(session,[](d13::Expand& e){std::cerr<<e.report()<<'\n';});
 }
 } // namespace nemo

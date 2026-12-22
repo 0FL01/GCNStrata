@@ -42,6 +42,8 @@ std::string state_digest(bool draft_only=false) {
             const int age=think_phase();
             add(&age,sizeof(age));
         }
+        // A different numerical target never matches a stock digest.
+        if(const auto recipe=d13::recipe();!recipe.empty()) add(recipe.c_str(),recipe.size()+1);
         history([&](Span h){device(h.ptr,h.count*sizeof(float));});
         for (auto& stage:stages) {
             stage->select();

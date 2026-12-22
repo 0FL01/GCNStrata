@@ -103,7 +103,7 @@ struct Block {
             if (spec.mixer==architecture::Mixer::DSA) dsa=std::make_unique<TargetDSA>(l);
             else gdp=std::make_unique<GDP>(l);
             if (spec.moe) {
-                moe=std::make_unique<MoE>(l);
+                moe=std::make_unique<MoE>(l,i);
                 sc_read=wide_read(l,"moe_sc_read.weight"); sc_gain=l.f32("moe_sc_norm.weight");
             }
         }
