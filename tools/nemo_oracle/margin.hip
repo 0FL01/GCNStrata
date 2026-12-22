@@ -42,6 +42,17 @@ static void check_unit(nemo::SplitHead& head) {
         if(u::pick(head.unit,0)>=0 || u::pick(head.unit,1.-0x1p-53)>=0)
             throw std::runtime_error("unguarded CDF boundary");
     }
+    // A non-negligible CDF on both sides of a single interior maximum.
+    // Ties or -256/+256 contrasts alone miss a broken prefix accumulator.
+    for(int d=0;d<4;++d) {
+        std::fill(logits.begin(),logits.end(),-256.f);
+        const int start=(d+1)*head.rows-u::size;
+        for(int i:{0,63,255}) logits[start+i]=0.f;
+        logits[start+64]=1.f;
+        if(project()!=start+64 || !head.current || head.unit[start/u::size].before!=2. ||
+           u::pick(head.unit,.25)>=0 || u::pick(head.unit,.5)!=start+64 || u::pick(head.unit,.95)>=0)
+            throw std::runtime_error("incorrect interior unit interval");
+    }
     if(direct<1000 || deferred<1000) throw std::runtime_error("missing draw coverage");
     for(float special:{std::numeric_limits<float>::denorm_min(),257.f,-257.f,
                        std::numeric_limits<float>::infinity(),std::numeric_limits<float>::quiet_NaN()}) {
