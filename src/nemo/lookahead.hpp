@@ -64,7 +64,7 @@ struct Lookahead {
     // pair already overlaps; one more stream could share a hardware queue
     // with the first. Appends stay on the private stream: prefill overlaps.
     // Each step or step+chain ends in project(), which drains lead() before stage 0 runs.
-    bool paired() const { return !trace && draft_head && owner.fork && mtp.front; }
+    bool paired() const { return !trace && draft_head && owner.fork && overlap_draft(); }
     hipStream_t lead() const { return paired() ? owner.stream : stream; }
     Fork* side() const { return paired() ? owner.fork.get() : nullptr; }
     void prepare(const float* hidden,const int* ids,int n,hipStream_t s) {
