@@ -19,7 +19,8 @@ template<class F> static bool throws(F f) {
 
 static void selection() {
     assert(read(nullptr)==Mode::Off);
-    for(Mode m:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory}) assert(read(label(m))==m);
+    for(Mode m:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Evidence})
+        assert(read(label(m))==m);
     assert(read("fixed")==Mode::Fixed);
     for(const char* bad:{"","off","1","Replay","replay "}) assert(throws([&]{ read(bad); }));
     // Shadow claims T1's digest; the others share it with nothing.
@@ -28,6 +29,78 @@ static void selection() {
     assert(recipe(Mode::Replay)!=recipe(Mode::Reroute));
     assert(recipe(Mode::Fixed)=="12:12:2:1:0.5:held1:steer:-1"); // neither T1's nor T2's
     assert(recipe(Mode::Memory)=="12:12:2:1:0.5:held1:memory1:steer:-1");
+    assert(recipe(Mode::Evidence)=="12:12:2:1:0.5:evidence1:8:steer:-1");
+}
+
+// 6 is [/INST], 7 and 8 delimit a tool result.
+struct Turns : Ids { int results=7, results_end=8, user=6; };
+static void results() {
+    const Turns ids{};
+    std::vector<int> all;
+    std::vector<char> live;                              // as decode would see it, ID by ID
+    Evidence e;
+    auto put=[&](int id) { all.push_back(id); e.read(ids,id); live.push_back(e.repeated(int(all.size())-1)); };
+    auto text=[&](int which,int n) { for(int i=0;i<n;++i) put(1000+which*1000000+i); };
+    auto think=[&] { put(1); text(90,100); put(3); };
+    auto call=[&] { put(4); text(91,5); put(2); };
+    auto result=[&](int which,int n) { put(7); text(which,n); put(8); };
+    auto repeated=[&] { const bool now=live.back(); think(); call(); return now; };
+
+    text(0,50); put(6); assert(!repeated());             // no result yet
+    result(1,200); assert(!repeated());                  // a new one
+    result(1,200); assert(repeated());                   // the same again, whatever it says
+    put(7); text(1,200); text(2,20); put(8); assert(repeated());   // with a new tail
+    put(7); text(1,50); text(3,200); put(8); assert(!repeated());  // mostly new
+    put(7); text(4,3); put(8); assert(!repeated());      // short status lines compare whole
+    put(7); text(4,3); put(8); assert(repeated());
+    put(7); text(4,2); put(77); put(8); assert(!repeated());       // exactly half is still new
+    result(5,0); assert(!repeated());                    // so does silence
+    result(5,0); assert(repeated());
+    result(1,200); result(6,500); assert(!repeated());   // parallel calls: one of them is news,
+    result(7,500); result(1,200); assert(!repeated());   // in either order
+    result(6,500); result(7,500); assert(repeated());
+    put(4); text(8,300); put(2); result(8,300); assert(repeated()); // the model's own words
+    result(9,40000); assert(!repeated());                // the table grows
+    result(9,40000); result(1,200); assert(repeated());
+    put(1); put(7); text(10,300); put(8); put(6); put(3); // controls inside a thought mean nothing
+    assert(live.back());
+    text(11,20); put(6); assert(!repeated());            // a user message is news
+    result(1,200); assert(repeated());
+
+    // A tile looks a position up after later IDs were read; it must find what
+    // decode found. Constant within a thought.
+    int age=0;
+    for(size_t i=0;i<all.size();++i) {
+        age=ids.age(age,all[i]);
+        assert(e.repeated(int(i))==bool(live[i]));
+        if(age) assert(live[i]==live[i-1]);
+    }
+    const auto marks=e.boundaries();
+    e.reset(); assert(!e.size() && !e.repeated(1<<30));  // a rewind reads the IDs again
+    for(int id:all) e.read(ids,id);
+    assert(e.boundaries().size()==marks.size());
+    for(size_t i=0;i<marks.size();++i) {
+        const auto &a=marks[i], &b=e.boundaries()[i];
+        assert(a.from==b.from && a.repeated==b.repeated && a.seen==b.seen && a.total==b.total);
+    }
+
+    std::vector<Visit> visits;
+    age=0;
+    for(size_t i=0;i<all.size();++i) {
+        age=ids.age(age,all[i]);
+        if(age<=hold) visits.push_back({0,0,0,0});
+        else if(live[i]) visits.push_back({age,capped,0,0});
+        else visits.push_back({age,0,.04f,.02f});
+    }
+    const Summary x=summarize(ids,all,visits,0,int(all.size()));
+    assert(!x.mismatched && x.open && x.capped && x.open+x.capped==x.rows);
+    assert(!misplaced(ids,all,visits,0));
+    const int from=int(all.size())-20;                   // inside the last thought, prefix reused
+    std::vector<Visit> tail(visits.begin()+from,visits.end());
+    assert(tail[0].flags==capped && !misplaced(ids,all,tail,from));
+    tail[0].flags=0;
+    assert(misplaced(ids,all,tail,from)==1);
+    assert(throws([&]{ misplaced(ids,all,tail,from+1); }));
 }
 
 static void turning() {
@@ -171,6 +244,6 @@ static void exits() {
 }
 
 int main() {
-    selection(); turning(); gate(); accounting(); exits();
+    selection(); results(); turning(); gate(); accounting(); exits();
     std::puts("NEMO_LOOP selection, one-pass identity, bound, exit corners and exposure accounting hold");
 }

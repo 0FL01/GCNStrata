@@ -38,7 +38,8 @@ struct Session : CommittedState, SpeculativeSlots {
     // Immutable for the entire graph, including every RAM donor.
     const Profile profile=read_profile();
     // Research refinement of t2 only: fixed holds the route of its probe, memory
-    // also changes its input, exit evaluates it both ways, the others replace it.
+    // also changes its input, exit evaluates it both ways, evidence drops it for
+    // thoughts after a repeated tool result, the others replace it.
     const loop::Mode loop_mode=loop::read(std::getenv("NEMO_LOOP"));
     const loop::Exit loop_exit=loop::read_exit(loop_mode,std::getenv("NEMO_LOOP_EXIT"));
     std::string digest_recipe;
@@ -61,9 +62,15 @@ struct Session : CommittedState, SpeculativeSlots {
             digest_recipe+=":route-ramp1:"+sha;
         }
         const bool probe=t2 && (loop_mode==loop::Mode::Off || loop_mode==loop::Mode::Fixed ||
-                                loop_mode==loop::Mode::Exit || loop_mode==loop::Mode::Memory);
+                                loop_mode==loop::Mode::Exit || loop_mode==loop::Mode::Memory ||
+                                loop_mode==loop::Mode::Evidence);
         stages[1]->configure_depth(delta.data(),probe);
         stages[1]->configure_loop(loop_mode,loop_exit,ctx);
+        if(loop_mode==loop::Mode::Evidence) {
+            if(ids.results<0 || ids.results_end<0 || ids.user<0)
+                throw std::runtime_error("NEMO_LOOP=evidence requires tool result controls");
+            stages[1]->evidence=&evidence;
+        }
     }
     int ctx;
     std::array<std::unique_ptr<Stage>,4> stages;
@@ -186,7 +193,19 @@ struct Session : CommittedState, SpeculativeSlots {
         while(phase_prefix<tokens.size()) phase=ids.age(phase,tokens[phase_prefix++]);
         return phase;
     }
+    // Same lifetime as phase, but it must include the IDs about to run: call it
+    // before any stage starts. Repeating a call for the same IDs does nothing.
+    loop::Evidence evidence;
+    void track(const int* ids,int count) {
+        if(loop_mode!=loop::Mode::Evidence) return;
+        const auto& controls=stages[1]->global.model.think;
+        const size_t base=tokens.size();
+        if(evidence.size()>base+count) throw std::runtime_error("stale tool evidence");
+        while(evidence.size()<base) evidence.read(controls,tokens[evidence.size()]);
+        while(evidence.size()<base+count) evidence.read(controls,ids[evidence.size()-base]);
+    }
     void discard() {
+        evidence.reset();
         phase_prefix=0;
         phase=0;
         if (pipe3) for (int d=0;d<3;++d) stages[d]->flush_spec();
