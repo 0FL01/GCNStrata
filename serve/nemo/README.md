@@ -54,8 +54,21 @@ options, not part of this qualification. The MI50 plan requires an explicit
 `profile` in production JSON, even when off. For standalone
 runs use `--decode-plan mi50`. The plan is process-wide and independent of
 `profile`. Never export `NEMO_DECODE_PLAN`: only the child receives it for
-`mi50`. Startup then requires `READY mi50` or `READY <profile> mi50`, and
-`/health` and the `engine` object in `/metrics` report `"decode_plan": "mi50"`.
+`mi50`. Startup in this revision requires `READY mi50 h5mx1` or
+`READY <profile> mi50 h5mx1`. Never mix an older MI50 adapter and this ELF.
+`/health` and the `engine` object in `/metrics` report `"decode_plan": "mi50"`
+and `"weight_layout": "h5mx1"`. The stock plan retains the previous layout.
+
+H5MX1 is a lossless device representation, **not** a new GGUF. Only the
+MI50 plan uses it. At load time each MXFP4 bank is split into unchanged
+16-byte payloads and E8M0 scales. Up packs a positive row minimum and 24
+2-bit offsets into 8 bytes. Down packs four 64-lane mask pairs per 256 blocks
+(base 119, MTP 120); outliers and marker collisions use a 256-byte escape.
+All payloads and reconstructed scale bits are checked before serving. The
+adapter requires the original pinned H5. No offline converter, sidecar or
+writable model mapping is needed. GPU 0 gathers target embedding rows from
+the same read-only host mapping as MTP into its own pinned tile; production
+still requires `NEMO_LOCK_EMBED=1`. All expert banks stay resident on GPU.
 
 The MI50 plan overlaps the sparse DSA index path with K/V/Q projection
 on the existing MoE fork and stages per-head GDP inputs in shared memory.

@@ -81,7 +81,7 @@ class Engine:
             os.set_blocking(self.proc.stdout.fileno(), False)
             ready = 'READY' if profile == 'off' else f'READY {profile}'
             if decode_plan != 'stock':
-                ready += f' {decode_plan}'
+                ready += f' {decode_plan} h5mx1'
             if self._round_trip(b'', STARTUP_TIMEOUT_S) != ready + '\n':
                 raise EngineError()
         except BaseException:
@@ -100,6 +100,7 @@ class Engine:
             identity.update(model_sha256=H5_SHA256, steering_sha256=STEERING_SHA256)
         if self._decode_plan != 'stock':
             identity['decode_plan'] = self._decode_plan
+            identity['weight_layout'] = 'h5mx1'
             identity['model_sha256'] = H5_SHA256
         return identity
 

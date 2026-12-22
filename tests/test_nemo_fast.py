@@ -70,17 +70,18 @@ class DecodePlanTests(unittest.TestCase):
             stock, env = self.start(ready + '\n', **options)
             self.assertNotIn('NEMO_DECODE_PLAN', env)
             self.assertEqual(stock.identity, expected)
-            fast, env = self.start(ready + ' mi50\n', decode_plan='mi50', **options)
+            fast, env = self.start(ready + ' mi50 h5mx1\n', decode_plan='mi50', **options)
             self.assertEqual(env['NEMO_DECODE_PLAN'], 'mi50')
             self.assertEqual(env.get('NEMO_PROFILE', 'off'), profile)
-            self.assertEqual(fast.identity, expected | {'decode_plan': 'mi50', 'model_sha256': H5_SHA256})
+            self.assertEqual(fast.identity, expected | {'decode_plan': 'mi50', 'weight_layout': 'h5mx1', 'model_sha256': H5_SHA256})
             with patch('http.server.ThreadingHTTPServer.__init__', return_value=None):
                 server = service.StrataServer(('', 0), fast, None, 'fixture')
             self.assertEqual(server.health()['decode_plan'], 'mi50')
+            self.assertEqual(server.health()['weight_layout'], 'h5mx1')
             self.assertEqual(server.metrics()['engine']['decode_plan'], 'mi50')
 
     def test_exact_handshake(self):
-        for reply in ('READY\n', 'READY off mi50\n', 'READY MI50\n', 'READY mi50 \n'):
+        for reply in ('READY mi50\n', 'READY mi50 h5mx2\n', 'READY\n', 'READY off mi50\n', 'READY MI50\n', 'READY mi50 \n'):
             with self.subTest(reply=reply), self.assertRaises(EngineError):
                 self.start(reply, decode_plan='mi50')
         with self.assertRaises(EngineError):

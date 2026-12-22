@@ -162,18 +162,96 @@ mx_ws_down(const void* __restrict__ weights, const unsigned* __restrict__ tiles,
     }
 }
 
-void mx_batch_pair(const void* up, const void* down, BatchScratch& b, int n, hipStream_t s) {
+// mx_ws_up / mx_ws_down with plane exponents (mx_planes.hpp). Same tiles,
+// workgroups and token loop; only the block scales are loaded differently.
+template<bool Up>
+__global__ void __launch_bounds__(Up ? 128 : mx_down_threads)
+mx_ws_planes(const Words* __restrict__ bank, const unsigned char* __restrict__ raw, const unsigned* __restrict__ tiles,
+             const int* __restrict__ counts, const int* __restrict__ order, const Packed* __restrict__ packed,
+             float* __restrict__ y, unsigned bias) {
+    constexpr int threads = Up ? 128 : mx_down_threads;
+    constexpr int rows = Up ? hidden : latent, lanes = Up ? 8 : 64, blocks = (Up ? latent : hidden)/32;
+    constexpr int J = blocks/lanes, tile_rows = 2*threads/lanes;
+    const unsigned tile = uniform_load(&tiles[blockIdx.y]);
+    if (tile == ~0u) return;
+    const int live = counts[blockIdx.y];
+    const int first = tile & ((1u << offset_bits)-1);
+    const int expert = tile >> offset_bits;
+    const int lane = threadIdx.x % lanes;
+    const int row = blockIdx.x*tile_rows + 2*(threadIdx.x/lanes);
+    const int base = (expert*rows + row)*blocks;
+    const int wave = blockIdx.x*(threads/64) + __builtin_amdgcn_readfirstlane(threadIdx.x / 64);
+    using Panel = ActivationRow<blocks>;
+    const auto planes = wave_planes<Up>(bank, expert*mx_planes::Shape<Up>::waves + wave);
+    Words w[J][2];
+#pragma unroll
+    for (int j = 0; j < J; ++j)
+#pragma unroll
+        for (int r = 0; r < 2; ++r) w[j][r] = bank[base + lane + j*lanes + r*blocks];
+    float scale[J][2];
+    wave_scales<Up>(planes, raw, threadIdx.x % 64, bias, scale);
+    unsigned q[J][2][8];
+#pragma unroll
+    for (int j = 0; j < J; ++j)
+#pragma unroll
+        for (int r = 0; r < 2; ++r)
+#pragma unroll
+            for (int k = 0; k < 8; ++k) q[j][r][k] = mx_single::unpack(w[j][r][k&3] >> (k >= 4 ? 4 : 0));
+    const Panel* x = reinterpret_cast<const Panel*>(packed);
+#pragma unroll 1
+    for (int p = 0; p < live; ++p) {
+        const int slot = order[first+p];
+        const Panel& a = x[Up ? slot/picks : slot];
+        float v[2] = {};
+#pragma unroll
+        for (int j = 0; j < J; ++j) {
+            const int b = lane + j*lanes;
+            Words digit[4];
+#pragma unroll
+            for (int d = 0; d < 4; ++d) digit[d] = a.digit[d][b];
+            const float factor = a.scale[b];
+#pragma unroll
+            for (int r = 0; r < 2; ++r) {
+                int hi = 0, lo = 0;
+#pragma unroll
+                for (int k = 0; k < 8; ++k) {
+                    hi = __builtin_amdgcn_sdot4(q[j][r][k], digit[k/4][k&3], hi, false);
+                    lo = __builtin_amdgcn_sdot4(q[j][r][k], digit[2+k/4][k&3], lo, false);
+                }
+                float dot = float(hi*254 + lo) * factor;
+                v[r] += scale[j][r] * (0.5f * dot);
+            }
+        }
+#pragma unroll
+        for (int r = 0; r < 2; ++r) {
+            float sum = mx_single::reduce<lanes>(v[r]);
+            if (!lane) y[slot*rows + row+r] = Up ? activate(sum) : sum;
+        }
+    }
+}
+
+template<bool Up>
+void launch_ws_planes(const MxBank& w, BatchScratch& b, float* y, int glimit, hipStream_t s) {
+    constexpr int threads = Up ? 128 : mx_down_threads;
+    constexpr int tiles = Up ? hidden/32 : latent/mx_down_rows;
+    mx_ws_planes<Up><<<dim3(tiles, glimit), threads, 0, s>>>(static_cast<const Words*>(w.data), w.raw,
+        b.group_tiles, b.group_counts, b.group_order, b.packed, y, w.bias);
+}
+
+void mx_batch_pair(const MxBank& up, const MxBank& down, BatchScratch& b, int n, hipStream_t s) {
     const int count = n*picks;
     pack<latent/32><<<n*latent/64, 64, 0, s>>>(b.z, b.packed);
     HIP_OK(hipGetLastError());
     const int glimit = group_bound(count);
     mx_group_tiles<<<1, experts, 0, s>>>(b.ids, b.group_order, b.group_tiles, b.group_counts, count, glimit);
     HIP_OK(hipGetLastError());
-    mx_ws_up<<<dim3(hidden/32, glimit), 128, 0, s>>>(up, b.group_tiles, b.group_counts, b.group_order, b.packed, b.h);
+    if (up.raw) launch_ws_planes<true>(up, b, b.h, glimit, s);
+    else mx_ws_up<<<dim3(hidden/32, glimit), 128, 0, s>>>(up.data, b.group_tiles, b.group_counts, b.group_order, b.packed, b.h);
     HIP_OK(hipGetLastError());
     pack<hidden/32><<<count*hidden/64, 64, 0, s>>>(b.h, b.packed);
     HIP_OK(hipGetLastError());
-    mx_ws_down<<<dim3(latent/mx_down_rows, glimit), mx_down_threads, 0, s>>>(
-        down, b.group_tiles, b.group_counts, b.group_order, b.packed, b.rows);
+    if (down.raw) launch_ws_planes<false>(down, b, b.rows, glimit, s);
+    else mx_ws_down<<<dim3(latent/mx_down_rows, glimit), mx_down_threads, 0, s>>>(
+        down.data, b.group_tiles, b.group_counts, b.group_order, b.packed, b.rows);
     HIP_OK(hipGetLastError());
 }
