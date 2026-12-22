@@ -262,6 +262,19 @@ void serve(Session& session) {
                 continue;
             }
         }
+        // Lab only (Q is shutdown). decode() joined its tasks, so the proposals and
+        // the last draft receipt are settled host memory: no device call, no state change.
+        if (state_test && cmd=="SP" && end(in) && prompt_ready && session.draft_head) {
+            const auto& head=*session.draft_head;
+            std::cout<<"SP "<<session.tokens.size()<<' '<<session.tentative<<' '<<session.tentative2<<' '<<session.sibling
+                     <<' '<<session.check_next<<' '<<session.observed<<' '<<head.foreign<<' '<<session.checks<<' '<<session.dis
+                     <<' '<<session.wins<<' '<<session.kept<<' '<<session.copies;
+            // The shard receipts can be uninitialized on a fresh P; never read them.
+            uint32_t bits;
+            std::memcpy(&bits,&head.gap,sizeof(bits));
+            std::cout<<' '<<bits<<std::endl;
+            continue;
+        }
         std::cout<<"ERR invalid command or context"<<std::endl;
     }
 }
