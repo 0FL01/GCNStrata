@@ -19,6 +19,7 @@
 #include <chrono>
 #include <climits>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -47,6 +48,15 @@ inline bool mi50_plan() {
         if(name=="stock") return false;
         if(name=="mi50") return true;
         throw std::runtime_error("invalid NEMO_DECODE_PLAN");
+    }();
+    return enabled;
+}
+inline bool d13_relay() {
+    static const bool enabled=[] {
+        const char* p=std::getenv("NEMO_D13_RELAY");
+        if (!p) return false;
+        if (p[0]=='1' && !p[1]) return true;
+        throw std::runtime_error("invalid NEMO_D13_RELAY");
     }();
     return enabled;
 }

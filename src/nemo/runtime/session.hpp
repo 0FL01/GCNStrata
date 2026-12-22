@@ -73,6 +73,11 @@ struct Session : CommittedState, SpeculativeSlots {
     int early_anchor=0;
     PromptAnchors anchors;
     explicit Session(Model& m, int cap): ctx(cap), args_id(m.args_token()),inst_end(m.inst_end()),tool_end(m.tool_end()) {
+        if (d13_relay()) {
+            if (!mi50_plan()) throw std::runtime_error("NEMO_D13_RELAY requires NEMO_DECODE_PLAN=mi50");
+            if (!split_head) throw std::runtime_error("NEMO_D13_RELAY requires the split head");
+            if (!use_mtp) throw std::runtime_error("NEMO_D13_RELAY requires NEMO_MTP");
+        }
         if (std::getenv("NEMO_CHUNK")) chunk=std::stoi(std::getenv("NEMO_CHUNK"));
         if (chunk<1 || chunk>16384) throw std::runtime_error("invalid NEMO_CHUNK");
         if (std::getenv("NEMO_MICRO")) micro=std::stoi(std::getenv("NEMO_MICRO"));
@@ -223,6 +228,7 @@ struct Session : CommittedState, SpeculativeSlots {
         for (int i=0;i<4;++i) decode(sample(0,1,0,7,0),false);
         rewind(0);
         if (draft) { draft->reset_policy(); draft->attempts=draft->accepted=0; }
+        if (draft_head) draft_head->reset_stats();
     }
     int begin_prompt(const Tokens& ids) {
         int common=int(std::mismatch(tokens.begin(),tokens.end(),ids.begin(),ids.end()).first-tokens.begin());

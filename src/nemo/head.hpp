@@ -233,6 +233,265 @@ template<int Size> __global__ void finish_pair(const float* raw,const Best* part
     if(!t){ result[0]=first; result[1]=next; }
 }
 }
+// Opt-in D13 restart draft head (NEMO_D13_RELAY=1 on mi50):
+// Collapses both 65,536-row quarters per GPU (Q0+Q1 on GPU 0, Q2+Q3 on GPU 3)
+// into one Q8 projection with fused 16-row CTA top-1/top-2 reduction, one
+// 4-wave finalizer writing directly to coherent host memory, and a GPU-0
+// compute relay + cross-device event instead of SDMA bounces.
+namespace draft_relay {
+using U2 = unsigned __attribute__((ext_vector_type(2)));
+using U4 = unsigned __attribute__((ext_vector_type(4)));
+static_assert(sizeof(top_detail::Best) == sizeof(U2) && alignof(top_detail::Best) == 4);
+static_assert(offsetof(top_detail::Best, score) == 0 && offsetof(top_detail::Best, id) == 4);
+static_assert(sizeof(U4) == 2 * sizeof(top_detail::Best));
+
+struct Top2 { float s0; int i0; float s1; int i1; };
+
+__device__ __forceinline__ bool wins(float a_score, int a_id, float b_score, int b_id) {
+    return bool((a_score > b_score) | ((a_score == b_score) & (a_id < b_id)));
+}
+
+// Branchless value-returning top-2 update (no struct references or private allocas).
+__device__ __forceinline__ Top2 push_top2(Top2 p, float s, int id) {
+    const bool gt0 = wins(s, id, p.s0, p.i0);
+    const bool gt1 = wins(s, id, p.s1, p.i1);
+    return {gt0 ? s : p.s0,
+            gt0 ? id : p.i0,
+            gt0 ? p.s0 : (gt1 ? s : p.s1),
+            gt0 ? p.i0 : (gt1 ? id : p.i1)};
+}
+
+template<int N, int QuarterRows, bool PairOut>
+__global__ void __launch_bounds__(256)
+streamed_pair_top(const plane_detail::Pair* __restrict__ q0, const uint32_t* __restrict__ d0,
+                  const plane_detail::Pair* __restrict__ q1, const uint32_t* __restrict__ d1,
+                  const plane_detail::Inputs* __restrict__ x, void* __restrict__ out) {
+    using namespace plane_detail;
+    static_assert(N == 384 && QuarterRows % 16 == 0);
+    constexpr int qblocks = QuarterRows / 16;
+    __shared__ float sh_s[PairOut ? 8 : 4];
+    __shared__ int sh_i[PairOut ? 8 : 4];
+    const int blk = blockIdx.x;
+    const bool hi = blk >= qblocks;
+    const int wave = __builtin_amdgcn_readfirstlane(int(threadIdx.x >> 6));
+    const int lane = threadIdx.x & 63;
+    const int local_row = (hi ? blk - qblocks : blk) * 16 + 4 * wave;
+    const Pair* q = (hi ? q1 : q0) + (local_row / 2) * N;
+    const uint32_t* d = (hi ? d1 : d0) + (local_row / 2) * (N / 4);
+    float acc[4] = {};
+    Stripe current = fetch_stripe<N>(q, d, x, lane);
+#pragma unroll
+    for (int k = 0; k < N; k += 64) {
+        Stripe next;
+        if (k + 64 < N) next = fetch_stripe<N>(q, d, x, lane + k + 64);
+        __builtin_amdgcn_sched_barrier(0);
+        float dot[4] = {};
+#pragma unroll
+        for (int j = 0; j < 8; ++j) {
+#pragma unroll
+            for (int r = 0; r < 4; ++r)
+                dot[r] = fmaf(float(current.v[r][j]), current.a[j], dot[r]);
+        }
+#pragma unroll
+        for (int r = 0; r < 4; ++r)
+            acc[r] = fmaf(__half2float(current.scale[r]), dot[r], acc[r]);
+        if (k + 128 < N) __builtin_amdgcn_sched_barrier(0);
+        if (k + 64 < N) current = next;
+    }
+#pragma unroll
+    for (int r = 0; r < 4; ++r) acc[r] = reduce_first(acc[r]);
+    __builtin_amdgcn_sched_barrier(0);
+    if (!lane) {
+        const int base = blk * 16 + 4 * wave;
+        if constexpr (PairOut) {
+            Top2 p{-__builtin_inff(), vocab, -__builtin_inff(), vocab};
+#pragma unroll
+            for (int r = 0; r < 4; ++r) {
+                const float v = acc[r];
+                const bool ok = isfinite(v);
+                p = push_top2(p, ok ? v : __builtin_inff(), ok ? (base + r) : -1);
+            }
+            sh_s[wave] = p.s0;
+            sh_i[wave] = p.i0;
+            sh_s[wave + 4] = p.s1;
+            sh_i[wave + 4] = p.i1;
+        } else {
+            float s0 = -__builtin_inff();
+            int i0 = vocab;
+#pragma unroll
+            for (int r = 0; r < 4; ++r) {
+                const float v = acc[r];
+                const bool ok = isfinite(v);
+                const float cs = ok ? v : __builtin_inff();
+                const int ci = ok ? (base + r) : -1;
+                const bool take = wins(cs, ci, s0, i0);
+                s0 = take ? cs : s0;
+                i0 = take ? ci : i0;
+            }
+            sh_s[wave] = s0;
+            sh_i[wave] = i0;
+        }
+    }
+    __syncthreads();
+    if (!threadIdx.x) {
+        if constexpr (PairOut) {
+            Top2 p{sh_s[0], sh_i[0], sh_s[4], sh_i[4]};
+#pragma unroll
+            for (int w = 1; w < 4; ++w) {
+                p = push_top2(p, sh_s[w], sh_i[w]);
+                p = push_top2(p, sh_s[w + 4], sh_i[w + 4]);
+            }
+            static_cast<U4*>(out)[blk] = U4{
+                __float_as_uint(p.s0), unsigned(p.i0),
+                __float_as_uint(p.s1), unsigned(p.i1)};
+        } else {
+            float s0 = sh_s[0];
+            int i0 = sh_i[0];
+#pragma unroll
+            for (int w = 1; w < 4; ++w) {
+                const float cs = sh_s[w];
+                const int ci = sh_i[w];
+                const bool take = wins(cs, ci, s0, i0);
+                s0 = take ? cs : s0;
+                i0 = take ? ci : i0;
+            }
+            static_cast<U2*>(out)[blk] = U2{__float_as_uint(s0), unsigned(i0)};
+        }
+    }
+}
+
+template<int Blocks, bool PairOut>
+__global__ void __launch_bounds__(256)
+finish_cta(const void* __restrict__ in, void* __restrict__ out) {
+    static_assert(Blocks % 256 == 0);
+    __shared__ float sh_s[PairOut ? 8 : 4];
+    __shared__ int sh_i[PairOut ? 8 : 4];
+    const int t = threadIdx.x, lane = t & 63, wave = t >> 6;
+    if constexpr (PairOut) {
+        Top2 p{-__builtin_inff(), vocab, -__builtin_inff(), vocab};
+        const auto* pairs = static_cast<const U4*>(in);
+#pragma unroll 4
+        for (int i = t; i < Blocks; i += 256) {
+            const U4 raw = pairs[i];
+            p = push_top2(p, __uint_as_float(raw[0]), int(raw[1]));
+            p = push_top2(p, __uint_as_float(raw[2]), int(raw[3]));
+        }
+#pragma unroll
+        for (int d = 32; d; d >>= 1) {
+            const float as = __shfl_xor(p.s0, d, 64);
+            const int ai = __shfl_xor(p.i0, d, 64);
+            const float bs = __shfl_xor(p.s1, d, 64);
+            const int bi = __shfl_xor(p.i1, d, 64);
+            p = push_top2(p, as, ai);
+            p = push_top2(p, bs, bi);
+        }
+        if (!lane) {
+            sh_s[wave] = p.s0;
+            sh_i[wave] = p.i0;
+            sh_s[wave + 4] = p.s1;
+            sh_i[wave + 4] = p.i1;
+        }
+    } else {
+        float s0 = -__builtin_inff();
+        int i0 = vocab;
+        const auto* items = static_cast<const U2*>(in);
+#pragma unroll 4
+        for (int i = t; i < Blocks; i += 256) {
+            const U2 raw = items[i];
+            const float cs = __uint_as_float(raw[0]);
+            const int ci = int(raw[1]);
+            const bool take = wins(cs, ci, s0, i0);
+            s0 = take ? cs : s0;
+            i0 = take ? ci : i0;
+        }
+#pragma unroll
+        for (int d = 32; d; d >>= 1) {
+            const float cs = __shfl_xor(s0, d, 64);
+            const int ci = __shfl_xor(i0, d, 64);
+            const bool take = wins(cs, ci, s0, i0);
+            s0 = take ? cs : s0;
+            i0 = take ? ci : i0;
+        }
+        if (!lane) {
+            sh_s[wave] = s0;
+            sh_i[wave] = i0;
+        }
+    }
+    __syncthreads();
+    if (!t) {
+        if constexpr (PairOut) {
+            Top2 r{sh_s[0], sh_i[0], sh_s[4], sh_i[4]};
+#pragma unroll
+            for (int w = 1; w < 4; ++w) {
+                r = push_top2(r, sh_s[w], sh_i[w]);
+                r = push_top2(r, sh_s[w + 4], sh_i[w + 4]);
+            }
+            *static_cast<U4*>(out) = U4{
+                __float_as_uint(r.s0), unsigned(r.i0),
+                __float_as_uint(r.s1), unsigned(r.i1)};
+        } else {
+            float s0 = sh_s[0];
+            int i0 = sh_i[0];
+#pragma unroll
+            for (int w = 1; w < 4; ++w) {
+                const float cs = sh_s[w];
+                const int ci = sh_i[w];
+                const bool take = wins(cs, ci, s0, i0);
+                s0 = take ? cs : s0;
+                i0 = take ? ci : i0;
+            }
+            *static_cast<U2*>(out) = U2{__float_as_uint(s0), unsigned(i0)};
+        }
+        __threadfence_system();
+    }
+}
+
+inline void launch_half(const void* w0, const void* w1, const float* input,
+                        void* scratch, top_detail::Best* host_out, bool pair, hipStream_t stream) {
+    using namespace plane_detail;
+    constexpr int qrows = vocab / 4;
+    constexpr int n = width / 8;
+    constexpr int blocks = (2 * qrows) / 16;
+    static_assert(qrows == 65536 && n == 384 && blocks == 8192);
+    static_assert(size_t(blocks) * sizeof(U4) <= size_t(qrows) * sizeof(float));
+    auto* q0 = static_cast<const Pair*>(w0);
+    auto* d0 = scale_tail(q0, qrows, n);
+    auto* q1 = static_cast<const Pair*>(w1);
+    auto* d1 = scale_tail(q1, qrows, n);
+    auto* x = reinterpret_cast<const Inputs*>(input);
+    if (pair) {
+        streamed_pair_top<n, qrows, true><<<blocks, 256, 0, stream>>>(q0, d0, q1, d1, x, scratch);
+        HIP_OK(hipGetLastError());
+        finish_cta<blocks, true><<<1, 256, 0, stream>>>(scratch, host_out);
+    } else {
+        streamed_pair_top<n, qrows, false><<<blocks, 256, 0, stream>>>(q0, d0, q1, d1, x, scratch);
+        HIP_OK(hipGetLastError());
+        finish_cta<blocks, false><<<1, 256, 0, stream>>>(scratch, host_out);
+    }
+    HIP_OK(hipGetLastError());
+}
+
+inline int combine(const top_detail::Best* h0, const top_detail::Best* h1, bool pair, float& gap) {
+    constexpr int half = vocab / 2;
+    const top_detail::Best a0 = h0[0], a1 = h1[0];
+    if (a0.id < 0 || a0.id >= half || a1.id < 0 || a1.id >= half ||
+        !std::isfinite(a0.score) || !std::isfinite(a1.score))
+        throw std::runtime_error("invalid draft scores");
+    const int winner = a1.score > a0.score ? 1 : 0;
+    const top_detail::Best top1 = winner ? a1 : a0;
+    if (pair) {
+        const top_detail::Best own = winner ? h1[1] : h0[1];
+        const top_detail::Best other = winner ? a0 : a1;
+        if (own.id < 0 || own.id >= half || own.id == top1.id || !std::isfinite(own.score))
+            throw std::runtime_error("invalid draft scores");
+        const bool other_wins = other.score > own.score || (other.score == own.score && winner == 1);
+        const top_detail::Best top2 = other_wins ? other : own;
+        gap = top1.score - top2.score;
+    }
+    return winner * half + top1.id;
+}
+} // namespace draft_relay
+
 struct DraftHead {
     float gap=0;
     bool pair=false;
@@ -256,6 +515,14 @@ struct DraftHead {
     struct Extra { void* w=nullptr; float* scores=nullptr; top_detail::Best* picks=nullptr; } extra[parts];
     static constexpr int host_of[parts]={0,0,3,3};
     bool restart=false; // set by the session around picks made during a restart
+    // Opt-in D13 restart relay state (allocated only when NEMO_D13_RELAY=1 on mi50).
+    static constexpr int relay_stride=8; // 64 bytes per GPU slot (distinct cachelines)
+    const bool relay_enabled=d13_relay();
+    hipEvent_t relay_ready{};
+    float* relay_in=nullptr;
+    top_detail::Best* relay_best=nullptr;
+    long relay_top1=0, relay_pair=0, relay_steady=0;
+    bool reported=false;
     // Steady (chained) proposals score a lexical half of the vocabulary: every
     // ASCII token first, then the others by ID (priority i vs 8i), 131072 IDs
     // in ascending order, a quarter per GPU. Restarts keep the full vocabulary;
@@ -276,8 +543,37 @@ struct DraftHead {
     // `target` (the SplitHead) already holds every full quarter on its own GPU
     // with the identical repack; share those immutable weights (separate
     // streams, inputs, scores and picks) instead of a second 204 MiB copy.
+    void cleanup() noexcept {
+        if (relay_ready) {
+            (void)hipSetDevice(device[0]);
+            (void)hipEventDestroy(relay_ready);
+            relay_ready={};
+        }
+        if (relay_in) {
+            (void)hipHostFree(relay_in);
+            relay_in=nullptr;
+            relay_best=nullptr;
+        }
+        for (int i=0;i<parts;++i) {
+            if (part[i].stream) {
+                (void)hipSetDevice(device[i]);
+                (void)hipStreamDestroy(part[i].stream);
+                part[i].stream={};
+            }
+        }
+        if (pinned) {
+            (void)hipHostFree(pinned);
+            pinned=nullptr;
+            best=nullptr;
+        }
+    }
     DraftHead(Model& model, std::array<std::unique_ptr<Stage>,4>& stages, const SplitHead* target) {
         if (!target) throw std::runtime_error("missing split head");
+        if (relay_enabled) {
+            if (!mi50_plan()) throw std::runtime_error("NEMO_D13_RELAY requires NEMO_DECODE_PLAN=mi50");
+            if (!target->unit || !target->part[device[0]].w || !target->part[device[3]].w)
+                throw std::runtime_error("NEMO_D13_RELAY requires a valid mi50 split head");
+        }
         constexpr size_t row=width/32*sizeof(QBlock);
         if (model.bytes("output.weight")!=size_t(vocab)*row) throw std::runtime_error("invalid head");
         auto* raw=static_cast<const unsigned char*>(model.data("output.weight"));
@@ -293,45 +589,99 @@ struct DraftHead {
             inlex.assign(vocab,0);
             for (int id:lex) inlex[id]=1;
         }
-        for (int i=0;i<parts;++i) {
-            auto& stage=*stages[device[i]];
-            stage.select();
-            auto& p=part[i];
-            {
-                std::vector<unsigned char> data(size_t(small)*row);
-                for (int j=0;j<small;++j) std::memcpy(data.data()+size_t(j)*row,raw+size_t(lex[i*small+j])*row,row);
-                shortw[i]=stage.global.reserve(data.size());
-                HIP_OK(hipMemcpy(shortw[i],data.data(),data.size(),hipMemcpyHostToDevice));
-                repack_plane(shortw[i],data.size(),width,small);
+        try {
+            for (int i=0;i<parts;++i) {
+                auto& stage=*stages[device[i]];
+                stage.select();
+                auto& p=part[i];
+                {
+                    std::vector<unsigned char> data(size_t(small)*row);
+                    for (int j=0;j<small;++j) std::memcpy(data.data()+size_t(j)*row,raw+size_t(lex[i*small+j])*row,row);
+                    shortw[i]=stage.global.reserve(data.size());
+                    HIP_OK(hipMemcpy(shortw[i],data.data(),data.size(),hipMemcpyHostToDevice));
+                    repack_plane(shortw[i],data.size(),width,small);
+                }
+                p.w=target->part[device[i]].w;
+                p.input=stage.global.alloc(width);
+                p.scores=stage.global.alloc(count[i]);
+                p.picks=static_cast<top_detail::Best*>(stage.global.reserve((count[i]/256+2)*sizeof(top_detail::Best)));
+                HIP_OK(hipStreamCreateWithFlags(&p.stream,hipStreamNonBlocking));
             }
-            p.w=target->part[device[i]].w;
-            p.input=stage.global.alloc(width);
-            p.scores=stage.global.alloc(count[i]);
-            p.picks=static_cast<top_detail::Best*>(stage.global.reserve((count[i]/256+2)*sizeof(top_detail::Best)));
-            HIP_OK(hipStreamCreateWithFlags(&p.stream,hipStreamNonBlocking));
+            for (int i:{1,2}) {
+                auto& stage=*stages[host_of[i]];
+                stage.select();
+                auto& x=extra[i];
+                const size_t bytes=size_t(count[i])*row;
+                x.w=stage.global.reserve(bytes);
+                HIP_OK(hipMemcpy(x.w,raw+size_t(first[i])*row,bytes,hipMemcpyHostToDevice));
+                repack_plane(x.w,bytes,width,count[i]);
+                x.scores=stage.global.alloc(count[i]);
+                x.picks=static_cast<top_detail::Best*>(stage.global.reserve((count[i]/256+2)*sizeof(top_detail::Best)));
+            }
+            HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),width*4+2*parts*sizeof(*best),hipHostMallocPortable));
+            best=reinterpret_cast<top_detail::Best*>(pinned+width);
+            if (relay_enabled) {
+                HIP_OK(hipSetDevice(device[0]));
+                HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&relay_in),
+                                     width*sizeof(float)+2*relay_stride*sizeof(*relay_best),
+                                     hipHostMallocPortable|hipHostMallocCoherent|hipHostMallocMapped));
+                relay_best=reinterpret_cast<top_detail::Best*>(relay_in+width);
+                HIP_OK(hipEventCreateWithFlags(&relay_ready,hipEventDisableTiming));
+            }
+        } catch (...) {
+            cleanup();
+            throw;
         }
-        for (int i:{1,2}) {
-            auto& stage=*stages[host_of[i]];
-            stage.select();
-            auto& x=extra[i];
-            const size_t bytes=size_t(count[i])*row;
-            x.w=stage.global.reserve(bytes);
-            HIP_OK(hipMemcpy(x.w,raw+size_t(first[i])*row,bytes,hipMemcpyHostToDevice));
-            repack_plane(x.w,bytes,width,count[i]);
-            x.scores=stage.global.alloc(count[i]);
-            x.picks=static_cast<top_detail::Best*>(stage.global.reserve((count[i]/256+2)*sizeof(top_detail::Best)));
-        }
-        HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),width*4+2*parts*sizeof(*best),hipHostMallocPortable));
-        best=reinterpret_cast<top_detail::Best*>(pinned+width);
+    }
+    void reset_stats() noexcept {
+        relay_top1=relay_pair=relay_steady=0;
+    }
+    void report() {
+        if (!relay_enabled || reported) return;
+        reported=true;
+        std::cerr<<"d13_relay enabled=1"
+                 <<" calls="<<(relay_top1+relay_pair)
+                 <<" top1="<<relay_top1
+                 <<" pair="<<relay_pair
+                 <<" steady="<<relay_steady<<'\n';
     }
     ~DraftHead() {
-        for (int i=0;i<parts;++i) {
-            (void)hipSetDevice(device[i]);
-            (void)hipStreamDestroy(part[i].stream);
-        }
-        (void)hipHostFree(pinned);
+        report();
+        cleanup();
+    }
+    int project_relay(const float* hidden, hipStream_t source) {
+        HIP_OK(hipSetDevice(device[0]));
+        relay_best[0].id=-1;
+        relay_best[1].id=-1;
+        relay_best[relay_stride].id=-1;
+        relay_best[relay_stride+1].id=-1;
+        // Relay hidden (already on GPU 0) to coherent host RAM for GPU 3;
+        // GPU 0 reads hidden directly on source with zero CPU sync or H2D copy.
+        move_rows(relay_in,hidden,width,hipMemcpyDeviceToHost,source);
+        HIP_OK(hipEventRecord(relay_ready,source));
+        HIP_OK(hipSetDevice(device[3]));
+        HIP_OK(hipStreamWaitEvent(part[3].stream,relay_ready,0));
+        move_rows(part[3].input,relay_in,width,hipMemcpyHostToDevice,part[3].stream);
+        draft_relay::launch_half(extra[2].w,part[3].w,part[3].input,part[3].scores,
+                                 relay_best+relay_stride,pair,part[3].stream);
+        HIP_OK(hipSetDevice(device[0]));
+        draft_relay::launch_half(part[0].w,extra[1].w,hidden,part[0].scores,
+                                 relay_best,pair,source);
+        HIP_OK(hipStreamSynchronize(source));
+        HIP_OK(hipSetDevice(device[3]));
+        HIP_OK(hipStreamSynchronize(part[3].stream));
+        if (pair) ++relay_pair;
+        else ++relay_top1;
+        return draft_relay::combine(relay_best,relay_best+relay_stride,pair,gap);
     }
     int project(const float* hidden, hipStream_t source) {
+        if (relay_enabled && restart) {
+            int src_dev=-1;
+            HIP_OK(hipGetDevice(&src_dev));
+            if (src_dev!=device[0]) throw std::runtime_error("NEMO_D13_RELAY requires GPU 0 source stream");
+            return project_relay(hidden,source);
+        }
+        if (relay_enabled) ++relay_steady;
         HIP_OK(hipMemcpyAsync(pinned,hidden,width*4,hipMemcpyDeviceToHost,source));
         HIP_OK(hipStreamSynchronize(source));
         const bool full=restart || foreign>0;

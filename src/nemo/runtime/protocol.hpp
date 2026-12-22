@@ -48,6 +48,8 @@ void serve(Session& session) {
     // profile handshake so a mismatched release cannot silently serve stock.
     if(mi50_plan() && (!session.split || !session.split->unit))
         throw std::runtime_error("mi50 plan requires the split head");
+    if(d13_relay() && (!mi50_plan() || !session.split || !session.split->unit || !session.draft_head))
+        throw std::runtime_error("NEMO_D13_RELAY requires mi50 plan, split head and MTP draft head");
     std::cout<<"READY";
     if(session.profile!=Profile::Off) std::cout<<' '<<std::getenv("NEMO_PROFILE");
     if(mi50_plan()) std::cout<<" mi50";

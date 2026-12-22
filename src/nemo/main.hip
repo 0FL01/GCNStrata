@@ -27,6 +27,7 @@ int main(int argc,char** argv) try {
         std::cerr<<"GD checks="<<session.checks<<" dis="<<session.dis<<" wins="<<session.wins<<" kept="<<session.kept<<"\n";
         if (nemo::state_test) std::cerr<<"ac_copies="<<session.copies<<'\n';
         if (session.draft) std::cerr<<"mtp_verified="<<session.draft->attempts<<" accepted="<<session.draft->accepted<<'\n';
+        if (session.draft_head) session.draft_head->report();
         std::cerr.flush();
         std::fflush(stdout);
         std::_Exit(0);
