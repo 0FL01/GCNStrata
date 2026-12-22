@@ -20,6 +20,11 @@ STARTUP_TIMEOUT_S = 600
 COMMAND_TIMEOUT_S = 300
 RAM_FIELDS = ('source', 'lcp', 'installed', 'computed', 'save_us', 'restore_us', 'replay_us',
               'bytes', 'budget_evictions', 'expired', 'pressure', 'allocation_failures')
+# Research only (src/nemo/loop.hpp): ambient NEMO_LOOP on a standalone t2 process.
+# production_policy already rejects it for --config. Ratios are parts per million.
+LOOPS = ('shadow', 'replay', 'reroute')
+LOOP_FIELDS = ('rows', 'output_rows', 'open', 'capped', 'switched', 'mismatched',
+               'rel_p50_ppm', 'rel_p90_ppm', 'dose_mean_ppm', 'switch_energy_ppm')
 # Below this common prefix a full P is cheap enough; above it, K sends only the
 # suffix with checksums of the kept prefix (verified natively, else STALE).
 DELTA_MIN_KEEP = 4096
@@ -46,11 +51,13 @@ class Cancelled(Exception):
 
 
 class Engine:
-    """Within a session: [N] [V] (P | K [STALE → P]) C* [M] ([Y] S)*.
+    """Within a session: [N] [V] (P | K [STALE → P]) C* [M] ([Y] S)* [L].
 
     MORE parks native prefill until C or X. Only complete prompts and sampled
     tokens can seed K; X abandons the pending suffix, not the native prefix.
     """
+
+    loop = None
 
     def __init__(self, binary, model, ctx, *, profile='off', steering=None, decode_plan='stock'):
         if profile not in ('off', 't1', 't2', 't2-think') or (profile == 'off') != (steering is None):
@@ -65,6 +72,9 @@ class Engine:
         self._reset_prompt()
         self.lock = threading.Lock()
         env = os.environ.copy()
+        self.loop = env.get('NEMO_LOOP')
+        if self.loop is not None and (self.loop not in LOOPS or profile != 't2'):
+            raise ValueError('invalid research loop')
         self.ram_enabled = bool(int(env.get('NEMO_RAM_MIB', '0')))
         for key in ('STRATA_API_KEY', 'NEMO_PROFILE', 'NEMO_STEER', 'NEMO_DECODE_PLAN'):
             env.pop(key, None)
@@ -82,6 +92,8 @@ class Engine:
             ready = 'READY' if profile == 'off' else f'READY {profile}'
             if decode_plan != 'stock':
                 ready += f' {decode_plan} h5mx1'
+            if self.loop:
+                ready += f' loop-{self.loop}'
             if self._round_trip(b'', STARTUP_TIMEOUT_S) != ready + '\n':
                 raise EngineError()
         except BaseException:
@@ -102,6 +114,8 @@ class Engine:
             identity['decode_plan'] = self._decode_plan
             identity['weight_layout'] = 'h5mx1'
             identity['model_sha256'] = H5_SHA256
+        if self.loop:
+            identity['loop'] = self.loop
         return identity
 
     def _reset_prompt(self):
@@ -148,8 +162,8 @@ class Engine:
             fd = self.proc.stdout.fileno()
             poller.register(fd, select.POLLIN)
             reply = bytearray()
-            # M can contain twelve 64-bit counters; other replies are short.
-            limit = 256 if command == b'M\n' else 128
+            # M can contain twelve 64-bit counters, L ten; other replies are short.
+            limit = 256 if command in (b'M\n', b'L\n') else 128
             while True:
                 wait()
                 chunk = os.read(fd, limit - len(reply))
@@ -224,7 +238,8 @@ class Engine:
         if not isinstance(space, bytes) or len(space) != 32:
             raise EngineError()
         if self.profile != 'off':
-            domain = f'nemo:{self.profile}:{H5_SHA256}:{STEERING_SHA256}'.encode('ascii')
+            profile = f'{self.profile}+{self.loop}' if self.loop else self.profile
+            domain = f'nemo:{profile}:{H5_SHA256}:{STEERING_SHA256}'.encode('ascii')
             space = hashlib.sha256(domain + space).digest()
         if self._space == space:
             return False
@@ -288,6 +303,15 @@ class Engine:
         self.position = len(ids)
         self._mirror = target
         return value
+
+    def read_loop(self):
+        """Second visits of the committed rows computed since P/K. Once per request."""
+        fields = self._round_trip(b'L\n', COMMAND_TIMEOUT_S).split()
+        if (len(fields) != len(LOOP_FIELDS) + 2 or fields[:2] != ['LOOP', self.loop] or
+                not all(v.isdigit() for v in fields[2:])):
+            self.proc.kill()
+            raise EngineError()
+        return dict(zip(LOOP_FIELDS, map(int, fields[2:])))
 
     def set_think(self, enabled):
         command = b'Y 0.5\n' if enabled else b'Y -1\n'

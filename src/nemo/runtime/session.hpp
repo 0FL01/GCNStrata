@@ -37,6 +37,8 @@ namespace snapshot { std::string sha(const void*,size_t); }
 struct Session : CommittedState, SpeculativeSlots {
     // Immutable for the entire graph, including every RAM donor.
     const Profile profile=read_profile();
+    // Research refinement of t2 only; replaces its probe, never adds to it.
+    const loop::Mode loop_mode=loop::read(std::getenv("NEMO_LOOP"));
     std::string digest_recipe;
     void configure_depth(const ThinkTokens& ids) {
         if(trace || ids.open<0 || ids.close<0 || ids.tools<0)
@@ -53,9 +55,11 @@ struct Session : CommittedState, SpeculativeSlots {
             auto sha=snapshot::sha(delta.data(),sizeof(delta));
             if(sha.size()!=64) throw std::runtime_error("effort vector SHA failed");
             digest_recipe=t2 ? "12:12:2:1:0.5:steer:-1" : "12:12:1:0:0:steer:-1";
+            if(loop_mode!=loop::Mode::Off) digest_recipe=loop::recipe(loop_mode);
             digest_recipe+=":route-ramp1:"+sha;
         }
-        stages[1]->configure_depth(delta.data(),t2);
+        stages[1]->configure_depth(delta.data(),t2 && loop_mode==loop::Mode::Off);
+        stages[1]->configure_loop(loop_mode,ctx);
     }
     int ctx;
     std::array<std::unique_ptr<Stage>,4> stages;
@@ -73,6 +77,7 @@ struct Session : CommittedState, SpeculativeSlots {
     int early_anchor=0;
     PromptAnchors anchors;
     explicit Session(Model& m, int cap): ctx(cap), args_id(m.args_token()),inst_end(m.inst_end()),tool_end(m.tool_end()) {
+        if (loop_mode!=loop::Mode::Off && profile!=Profile::T2) throw std::runtime_error("NEMO_LOOP requires NEMO_PROFILE=t2");
         if (std::getenv("NEMO_CHUNK")) chunk=std::stoi(std::getenv("NEMO_CHUNK"));
         if (chunk<1 || chunk>16384) throw std::runtime_error("invalid NEMO_CHUNK");
         if (std::getenv("NEMO_MICRO")) micro=std::stoi(std::getenv("NEMO_MICRO"));

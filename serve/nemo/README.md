@@ -46,6 +46,17 @@ sampler at reasoning boundaries (`Y 0.5` inside, `Y -1` outside); `y_draws`
 and `y_changes` in timings and latest request metrics count enabled draws
 and explicit sampler changes, not implicit prompt resets.
 
+Research only: `NEMO_LOOP=shadow|replay|reroute` in the environment of a
+standalone `--profile t2` process replaces the T2 probe with a second block-12
+expert visit ([src/nemo/loop.hpp](../../src/nemo/loop.hpp)); `--config` rejects
+it. READY must end in `loop-<mode>`. `shadow` computes and records the visit but
+must stay bit-identical to `t1`. After the last draw the adapter sends one `L`
+and reports ten content-free values as `loop` in timings and latest metrics and
+as one `[LOOP]` log line, for committed THINK rows past the 64-ID hold computed
+since P/K. Any nonzero `mismatched` invalidates the run as treatment evidence;
+`open` counts rows with a nonzero gate (in `shadow`, rows that would have had
+one). Cancelled and failed requests report nothing.
+
 The optional JSON string `decode_plan` defaults to `"stock"` (legacy behavior).
 The only [qualified MI50 deployment](../../docs/OPERATIONS.md#current-production)
 is `"decode_plan": "mi50"` with `"profile": "off"` on H5, 32768 MiB RAM,

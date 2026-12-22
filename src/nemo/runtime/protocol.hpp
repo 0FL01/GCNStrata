@@ -60,6 +60,7 @@ void serve(Session& session) {
     std::cout<<"READY";
     if(session.profile!=Profile::Off) std::cout<<' '<<std::getenv("NEMO_PROFILE");
     if(mi50_plan()) std::cout<<" mi50 h5mx1";
+    if(session.loop_mode!=loop::Mode::Off) std::cout<<" loop-"<<loop::label(session.loop_mode);
     std::cout<<std::endl;
     std::string line;
     Tokens pending;
@@ -93,6 +94,17 @@ void serve(Session& session) {
             std::cout<<"RAM "<<ram.source<<' '<<ram.lcp<<' '<<reused<<' '<<session.tokens.size()-reused
                      <<' '<<long(ram.save_ms*1000)<<' '<<long(ram.restore_ms*1000)<<' '<<long(replay_ms*1000)
                      <<' '<<ram.used<<' '<<ram.evicted<<' '<<ram.expired<<' '<<ram.pressure<<' '<<ram.alloc_failures<<std::endl;
+            continue;
+        }
+        // Second visits of the committed rows computed since the last P/K.
+        // Every sampled token was decoded before this command is read.
+        if (cmd=="L" && end(in) && session.loop_mode!=loop::Mode::Off && prompt_ready && pending.empty()) {
+            auto& stage=*session.stages[1];
+            const auto visits=stage.visited(reused,int(session.tokens.size())-reused);
+            const auto x=loop::summarize(stage.global.model.think,session.tokens,visits,reused,ram.completed);
+            std::cout<<"LOOP "<<loop::label(session.loop_mode)<<' '<<x.rows<<' '<<x.output<<' '<<x.open<<' '<<x.capped
+                     <<' '<<x.switched<<' '<<x.mismatched<<' '<<x.rel_p50<<' '<<x.rel_p90<<' '<<x.dose
+                     <<' '<<x.switch_energy<<std::endl;
             continue;
         }
         if (cmd=="N") {

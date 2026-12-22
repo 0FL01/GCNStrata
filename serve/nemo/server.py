@@ -473,6 +473,9 @@ class Handler(BaseHTTPRequestHandler):
             if not output.done:
                 for delta in output.finish():
                     emit(delta)
+            visits = engine.read_loop() if engine.loop else None
+            if visits:
+                progress.log('LOOP', f'mode={engine.loop} ' + ' '.join(f'{k}={v}' for k, v in visits.items()))
             fresh = len(ids) - reused
             offered, accepted = progress.offered, progress.accepted
             with self.server.mutex:
@@ -482,6 +485,8 @@ class Handler(BaseHTTPRequestHandler):
                                       'reasoning_tokens': output.reasoning_tokens, 'reasoning_recoveries': 0}
                 if pulse:
                     self.server.latest.update(y_changes=y_changes, y_draws=y_draws)
+                if visits:
+                    self.server.latest['loop'] = visits
         progress.stage = 'response'
         timings = {'prompt_n': fresh, 'cache_n': reused, 'predicted_n': count,
                    'draft_n': offered, 'draft_n_accepted': accepted,
@@ -494,6 +499,8 @@ class Handler(BaseHTTPRequestHandler):
                  'completion_tokens_details': {'reasoning_tokens': output.reasoning_tokens}}
         if pulse:
             timings.update(y_changes=y_changes, y_draws=y_draws)
+        if visits:
+            timings['loop'] = visits
         if visual:
             timings.update(vision_ms=ms, vision_cache_hits=hits)
             usage['prompt_tokens_details']['image_tokens'] = visual

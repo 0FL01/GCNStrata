@@ -146,6 +146,54 @@ struct Stage {
             first_out=global.alloc(tile_rows*width);
         }
     }
+    // Research second visit (loop.hpp) after an otherwise unchanged T1 block.
+    // visits is non-null only while it is selected, one record per position.
+    loop::Mode loop_mode=loop::Mode::Off;
+    float* first_mix=nullptr;
+    int* first_ids=nullptr;
+    loop::Visit* visits=nullptr;
+    void configure_loop(loop::Mode mode,int ctx) {
+        if(mode==loop::Mode::Off) return;
+        select();
+        loop_mode=mode;
+        first_mix=global.alloc(tile_rows*moe_detail::latent);
+        if(mode==loop::Mode::Reroute)
+            first_ids=static_cast<int*>(global.reserve(tile_rows*moe_detail::picks*sizeof(int)));
+        visits=static_cast<loop::Visit*>(global.reserve(size_t(ctx)*sizeof(loop::Visit)));
+        HIP_OK(hipMemset(visits,0,size_t(ctx)*sizeof(loop::Visit)));
+    }
+    std::vector<loop::Visit> visited(int from,int count) {
+        std::vector<loop::Visit> out(count);
+        if(!count) return out;
+        int saved;
+        HIP_OK(hipGetDevice(&saved));
+        select();
+        HIP_OK(hipMemcpy(out.data(),visits+from,size_t(count)*sizeof(loop::Visit),hipMemcpyDeviceToHost));
+        HIP_OK(hipSetDevice(saved));
+        return out;
+    }
+    // row holds the finished block-12 residual: no update may be pending.
+    // The first visit's mix, IDs and weights are intact in the MoE buffers.
+    void revisit(float* row,int pos,int age,int n) {
+        using moe_detail::latent;
+        using moe_detail::picks;
+        auto& b=*blocks.front();
+        auto& moe=*b.moe;
+        const bool reroute=first_ids!=nullptr;
+        float* z=moe.second_mix(n);
+        const int* ids=moe.second_ids(n);
+        move_rows(first_mix,z,size_t(n)*latent,hipMemcpyDeviceToDevice,stream);
+        if(reroute) HIP_OK(hipMemcpyAsync(first_ids,ids,size_t(n)*picks*sizeof(int),hipMemcpyDeviceToDevice,stream));
+        wide_input(row,b.sc_read,b.sc_gain,b.shortcut,stream,n);
+        HIP_OK(hipGetLastError());
+        moe.revisit(b.shortcut,n,reroute,stream);
+        loop_gate<<<n,256,0,stream>>>(first_mix,z,age,loop_mode!=loop::Mode::Shadow,first_ids,ids,visits+pos);
+        HIP_OK(hipGetLastError());
+        float* delta=n==1 ? moe.routed : moe.scratch->h; // the first route is consumed
+        q8_batch(moe.expand,z,delta,latent,width,n,stream);
+        loop_write<<<n*width/256,256,0,stream>>>(row,delta,b.ffn->write);
+        HIP_OK(hipGetLastError());
+    }
     // A counterfactual shortcut uses the same block-12 router and experts
     // before the primary overwrites their scratch. No additional GDP write.
     // Only split this block: downstream DSA still receives the whole tile.
@@ -181,10 +229,14 @@ struct Stage {
             // Block::step records fork.ready on this stream after the probe
             // copy. finish joins the primary route before flush consumes it.
             b.run(row,pos+t,count,stream,count==1?fork.get():nullptr,count==1?fused():nullptr);
-            if(n>1 || (late && entry)) flush(row,pending,stream);
+            if(n>1 || (late && (entry || visits))) flush(row,pending,stream);
             if(late && entry) {
                 route_response<<<count*width/256,256,0,stream>>>(row,route,first_out,b.ffn->write,0.5f);
                 HIP_OK(hipGetLastError());
+            }
+            if(visits) {
+                if(late) revisit(row,pos+t,start,count);
+                else HIP_OK(hipMemsetAsync(visits+pos+t,0,size_t(count)*sizeof(loop::Visit),stream));
             }
             t=end;
         }

@@ -626,7 +626,7 @@ struct MoE {
         packed = reinterpret_cast<Packed*>(l.alloc(picks*hidden/32 * sizeof(Packed)/sizeof(float)));
     }
 
-    void batch_route(const float* normalized_shortcut, int n, hipStream_t s) {
+    void batch_select(const float* normalized_shortcut, int n, hipStream_t s) {
         using namespace moe_detail;
         auto& b = *scratch;
         if (n >= gate_side) {
@@ -639,14 +639,37 @@ struct MoE {
         HIP_OK(hipGetLastError());
         select_experts<<<n, 64, 0, s>>>(b.logits, bias, b.ids, b.weights);
         HIP_OK(hipGetLastError());
+    }
+    void batch_mix(const float* normalized_shortcut, int n, hipStream_t s) {
+        using namespace moe_detail;
+        auto& b = *scratch;
         q8_batch(compress, normalized_shortcut, b.z, embed, latent, n, s);
         if (n >= 64) mx_batch_pair(up, down, b, n, s);
         else project_pair(up, down, b.ids, b.z, b.packed, b.h, b.rows, n, s);
         mix_norm<<<n, 256, 0, s>>>(b.rows, b.weights, norm, b.z);
         HIP_OK(hipGetLastError());
-
+    }
+    void batch_route(const float* normalized_shortcut, int n, hipStream_t s) {
+        using namespace moe_detail;
+        batch_select(normalized_shortcut, n, s);
+        batch_mix(normalized_shortcut, n, s);
         // The expert hidden rows are dead; publish the expanded route here.
-        q8_batch(expand, b.z, b.h, latent, embed, n, s);
+        q8_batch(expand, scratch->z, scratch->h, latent, embed, n, s);
+    }
+
+    // Research second visit, after finish/batch has consumed the first route
+    // of the same n rows. Leaves the normalized mix in second_mix(n), before
+    // expansion. Unless reroute, ids and weights are still the first visit's.
+    float* second_mix(int n) { return n == 1 ? z : scratch->z; }
+    int* second_ids(int n) { return n == 1 ? ids : scratch->ids; }
+    void revisit(const float* normalized_shortcut, int n, bool reroute, hipStream_t s) {
+        if (n == 1) {
+            if (reroute) select(normalized_shortcut, s);
+            mix(normalized_shortcut, s);
+        } else {
+            if (reroute) batch_select(normalized_shortcut, n, s);
+            batch_mix(normalized_shortcut, n, s);
+        }
     }
 
     void batch(const float* normalized_shortcut, const float* normalized_ffn, float* y,
@@ -665,16 +688,23 @@ struct MoE {
         HIP_OK(hipGetLastError());
     }
 
-    void route(const float* normalized_shortcut, hipStream_t s) {
+    void select(const float* normalized_shortcut, hipStream_t s) {
         using namespace moe_detail;
         // Router and expert selection in one launch.
         (gate_bf16 ? route_raw<true> : route_raw<false>)<<<experts/4, 256, 0, s>>>(gate, normalized_shortcut, logits, bias, ids, weights, counter);
         HIP_OK(hipGetLastError());
+    }
+    void mix(const float* normalized_shortcut, hipStream_t s) {
+        using namespace moe_detail;
         q8(compress, normalized_shortcut, z, embed, latent, s);
         project_pair(up, down, ids, z, packed, h, rows, 1, s);
         mix_norm<<<1, 256, 0, s>>>(rows, weights, norm, z);
         HIP_OK(hipGetLastError());
-        q8(expand, z, routed, latent, embed, s);
+    }
+    void route(const float* normalized_shortcut, hipStream_t s) {
+        select(normalized_shortcut, s);
+        mix(normalized_shortcut, s);
+        q8(expand, z, routed, moe_detail::latent, moe_detail::embed, s);
     }
 
     // A concurrent route is consumed only by add_route.

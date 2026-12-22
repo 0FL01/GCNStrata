@@ -34,7 +34,7 @@ class ProfileTests(HttpFixture):
                 with self.subTest(fields=fields), self.assertRaises(SystemExit):
                     self.parse(fields)
             digest.assert_not_called()
-        for name, value in [('NEMO_PROFILE', 'off'), ('NEMO_STEER', str(self.vector))]:
+        for name, value in [('NEMO_PROFILE', 'off'), ('NEMO_STEER', str(self.vector)), ('NEMO_LOOP', 'replay')]:
             with self.assertRaises(SystemExit):
                 self.parse({}, **{name: value})
         with self.assertRaises(SystemExit):
@@ -60,7 +60,9 @@ class ProfileTests(HttpFixture):
         mock.write_text('''#!/usr/bin/env python3
 import os, sys
 assert os.getenv('NEMO_PROFILE', 'off') == %r and os.getenv('NEMO_STEER') == %r
-print('READY' if 'NEMO_PROFILE' not in os.environ else 'READY ' + os.environ['NEMO_PROFILE'], flush=True)
+loop = os.getenv('NEMO_LOOP')
+print(('READY' if 'NEMO_PROFILE' not in os.environ else 'READY ' + os.environ['NEMO_PROFILE']) +
+      (' loop-' + loop if loop else ''), flush=True)
 for line in sys.stdin:
     cmd, *args = line.split()
     if cmd == 'Q': break
@@ -70,6 +72,7 @@ for line in sys.stdin:
         tokens = iter([34, 1097, 1098, 35, 1099, 2])
         print('OK 0', flush=True)
     if cmd == 'Y': print('OK', pos, flush=True)
+    if cmd == 'L': print('LOOP', loop, 9, 8, 7, 6, 5, 0, 40000, 90000, 20000, 1000000, flush=True)
     if cmd == 'S':
         pos += 1
         print('T', next(tokens), flush=True)
@@ -128,6 +131,42 @@ for line in sys.stdin:
                     self.assertEqual(response['choices'][0]['message']['content'], 'c')
                     pulse.assert_not_called()
         self.assertEqual(len(spaces), 4)
+
+    def test_research_loop(self):
+        spaces = set()
+        for loop in (None, 'shadow', 'replay', 'reroute'):
+            with patch.dict(os.environ, {'NEMO_LOOP': loop} if loop else {}):
+                engine = self.start('t2')
+            self.assertTrue(engine.bind_space(bytes(32)))
+            spaces.add(engine._space)
+            self.assertEqual(engine.identity.get('loop'), loop)
+            with patch.object(engine, '_round_trip', wraps=engine._round_trip) as ipc:
+                timings = json.load(self.request(chat()))['timings']
+            commands = [c.args[0] for c in ipc.call_args_list]
+            latest, = json.load(self.request(path='/metrics'))['requests']
+            if loop:
+                self.assertEqual((commands.count(b'L\n'), commands[-1]), (1, b'L\n'))
+                self.assertEqual((timings['loop']['rows'], timings['loop']['switch_energy_ppm']), (9, 1000000))
+                self.assertEqual(latest['loop'], timings['loop'])
+            else:
+                self.assertNotIn(b'L\n', commands)
+                self.assertNotIn('loop', {**timings, **latest})
+        self.assertEqual(len(spaces), 4)
+
+    def test_research_loop_fails_closed(self):
+        from serve.nemo.chat import EngineError
+        mock = self.model.with_suffix('.py')
+        mock.write_text('#!/usr/bin/env python3\nprint("READY t2",flush=True)\ninput()\n')
+        mock.chmod(0o700)
+        steering = str(self.vector)
+        with patch.dict(os.environ, NEMO_LOOP='replay'):
+            with self.assertRaises(EngineError):  # a binary that ignores the option
+                Engine(mock, self.model, 512, profile='t2', steering=steering)
+            for profile, vector in (('off', None), ('t1', steering), ('t2-think', steering)):
+                with self.assertRaises(ValueError):
+                    Engine(mock, self.model, 512, profile=profile, steering=vector)
+        with patch.dict(os.environ, NEMO_LOOP=''), self.assertRaises(ValueError):
+            Engine(mock, self.model, 512, profile='t2', steering=steering)
 
     def test_wrong_y_cursor_fails_closed(self):
         engine = self.start()
