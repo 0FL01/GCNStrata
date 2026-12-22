@@ -1060,3 +1060,7 @@ Partial. Four MI50s, H5 MAX off/mi50 8192, D12 `c1a233f6…` control. [First GPU
 ### H-Nemo-d13-packing — smaller Down is not always faster
 
 [Second gates and individual HBM](https://github.com/0FL01/strata-mi50-lain/blob/7691ed6/artifacts/nemo-d13-20261222/README.md). MAX 8192 on four MI50s: `279c8bcd` 1972.48 MiB less HBM including Up vs control, `7859015a` W64 Down 1159.78 MiB less but the grouped 256-row component is +5.29% on blk.20 and +4.87% MTP. At 1/32/256 synthetic rows the Up row + Down mask pair costs −3.44/−29.05/−0.09% vs its own raw baseline; no engine claim. Measure actual host-table + compact HBM `2c8191c2`, appends and mirrored throughput. Test `fdac714b` against its same-ELF row layout before attributing anything to stride. Separate `c702760d` queue experiment changes the stage timing boundary; judge complete fenced decode. D12 production retained.
+
+### H-Nemo-d13-joined — the savings survive joint allocation
+
+Partial. [pg1](https://github.com/0FL01/strata-mi50-lain/blob/e17a971/artifacts/nemo-d13-20261222/README.md#joint-hbm-gate-pg1) on 4× MI50, H5 MAX 8192, off/mi50: `2c8191c2` mapped target + Up rows + Down masks **−2787.14 MiB** vs D12 and −2787.50 vs same-ELF control with matched D/J, 128 IDs, MTP and resume. Startup 27.47 vs 19.48 s D12, not mirrored. `5abb4b25` passes the synthetic probe; first release receipt invalid because the validator expected no mapped staging without a lab flag. Require one exact `835584`-byte marker unconditionally for this plan; rerun, not a waiver. No inference about speed or steering.
