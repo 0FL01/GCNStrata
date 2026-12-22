@@ -3,7 +3,6 @@
 #include "depth.hpp"
 
 namespace nemo {
-const bool use_mtp = std::getenv("NEMO_MTP") != nullptr;
 using architecture::cuts;
 const bool split_head=!trace;
 // Single-token handoffs through pinned host memory with a kernel instead

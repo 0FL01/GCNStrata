@@ -41,11 +41,32 @@ __global__ void row_norm(const float* x, const float* gain, float* out, float* r
     const int off = blockIdx.x*width;
     rms(x + off, gain, out + off, sums, residual ? residual + off : nullptr);
 }
+
+// Attention input and expert shortcut: one row under two gains.
+__global__ void split_norm(const float* r, const float* attn_gain, const float* sc_gain,
+                           float* x, float* shortcut) {
+    __shared__ float sums[4];
+    const bool sc = blockIdx.x;
+    rms(r, sc ? sc_gain : attn_gain, sc ? shortcut : x, sums);
+}
 } // namespace mtp_detail
+
+inline bool overlap_draft() {
+    const static bool on=[] {
+        const char* p=std::getenv("NEMO_D13_SPEED");
+        if (!p) return false;
+        if (std::string_view(p)!="mtp" || !mi50_plan() || !use_mtp)
+            throw std::runtime_error("expected mtp overlap under mi50 with MTP");
+        return true;
+    }();
+    return on;
+}
 
 struct MTP {
     DSA dsa;
     MoE moe;
+    std::unique_ptr<dsa_detail::Front> front;
+    size_t forked_runs = 0;
     const void *proj;
     const float *eg, *hg, *attn_gain, *sc_gain, *ffn_gain, *head_gain;
     float *cat, *r, *x, *shortcut, *y, *work;
@@ -65,12 +86,42 @@ struct MTP {
         shortcut = l.alloc(width);
         y = l.alloc(width);
         work = l.workspace(tile_rows*3*width);
+        if (overlap_draft()) front = std::make_unique<dsa_detail::Front>(l);
     }
 
-    void step(const float* hidden, const float* embed, int pos, bool predict, hipStream_t s) {
+    // The route needs the shortcut only, so it runs beside the attention as
+    // in a target block. r stays with s: the shortcut is written before the
+    // fork, and x is not reused before attention has joined K, V and Q.
+    void forked(int pos, hipStream_t s, Fork& f) {
+        using namespace mtp_detail;
+        ++forked_runs;
+        split_norm<<<2,256,0,s>>>(r, attn_gain, sc_gain, x, shortcut);
+        HIP_OK(hipGetLastError());
+        HIP_OK(hipEventRecord(f.ready, s));
+        HIP_OK(hipStreamWaitEvent(f.stream, f.ready, 0));
+        const bool sparse = pos >= dsa_detail::top;
+        if (sparse) {
+            dsa.branch(x,pos,f.stream);
+            HIP_OK(hipGetLastError());
+            HIP_OK(hipEventRecord(front->cached,f.stream));
+        }
+        // Both single-row paths own private buffers. Never use this fork for
+        // append_batch: DSA and MoE share the stage batch workspace.
+        moe.route(shortcut, f.stream);
+        HIP_OK(hipGetLastError());
+        HIP_OK(hipEventRecord(f.done, f.stream));
+        if (sparse) dsa.run_front(x, y, pos, *front, s);
+        else dsa.run(x, y, pos, s);
+        row_norm<<<1,256,0,s>>>(y, ffn_gain, x, r);
+        moe.finish(x, y, s, f.done);
+        row_norm<<<1,256,0,s>>>(y, head_gain, x, r);
+    }
+
+    void step(const float* hidden, const float* embed, int pos, bool predict, hipStream_t s, Fork* fork = nullptr) {
         using namespace mtp_detail;
         pair_norm<<<2,256,0,s>>>(embed, hidden, eg, hg, cat);
         q8(proj, cat, r, 2*width, width, s);
+        if (predict && fork) return forked(pos, s, *fork);
         row_norm<<<1,256,0,s>>>(r, attn_gain, x, nullptr);
         if (!predict) return dsa.append(x, pos, s);
 

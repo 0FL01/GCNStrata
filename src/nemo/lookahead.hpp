@@ -59,17 +59,25 @@ struct Lookahead {
     void observe(bool hit) {
         ++attempts; accepted+=hit; hits+=hit;
     }
-    void prepare(const float* hidden,const int* ids,int n) {
+    // D13: drafts step only while stage 0 is idle (steady C drafts and then
+    // enters stage 0; a restart drafts after stage 0 published). Its stream
+    // pair already overlaps; one more stream could share a hardware queue
+    // with the first. Appends stay on the private stream: prefill overlaps.
+    // Each step or step+chain ends in project(), which drains lead() before stage 0 runs.
+    bool paired() const { return !trace && draft_head && owner.fork && mtp.front; }
+    hipStream_t lead() const { return paired() ? owner.stream : stream; }
+    Fork* side() const { return paired() ? owner.fork.get() : nullptr; }
+    void prepare(const float* hidden,const int* ids,int n,hipStream_t s) {
         owner.select();
         for (int i=0;i<n;++i) std::copy_n(table+size_t(ids[i])*blocks,blocks,rows.data()+i*blocks);
-        HIP_OK(hipMemcpyAsync(encoded,rows.data(),n*blocks*sizeof(QBlock),hipMemcpyHostToDevice,stream));
-        HIP_OK(hipMemcpyAsync(h,hidden,n*width*4,hipMemcpyHostToDevice,stream));
-        unpack_rows<<<n*width/256,256,0,stream>>>(encoded,e);
+        HIP_OK(hipMemcpyAsync(encoded,rows.data(),n*blocks*sizeof(QBlock),hipMemcpyHostToDevice,s));
+        HIP_OK(hipMemcpyAsync(h,hidden,n*width*4,hipMemcpyHostToDevice,s));
+        unpack_rows<<<n*width/256,256,0,s>>>(encoded,e);
     }
     int project(int pos) {
         HIP_OK(hipGetLastError());
         if (draft_head) {
-            int winner=draft_head->project(mtp.x,stream);
+            int winner=draft_head->project(mtp.x,lead());
             owner.select();
             return winner;
         }
@@ -86,7 +94,7 @@ struct Lookahead {
         return -1;
     }
     void append(const float* hidden,const int* ids,int pos,int n) {
-        prepare(hidden,ids,n);
+        prepare(hidden,ids,n,stream);
         owner.visual.overlay(e,pos+1,n,1,stream);
         if (trace) {
             for (int i=0;i<n;++i) {
@@ -101,16 +109,21 @@ struct Lookahead {
     // input itself (row pos pairs the estimated hidden[pos] with token pos+1),
     // pick() projects the last step. predict() = step() + pick().
     void step(const float* hidden,int id,int pos) {
-        prepare(hidden,&id,1);
-        mtp.step(h,e,pos,true,stream);
+        prepare(hidden,&id,1,lead());
+        mtp.step(h,e,pos,true,lead(),side());
     }
     void chain(int id,int pos) {
+        const auto s=lead();
         owner.select();
-        HIP_OK(hipMemcpyAsync(h,mtp.x,width*4,hipMemcpyDeviceToDevice,stream));
-        std::copy_n(table+size_t(id)*blocks,blocks,rows.data());
-        HIP_OK(hipMemcpyAsync(encoded,rows.data(),blocks*sizeof(QBlock),hipMemcpyHostToDevice,stream));
-        unpack_rows<<<width/256,256,0,stream>>>(encoded,e);
-        mtp.step(h,e,pos,true,stream);
+        HIP_OK(hipMemcpyAsync(h,mtp.x,width*4,hipMemcpyDeviceToDevice,s));
+        // A step can feed chain without an intervening host fence. Keep
+        // its source row intact until the final pick drains both launches.
+        static_assert(tile_rows >= 2);
+        auto* second=rows.data()+blocks;
+        std::copy_n(table+size_t(id)*blocks,blocks,second);
+        HIP_OK(hipMemcpyAsync(encoded,second,blocks*sizeof(QBlock),hipMemcpyHostToDevice,s));
+        unpack_rows<<<width/256,256,0,s>>>(encoded,e);
+        mtp.step(h,e,pos,true,s,side());
     }
     int pick(int pos) {
         int winner=project(pos);

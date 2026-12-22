@@ -7,10 +7,13 @@ int main(int argc,char** argv) try {
     if (cap.find_first_not_of("0123456789")!=std::string::npos) throw std::runtime_error("expected decimal context");
     int ctx=std::stoi(cap);
     if (ctx<=0 || ctx>500000) throw std::runtime_error("context outside 1..500000");
+    if (nemo::overlap_draft()) std::cerr<<"d13 speed mode=8\n";
     nemo::Model model(argv[1]);
     nemo::Session session(model,ctx);
     session.warmup();
     nemo::serve(session);
+    if (nemo::overlap_draft() && session.draft)
+        std::cerr<<"d13 mtp forks="<<session.draft->mtp.forked_runs<<"\nd13 launches route=0 mx=0 joint=0\n";
     if (session.time_chain) {
         size_t local=0,early=0;
         for (auto& stage:session.stages) for (auto& b:stage->blocks) {
