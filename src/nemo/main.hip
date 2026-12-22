@@ -7,17 +7,20 @@ int main(int argc,char** argv) try {
     if (cap.find_first_not_of("0123456789")!=std::string::npos) throw std::runtime_error("expected decimal context");
     int ctx=std::stoi(cap);
     if (ctx<=0 || ctx>500000) throw std::runtime_error("context outside 1..500000");
+    const int gather=nemo::dsa_detail::gather_group();
     nemo::Model model(argv[1]);
     nemo::Session session(model,ctx);
     session.warmup();
     nemo::serve(session);
     if (session.time_chain) {
-        size_t local=0,early=0;
+        size_t local=0,early=0,gathered=0;
         for (auto& stage:session.stages) for (auto& b:stage->blocks) {
             if (b->gdp) local+=b->gdp->local_runs;
             early+=b->early_runs;
+            if (b->dsa) gathered+=b->dsa->gathered;
         }
         std::cerr<<"local step="<<local<<" front="<<early<<"\n";
+        if (gather) std::cerr<<"d13 gather group="<<gather<<" calls="<<gathered<<"\n";
     }
     // Q answered: release ~15 GiB per GPU and the model mapping through process
     // exit (KFD reclaims them) instead of seconds of explicit frees. Lab timing

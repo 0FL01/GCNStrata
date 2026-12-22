@@ -738,6 +738,7 @@ __global__ void merge(const float* partial, int max_tiles, float* out, int count
 
 template<bool compressed>
 struct BasicDSA {
+    size_t gathered=0;
     const void *wq, *wk, *wv, *wo, *wiq, *wik, *wiw;
     const float *qn, *qb, *kn, *kb;
     float *q, *kv, *o, *qin, *iq, *ik, *iw, *cache, *index, *partial;
@@ -826,7 +827,11 @@ struct BasicDSA {
         if (n > top) {
             // Single-query sparse tiles are full too. Reuse each K/V gather
             // across the same group of heads as batched prefill.
-            attend_rows(q, cache, selected, o, n, 1, partial, heads*(top/tile)*stride, s);
+            if (compressed && gather_group()) {
+                ++gathered;
+                launch_gather(gather_group(),q,cache,selected,partial,s);
+                merge<<<heads,256,0,s>>>(partial,top/tile,o,top);
+            } else attend_rows(q,cache,selected,o,n,1,partial,heads*(top/tile)*stride,s);
         } else {
             attend<false,compressed><<<dim3(tiles,heads),64,0,s>>>(q, cache, count, partial, o);
             if (tiles > 1) merge<<<heads,256,0,s>>>(partial, tiles, o, count);
