@@ -88,7 +88,7 @@ struct RamCache {
         return m;
     }
     static constexpr size_t GiB=size_t(1)<<30;
-    bool paused=false;
+    bool paused=false,parallel_restore=false;
     size_t headroom=0;
     static size_t available() {
         std::ifstream mem("/proc/meminfo");
@@ -142,6 +142,10 @@ struct RamCache {
         hash=state_hash();
         if(!hash) throw std::runtime_error("RAM cache requires XXH3");
         limit=size_t(mib)<<20;
+        if(auto flag=std::getenv("NEMO_LAB_PARALLEL_RESTORE")) {
+            if(std::strcmp(flag,"1")) throw std::runtime_error("invalid NEMO_LAB_PARALLEL_RESTORE");
+            parallel_restore=true;
+        }
         words=Layout{s}.words();
         // D8 warmup only fills one pool slot. Register all six active slots
         // plus donor and transient parking tip before READY.
@@ -179,6 +183,35 @@ struct RamCache {
         victims.resize(count);
         return true;
     }
+    // A launch failure must leave every row untouched. The lock releases
+    // before future destruction joins any partial set of cancelled workers.
+    // Once armed, propagate ALL failures (even bad_alloc); never retry a
+    // partially installed donor. Keep device 3 on the calling thread as in
+    // the serial path. Each worker selects its own device inside copy().
+    template<class Copy> bool restore_parallel(Copy& copy) {
+        std::mutex gate;
+        bool armed=false;
+        std::array<std::future<void>,3> jobs;
+        try {
+            std::lock_guard<std::mutex> hold(gate);
+            for(int d=0;d<3;++d) jobs[d]=std::async(std::launch::async,[&,d]{
+                {
+                    std::lock_guard<std::mutex> wait(gate);
+                    if(!armed) return;
+                }
+                copy(d);
+            });
+            armed=true;
+        } catch(const std::bad_alloc&) {
+            ++alloc_failures;
+            return false;
+        } catch(const std::system_error&) {
+            return false;
+        }
+        copy(3);
+        for(auto& job:jobs) job.get();
+        return true;
+    }
     void transfer(Branch& b,int from,int end,bool load,bool serial=false) {
         if(from>=end) return;
         auto copy=[&](int d){
@@ -203,8 +236,13 @@ struct RamCache {
                 if(!load) r.sum[d]=hash(base,bytes);
             }
         };
-        // No thread launch/shared-state allocations beyond the restore
-        // mutation barrier. A failed device copy remains fatal.
+        // Price only missing rows, not total donor length. No workers for
+        // active appends, short tail repairs or forced-eviction parking.
+        if(load && parallel_restore && end-from>=4096 && restore_parallel(copy)) {
+            if(std::getenv("NEMO_CHAIN_TIMES"))
+                std::fprintf(stderr,"d13 restore owners=4 from=%d end=%d\n",from,end);
+            return;
+        }
         if(load || serial) {
             for(int d=0;d<4;++d) copy(d);
             return;
