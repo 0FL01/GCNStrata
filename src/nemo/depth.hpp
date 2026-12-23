@@ -69,6 +69,54 @@ __global__ void adrift_input(float* r,float* probe,const float* delta,const floa
     r[i]+=shift;
     probe[i]+=shift;
 }
+// NEMO_LOOP=retrace (loop.hpp). rows is the whole cache. Consecutive THINK rows from age,
+// or n rows outside THINK (age 0). rows[pos-1] is of an earlier launch.
+static_assert(moe_detail::picks==sizeof(loop::Place::picks)/sizeof(unsigned short));
+static_assert(loop::stretch*loop::quorum>=loop::hold+128); // the ramp has ended, for adrift_input
+__global__ void retrace_record(const int* ids,int age,int pos,int n,loop::Place* rows) {
+    const int i=blockIdx.x*256+threadIdx.x;
+    if(i>=n) return;
+    loop::Place x;
+    for(int k=0;k<moe_detail::picks;++k) x.picks[k]=age ? (unsigned short)ids[i*moe_detail::picks+k] : 0;
+    x.order=0.f;
+    x.whole=loop::wholes(pos ? rows[pos-1].whole : 0,age,i);
+    rows[pos+i]=x;
+}
+// adrift_compare's affinity. The present stretch ends at row last and has own earlier ones
+// in its thought. One CTA per stretch that may be compared; those too many do nothing.
+__global__ void retrace_compare(const loop::Place* rows,int last,int own,float* likeness) {
+    using moe_detail::experts;
+    using moe_detail::picks;
+    static_assert(experts==2*256);
+    __shared__ unsigned now[experts], then[experts];
+    __shared__ float part[4];
+    const int t=threadIdx.x, k=blockIdx.x;
+    const int total=rows[last].whole-1, count=loop::compared(total,own);
+    if(k>=count) return;
+    const loop::Place* present=rows+last-(loop::stretch-1);
+    const loop::Place* before=rows+loop::ends(rows,last,total-count+k)-(loop::stretch-1);
+    for(int j=0;j<2;++j) now[j*256+t]=then[j*256+t]=0;
+    __syncthreads();
+    for(int j=t;j<loop::stretch*picks;j+=256) {
+        const int row=j/picks, pick=j%picks;
+        atomicAdd(&now[present[row].picks[pick]],1u);
+        atomicAdd(&then[before[row].picks[pick]],1u);
+    }
+    __syncthreads();
+    float v=0;
+    for(int j=0;j<2;++j) v+=sqrtf(float(now[j*256+t]*then[j*256+t]));
+    v=moe_detail::sum_wave(v);
+    if(!(t&63)) part[t>>6]=v;
+    __syncthreads();
+    if(!t) likeness[k]=(part[0]+part[1])+(part[2]+part[3]);
+}
+__global__ void retrace_order(const float* likeness,int last,int own,loop::Place* rows) {
+    if(!threadIdx.x) rows[last].order=loop::retraced(likeness,loop::compared(rows[last].whole-1,own));
+}
+__global__ void retrace_gate(const loop::Place* thought,int age,int n,float* more,loop::Visit* visits) {
+    const int i=blockIdx.x*256+threadIdx.x;
+    if(i<n) more[i]=loop::resumed(thought,age+i,visits[i]);
+}
 // NEMO_LOOP=steady: where the unsteered residual stands along delta, in units of
 // delta. One CTA per row; size2 is |delta|^2.
 __global__ void effort_read(const float* r,const float* delta,float size2,float* x) {

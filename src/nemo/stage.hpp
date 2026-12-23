@@ -174,6 +174,7 @@ struct Stage {
     // likeness one per earlier stretch of a thought, more one per row of the tile.
     loop::Trail* trail=nullptr;
     float *likeness=nullptr, *more=nullptr;
+    loop::Place* places=nullptr; // Retrace only, in trail's stead; it shares the scratch
     // Reread, Ground and Renew. again.known is a cache of block 12 like effort, written for the
     // whole tile before this stage's attention blocks read it.
     loop::Reread again;
@@ -183,8 +184,8 @@ struct Stage {
         if(mode==loop::Mode::Off) return;
         select();
         loop_mode=mode;
-        // Fixed, Exit, Memory, Deep, Reread, Circuit, Ground, Finish, Outset, Returns and Adrift use T2's
-        // entry and first_out from configure_depth. Steady has no second visit.
+        // Fixed, Exit, Memory, Deep, Reread, Circuit, Ground, Finish, Outset, Returns, Adrift and
+        // Retrace use T2's entry and first_out from configure_depth. Steady has no second visit.
         if(mode==loop::Mode::Circuit) {
             before=global.alloc(tile_rows*wide);
             once=global.alloc(tile_rows*wide);
@@ -212,6 +213,11 @@ struct Stage {
             trail=reinterpret_cast<loop::Trail*>(blocks.front()->l.cache(sizeof(loop::Trail)/sizeof(float)));
             more=global.alloc(tile_rows);
             likeness=global.alloc(ctx/loop::stretch+1);
+        }
+        if(mode==loop::Mode::Retrace) {
+            places=reinterpret_cast<loop::Place*>(blocks.front()->l.cache(sizeof(loop::Place)/sizeof(float)));
+            more=global.alloc(tile_rows);
+            likeness=global.alloc(ctx/loop::stretch+loop::reference);
         }
         if(mode==loop::Mode::Memory) {
             readout=global.alloc(tile_rows*width);
@@ -409,6 +415,28 @@ struct Stage {
         if(start>loop::hold) adrift_gate<<<(count+255)/256,256,0,stream>>>(thought,start,count,more,visits+pos);
         HIP_OK(hipGetLastError());
     }
+    // Retrace: the same at the same place. Rows outside THINK only pass the count on. How
+    // many stretches the context has is known on the device alone, so launch for the most.
+    void follow_places(const float* row,int pos,int start,int count) {
+        auto& b=*blocks.front();
+        auto& moe=*b.moe;
+        if(start) {
+            wide_input(row,b.sc_read,b.sc_gain,b.shortcut,stream,count);
+            HIP_OK(hipGetLastError());
+            if(count==1) moe.select(b.shortcut,stream);
+            else moe.batch_select(b.shortcut,count,stream);
+        }
+        retrace_record<<<(count+255)/256,256,0,stream>>>(moe.second_ids(count),start,pos,count,places);
+        HIP_OK(hipGetLastError());
+        if(!start) return;
+        for(int last=loop::completes(start);last<start+count;last+=loop::stretch) {
+            const int own=last/loop::stretch-1, at=pos+last-start;
+            retrace_compare<<<std::max(own,loop::reference),256,0,stream>>>(places,at,own,likeness);
+            retrace_order<<<1,64,0,stream>>>(likeness,at,own,places);
+        }
+        if(start>loop::hold) retrace_gate<<<(count+255)/256,256,0,stream>>>(places+pos-(start-1),start,count,more,visits+pos);
+        HIP_OK(hipGetLastError());
+    }
     // A counterfactual shortcut uses the same block-12 router and experts
     // before the primary overwrites their scratch. No additional GDP write.
     // Only split this block: downstream DSA still receives the whole tile.
@@ -444,7 +472,7 @@ struct Stage {
                 int next=controls.age(age,tokens[end]);
                 // For Outset the parent's work decides: a THINK ID changes neither flag.
                 if((next>64)!=(start>64) || (deep && loop::shallow(next)!=rest) ||
-                   ((steady || trail) && !loop::consecutive(age,next)) ||
+                   ((steady || more) && !loop::consecutive(age,next)) || // more: Adrift, Retrace
                    (outset && (loop::outset(next,*work)!=opening || (opening && !loop::consecutive(age,next))))) break;
                 age=next;
                 if(folds) *work=controls.work(*work,age,tokens[end]);
@@ -460,10 +488,11 @@ struct Stage {
                 HIP_OK(hipGetLastError());
             }
             if(trail) follow_trail(row,pos+t,start,count);
+            if(places) follow_places(row,pos+t,start,count);
             if(late) {
                 ramp_input<<<count*wide/256,256,0,stream>>>(row,entry,direction,opening ? loop::whole+start : start,1.f,entry && !readout ? 1.f : 0.f,doses);
                 HIP_OK(hipGetLastError());
-                if(trail) {
+                if(more) {
                     adrift_input<<<count*wide/256,256,0,stream>>>(row,entry,direction,more);
                     HIP_OK(hipGetLastError());
                 }
@@ -497,7 +526,7 @@ struct Stage {
                     else if(rest) {
                         loop_rest<<<(count+255)/256,256,0,stream>>>(start,count,visits+pos+t);
                         HIP_OK(hipGetLastError());
-                    } else if(!held && !deep && !folds && !steady && !trail) revisit(row,pos+t,start,count);
+                    } else if(!held && !deep && !folds && !steady && !more) revisit(row,pos+t,start,count);
                 } else HIP_OK(hipMemsetAsync(visits+pos+t,0,size_t(count)*sizeof(loop::Visit),stream));
             }
             t=end;

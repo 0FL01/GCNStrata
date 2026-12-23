@@ -23,7 +23,8 @@ static void selection() {
     assert(read(nullptr)==Mode::Off);
     for(Mode m:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Deep,Mode::Steady,
                 Mode::Reread,Mode::Ready,Mode::ReadyShadow,Mode::Circuit,Mode::Ground,
-                Mode::Finish,Mode::Outset,Mode::Adrift,Mode::Returns,Mode::Renew})
+                Mode::Finish,Mode::Outset,Mode::Adrift,Mode::Returns,Mode::Renew,
+                Mode::Retrace})
         assert(read(label(m))==m);
     assert(read("fixed")==Mode::Fixed);
     for(const char* bad:{"","off","1","Replay","replay "}) assert(throws([&]{ read(bad); }));
@@ -1191,8 +1192,142 @@ static void drifting() {
     assert(throws([&]{ courses(control,ids,tail,circles); }));
 }
 
+static void retracing() {
+    assert(recipe(Mode::Retrace)=="12:12:2:1:0.5:retrace1:128:4:8:8:2:16:4:steer:-1");
+    assert(!carries(Mode::Retrace) && !proposes(Mode::Retrace));
+    assert(compared(3,0)==3 && compared(40,0)==16 && compared(40,16)==16 && compared(40,30)==30);
+    auto draw=[seed=uint64_t(0)]() mutable { return nemo::proposal::reseed(13,++seed); };
+
+    // One topic of 32 experts per stretch; different topics have nothing in common.
+    std::vector<int> ids;
+    std::vector<Place> picks;
+    auto put=[&](int id,int topic) {
+        Place x{};
+        for(auto& p:x.picks) p=(unsigned short)(32*topic+int(draw()%32));
+        ids.push_back(id); picks.push_back(x);
+    };
+    auto think=[&](const std::vector<int>& topics,int rest) {
+        const int from=int(ids.size());
+        for(int topic:topics) for(int i=0;i<stretch;++i) put(int(ids.size())==from ? 1 : 9,topic);
+        for(int i=0;i<rest;++i) put(9,15);
+        put(3,0);
+        for(int i=0;i<50;++i) put(9,0);
+        return from;
+    };
+    for(int i=0;i<70;++i) put(9,0);
+    // Nothing before it: eight stretches to compare with, four to average, never back.
+    const int alone=think({0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3},0);
+    std::vector<int> round;
+    for(int i=0;i<30;++i) round.push_back(i%4);
+    const int lost=think(round,20);                       // over the same four, from the start
+    const int on=think({4,5,6,7,8,9,10,11},10);           // as short, but on new ground
+    const int n=int(ids.size());
+
+    // Stage::follow_places over tiles as Stage::adapt cuts them.
+    struct Trace { std::vector<Place> rows; std::vector<float> more; std::vector<Visit> visits; };
+    auto blank=[&] { return Trace{std::vector<Place>(n+1),std::vector<float>(n+1),std::vector<Visit>(n+1)}; };
+    auto likeness=[](const Place* a,const Place* b) {     // two last rows
+        std::vector<int> x(512), y(512);
+        for(int i=0;i<stretch;++i) {
+            for(int p:(a-i)->picks) ++x[p];
+            for(int p:(b-i)->picks) ++y[p];
+        }
+        float v=0;
+        for(int e=0;e<512;++e) v+=std::sqrt(float(x[e]*y[e]));
+        return v;
+    };
+    auto run=[&](Trace& out,int pos,int start,int count,const Place* source) {
+        const int base=pos ? out.rows[pos-1].whole : 0;
+        for(int i=0;i<count;++i) {
+            out.rows[pos+i]=start ? source[i] : Place{};
+            out.rows[pos+i].order=0;
+            out.rows[pos+i].whole=wholes(base,start,i);
+            out.more[pos+i]=0;
+            out.visits[pos+i]={0,0,0.f,0.f};
+        }
+        if(!start) return;
+        for(int last=completes(start);last<start+count;last+=stretch) {
+            const int at=pos+last-start, total=out.rows[at].whole-1, some=compared(total,last/stretch-1);
+            std::vector<float> v;
+            for(int k=0;k<some;++k) v.push_back(likeness(&out.rows[at],&out.rows[ends(out.rows.data(),at,total-some+k)]));
+            out.rows[at].order=retraced(v.data(),some);
+        }
+        if(start>hold) for(int i=0;i<count;++i)
+            out.more[pos+i]=resumed(out.rows.data()+pos-(start-1),start+i,out.visits[pos+i]);
+    };
+    const Ids control{};
+    std::vector<int> ages;
+    for(int id:ids) ages.push_back(control.age(ages.empty() ? 0 : ages.back(),id));
+    auto walk=[&](Trace& out,int from,int tile) {
+        for(int lo=from;lo<n;lo+=tile) for(int t=lo, hi=std::min(lo+tile,n);t<hi;) {
+            int end=t+1;
+            while(end<hi && (ages[end]>hold)==(ages[t]>hold) && consecutive(ages[end-1],ages[end])) ++end;
+            run(out,t,ages[t],end-t,picks.data()+t);
+            t=end;
+        }
+    };
+    auto same=[&](const Trace& a,const Trace& b) {
+        return !std::memcmp(a.rows.data(),b.rows.data(),n*sizeof(Place)) &&
+               !std::memcmp(a.more.data(),b.more.data(),n*sizeof(float)) &&
+               !std::memcmp(a.visits.data(),b.visits.data(),n*sizeof(Visit));
+    };
+    Trace whole=blank();
+    walk(whole,0,n);
+    auto reads=[&](int from,int age) { return bool(whole.visits[from+age-1].flags&switched); };
+    auto more=[&](int from,int age) { return whole.more[from+age-1]; };
+    assert(whole.rows[n-1].whole==16+30+8 && ends(whole.rows.data(),n-1,16)==lost+stretch-1);
+    assert(!reads(alone,1536) && reads(alone,1537));
+    for(int age=1;age<=2048;++age) assert(more(alone,age)==0.f);
+    assert(!reads(lost,512) && more(lost,512)==0.f && more(lost,513)==amplify);
+    assert(!reads(on,512) && reads(on,513));
+    for(int age=1;age<=1034;++age) assert(more(on,age)==0.f);
+
+    // From ID 3073 on, Adrift's own gate over this thought alone.
+    std::vector<Trail> own(30*stretch);
+    for(int s=earlier;s<30;++s) {
+        std::vector<float> v;
+        for(int k=0;k<s;++k) v.push_back(likeness(&whole.rows[lost+(s+1)*stretch-1],&whole.rows[lost+(k+1)*stretch-1]));
+        own[(s+1)*stretch-1].order=order(v.data(),s);
+    }
+    for(int age=3073;age<=30*stretch+20;++age) {
+        Visit v{};
+        assert(amplified(own.data(),age,v)==more(lost,age) && !std::memcmp(&v,&whole.visits[lost+age-1],sizeof(v)));
+    }
+
+    // The same bits from any partition, after a cut, and behind wrong drafts.
+    for(int tile:{100,256}) { Trace t=blank(); walk(t,0,tile); assert(same(whole,t)); }
+    for(int cut:{alone+1,lost,lost+511,lost+512,lost+513,on-1,on+600}) {
+        Trace t=whole;
+        for(int i=cut;i<n;++i) { t.rows[i]=Place{{511,511,511,511,511,511,511,511,511,511},7,99999}; t.more[i]=7; t.visits[i]={7,7,7,7}; }
+        walk(t,cut,256);
+        assert(same(whole,t));
+    }
+    Trace drafted=blank();
+    const Place wrong{{500,501,502,503,504,505,506,507,508,509},0,0};
+    for(int i=0;i<n;++i) {
+        run(drafted,i,ages[i],1,&picks[i]);
+        run(drafted,i+1,control.age(ages[i],9),1,&wrong);
+    }
+    assert(same(whole,drafted));
+
+    whole.visits.resize(n);
+    const long late=2048+3860+1034-3*hold, readings=(2048-1536)+(3860-512)+(1034-512);
+    Summary x=summarize_retrace(control,ids,whole.visits,0,n);  // a replay: every row
+    assert(!x.mismatched && x.rows==late && !x.output && x.switched==readings && x.open>0 && x.switch_energy>0);
+    x=summarize_retrace(control,ids,whole.visits,0,on);         // only the last thought was sampled
+    assert(!x.mismatched && x.rows==late && x.output==1034-hold && x.switched==1034-512 && !x.open && !x.dose);
+    const int cut=lost+700;                                     // the count comes from the reused prefix
+    x=summarize_retrace(control,ids,std::vector<Visit>(whole.visits.begin()+cut,whole.visits.end()),cut,n);
+    assert(!x.mismatched);
+    const auto all=courses(control,ids,whole.visits,0);
+    assert(all.size()==3 && !all[0].opens && all[1].opens==513 && all[1].half==513 && !all[2].opens);
+    whole.visits[lost+600].flags=0;                             // no reading where the IDs imply one
+    whole.visits[lost+300].flags=switched;                      // and the reverse
+    assert(summarize_retrace(control,ids,whole.visits,0,n).mismatched==2);
+}
+
 int main() {
-    circuits(); grounding(); renewing(); finishing(); drifting();
+    circuits(); grounding(); renewing(); finishing(); drifting(); retracing();
     openings(false,false); openings(true,false); openings(true,true);
     steadiness(); rereading(); readiness(); hazards();
     selection(); persistence(); turning(); gate(); accounting(); exits(); witness();

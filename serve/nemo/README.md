@@ -214,6 +214,22 @@ whatever profile sampled it. For that, `A` (`NEMO_STATE_TEST=1`, raw pipe) answe
 which the opening first exceeds 0 and reaches one half (0 if never), the rows changed
 and the highest reading.
 
+`NEMO_LOOP=retrace` is `adrift` with a reading near the start of a thought. `adrift`
+compares a stretch only with its own thought and so says nothing through ID 2048. Here
+the first 16 stretches of a thought are compared with 16 before them, taken from earlier
+thoughts of the context as far as the thought has too few of its own, and four
+orders are enough for a reading. It starts at ID 513 if the context holds eight earlier
+complete stretches, at ID 1537 if it holds none. The shift, its bound and the opening are
+`adrift`'s, and from ID 3073 on the gate for the same IDs is `adrift`'s bit for bit.
+Returning to an earlier thought is not proof of waste: a thought that uses one can read
+as adrift. Rows take 28 bytes in block 12's cache. `J` equals `t2` until a row opens.
+In `L`, `rows` and `mismatched` cover all late rows computed, `output_rows` those sampled,
+and **all other fields sampled rows only** (every row if nothing was sampled, as in a
+replay). `switched` counts rows with a reading, `open` a larger shift, `capped` all of it;
+`switch_energy_ppm` is the share of `open` rows through ID 2048, exposure that `adrift`
+cannot have. Which rows have a reading follows from the IDs, and `mismatched` checks it.
+`A` answers `RETRACE` with `adrift`'s fields.
+
 To test whether ordering predicts persistence beyond age, replay recorded **non-Adrift**
 IDs with their original prefixes, without sampling. At THINK ages `a = 2049, 3073, 4097, …`
 (opening ID is 1), `P` through age `a-1`, then append just ID `a` with `K` or a longer

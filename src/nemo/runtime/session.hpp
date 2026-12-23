@@ -44,8 +44,8 @@ struct Session : CommittedState, SpeculativeSlots {
     // second attention read elsewhere, ready changes only the THINK sampler, circuit
     // keeps it and repeats five later blocks, ground keeps it and rebalances attention
     // reads inside THINK, finish drops it for thoughts that follow through on work,
-    // outset and outset-returns extend T2 to some openings, adrift keeps it and enlarges
-    // T1's shift, the others replace it.
+    // outset and outset-returns extend T2 to some openings, adrift and retrace keep it and
+    // enlarge T1's shift, the others replace it.
     const loop::Mode loop_mode=loop::read(std::getenv("NEMO_LOOP"));
     const loop::Exit loop_exit=loop::read_exit(loop_mode,std::getenv("NEMO_LOOP_EXIT"));
     std::string digest_recipe;
@@ -72,6 +72,7 @@ struct Session : CommittedState, SpeculativeSlots {
                                 loop_mode==loop::Mode::Deep || loop_mode==loop::Mode::Reread ||
                                 loop_mode==loop::Mode::Circuit || loop_mode==loop::Mode::Ground ||
                                 loop_mode==loop::Mode::Adrift || loop_mode==loop::Mode::Renew ||
+                                loop_mode==loop::Mode::Retrace ||
                                 loop::carries(loop_mode) || loop::proposes(loop_mode));
         stages[1]->configure_depth(delta.data(),probe);
         stages[1]->configure_loop(loop::proposes(loop_mode) ? loop::Mode::Off : loop_mode,loop_exit,ctx);

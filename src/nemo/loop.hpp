@@ -10,7 +10,7 @@
 // Exit is not a post mode either: it splits T2's own correction (see Exit).
 // GDP, retain and shared FFN never repeat. These modes add committed data to block
 // 12's append-only cache, handled like a KV row: Steady two doubles per position,
-// Reread, Ground and Renew one int. So does Adrift, with 24 bytes.
+// Reread, Ground and Renew one int. So do Adrift, with 24 bytes, and Retrace, with 28.
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -64,8 +64,10 @@ namespace nemo::loop {
 //          result neither ends that result nor starts a request (see returned).
 // Renew: Ground's second read keeps the current thought and discounts earlier
 //        thoughts only when preferred to both context share and the current one.
+// Retrace: Adrift's shift and scale, but the start of a thought is compared with the
+//          reasoning before it, so the reading need not wait for ID 2048 (see compared).
 enum class Mode { Off, Shadow, Replay, Reroute, Fixed, Exit, Memory, Deep, Steady, Reread, Ready, ReadyShadow, Circuit,
-                  Ground, Finish, Outset, Adrift, Returns, Renew };
+                  Ground, Finish, Outset, Adrift, Returns, Renew, Retrace };
 inline bool proposes(Mode mode) { return mode==Mode::Ready || mode==Mode::ReadyShadow; }
 inline bool opens(Mode mode) { return mode==Mode::Outset || mode==Mode::Returns; } // one treatment, two folds
 inline bool carries(Mode mode) { return mode==Mode::Finish || opens(mode); } // folds Work
@@ -89,6 +91,7 @@ inline const char* label(Mode mode) {
         case Mode::Adrift: return "adrift";
         case Mode::Returns: return "outset-returns";
         case Mode::Renew: return "renew";
+        case Mode::Retrace: return "retrace";
         default: return "off";
     }
 }
@@ -96,7 +99,7 @@ inline Mode read(const char* value) {
     if(!value) return Mode::Off;
     for(Mode mode:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Deep,Mode::Steady,
                     Mode::Reread,Mode::Ready,Mode::ReadyShadow,Mode::Circuit,Mode::Ground,Mode::Finish,
-                    Mode::Outset,Mode::Adrift,Mode::Returns,Mode::Renew})
+                    Mode::Outset,Mode::Adrift,Mode::Returns,Mode::Renew,Mode::Retrace})
         if(std::string_view(value)==label(mode)) return mode;
     throw std::runtime_error("invalid NEMO_LOOP");
 }
@@ -332,6 +335,60 @@ inline int completes(int age) { return (age+stretch-1)/stretch*stretch; }
 // opened, switched = there is a reading, capped = all of amplify.
 NEMO_LOOP_FN inline float amplified(const Trail* thought,int age,Visit& visit) {
     const float x=level(thought,(age-1)/stretch), open=opened(x);
+    visit={age,(x>=0.f ? switched : 0)|(open>=1.f ? capped : 0),x>0.f ? x : 0.f,open};
+    return amplify*open;
+}
+
+// Retrace. Adrift forgets everything at [THINK]: eight stretches only to compare with and
+// eight more to average, in every thought anew. But the context still holds the reasoning
+// before it, and a thought that starts by going over that is no less adrift.
+// So a stretch is compared with those of its own thought and, while these are fewer than
+// reference, with as many of the last ones of earlier thoughts as are missing. The scale
+// is again that of chance for the count actually compared. The level is the mean of the
+// last orders of this thought, quorum to recent of them: a reading from ID 513 on if the
+// context has eight earlier stretches, else as soon as there are.
+// From the reference-th stretch on the orders are Adrift's, and from ID 3073 on the whole
+// gate is, bit for bit on the same IDs. Only the start of a thought differs.
+// Stretches start at the opening ID as there; what is left at the end of a thought counts
+// for nothing. whole numbers the complete ones over all thoughts of the context, so a
+// search in it finds any of them and the rows are all the state there is.
+constexpr int reference=16, quorum=4;
+struct Place { unsigned short picks[10]; float order; int whole; }; // order: -1 is no reading
+static_assert(sizeof(Place)==28);
+static_assert(reference>=earlier && quorum<=recent);
+// total: complete stretches before the present one, own: those of its thought among them.
+NEMO_LOOP_FN inline int compared(int total,int own) {
+    const int want=own>reference ? own : reference;
+    return total<want ? total : want;
+}
+// Row i of consecutive ones from age (0: outside THINK); before is that of the row ahead.
+NEMO_LOOP_FN inline int wholes(int before,int age,int i) {
+    return age>0 ? before+(age+i)/stretch-(age-1)/stretch : before;
+}
+// Last row of stretch k of the context, k < rows[last].whole.
+NEMO_LOOP_FN inline int ends(const Place* rows,int last,int k) {
+    int lo=0, hi=last;
+    while(lo<hi) {
+        const int mid=lo+(hi-lo)/2;
+        if(rows[mid].whole>k) hi=mid;
+        else lo=mid+1;
+    }
+    return lo;
+}
+NEMO_LOOP_FN inline float retraced(const float* likeness,int count) {
+    return count<earlier ? -1.f : order(likeness,count);
+}
+NEMO_LOOP_FN inline float traced(const Place* thought,int complete) {
+    int n=0;
+    while(n<recent && n<complete && thought[(complete-n)*stretch-1].order>=0.f) ++n;
+    if(n<quorum) return -1.f;
+    float sum=0.f;
+    for(int i=complete-n;i<complete;++i) sum+=thought[(i+1)*stretch-1].order;
+    return sum/n;
+}
+// As amplified, records included.
+NEMO_LOOP_FN inline float resumed(const Place* thought,int age,Visit& visit) {
+    const float x=traced(thought,(age-1)/stretch), open=opened(x);
     visit={age,(x>=0.f ? switched : 0)|(open>=1.f ? capped : 0),x>0.f ? x : 0.f,open};
     return amplify*open;
 }
@@ -638,6 +695,7 @@ inline std::string recipe(Mode mode,const Exit& exit={}) {
     if(mode==Mode::Returns) return "12:12:2:1:0.5:outset1:"+std::to_string(hold)+":"+
                                    std::to_string(substantial)+":returns1:steer:-1";
     if(mode==Mode::Adrift) return "12:12:2:1:0.5:adrift1:128:4:8:8:2:steer:-1";
+    if(mode==Mode::Retrace) return "12:12:2:1:0.5:retrace1:128:4:8:8:2:16:4:steer:-1";
     std::ostringstream out;
     out<<"12:12:2:post-"<<label(mode)<<"1:"<<gain<<':'<<quiet<<':'<<limit<<":steer:-1";
     return out.str();
@@ -713,7 +771,7 @@ long misattributed(const Ids& ids,const std::vector<int>& tokens,const std::vect
     return out;
 }
 
-// Adrift, command A: every thought with a reading whose rows were all computed since reused.
+// Adrift and Retrace, command A: every thought with a reading whose rows were all computed since reused.
 struct Course {
     int from=0, rows=0;                  // position of the opening ID; IDs of the thought
     int opens=0, half=0;                 // first age with a larger shift, and with half of it; 0 never
@@ -743,6 +801,56 @@ std::vector<Course> courses(const Ids& ids,const std::vector<int>& tokens,const 
         now.peak=std::max(now.peak,v.rel);
     }
     close();
+    return out;
+}
+
+// Retrace. rows, output and mismatched as in summarize; every other field covers sampled
+// rows only, or all of them if nothing was sampled (a replay). switch_energy is the share
+// of the open rows through ID 2048, where Adrift has no reading. Which rows have a reading
+// follows from the IDs alone: any other set is mismatched.
+template<class Ids>
+Summary summarize_retrace(const Ids& ids,const std::vector<int>& tokens,const std::vector<Visit>& visits,int reused,int prompt) {
+    if(reused<0 || reused>prompt || size_t(prompt)>tokens.size() || visits.size()!=tokens.size()-reused)
+        throw std::runtime_error("invalid loop range");
+    Summary out;
+    std::vector<float> rel;
+    double dose=0;
+    long early=0;
+    int age=0, total=0, run=0;           // stretches of the context; orders of this thought
+    const bool replay=size_t(prompt)==tokens.size();
+    for(int i=0;i<int(tokens.size());++i) {
+        age=ids.age(age,tokens[i]);
+        if(age==1) run=0;
+        const bool late=age>hold, reading=late && run>=quorum;
+        if(age>0 && age%stretch==0) {
+            run=compared(total,age/stretch-1)>=earlier ? run+1 : 0;
+            ++total;
+        }
+        if(i<reused) continue;
+        const Visit& v=visits[i-reused];
+        if(v.age!=(late ? age : 0) || !std::isfinite(v.rel) || !std::isfinite(v.dose) ||
+           bool(v.flags&switched)!=reading || (v.dose>0 && !reading)) {
+            ++out.mismatched;
+            continue;
+        }
+        if(!late) continue;
+        ++out.rows;
+        out.output+=i>=prompt;
+        if(i<prompt && !replay) continue;
+        out.open+=v.dose>0;
+        early+=v.dose>0 && age<=stretch*(earlier+recent);
+        out.capped+=bool(v.flags&capped);
+        out.switched+=reading;
+        rel.push_back(v.rel);
+        dose+=v.dose;
+    }
+    if(rel.empty()) return out;
+    std::sort(rel.begin(),rel.end());
+    auto ppm=[](double x) { return long(x*1e6+.5); };
+    out.rel_p50=ppm(rel[(rel.size()-1)/2]);
+    out.rel_p90=ppm(rel[(rel.size()-1)*9/10]);
+    out.dose=ppm(dose/rel.size());
+    out.switch_energy=out.open ? ppm(double(early)/out.open) : 0;
     return out;
 }
 

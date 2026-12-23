@@ -125,6 +125,8 @@ void serve(Session& session) {
                 ? loop::summarize_ground(ids,session.tokens,visits,reused,ram.completed,session.loop_mode==loop::Mode::Renew)
                 : loop::opens(session.loop_mode)
                 ? loop::summarize_outset(ids,session.tokens,visits,reused,ram.completed)
+                : session.loop_mode==loop::Mode::Retrace
+                ? loop::summarize_retrace(ids,session.tokens,visits,reused,ram.completed)
                 : loop::summarize(ids,session.tokens,visits,reused,ram.completed,
                                   session.loop_mode==loop::Mode::Circuit ? 0 : loop::hold);
             if(session.loop_mode==loop::Mode::Deep) x.mismatched+=loop::misplaced(visits);
@@ -142,12 +144,14 @@ void serve(Session& session) {
             std::cout<<std::endl;
             continue;
         }
-        // A: where adrift enlarged the shift, for each thought computed since the last P/K.
-        if (state_test && cmd=="A" && end(in) && session.loop_mode==loop::Mode::Adrift && prompt_ready && pending.empty()) {
+        // A: where adrift or retrace enlarged the shift, for each thought computed since the last P/K.
+        const bool retraces=session.loop_mode==loop::Mode::Retrace;
+        if (state_test && cmd=="A" && end(in) && (retraces || session.loop_mode==loop::Mode::Adrift) &&
+            prompt_ready && pending.empty()) {
             auto& stage=*session.stages[1];
             const auto all=loop::courses(stage.global.model.think,session.tokens,
                                          stage.visited(reused,int(session.tokens.size())-reused),reused);
-            std::cout<<"ADRIFT "<<all.size();
+            std::cout<<(retraces ? "RETRACE " : "ADRIFT ")<<all.size();
             for (const auto& x:all) std::cout<<" | "<<x.from<<' '<<x.rows<<' '<<x.opens<<' '<<x.half<<' '<<x.changed
                                              <<' '<<long(x.peak*1e6+.5);
             std::cout<<std::endl;
