@@ -38,6 +38,7 @@ bool number(std::istringstream& in, T& value) {
     return (in>>value) && (in.eof() || std::isspace(char(in.peek()),in.getloc()));
 }
 #include "../diagnostics/snapshot.hpp"
+#include "../diagnostics/selection.hpp"
 #include "../ram_cache.hpp"
 #include "../command_input.hpp"
 #include "sharpen.hpp"
@@ -166,6 +167,21 @@ void serve(Session& session) {
         if (state_test && cmd=="J" && session.draft && end(in) && pending.empty() && !session.tokens.empty()) {
             std::cout<<session.state_digest(true)<<std::endl;
             continue;
+        }
+        // DSA a b id: append one forced ID, then "DSA tip age" and old/mid/new
+        // counts per target DSA. At most 122 bytes: the adapter accepts 128.
+        if (state_test && cmd=="DSA" && prompt_ready && pending.empty()) {
+            const int n=int(session.tokens.size());
+            int a,b,id;
+            if (number(in,a) && number(in,b) && number(in,id) && end(in) && n>=selection::top && n<session.ctx &&
+                a>=0 && a<=b && b<=n+1 && id>=0 && id<vocab) {
+                if (session.split) session.split->anticipate=false;
+                const auto counts=selection::force(session,id,a,b);
+                std::cout<<"DSA "<<session.tokens.size()<<' '<<session.think_phase();
+                for (const auto& c:counts) std::cout<<' '<<c[0]<<'/'<<c[1]<<'/'<<c[2];
+                std::cout<<std::endl;
+                continue;
+            }
         }
         // K keep crc32 adler32 [ids...]: the prompt is the first `keep` tokens
         // of the engine's own list plus the given suffix. Both checksums of the
