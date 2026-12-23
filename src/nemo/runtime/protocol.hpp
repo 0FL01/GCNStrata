@@ -45,12 +45,14 @@ bool number(std::istringstream& in, T& value) {
 #include "ready.hpp"
 #include "hazard.hpp"
 #include "score.hpp"
+#include "thought_mean.hpp"
 void serve(Session& session) {
     RamCache ram(session);
     d12::Sharpen sharp;
     Ready ready(session.loop_mode);
     Hazard hazard(session,Ready::controls(session));
     Score score(session);
+    ThoughtMean mean(session);
     // A D10 binary ignores unknown environment options. Require the exact
     // profile handshake so a mismatched release cannot silently serve stock.
     if(mi50_plan() && (!session.split || !session.split->unit))
@@ -236,6 +238,15 @@ void serve(Session& session) {
                 continue;
             }
         }
+        // U lo hi: mean block-12 input of the last prompt, and read rows [lo,hi) of the next; U 0 0 stops.
+        if (state_test && cmd=="U" && pending.empty() && session.profile==Profile::Off) {
+            int lo,hi;
+            if (number(in,lo) && number(in,hi) && end(in) && lo>=0 && hi<session.ctx && (lo<hi || (!lo && !hi))) {
+                mean.print(std::cout);
+                mean.lo=lo; mean.hi=hi;
+                continue;
+            }
+        }
         // B seed: one second pass at the tip, inside THINK, at temperature 1. The
         // tip stays. Replies whether ready would close here and the agreed IDs.
         if (state_test && cmd=="B" && ready.enabled && pending.empty() && prompt_ready && session.split && session.think_phase()>0) {
@@ -284,6 +295,7 @@ void serve(Session& session) {
                 ready.audit={};
                 hazard.begin();
                 score.begin();
+                mean.begin();
                 reused=ram.begin(ids);
                 ram.completed=0; // partial P/C and X never imply generated output
                 replay_ms=0;
@@ -317,9 +329,10 @@ void serve(Session& session) {
         }
         if (cmd=="C" && end(in) && !pending.empty()) {
             auto start=snapshot::Clock::now();
-            if (hazard.armed || score.from) session.tape=[&](const int* ids,int count) {
+            if (hazard.armed || score.from || mean.hi) session.tape=[&](const int* ids,int count) {
                 if (hazard.armed) hazard.rows(ids,count);
                 if (score.from) score.read(ids,count);
+                if (mean.hi) mean.read(count);
             };
             bool finished=session.advance(pending);
             session.tape=nullptr;
