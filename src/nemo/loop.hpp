@@ -66,9 +66,12 @@ namespace nemo::loop {
 //        thoughts only when preferred to both context share and the current one.
 // Retrace: Adrift's shift and scale, but the start of a thought is compared with the
 //          reasoning before it, so the reading need not wait for ID 2048 (see compared).
+// Firm:    shipped T2 as the target, unchanged. Outside THINK an ID is drawn twice and the
+//          more probable one stands: see firm.hpp.
 enum class Mode { Off, Shadow, Replay, Reroute, Fixed, Exit, Memory, Deep, Steady, Reread, Ready, ReadyShadow, Circuit,
-                  Ground, Finish, Outset, Adrift, Returns, Renew, Retrace };
+                  Ground, Finish, Outset, Adrift, Returns, Renew, Retrace, Firm };
 inline bool proposes(Mode mode) { return mode==Mode::Ready || mode==Mode::ReadyShadow; }
+inline bool samples(Mode mode) { return proposes(mode) || mode==Mode::Firm; } // the stages run shipped T2
 inline bool opens(Mode mode) { return mode==Mode::Outset || mode==Mode::Returns; } // one treatment, two folds
 inline bool carries(Mode mode) { return mode==Mode::Finish || opens(mode); } // folds Work
 inline const char* label(Mode mode) {
@@ -92,6 +95,7 @@ inline const char* label(Mode mode) {
         case Mode::Returns: return "outset-returns";
         case Mode::Renew: return "renew";
         case Mode::Retrace: return "retrace";
+        case Mode::Firm: return "firm";
         default: return "off";
     }
 }
@@ -99,7 +103,7 @@ inline Mode read(const char* value) {
     if(!value) return Mode::Off;
     for(Mode mode:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Deep,Mode::Steady,
                     Mode::Reread,Mode::Ready,Mode::ReadyShadow,Mode::Circuit,Mode::Ground,Mode::Finish,
-                    Mode::Outset,Mode::Adrift,Mode::Returns,Mode::Renew,Mode::Retrace})
+                    Mode::Outset,Mode::Adrift,Mode::Returns,Mode::Renew,Mode::Retrace,Mode::Firm})
         if(std::string_view(value)==label(mode)) return mode;
     throw std::runtime_error("invalid NEMO_LOOP");
 }
@@ -677,7 +681,7 @@ inline std::string recipe(Mode mode,const Exit& exit={}) {
         return out+":steer:-1";
     }
     // Shipped T2's own: on the same IDs D must be equal, whoever sampled them.
-    if(proposes(mode)) return "12:12:2:1:0.5:steer:-1";
+    if(samples(mode)) return "12:12:2:1:0.5:steer:-1";
     if(mode==Mode::Shadow) return "12:12:1:0:0:steer:-1";
     if(mode==Mode::Fixed) return "12:12:2:1:0.5:held1:steer:-1";
     if(mode==Mode::Memory) return "12:12:2:1:0.5:held1:memory1:steer:-1";

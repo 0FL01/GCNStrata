@@ -300,6 +300,26 @@ action, and score from `[/THINK]`: `all - first` is the action alone. A low valu
 that the action was within reach there, not that the model would have taken it. A
 high one says nothing about other actions as good.
 
+`NEMO_LOOP=firm` leaves the target exactly shipped `t2` and changes the sampler outside
+THINK ([src/nemo/firm.hpp](../../src/nemo/firm.hpp)). An ID that is not the model's first
+choice is drawn a second time from the same scores, and the more probable of the two
+stands. A rare ID then needs two rare draws; equal alternatives stay equal. THINK and its
+end are drawn as before, and EOS and `[THINK]` keep exactly their stock chance at every
+prefix. Whether a reply calls a tool or answers is such a draw and moves towards the
+model's preference. There is no threshold, tool name, text or outcome, no further model
+pass and no state: `D` equals `t2` on the same IDs, and with the same seeds the IDs are
+`t2`'s until a draw is replaced. A mistake that the model prefers becomes more likely, not
+less. `L` reports `action_draws`, `second_draws`, `changed`, `changed_through_args` (up to
+the reply's first `[ARGS]`) and `second_draw_us`.
+
+Judge it on recorded sessions before sampling any. Under `firm`, `W` adds to its reply, for each
+action that opens within the scored rows, ` | from rows other select_ppm content_milli
+worst_ppm at`: its first position and length, the IDs that could be replaced, the chance
+that any through the first `[ARGS]` would be, the expected number after it, and the largest
+single chance with its position. Send `R`, `W 1`, `P` with the whole recording, `C` while
+the answer is `MORE`, then `W 0`. This assumes temperature 1 without filters and `t2`'s
+state, so use recordings that `t2` sampled. A replacement is a different ID, not a better one.
+
 `U <lo> <hi>` (`NEMO_STATE_TEST=1`, profile off, raw pipe) prints
 `MEAN at rows` and 9216 values: the mean residual entering block 12, where `t1` and `t2`
 add the effort vector, over rows `lo` to `hi-1` of the last prompt. It then reads the same

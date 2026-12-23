@@ -1,6 +1,7 @@
 #pragma once
 #include "session.hpp"
 #include "../proposal.hpp"
+#include "../firm.hpp"
 namespace nemo {
 // zlib-compatible checksums of the engine's kept token prefix (int32 LE bytes),
 // matching zlib.crc32/zlib.adler32 in the adapter's K command.
@@ -44,6 +45,7 @@ bool number(std::istringstream& in, T& value) {
 #include "sharpen.hpp"
 #include "ready.hpp"
 #include "hazard.hpp"
+#include "firm.hpp"
 #include "score.hpp"
 #include "thought_mean.hpp"
 void serve(Session& session) {
@@ -51,6 +53,7 @@ void serve(Session& session) {
     d12::Sharpen sharp;
     Ready ready(session.loop_mode);
     Hazard hazard(session,Ready::controls(session));
+    Firm twice(session.loop_mode);
     Score score(session);
     ThoughtMean mean(session);
     // A D10 binary ignores unknown environment options. Require the exact
@@ -111,6 +114,12 @@ void serve(Session& session) {
             std::cout<<"LOOP "<<loop::label(session.loop_mode)<<' '<<x.draws<<' '<<x.proposals<<' '<<x.supported
                      <<' '<<x.accepted<<' '<<x.after<<' '<<x.compared<<' '<<x.same_tool<<' '<<x.same_action
                      <<' '<<x.rows<<' '<<long(x.us)<<std::endl;
+            continue;
+        }
+        if (cmd=="L" && end(in) && twice.enabled && prompt_ready && pending.empty()) {
+            const auto& x=twice.audit;
+            std::cout<<"LOOP "<<loop::label(session.loop_mode)<<' '<<x.draws<<' '<<x.second<<' '<<x.changed
+                     <<' '<<x.selected<<' '<<long(x.us)<<std::endl;
             continue;
         }
         // Second visits of the committed rows computed since the last P/K.
@@ -308,6 +317,7 @@ void serve(Session& session) {
                 prompt_ready=false;
                 args_saved=false;
                 ready.audit={};
+                twice.audit={};
                 hazard.begin();
                 score.begin();
                 mean.begin();
@@ -366,7 +376,8 @@ void serve(Session& session) {
                 (end(in) || (number(in,min_p) && end(in))) &&
                 min_p>=0 && min_p<=1 && std::isfinite(temp) && temp>=0 && p>0 && p<=1 && k>=0 && k<=vocab) {
                 if (session.split) session.split->anticipate=temp==1 && p==1 && !k && !min_p;
-                int id=ready.enabled ? ready.sample(session,temp,p,k,seed,min_p) : sharp.sample(session,temp,p,k,seed,min_p);
+                int id=ready.enabled ? ready.sample(session,temp,p,k,seed,min_p) :
+                       twice.enabled ? twice.sample(session,temp,p,k,seed,min_p) : sharp.sample(session,temp,p,k,seed,min_p);
                 // Reply before decoding: the client handles the token while
                 // the GPUs advance (every sampled token is decoded, as before;
                 // the next command is read once decode returns).

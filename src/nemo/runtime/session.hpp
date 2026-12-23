@@ -41,7 +41,8 @@ struct Session : CommittedState, SpeculativeSlots {
     // Research refinement of t2 only: fixed holds the route of its probe, memory
     // also changes its input, exit evaluates it both ways, deep starts it late in
     // the thought, steady drops it and doses T1's shift, reread keeps it and adds a
-    // second attention read elsewhere, ready changes only the THINK sampler, circuit
+    // second attention read elsewhere, ready changes only the THINK sampler and firm
+    // only the one outside THINK, circuit
     // keeps it and repeats five later blocks, ground keeps it and rebalances attention
     // reads inside THINK, finish drops it for thoughts that follow through on work,
     // outset and outset-returns extend T2 to some openings, adrift and retrace keep it and
@@ -73,9 +74,9 @@ struct Session : CommittedState, SpeculativeSlots {
                                 loop_mode==loop::Mode::Circuit || loop_mode==loop::Mode::Ground ||
                                 loop_mode==loop::Mode::Adrift || loop_mode==loop::Mode::Renew ||
                                 loop_mode==loop::Mode::Retrace ||
-                                loop::carries(loop_mode) || loop::proposes(loop_mode));
+                                loop::carries(loop_mode) || loop::samples(loop_mode));
         stages[1]->configure_depth(delta.data(),probe);
-        stages[1]->configure_loop(loop::proposes(loop_mode) ? loop::Mode::Off : loop_mode,loop_exit,ctx);
+        stages[1]->configure_loop(loop::samples(loop_mode) ? loop::Mode::Off : loop_mode,loop_exit,ctx);
     }
     int ctx;
     std::array<std::unique_ptr<Stage>,4> stages;

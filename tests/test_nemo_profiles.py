@@ -74,7 +74,8 @@ for line in sys.stdin:
         print('OK 0', flush=True)
     if cmd == 'U': print('MEAN 123 64' + ' -1.23456789e-12' * 9216, flush=True)
     if cmd == 'Y': print('OK', pos, flush=True)
-    if cmd == 'L': print('LOOP', loop, 9, 8, 7, 6, 5, 0, 40000, 90000, 20000, 1000000,
+    if cmd == 'L': print('LOOP', loop, 9, 8, 7, 6, 5,
+                         *(() if loop == 'firm' else (0, 40000, 90000, 20000, 1000000)),
                          *(range(1, 13) if spec else ()), flush=True)
     if cmd == 'S':
         pos += 1
@@ -205,6 +206,18 @@ for line in sys.stdin:
             self.assertEqual((len(loop), loop['think_draws'], loop['proposals'], loop['second_pass_us']), (10, 9, 8, 1000000))
             self.assertNotIn('rows', loop)
         self.assertEqual(len(spaces), 2)
+
+    def test_research_firm(self):
+        spaces = set()
+        for env in ({}, dict(NEMO_LOOP='firm')):
+            with patch.dict(os.environ, env):
+                engine = self.start('t2')
+            self.assertTrue(engine.bind_space(bytes(32)))
+            spaces.add(engine._space)
+        self.assertEqual(len(spaces), 2)
+        self.assertEqual(engine.identity['loop'], 'firm')
+        self.assertEqual(json.load(self.request(chat()))['timings']['loop'], dict(
+            action_draws=9, second_draws=8, changed=7, changed_through_args=6, second_draw_us=5))
 
     def test_research_exit(self):
         spaces = set()

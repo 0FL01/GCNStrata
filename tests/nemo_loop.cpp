@@ -1,6 +1,7 @@
 // Block-12 second visit: selection, gate and committed-row accounting.
 #include "../src/nemo/loop.hpp"
 #include "../src/nemo/proposal.hpp"
+#include "../src/nemo/firm.hpp"
 #include <cassert>
 #include <cstdio>
 #include <limits>
@@ -24,7 +25,7 @@ static void selection() {
     for(Mode m:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Deep,Mode::Steady,
                 Mode::Reread,Mode::Ready,Mode::ReadyShadow,Mode::Circuit,Mode::Ground,
                 Mode::Finish,Mode::Outset,Mode::Adrift,Mode::Returns,Mode::Renew,
-                Mode::Retrace})
+                Mode::Retrace,Mode::Firm})
         assert(read(label(m))==m);
     assert(read("fixed")==Mode::Fixed);
     for(const char* bad:{"","off","1","Replay","replay "}) assert(throws([&]{ read(bad); }));
@@ -1326,7 +1327,86 @@ static void retracing() {
     assert(summarize_retrace(control,ids,whole.visits,0,n).mismatched==2);
 }
 
+// Firm: the exact law over every pair of draws, then the accounting on recorded IDs.
+static void firming() {
+    using namespace nemo::firm;
+    assert(recipe(Mode::Firm)==recipe(Mode::Ready) && samples(Mode::Firm) && samples(Mode::Ready));
+    assert(!proposes(Mode::Firm) && !carries(Mode::Firm) && !samples(Mode::Off) && !samples(Mode::Retrace));
+    const Controls c{1,3,4,5};
+    auto near=[](double a,double b) { return std::abs(a-b)<1e-12; };
+
+    // 6 and 7 are equal, 0 is rare. In turn the first choice is an ordinary ID, EOS, [THINK].
+    for(int lead:{4,2,1}) {
+        std::vector<float> scores{-6,-1,-.5f,-3,1,-2,.25f,.25f};
+        const int n=int(scores.size());
+        scores[lead]=2;
+        std::vector<double> p(n), out(n);
+        double mass=0;
+        for(float x:scores) mass+=std::exp(double(x));
+        for(int i=0;i<n;++i) p[i]=std::exp(double(scores[i]))/mass;
+        double changed=0, expected=0;
+        for(int winner:{lead,-1}) {                       // known, and after a restore
+            std::fill(out.begin(),out.end(),0.);
+            changed=expected=0;
+            for(int i=0;i<n;++i) {
+                expected+=p[i]*beaten(scores.data(),n,i,c);
+                for(int j=0;j<n;++j) {
+                    Audit a;
+                    const int id=decide(i,false,winner,c,a,[&]{ return j; },[&](int x){ return scores[x]; });
+                    assert(a.draws==1 && a.changed==(id!=i) && a.selected==a.changed && a.second>=a.changed);
+                    out[id]+=p[i]*p[j];
+                    changed+=p[i]*p[j]*a.changed;
+                }
+            }
+            assert(near(changed,expected) && changed>0);
+            for(int i=0;i<n;++i) {
+                double above=0, below=0;
+                for(int j=0;j<n;++j) if(j!=1 && j!=2) {
+                    if(scores[j]>scores[i]) above+=p[j];
+                    if(scores[j]<scores[i]) below+=p[j];
+                }
+                assert(near(out[i],i==1 || i==2 ? p[i] : p[i]*(1-above+below)));
+            }
+            assert(near(out[6],out[7]) && out[0]<p[0]);
+        }
+    }
+
+    // Nothing is drawn again inside THINK, for the first choice, EOS or [THINK].
+    auto never=[]() -> int { assert(false); return 0; };
+    auto flat=[](int) { return 0.f; };
+    Audit a;
+    assert(decide(9,true,8,c,a,never,flat)==9 && !a.draws);
+    for(int id:{8,1,2}) assert(decide(id,false,8,c,a,never,flat)==id);
+    assert(a.draws==3 && !a.second);
+    // Replacements after the reply's first [ARGS] are content.
+    auto rising=[](int x) { return float(x); };
+    assert(decide(6,false,8,c,a,[]{ return 7; },rising)==7 && a.changed==1 && a.selected==1);
+    assert(decide(5,false,5,c,a,never,rising)==5);
+    assert(decide(7,false,8,c,a,[]{ return 6; },rising)==7 && a.changed==1 && a.second==2);
+    assert(decide(6,false,8,c,a,[]{ return 7; },rising)==7 && a.changed==2 && a.selected==1);
+
+    // A thought and its call; a result; a call without a thought; one that ends a thought
+    // by itself; an answer that the recording cuts.
+    const std::vector<int> ids{1,9,9,3,4,9,5,9,9,2, 7,8, 4,9,5,9,2, 7,8, 1,9,4,9,2, 1,3,9};
+    auto chance=[](int pos) { return pos==5 || pos==8 ? .75 : pos==7 ? .25 : pos==12 ? .125 : 0.; };
+    Tape tape;
+    const Ids think{};
+    int age=0, asked=0;
+    for(int i=0;i<int(ids.size());++i) {
+        tape.row(i,ids[i],age>0,c,[&]{ ++asked; return chance(i); });
+        age=think.age(age,ids[i]);
+    }
+    const auto all=tape.all();
+    assert(all.size()==4 && tape.done.size()==3 && asked==6+5+2+1);
+    assert(all[0].from==4 && all[0].rows==6 && all[0].other==3 && all[0].worst==.75 && all[0].at==5);
+    assert(all[0].kept==.25 && all[0].content==1.);
+    assert(all[1].from==12 && all[1].rows==5 && all[1].kept==.875 && !all[1].content);
+    assert(all[2].from==22 && all[2].rows==2 && all[2].kept==1 && !all[2].other);
+    assert(all[3].from==26 && all[3].rows==1);
+}
+
 int main() {
+    firming();
     circuits(); grounding(); renewing(); finishing(); drifting(); retracing();
     openings(false,false); openings(true,false); openings(true,true);
     steadiness(); rereading(); readiness(); hazards();

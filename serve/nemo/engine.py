@@ -25,7 +25,7 @@ RAM_FIELDS = ('source', 'lcp', 'installed', 'computed', 'save_us', 'restore_us',
 # production_policy already rejects it for --config. Ratios are parts per million.
 LOOPS = ('shadow', 'replay', 'reroute', 'fixed', 'exit', 'memory', 'deep', 'steady', 'reread',
          'ready', 'ready-shadow', 'circuit', 'ground', 'finish', 'outset', 'adrift',
-         'outset-returns', 'renew', 'retrace')
+         'outset-returns', 'renew', 'retrace', 'firm')
 LOOP_FIELDS = ('rows', 'output_rows', 'open', 'capped', 'switched', 'mismatched',
                'rel_p50_ppm', 'rel_p90_ppm', 'dose_mean_ppm', 'switch_energy_ppm')
 EXIT_FIELDS = ('familiar_p10_ppm', 'familiar_p50_ppm', 'familiar_p90_ppm', 'familiar_head_ppm',
@@ -34,6 +34,8 @@ EXIT_FIELDS = ('familiar_p10_ppm', 'familiar_p50_ppm', 'familiar_p90_ppm', 'fami
 # ready and ready-shadow (src/nemo/proposal.hpp) act in the sampler and report these instead.
 READY_FIELDS = ('think_draws', 'proposals', 'supported', 'accepted', 'after_support',
                 'compared', 'same_tool', 'same_action', 'second_pass_rows', 'second_pass_us')
+# So does firm (src/nemo/firm.hpp), outside THINK.
+FIRM_FIELDS = ('action_draws', 'second_draws', 'changed', 'changed_through_args', 'second_draw_us')
 # NEMO_LOOP_EXIT, required by exit alone. Native parses the numbers; READY echoes it.
 EXIT_SPEC = re.compile(r'(?=.{1,80}\Z)(?:zero|live|witness|[0-9.e+-]+(?:,[0-9.e+-]+){7})')
 # Below this common prefix a full P is cheap enough; above it, K sends only the
@@ -345,6 +347,8 @@ class Engine:
         names = LOOP_FIELDS + (EXIT_FIELDS if self.loop == 'exit' else ())
         if self.loop in ('ready', 'ready-shadow'):
             names = READY_FIELDS
+        elif self.loop == 'firm':
+            names = FIRM_FIELDS
         fields = self._round_trip(b'L\n', COMMAND_TIMEOUT_S).split()
         if (len(fields) != len(names) + 2 or fields[:2] != ['LOOP', self.loop] or
                 not all(v.isdigit() for v in fields[2:])):
