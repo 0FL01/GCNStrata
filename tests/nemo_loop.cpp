@@ -95,6 +95,26 @@ static void persistence() {
     assert(misplaced(visits)==2);
 }
 
+// Lab command G: which rows an arm may change, and which survive a change of arm.
+static void arms() {
+    const Arm off;
+    for(int age:{0,1,hold,hold+1,5000}) for(int pos:{0,1,900}) assert(off.at(pos,age)==2);
+    assert(off.space("ab")=="ab" && off.space("").empty());
+    for(int passes:{0,1,2}) {
+        const Arm arm{100,passes};
+        assert(arm.space("ab")!="ab" && arm.space("ab")!=arm.space("cd"));
+        assert(arm.space("ab")!=(Arm{101,passes}).space("ab") && arm.space("ab")!=(Arm{100,(passes+1)%3}).space("ab"));
+        assert(arm.at(99,5000)==2 && arm.at(100,5000)==passes && arm.at(100,hold+1)==passes);
+        assert(arm.at(100,hold)==2 && arm.at(100,0)==2);      // the opening and other rows never change
+        assert(Arm::valid(100,passes) && Arm::valid(0,passes)==(passes==2) && !Arm::valid(-1,passes));
+        assert(off.common(arm,300)==100 && arm.common(off,300)==100 && off.common(arm,60)==60);
+        assert(arm.common({40,1},300)==40 && arm.common({200,1},300)==100);
+        assert(off.common(arm,100)==100 && off.common(arm,0)==0);
+    }
+    assert(off.common(off,300)==300);
+    assert(!Arm::valid(100,3) && !Arm::valid(100,-1) && !Arm::valid(0,3));
+}
+
 static void turning() {
     const float nan=std::nanf("");
     // p, m, s in the plane: only the part of m across p enters, never further
@@ -1630,6 +1650,6 @@ int main() {
     circuits(); grounding(); renewing(); finishing(); drifting(); retracing();
     openings(false,false); openings(true,false); openings(true,true);
     steadiness(); rereading(); readiness(); hazards();
-    selection(); persistence(); turning(); gate(); accounting(); exits(); witness();
+    selection(); arms(); persistence(); turning(); gate(); accounting(); exits(); witness();
     std::puts("NEMO_LOOP selection, one-pass identity, bound, exit corners and exposure accounting hold");
 }

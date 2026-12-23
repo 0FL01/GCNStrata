@@ -200,7 +200,7 @@ class Engine:
             limit = 256 if command in (b'M\n', b'L\n') else 128
             if command.startswith(b'U '):
                 limit = 192 * 1024  # state-test only: 9216 finite %.9g coordinates
-            if command.startswith((b"H ", b"B ")) and self.loop in ("ready", "ready-shadow"):
+            if command.startswith((b"H ", b"B ")):
                 limit = 512  # single measured thought or 16-ID branch
             while True:
                 wait()

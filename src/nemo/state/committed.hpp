@@ -41,6 +41,10 @@ std::string state_digest(bool draft_only=false, bool include_recipe=true) {
             if (include_recipe) add(digest_recipe.c_str(),digest_recipe.size()+1);
             const int age=think_phase();
             add(&age,sizeof(age));
+            if(const auto& arm=stages[1]->arm; include_recipe && arm.from) {
+                const int lab[]={arm.from,arm.passes}; // never equal to a shipped recipe
+                add(lab,sizeof(lab));
+            }
             if(include_recipe && loop_mode==loop::Mode::Finish) {
                 // The next branch can differ at identical THINK age. Avoid struct padding.
                 const int progress[]={work.size,work.read,int(work.through)};

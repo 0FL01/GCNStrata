@@ -137,6 +137,27 @@ NEMO_LOOP_FN inline float ramp(int age) {
     return x<1.f ? x : 1.f;
 }
 
+// Lab command G, no mode: what late THINK rows (age past hold) of a t2 process get from
+// position from on. 2 is shipped T2, 1 T1's shift without the second pass, 0 neither.
+// Rows before from are T2's in every arm, so arms can share one prior state. from 0 is off.
+// from with 2 is the control: T2's arithmetic, but apart from stock like the other arms.
+struct Arm {
+    int from=0, passes=2;
+    static bool valid(int from,int passes) {
+        return from ? from>0 && passes>=0 && passes<=2 : passes==2;
+    }
+    // Where its RAM branches live. N takes only 64 hexadecimal digits, so no binding is an arm's.
+    std::string space(const std::string& home) const {
+        return from ? home+":G:"+std::to_string(from)+":"+std::to_string(passes) : home;
+    }
+    int at(int pos,int age) const { return from && pos>=from && age>hold ? passes : 2; }
+    // Rows of a committed prefix of this size that stand after changing to next.
+    int common(const Arm& next,int size) const {
+        if(from && from<size) size=from;
+        return next.from && next.from<size ? next.from : size;
+    }
+};
+
 // Written on the device for each row processed. A rejected draft is
 // overwritten by its replacement. Rows outside late THINK are cleared.
 // Fixed has no gate: rel = |probe-primary|/|primary| over the expanded

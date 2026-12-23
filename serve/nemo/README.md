@@ -78,7 +78,7 @@ profiles already use, so nothing before the thought affects it and there is no
 new state. While no thought in the context is longer, target and MTP state must
 equal `t1`. Compare `D0` (target without the recipe string, including age)
 and `J` (draft) on the same tokens. `D0` is a state-test diagnostic only on
-`t1` and `deep`; `D` still hashes the recipe. No forced stop or correctness label. `open` counts rows with a `t2` response, `capped` late rows
+`t1`, `deep` and plain `t2`; `D` still hashes the recipe. No forced stop or correctness label. `open` counts rows with a `t2` response, `capped` late rows
 that ran as `t1`, `mismatched` also covers that choice, and `rel_*` and
 `dose_mean_ppm` include the `t1` rows as zero. A request with `open` 0 had no measured new correction;
 previously cached rows can still influence it.
@@ -333,8 +333,8 @@ set against the action taken, with `same_tool` (equal through `[ARGS]`) and
 `same_action` (all previewed IDs); and the rows and microseconds of second passes.
 
 Two native lab commands judge such a gate on recorded IDs without decoding a
-thought. They need `NEMO_STATE_TEST=1` and MTP, work on the raw pipe only and
-require `ready-shadow` or `ready`. `H <least>` reports the last measured prompt
+thought. They need `NEMO_STATE_TEST=1` and MTP and work on the raw pipe only. `B`
+requires `ready-shadow` or `ready`, `H` one of these or no `NEMO_LOOP`. `H <least>` reports the last measured prompt
 and arms subsequent prefills (`H -1` reports all and disarms). Only newly
 computed rows count: append the entire recorded thought after its prompt,
 checking the exact reuse offset. The two-row screen uses the head’s FP32 octets
@@ -362,6 +362,28 @@ settled the action it led to, end it at a cut, append `[/THINK]` and the recorde
 action, and score from `[/THINK]`: `all - first` is the action alone. A low value shows
 that the action was within reach there, not that the model would have taken it. A
 high one says nothing about other actions as good.
+
+`G <from> <passes>` changes what a `t2` process does to new thinking while everything before
+row `from` stays shipped `t2`'s: THINK rows past the first 64 of their thought get T1's shift
+without the second pass (`1`), neither (`0`), or `t2`'s own arithmetic as a control (`2`).
+`G 0 2` is shipped `t2` again and the state at start; `N`, `V` and `R` return to it too. It
+needs `NEMO_STATE_TEST=1`, no `NEMO_LOOP` and a RAM budget (lab: the serving 32768 MiB). Live
+rows before `from` stay, so arms can continue one active prefix. Rows that the other arm
+computed are dropped without being parked, and each arm parks and finds RAM branches only in
+a namespace of its own, so equal IDs never bring rows from another arm or from stock. The
+answer is `OK <rows left>`; a new `P` is required, and prefill and `S` then follow the arm.
+[tools/nemo_oracle/second_pass.py](../../tools/nemo_oracle/second_pass.py)
+combines it with `H` and `W` to ask of one recorded thought whether the second pass kept it
+open.
+
+Verify a new build once, RAM on. Let `p` be a prompt of `n` IDs and `q` the same with a thought
+well past 192 IDs behind it. The first two items read `q` from the live `p` or its checkpoint,
+never cold, so a failure there is one of `G` or of that checkpoint:
+
+- `R`, `P p`, `P q`, `D`, `D0`, `J`; then `G n 2`, `P q`: `D0` and `J` are the same, `D` is not,
+  because it names the arm.
+- then `G n 1`, `P q`: `D0` differs. Then `G 0 2`, `P q`: `D`, `D0` and `J` are the first ones.
+- `R`, `G 1 1`, `P q`: `D0` equals `D0` after `R`, `P q` in a `t1` process.
 
 `NEMO_LOOP=firm` leaves the target exactly shipped `t2` and changes the sampler outside
 THINK ([src/nemo/firm.hpp](../../src/nemo/firm.hpp)). An ID that is not the model's first

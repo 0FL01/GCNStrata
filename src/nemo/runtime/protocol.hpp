@@ -83,6 +83,14 @@ void serve(Session& session) {
     double replay_ms=0;
     uint64_t attempts=0, accepted=0;
     const bool report=session.draft && std::getenv("NEMO_DRAFT_STATS");
+    // Lab command G. A RAM branch is found by namespace and IDs, and an arm computes other rows
+    // for the same IDs, so each arm has a namespace of its own beside the bound one. Call this
+    // only when every live row is one that next computes too.
+    std::string home=ram.space;
+    auto bind=[&](const loop::Arm& next) {
+        session.stages[1]->arm=next;
+        ram.space=next.space(home);
+    };
     CommandInput input(STDIN_FILENO);
     while (input.line(line,[&]{ram.maintain();})) {
         std::istringstream in(line); std::string cmd; in>>cmd;
@@ -193,7 +201,8 @@ void serve(Session& session) {
             session.stages[0]->visual.rows.clear();
             if(session.draft) session.draft->reset_policy();
             if(session.draft_head) session.draft_head->foreign=DraftHead::window;
-            ram.space=space;
+            home=space;
+            bind({}); // after transition has parked the outgoing rows under their own arm
             std::cout<<"OK 0"<<std::endl;
             continue;
         }
@@ -212,6 +221,7 @@ void serve(Session& session) {
             pending.clear();
             prompt_ready=args_saved=false;
             ram.transition();
+            bind({});
             session.stages[0]->visual=std::move(next);
             if(session.draft_head) session.draft_head->foreign=DraftHead::window;
             std::cout<<"OK "<<count<<std::endl;
@@ -237,6 +247,7 @@ void serve(Session& session) {
             prompt_ready=false;
             args_saved=false;
             session.rewind(0);
+            bind({});
             if (session.draft) session.draft->reset_policy();
             std::cout<<"OK"<<std::endl;
             continue;
@@ -254,7 +265,8 @@ void serve(Session& session) {
         }
         // Numerical comparison across recipes only. Never a cache key or a replacement for D.
         if (state_test && cmd=="D0" && end(in) && pending.empty() && !session.tokens.empty() &&
-            (session.profile==Profile::T1 || session.loop_mode==loop::Mode::Deep)) {
+            (session.profile==Profile::T1 || session.loop_mode==loop::Mode::Deep ||
+             (session.profile==Profile::T2 && session.loop_mode==loop::Mode::Off))) {
             std::cout<<session.state_digest(false,false)<<std::endl;
             continue;
         }
@@ -262,8 +274,27 @@ void serve(Session& session) {
             std::cout<<session.state_digest(true)<<std::endl;
             continue;
         }
+        // G from passes: late THINK rows from there on as T2 (2), without its second pass (1) or
+        // unsteered (0), in a RAM namespace of that arm. G 0 2 is t2 again, and so are N, V and R.
+        // The live rows before from stay; those that the other arm computed are dropped, not
+        // parked. The next P is required.
+        if (state_test && cmd=="G" && pending.empty() && ram.limit && session.profile==Profile::T2 &&
+            session.loop_mode==loop::Mode::Off) {
+            loop::Arm next;
+            if (number(in,next.from) && number(in,next.passes) && end(in) && next.from<session.ctx &&
+                loop::Arm::valid(next.from,next.passes)) {
+                const auto& arm=session.stages[1]->arm;
+                session.rewind(arm.common(next,int(session.tokens.size()))); // also drops drafts in flight
+                bind(next);
+                ram.completed=0;
+                prompt_ready=args_saved=false;
+                std::cout<<"OK "<<session.tokens.size()<<std::endl;
+                continue;
+            }
+        }
         // H least: closing chances over the last prompt, and measure from the next on.
-        if (state_test && cmd=="H" && pending.empty() && hazard.available() && ready.enabled) {
+        if (state_test && cmd=="H" && pending.empty() && hazard.available() &&
+            (ready.enabled || session.loop_mode==loop::Mode::Off)) {
             int least;
             if (number(in,least) && end(in) && least>=-1) {
                 hazard.print(std::cout,std::max(0,least));

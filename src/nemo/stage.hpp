@@ -138,6 +138,7 @@ struct Stage {
     // Only stage 1 owns a direction. T1 needs no probe scratch.
     float *direction=nullptr, *entry=nullptr, *first_out=nullptr;
     float effort2=0; // |direction|^2, read by Steady only
+    loop::Arm arm;   // lab command G only; changes between commands, when no row is in flight
     void configure_depth(const float* delta,bool t2) {
         select();
         double sum=0;
@@ -487,16 +488,17 @@ struct Stage {
             if(folds) *work=controls.work(*work,start,tokens[t]);
             // Outset's opening rows take T2's path, past the end of the ramp.
             const bool opening=outset && loop::outset(start,*work);
-            const bool late=start>64 || opening;
+            const int passes=arm.at(pos+t,start); // 2 unless the lab changed it
+            const bool late=(start>64 || opening) && passes;
             // For Finish one choice holds for all late rows below: they are
             // consecutive, hence of one thought, and THINK does not change it.
-            const bool rest=(deep && loop::shallow(start)) || (finish && late && work->through);
+            const bool rest=(deep && loop::shallow(start)) || (finish && late && work->through) || passes==1;
             float* entry=rest ? nullptr : this->entry; // null is T1
             int end=t+1;
             while(end<n) {
                 int next=controls.age(age,tokens[end]);
                 // For Outset the parent's work decides: a THINK ID changes neither flag.
-                if((next>64)!=(start>64) || (deep && loop::shallow(next)!=rest) ||
+                if((next>64)!=(start>64) || arm.at(pos+end,next)!=passes || (deep && loop::shallow(next)!=rest) ||
                    ((steady || more) && !loop::consecutive(age,next)) || // more: Adrift, Retrace
                    (outset && (loop::outset(next,*work)!=opening || (opening && !loop::consecutive(age,next))))) break;
                 age=next;
