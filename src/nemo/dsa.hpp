@@ -841,8 +841,13 @@ struct BasicDSA {
         if (n > top) {
             // Single-query sparse tiles are full too. Reuse each K/V gather
             // across the same group of heads as batched prefill.
-            attend_rows(q, cache, selected, o, n, 1, partial, heads*(top/tile)*stride, s);
-            if (again && !again->runs.empty())
+            const bool wider = again && again->broad && !again->runs.empty();
+            float* mass = wider ? other + heads*dim : nullptr;
+            attend_rows(q, cache, selected, o, n, 1, partial, heads*(top/tile)*stride, s, mass);
+            if (wider)
+                broaden(q, iq, iw, o, n-1, 1, selected, keys, hist, state, other, mass, mass + 2*heads,
+                        partial, heads*(top/tile)*stride, true, s);
+            else if (again && !again->runs.empty())
                 reread(q, iq, iw, o, n-1, 1, selected, keys, hist, state, other, reinterpret_cast<int*>(other + heads*dim),
                        partial, heads*(top/tile)*stride, true, s);
         } else {
@@ -868,19 +873,34 @@ struct BasicDSA {
         HIP_OK(hipGetLastError());
     }
 
+    // NEMO_LOOP=broad, in reread's place and under its terms. first_mass is what the finished
+    // read weighed (see weigh); each mass has two floats per head and row.
+    void broaden(const float* query, const float* iquery, const float* weights, float* out, int pos, int rows,
+                 int* ids, unsigned* scores, unsigned* bins, unsigned* cuts, float* second,
+                 const float* first_mass, float* second_mass, float* parts, int available, bool decode, hipStream_t s) const {
+        using namespace dsa_detail;
+        select_rows(index, iquery, weights, scores, bins, cuts, ids, pos+1, rows, s, decode, nullptr, nullptr, ids);
+        attend_rows(query, cache, ids, second, pos+1, rows, parts, available, s, second_mass);
+        widen<<<rows,256,0,s>>>(out, second, first_mass, second_mass, again->visits+pos, pos+1);
+        HIP_OK(hipGetLastError());
+    }
+
     // One radix/compaction launch sequence for the entire sparse suffix.
     // Each row has its own causal length, threshold and position-stable ties.
-    // known, if any, withholds the private rows (NEMO_LOOP=reread, ground, renew).
+    // known, if any, withholds the private rows (NEMO_LOOP=reread, ground, renew), and
+    // spent the rows it lists for each query (broad). spent may be selected itself.
     static void select_rows(const float* index, const float* iq, const float* iw,
                             unsigned* keys, unsigned* hist, unsigned* state, int* selected,
                             int first, int rows, hipStream_t s,
-                            bool decode = true, const int* known = nullptr, const loop::Visit* renew = nullptr) {
+                            bool decode = true, const int* known = nullptr, const loop::Visit* renew = nullptr,
+                            const int* spent = nullptr) {
         using namespace dsa_detail;
         const int last = first + rows - 1;
         const int pitch = (last+31)/32 * 32;
         if (decode && rows == 1 && last > 16384) {
             score_long<<<(last+15)/16,128,0,s>>>(index,iq,iw,keys,hist,last);
             if (known) withhold<<<(last+255)/256,256,0,s>>>(known,keys,first,pitch,renew);
+            if (spent) exhaust<<<1,256,0,s>>>(spent,keys,pitch);
             if (last <= 131072) select_long<2>(keys,last,hist,state,selected,s);
             else if (last <= 262144) select_long<4>(keys,last,hist,state,selected,s);
             // scatter_long scans at most 4*64 preceding CTA counts. Each
@@ -894,6 +914,7 @@ struct BasicDSA {
         else
             score<<<dim3(rows,pitch/32),256,0,s>>>(index, iq, iw, keys, first);
         if (known) withhold<<<dim3((last+255)/256,rows),256,0,s>>>(known, keys, first, pitch, renew);
+        if (spent) exhaust<<<rows,256,0,s>>>(spent, keys, pitch);
         if (rows == 1 && last <= 16384) {
             if (last <= 4096) resident<4><<<1,1024,0,s>>>(keys, last, selected);
             else if (last <= 8192) resident<8><<<1,1024,0,s>>>(keys, last, selected);
@@ -921,8 +942,9 @@ struct BasicDSA {
 
     // Split only partials when possible: at 8-16K all 128 rows can share
     // a selection pass even though their attention partials exceed 32M.
+    // mass, if any, receives what each head of a sparse row weighed (NEMO_LOOP=broad).
     static void attend_rows(const float* q, const float* cache, const int* ids, float* out,
-                            int first, int rows, float* parts, int available, hipStream_t s) {
+                            int first, int rows, float* parts, int available, hipStream_t s, float* mass = nullptr) {
         using namespace dsa_detail;
         const int longest = ids ? top : first+rows-1;
         const int cap = available / (heads * ((longest+tile-1)/tile) * stride);
@@ -939,6 +961,7 @@ struct BasicDSA {
             else
                 attend<true,compressed><<<dim3(heads,size,tiles),64,0,s>>>(query, cache, count, parts, dst);
             if (tiles > 1) merge<<<dim3(heads,size),256,0,s>>>(parts, tiles, dst, count);
+            if (mass && selected) weigh<<<dim3(heads,size),64,0,s>>>(parts, mass + r*heads*2);
         }
     }
 
@@ -964,10 +987,11 @@ struct BasicDSA {
         }
 
         const int dense = pos >= top ? 0 : (pos+n <= top ? n : top-pos);
-        float* second = nullptr;
+        float *second = nullptr, *mass = nullptr;
         if (again && !again->runs.empty() && dense < n) {
             second = scratch;
-            scratch += n*(heads*dim + 4); // the reads, then the crowd counts
+            if (again->broad) mass = second + n*heads*dim; // of the first read, then of the second
+            scratch += n*(heads*dim + (mass ? 4*heads : 4)); // the reads, then the crowd counts
         }
         const int available = work_slots - int(scratch-work);
         if (dense) attend_rows(bq, cache, nullptr, bo, pos+1, dense, scratch, available, s);
@@ -993,12 +1017,17 @@ struct BasicDSA {
                 select_rows(index, biq + (r-dense)*ih*idim, biw + (r-dense)*ih,
                             scores, bins_out, bins_out + rows*bins, ids, pos+r+1, rows, s, false);
                 attend_rows(bq + r*heads*dim, cache, ids, bo + r*heads*dim,
-                            pos+r+1, rows, parts, available - rows*top, s);
+                            pos+r+1, rows, parts, available - rows*top, s, mass ? mass + r*heads*2 : nullptr);
                 // Part of a run within these rows: no launch needs more scratch
                 // than the first read of all of them just did.
                 if (second) for (const auto& run:again->runs) {
                     const int lo = std::max(run.at,r), hi = std::min(run.at+run.count,r+rows);
-                    if (lo < hi)
+                    if (lo < hi && mass)
+                        broaden(bq + lo*heads*dim, biq + (lo-dense)*ih*idim, biw + (lo-dense)*ih, bo + lo*heads*dim,
+                                pos+lo, hi-lo, ids + (lo-r)*top, scores, bins_out, bins_out + rows*bins,
+                                second, mass + lo*heads*2, mass + n*heads*2,
+                                parts, available - rows*top, false, s);
+                    else if (lo < hi)
                         reread(bq + lo*heads*dim, biq + (lo-dense)*ih*idim, biw + (lo-dense)*ih, bo + lo*heads*dim,
                                pos+lo, hi-lo, ids + (lo-r)*top, scores, bins_out, bins_out + rows*bins,
                                second, reinterpret_cast<int*>(second + n*heads*dim),

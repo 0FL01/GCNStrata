@@ -1,6 +1,6 @@
 #pragma once
-// Included inside nemo::dsa_detail. NEMO_LOOP=reread, ground and renew (loop.hpp): the
-// pieces around a second pass of the stock selection and attention kernels.
+// Included inside nemo::dsa_detail. NEMO_LOOP=reread, ground, renew and broad (loop.hpp):
+// the pieces around a second pass of the stock selection and attention kernels.
 static_assert(top == loop::reads);
 
 // Between scoring and selection. Every finite score maps to a key above zero, so
@@ -59,4 +59,62 @@ __global__ __launch_bounds__(256) void take_evidence(const int* known, float* ou
     v.flags = count<<2;
     v.rel = fmaxf(v.rel,rel);
     v.dose = fmaxf(v.dose,share*rel);
+}
+
+// NEMO_LOOP=broad: the next top rows by the same scores, and both reads weighed as one.
+// Between scoring and selection, one CTA per query: spent holds its first selection.
+__global__ __launch_bounds__(256) void exhaust(const int* spent, unsigned* keys, int pitch) {
+    spent += blockIdx.x*top;
+    keys += blockIdx.x*pitch;
+#pragma unroll
+    for (int i = threadIdx.x; i < top; i += 256) keys[spent[i]] = 0;
+}
+
+// What merge divides by, per head of a sparse query: the largest logit and the sum of
+// exp(logit - largest). partial is as attend_mqa left it.
+__global__ __launch_bounds__(64) void weigh(const float* partial, float* mass) {
+    static_assert(top/tile == 64);
+    const int head = blockIdx.y*heads + blockIdx.x;
+    partial += (head*64 + threadIdx.x)*stride + dim;
+    float peak = partial[0];
+#pragma unroll
+    for (int i = 32; i; i >>= 1) peak = fmaxf(peak,__shfl_xor(peak,i,64));
+    const float total = sum<64>(expf(partial[0]-peak)*partial[1]);
+    if (!threadIdx.x) {
+        mass[2*head] = peak;
+        mass[2*head+1] = total;
+    }
+}
+
+// Each head's softmax over both selections, from the two separate ones. n is the causal
+// length of the first query; a row without a second selection of its own keeps its bits.
+__global__ __launch_bounds__(256) void widen(float* out, const float* again, const float* first,
+                                             const float* second, loop::Visit* visits, int n) {
+    static_assert(dim == 256);
+    __shared__ float size[4], moved[4];
+    const int t = threadIdx.x, row = blockIdx.x;
+    if (!loop::widens(n+row)) return;
+    out += row*heads*dim;
+    again += row*heads*dim;
+    first += row*heads*2;
+    second += row*heads*2;
+    float a = 0, b = 0, added = 0;
+    bool most = false;
+#pragma unroll 1
+    for (int h = 0; h < heads; ++h) {
+        const float share = loop::left_out(first[2*h],first[2*h+1],second[2*h],second[2*h+1]);
+        const float x = out[h*dim+t], d = share*(again[h*dim+t] - x);
+        a += x*x;
+        b += d*d;
+        added += share;
+        most |= share > .5f;
+        if (share != 0.f) out[h*dim+t] = x+d;
+    }
+    a = sum256(a,size);
+    b = sum256(b,moved);
+    if (t) return;
+    loop::Visit& v = visits[row];
+    v.flags = (v.flags & loop::switched) | (most ? loop::switched : 0);
+    v.rel = fmaxf(v.rel,added/heads);
+    v.dose = fmaxf(v.dose,sqrtf(b/(a+1e-20f)));
 }

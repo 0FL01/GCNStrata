@@ -68,8 +68,10 @@ namespace nemo::loop {
 //          reasoning before it, so the reading need not wait for ID 2048 (see compared).
 // Firm:    shipped T2 as the target, unchanged. Outside THINK an ID is drawn twice and the
 //          more probable one stands: see firm.hpp.
+// Broad:   shipped T2, and inside THINK blocks 14 and 19 attend to twice as many rows, as
+//          far as the model itself gives weight to the added ones (see left_out).
 enum class Mode { Off, Shadow, Replay, Reroute, Fixed, Exit, Memory, Deep, Steady, Reread, Ready, ReadyShadow, Circuit,
-                  Ground, Finish, Outset, Adrift, Returns, Renew, Retrace, Firm };
+                  Ground, Finish, Outset, Adrift, Returns, Renew, Retrace, Firm, Broad };
 inline bool proposes(Mode mode) { return mode==Mode::Ready || mode==Mode::ReadyShadow; }
 inline bool samples(Mode mode) { return proposes(mode) || mode==Mode::Firm; } // the stages run shipped T2
 inline bool opens(Mode mode) { return mode==Mode::Outset || mode==Mode::Returns; } // one treatment, two folds
@@ -96,6 +98,7 @@ inline const char* label(Mode mode) {
         case Mode::Renew: return "renew";
         case Mode::Retrace: return "retrace";
         case Mode::Firm: return "firm";
+        case Mode::Broad: return "broad";
         default: return "off";
     }
 }
@@ -103,7 +106,8 @@ inline Mode read(const char* value) {
     if(!value) return Mode::Off;
     for(Mode mode:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Deep,Mode::Steady,
                     Mode::Reread,Mode::Ready,Mode::ReadyShadow,Mode::Circuit,Mode::Ground,Mode::Finish,
-                    Mode::Outset,Mode::Adrift,Mode::Returns,Mode::Renew,Mode::Retrace,Mode::Firm})
+                    Mode::Outset,Mode::Adrift,Mode::Returns,Mode::Renew,Mode::Retrace,Mode::Firm,
+                    Mode::Broad})
         if(std::string_view(value)==label(mode)) return mode;
     throw std::runtime_error("invalid NEMO_LOOP");
 }
@@ -451,8 +455,28 @@ struct Reread {
     Visit* visits=nullptr;
     bool thinking=false;                 // Ground: other rows, and restored() for gain
     bool renew=false;                    // exclude earlier thoughts only
+    bool broad=false;                    // exclude what the first read selected, and weigh; no known
     std::vector<Segment> runs;
 };
+
+// Broad. An attention query keeps the 2048 rows that a small separate index scores highest.
+// One large tool result can hold several times as many, and what the index leaves out is
+// gone for that query, however much weight attention itself would have given it. So take the
+// next 2048 by the same scores, attend to them alike, and make one softmax of the two:
+//   out = first + share*(second-first),  share = weight of the second / weight of both
+// This is what a cut at 4096 would have returned, up to rounding. Nothing is preferred, no
+// row loses its place to another kind of row, and no size, tool or turn is looked for: where
+// the first 2048 already hold all the weight, share is 0 and the read stays shipped T2's.
+// So share is both the gate and the measure of whether the cut costs anything. It does not
+// say that the added rows are useful, and the model was trained with the cut in place.
+// THINK rows only, and only where the context holds two full selections.
+NEMO_LOOP_FN inline bool widens(int n) { return n>=2*reads; }
+// Each read by its largest logit and its sum of exp(logit-largest).
+NEMO_LOOP_FN inline float left_out(float peak,float sum,float next_peak,float next_sum) {
+    const float top=peak>next_peak ? peak : next_peak;
+    const float a=expf(peak-top)*sum, b=expf(next_peak-top)*next_sum;
+    return b/(a+b);
+}
 
 // Renew. The opening ID belongs to this thought even on a nested restart. A
 // query at causal length n knows its own age; no old Visit is ever needed.
@@ -692,6 +716,7 @@ inline std::string recipe(Mode mode,const Exit& exit={}) {
                                    std::to_string(circuit_last)+":steer:-1";
     if(mode==Mode::Renew) return "12:12:2:1:0.5:renew1:14,19:2048:0.5:steer:-1";
     if(mode==Mode::Ground) return "12:12:2:1:0.5:ground1:14,19:0.5:steer:-1";
+    if(mode==Mode::Broad) return "12:12:2:1:0.5:broad1:14,19:"+std::to_string(2*reads)+":steer:-1";
     if(mode==Mode::Finish) return "12:12:2:1:0.5:finish1:"+std::to_string(substantial)+":"+
                                   std::to_string(reach)+":steer:-1";
     if(mode==Mode::Outset) return "12:12:2:1:0.5:outset1:"+std::to_string(hold)+":"+
@@ -713,7 +738,10 @@ struct Summary {
     long rel_p50=0, rel_p90=0, dose=0;   // rel quantiles, mean dose (zero rows included)
     long switch_energy=0;                // share of sum(rel^2) on switched rows
 };
-// Rows up to age untouched have no record: hold for the block-12 modes, 0 for Circuit.
+// Rows up to age untouched have no record: hold for the block-12 modes, 0 for Circuit and
+// Broad. Broad: rel = share, the mean over heads, dose = |written|/|first read|, each the
+// larger of the two blocks'; capped = no second read, switched = a head gave the added rows
+// more weight than the first 2048.
 template<class Ids>
 Summary summarize(const Ids& ids,const std::vector<int>& tokens,const std::vector<Visit>& visits,int reused,int prompt,
                   int untouched=hold) {

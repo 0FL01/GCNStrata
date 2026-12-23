@@ -25,7 +25,7 @@ static void selection() {
     for(Mode m:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Deep,Mode::Steady,
                 Mode::Reread,Mode::Ready,Mode::ReadyShadow,Mode::Circuit,Mode::Ground,
                 Mode::Finish,Mode::Outset,Mode::Adrift,Mode::Returns,Mode::Renew,
-                Mode::Retrace,Mode::Firm})
+                Mode::Retrace,Mode::Firm,Mode::Broad})
         assert(read(label(m))==m);
     assert(read("fixed")==Mode::Fixed);
     for(const char* bad:{"","off","1","Replay","replay "}) assert(throws([&]{ read(bad); }));
@@ -1405,8 +1405,54 @@ static void firming() {
     assert(all[3].from==26 && all[3].rows==1);
 }
 
+// Broad: two softmaxes joined by their weights are the softmax of the union.
+static void broadening() {
+    assert(recipe(Mode::Broad)=="12:12:2:1:0.5:broad1:14,19:4096:steer:-1");
+    assert(!carries(Mode::Broad) && !samples(Mode::Broad));
+    assert(!widens(2*reads-1) && widens(2*reads));
+
+    struct Read { float peak, sum; double out; };
+    auto attend=[](const std::vector<float>& logit,const std::vector<float>& value,int from,int to) {
+        Read r{logit[from],0.f,0.};
+        for(int i=from;i<to;++i) r.peak=std::max(r.peak,logit[i]);
+        for(int i=from;i<to;++i) {
+            const float w=std::exp(logit[i]-r.peak);
+            r.sum+=w;
+            r.out+=double(w)*value[i];
+        }
+        r.out/=r.sum;
+        return r;
+    };
+    auto draw=[seed=uint64_t(0)]() mutable {
+        return float(nemo::proposal::uniform(nemo::proposal::reseed(17,++seed)));
+    };
+    const int n=64, cut=24;
+    // The rows left out weigh less, alike, more; far apart, nothing may overflow.
+    for(float lead:{4.f,0.f,-4.f,300.f,-300.f}) {
+        std::vector<float> logit(n), value(n);
+        for(int i=0;i<n;++i) { logit[i]=8.f*draw()+(i<cut ? lead : 0.f); value[i]=2.f*draw()-1.f; }
+        const Read a=attend(logit,value,0,cut), b=attend(logit,value,cut,n), whole=attend(logit,value,0,n);
+        const float share=left_out(a.peak,a.sum,b.peak,b.sum);
+        assert(share>=0.f && share<=1.f && std::fabs(a.out+share*(b.out-a.out)-whole.out)<1e-5);
+        if(lead==300.f) assert(share==0.f);              // shipped T2's read, bit for bit
+        if(lead==-300.f) assert(share==1.f);
+    }
+
+    // Records cover every THINK row from the first. 1 opens, 3 closes.
+    const std::vector<int> ids{9,9,1,9,9,3,4,9,2};
+    std::vector<Visit> visits(ids.size(),Visit{0,0,0.f,0.f});
+    visits[2]={1,capped,0.f,0.f};
+    visits[3]={2,0,.25f,.125f};
+    visits[4]={3,switched,.75f,.25f};
+    const auto x=summarize(Ids{},ids,visits,0,4,0);
+    assert(x.rows==3 && x.output==1 && x.open==2 && x.capped==1 && x.switched==1 && !x.mismatched);
+    assert(x.rel_p50==250000 && x.dose==125000);
+    visits[3].age=0;
+    assert(summarize(Ids{},ids,visits,0,4,0).mismatched==1);
+}
+
 int main() {
-    firming();
+    firming(); broadening();
     circuits(); grounding(); renewing(); finishing(); drifting(); retracing();
     openings(false,false); openings(true,false); openings(true,true);
     steadiness(); rereading(); readiness(); hazards();

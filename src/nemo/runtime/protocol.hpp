@@ -137,7 +137,7 @@ void serve(Session& session) {
                 : session.loop_mode==loop::Mode::Retrace
                 ? loop::summarize_retrace(ids,session.tokens,visits,reused,ram.completed)
                 : loop::summarize(ids,session.tokens,visits,reused,ram.completed,
-                                  session.loop_mode==loop::Mode::Circuit ? 0 : loop::hold);
+                                  session.loop_mode==loop::Mode::Circuit || session.loop_mode==loop::Mode::Broad ? 0 : loop::hold);
             if(session.loop_mode==loop::Mode::Deep) x.mismatched+=loop::misplaced(visits);
             if(session.loop_mode==loop::Mode::Finish) x.mismatched+=loop::misattributed(ids,session.tokens,visits,reused);
             std::cout<<"LOOP "<<loop::label(session.loop_mode)<<' '<<x.rows<<' '<<x.output<<' '<<x.open<<' '<<x.capped

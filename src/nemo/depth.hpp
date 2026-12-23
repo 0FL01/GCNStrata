@@ -216,7 +216,7 @@ __global__ void loop_rest(int age,int n,loop::Visit* visits) {
 __global__ void mark_rows(int age,int pos,int n,int* known,loop::Visit* visits,bool thinking) {
     const int i=blockIdx.x*256+threadIdx.x;
     if(i>=n) return;
-    known[pos+i]=loop::tally(pos ? known[pos-1] : 0,age,i);
+    if(known) known[pos+i]=loop::tally(pos ? known[pos-1] : 0,age,i); // broad withholds by rank only
     if(loop::asks(age,thinking)) visits[pos+i]={loop::row_age(age,i),loop::capped,0.f,0.f};
     else visits[pos+i]={0,0,0.f,0.f};
 }

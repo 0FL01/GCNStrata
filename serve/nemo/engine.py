@@ -25,7 +25,7 @@ RAM_FIELDS = ('source', 'lcp', 'installed', 'computed', 'save_us', 'restore_us',
 # production_policy already rejects it for --config. Ratios are parts per million.
 LOOPS = ('shadow', 'replay', 'reroute', 'fixed', 'exit', 'memory', 'deep', 'steady', 'reread',
          'ready', 'ready-shadow', 'circuit', 'ground', 'finish', 'outset', 'adrift',
-         'outset-returns', 'renew', 'retrace', 'firm')
+         'outset-returns', 'renew', 'retrace', 'firm', 'broad')
 LOOP_FIELDS = ('rows', 'output_rows', 'open', 'capped', 'switched', 'mismatched',
                'rel_p50_ppm', 'rel_p90_ppm', 'dose_mean_ppm', 'switch_energy_ppm')
 EXIT_FIELDS = ('familiar_p10_ppm', 'familiar_p50_ppm', 'familiar_p90_ppm', 'familiar_head_ppm',
