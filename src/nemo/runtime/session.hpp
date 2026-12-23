@@ -23,7 +23,7 @@ struct CommittedState {
     CommittedState(): scores(vocab) {}
 };
 
-enum class Profile { Off, T1, T2, T2Think };
+enum class Profile { Off, T1, T2, T2Think, T2Relief };
 inline Profile read_profile() {
     const char* value=std::getenv("NEMO_PROFILE");
     const std::string_view name=value ? value : "off";
@@ -31,6 +31,7 @@ inline Profile read_profile() {
     if(name=="t1") return Profile::T1;
     if(name=="t2") return Profile::T2;
     if(name=="t2-think") return Profile::T2Think;
+    if(name=="t2-relief") return Profile::T2Relief;
     throw std::runtime_error("invalid NEMO_PROFILE");
 }
 namespace snapshot { std::string sha(const void*,size_t); }
@@ -48,14 +49,16 @@ struct Session : CommittedState, SpeculativeSlots {
            !std::all_of(delta.begin(),delta.end(),[](float v){return std::isfinite(v);}))
             throw std::runtime_error("expected finite FP32 NEMO_STEER");
         const bool t2=profile!=Profile::T1;
+        const bool relief=profile==Profile::T2Relief;
         if(state_test) {
             // Preserve D11 D/J comparability. Y changes the draw, not the target.
             auto sha=snapshot::sha(delta.data(),sizeof(delta));
             if(sha.size()!=64) throw std::runtime_error("effort vector SHA failed");
             digest_recipe=t2 ? "12:12:2:1:0.5:steer:-1" : "12:12:1:0:0:steer:-1";
             digest_recipe+=":route-ramp1:"+sha;
+            if(relief) digest_recipe+=":release"+std::to_string(relief_release);
         }
-        stages[1]->configure_depth(delta.data(),t2);
+        stages[1]->configure_depth(delta.data(),t2,relief ? relief_release : std::numeric_limits<int>::max());
     }
     int ctx;
     std::array<std::unique_ptr<Stage>,4> stages;

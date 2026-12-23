@@ -11,7 +11,7 @@ import sys
 from contextlib import closing
 
 from .chat import EngineError
-from .engine import DECODE_PLANS, Engine, H5_SHA256, STEERING_SHA256
+from .engine import DECODE_PLANS, PROFILES, Engine, H5_SHA256, STEERING_SHA256
 from .progress import ProgressLog
 from .server import Server, unique_object
 from .tekken import Tekken
@@ -72,7 +72,7 @@ def production_config(path):
         raise ValueError('invalid decode plan')
     optional = {}
     profile = cfg.pop('profile', 'off')
-    if profile not in ('off', 't1', 't2', 't2-think'):
+    if profile not in PROFILES:
         raise ValueError('invalid profile')
     if profile != 'off':
         optional['steering'] = cfg.pop('steering', None)
@@ -108,7 +108,7 @@ def parse_args(argv=None):
                                      allow_abbrev=False, argument_default=argparse.SUPPRESS)
     parser.add_argument('--config', action='append', help='production JSON; use alone')
     parser.add_argument('--model')
-    parser.add_argument('--profile', choices=('off', 't1', 't2', 't2-think'))
+    parser.add_argument('--profile', choices=PROFILES)
     parser.add_argument('--decode-plan', choices=DECODE_PLANS)
     parser.add_argument('--steering')
     parser.add_argument('--vision-gpu', help='trusted local Pixtral HIP shared library')

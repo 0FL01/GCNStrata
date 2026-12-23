@@ -36,6 +36,10 @@ The optional production JSON field `profile` is `"off"` by default. `"t1"`,
 `steering` file path; omit `steering` when off. Keep both inputs immutable.
 Before launch the adapter checks SHA-256 of the steering file and the entire
 H5 GGUF against the pins in `engine.py` (allow an extra model read at startup).
+`"t2-relief"` is an unqualified D13 candidate with the same inputs. Each thought
+gets the `t2` write through age 2048 and the stock block 12 after it. Longer
+thoughts already in history therefore differ from `t2`. It needs an engine that
+acknowledges this name, and it never limits or closes THINK.
 Only the child receives `NEMO_PROFILE` and `NEMO_STEER`; never export them.
 For standalone use, add `--profile t1` (or `t2` / `t2-think`) and
 `--steering /absolute/path/edge0.f32` instead of `--config`. The adapter

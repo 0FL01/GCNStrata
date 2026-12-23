@@ -4,6 +4,14 @@ namespace nemo {
 // the GDP, shared expert and committed layout stay single-visit.
 static_assert(architecture::cuts[1]==12 && architecture::graph.blocks[12].moe &&
               architecture::graph.blocks[12].mixer==architecture::Mixer::GDP);
+// One-based THINK age; release is the last steered ID. Rows outside take the
+// stock block without extra launches. T1/T2 hold the shift until THINK ends.
+// Relief lets go after one DSA selection's worth of rows, the complement of
+// the rejected late onset. Closing THINK already removes the shift in one step.
+constexpr int relief_release=dsa_detail::top;
+constexpr bool steered(int age,int release) { return age>64 && age<=release; }
+static_assert(relief_release==2048 && !steered(0,relief_release) && !steered(64,relief_release) &&
+              steered(65,relief_release) && steered(2048,relief_release) && !steered(2049,relief_release));
 // Leave the first 64 IDs alone, then ramp over 128 IDs. The probe
 // changes only the shortcut input, never the main GDP or shared expert.
 __global__ void ramp_input(float* r,float* probe,const float* delta,int age,float scale,float carry) {

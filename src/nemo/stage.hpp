@@ -137,8 +137,10 @@ struct Stage {
     }
     // Only stage 1 owns a direction. T1 needs no probe scratch.
     float *direction=nullptr, *entry=nullptr, *first_out=nullptr;
-    void configure_depth(const float* delta,bool t2) {
+    int release=0;
+    void configure_depth(const float* delta,bool t2,int last) {
         select();
+        release=last;
         direction=global.alloc(wide);
         HIP_OK(hipMemcpy(direction,delta,wide*sizeof(float),hipMemcpyHostToDevice));
         if(t2) {
@@ -156,11 +158,11 @@ struct Stage {
         for(int t=0;t<n;) {
             age=controls.age(age,tokens[t]);
             const int start=age;
-            const bool late=start>64;
+            const bool late=steered(start,release);
             int end=t+1;
             while(end<n) {
                 int next=controls.age(age,tokens[end]);
-                if((next>64)!=late) break;
+                if(steered(next,release)!=late) break;
                 age=next;
                 ++end;
             }
