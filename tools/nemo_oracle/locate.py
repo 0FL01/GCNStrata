@@ -19,6 +19,15 @@ command also names the shallowest differing block and its first row chunk.
 Both are upper bounds: KV is 8-bit, index/MTP rows are FP16 and GDP state
 decays, so a small or old error can be invisible at its origin. The fault is
 at or before that block, and at or before that row chunk.
+
+--micro M caps the prefill tile and so selects the batched kernels, without a
+rebuild. If single/bulk differ, the smallest failing M narrows the family:
+  2    every batch() body: GDP, wide_norm/update, T2 batch_route, two-row q8i
+       panels, score_tiled + histogram/choose/compact
+  4    + gate_logits_tile, wider q8i panels        16   + q8i encode/batch
+  64   + mx_ws_planes (below 64 rows prefill uses decode's project_planes)
+M=1 prefills one row at a time, with decode's kernels: single/bulk must agree.
+
 The engine prints sibling (GD wins/kept) and copy counters to stderr on exit.
 """
 
@@ -185,6 +194,8 @@ def main():
     parser.add_argument('--cut', type=int, default=37, help='generated tokens replaced per later round')
     parser.add_argument('--seed', type=int, default=1729)
     parser.add_argument('--stride', type=int, default=4096, help='rows per DP chunk')
+    parser.add_argument('--micro', type=int, choices=(*range(1, 129), 256), default=256, metavar='M',
+                        help='prefill tile rows, 1..128 or 256 (production)')
     parser.add_argument('--arms', default='cold_a,cold_b,bulk,single,decode')
     args = parser.parse_args()
     arms = args.arms.split(',')
@@ -203,10 +214,11 @@ def main():
         del os.environ[key]
     os.environ.update(NEMO_STATE_TEST='1', NEMO_MTP='1')
     os.environ["NEMO_RAM_MIB"] = str(args.ram_mib)
+    os.environ['NEMO_MICRO'] = str(args.micro)
     tok = Tekken(args.model)
     report('input', elf_sha256=hashlib.sha256(Path(args.engine).read_bytes()).hexdigest(), arms=arms,
            **{k: getattr(args, k) for k in ('profile', 'decode_plan', 'ctx', 'ram_mib', 'prompt', 'tokens',
-                                            'rounds', 'append', 'cut', 'seed', 'stride')})
+                                            'rounds', 'append', 'cut', 'seed', 'stride', 'micro')})
     spawn = subprocess.Popen
     with patch.object(subprocess, 'Popen', lambda *a, **k: spawn(*a, **{**k, 'stderr': sys.stderr})):
         engine = Engine(args.engine, args.model, args.ctx, profile=args.profile, steering=args.steering,
