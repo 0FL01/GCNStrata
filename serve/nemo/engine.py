@@ -68,6 +68,7 @@ class Engine:
     """
 
     loop = loop_exit = None
+    steering_sha256 = STEERING_SHA256
 
     def __init__(self, binary, model, ctx, *, profile='off', steering=None, decode_plan='stock'):
         if profile not in ('off', 't1', 't2', 't2-think') or (profile == 'off') != (steering is None):
@@ -89,6 +90,16 @@ class Engine:
         if ((self.loop == 'exit') != (self.loop_exit is not None) or
                 self.loop_exit is not None and not EXIT_SPEC.fullmatch(self.loop_exit)):
             raise ValueError('invalid research exit')
+        # Research only, like NEMO_LOOP: the hash of a learned vector, verified by __main__.
+        research = env.pop('NEMO_STEER_SHA256', None)
+        if research is not None:
+            if profile == 'off' or not re.fullmatch('[0-9a-f]{64}', research):
+                raise ValueError('invalid research steering')
+            with open(steering, 'rb') as src:
+                delta = src.read(9216 * 4 + 1)
+            if len(delta) != 9216 * 4 or hashlib.sha256(delta).hexdigest() != research:
+                raise ValueError('research steering digest mismatch')
+            self.steering_sha256 = research
         self.ram_enabled = bool(int(env.get('NEMO_RAM_MIB', '0')))
         for key in ('STRATA_API_KEY', 'NEMO_PROFILE', 'NEMO_STEER', 'NEMO_DECODE_PLAN'):
             env.pop(key, None)
@@ -127,7 +138,7 @@ class Engine:
     def identity(self):
         identity = {'profile': self.profile}
         if self.profile != 'off':
-            identity.update(model_sha256=H5_SHA256, steering_sha256=STEERING_SHA256)
+            identity.update(model_sha256=H5_SHA256, steering_sha256=self.steering_sha256)
         if self._decode_plan != 'stock':
             identity['decode_plan'] = self._decode_plan
             identity['weight_layout'] = 'h5mx1'
@@ -184,6 +195,8 @@ class Engine:
             reply = bytearray()
             # M can contain twelve 64-bit counters, L twenty-two small ones; other replies are short.
             limit = 256 if command in (b'M\n', b'L\n') else 128
+            if command.startswith(b'U '):
+                limit = 192 * 1024  # state-test only: 9216 finite %.9g coordinates
             if command.startswith((b"H ", b"B ")) and self.loop in ("ready", "ready-shadow"):
                 limit = 512  # single measured thought or 16-ID branch
             while True:
@@ -261,7 +274,7 @@ class Engine:
             raise EngineError()
         if self.profile != 'off':
             profile = f'{self.profile}+{self._loop_name}' if self.loop else self.profile
-            domain = f'nemo:{profile}:{H5_SHA256}:{STEERING_SHA256}'.encode('ascii')
+            domain = f'nemo:{profile}:{H5_SHA256}:{self.steering_sha256}'.encode('ascii')
             space = hashlib.sha256(domain + space).digest()
         if self._space == space:
             return False

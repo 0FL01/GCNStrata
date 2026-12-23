@@ -51,9 +51,9 @@ def verify_file(path, expected):
             raise ValueError('unqualified profile input')
 
 
-def verify_inputs(model, steering):
+def verify_inputs(model, steering, research=None):
     # Installed release manifests pin code/config, not external weight bytes.
-    verify_file(steering, STEERING_SHA256)
+    verify_file(steering, research or STEERING_SHA256)
     verify_file(model, H5_SHA256)
 
 
@@ -147,8 +147,10 @@ def parse_args(argv=None):
     if getattr(args, 'profile', 'off') != 'off':
         if not hasattr(args, 'steering'):
             parser.error('active profile requires --steering')
+        # A learned vector must be declared by hash; --config rejects the variable.
+        research = [os.environ['NEMO_STEER_SHA256']] if 'NEMO_STEER_SHA256' in os.environ else []
         try:
-            verify_inputs(args.model, args.steering)
+            verify_inputs(args.model, args.steering, *research)
         except (OSError, ValueError):
             parser.error('missing or unqualified profile inputs')
     elif hasattr(args, 'steering'):

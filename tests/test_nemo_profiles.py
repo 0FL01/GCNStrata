@@ -72,6 +72,7 @@ for line in sys.stdin:
         pos = len(args)
         tokens = iter([34, 1097, 1098, 35, 1099, 2])
         print('OK 0', flush=True)
+    if cmd == 'U': print('MEAN 123 64' + ' -1.23456789e-12' * 9216, flush=True)
     if cmd == 'Y': print('OK', pos, flush=True)
     if cmd == 'L': print('LOOP', loop, 9, 8, 7, 6, 5, 0, 40000, 90000, 20000, 1000000,
                          *(range(1, 13) if spec else ()), flush=True)
@@ -155,6 +156,41 @@ for line in sys.stdin:
                 self.assertNotIn(b'L\n', commands)
                 self.assertNotIn('loop', {**timings, **latest})
         self.assertEqual(len(spaces), 13)
+
+    def test_thought_mean_pipe(self):
+        engine = self.start('off')
+        data = engine._round_trip(b'U 0 0\n', 5).split()
+        self.assertEqual(len(data), 9219)
+        self.assertTrue(engine.bind_space(bytes(32)))
+
+    def test_research_steering(self):
+        self.vector.write_bytes(bytes(9216 * 4))
+        sha = hashlib.sha256(self.vector.read_bytes()).hexdigest()
+        spaces = set()
+        for env in ({}, dict(NEMO_STEER_SHA256=sha)):
+            with patch.dict(os.environ, env):
+                engine = self.start('t2')
+            self.assertTrue(engine.bind_space(bytes(32)))
+            spaces.add(engine._space)
+            self.assertEqual(engine.identity['steering_sha256'], sha if env else STEERING_SHA256)
+        self.assertEqual(len(spaces), 2)
+        for profile, vector, value in (('off', None, sha), ('t2', str(self.vector), ''), ('t2', str(self.vector), sha.upper()),
+                                       ('t2', str(self.vector), '0' * 64)):
+            with patch.dict(os.environ, NEMO_STEER_SHA256=value), self.assertRaises(ValueError):
+                Engine('/nonexistent', self.model, 512, profile=profile, steering=vector)
+        args = ['--engine', '/native', '--model', str(self.model), '--profile', 't2', '--steering', str(self.vector)]
+        with patch.object(service, 'H5_SHA256', hashlib.sha256(self.model.read_bytes()).hexdigest()), patch('sys.stderr'):
+            for value, accepted in ((sha, True), ('0' * 64, False)):
+                with patch.dict(os.environ, {'NEMO_STEER_SHA256': value}, clear=True):
+                    if accepted:
+                        self.assertEqual(service.parse_args(args)[0].steering, str(self.vector))
+                    else:
+                        with self.assertRaises(SystemExit):
+                            service.parse_args(args)
+            # Production keeps the shipped pin, and rejects the declaration itself.
+            for fields in (self.active, {}):
+                with self.assertRaises(SystemExit):
+                    self.parse(fields, NEMO_STEER_SHA256=sha)
 
     def test_research_ready(self):
         spaces = set()

@@ -226,6 +226,20 @@ action, and score from `[/THINK]`: `all - first` is the action alone. A low valu
 that the action was within reach there, not that the model would have taken it. A
 high one says nothing about other actions as good.
 
+`U <lo> <hi>` (`NEMO_STATE_TEST=1`, profile off, raw pipe) prints
+`MEAN at rows` and 9216 values: the mean residual entering block 12, where `t1` and `t2`
+add the effort vector, over rows `lo` to `hi-1` of the last prompt. It then reads the same
+rows of the following ones (`U 0 0` stops). It is a host sum over rows that prefill has
+already copied there. `tools/nemo_bench/outcome_direction.py` turns such means of
+repeated graded OFF responses into another vector for `--steering`, or writes none if
+the direction does not predict later work in projects it was not learned from. For each response
+send `R`, `U a b`, `P` with the first `b` IDs, `C` while the answer is `MORE`, then `U 0 0`.
+`a` is the row after `[THINK]` and `b-a` half the shortest thought of that prompt, rounded
+down; `rows` must equal `b-a`. A learned vector runs in the unchanged `t1` or `t2`
+of a standalone process that declares its hash in `NEMO_STEER_SHA256`; health, digests and
+the RAM namespace then carry that hash, and `--config` rejects the variable. A file of
+zeros is the bypass: `t2` then writes nothing.
+
 `NEMO_LOOP=exit` splits T2's correction into the same experts on the shifted
 input (held) and the change of route on top of it (route), each with its own
 gain `0.5*clip(w . (1, familiar, decisive, familiar*decisive), -1, 1)`.
