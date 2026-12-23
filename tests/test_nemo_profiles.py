@@ -45,7 +45,7 @@ class ProfileTests(HttpFixture):
             self.parse(self.active)
         with patch.object(service, 'STEERING_SHA256', hashlib.sha256(self.vector.read_bytes()).hexdigest()), \
                 patch.object(service, 'H5_SHA256', hashlib.sha256(self.model.read_bytes()).hexdigest()):
-            for profile in ('t1', 't2', 't2-think'):
+            for profile in ('t1', 't2', 't2-think', 't2-late'):
                 args = self.parse(dict(self.active, profile=profile))
                 self.assertEqual((args.profile, args.steering), (profile, str(self.vector)))
             self.model.write_bytes(b'other model')
@@ -117,7 +117,7 @@ for line in sys.stdin:
 
     def test_no_pulse_and_separate_namespaces(self):
         spaces = set()
-        for profile in ('off', 't1', 't2', 't2-think'):
+        for profile in ('off', 't1', 't2', 't2-think', 't2-late'):
             engine = self.start(profile)
             self.assertTrue(engine.bind_space(bytes(32)))
             self.assertFalse(engine.bind_space(bytes(32)))
@@ -127,7 +127,7 @@ for line in sys.stdin:
                     response = json.load(self.request(chat(profile='t2-think')))
                     self.assertEqual(response['choices'][0]['message']['content'], 'c')
                     pulse.assert_not_called()
-        self.assertEqual(len(spaces), 4)
+        self.assertEqual(len(spaces), 5)
 
     def test_wrong_y_cursor_fails_closed(self):
         engine = self.start()
