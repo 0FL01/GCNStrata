@@ -183,7 +183,7 @@ struct Stage {
         if(mode==loop::Mode::Off) return;
         select();
         loop_mode=mode;
-        // Fixed, Exit, Memory, Deep, Reread, Circuit, Ground, Finish, Outset and Adrift use T2's
+        // Fixed, Exit, Memory, Deep, Reread, Circuit, Ground, Finish, Outset, Returns and Adrift use T2's
         // entry and first_out from configure_depth. Steady has no second visit.
         if(mode==loop::Mode::Circuit) {
             before=global.alloc(tile_rows*wide);
@@ -412,14 +412,14 @@ struct Stage {
     // before the primary overwrites their scratch. No additional GDP write.
     // Only split this block: downstream DSA still receives the whole tile.
     // work belongs to the parent of the first row like age, and leaves as the last
-    // row's. Finish and Outset only.
+    // row's. Finish, Outset and Returns only.
     int adapt(const int* tokens,int pos,int n,int age,loop::Work* work) {
         const auto& controls=global.model.think;
         auto& b=*blocks.front();
         auto& moe=*b.moe;
         const bool held=loop_mode==loop::Mode::Fixed || readout, gated=loop_mode==loop::Mode::Exit;
         const bool deep=loop_mode==loop::Mode::Deep, steady=loop_mode==loop::Mode::Steady;
-        const bool finish=loop_mode==loop::Mode::Finish, outset=loop_mode==loop::Mode::Outset;
+        const bool finish=loop_mode==loop::Mode::Finish, outset=loop::opens(loop_mode); // also Returns
         const bool folds=loop::carries(loop_mode);
         if(folds && !work) throw std::runtime_error("missing phase of work");
         // Reread and Ground leave block 12 to shipped T2; their records are not

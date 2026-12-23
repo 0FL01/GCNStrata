@@ -44,8 +44,8 @@ struct Session : CommittedState, SpeculativeSlots {
     // second attention read elsewhere, ready changes only the THINK sampler, circuit
     // keeps it and repeats five later blocks, ground keeps it and rebalances attention
     // reads inside THINK, finish drops it for thoughts that follow through on work,
-    // outset extends T2 to some openings, adrift keeps it and enlarges T1's shift, the
-    // others replace it.
+    // outset and outset-returns extend T2 to some openings, adrift keeps it and enlarges
+    // T1's shift, the others replace it.
     const loop::Mode loop_mode=loop::read(std::getenv("NEMO_LOOP"));
     const loop::Exit loop_exit=loop::read_exit(loop_mode,std::getenv("NEMO_LOOP_EXIT"));
     std::string digest_recipe;
@@ -127,7 +127,8 @@ struct Session : CommittedState, SpeculativeSlots {
         }
         if (pipe3) for (int d=0;d<3;++d) stages[d]->ring_init();
         m.think.acts=loop_mode==loop::Mode::Reread; // before any ID is folded
-        if(loop_mode==loop::Mode::Outset) {
+        m.think.returns=loop_mode==loop::Mode::Returns;
+        if(loop::opens(loop_mode)) {
             if(tool_end<0 || inst_end<0) throw std::runtime_error("NEMO_LOOP=outset requires block controls");
             m.think.result=tool_end;
             m.think.user=inst_end;
@@ -197,7 +198,7 @@ struct Session : CommittedState, SpeculativeSlots {
     // replace even an equal-length prefix with an interior donor endpoint.
     size_t phase_prefix=0;
     int phase=0;
-    loop::Work work;     // of the same prefix as phase; only Finish and Outset read it
+    loop::Work work;     // of the same prefix as phase; only modes that carry it read it
     int think_phase() {
         if(profile==Profile::Off) return 0;
         const auto& ids=stages[1]->global.model.think;

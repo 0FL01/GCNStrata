@@ -60,10 +60,13 @@ namespace nemo::loop {
 //          response also on the first 64 IDs of thoughts about tool results (see begin).
 // Adrift:  shipped T2, and T1's shift grows to as much as three times while a thought
 //          goes over its own ground in no order (see order).
+// Returns: Outset on the same rows' terms, but a turn that the client writes behind a tool
+//          result neither ends that result nor starts a request (see returned).
 enum class Mode { Off, Shadow, Replay, Reroute, Fixed, Exit, Memory, Deep, Steady, Reread, Ready, ReadyShadow, Circuit,
-                  Ground, Finish, Outset, Adrift };
+                  Ground, Finish, Outset, Adrift, Returns };
 inline bool proposes(Mode mode) { return mode==Mode::Ready || mode==Mode::ReadyShadow; }
-inline bool carries(Mode mode) { return mode==Mode::Finish || mode==Mode::Outset; } // folds Work
+inline bool opens(Mode mode) { return mode==Mode::Outset || mode==Mode::Returns; } // one treatment, two folds
+inline bool carries(Mode mode) { return mode==Mode::Finish || opens(mode); } // folds Work
 inline const char* label(Mode mode) {
     switch(mode) {
         case Mode::Shadow: return "shadow";
@@ -82,6 +85,7 @@ inline const char* label(Mode mode) {
         case Mode::Finish: return "finish";
         case Mode::Outset: return "outset";
         case Mode::Adrift: return "adrift";
+        case Mode::Returns: return "outset-returns";
         default: return "off";
     }
 }
@@ -89,7 +93,7 @@ inline Mode read(const char* value) {
     if(!value) return Mode::Off;
     for(Mode mode:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Deep,Mode::Steady,
                     Mode::Reread,Mode::Ready,Mode::ReadyShadow,Mode::Circuit,Mode::Ground,Mode::Finish,
-                    Mode::Outset,Mode::Adrift})
+                    Mode::Outset,Mode::Adrift,Mode::Returns})
         if(std::string_view(value)==label(mode)) return mode;
     throw std::runtime_error("invalid NEMO_LOOP");
 }
@@ -166,6 +170,7 @@ struct Work {
     int read=reach;                      // IDs brought in since the last substantial one
     bool through=false;
     bool seen=false, tried=false;        // Outset's, which uses only these and size
+    bool own=false;                      // Returns: a thought or a call since the last EOS
 };
 // age is id's own. An action that [THINK] interrupts before EOS does not count.
 inline Work attend(Work w,int age,int id,int close,int tools) {
@@ -205,6 +210,21 @@ inline Work begin(Work w,int age,int id,int close,int tools,int result,int user)
 }
 inline bool outset(int age,const Work& w) { return age>0 && age<=hold && w.seen && !w.tried; }
 constexpr int whole=hold+128; // added to an age: ramp_input is at 1 for every row
+
+// Returns. A client may close every tool result with an assistant turn of its own, and
+// put a user block behind that. For begin the EOS of that turn ends the result and the
+// user block is then a new request, so that Outset hardly ever acts there.
+// Here an assistant turn behind a result that has neither a thought nor a call is not the
+// model's: its EOS changes nothing, whatever its length. The result stays in reach, so
+// the user block after it is no new request either, and an attempt stays an attempt.
+// Everything else is begin, on the same IDs without such a turn bit for bit.
+// Only control IDs enter. So the model's own last answer counts as the client's if it
+// neither thinks nor calls; the request after it is then taken for the same one.
+inline Work returned(Work w,int age,int id,int close,int tools,int result,int user) {
+    if(id==2 && w.seen && !w.own) return w; // size is -1: only a thought's end or a call starts it
+    w.own=id!=2 && (w.own || age>0 || id==close || id==tools);
+    return begin(w,age,id,close,tools,result,user);
+}
 
 // Steady. The effort vector s is low minus max effort, so x = r.s/|s|^2 is a
 // calibrated reading of the residual r that enters block 12: one unit is the
@@ -593,6 +613,8 @@ inline std::string recipe(Mode mode,const Exit& exit={}) {
                                   std::to_string(reach)+":steer:-1";
     if(mode==Mode::Outset) return "12:12:2:1:0.5:outset1:"+std::to_string(hold)+":"+
                                   std::to_string(substantial)+":steer:-1";
+    if(mode==Mode::Returns) return "12:12:2:1:0.5:outset1:"+std::to_string(hold)+":"+
+                                   std::to_string(substantial)+":returns1:steer:-1";
     if(mode==Mode::Adrift) return "12:12:2:1:0.5:adrift1:128:4:8:8:2:steer:-1";
     std::ostringstream out;
     out<<"12:12:2:post-"<<label(mode)<<"1:"<<gain<<':'<<quiet<<':'<<limit<<":steer:-1";
@@ -702,7 +724,7 @@ std::vector<Course> courses(const Ids& ids,const std::vector<int>& tokens,const 
     return out;
 }
 
-// Outset, over the opening rows it changes. Late rows have T2's records: they are
+// Outset and Returns, over the opening rows they change. Late rows have T2's records: they are
 // checked, not counted. In the summary:
 //   open      changed rows whose probe differed from the primary
 //   capped    opening rows left at stock MAX; rows+capped is every row up to hold

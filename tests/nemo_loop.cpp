@@ -23,7 +23,7 @@ static void selection() {
     assert(read(nullptr)==Mode::Off);
     for(Mode m:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Deep,Mode::Steady,
                 Mode::Reread,Mode::Ready,Mode::ReadyShadow,Mode::Circuit,Mode::Ground,
-                Mode::Finish,Mode::Outset,Mode::Adrift})
+                Mode::Finish,Mode::Outset,Mode::Adrift,Mode::Returns})
         assert(read(label(m))==m);
     assert(read("fixed")==Mode::Fixed);
     for(const char* bad:{"","off","1","Replay","replay "}) assert(throws([&]{ read(bad); }));
@@ -867,25 +867,37 @@ static void finishing() {
 
 // 6 closes a user block, 8 a tool result.
 struct Blocks : Ids {
-    Work work(const Work& parent,int age,int id) const { return begin(parent,age,id,3,4,8,6); }
+    bool returns=false;
+    Work work(const Work& parent,int age,int id) const {
+        return returns ? returned(parent,age,id,3,4,8,6) : begin(parent,age,id,3,4,8,6);
+    }
 };
-static void openings() {
+static void openings(bool returns,bool synthetic) {
+    assert(read("outset-returns")==Mode::Returns && opens(Mode::Returns) && carries(Mode::Returns));
+    assert(recipe(Mode::Returns)=="12:12:2:1:0.5:outset1:64:512:returns1:steer:-1");
     assert(recipe(Mode::Outset)=="12:12:2:1:0.5:outset1:64:512:steer:-1");
     assert(carries(Mode::Outset) && carries(Mode::Finish) && !carries(Mode::Off) && !carries(Mode::Ground));
     assert(ramp(whole+1)==1.f && ramp(whole+hold)==1.f);
-    const Blocks ids{};
+    const Blocks ids{{},returns};
     std::vector<int> all, starts, lengths;
     auto put=[&](int id,int n=1) { all.insert(all.end(),n,id); };
     auto think=[&](int n) { starts.push_back(int(all.size())); lengths.push_back(n); put(1); put(9,n-1); };
     auto act=[&](int n) { put(3); put(4); put(9,n-1); put(2); }; // n IDs before EOS
     auto result=[&] { put(9,5); put(8); };
     auto user=[&] { put(9,5); put(6); };
+    std::vector<int> meters;
+    auto meter=[&] {
+        if(synthetic) put(9,2);
+        meters.push_back(int(all.size()));
+        if(synthetic) put(2);
+        user();
+    };
     user();                   think(100); act(60);        // about the request itself
-    result(); result();       think(300); act(20);
-    result(); user();         think(20);  act(511);       // a meter; one ID short of substantial
+    result(); result(); meter(); think(300); act(20);
+    result(); meter();        think(20);  act(511);       // a meter; one ID short of substantial
     result();                 think(64);  think(70); act(512); // reopened, then the attempt
     result();                 think(200); act(20);
-    result(); user();         think(90);  act(20);        // a meter is no new request
+    result(); meter();        think(90);  act(20);        // a meter is no new request
     user();                   think(90);  act(20);        // a new one
     result();                 think(65);  act(600);
     const std::vector<bool> expected{0,1,1,1,1,0,0,0,1};
@@ -904,6 +916,17 @@ static void openings() {
     }
     for(int i=0;i<n;++i) if(!ages[i]) assert(!outset(ages[i],works[i]));
     assert(works.back().tried && !works.back().seen);
+    assert(works[starts[6]].tried && works[starts[6]].seen && !works[starts[7]].tried);
+    if(synthetic) {
+        // Alternatives at the same result: EOS inside THINK or after a bare call is real.
+        const Work result=works[meters.front()]; // synthetic EOS
+        assert(result.seen && !result.own && result.size==-1);
+        for(int id:{1,4}) {
+            const Work draft=ids.work(result,ids.age(0,id),id);
+            assert(draft.own && !ids.work(draft,0,2).seen);
+        }
+        assert(!Blocks{}.work(result,0,2).seen); // original Outset consumes the result
+    }
 
     // Tiles as Stage::adapt cuts them. dose stands for the ramp that the row ran at.
     auto walk=[&](std::vector<Visit>& out,int from,int tile) {
@@ -933,7 +956,7 @@ static void openings() {
     walk(visits,0,n);
     for(int i=0;i<n;++i) assert(visits[i].dose==(outset(ages[i],works[i]) ? 1.f : ramp(ages[i]))); // else T2's
     for(int tile:{1,7,64,256}) { std::vector<Visit> v(n); walk(v,0,tile); assert(equal(visits,v)); }
-    for(int from:{1,starts[1],starts[1]+30,starts[1]+64,starts[4]-1,starts[6]+3,n-1}) {
+    for(int from:{1,meters.front(),starts[1],starts[1]+30,starts[1]+64,starts[4]-1,meters.back(),starts[6]+3,n-1}) {
         std::vector<Visit> v=visits;
         std::fill(v.begin()+from,v.end(),Visit{7,7,7,7});
         walk(v,from,64);
@@ -1106,7 +1129,8 @@ static void drifting() {
 }
 
 int main() {
-    circuits(); grounding(); finishing(); openings(); drifting();
+    circuits(); grounding(); finishing(); drifting();
+    openings(false,false); openings(true,false); openings(true,true);
     steadiness(); rereading(); readiness(); hazards();
     selection(); persistence(); turning(); gate(); accounting(); exits(); witness();
     std::puts("NEMO_LOOP selection, one-pass identity, bound, exit corners and exposure accounting hold");

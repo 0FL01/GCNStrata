@@ -173,6 +173,13 @@ describe openings: `rows` counts the changed rows, `capped` opening rows left al
 `dose_mean_ppm` are those of `fixed` over `rows`. `mismatched` also covers late THINK.
 None of these measures whether a thought took a better course.
 
+`NEMO_LOOP=outset-returns` uses the same gate and counters but ignores an EOS
+following tool results with neither THINK nor TOOL_CALLS since the previous EOS.
+This preserves both the results and any completed attempt across a client-written
+assistant turn and the following user meter. No prompt or text inspection is
+needed. A real plain answer in that position is indistinguishable: the next
+user block will also be treated as part of the same request.
+
 `NEMO_LOOP=adrift` is shipped `t2` with a shift that grows to as much as three times
 `t1`'s while a thought goes over its own ground in no order. Each 128 IDs of a thought
 are described by how often block 12's router picks each expert, read from the residual
