@@ -60,6 +60,7 @@ struct Residual {
 };
 
 #include "gdp.hpp"
+#include "diagnostics/compare.hpp"
 #include "dsa.hpp"
 #include "moe.hpp"
 #include "mtp.hpp"
@@ -109,6 +110,7 @@ struct Block {
                 sc_read=wide_read(l,"moe_sc_read.weight"); sc_gain=l.f32("moe_sc_norm.weight");
             }
         }
+        if (dsa) dsa->audit_block=i;
         if (dsa && moe && mi50_plan()) front=std::make_unique<dsa_detail::Front>(l);
         if (dense || moe) ffn=std::make_unique<Residual>(l,"ffn");
     }
@@ -117,6 +119,8 @@ struct Block {
     void step(float* r, int pos, hipStream_t s, Fork* fork, Pending& p) {
         if (mixer) {
             pending_norm(r,p,mixer->read,mixer->gain,x,moe?sc_read:nullptr,moe?sc_gain:nullptr,shortcut,s);
+            compare_rows.read(idx,CompareRows::input,pos,1,x,width,s);
+            if(moe) compare_rows.read(idx,CompareRows::shortcut,pos,1,shortcut,width,s);
             const bool early=front && pos>=dsa_detail::top;
             if (moe) {
                 HIP_OK(hipGetLastError());
@@ -136,14 +140,21 @@ struct Block {
             else if (early) dsa->run_front(x,y,pos,*front,s);
             else dsa->run(x,y,pos,s);
             HIP_OK(hipGetLastError());
+            compare_rows.read(idx,CompareRows::mixer,pos,1,y,width,s);
             p={y,nullptr,mixer->write,mixer->retain};
         }
         if (ffn) {
             pending_norm(r,p,ffn->read,ffn->gain,x,nullptr,nullptr,nullptr,s);
             const float* routed=nullptr;
+            compare_rows.read(idx,CompareRows::ffn,pos,1,x,width,s);
             if (dense) dense->run(x,y,s);
             else { moe->finish(x,y,s,fork->done,false); routed=moe->routed; }
             HIP_OK(hipGetLastError());
+            if(moe) {
+                compare_rows.read(idx,CompareRows::experts,pos,1,moe->ids,moe_detail::picks,s);
+                compare_rows.read(idx,CompareRows::weights,pos,1,moe->weights,moe_detail::picks,s);
+                compare_rows.read(idx,CompareRows::routed,pos,1,moe->routed,width,s);
+            }
             p={y,routed,ffn->write,ffn->retain};
         }
     }
@@ -161,23 +172,32 @@ struct Block {
         }
         if (mixer) {
             if (!dual) mixer->input(r,x,s,n);
+            compare_rows.read(idx,CompareRows::input,pos,n,x,width,s);
+            if(moe) compare_rows.read(idx,CompareRows::shortcut,pos,n,shortcut,width,s);
             if (n==1) {
                 if (gdp) gdp->run(x,y,pos,s);
                 else dsa->run(x,y,pos,s);
             } else if (gdp) gdp->batch(x,y,pos,n,s);
             else dsa->batch(x,y,pos,n,s);
             HIP_OK(hipGetLastError());
+            compare_rows.read(idx,CompareRows::mixer,pos,n,y,width,s);
             mixer->add(r,y,s,n);
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"mix",idx,r+t*wide,wide,s);
         }
         if (ffn) {
             ffn->input(r,x,s,n);
+            compare_rows.read(idx,CompareRows::ffn,pos,n,x,width,s);
             if (n==1) {
                 if (dense) dense->run(x,y,s);
                 else moe->finish(x,y,s,fork->done);
             } else if (dense) dense->batch(x,y,n,s);
             else moe->batch(shortcut,x,y,n,s);
             HIP_OK(hipGetLastError());
+            if(moe) {
+                compare_rows.read(idx,CompareRows::experts,pos,n,moe->scratch->ids,moe_detail::picks,s);
+                compare_rows.read(idx,CompareRows::weights,pos,n,moe->scratch->weights,moe_detail::picks,s);
+                compare_rows.read(idx,CompareRows::routed,pos,n,moe->scratch->h,width,s);
+            }
             ffn->add(r,y,s,n);
         }
         if (trace) for (int t=0;t<n;++t) dump(pos+t,"b",idx,r+t*wide,wide,s);

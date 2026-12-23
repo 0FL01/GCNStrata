@@ -167,6 +167,22 @@ void serve(Session& session) {
             std::cout<<session.state_digest(true)<<std::endl;
             continue;
         }
+        if (state_test && pending.empty() && cmd=="DL") {
+            int lo,hi;
+            if(!compare_rows.hi && number(in,lo) && number(in,hi) && end(in) && lo>=2048 && hi>lo && hi<=65536 && hi-lo<=256) {
+                compare_rows.lo=lo; compare_rows.hi=hi;
+                std::cout<<"OK"<<std::endl; continue;
+            }
+        }
+        if(state_test && pending.empty() && compare_rows.hi && end(in)) {
+            if(cmd=="DB" && !compare_rows.replay) {
+                compare_rows.replay=true;
+                std::cout<<"OK"<<std::endl; continue;
+            }
+            if(cmd=="DE" && compare_rows.replay) {
+                std::cout<<compare_rows.finish()<<std::endl; continue;
+            }
+        }
         // DP block part lo hi: one committed span, see Session::part_digest.
         if (state_test && cmd=="DP" && pending.empty() && !session.tokens.empty()) {
             int block,part,lo,hi;

@@ -819,11 +819,23 @@ struct BasicDSA {
         attention(y, pos+1, s);
     }
 
+    int audit_block=-1;
+    void audit(int pos,int n,const float* query,const float* query_i,const float* weight,
+               const unsigned* scores,const int* ids,hipStream_t s) {
+        using namespace dsa_detail;
+        if(pos>=compare_rows.hi || pos+n<=compare_rows.lo) return;
+        compare_rows.read(audit_block,CompareRows::query,pos,n,query,heads*dim,s);
+        compare_rows.read(audit_block,CompareRows::iq,pos,n,query_i,ih*idim,s);
+        compare_rows.read(audit_block,CompareRows::iw,pos,n,weight,ih,s);
+        compare_rows.read(audit_block,CompareRows::keys,pos,n,scores,((pos+n+31)/32)*32,s);
+        compare_rows.read(audit_block,CompareRows::selected,pos,n,ids,top,s);
+    }
     void attention(float* y, int n, hipStream_t s) {
         using namespace dsa_detail;
         const int count = n > top ? top : n;
         const int tiles = (count + tile-1)/tile;
         if (n > top) {
+            audit(n-1,1,q,iq,iw,keys,selected,s);
             // Single-query sparse tiles are full too. Reuse each K/V gather
             // across the same group of heads as batched prefill.
             attend_rows(q, cache, selected, o, n, 1, partial, heads*(top/tile)*stride, s);
@@ -948,6 +960,7 @@ struct BasicDSA {
                 auto* bins_out = scores + rows*pitch;
                 select_rows(index, biq + (r-dense)*ih*idim, biw + (r-dense)*ih,
                             scores, bins_out, bins_out + rows*bins, ids, pos+r+1, rows, s, false);
+                audit(pos+r,rows,bq+r*heads*dim,biq+(r-dense)*ih*idim,biw+(r-dense)*ih,scores,ids,s);
                 attend_rows(bq + r*heads*dim, cache, ids, bo + r*heads*dim,
                             pos+r+1, rows, parts, available - rows*top, s);
             }
