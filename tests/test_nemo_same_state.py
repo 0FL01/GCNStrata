@@ -23,7 +23,7 @@ def thought(text='why'):
 
 
 class PairFixture(Fixture):
-    def pair(self, reply, result='out', arguments=None):
+    def pair(self, reply, result='out', arguments=None, ending=()):
         """Through the real adapter and an OpenCode-shaped client (compact arguments)."""
         request = chat('task')
         prompt = render(self.tok, request, 4096)
@@ -48,6 +48,7 @@ class PairFixture(Fixture):
         request['messages'] += [{'role': 'tool', 'tool_call_id': c['id'], 'content': result} for c in calls]
         if not calls:
             request['messages'].append({'role': 'user', 'content': 'go on'})
+        request['messages'] += [{'role': role, 'content': text} for role, text in ending]
         return prompt, reply, render(self.tok, request, 4096)
 
 
@@ -63,7 +64,9 @@ class AuditTests(PairFixture):
         self.check(self.audit([*thought(), *byte_ids('done'), EOS]), 'exact')
         seen = self.audit([*thought(), *call(), *call(), EOS])
         self.check(seen, 'exact')
-        self.assertEqual((seen['calls'], seen['results'], seen['empty_results'], seen['later_turns']), (2, 2, 0, 0))
+        self.assertEqual((seen['calls'], seen['results'], seen['empty_results'], seen['result_ids'], seen['then']),
+                         (2, 2, 0, 6, []))
+        self.assertEqual(seen['evidence_end'], seen['following'])
         self.assertEqual(self.audit([*thought(), *call(), EOS], result='')['empty_results'], 1)
 
     def test_known_formatting(self):
@@ -115,7 +118,47 @@ class AuditTests(PairFixture):
         self.check(seen([*thought('Why'), *byte_ids('done'), EOS]), 'changed', 'think differs')
         self.check(seen([*byte_ids('done'), *thought(), EOS]), 'changed', 'order differs')
         self.check(seen([]), 'absent')
-        self.assertEqual(seen(reply + [3, 4] + reply)['later_turns'], 1)
+        self.assertEqual([x['kind'] for x in seen(reply + [3, 4] + reply)['then']], ['user', 'assistant', 'user'])
+
+    def test_assistant_turn_nobody_sampled(self):
+        reply = [*thought(), *call(), EOS]
+        ids = self.pair(reply, ending=[('assistant', 'Done.'), ('user', 'meter')])
+        text = [*byte_ids('Done.'), EOS]
+        for generated, origin in ((None, 'unknown'), ([], 'matches no reply'), ([reply], 'matches no reply'),
+                                  ([reply, text], 'matches a reply')):  # same words, but sampled
+            with self.subTest(generated=generated):
+                seen = same_state.audit(self.tok, *ids, generated)
+                self.check(seen, 'exact')
+                self.assertEqual((seen['calls'], seen['results'], seen['result_ids']), (1, 1, 3))
+                self.assertEqual(seen['then'], [
+                    dict(kind='assistant', ids=6, finish='answer', think=False, origin=origin), dict(kind='user', ids=7)])
+        # What precedes it is, ID for ID, the prompt of a client that adds nothing.
+        self.assertEqual(ids[2][:seen['evidence_end']], self.pair(reply)[2])
+
+    def test_real_continuation_keeps_its_own_results(self):
+        reply, second = [*thought(), *call(), EOS], [*thought('next'), *call(), *call(), EOS]
+        prompt, _, following = self.pair(reply)
+        following += [*second, 7, *byte_ids('x'), 8, 7, 8]
+        for generated, origins in (([second], ['matches a reply']), ([], ['matches no reply'])):
+            seen = same_state.audit(self.tok, prompt, reply, following, generated)
+            self.assertEqual((seen['results'], seen['empty_results']), (1, 0))
+            self.assertEqual([x['kind'] for x in seen['then']], ['assistant', 'result', 'result'])
+            turn = seen['then'][0]
+            self.assertEqual((turn['finish'], turn['think'], [turn['origin']]), ('call', True, origins))
+        # One recorded reply accounts for one turn only.
+        seen = same_state.audit(self.tok, prompt, reply, following + second, [second])
+        self.assertEqual([x['origin'] for x in seen['then'] if x['kind'] == 'assistant'],
+                         ['matches a reply', 'matches no reply'])
+
+    def test_lost_results_in_edited_history(self):
+        reply = [*thought(), *call(), *call(), EOS]
+        prompt = self.pair(reply)[2]
+        for at, lost in ((prompt.index(7) + 1, 1), (prompt.index(3) + 1, 0)):
+            following = prompt + reply
+            following[at] += 1
+            seen = same_state.audit(self.tok, prompt, reply, following)
+            self.assertEqual((seen['history'], seen['at'], seen['results_before'], seen['results_lost']),
+                             ('changed', at, 2, lost))
 
     def test_second_thought_is_merged_by_the_protocol(self):
         # reasoning_content and content have no common order on the wire.

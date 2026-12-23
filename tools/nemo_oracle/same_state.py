@@ -9,6 +9,19 @@ IDs may be lists or array('i') slices:
 
 audit() is CPU only and describes how the second request differs from what the first
 one left behind. A difference is not a bug: clients prune, compact and edit history.
+An assistant turn in a prompt is not proof of a generation either: a client may write
+one between the results and a user block of its own. audit() reports what stands there,
+and separately whether the caller's record of sampled replies accounts for it.
+
+Does such an ending make the model go on, or stop without an answer? Every arm below
+starts from the same committed state, because it shares the IDs up to evidence_end:
+  A  following                          as sent
+  B  following[:evidence_end]           the results are the last thing read
+  C  B plus the user block of following  only the assistant turn is left out
+Draw A and B with equal seeds up to [ARGS] or EOS and count finish(). Use a decision
+where an independent check says the work was complete and one where it was not: more
+answers on both is only brevity. C is worth drawing only if A and B differ. Copies of
+the ending in earlier steps stay in all arms, so equal arms do not clear those.
 
 replay() needs an idle lab Engine of the serving build: t2, plan mi50, no NEMO_LOOP,
 started with NEMO_RAM_MIB=32768 NEMO_MTP=1 NEMO_STATE_TEST=1. The caller holds its
@@ -21,6 +34,7 @@ import re
 from array import array
 from collections import Counter
 from decimal import Decimal
+from itertools import takewhile
 
 from serve.nemo.chat import EngineError
 from serve.nemo.engine import COMMAND_TIMEOUT_S, common_prefix
@@ -151,29 +165,80 @@ def finish(tok, reply):
     return 'answer' if any(k == 'text' and strip(d) for k, d in items(tok, reply)) else 'empty'
 
 
-def audit(tok, prompt, reply, following):
-    """history: same or changed (then at/after locate the first difference, and the turn is not judged).
-    turn: exact, equivalent (known adapter and client formatting), changed, or absent."""
+def blocks(tok, ids):
+    """Whole blocks of a prompt as (kind, IDs): result, user, assistant, or the opening control."""
+    kinds = {'[TOOL_RESULTS]': 'result', '[INST]': 'user'}
+    openers = {i: (kinds.get(name, name), tok.special['[/' + name[1:]]) for name, i in tok.special.items()
+               if name != THINK and '[/' + name[1:] in tok.special}
+    n = 0
+    while n < len(ids):
+        start = n
+        if ids[n] == tok.bos:
+            n += 1
+            continue
+        if ids[n] in openers:
+            kind, close = openers[ids[n]]
+            n = next((m for m in range(n, len(ids)) if ids[m] == close), len(ids) - 1) + 1
+        else:
+            kind = 'assistant'
+            while n < len(ids) and ids[n] not in openers:
+                n += 1
+                if ids[n - 1] == tok.eos:
+                    break
+        yield kind, ids[start:n]
+
+
+def origin(tok, turn, pending):
+    """What the record says about an assistant turn. Its wording and shape say nothing."""
+    if pending is None:
+        return 'unknown'
+    for n, reply in enumerate(pending):
+        if compare(tok, reply, turn)[0] != 'changed':
+            del pending[n]
+            return 'matches a reply'
+    return 'matches no reply'
+
+
+def audit(tok, prompt, reply, following, generated=None):
+    """history: same or changed. If changed, at and after locate the first difference, the turn
+    is not judged, and results_lost counts tool results of prompt no longer there verbatim.
+    turn: exact, equivalent (known adapter and client formatting), changed, or absent.
+    results, empty_results, result_ids: the results directly behind that turn, up to evidence_end.
+    Fewer results than calls is lost evidence. An empty one may be a silent command, and what
+    a tool or client cut from the text before sending it cannot be seen here.
+    then: the blocks behind those results. An assistant block has its own finish, whether it
+    has a thought, and its origin. That is unknown unless the caller passes generated, every
+    reply sampled after `reply` and before `following` (possibly none), and it is only as good
+    as that record. A turn that matches no reply was written or altered outside the server,
+    which does not say by whom."""
     prompt, reply, following = (tokens(tok, x) for x in (prompt, reply, following))
     result = dict(finish=finish(tok, reply), sampled=len(reply), prompt=len(prompt), following=len(following))
     at = common_prefix(prompt, following)
     if at < len(prompt):
         names = {i: name for name, i in tok.special.items()}
         after = next((names[i] for i in reversed(following[:at]) if i < tok.count), None)
-        return dict(result, history='changed', at=at, after=after, turn='not compared')
+        before, now = (Counter(ids.tobytes() for kind, ids in blocks(tok, x) if kind == 'result')
+                       for x in (prompt, following))
+        return dict(result, history='changed', at=at, after=after, turn='not compared',
+                    results_before=sum(before.values()), results_lost=sum((before - now).values()))
     tail = following[at:]
     inner = {tok.special[k] for k in (THINK, CLOSE, CALL, ARGS)}
     end = next((n for n, i in enumerate(tail) if i < tok.count and i not in inner), len(tail))
     end += tail[end:end + 1] == array('i', [tok.eos])
     sent, rest = tail[:end], tail[end:]
     turn, labels = compare(tok, reply, sent) if sent else ('absent', {})
-    later = rest.count(tok.eos)
-    if later:  # further turns of the model: this is not the very next request
-        rest = rest[:rest.index(tok.eos)]
-    opened, closed = tok.special['[TOOL_RESULTS]'], tok.special['[/TOOL_RESULTS]']
-    return dict(result, history='same', turn=turn, labels=labels, sent=len(sent), later_turns=later,
-                calls=reply.count(tok.special[CALL]), results=rest.count(opened),
-                empty_results=sum(x == opened and y == closed for x, y in zip(rest, rest[1:])))
+    behind = list(blocks(tok, rest))
+    own = [ids for _, ids in takewhile(lambda block: block[0] == 'result', behind)]
+    pending = None if generated is None else [tokens(tok, x) for x in generated]
+    then = []
+    for kind, ids in behind[len(own):]:
+        then.append(dict(kind=kind, ids=len(ids)))
+        if kind == 'assistant':
+            then[-1].update(finish=finish(tok, ids), think=tok.special[THINK] in ids, origin=origin(tok, ids, pending))
+    size = sum(map(len, own))
+    return dict(result, history='same', turn=turn, labels=labels, sent=len(sent),
+                calls=reply.count(tok.special[CALL]), results=len(own), empty_results=sum(len(x) == 2 for x in own),
+                result_ids=size - 2 * len(own), evidence_end=at + end + size, then=then)
 
 
 def state(engine):
