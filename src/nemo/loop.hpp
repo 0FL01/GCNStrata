@@ -8,9 +8,9 @@
 // shared FFN, route and steering included), so it sees this block's own output.
 // Fixed is not a post mode: it is shipped T2 with the primary's route held.
 // Exit is not a post mode either: it splits T2's own correction (see Exit).
-// GDP, retain and shared FFN never repeat. Three modes add committed data to block
+// GDP, retain and shared FFN never repeat. These modes add committed data to block
 // 12's append-only cache, handled like a KV row: Steady two doubles per position,
-// Reread and Ground one int. So does Adrift, with 24 bytes.
+// Reread, Ground and Renew one int. So does Adrift, with 24 bytes.
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -62,8 +62,10 @@ namespace nemo::loop {
 //          goes over its own ground in no order (see order).
 // Returns: Outset on the same rows' terms, but a turn that the client writes behind a tool
 //          result neither ends that result nor starts a request (see returned).
+// Renew: Ground's second read keeps the current thought and discounts earlier
+//        thoughts only when preferred to both context share and the current one.
 enum class Mode { Off, Shadow, Replay, Reroute, Fixed, Exit, Memory, Deep, Steady, Reread, Ready, ReadyShadow, Circuit,
-                  Ground, Finish, Outset, Adrift, Returns };
+                  Ground, Finish, Outset, Adrift, Returns, Renew };
 inline bool proposes(Mode mode) { return mode==Mode::Ready || mode==Mode::ReadyShadow; }
 inline bool opens(Mode mode) { return mode==Mode::Outset || mode==Mode::Returns; } // one treatment, two folds
 inline bool carries(Mode mode) { return mode==Mode::Finish || opens(mode); } // folds Work
@@ -86,6 +88,7 @@ inline const char* label(Mode mode) {
         case Mode::Outset: return "outset";
         case Mode::Adrift: return "adrift";
         case Mode::Returns: return "outset-returns";
+        case Mode::Renew: return "renew";
         default: return "off";
     }
 }
@@ -93,7 +96,7 @@ inline Mode read(const char* value) {
     if(!value) return Mode::Off;
     for(Mode mode:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Deep,Mode::Steady,
                     Mode::Reread,Mode::Ready,Mode::ReadyShadow,Mode::Circuit,Mode::Ground,Mode::Finish,
-                    Mode::Outset,Mode::Adrift,Mode::Returns})
+                    Mode::Outset,Mode::Adrift,Mode::Returns,Mode::Renew})
         if(std::string_view(value)==label(mode)) return mode;
     throw std::runtime_error("invalid NEMO_LOOP");
 }
@@ -386,8 +389,26 @@ struct Reread {
     int* known=nullptr;
     Visit* visits=nullptr;
     bool thinking=false;                 // Ground: other rows, and restored() for gain
+    bool renew=false;                    // exclude earlier thoughts only
     std::vector<Segment> runs;
 };
+
+// Renew. The opening ID belongs to this thought even on a nested restart. A
+// query at causal length n knows its own age; no old Visit is ever needed.
+// A private key contributes one vote for its side. Sum in two integer fields
+// in one wave, then retain past support only if it beats current support.
+constexpr int current_vote=4096;
+static_assert(reads<current_vote);
+NEMO_LOOP_FN inline bool past(int i,int n,int age) { return i<n-age; }
+NEMO_LOOP_FN inline int leading(int votes) {
+    const int old=votes%current_vote;
+    return old>votes/current_vote ? old : 0;
+}
+// Do not treat volume as preference: a full selection's worth of history
+// must be available, and it must win more seats than its context share.
+NEMO_LOOP_FN inline bool renews(int count,int n,int prior) {
+    return prior>=reads && count*1LL*n>reads*1LL*prior;
+}
 
 // Ground. GDP compresses history into a fixed state; only DSA can directly read
 // an arbitrary earlier row. One sparse read keeps 2048 rows, and nothing in the
@@ -608,6 +629,7 @@ inline std::string recipe(Mode mode,const Exit& exit={}) {
     if(mode==Mode::Deep) return "12:12:2:1:0.5:onset"+std::to_string(onset)+":steer:-1";
     if(mode==Mode::Circuit) return "12:12:2:1:0.5:circuit1:"+std::to_string(circuit_first)+"-"+
                                    std::to_string(circuit_last)+":steer:-1";
+    if(mode==Mode::Renew) return "12:12:2:1:0.5:renew1:14,19:2048:0.5:steer:-1";
     if(mode==Mode::Ground) return "12:12:2:1:0.5:ground1:14,19:0.5:steer:-1";
     if(mode==Mode::Finish) return "12:12:2:1:0.5:finish1:"+std::to_string(substantial)+":"+
                                   std::to_string(reach)+":steer:-1";
@@ -812,6 +834,8 @@ Summary summarize_reread(const Ids& ids,const std::vector<int>& tokens,const std
     return out;
 }
 
+// Renew uses this report with earlier-only support (zero unless leading)
+// and switched counting the gate. Dense rows never run a second read.
 // Ground, over all THINK rows. Records are Reread's, but dose = restored*rel, the larger
 // of the two blocks'. In the summary:
 //   open      rows that were changed: a read was mostly private
@@ -821,7 +845,7 @@ Summary summarize_reread(const Ids& ids,const std::vector<int>& tokens,const std
 //   the quantiles, the mean dose and switch_energy, the mean private share of the
 //   first read, cover every row with a second read, changed or not
 template<class Ids>
-Summary summarize_ground(const Ids& ids,const std::vector<int>& tokens,const std::vector<Visit>& visits,int reused,int prompt) {
+Summary summarize_ground(const Ids& ids,const std::vector<int>& tokens,const std::vector<Visit>& visits,int reused,int prompt,bool renew=false) {
     if(reused<0 || reused>prompt || size_t(prompt)>tokens.size() || visits.size()!=tokens.size()-reused)
         throw std::runtime_error("invalid loop range");
     Summary out;
@@ -835,8 +859,11 @@ Summary summarize_ground(const Ids& ids,const std::vector<int>& tokens,const std
         if(i<reused) continue;
         const Visit& v=visits[i-reused];
         const int count=v.flags>>2;
+        const int prior=int(own)-age;
+        const bool gate=renew ? renews(count,i+1,prior) : restored(count)>0;
         if(v.age!=(age>0 ? age : 0) || !std::isfinite(v.rel) || !std::isfinite(v.dose) || count<0 || count>reads ||
-           (v.dose>0 && !(restored(count)>0))) {
+           (renew && age>0 && (count>prior || bool(v.flags&capped)!=(i<reads || i+1-prior<reads))) ||
+           (v.dose>0 && !gate)) {
             ++out.mismatched;
             continue;
         }
@@ -845,7 +872,7 @@ Summary summarize_ground(const Ids& ids,const std::vector<int>& tokens,const std
         out.output+=i>=prompt;
         if(v.flags&capped) { ++out.capped; continue; }
         out.open+=v.dose>0;
-        out.switched+=count*(i+1LL)>reads*own;
+        out.switched+=renew ? gate : count*(i+1LL)>reads*own;
         rel.push_back(v.rel);
         dose+=v.dose;
         crowd+=double(count)/reads;

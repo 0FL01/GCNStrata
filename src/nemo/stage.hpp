@@ -174,7 +174,7 @@ struct Stage {
     // likeness one per earlier stretch of a thought, more one per row of the tile.
     loop::Trail* trail=nullptr;
     float *likeness=nullptr, *more=nullptr;
-    // Reread and Ground. again.known is a cache of block 12 like effort, written for the
+    // Reread, Ground and Renew. again.known is a cache of block 12 like effort, written for the
     // whole tile before this stage's attention blocks read it.
     loop::Reread again;
     // Circuit only, tile scratch: the residual before and after the first pass.
@@ -231,8 +231,9 @@ struct Stage {
         }
         visits=static_cast<loop::Visit*>(global.reserve(size_t(ctx)*sizeof(loop::Visit)));
         HIP_OK(hipMemset(visits,0,size_t(ctx)*sizeof(loop::Visit)));
-        if(mode==loop::Mode::Reread || mode==loop::Mode::Ground) {
-            again.thinking=mode==loop::Mode::Ground;
+        if(mode==loop::Mode::Reread || mode==loop::Mode::Ground || mode==loop::Mode::Renew) {
+            again.renew=mode==loop::Mode::Renew;
+            again.thinking=mode!=loop::Mode::Reread;
             again.known=reinterpret_cast<int*>(blocks.front()->l.cache(1));
             again.visits=visits;
             for(auto& b:blocks) if(b->dsa) {
@@ -422,7 +423,7 @@ struct Stage {
         const bool finish=loop_mode==loop::Mode::Finish, outset=loop::opens(loop_mode); // also Returns
         const bool folds=loop::carries(loop_mode);
         if(folds && !work) throw std::runtime_error("missing phase of work");
-        // Reread and Ground leave block 12 to shipped T2; their records are not
+        // Reread, Ground and Renew leave block 12 to shipped T2; their records are not
         // block 12's. So does Circuit.
         const bool rereads=again.known!=nullptr, circles=once!=nullptr;
         const int parent=age;

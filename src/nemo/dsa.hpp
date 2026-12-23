@@ -852,33 +852,35 @@ struct BasicDSA {
         q8(wo, o, y, heads*dim, 3072, s);
     }
 
-    // Second read of rows pos..pos+rows (NEMO_LOOP=reread, ground), all with n > top. ids and
+    // Second read of rows pos..pos+rows (NEMO_LOOP=reread, ground, renew), all with n > top. ids and
     // out hold the finished first one. The same query, scores and kernels, except
-    // that private rows cannot be selected. Overwrites ids and all scratch.
+    // that masked rows cannot be selected. Overwrites ids and all scratch.
     void reread(const float* query, const float* iquery, const float* weights, float* out, int pos, int rows,
                 int* ids, unsigned* scores, unsigned* bins, unsigned* cuts, float* second, int* crowd,
                 float* parts, int available, bool decode, hipStream_t s) const {
         using namespace dsa_detail;
-        crowding<<<rows,64,0,s>>>(again->known, ids, crowd);
-        select_rows(index, iquery, weights, scores, bins, cuts, ids, pos+1, rows, s, decode, again->known);
+        // Only these queries' fresh marks, never Visit records from a reused prefix.
+        const auto* renew = again->renew ? again->visits+pos : nullptr;
+        crowding<<<rows,64,0,s>>>(again->known, ids, crowd, pos+1, renew);
+        select_rows(index, iquery, weights, scores, bins, cuts, ids, pos+1, rows, s, decode, again->known, renew);
         attend_rows(query, cache, ids, second, pos+1, rows, parts, available, s);
-        take_evidence<<<rows,256,0,s>>>(again->known+pos, out, second, crowd, again->visits+pos, again->thinking);
+        take_evidence<<<rows,256,0,s>>>(again->known+pos, out, second, crowd, again->visits+pos, again->thinking, pos+1, again->renew);
         HIP_OK(hipGetLastError());
     }
 
     // One radix/compaction launch sequence for the entire sparse suffix.
     // Each row has its own causal length, threshold and position-stable ties.
-    // known, if any, withholds the private rows (NEMO_LOOP=reread, ground).
+    // known, if any, withholds the private rows (NEMO_LOOP=reread, ground, renew).
     static void select_rows(const float* index, const float* iq, const float* iw,
                             unsigned* keys, unsigned* hist, unsigned* state, int* selected,
                             int first, int rows, hipStream_t s,
-                            bool decode = true, const int* known = nullptr) {
+                            bool decode = true, const int* known = nullptr, const loop::Visit* renew = nullptr) {
         using namespace dsa_detail;
         const int last = first + rows - 1;
         const int pitch = (last+31)/32 * 32;
         if (decode && rows == 1 && last > 16384) {
             score_long<<<(last+15)/16,128,0,s>>>(index,iq,iw,keys,hist,last);
-            if (known) withhold<<<(last+255)/256,256,0,s>>>(known,keys,first,pitch);
+            if (known) withhold<<<(last+255)/256,256,0,s>>>(known,keys,first,pitch,renew);
             if (last <= 131072) select_long<2>(keys,last,hist,state,selected,s);
             else if (last <= 262144) select_long<4>(keys,last,hist,state,selected,s);
             // scatter_long scans at most 4*64 preceding CTA counts. Each
@@ -891,7 +893,7 @@ struct BasicDSA {
             score_tiled<<<dim3((rows+3)/4,(pitch+63)/64),256,0,s>>>(index, iq, iw, keys, first, rows, pitch);
         else
             score<<<dim3(rows,pitch/32),256,0,s>>>(index, iq, iw, keys, first);
-        if (known) withhold<<<dim3((last+255)/256,rows),256,0,s>>>(known, keys, first, pitch);
+        if (known) withhold<<<dim3((last+255)/256,rows),256,0,s>>>(known, keys, first, pitch, renew);
         if (rows == 1 && last <= 16384) {
             if (last <= 4096) resident<4><<<1,1024,0,s>>>(keys, last, selected);
             else if (last <= 8192) resident<8><<<1,1024,0,s>>>(keys, last, selected);

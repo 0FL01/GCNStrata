@@ -23,7 +23,7 @@ static void selection() {
     assert(read(nullptr)==Mode::Off);
     for(Mode m:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Deep,Mode::Steady,
                 Mode::Reread,Mode::Ready,Mode::ReadyShadow,Mode::Circuit,Mode::Ground,
-                Mode::Finish,Mode::Outset,Mode::Adrift,Mode::Returns})
+                Mode::Finish,Mode::Outset,Mode::Adrift,Mode::Returns,Mode::Renew})
         assert(read(label(m))==m);
     assert(read("fixed")==Mode::Fixed);
     for(const char* bad:{"","off","1","Replay","replay "}) assert(throws([&]{ read(bad); }));
@@ -770,6 +770,56 @@ static void grounding() {
     assert(throws([&]{ report(n+1); }));
 }
 
+static void renewing() {
+    assert(recipe(Mode::Renew)=="12:12:2:1:0.5:renew1:14,19:2048:0.5:steer:-1");
+    // Ties on either comparison stay closed. Independent two-counter reference.
+    for(int old=0;old<=reads;++old) for(int now=0;now<=reads-old;++now) {
+        const int c=leading(old+current_vote*now);
+        assert(c==(old>now ? old : 0));
+        assert(renews(c,8192,2048)==(old>now && old>512));
+        assert(!renews(c,500000,2047));
+    }
+    const Ids ids{};
+    std::vector<int> all(2047,9);
+    all.push_back(1);                                     // exactly the dense boundary
+    all.insert(all.end(),2047,9);
+    all.push_back(3);                                     // 2048 outside, 2048 earlier
+    all.push_back(1); all.insert(all.end(),300,9);
+    all.push_back(1); all.insert(all.end(),17,9);         // reopen without a close
+    const int n=int(all.size());
+    std::vector<int> known(n);
+    std::vector<Visit> v(n);
+    for(int tile:{1,7,256,n}) {
+        int age=0;
+        for(int p=0;p<n;p+=tile) for(auto x:segments(ids,all.data()+p,std::min(tile,n-p),age,true)) {
+            const int start=p+x.at;
+            for(int j=0;j<x.count;++j) {
+                const int i=start+j;
+                known[i]=tally(start ? known[start-1] : 0,x.age,j);
+                if(!x.age) continue;
+                const int a=row_age(x.age,j);
+                const int opening=i<4096 ? 2047 : i<4397 ? 4096 : 4397;
+                assert(i+1-a==opening);
+                for(int k:{0,2047,4094,4095,4096,4396,4397,i}) if(k<=i) {
+                    const bool masked=withheld(known.data(),k) && past(k,i+1,a);
+                    assert(masked==(k>=2047 && k!=4095 && k<opening));
+                }
+                v[i]={a,i==2047 ? capped : 0,0,0};
+            }
+        }
+        v[4096]={1,1024<<2,.2f,.1f};                     // 1024/2048 > 2048/4097
+        v[4097]={2,1023<<2,.1f,0};
+        for(int from:{0,2048,4095,4096,4097,4398}) {
+            std::vector<Visit> suffix(v.begin()+from,v.end());
+            auto r=summarize_ground(ids,all,suffix,from,4398,true);
+            assert(!r.mismatched && r.output==17 && r.capped==(from==0));
+            assert(r.switched==(from<=4096) && r.open==r.switched);
+        }
+    }
+    v[4097].dose=.05f; v[2047].flags=0; v[4397].flags=capped;
+    assert(summarize_ground(ids,all,v,0,n,true).mismatched==3);
+}
+
 static void finishing() {
     assert(recipe(Mode::Finish)=="12:12:2:1:0.5:finish1:512:16384:steer:-1" && !proposes(Mode::Finish));
     const Ids ids{};
@@ -1129,7 +1179,7 @@ static void drifting() {
 }
 
 int main() {
-    circuits(); grounding(); finishing(); drifting();
+    circuits(); grounding(); renewing(); finishing(); drifting();
     openings(false,false); openings(true,false); openings(true,true);
     steadiness(); rereading(); readiness(); hazards();
     selection(); persistence(); turning(); gate(); accounting(); exits(); witness();

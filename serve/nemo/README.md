@@ -143,6 +143,18 @@ of the reads over the first, `dose_mean_ppm` the mean of what was written, and
 `switch_energy_ppm` the mean share of THINK in the first read. None of these
 measures whether a thought is right or repeats itself.
 
+`NEMO_LOOP=renew` (lab only) keeps the current thought in both reads. During THINK,
+blocks 14 and 19 independently mix in half of a second read without **earlier**
+thoughts if those earlier rows (1) number at least 2048 in context, (2) outnumber
+current thought rows in the first selection and (3) exceed their context share
+there. All comparisons use counts, not attention mass. Reopening starts a new
+thought. No history is deleted; the same one-int cache as `ground` is used.
+`L` as for `ground`, but `capped` means fewer than 2048 surviving rows including
+current THINK, `switched` is either block qualifying, `open` a nonzero write.
+`switch_energy_ppm` averages the larger selected earlier share, counting it as
+zero in a block where earlier did not beat current. This tests reliance on past
+reasoning, not whether it was redundant or correct.
+
 `NEMO_LOOP=finish` runs each thought either as shipped `t2` or as exact `t1`, chosen
 before it opens and fixed until it closes. An action is what the model writes from
 the end of a thought (or a call without one) to EOS, and is substantial from 512 IDs.

@@ -71,7 +71,7 @@ struct Session : CommittedState, SpeculativeSlots {
                                 loop_mode==loop::Mode::Exit || loop_mode==loop::Mode::Memory ||
                                 loop_mode==loop::Mode::Deep || loop_mode==loop::Mode::Reread ||
                                 loop_mode==loop::Mode::Circuit || loop_mode==loop::Mode::Ground ||
-                                loop_mode==loop::Mode::Adrift ||
+                                loop_mode==loop::Mode::Adrift || loop_mode==loop::Mode::Renew ||
                                 loop::carries(loop_mode) || loop::proposes(loop_mode));
         stages[1]->configure_depth(delta.data(),probe);
         stages[1]->configure_loop(loop::proposes(loop_mode) ? loop::Mode::Off : loop_mode,loop_exit,ctx);

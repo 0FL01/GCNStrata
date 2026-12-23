@@ -121,8 +121,8 @@ void serve(Session& session) {
             const auto& ids=stage.global.model.think;
             auto x=session.loop_mode==loop::Mode::Reread
                 ? loop::summarize_reread(ids,session.tokens,visits,reused,ram.completed)
-                : session.loop_mode==loop::Mode::Ground
-                ? loop::summarize_ground(ids,session.tokens,visits,reused,ram.completed)
+                : session.loop_mode==loop::Mode::Ground || session.loop_mode==loop::Mode::Renew
+                ? loop::summarize_ground(ids,session.tokens,visits,reused,ram.completed,session.loop_mode==loop::Mode::Renew)
                 : loop::opens(session.loop_mode)
                 ? loop::summarize_outset(ids,session.tokens,visits,reused,ram.completed)
                 : loop::summarize(ids,session.tokens,visits,reused,ram.completed,
