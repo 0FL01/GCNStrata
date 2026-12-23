@@ -605,6 +605,47 @@ stops admission, interrupts incomplete reads and allows two seconds for active
 inference to yield before killing a stuck engine. Intentional shutdown exits
 successfully. Use a supervisor policy that restarts on failure only.
 
+### Service order (lab only)
+
+`NEMO_ORDER=observe|returns` ([order.py](order.py)) is about agents that delegate in the
+background. All conversations share one slot, and a waiting request is taken in no particular
+order. If the parent is served while its subagents still work, it decides without the answers it
+asked for, and delays them. The hypothesis is that such *blind* turns repeat work already
+delegated. The variable works with any profile or `NEMO_LOOP`; `--config` rejects it. Graph,
+sampling, prompts and tools are untouched, nothing is added to a prompt and no request is refused.
+
+- `observe` only counts. Requests are served as without the variable.
+- `returns` serves in order of arrival, except that a request waits while anything its
+  conversation delegated, at any depth, is queued, running, or due back from a tool call
+  (at most 3 s after it). It waits at most 120 s, so a parent can still deal with a runaway child.
+  Running requests are never interrupted; cancellation and heartbeats work while waiting.
+
+A conversation is identified by its first user text. It is a child if an argument (24 characters
+or more) of an earlier conversation's tool call is the start of that text, or at least half of it.
+No header, session ID or tool name is used. The latest 64 conversations of this process are
+remembered in memory; no text is logged.
+
+`GET /metrics` adds `order`, cumulative since start: `talks` conversations, `delegated` those
+recognized as children, `turns` and `turn_s` served, `blind` and `blind_s` turns during whose
+wait something delegated was still at work (the prompt was written without its answer), `held`
+and `held_s` requests passed over, `expired` those served at the limit, and `idle_s` when the
+engine was free but only held requests waited. The log has `[ORDER] #N talk= parent= blind=
+held_s=` per completed request, which separates parent from subagent time (`parent=0`: none known).
+
+Test it in this order:
+
+1. **Are there blind turns?** Run one ordinary client with `observe`; read `order` when the suite
+   first passes and at the end. `delegated` must match the subagents the client started, otherwise
+   recognition failed and the run says nothing. If `blind_s` is a small part of `turn_s` in between,
+   the hypothesis is wrong. Stop there.
+2. **Does order save work?** Compare paired clients, `observe` against `returns`. Total turns and
+   `turn_s` to the finished delivery must fall by more than `idle_s` grows. If only `blind` falls,
+   the same work was reordered: reject it.
+
+A held request keeps the prompt it was sent with, so it still counts as blind. A parent request
+that arrives before the child's first is not held. If the client itself blocks the parent until a
+subagent returns, nothing changes. Held requests count towards the limit of eight.
+
 CPU-only tests (generated metadata, mock process and real loopback HTTP):
 
 ```sh

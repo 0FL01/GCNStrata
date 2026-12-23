@@ -10,11 +10,12 @@ import socket
 import threading
 import time
 import uuid
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, nullcontext, suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from .chat import EngineError, Invalid, Output, dumps, render, require, tool_policy
 from .engine import Cancelled
+from .order import outline
 from .progress import Progress
 
 
@@ -31,6 +32,7 @@ class Server(ThreadingHTTPServer):
 
     def __init__(self, address, engine, tok, model, keys=()):
         self.vision = None
+        self.order = None  # Lab only, see order.py.
         self.engine = engine
         self.tok = tok
         self.model = model
@@ -58,8 +60,10 @@ class Server(ThreadingHTTPServer):
                 'api_key': bool(self.keys), 'images': self.vision is not None}
 
     @contextmanager
-    def slot(self, check, progress):
-        with self.engine.session(check) as engine:
+    def slot(self, check, progress, visit=None):
+        with visit or nullcontext(), self.engine.session(check) as engine:
+            if visit:
+                visit.start()
             with self.mutex:
                 self.progress = progress
             try:
@@ -67,6 +71,8 @@ class Server(ThreadingHTTPServer):
             finally:
                 with self.mutex:
                     self.progress = None
+                if visit:
+                    visit.end()
 
     def slots(self):
         if not self.health()['loaded']:
@@ -86,7 +92,8 @@ class Server(ThreadingHTTPServer):
                 live['progress'] = self.progress.live
             return {'engine': {'context': self.engine.ctx, **self.engine.identity}, 'totals': {'requests': self.total},
                     'live': live,
-                    'requests': [self.latest] if self.latest else []}
+                    'requests': [self.latest] if self.latest else [],
+                    **({'order': self.order.report()} if self.order else {})}
 
     def process_request(self, request, client_address):
         # Bound workers before ThreadingMixIn creates a thread, even for peers
@@ -283,6 +290,8 @@ class Handler(BaseHTTPRequestHandler):
         self.images = [] if self.server.vision else None
         ids = render(self.server.tok, request, self.server.engine.ctx, self.images)
         settings = options(request, self.server.engine.ctx, len(ids))
+        order = self.server.order
+        self.visit = order.visit(self.space, outline(request), self.check) if order else None
         self.job_id = 'chatcmpl-' + uuid.uuid4().hex
         self.cancel = threading.Event()
         self.peer = select.poll()
@@ -429,7 +438,7 @@ class Handler(BaseHTTPRequestHandler):
             self.streaming = True
             emit({'role': 'assistant'})
         queued_at = time.monotonic()
-        with self.keepalive(), self.server.slot(self.check, progress) as engine:
+        with self.keepalive(), self.server.slot(self.check, progress, self.visit) as engine:
             progress.start(queued_at)
             started = time.monotonic()
             # A single credential is already partitioned by process lifetime.
@@ -487,13 +496,16 @@ class Handler(BaseHTTPRequestHandler):
                     self.server.latest.update(y_changes=y_changes, y_draws=y_draws)
                 if visits:
                     self.server.latest['loop'] = visits
+            finish = ('tool_calls' if output.index >= 0 and not output.stopped else 'stop') if output.done else 'length'
+            if self.visit:
+                self.visit.open = finish == 'tool_calls'
+                progress.log('ORDER', self.visit.fields())
         progress.stage = 'response'
         timings = {'prompt_n': fresh, 'cache_n': reused, 'predicted_n': count,
                    'draft_n': offered, 'draft_n_accepted': accepted,
                    'prompt_ms': prompt_s * 1000, 'predicted_ms': decode_s * 1000,
                    'prompt_per_second': fresh / prompt_s if prompt_s else None,
                    'predicted_per_second': count / decode_s if decode_s else None}
-        finish = ('tool_calls' if output.index >= 0 and not output.stopped else 'stop') if output.done else 'length'
         usage = {'prompt_tokens': len(ids), 'completion_tokens': count, 'total_tokens': len(ids) + count,
                  'prompt_tokens_details': {'cached_tokens': reused},
                  'completion_tokens_details': {'reasoning_tokens': output.reasoning_tokens}}

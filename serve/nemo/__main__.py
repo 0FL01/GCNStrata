@@ -12,6 +12,7 @@ from contextlib import closing
 
 from .chat import EngineError
 from .engine import DECODE_PLANS, Engine, H5_SHA256, STEERING_SHA256
+from .order import ORDERS, Order
 from .progress import ProgressLog
 from .server import Server, unique_object
 from .tekken import Tekken
@@ -175,6 +176,8 @@ def parse_args(argv=None):
             local = False
         if not local:
             parser.error('set STRATA_API_KEY for non-loopback serving')
+    if os.environ.get('NEMO_ORDER', ORDERS[0]) not in ORDERS:
+        parser.error('invalid NEMO_ORDER')
 
     return args, keys
 
@@ -201,6 +204,8 @@ def main():
                     if [tok.special[k] for k in ('[IMG]', '[IMG_BREAK]', '[IMG_END]')] != [10, 12, 13]:
                         raise ValueError('incompatible image tokens')
                     server.vision = Vision(args.vision, getattr(args, 'vision_gpu', None))
+                if 'NEMO_ORDER' in os.environ:
+                    server.order = Order(os.environ['NEMO_ORDER'])
                 if getattr(args, 'log_progress', False):
                     server.log_progress = ProgressLog()
                 print(f'NemoChonk ready on port {server.server_port}', file=sys.stderr, flush=True)
