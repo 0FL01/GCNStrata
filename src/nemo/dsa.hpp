@@ -852,7 +852,7 @@ struct BasicDSA {
         q8(wo, o, y, heads*dim, 3072, s);
     }
 
-    // Second read of rows pos..pos+rows (NEMO_LOOP=reread), all with n > top. ids and
+    // Second read of rows pos..pos+rows (NEMO_LOOP=reread, ground), all with n > top. ids and
     // out hold the finished first one. The same query, scores and kernels, except
     // that private rows cannot be selected. Overwrites ids and all scratch.
     void reread(const float* query, const float* iquery, const float* weights, float* out, int pos, int rows,
@@ -862,13 +862,13 @@ struct BasicDSA {
         crowding<<<rows,64,0,s>>>(again->known, ids, crowd);
         select_rows(index, iquery, weights, scores, bins, cuts, ids, pos+1, rows, s, decode, again->known);
         attend_rows(query, cache, ids, second, pos+1, rows, parts, available, s);
-        take_evidence<<<rows,256,0,s>>>(again->known+pos, out, second, crowd, again->visits+pos);
+        take_evidence<<<rows,256,0,s>>>(again->known+pos, out, second, crowd, again->visits+pos, again->thinking);
         HIP_OK(hipGetLastError());
     }
 
     // One radix/compaction launch sequence for the entire sparse suffix.
     // Each row has its own causal length, threshold and position-stable ties.
-    // known, if any, withholds the private rows (NEMO_LOOP=reread).
+    // known, if any, withholds the private rows (NEMO_LOOP=reread, ground).
     static void select_rows(const float* index, const float* iq, const float* iw,
                             unsigned* keys, unsigned* hist, unsigned* state, int* selected,
                             int first, int rows, hipStream_t s,

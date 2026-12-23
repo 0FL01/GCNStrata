@@ -127,6 +127,22 @@ write, `switched` rows where most of the second step was new, `capped` rows with
 shortened lane. Five more blocks run on GPU 1 for every token, prompts included.
 None of these fields measures whether an action is better.
 
+`NEMO_LOOP=ground` is shipped `t2` plus a balance on what a thought reads. For every
+THINK row, blocks 14 and 19 count how many of the 2048 rows their attention selected
+are THINK themselves. At half or fewer the output keeps its bits. Above that,
+`reread`'s second read without THINK rows is mixed in, just enough to bring the rest
+of the context back to half by row count, and never by more than half. The
+composition of the read alone decides: no step, length, tool or text does, and rows
+outside THINK are never changed. It stores the same int per position as `reread`,
+and until a row opens the gate the draft state must equal `t2` (compare `J`). Both
+selections and both attention reads run on every THINK row, open or not. `rows`
+counts THINK rows, `open` those changed, `capped` those without a second read (fewer
+than 2048 rows outside THINK), and `switched` those whose read held a larger share of
+THINK than the context does. Over rows with a second read, `rel_*` is the difference
+of the reads over the first, `dose_mean_ppm` the mean of what was written, and
+`switch_energy_ppm` the mean share of THINK in the first read. None of these
+measures whether a thought is right or repeats itself.
+
 `NEMO_LOOP=ready` leaves the target exactly shipped `t2` and changes the sampler
 inside THINK ([src/nemo/proposal.hpp](../../src/nemo/proposal.hpp)). When the
 stock draw goes on thinking, a second independent draw is taken from the same

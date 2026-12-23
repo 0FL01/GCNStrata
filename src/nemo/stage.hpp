@@ -170,7 +170,7 @@ struct Stage {
     // prefix keeps its rows. doses is tile scratch.
     loop::Effort* effort=nullptr;
     float* doses=nullptr;
-    // Reread only. again.known is a cache of block 12 like effort, written for the
+    // Reread and Ground. again.known is a cache of block 12 like effort, written for the
     // whole tile before this stage's attention blocks read it.
     loop::Reread again;
     // Circuit only, tile scratch: the residual before and after the first pass.
@@ -179,7 +179,7 @@ struct Stage {
         if(mode==loop::Mode::Off) return;
         select();
         loop_mode=mode;
-        // Fixed, Exit, Memory, Deep, Reread and Circuit use T2's entry and
+        // Fixed, Exit, Memory, Deep, Reread, Circuit and Ground use T2's entry and
         // first_out from configure_depth. Steady has no second visit.
         if(mode==loop::Mode::Circuit) {
             before=global.alloc(tile_rows*wide);
@@ -222,7 +222,8 @@ struct Stage {
         }
         visits=static_cast<loop::Visit*>(global.reserve(size_t(ctx)*sizeof(loop::Visit)));
         HIP_OK(hipMemset(visits,0,size_t(ctx)*sizeof(loop::Visit)));
-        if(mode==loop::Mode::Reread) {
+        if(mode==loop::Mode::Reread || mode==loop::Mode::Ground) {
+            again.thinking=mode==loop::Mode::Ground;
             again.known=reinterpret_cast<int*>(blocks.front()->l.cache(1));
             again.visits=visits;
             for(auto& b:blocks) if(b->dsa) {
@@ -234,9 +235,9 @@ struct Stage {
     }
     void mark(const int* tokens,int pos,int n,int age) {
         again.runs.clear();
-        for(const auto& x:loop::segments(global.model.think,tokens,n,age)) {
-            mark_rows<<<(x.count+255)/256,256,0,stream>>>(x.age,pos+x.at,x.count,again.known,visits);
-            if(loop::deciding(x.age)) again.runs.push_back(x);
+        for(const auto& x:loop::segments(global.model.think,tokens,n,age,again.thinking)) {
+            mark_rows<<<(x.count+255)/256,256,0,stream>>>(x.age,pos+x.at,x.count,again.known,visits,again.thinking);
+            if(loop::asks(x.age,again.thinking)) again.runs.push_back(x);
         }
         HIP_OK(hipGetLastError());
     }
@@ -382,8 +383,8 @@ struct Stage {
         auto& moe=*b.moe;
         const bool held=loop_mode==loop::Mode::Fixed || readout, gated=loop_mode==loop::Mode::Exit;
         const bool deep=loop_mode==loop::Mode::Deep, steady=loop_mode==loop::Mode::Steady;
-        // Reread leaves block 12 to shipped T2; its records are not block 12's.
-        // So does Circuit.
+        // Reread and Ground leave block 12 to shipped T2; their records are not
+        // block 12's. So does Circuit.
         const bool rereads=again.known!=nullptr, circles=once!=nullptr;
         const int parent=age;
         if(rereads) mark(tokens,pos,n,age);

@@ -21,7 +21,7 @@ template<class F> static bool throws(F f) {
 static void selection() {
     assert(read(nullptr)==Mode::Off);
     for(Mode m:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Deep,Mode::Steady,
-                Mode::Reread,Mode::Ready,Mode::ReadyShadow,Mode::Circuit})
+                Mode::Reread,Mode::Ready,Mode::ReadyShadow,Mode::Circuit,Mode::Ground})
         assert(read(label(m))==m);
     assert(read("fixed")==Mode::Fixed);
     for(const char* bad:{"","off","1","Replay","replay "}) assert(throws([&]{ read(bad); }));
@@ -677,8 +677,99 @@ static void circuits() {
     assert(summarize(Ids{},tokens,visits,0,int(tokens.size())).mismatched==3);
 }
 
+static void grounding() {
+    assert(recipe(Mode::Ground)=="12:12:2:1:0.5:ground1:14,19:0.5:steer:-1" && !proposes(Mode::Ground));
+    // Half evidence or more: nothing, exactly. Below that: exactly back to half.
+    assert(restored(0)==0.f && restored(reads/2)==0.f && restored(reads/2+1)>0.f && restored(reads)==gain);
+    float last=0;
+    for(int c=0;c<=reads;++c) {
+        const float w=restored(c);
+        const double own=double(c)/reads;
+        assert(w>=last && w<=gain && w-last<.001f);       // no jump where it opens
+        if(w>0) assert(std::fabs((1-own)+w*own-.5)<1e-6);
+        last=w;
+    }
+
+    const Ids ids{};
+    std::vector<int> all(51,9);
+    auto put=[&](int id,int n=1) { all.insert(all.end(),n,id); return int(all.size()); };
+    const int first=int(all.size());
+    put(1); const int done=put(9,299);                    // longer than Reread's 64 and a tile
+    put(3); put(4); put(9,80); put(2); put(7); put(9,300);
+    const int brief=put(8);
+    put(1); put(9,19); put(1); put(9,5); put(4); put(9,3); put(2); // reopened once
+    const int n=int(all.size());
+    std::vector<int> ages;
+    int own=0;
+    for(int id:all) { ages.push_back(ids.age(ages.empty() ? 0 : ages.back(),id)); own+=ages.back()>0; }
+    assert(own==300+20+6 && ages[done-1]==300 && !ages[done]);
+
+    // mark_rows and the runs, over the segments Stage::mark launches.
+    struct Trace { std::vector<int> known, asked; std::vector<Visit> visits; };
+    auto mark=[&](Trace& out,int pos,const int* tokens,int count,int age) {
+        int covered=0;
+        for(const Segment& x:segments(ids,tokens,count,age,true)) {
+            assert(x.at==covered && x.count>0);
+            covered+=x.count;
+            const int at=pos+x.at, before=at ? out.known[at-1] : 0;
+            for(int i=0;i<x.count;++i) {
+                out.known[at+i]=tally(before,x.age,i);
+                out.asked[at+i]=asks(x.age,true);
+                out.visits[at+i]=asks(x.age,true) ? Visit{row_age(x.age,i),capped,0,0} : Visit{0,0,0,0};
+            }
+        }
+        assert(covered==count);
+    };
+    auto blank=[&] { return Trace{std::vector<int>(n+1,-7),std::vector<int>(n+1,-7),std::vector<Visit>(n+1,Visit{9,9,9,9})}; };
+    auto walk=[&](Trace& out,int from,int tile) {
+        for(int i=from;i<n;i+=tile) mark(out,i,all.data()+i,std::min(tile,n-i),i ? ages[i-1] : 0);
+    };
+    auto same=[&](const Trace& a,const Trace& b) {
+        return !std::memcmp(a.known.data(),b.known.data(),n*sizeof(int)) &&
+               !std::memcmp(a.asked.data(),b.asked.data(),n*sizeof(int)) &&
+               !std::memcmp(a.visits.data(),b.visits.data(),n*sizeof(Visit));
+    };
+    Trace whole=blank();
+    walk(whole,0,n);
+    for(int i=0;i<n;++i) {                                // THINK asks and is withheld, nothing else
+        assert(whole.asked[i]==(ages[i]>0) && withheld(whole.known.data(),i)==(ages[i]>0));
+        assert(whole.visits[i].age==ages[i]);
+    }
+    assert(whole.known[n-1]==n-own);
+    for(int tile:{1,7,64,256}) { Trace t=blank(); walk(t,0,tile); assert(same(whole,t)); }
+    for(int cut:{1,first,first+65,done-1,done,brief+1,brief+20}) {
+        Trace t=whole;
+        std::fill(t.known.begin()+cut,t.known.end(),-7);
+        walk(t,cut,64);
+        assert(same(whole,t));
+    }
+    for(int wrong:{1,3,9}) {                              // a draft ahead of every token
+        Trace t=blank();
+        for(int i=0;i<n;++i) {
+            mark(t,i,&all[i],1,i ? ages[i-1] : 0);
+            mark(t,i+1,&wrong,1,ages[i]);
+        }
+        assert(same(whole,t));
+    }
+
+    whole.visits.resize(n);
+    auto report=[&](int prompt) { return summarize_ground(ids,all,whole.visits,0,prompt); };
+    Summary x=report(brief);
+    assert(x.rows==own && x.output==26 && x.capped==own && !x.open && !x.switched && !x.mismatched && !x.dose);
+    whole.visits[first+3]={4,1500<<2,.2f,restored(1500)*.2f}; // 4 of 55 rows are private
+    whole.visits[first+10]={11,100<<2,.1f,0};             // 11 of 62: under its share, untouched
+    x=report(n);
+    assert(x.rows==own && x.open==1 && x.switched==1 && x.capped==own-2 && !x.output && !x.mismatched);
+    assert(x.rel_p50==100000 && x.dose==31733 && x.switch_energy==390625);
+    whole.visits[first+10].dose=.05f;                     // written although mostly evidence
+    whole.visits[done].age=301;                           // outside THINK
+    whole.visits[brief].flags=(reads+1)<<2;
+    assert(report(n).mismatched==3);
+    assert(throws([&]{ report(n+1); }));
+}
+
 int main() {
-    circuits();
+    circuits(); grounding();
     steadiness(); rereading(); readiness(); hazards();
     selection(); persistence(); turning(); gate(); accounting(); exits(); witness();
     std::puts("NEMO_LOOP selection, one-pass identity, bound, exit corners and exposure accounting hold");

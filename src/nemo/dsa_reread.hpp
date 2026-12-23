@@ -1,6 +1,6 @@
 #pragma once
-// Included inside nemo::dsa_detail. NEMO_LOOP=reread only (loop.hpp): the pieces
-// around a second pass of the stock selection and attention kernels.
+// Included inside nemo::dsa_detail. NEMO_LOOP=reread and ground only (loop.hpp): the
+// pieces around a second pass of the stock selection and attention kernels.
 static_assert(top == loop::reads);
 
 // Between scoring and selection. Every finite score maps to a key above zero, so
@@ -20,15 +20,17 @@ __global__ __launch_bounds__(64) void crowding(const int* known, const int* sele
     if (!threadIdx.x) crowd[blockIdx.x] = count;
 }
 
-// Mean of both reads over all heads of one query, before the output projection.
+// Mixture of both reads over all heads of one query, before the output projection:
+// their mean, or for ground as much of the second as restores the balance.
 // known and visits start at the first query's own position. A row without a full
-// second read keeps its bits.
+// second read, or with nothing to restore, keeps its bits.
 __global__ __launch_bounds__(256) void take_evidence(const int* known, float* out, const float* again,
-                                                     const int* crowd, loop::Visit* visits) {
+                                                     const int* crowd, loop::Visit* visits, bool thinking) {
     constexpr int stripes = heads*dim/256;
     __shared__ float size[4], moved[4];
     const int t = threadIdx.x, row = blockIdx.x;
     if (known[row] < top) return;
+    const float share = thinking ? loop::restored(crowd[row]) : loop::gain;
     out += row*heads*dim;
     again += row*heads*dim;
     float a = 0, b = 0;
@@ -37,15 +39,15 @@ __global__ __launch_bounds__(256) void take_evidence(const int* known, float* ou
         const float x = out[j*256+t], d = again[j*256+t] - x;
         a += x*x;
         b += d*d;
-        out[j*256+t] = fmaf(loop::gain,d,x);
+        if (share != 0.f) out[j*256+t] = fmaf(share,d,x);
     }
     a = sum256(a,size);
     b = sum256(b,moved);
     if (t) return;
     loop::Visit& v = visits[row];
-    const float rel = fmaxf(v.rel,sqrtf(b/(a+1e-20f)));
+    const float rel = sqrtf(b/(a+1e-20f));
     const int before = v.flags>>2, count = crowd[row] > before ? crowd[row] : before;
     v.flags = count<<2;
-    v.rel = rel;
-    v.dose = loop::gain*rel;
+    v.rel = fmaxf(v.rel,rel);
+    v.dose = fmaxf(v.dose,share*rel);
 }

@@ -8,9 +8,9 @@
 // shared FFN, route and steering included), so it sees this block's own output.
 // Fixed is not a post mode: it is shipped T2 with the primary's route held.
 // Exit is not a post mode either: it splits T2's own correction (see Exit).
-// GDP, retain and shared FFN never repeat. Two modes add committed data to block
+// GDP, retain and shared FFN never repeat. Three modes add committed data to block
 // 12's append-only cache, handled like a KV row: Steady two doubles per position,
-// Reread one int.
+// Reread and Ground one int.
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -51,7 +51,11 @@ namespace nemo::loop {
 //          sampler of THINK: see proposal.hpp. ReadyShadow records it only.
 // Circuit: shipped T2, then blocks 14 to 18 run twice for every token. In THINK the
 //          second pass adds what the first did not already write (see innovation).
-enum class Mode { Off, Shadow, Replay, Reroute, Fixed, Exit, Memory, Deep, Steady, Reread, Ready, ReadyShadow, Circuit };
+// Ground:  shipped T2, and wherever an attention read of blocks 14 and 19 inside THINK
+//          returns mostly THINK rows, a second read brings the rest of the context
+//          back to half of it (see restored).
+enum class Mode { Off, Shadow, Replay, Reroute, Fixed, Exit, Memory, Deep, Steady, Reread, Ready, ReadyShadow, Circuit,
+                  Ground };
 inline bool proposes(Mode mode) { return mode==Mode::Ready || mode==Mode::ReadyShadow; }
 inline const char* label(Mode mode) {
     switch(mode) {
@@ -67,13 +71,14 @@ inline const char* label(Mode mode) {
         case Mode::Ready: return "ready";
         case Mode::ReadyShadow: return "ready-shadow";
         case Mode::Circuit: return "circuit";
+        case Mode::Ground: return "ground";
         default: return "off";
     }
 }
 inline Mode read(const char* value) {
     if(!value) return Mode::Off;
     for(Mode mode:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Deep,Mode::Steady,
-                    Mode::Reread,Mode::Ready,Mode::ReadyShadow,Mode::Circuit})
+                    Mode::Reread,Mode::Ready,Mode::ReadyShadow,Mode::Circuit,Mode::Ground})
         if(std::string_view(value)==label(mode)) return mode;
     throw std::runtime_error("invalid NEMO_LOOP");
 }
@@ -113,7 +118,8 @@ NEMO_LOOP_FN inline float ramp(int age) {
 // witness, capped = a changed expert set admitted at less than T2's gain.
 // Memory: rel and dose exactly as in Fixed; capped = the readout was shortened
 // to the effort step's angle, otherwise it entered at its own size.
-// Reread records other rows, by signed age, see summarize_reread.
+// Reread records other rows, by signed age, see summarize_reread; Ground every THINK
+// row, see summarize_ground.
 // Circuit records every THINK row, from age 1: rel = |second step|/|first step| over
 // the three lanes, dose = |written|/|first step|; switched = most of the second
 // step's energy was new, capped = a lane was shortened to the first step's length.
@@ -201,28 +207,50 @@ NEMO_LOOP_FN inline int row_age(int age,int i) { return age>0 ? age+i : age-i; }
 // fewer than reads such rows the second read is not applied.
 NEMO_LOOP_FN inline int tally(int before,int age,int i) { return age>0 ? before : before+i+1; }
 NEMO_LOOP_FN inline bool withheld(const int* known,int i) { return known[i]==(i ? known[i-1] : 0); }
-// Rows of a tile that share one launch: all private or none, all deciding at
+// Which rows ask a second time: the deciding ones, or for Ground all of THINK.
+NEMO_LOOP_FN inline bool asks(int age,bool thinking) { return thinking ? age>0 : deciding(age); }
+// Rows of a tile that share one launch: all private or none, all asking at
 // consecutive ages or none. age is the parent on entry and the last row on return.
 struct Segment { int at, count, age; };
 template<class Ids>
-std::vector<Segment> segments(const Ids& ids,const int* tokens,int n,int& age) {
+std::vector<Segment> segments(const Ids& ids,const int* tokens,int n,int& age,bool thinking=false) {
     std::vector<Segment> out;
     for(int i=0;i<n;++i) {
         const int next=ids.age(age,tokens[i]);
-        const bool joined=i && (next>0)==(age>0) && deciding(next)==deciding(age) &&
-                          (!deciding(next) || next==row_age(age,1));
+        const bool joined=i && (next>0)==(age>0) && asks(next,thinking)==asks(age,thinking) &&
+                          (!asks(next,thinking) || next==row_age(age,1));
         if(joined) ++out.back().count;
         else out.push_back({i,1,next});
         age=next;
     }
     return out;
 }
-// What the attention blocks of a stage need; runs are the deciding rows of the tile.
+// What the attention blocks of a stage need; runs are the asking rows of the tile.
 struct Reread {
     int* known=nullptr;
     Visit* visits=nullptr;
+    bool thinking=false;                 // Ground: other rows, and restored() for gain
     std::vector<Segment> runs;
 };
+
+// Ground. GDP compresses history into a fixed state; only DSA can directly read
+// an arbitrary earlier row. One sparse read keeps 2048 rows, and nothing in the
+// selection explicitly separates an observation from the thought
+// about it. As a thought grows it can fill its own reads, and then it goes on from
+// itself instead of from what it is about. Reread never touched that: it acted on the
+// first 64 IDs of a thought, before there was anything to crowd out, and after its
+// end, when the action was settled.
+// The composition of the read is the signal. With c of its rows private,
+//   out = first + restored(c)*(again-first), again being Reread's read without THINK
+// gives the rest of the context half of the read, by row count, if it had less, and
+// keeps the bits of the first read if it had half or more. So a thought that works on
+// its evidence is shipped T2 at any length, no step or length opens the gate, and at
+// the far end the mixture is Reread's. Each block decides for itself. It does not
+// know whether a thought is right, nor how often it has said the same.
+NEMO_LOOP_FN inline float restored(int crowd) {
+    const int excess=2*crowd-reads;
+    return excess>0 ? float(excess)/float(2*crowd) : 0.f;
+}
 
 // Circuit. Blocks 14 to 18 are one period of the network: a sparse read of the
 // context, its experts, and four recurrent blocks that work the result in. A token
@@ -424,6 +452,7 @@ inline std::string recipe(Mode mode,const Exit& exit={}) {
     if(mode==Mode::Deep) return "12:12:2:1:0.5:onset"+std::to_string(onset)+":steer:-1";
     if(mode==Mode::Circuit) return "12:12:2:1:0.5:circuit1:"+std::to_string(circuit_first)+"-"+
                                    std::to_string(circuit_last)+":steer:-1";
+    if(mode==Mode::Ground) return "12:12:2:1:0.5:ground1:14,19:0.5:steer:-1";
     std::ostringstream out;
     out<<"12:12:2:post-"<<label(mode)<<"1:"<<gain<<':'<<quiet<<':'<<limit<<":steer:-1";
     return out.str();
@@ -516,6 +545,54 @@ Summary summarize_reread(const Ids& ids,const std::vector<int>& tokens,const std
         if(v.flags&capped) continue;
         ++out.open;
         out.switched+=2*count>reads;
+        rel.push_back(v.rel);
+        dose+=v.dose;
+        crowd+=double(count)/reads;
+    }
+    if(rel.empty()) return out;
+    std::sort(rel.begin(),rel.end());
+    auto ppm=[](double x) { return long(x*1e6+.5); };
+    out.rel_p50=ppm(rel[(rel.size()-1)/2]);
+    out.rel_p90=ppm(rel[(rel.size()-1)*9/10]);
+    out.dose=ppm(dose/rel.size());
+    out.switch_energy=ppm(crowd/rel.size());
+    return out;
+}
+
+// Ground, over all THINK rows. Records are Reread's, but dose = restored*rel, the larger
+// of the two blocks'. In the summary:
+//   open      rows that were changed: a read was mostly private
+//   capped    rows without a second read (too little context outside THINK)
+//   switched  rows whose read held more THINK than the context does, so that the
+//             thought was preferred to the evidence and not merely longer
+//   the quantiles, the mean dose and switch_energy, the mean private share of the
+//   first read, cover every row with a second read, changed or not
+template<class Ids>
+Summary summarize_ground(const Ids& ids,const std::vector<int>& tokens,const std::vector<Visit>& visits,int reused,int prompt) {
+    if(reused<0 || reused>prompt || size_t(prompt)>tokens.size() || visits.size()!=tokens.size()-reused)
+        throw std::runtime_error("invalid loop range");
+    Summary out;
+    std::vector<float> rel;
+    double dose=0, crowd=0;
+    long long own=0;                     // THINK rows up to and including i
+    int age=0;
+    for(int i=0;i<int(tokens.size());++i) {
+        age=ids.age(age,tokens[i]);
+        own+=age>0;
+        if(i<reused) continue;
+        const Visit& v=visits[i-reused];
+        const int count=v.flags>>2;
+        if(v.age!=(age>0 ? age : 0) || !std::isfinite(v.rel) || !std::isfinite(v.dose) || count<0 || count>reads ||
+           (v.dose>0 && !(restored(count)>0))) {
+            ++out.mismatched;
+            continue;
+        }
+        if(!v.age) continue;
+        ++out.rows;
+        out.output+=i>=prompt;
+        if(v.flags&capped) { ++out.capped; continue; }
+        out.open+=v.dose>0;
+        out.switched+=count*(i+1LL)>reads*own;
         rel.push_back(v.rel);
         dose+=v.dose;
         crowd+=double(count)/reads;
