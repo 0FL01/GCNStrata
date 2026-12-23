@@ -45,29 +45,40 @@ Reading it:
 
 action(). word is the recorded name: of the program, or of the tool. prior counts it in the
 prompt by who wrote it: thoughts, calls, or text (system, tools, user, results). said_at is the
-age of its first mention in the new thought, None if it was never written there. place is
-where it first stands after the thought: calls or text. The recorded action, up to and with
-the word, is put behind the thought at up to three cuts:
+age of its first mention in the new thought, None if it was never written there, and mentions
+how often it stands in that thought. steered_before counts the steered IDs ahead of the first
+mention: 0 up to age 65, and T1's shift is at full strength only from age 192. place is where it
+first stands after the thought: calls or text. A mention is a match of bytes. It can be a file
+name, another sense of the word or a rejected option, so look at reply[start + said_at - 1] and
+reply[end + before] (start is the [THINK], end the ID that ended it) before reading a mention as
+the choice. The recorded action, up to and with the word, is put behind the thought at up to
+three cuts:
   start   an empty thought: what prompt and model bring along by themselves
   unsaid  just before the first mention
   end     the whole thought, as it happened
 and at each:
-  word     the chance of exactly this word there, behind the recorded action up to it
+  word     the chance of exactly its recorded IDs there, behind the recorded action up to it
   first    whether every ID of it was the model's first choice
   close    the chance of ending the thought at that cut
   opening  nats of the action between that end and the word
 said is the chance of the first mention where the thought wrote it. Near 1 is a settled
 choice, .5 a coin toss; no alternative is named or searched for. Reading `word`, in t2 first:
-  start high                  the habit was there before this thought. No arm can change that
+  start high                  the habit was there before this thought. Only base can differ
   start low, unsaid high      settled while thinking, before it was written
-  unsaid low, end high        settled by writing it down. `said` is then the actual choice
+  unsaid low, end high        settled by writing it down, or by what followed. With one mention
+                              `said` is then the actual choice; with more it is only the first
   end low                     a marginal draw at the call itself
 Then against the other arms, at the cut or mention where the choice was made:
+  steered_before is 0         no verdict from t2, t1 and stock at unsaid and said: they are alike
+                              there by construction (at age 65 and just below, said can differ
+                              by the word's own later IDs). This thought's second pass did not
+                              cause that first mention; it can still have acted on what came after
   t2 above t1                 on this text the second pass favours the word
   t2, t1 and stock alike      it does not. If base is alike too, the word is H5's own
   only base differs           steering acts through the old thoughts, not the new one
-start must be equal in t2, t1 and stock; if not the reading is unstable. Cuts the model did not
-make are unusual text: where close is tiny or opening large, trust said and end more.
+Cuts with no steered ID ahead (start always, unsaid if steered_before is 0) must be equal in t2,
+t1 and stock; if not the reading is unstable. Cuts the model did not make are unusual text:
+where close is tiny or opening large, trust said and end more.
 
 Limits of both. The text is T2's. An arm that is alike on it may still have written another
 thought, and only draws show that. A turn picked for its cost or its failure is not a fair
@@ -282,7 +293,8 @@ def action(engine, tok, prompt, reply, word, *, arms=('t2', 't1', 'stock'), chec
         return dict(status='skipped', reason='no thought')
     start, end = span
     spoken = mentions(tok, reply, word)
-    said = next(((a, b) for _, a, b in spoken if start < a < end), None)
+    written = [(a, b) for _, a, b in spoken if start < a < end]
+    said = written[0] if written else None
     place, first, stop = next((x for x in spoken if x[1] > end), (None, 0, 0))
     if place is None:
         return dict(status='skipped', reason='not in the action')
@@ -292,7 +304,8 @@ def action(engine, tok, prompt, reply, word, *, arms=('t2', 't1', 'stock'), chec
     whole, prior = prompt + reply[:stop], Counter(writer for writer, _, _ in mentions(tok, prompt, word))
     result = dict(thought=end - start - 1, steered=end - start - HOLD, prompt=at,
                   read=cost(at, arms, end + len(cuts) * (stop - end)), place=place, before=first - end, ids=stop - first,
-                  said_at=said and said[0] - start + 1, prior={x: prior[x] for x in ('thoughts', 'calls', 'text')})
+                  said_at=said and said[0] - start + 1, steered_before=said and max(0, said[0] - start - HOLD),
+                  mentions=len(written), prior={x: prior[x] for x in ('thoughts', 'calls', 'text')})
     reason = refusal(engine, tok, whole, result['steered'], result['read'], max_read)
     if reason:
         return dict(status='skipped', reason=reason, **result)
@@ -307,7 +320,7 @@ def action(engine, tok, prompt, reply, word, *, arms=('t2', 't1', 'stock'), chec
         return top == rows, one / 1e3, total / 1e3, us
 
     def chance(nats):
-        return round(math.exp(-nats), 4)
+        return float(f'{math.exp(-nats):.3g}')  # a rare choice must not become 0 in every arm
 
     def read():
         # Every P ends in a checkpoint, so each cut goes on from the one before it.
@@ -327,7 +340,8 @@ def action(engine, tok, prompt, reply, word, *, arms=('t2', 't1', 'stock'), chec
         return dict(seen, head_ms=us / 1e3)
 
     status, found = across(engine, prompt, arms, check, read)
-    starts = [x['start'] for name, x in found.get('arms', {}).items() if name != 'base']
-    if any(x != starts[0] for x in starts):
-        return dict(result, status='unstable')  # no arm differs before a late THINK row
+    early = [name for name, cut in cuts.items() if cut - start <= HOLD]  # no arm differs before a late THINK row
+    same = [[x[cut] for cut in early] for name, x in found.get('arms', {}).items() if name != 'base']
+    if any(x != same[0] for x in same):
+        return dict(result, status='unstable')
     return dict(result, status=status, **found)

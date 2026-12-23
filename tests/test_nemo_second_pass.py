@@ -281,7 +281,7 @@ class CompareTests(ArmTests):
 
 
 def chance(nats):
-    return round(math.exp(-nats), 4)
+    return float(f'{math.exp(-nats):.3g}')
 
 
 class ActionTests(ArmTests):
@@ -304,7 +304,7 @@ class ActionTests(ArmTests):
         seen, size = self.action(), len(self.prompt)
         self.assertEqual({k: v for k, v in seen.items() if k != 'arms'}, dict(
             status='read', thought=105, steered=42, prompt=size, read=size + 4 * (106 + 3 * 13), place='calls',
-            before=10, ids=3, said_at=83, prior=dict(thoughts=0, calls=0, text=0)))
+            before=10, ids=3, said_at=83, steered_before=18, mentions=1, prior=dict(thoughts=0, calls=0, text=0)))
         for name, each in (('t2', 1.), ('t1', 1.5), ('stock', 2.)):
             with self.subTest(arm=name):
                 self.assertEqual(seen['arms'][name], dict(
@@ -326,7 +326,7 @@ class ActionTests(ArmTests):
 
     def test_never_written_before_the_call(self):
         seen = self.action([THINK, *byte_ids('x' * 80), CLOSE, *self.call])
-        self.assertIsNone(seen['said_at'])
+        self.assertEqual((seen['said_at'], seen['steered_before'], seen['mentions']), (None, None, 0))
         self.assertEqual([sorted(x) for x in seen['arms'].values()], [['end', 'head_ms', 'start']] * 3)
         self.assertEqual(seen['arms']['t1']['end'], self.reading(1.5))
 
@@ -356,6 +356,34 @@ class ActionTests(ArmTests):
         self.assertEqual(seen['status'], 'unstable')
         self.assertNotIn('arms', seen)
         self.assert_stock()
+
+    def early(self, ahead):
+        """The first mention has this many IDs of its thought ahead, [THINK] and a space included."""
+        return [THINK, *byte_ids('x' * (ahead - 2) + ' zap ' + 'x' * 80 + ' zap'), CLOSE, *self.call]
+
+    def test_a_mention_before_any_steered_row_is_no_verdict(self):
+        # (IDs ahead, steered IDs among them, nats of the first mention). At 64 its own first ID is steered.
+        for ahead, steered, said in ((32, 0, lambda each: 3.), (64, 0, lambda each: 1 + 2 * each),
+                                     (65, 1, lambda each: 3 * each)):
+            with self.subTest(ahead=ahead):
+                seen = self.action(self.early(ahead))
+                self.assertEqual((seen['status'], seen['said_at'], seen['steered_before'], seen['mentions']),
+                                 ('read', ahead + 1, steered, 2))
+                for name, each in (('t2', 1.), ('t1', 1.5), ('stock', 2.)):
+                    arm = seen['arms'][name]
+                    self.assertEqual(arm['unsaid'], self.reading(each if steered else 1.))
+                    self.assertEqual((arm['said'], arm['end']), (chance(said(each)), self.reading(each)))
+
+    def test_arms_that_differ_at_an_early_mention(self):
+        first = len(self.prompt) + 32
+        with patch.object(self.engine, 'nats', lambda pos: NATS[self.engine.arm[1]] if pos >= first else 1.):
+            self.assertEqual(self.action(self.early(32))['status'], 'unstable')
+        self.assert_stock()
+
+    def test_rare_choices_stay_apart(self):
+        with patch.dict(NATS, {2: 4., 1: 5.}):
+            arms = self.action(arms=('t2', 't1'))['arms']
+        self.assertEqual((arms['t2']['said'], arms['t1']['said']), (6.14e-06, 3.06e-07))
 
     def test_cancel(self):
         for allowed in range(0, 41, 4):
