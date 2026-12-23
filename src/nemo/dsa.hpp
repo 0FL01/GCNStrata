@@ -116,10 +116,13 @@ __global__ void norm_query(const float* x, const float* w, const float* b, float
     float total = 0;
     for (int i = t; i < 3072; i += 256) total += x[i];
     const float mean = sum256(total, part) / 3072;
+    // Match index_front's ascending FMA chain, even when only one loop
+    // is unrolled. Contracting the first two squares in the opposite order
+    // can flip an index Q8 digit and change the sparse attention set.
     float var = 0;
     for (int i = t; i < 3072; i += 256) {
         const float d = x[i] - mean;
-        var += d*d;
+        var = fmaf(d, d, var);
     }
     const float inv = rsqrtf(sum256(var, part) / 3072 + 1e-6f);
     for (int i = t; i < 3072; i += 256) out[i] = (x[i] - mean) * inv * w[i] + b[i];

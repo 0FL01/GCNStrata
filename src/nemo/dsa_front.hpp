@@ -97,7 +97,7 @@ __global__ void __launch_bounds__(512) index_front(
 #pragma unroll
             for (int j = 0; j < 12; ++j) {
                 const float d = s[j] - mean;
-                var += d*d;
+                var = fmaf(d, d, var); // same rounding order as norm_query
             }
         }
         var = sum<64>(var);
