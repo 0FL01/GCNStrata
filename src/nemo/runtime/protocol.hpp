@@ -159,6 +159,11 @@ void serve(Session& session) {
             std::cout<<"OK 0"<<std::endl;
             continue;
         }
+        // Lab witnesses only. D/J and cache identity retain the actual recipe.
+        if (state_test && (cmd=="D0" || cmd=="G12") && end(in) && pending.empty() && !session.tokens.empty()) {
+            std::cout<<session.state_digest(false,true,cmd=="G12")<<std::endl;
+            continue;
+        }
         if (state_test && cmd=="D" && end(in) && pending.empty() && !session.tokens.empty()) {
             std::cout<<session.state_digest()<<std::endl;
             continue;

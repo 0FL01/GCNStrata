@@ -23,7 +23,7 @@ struct CommittedState {
     CommittedState(): scores(vocab) {}
 };
 
-enum class Profile { Off, T1, T2, T2Think, T2Late };
+enum class Profile { Off, T1, T2, T2Think, T2Late, Shift, Shadow, Same };
 inline Profile read_profile() {
     const char* value=std::getenv("NEMO_PROFILE");
     const std::string_view name=value ? value : "off";
@@ -31,6 +31,9 @@ inline Profile read_profile() {
     if(name=="t1") return Profile::T1;
     if(name=="t2") return Profile::T2;
     if(name=="t2-late") return Profile::T2Late;
+    if(name=="shift-late") return Profile::Shift;
+    if(name=="shadow-late") return Profile::Shadow;
+    if(name=="same-late") return Profile::Same;
     if(name=="t2-think") return Profile::T2Think;
     throw std::runtime_error("invalid NEMO_PROFILE");
 }
@@ -48,19 +51,24 @@ struct Session : CommittedState, SpeculativeSlots {
         if(!input.read(reinterpret_cast<char*>(delta.data()),sizeof(delta)) || input.peek()!=EOF || input.bad() ||
            !std::all_of(delta.begin(),delta.end(),[](float v){return std::isfinite(v);}))
             throw std::runtime_error("expected finite FP32 NEMO_STEER");
-        const bool t2=profile!=Profile::T1;
+        const bool control=profile==Profile::Shift || profile==Profile::Shadow || profile==Profile::Same;
+        if(control && !state_test) throw std::runtime_error("lab write control requires state tests");
+        const bool t2=profile!=Profile::T1 && profile!=Profile::Shift;
         // Unlike a late second visit on top of T1, delay BOTH the residual
         // shift and the second route. Count the opening ID as row 1.
-        const int onset=profile==Profile::T2Late ? 2048 : 64;
+        const int onset=(control || profile==Profile::T2Late) ? 2048 : 64;
         if(state_test) {
             // Preserve D11 D/J comparability. Y changes the draw, not the target.
             auto sha=snapshot::sha(delta.data(),sizeof(delta));
             if(sha.size()!=64) throw std::runtime_error("effort vector SHA failed");
             digest_recipe=t2 ? "12:12:2:1:0.5:steer:-1" : "12:12:1:0:0:steer:-1";
-            if(profile==Profile::T2Late) digest_recipe+=":onset"+std::to_string(onset);
+            if(control) digest_recipe+=std::string(":control:")+std::getenv("NEMO_PROFILE");
+            if(onset==2048) digest_recipe+=":onset"+std::to_string(onset);
             digest_recipe+=":route-ramp1:"+sha;
         }
         stages[1]->configure_depth(delta.data(),t2,onset);
+        if(profile==Profile::Shadow) stages[1]->response_gain=0;
+        if(profile==Profile::Same) stages[1]->extra_shift=0;
     }
     int ctx;
     std::array<std::unique_ptr<Stage>,4> stages;

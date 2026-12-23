@@ -137,6 +137,9 @@ struct Stage {
     }
     // Only stage 1 owns a direction. T1 needs no probe scratch.
     float *direction=nullptr, *entry=nullptr, *first_out=nullptr;
+    // Shadow retains the launch/fork/flush graph but writes zero. Same
+    // uses the primary shortcut input twice; Shift omits the second read.
+    float response_gain=0.5f, extra_shift=1.f;
     int onset=64;
     void configure_depth(const float* delta,bool t2,int untouched) {
         onset=untouched;
@@ -170,7 +173,7 @@ struct Stage {
             float* row=r+t*wide;
             const float* route=count==1 ? moe.routed : moe.scratch->h;
             if(late) {
-                ramp_input<<<count*wide/256,256,0,stream>>>(row,entry,direction,start-onset,1.f,entry ? 1.f : 0.f);
+                ramp_input<<<count*wide/256,256,0,stream>>>(row,entry,direction,start-onset,1.f,entry ? extra_shift : 0.f);
                 HIP_OK(hipGetLastError());
                 if(entry) {
                     wide_input(entry,b.sc_read,b.sc_gain,b.shortcut,stream,count);
@@ -185,7 +188,7 @@ struct Stage {
             b.run(row,pos+t,count,stream,count==1?fork.get():nullptr,count==1?fused():nullptr);
             if(n>1 || (late && entry)) flush(row,pending,stream);
             if(late && entry) {
-                route_response<<<count*width/256,256,0,stream>>>(row,route,first_out,b.ffn->write,0.5f);
+                route_response<<<count*width/256,256,0,stream>>>(row,route,first_out,b.ffn->write,response_gain);
                 HIP_OK(hipGetLastError());
             }
             t=end;

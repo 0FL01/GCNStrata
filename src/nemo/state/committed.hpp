@@ -4,7 +4,7 @@ using Layout=StateLayout<Session>;
 Layout committed() {return {*this};}
 template<class F> void history(F fn) {committed().history(fn);}
 
-std::string state_digest(bool draft_only=false) {
+std::string state_digest(bool draft_only=false,bool payload=false,bool block12=false) {
     struct FD { int fd; ~FD() { if (fd>=0) ::close(fd); } };
     sockaddr_alg addr{AF_ALG,"hash",0,0,"sha256"};
     FD alg{::socket(AF_ALG,SOCK_SEQPACKET|SOCK_CLOEXEC,0)};
@@ -28,7 +28,15 @@ std::string state_digest(bool draft_only=false) {
     };
     auto layout=committed();
     auto cache=[&](Layout::Rows r) {device(r.row.ptr,r.bytes(0,int(pos)));};
-    if (draft_only) {
+    if (block12) {
+        int saved_device;
+        HIP_OK(hipGetDevice(&saved_device));
+        stages[1]->select();
+        const auto& g=stages[1]->blocks.front()->l.states;
+        if(g.size()!=2) throw std::runtime_error("block 12 GDP");
+        for(Span h:g) device(h.ptr,h.count*sizeof(float));
+        HIP_OK(hipSetDevice(saved_device));
+    } else if (draft_only) {
         int saved_device;
         HIP_OK(hipGetDevice(&saved_device));
         draft->owner.select();
@@ -37,7 +45,7 @@ std::string state_digest(bool draft_only=false) {
     } else {
         // GDP before KV, independent of physical partition boundaries.
         add(&pos,sizeof(pos));
-        if(profile!=Profile::Off) {
+        if(!payload && profile!=Profile::Off) {
             add(digest_recipe.c_str(),digest_recipe.size()+1);
             const int age=think_phase();
             add(&age,sizeof(age));

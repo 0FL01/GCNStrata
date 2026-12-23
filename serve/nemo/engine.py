@@ -54,7 +54,8 @@ class Engine:
     """
 
     def __init__(self, binary, model, ctx, *, profile='off', steering=None, decode_plan='stock'):
-        if profile not in PROFILES or (profile == 'off') != (steering is None):
+        lab = os.getenv('NEMO_STATE_TEST') == '1' and profile in ('shift-late','shadow-late','same-late')
+        if (profile not in PROFILES and not lab) or (profile == 'off') != (steering is None):
             raise ValueError('invalid engine profile')
         if decode_plan not in DECODE_PLANS:
             raise ValueError('invalid decode plan')
