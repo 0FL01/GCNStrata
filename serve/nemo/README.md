@@ -173,6 +173,28 @@ describe openings: `rows` counts the changed rows, `capped` opening rows left al
 `dose_mean_ppm` are those of `fixed` over `rows`. `mismatched` also covers late THINK.
 None of these measures whether a thought took a better course.
 
+`NEMO_LOOP=adrift` is shipped `t2` with a shift that grows to as much as three times
+`t1`'s while a thought goes over its own ground in no order. Each 128 IDs of a thought
+are described by how often block 12's router picks each expert, read from the residual
+before any steering. While a thought moves on, the stretches most like the present one
+are the latest; when it checks or restarts, they lie anywhere. The mean lag of the four
+most alike is scaled to 0 for the last four and 1 for chance at that number of
+stretches, so length alone does not raise it, and averaged over eight stretches. Up to 0.5 the row
+keeps `t2`'s bits, at 1 it gets two more shifts, and the gate closes when the thought
+moves on. It has no reading through ID 2048. No text, tool, step or outcome is
+interpreted, and it cannot tell useful checking from useless. The probe stays one shift
+beyond the primary input. Picks and readings are 24 bytes per position in block 12's
+cache, so rewind, drafts and RAM donors handle them like KV. Until a row opens the
+draft state must equal `t2` (compare `J`). In the `L` fields `switched` counts rows with
+a reading, `open` those with a larger shift, `capped` those with all of it; `rel_*` is the
+reading and `dose_mean_ppm` the mean opening, both over all late rows. The reading
+depends on IDs alone: replaying a recorded thought gives the one it would have had,
+whatever profile sampled it. For that, `A` (`NEMO_STATE_TEST=1`, raw pipe) answers
+`ADRIFT n`, then for each thought with a reading that was computed whole since the last `P`
+` | from rows opens half changed peak_ppm`: its first position and length, the ages at
+which the opening first exceeds 0 and reaches one half (0 if never), the rows changed
+and the highest reading.
+
 `NEMO_LOOP=ready` leaves the target exactly shipped `t2` and changes the sampler
 inside THINK ([src/nemo/proposal.hpp](../../src/nemo/proposal.hpp)). When the
 stock draw goes on thinking, a second independent draw is taken from the same

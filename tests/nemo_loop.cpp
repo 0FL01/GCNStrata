@@ -23,7 +23,7 @@ static void selection() {
     assert(read(nullptr)==Mode::Off);
     for(Mode m:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Deep,Mode::Steady,
                 Mode::Reread,Mode::Ready,Mode::ReadyShadow,Mode::Circuit,Mode::Ground,
-                Mode::Finish,Mode::Outset})
+                Mode::Finish,Mode::Outset,Mode::Adrift})
         assert(read(label(m))==m);
     assert(read("fixed")==Mode::Fixed);
     for(const char* bad:{"","off","1","Replay","replay "}) assert(throws([&]{ read(bad); }));
@@ -951,8 +951,162 @@ static void openings() {
     assert(summarize_outset(ids,all,visits,0,n).mismatched==2);
 }
 
+static void drifting() {
+    assert(recipe(Mode::Adrift)=="12:12:2:1:0.5:adrift1:128:4:8:8:2:steer:-1");
+    assert(!carries(Mode::Adrift) && !proposes(Mode::Adrift));
+    const float nan=std::nanf("");
+    auto draw=[seed=uint64_t(0)]() mutable { return nemo::proposal::reseed(11,++seed); };
+
+    // Going on from itself, no difference at all, the oldest first, and too few to say.
+    for(int count:{8,9,40,4000}) {
+        std::vector<float> up(count), down(count);
+        for(int i=0;i<count;++i) { up[i]=float(i+1); down[i]=float(count-i); }
+        assert(order(up.data(),count)==0.f && order(down.data(),count)==2.f);
+        assert(order(std::vector<float>(count,3.f).data(),count)==0.f);
+        assert(order(std::vector<float>(count,0.f).data(),count)==0.f);
+    }
+    assert(order(std::vector<float>{4,3,2,1,0,0,0}.data(),7)==0.f);
+    std::vector<float> mixed{0,9,0,0,8,0,0,0,7,6};        // lags 9, 6, 2, 1
+    assert(std::fabs(order(mixed.data(),10)-(4.5f-2.5f)/(5.5f-2.5f))<1e-6f);
+    // Any order equally likely: 1 at every count, so length does not open the gate.
+    for(int count:{8,20,120}) {
+        double sum=0;
+        std::vector<float> x(count);
+        for(int i=0;i<20000;++i) {
+            for(float& v:x) v=float(draw()>>40);
+            sum+=order(x.data(),count);
+        }
+        assert(std::fabs(sum/20000-1)<.02);
+    }
+    for(float x:{-1.f,0.f,.5f,nan}) assert(opened(x)==0.f);
+    assert(opened(.75f)==.5f && opened(1.f)==1.f && opened(2.f)==1.f);
+    assert(completes(1)==128 && completes(128)==128 && completes(129)==256);
+
+    // Rows as (ID, picks). A narrow band of experts that moves on is progress; topic
+    // draws from one of six fixed sets.
+    std::vector<int> ids;
+    std::vector<Trail> picks;
+    auto put=[&](int id,int low,int span) {
+        Trail x{};
+        for(auto& p:x.picks) p=(unsigned short)(low+int(draw()%span));
+        ids.push_back(id); picks.push_back(x);
+    };
+    auto moving=[&](int n,int base,bool open) {
+        for(int i=0;i<n;++i) put(open && !i ? 1 : 9,base+i/16,64);
+    };
+    auto circling=[&](int n,bool open) {
+        int topic=0;
+        for(int i=0;i<n;++i) {
+            if(i%stretch==0) topic=int(draw()%6);
+            put(open && !i ? 1 : 9,32*topic,32);
+        }
+    };
+    auto close=[&] { put(3,0,512); for(int i=0;i<50;++i) put(9,0,512); };
+    for(int i=0;i<70;++i) put(9,0,512);
+    const int progress=int(ids.size());
+    moving(7000,0,true); close();
+    const int circles=int(ids.size());
+    circling(6016,true); moving(3000,200,false); close();   // 47 stretches, then new ground
+    const int again=int(ids.size());
+    moving(4096,0,true);                                  // 32 stretches, then the same once more
+    for(int i=0;i<2048;++i) { ids.push_back(9); picks.push_back(picks[again+i]); }
+    close();
+    const int brief=int(ids.size());
+    circling(2048,true); close();                         // ends before it can open
+    const int n=int(ids.size());
+
+    // Stage::follow_trail over tiles as Stage::adapt cuts them.
+    struct Trace { std::vector<Trail> trail; std::vector<float> more; std::vector<Visit> visits; };
+    auto blank=[&] { return Trace{std::vector<Trail>(n+1),std::vector<float>(n+1),std::vector<Visit>(n+1)}; };
+    auto run=[&](Trace& out,int pos,int start,int count,const Trail* source) {
+        for(int i=0;i<count;++i) {
+            out.trail[pos+i]=start ? source[i] : Trail{};
+            out.trail[pos+i].order=0;
+            out.more[pos+i]=0;
+            out.visits[pos+i]={0,0,0.f,0.f};
+        }
+        if(!start) return;
+        Trail* thought=out.trail.data()+pos-(start-1);
+        for(int last=completes(start);last<start+count;last+=stretch) {
+            const int present=last/stretch-1;
+            if(present<earlier) continue;
+            auto counts=[&](int s) {
+                std::vector<int> c(512);
+                for(int i=0;i<stretch;++i) for(int p:thought[s*stretch+i].picks) ++c[p];
+                return c;
+            };
+            const auto now=counts(present);
+            std::vector<float> likeness;
+            for(int s=0;s<present;++s) {
+                const auto then=counts(s);
+                float v=0;
+                for(int e=0;e<512;++e) v+=std::sqrt(float(now[e]*then[e]));
+                likeness.push_back(v);
+            }
+            thought[last-1].order=order(likeness.data(),present);
+        }
+        if(start>hold) for(int i=0;i<count;++i) out.more[pos+i]=amplified(thought,start+i,out.visits[pos+i]);
+    };
+    const Ids control{};
+    std::vector<int> ages;
+    for(int id:ids) ages.push_back(control.age(ages.empty() ? 0 : ages.back(),id));
+    auto walk=[&](Trace& out,int from,int tile) {
+        for(int lo=from;lo<n;lo+=tile) for(int t=lo, hi=std::min(lo+tile,n);t<hi;) {
+            int end=t+1;
+            while(end<hi && (ages[end]>hold)==(ages[t]>hold) && consecutive(ages[end-1],ages[end])) ++end;
+            run(out,t,ages[t],end-t,picks.data()+t);
+            t=end;
+        }
+    };
+    auto same=[&](const Trace& a,const Trace& b) {
+        return !std::memcmp(a.trail.data(),b.trail.data(),n*sizeof(Trail)) &&
+               !std::memcmp(a.more.data(),b.more.data(),n*sizeof(float)) &&
+               !std::memcmp(a.visits.data(),b.visits.data(),n*sizeof(Visit));
+    };
+    Trace whole=blank();
+    walk(whole,0,n);
+    auto more=[&](int from,int age) { return whole.more[from+age-1]; };
+    for(int age=1;age<=7000;++age) assert(more(progress,age)==0.f); // however long
+    for(int from:{progress,circles,again,brief}) for(int age=1;age<=2048;++age) assert(more(from,age)==0.f);
+    double sum=0;
+    for(int age=2049;age<=6016;++age) { assert(more(circles,age)>=0.f && more(circles,age)<=amplify); sum+=more(circles,age); }
+    assert(sum/(6016-2048)>.5);                           // ties between other topics count as recent
+    assert(more(circles,9016)==0.f);                      // closed again on new ground
+    assert(more(again,4096)==0.f && more(again,4096+8*stretch+1)==amplify);
+
+    // The same bits from any partition, after a cut anywhere on a restored prefix, and
+    // with a wrong draft written ahead of every row.
+    for(int tile:{100,256}) { Trace t=blank(); walk(t,0,tile); assert(same(whole,t)); }
+    for(int cut:{progress+1,circles+2048,circles+3000,again+4223,again+4224,again+4225}) {
+        Trace t=whole;
+        for(int i=cut;i<n;++i) { t.trail[i]=Trail{{511,511,511,511,511,511,511,511,511,511},7}; t.more[i]=7; t.visits[i]={7,7,7,7}; }
+        walk(t,cut,256);
+        assert(same(whole,t));
+    }
+    Trace drafted=blank();
+    const Trail wrong{{500,501,502,503,504,505,506,507,508,509},0};
+    for(int i=0;i<n;++i) {
+        run(drafted,i,ages[i],1,&picks[i]);
+        run(drafted,i+1,control.age(ages[i],9),1,&wrong);
+    }
+    assert(same(whole,drafted));
+
+    whole.visits.resize(n);
+    const Summary x=summarize(control,ids,whole.visits,0,n);
+    assert(!x.mismatched && x.rows==(7000+9016+6144+2048)-4*hold && x.open>0 && x.capped>0 && x.capped<=x.open);
+    assert(x.switched==(7000+9016+6144)-3*2048);
+    const auto all=courses(control,ids,whole.visits,0);
+    assert(all.size()==3 && all[0].from==progress && all[0].rows==7000 && !all[0].opens && !all[0].changed);
+    assert(all[1].from==circles && all[1].rows==9016 && all[1].opens>2048 && all[1].half>=all[1].opens);
+    assert(all[2].from==again && all[2].opens>4096 && all[2].peak>1.f);
+    // A thought cut off by the reused prefix is not reported.
+    const std::vector<Visit> tail(whole.visits.begin()+circles+1,whole.visits.end());
+    assert(courses(control,ids,tail,circles+1).size()==1);
+    assert(throws([&]{ courses(control,ids,tail,circles); }));
+}
+
 int main() {
-    circuits(); grounding(); finishing(); openings();
+    circuits(); grounding(); finishing(); openings(); drifting();
     steadiness(); rereading(); readiness(); hazards();
     selection(); persistence(); turning(); gate(); accounting(); exits(); witness();
     std::puts("NEMO_LOOP selection, one-pass identity, bound, exit corners and exposure accounting hold");

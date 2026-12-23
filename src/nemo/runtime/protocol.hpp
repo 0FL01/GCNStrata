@@ -142,6 +142,17 @@ void serve(Session& session) {
             std::cout<<std::endl;
             continue;
         }
+        // A: where adrift enlarged the shift, for each thought computed since the last P/K.
+        if (state_test && cmd=="A" && end(in) && session.loop_mode==loop::Mode::Adrift && prompt_ready && pending.empty()) {
+            auto& stage=*session.stages[1];
+            const auto all=loop::courses(stage.global.model.think,session.tokens,
+                                         stage.visited(reused,int(session.tokens.size())-reused),reused);
+            std::cout<<"ADRIFT "<<all.size();
+            for (const auto& x:all) std::cout<<" | "<<x.from<<' '<<x.rows<<' '<<x.opens<<' '<<x.half<<' '<<x.changed
+                                             <<' '<<long(x.peak*1e6+.5);
+            std::cout<<std::endl;
+            continue;
+        }
         if (cmd=="N") {
             std::string space;
             if (!(in>>space) || !snapshot::digest(space) || !end(in))

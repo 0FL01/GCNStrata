@@ -17,6 +17,58 @@ __global__ void ramp_input(float* r,float* probe,const float* delta,int age,floa
     r[i]=v;
     if(probe) probe[i]=carry==0 ? v : v+carry*shift;
 }
+// NEMO_LOOP=adrift (loop.hpp). ids are block 12's picks for the unsteered rows.
+static_assert(moe_detail::picks==sizeof(loop::Trail::picks)/sizeof(unsigned short) && moe_detail::experts<=65536);
+__global__ void adrift_record(const int* ids,int n,loop::Trail* rows) {
+    const int i=blockIdx.x*256+threadIdx.x;
+    if(i>=n) return;
+    loop::Trail x;
+    for(int k=0;k<moe_detail::picks;++k) x.picks[k]=(unsigned short)ids[i*moe_detail::picks+k];
+    x.order=0.f;
+    rows[i]=x;
+}
+// One CTA per earlier stretch: the affinity sum(sqrt(a*b)) of its expert counts and
+// those of the present one, which weighs frequent and rare experts alike.
+__global__ void adrift_compare(const loop::Trail* thought,int present,float* likeness) {
+    using moe_detail::experts;
+    using moe_detail::picks;
+    static_assert(experts==2*256);
+    __shared__ unsigned now[experts], then[experts];
+    __shared__ float part[4];
+    const int t=threadIdx.x, before=blockIdx.x;
+    for(int j=0;j<2;++j) now[j*256+t]=then[j*256+t]=0;
+    __syncthreads();
+    for(int j=t;j<loop::stretch*picks;j+=256) {
+        const int row=j/picks, k=j%picks;
+        atomicAdd(&now[thought[present*loop::stretch+row].picks[k]],1u);
+        atomicAdd(&then[thought[before*loop::stretch+row].picks[k]],1u);
+    }
+    __syncthreads();
+    float v=0;
+    for(int j=0;j<2;++j) v+=sqrtf(float(now[j*256+t]*then[j*256+t]));
+    v=moe_detail::sum_wave(v);
+    if(!(t&63)) part[t>>6]=v;
+    __syncthreads();
+    if(!t) likeness[before]=(part[0]+part[1])+(part[2]+part[3]);
+}
+__global__ void adrift_order(const float* likeness,int present,loop::Trail* thought) {
+    if(!threadIdx.x) thought[(present+1)*loop::stretch-1].order=loop::order(likeness,present);
+}
+__global__ void adrift_gate(const loop::Trail* thought,int age,int n,float* more,loop::Visit* visits) {
+    const int i=blockIdx.x*256+threadIdx.x;
+    if(i<n) more[i]=loop::amplified(thought,age+i,visits[i]);
+}
+// After ramp_input as shipped T2 calls it, so a closed row keeps T2's bits. Primary
+// and probe move together. No ramp: it ended long before a row can open.
+static_assert(loop::stretch*(loop::earlier+loop::recent)>=loop::hold+128);
+__global__ void adrift_input(float* r,float* probe,const float* delta,const float* more) {
+    const int i=blockIdx.x*256+threadIdx.x;
+    const float x=more[i/wide];
+    if(x==0.f) return;
+    const float shift=x*delta[i%wide];
+    r[i]+=shift;
+    probe[i]+=shift;
+}
 // NEMO_LOOP=steady: where the unsteered residual stands along delta, in units of
 // delta. One CTA per row; size2 is |delta|^2.
 __global__ void effort_read(const float* r,const float* delta,float size2,float* x) {

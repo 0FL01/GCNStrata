@@ -10,7 +10,7 @@
 // Exit is not a post mode either: it splits T2's own correction (see Exit).
 // GDP, retain and shared FFN never repeat. Three modes add committed data to block
 // 12's append-only cache, handled like a KV row: Steady two doubles per position,
-// Reread and Ground one int.
+// Reread and Ground one int. So does Adrift, with 24 bytes.
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -58,8 +58,10 @@ namespace nemo::loop {
 //          T1 while it follows through on work it has attempted (see attend).
 // Outset:  shipped T2, and until a request has its first substantial action, T2's full
 //          response also on the first 64 IDs of thoughts about tool results (see begin).
+// Adrift:  shipped T2, and T1's shift grows to as much as three times while a thought
+//          goes over its own ground in no order (see order).
 enum class Mode { Off, Shadow, Replay, Reroute, Fixed, Exit, Memory, Deep, Steady, Reread, Ready, ReadyShadow, Circuit,
-                  Ground, Finish, Outset };
+                  Ground, Finish, Outset, Adrift };
 inline bool proposes(Mode mode) { return mode==Mode::Ready || mode==Mode::ReadyShadow; }
 inline bool carries(Mode mode) { return mode==Mode::Finish || mode==Mode::Outset; } // folds Work
 inline const char* label(Mode mode) {
@@ -79,6 +81,7 @@ inline const char* label(Mode mode) {
         case Mode::Ground: return "ground";
         case Mode::Finish: return "finish";
         case Mode::Outset: return "outset";
+        case Mode::Adrift: return "adrift";
         default: return "off";
     }
 }
@@ -86,7 +89,7 @@ inline Mode read(const char* value) {
     if(!value) return Mode::Off;
     for(Mode mode:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Deep,Mode::Steady,
                     Mode::Reread,Mode::Ready,Mode::ReadyShadow,Mode::Circuit,Mode::Ground,Mode::Finish,
-                    Mode::Outset})
+                    Mode::Outset,Mode::Adrift})
         if(std::string_view(value)==label(mode)) return mode;
     throw std::runtime_error("invalid NEMO_LOOP");
 }
@@ -245,6 +248,70 @@ NEMO_LOOP_FN inline void follow(int age,int pos,int n,float* values,Effort* rows
     }
 }
 inline bool consecutive(int age,int next) { return next==(age ? age+1 : 0); }
+
+// Adrift. While a thought gets somewhere, time has a direction in it: a stretch is most
+// like the ones just before it. When it goes over the same ground, checking or
+// restarting, the stretches most like the present one lie anywhere in the thought.
+// The model's own router says what a stretch is like: the counts of the experts that
+// block 12 picks for its 128 IDs, here from the residual before any steering. That is
+// a function of the committed IDs alone, so a recorded thought reads the same in
+// every profile, and the shift cannot act on its own reading except through text.
+//
+// Take the present stretch and the count earlier ones of the same thought, lag 1 being
+// the last. With m the mean lag of the four most alike,
+//   order = (m - 2.5) / ((count+1)/2 - 2.5)
+// is 0 if they are the last four, about 1 if all orders are equally likely, and more if
+// the thought is back at an old place. Only ranks enter, and the scale is that of
+// chance for this very count: neither length nor the usual likeness of two stretches
+// moves it. It does not know whether a thought is right, or whether going back pays.
+//
+// level is the mean of the last eight, each with at least eight earlier stretches, so
+// nothing can happen through ID 2048. The shift is 1+amplify*opened(level) times T1's:
+// exactly shipped T2 until half of chance, then up to three shifts at chance. T2's probe stays
+// one shift beyond the primary input. Only complete stretches count, from the next ID on;
+// the gate closes again as soon as the thought moves on.
+constexpr int stretch=128, alike=4, earlier=8, recent=8;
+constexpr float amplify=2.f;
+struct Trail { unsigned short picks[10]; float order; }; // order: on the last ID of a stretch, else 0
+static_assert(sizeof(Trail)==24);
+// likeness[i] is that of stretch i, in order of time. Equals count as the later one.
+NEMO_LOOP_FN inline float order(const float* likeness,int count) {
+    if(count<earlier) return 0.f;
+    float best[alike];
+    int lag[alike];
+    for(int k=0;k<alike;++k) { best[k]=-1.f; lag[k]=k+1; }
+    for(int i=count-1;i>=0;--i) {
+        if(!(likeness[i]>best[alike-1])) continue;
+        int k=alike-1;
+        for(;k>0 && likeness[i]>best[k-1];--k) { best[k]=best[k-1]; lag[k]=lag[k-1]; }
+        best[k]=likeness[i];
+        lag[k]=count-i;
+    }
+    int sum=0;
+    for(int k=0;k<alike;++k) sum+=lag[k];
+    return float(2*sum-alike*(alike+1))/float(alike*(count-alike));
+}
+// thought points at the row of its opening ID; complete is its number of whole stretches.
+NEMO_LOOP_FN inline float level(const Trail* thought,int complete) {
+    if(complete<earlier+recent) return -1.f; // no reading yet
+    float sum=0.f;
+    for(int i=complete-recent;i<complete;++i) sum+=thought[(i+1)*stretch-1].order;
+    return sum/recent;
+}
+NEMO_LOOP_FN inline float opened(float level) {
+    const float x=2.f*level-1.f;
+    if(!(x>0.f)) return 0.f; // also NaN
+    return x<1.f ? x : 1.f;
+}
+// First ID from age on that completes a stretch.
+inline int completes(int age) { return (age+stretch-1)/stretch*stretch; }
+// The shifts to add for a late row, 0 for shipped T2. Its record: rel = level, dose =
+// opened, switched = there is a reading, capped = all of amplify.
+NEMO_LOOP_FN inline float amplified(const Trail* thought,int age,Visit& visit) {
+    const float x=level(thought,(age-1)/stretch), open=opened(x);
+    visit={age,(x>=0.f ? switched : 0)|(open>=1.f ? capped : 0),x>0.f ? x : 0.f,open};
+    return amplify*open;
+}
 
 // Reread. The other modes all act past the 64th ID of a thought, so a short thought
 // and the action after it are stock MAX. Those are the rows that choose the next
@@ -526,6 +593,7 @@ inline std::string recipe(Mode mode,const Exit& exit={}) {
                                   std::to_string(reach)+":steer:-1";
     if(mode==Mode::Outset) return "12:12:2:1:0.5:outset1:"+std::to_string(hold)+":"+
                                   std::to_string(substantial)+":steer:-1";
+    if(mode==Mode::Adrift) return "12:12:2:1:0.5:adrift1:128:4:8:8:2:steer:-1";
     std::ostringstream out;
     out<<"12:12:2:post-"<<label(mode)<<"1:"<<gain<<':'<<quiet<<':'<<limit<<":steer:-1";
     return out.str();
@@ -598,6 +666,39 @@ long misattributed(const Ids& ids,const std::vector<int>& tokens,const std::vect
         const Visit& v=visits[i-reused];
         out+=v.age==age && bool(v.flags&capped)!=work.through;
     }
+    return out;
+}
+
+// Adrift, command A: every thought with a reading whose rows were all computed since reused.
+struct Course {
+    int from=0, rows=0;                  // position of the opening ID; IDs of the thought
+    int opens=0, half=0;                 // first age with a larger shift, and with half of it; 0 never
+    int changed=0;                       // rows with a larger shift
+    float peak=0;                        // highest level
+};
+template<class Ids>
+std::vector<Course> courses(const Ids& ids,const std::vector<int>& tokens,const std::vector<Visit>& visits,int reused) {
+    if(reused<0 || size_t(reused)>tokens.size() || visits.size()!=tokens.size()-reused)
+        throw std::runtime_error("invalid loop range");
+    std::vector<Course> out;
+    Course now;
+    bool reading=false;
+    auto close=[&] { if(reading) out.push_back(now); now={}; reading=false; };
+    int age=0;
+    for(int i=0;i<int(tokens.size());++i) {
+        age=ids.age(age,tokens[i]);
+        if(age<=1) close();
+        if(age==1) now.from=i;
+        if(!age || now.from<reused || i<reused) continue;
+        const Visit& v=visits[i-reused];
+        now.rows=age;
+        if(!(v.flags&switched)) continue;
+        reading=true;
+        if(v.dose>0) { ++now.changed; if(!now.opens) now.opens=age; }
+        if(v.dose>=.5f && !now.half) now.half=age;
+        now.peak=std::max(now.peak,v.rel);
+    }
+    close();
     return out;
 }
 
