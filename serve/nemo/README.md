@@ -112,6 +112,21 @@ Over `open` rows, `rel_*` is the difference of the two reads over the first
 mean share of the first selection that was THINK, and `switched` counts rows where
 that share exceeds one half. None of these measures whether an action is better.
 
+`NEMO_LOOP=circuit` is shipped `t2` plus a second pass through blocks 14 to 18, one
+whole period of the network: a sparse read of the context, then four recurrent
+blocks. The second read uses a new query, formed after the first pass, on the same
+stored rows. The recurrent blocks keep a second state for it, saved and restored
+with the first. Every token takes the second pass, but only THINK rows keep part of
+its result: in each residual lane, what is orthogonal both to the residual before
+the first pass and to the first pass's own step, and no longer than that step. A
+second pass that only repeats the first writes nothing. Until a context holds its
+first THINK ID, the draft state must equal `t2` (compare `J`). The `L` fields cover
+all THINK rows, from the opening ID: `rel_*` is the second step over the first,
+`dose_mean_ppm` the mean of what was written over the first, `open` rows with a
+write, `switched` rows where most of the second step was new, `capped` rows with a
+shortened lane. Five more blocks run on GPU 1 for every token, prompts included.
+None of these fields measures whether an action is better.
+
 `NEMO_LOOP=ready` leaves the target exactly shipped `t2` and changes the sampler
 inside THINK ([src/nemo/proposal.hpp](../../src/nemo/proposal.hpp)). When the
 stock draw goes on thinking, a second independent draw is taken from the same

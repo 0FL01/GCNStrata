@@ -21,7 +21,7 @@ template<class F> static bool throws(F f) {
 static void selection() {
     assert(read(nullptr)==Mode::Off);
     for(Mode m:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Deep,Mode::Steady,
-                Mode::Reread,Mode::Ready,Mode::ReadyShadow})
+                Mode::Reread,Mode::Ready,Mode::ReadyShadow,Mode::Circuit})
         assert(read(label(m))==m);
     assert(read("fixed")==Mode::Fixed);
     for(const char* bad:{"","off","1","Replay","replay "}) assert(throws([&]{ read(bad); }));
@@ -625,7 +625,60 @@ static void hazards() {
     }
 }
 
+static void circuits() {
+    assert(recipe(Mode::Circuit)=="12:12:2:1:0.5:circuit1:14-18:steer:-1" && !proposes(Mode::Circuit));
+    assert(!circling(13) && circling(14) && circling(18) && !circling(19));
+    using V=std::vector<double>;
+    auto dot=[](const V& x,const V& y) {
+        double sum=0;
+        for(size_t i=0;i<x.size();++i) sum+=x[i]*y[i];
+        return sum;
+    };
+    auto at=[&](const V& a,const V& b,const V& c) {
+        return innovation(dot(a,a),dot(a,b),dot(b,b),dot(a,c),dot(b,c),dot(c,c));
+    };
+    const V a{8,0,0}, b{1,2,0};
+    // Nothing new: the same step again, more or less of it, a second retain of
+    // everything present, or no second step at all. Exactly one pass.
+    for(const V& c:{V{1,2,0},V{-.5,-1,0},V{-.9,-.2,0},V{0,0,0}}) assert(at(a,b,c).share==0.f);
+    Step x=at(a,b,{1,2,1});                              // a repeat plus something new
+    assert(x.share==1.f && std::fabs(x.first-1)<1e-6 && std::fabs(x.before)<1e-6 && std::fabs(x.fresh-1)<1e-6);
+    x=at(a,b,{-.8,0,1});                                 // retain plus something new
+    assert(x.share==1.f && std::fabs(x.before+.1)<1e-6 && std::fabs(x.first)<1e-6 && std::fabs(x.fresh-1)<1e-6);
+    x=at(a,b,{0,0,10});                                  // never longer than the first step
+    assert(std::fabs(x.share*10-std::sqrt(5.))<1e-5);
+    x=at({2,4,0},b,{1,2,1});                             // first step along the residual
+    assert(x.share==1.f && x.before==0.f && x.first==1.f && x.fresh==1.f);
+    assert(at(a,{0,0,0},{0,0,1}).share==0.f);            // no first step to compare with
+    const float nan=std::nanf("");
+    assert(innovation(1,0,1,nan,0,1).share==0.f && innovation(1,0,nan,0,0,1).share==0.f);
+
+    // Orthogonal to what came in and to the first step, and bounded by the latter.
+    uint64_t seed=0;
+    auto draw=[&] { return nemo::proposal::uniform(nemo::proposal::reseed(7,++seed))-.5; };
+    for(int i=0;i<2000;++i) {
+        V p(16), q(16), r(16), written(16);
+        for(int j=0;j<16;++j) { p[j]=20*draw(); q[j]=draw(); r[j]=(i%5)*draw()+.7*q[j]-.05*p[j]; }
+        const Step s=at(p,q,r);
+        for(int j=0;j<16;++j) written[j]=s.share*(r[j]-s.before*p[j]-s.first*q[j]);
+        const double size=std::sqrt(dot(q,q));
+        assert(std::sqrt(dot(written,written))<=size*(1+1e-4));
+        assert(std::fabs(dot(written,q))<1e-3*size*size);
+        assert(std::fabs(dot(written,p))<1e-3*size*std::sqrt(dot(p,p)));
+        assert((i%5==0)==(s.share==0.f));
+    }
+
+    // Records start with the opening ID.
+    const std::vector<int> tokens{9,1,9,9,3,9};
+    std::vector<Visit> visits(tokens.size(),Visit{0,0,0,0});
+    for(int i=1;i<4;++i) visits[i]={i,switched,.5f,.25f};
+    const Summary sum=summarize(Ids{},tokens,visits,0,int(tokens.size()),0);
+    assert(sum.rows==3 && sum.open==3 && sum.switched==3 && !sum.mismatched && sum.dose==250000);
+    assert(summarize(Ids{},tokens,visits,0,int(tokens.size())).mismatched==3);
+}
+
 int main() {
+    circuits();
     steadiness(); rereading(); readiness(); hazards();
     selection(); persistence(); turning(); gate(); accounting(); exits(); witness();
     std::puts("NEMO_LOOP selection, one-pass identity, bound, exit corners and exposure accounting hold");

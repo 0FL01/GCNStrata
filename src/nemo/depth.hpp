@@ -120,6 +120,56 @@ __global__ void mark_rows(int age,int pos,int n,int* known,loop::Visit* visits) 
     if(loop::deciding(age)) visits[pos+i]={loop::row_age(age,i),loop::capped,0.f,0.f};
     else visits[pos+i]={0,0,0.f,0.f};
 }
+// NEMO_LOOP=circuit: consecutive THINK rows, one CTA each. before and once are the
+// residual around the first pass; r enters as the second pass left it.
+static_assert(architecture::graph.blocks[loop::circuit_first].mixer==architecture::Mixer::DSA &&
+              architecture::graph.blocks[loop::circuit_last+1].mixer==architecture::Mixer::DSA &&
+              loop::circuit_first>architecture::cuts[1] && loop::circuit_last+1<architecture::cuts[2]);
+__global__ void circuit_gate(const float* before,const float* once,float* r,int age,loop::Visit* visits) {
+    static_assert(width==12*256 && wide==3*width);
+    constexpr int sums=6;
+    __shared__ float part[3*sums][4];
+    __shared__ loop::Step step[3];
+    const int t=threadIdx.x, row=blockIdx.x;
+    before+=row*wide; once+=row*wide; r+=row*wide;
+    for(int lane=0;lane<3;++lane) {
+        float v[sums]={}; // aa, ab, bb, ac, bc, cc
+        for(int j=0;j<12;++j) {
+            const int i=lane*width+j*256+t;
+            const float a=before[i], b=once[i]-a, c=r[i]-once[i];
+            v[0]+=a*a; v[1]+=a*b; v[2]+=b*b; v[3]+=a*c; v[4]+=b*c; v[5]+=c*c;
+        }
+        for(int k=0;k<sums;++k) {
+            v[k]=moe_detail::sum_wave(v[k]);
+            if(!(t&63)) part[lane*sums+k][t>>6]=v[k];
+        }
+    }
+    __syncthreads();
+    if(t<3) {
+        float v[sums];
+        for(int k=0;k<sums;++k) {
+            const float* p=part[t*sums+k];
+            v[k]=(p[0]+p[1])+(p[2]+p[3]);
+        }
+        step[t]=loop::innovation(v[0],v[1],v[2],v[3],v[4],v[5]);
+    }
+    __syncthreads();
+    float size=1e-20f, moved=0, fresh=0, written=0;
+    bool shortened=false;
+    for(int lane=0;lane<3;++lane) {
+        const loop::Step x=step[lane];
+        for(int j=0;j<12;++j) {
+            const int i=lane*width+j*256+t;
+            const float a=before[i], o=once[i];
+            r[i]=x.share==0.f ? o : o+x.share*((r[i]-o)-x.before*a-x.first*(o-a));
+        }
+        size+=x.size; moved+=x.moved; fresh+=x.fresh;
+        written+=x.share*x.share*x.fresh;
+        shortened|=x.share>0.f && x.share<1.f;
+    }
+    if(!t) visits[row]={age+row,(2.f*fresh>moved ? loop::switched : 0)|(shortened ? loop::capped : 0),
+                        sqrtf(moved/size),sqrtf(written/size)};
+}
 // Research second visit (loop.hpp). One CTA per row: replace the second mix
 // by the gated difference from the first. Gating before the expansion keeps
 // its 8-bit input scale relative to the difference, not to two full writes.

@@ -173,12 +173,31 @@ struct Stage {
     // Reread only. again.known is a cache of block 12 like effort, written for the
     // whole tile before this stage's attention blocks read it.
     loop::Reread again;
+    // Circuit only, tile scratch: the residual before and after the first pass.
+    float *before=nullptr, *once=nullptr;
     void configure_loop(loop::Mode mode,const loop::Exit& exit,int ctx) {
         if(mode==loop::Mode::Off) return;
         select();
         loop_mode=mode;
-        // Fixed, Exit, Memory, Deep and Reread use T2's entry and first_out
-        // from configure_depth. Steady has no second visit.
+        // Fixed, Exit, Memory, Deep, Reread and Circuit use T2's entry and
+        // first_out from configure_depth. Steady has no second visit.
+        if(mode==loop::Mode::Circuit) {
+            before=global.alloc(tile_rows*wide);
+            once=global.alloc(tile_rows*wide);
+            // The ring exists and nothing has run: bank 0 is the committed one.
+            for(auto& b:blocks) if(loop::circling(b->idx) && b->gdp) {
+                auto& g=*b->gdp;
+                if(!g.bank_history[0] || g.committed || !g.spec.empty() || b->l.states.size()!=2)
+                    throw std::runtime_error("NEMO_LOOP=circuit requires pipelined decode");
+                const size_t history=b->l.states[0].count, matrix=b->l.states[1].count;
+                g.twin_history[0]=b->l.state(history);
+                g.twin_matrix[0]=b->l.state(matrix);
+                for(int i=1;i<3;++i) {
+                    g.twin_history[i]=global.alloc(history);
+                    g.twin_matrix[i]=global.alloc(matrix);
+                }
+            }
+        }
         if(mode==loop::Mode::Shadow || mode==loop::Mode::Replay || mode==loop::Mode::Reroute)
             first_mix=global.alloc(tile_rows*moe_detail::latent);
         if(mode==loop::Mode::Steady) {
@@ -319,6 +338,41 @@ struct Stage {
         exit_write<<<n*width/256,256,0,stream>>>(row,first_out,held_out,route,gains,b.ffn->write);
         HIP_OK(hipGetLastError());
     }
+    // Circuit: r has just left the last of its blocks for the first time. Every row
+    // takes the second pass, because the second states need all of them; only THINK
+    // rows keep any of it. age is the parent of the first row.
+    void recirculate(const int* tokens,int pos,int n,int age) {
+        flush(r,pending,stream);
+        move_rows(once,r,size_t(n)*wide,hipMemcpyDeviceToDevice,stream);
+        for(auto& b:blocks) if(loop::circling(b->idx)) {
+            if(b->gdp) b->gdp->exchange();
+            else b->dsa->follow=true;
+            b->run(r,pos,n,stream,n==1?fork.get():nullptr,n==1?fused():nullptr);
+            if(b->gdp) b->gdp->exchange();
+            else b->dsa->follow=false;
+        }
+        flush(r,pending,stream);
+        const auto& controls=global.model.think;
+        for(int at=0;at<n;) {
+            age=controls.age(age,tokens[at]);
+            const int start=age;
+            int end=at+1;
+            for(;end<n;++end) {
+                const int next=controls.age(age,tokens[end]);
+                if(!loop::consecutive(age,next)) break;
+                age=next;
+            }
+            const int count=end-at;
+            const size_t from=size_t(at)*wide;
+            if(start) circuit_gate<<<count,256,0,stream>>>(before+from,once+from,r+from,start,visits+pos+at);
+            else {
+                move_rows(r+from,once+from,size_t(count)*wide,hipMemcpyDeviceToDevice,stream);
+                HIP_OK(hipMemsetAsync(visits+pos+at,0,size_t(count)*sizeof(loop::Visit),stream));
+            }
+            HIP_OK(hipGetLastError());
+            at=end;
+        }
+    }
     // A counterfactual shortcut uses the same block-12 router and experts
     // before the primary overwrites their scratch. No additional GDP write.
     // Only split this block: downstream DSA still receives the whole tile.
@@ -329,7 +383,9 @@ struct Stage {
         const bool held=loop_mode==loop::Mode::Fixed || readout, gated=loop_mode==loop::Mode::Exit;
         const bool deep=loop_mode==loop::Mode::Deep, steady=loop_mode==loop::Mode::Steady;
         // Reread leaves block 12 to shipped T2; its records are not block 12's.
-        const bool rereads=again.known!=nullptr;
+        // So does Circuit.
+        const bool rereads=again.known!=nullptr, circles=once!=nullptr;
+        const int parent=age;
         if(rereads) mark(tokens,pos,n,age);
         for(int t=0;t<n;) {
             age=controls.age(age,tokens[t]);
@@ -381,7 +437,7 @@ struct Stage {
                 route_response<<<count*width/256,256,0,stream>>>(row,primary,probe,b.ffn->write,0.5f);
                 HIP_OK(hipGetLastError());
             }
-            if(visits && !rereads) {
+            if(visits && !rereads && !circles) {
                 if(late) {
                     if(gated) conditional_exit(row,pos+t,start,count);
                     else if(rest) {
@@ -392,8 +448,14 @@ struct Stage {
             }
             t=end;
         }
-        for(size_t i=1;i<blocks.size();++i)
+        for(size_t i=1;i<blocks.size();++i) {
+            if(circles && blocks[i]->idx==loop::circuit_first) {
+                flush(r,pending,stream);
+                move_rows(before,r,size_t(n)*wide,hipMemcpyDeviceToDevice,stream);
+            }
             blocks[i]->run(r,pos,n,stream,n==1?fork.get():nullptr,n==1?fused():nullptr);
+            if(circles && blocks[i]->idx==loop::circuit_last) recirculate(tokens,pos,n,parent);
+        }
         return age;
     }
     void speculate() { for (auto& b:blocks) if (b->gdp) b->gdp->ring_speculate(); }
@@ -425,6 +487,10 @@ struct Stage {
             g.ring_commit();
             b->l.states[0].ptr=g.history;
             b->l.states[1].ptr=g.matrix;
+            if(g.twin_history[0]) {
+                b->l.states[2].ptr=g.twin_history[g.committed];
+                b->l.states[3].ptr=g.twin_matrix[g.committed];
+            }
         }
     }
     void flush_spec() { for (auto& b:blocks) if (b->gdp) b->gdp->ring_flush(); }

@@ -118,7 +118,7 @@ struct Block {
     void step(float* r, int pos, hipStream_t s, Fork* fork, Pending& p) {
         if (mixer) {
             pending_norm(r,p,mixer->read,mixer->gain,x,moe?sc_read:nullptr,moe?sc_gain:nullptr,shortcut,s);
-            const bool early=front && pos>=dsa_detail::top;
+            const bool early=front && pos>=dsa_detail::top && !dsa->follow;
             if (moe) {
                 HIP_OK(hipGetLastError());
                 HIP_OK(hipEventRecord(fork->ready,s));

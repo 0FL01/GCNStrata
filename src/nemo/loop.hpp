@@ -49,7 +49,9 @@ namespace nemo::loop {
 //          context a second time without private reasoning (see acting).
 // Ready:   shipped T2 as the target, unchanged. The second computation is in the
 //          sampler of THINK: see proposal.hpp. ReadyShadow records it only.
-enum class Mode { Off, Shadow, Replay, Reroute, Fixed, Exit, Memory, Deep, Steady, Reread, Ready, ReadyShadow };
+// Circuit: shipped T2, then blocks 14 to 18 run twice for every token. In THINK the
+//          second pass adds what the first did not already write (see innovation).
+enum class Mode { Off, Shadow, Replay, Reroute, Fixed, Exit, Memory, Deep, Steady, Reread, Ready, ReadyShadow, Circuit };
 inline bool proposes(Mode mode) { return mode==Mode::Ready || mode==Mode::ReadyShadow; }
 inline const char* label(Mode mode) {
     switch(mode) {
@@ -64,13 +66,14 @@ inline const char* label(Mode mode) {
         case Mode::Reread: return "reread";
         case Mode::Ready: return "ready";
         case Mode::ReadyShadow: return "ready-shadow";
+        case Mode::Circuit: return "circuit";
         default: return "off";
     }
 }
 inline Mode read(const char* value) {
     if(!value) return Mode::Off;
     for(Mode mode:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Deep,Mode::Steady,
-                    Mode::Reread,Mode::Ready,Mode::ReadyShadow})
+                    Mode::Reread,Mode::Ready,Mode::ReadyShadow,Mode::Circuit})
         if(std::string_view(value)==label(mode)) return mode;
     throw std::runtime_error("invalid NEMO_LOOP");
 }
@@ -111,6 +114,9 @@ NEMO_LOOP_FN inline float ramp(int age) {
 // Memory: rel and dose exactly as in Fixed; capped = the readout was shortened
 // to the effort step's angle, otherwise it entered at its own size.
 // Reread records other rows, by signed age, see summarize_reread.
+// Circuit records every THINK row, from age 1: rel = |second step|/|first step| over
+// the three lanes, dose = |written|/|first step|; switched = most of the second
+// step's energy was new, capped = a lane was shortened to the first step's length.
 struct Visit { int age, flags; float rel, dose; };
 constexpr int capped=1, switched=2;
 static_assert(sizeof(Visit)==16);
@@ -217,6 +223,46 @@ struct Reread {
     Visit* visits=nullptr;
     std::vector<Segment> runs;
 };
+
+// Circuit. Blocks 14 to 18 are one period of the network: a sparse read of the
+// context, its experts, and four recurrent blocks that work the result in. A token
+// passes it once, so what it finds cannot decide what it looks for; that takes
+// another token, and in THINK usually many. Here the finished residual goes through
+// the same five blocks again. The second read asks the rows and keys of the first
+// with a new query and stores nothing. The recurrent blocks keep a second state of
+// their own, fed by second passes only and advanced by every token, prompt included,
+// as in a network with these blocks repeated. It is state of its block: rewind,
+// drafts, RAM donors and D treat it like the first.
+//
+// With a the residual before the first pass, b the first pass's step and c the
+// second's, the second pass writes, separately in each of the three lanes,
+//   share*(c - before*a - first*b), the part of c orthogonal to both a and b,
+//   share <= 1 so that it is no longer than b.
+// What repeats the first step would only make its answer louder, right or wrong,
+// and what lies along a and b is also where a second retain ends up. So the gate has
+// no threshold on the token: one that finds nothing new keeps the bits of one pass.
+// Rows outside THINK keep them too, which leaves prompt and action rows shipped T2's
+// apart from the thoughts they read.
+constexpr int circuit_first=14, circuit_last=18;
+inline bool circling(int block) { return block>=circuit_first && block<=circuit_last; }
+struct Step { float before, first, share, size, moved, fresh; }; // size..fresh: |b|^2, |c|^2, |new part|^2
+NEMO_LOOP_FN inline Step innovation(float aa,float ab,float bb,float ac,float bc,float cc) {
+    Step out={0.f,0.f,0.f,bb,cc,0.f};
+    if(!(bb>0.f)) return out;
+    const double det=double(aa)*bb-double(ab)*ab;
+    double before=0, first=double(bc)/bb;
+    if(det>1e-6*aa*bb) {
+        before=(double(ac)*bb-double(bc)*ab)/det;
+        first=(double(bc)*aa-double(ac)*ab)/det;
+    }
+    const double fresh=cc-before*ac-first*bc;
+    if(!(fresh>1e-6*cc)) return out; // rounding of the sums, or NaN
+    out.before=float(before);
+    out.first=float(first);
+    out.fresh=float(fresh);
+    out.share=fresh<=bb ? 1.f : float(sqrt(bb/fresh));
+    return out;
+}
 
 // Memory's expert input. p is what the experts read in the first visit, m the
 // step the GDP write adds to it, s the effort step. Clamp the orthogonal
@@ -376,6 +422,8 @@ inline std::string recipe(Mode mode,const Exit& exit={}) {
     if(mode==Mode::Steady) return "12:12:1:0:0:steady1:"+std::to_string(hold)+":steer:-1";
     if(mode==Mode::Reread) return "12:12:2:1:0.5:reread1:14,19:"+std::to_string(hold)+":0.5:steer:-1";
     if(mode==Mode::Deep) return "12:12:2:1:0.5:onset"+std::to_string(onset)+":steer:-1";
+    if(mode==Mode::Circuit) return "12:12:2:1:0.5:circuit1:"+std::to_string(circuit_first)+"-"+
+                                   std::to_string(circuit_last)+":steer:-1";
     std::ostringstream out;
     out<<"12:12:2:post-"<<label(mode)<<"1:"<<gain<<':'<<quiet<<':'<<limit<<":steer:-1";
     return out.str();
@@ -389,8 +437,10 @@ struct Summary {
     long rel_p50=0, rel_p90=0, dose=0;   // rel quantiles, mean dose (zero rows included)
     long switch_energy=0;                // share of sum(rel^2) on switched rows
 };
+// Rows up to age untouched have no record: hold for the block-12 modes, 0 for Circuit.
 template<class Ids>
-Summary summarize(const Ids& ids,const std::vector<int>& tokens,const std::vector<Visit>& visits,int reused,int prompt) {
+Summary summarize(const Ids& ids,const std::vector<int>& tokens,const std::vector<Visit>& visits,int reused,int prompt,
+                  int untouched=hold) {
     if(reused<0 || reused>prompt || size_t(prompt)>tokens.size() || visits.size()!=tokens.size()-reused)
         throw std::runtime_error("invalid loop range");
     Summary out;
@@ -401,7 +451,7 @@ Summary summarize(const Ids& ids,const std::vector<int>& tokens,const std::vecto
         age=ids.age(age,tokens[i]);
         if(i<reused) continue;
         const Visit& v=visits[i-reused];
-        const int expected=age>hold ? age : 0;
+        const int expected=age>untouched ? age : 0;
         if(v.age!=expected || !std::isfinite(v.rel) || !std::isfinite(v.dose)) { ++out.mismatched; continue; }
         if(!expected) continue;
         ++out.rows;

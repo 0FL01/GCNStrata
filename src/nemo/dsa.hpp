@@ -749,6 +749,9 @@ struct BasicDSA {
     // second read of a single row, followed by its crowd count.
     const loop::Reread* again = nullptr;
     float* other = nullptr;
+    // Research, set around one call by Stage::recirculate: only ask. The rows
+    // themselves are already in the cache and stay as the first pass stored them.
+    bool follow = false;
     static constexpr int work_slots = 32000000;
 
     explicit BasicDSA(Layer& l) {
@@ -798,7 +801,14 @@ struct BasicDSA {
 
     void run(const float* x, float* y, int pos, hipStream_t s) {
         using namespace dsa_detail;
-        project_cache<false>(x, pos, s);
+        if (follow) {
+            q8(wq, x, q, 3072, heads*dim, s);
+            if (pos >= top) {
+                norm_query<<<1,256,0,s>>>(x, qn, qb, qin);
+                q8(wiq, qin, iq, 3072, ih*idim, s);
+                q8(wiw, x, iw, 3072, ih, s);
+            }
+        } else project_cache<false>(x, pos, s);
         const int n = pos + 1;
         if (n > top) select_rows(index, iq, iw, keys, hist, state, selected, n, 1, s);
         attention(y, n, s);
@@ -944,10 +954,12 @@ struct BasicDSA {
         float* biw = biq + n*ih*idim;
         float* scratch = biw + n*ih;
         q8_batch(wq, x, bq, 3072, heads*dim, n, s);
-        q8_batch(wk, x, bk, 3072, dim, n, s);
-        q8_batch(wv, x, bv, 3072, dim, n, s);
-        q8_batch(wik, x, bik, 3072, idim, n, s);
-        store<compressed><<<dim3(5,n),64,0,s>>>(bk, bv, bik, kn, kb, cache + pos*row_slots<compressed>, index + pos*index_stride);
+        if (!follow) {
+            q8_batch(wk, x, bk, 3072, dim, n, s);
+            q8_batch(wv, x, bv, 3072, dim, n, s);
+            q8_batch(wik, x, bik, 3072, idim, n, s);
+            store<compressed><<<dim3(5,n),64,0,s>>>(bk, bv, bik, kn, kb, cache + pos*row_slots<compressed>, index + pos*index_stride);
+        }
 
         const int dense = pos >= top ? 0 : (pos+n <= top ? n : top-pos);
         float* second = nullptr;

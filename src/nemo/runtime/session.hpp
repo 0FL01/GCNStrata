@@ -41,8 +41,8 @@ struct Session : CommittedState, SpeculativeSlots {
     // Research refinement of t2 only: fixed holds the route of its probe, memory
     // also changes its input, exit evaluates it both ways, deep starts it late in
     // the thought, steady drops it and doses T1's shift, reread keeps it and adds a
-    // second attention read elsewhere, ready changes only the THINK sampler, the
-    // others replace it.
+    // second attention read elsewhere, ready changes only the THINK sampler, circuit
+    // keeps it and repeats five later blocks, the others replace it.
     const loop::Mode loop_mode=loop::read(std::getenv("NEMO_LOOP"));
     const loop::Exit loop_exit=loop::read_exit(loop_mode,std::getenv("NEMO_LOOP_EXIT"));
     std::string digest_recipe;
@@ -67,7 +67,7 @@ struct Session : CommittedState, SpeculativeSlots {
         const bool probe=t2 && (loop_mode==loop::Mode::Off || loop_mode==loop::Mode::Fixed ||
                                 loop_mode==loop::Mode::Exit || loop_mode==loop::Mode::Memory ||
                                 loop_mode==loop::Mode::Deep || loop_mode==loop::Mode::Reread ||
-                                loop::proposes(loop_mode));
+                                loop_mode==loop::Mode::Circuit || loop::proposes(loop_mode));
         stages[1]->configure_depth(delta.data(),probe);
         stages[1]->configure_loop(loop::proposes(loop_mode) ? loop::Mode::Off : loop_mode,loop_exit,ctx);
     }

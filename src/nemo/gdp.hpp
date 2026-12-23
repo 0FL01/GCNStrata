@@ -229,6 +229,18 @@ struct GDP {
         history = bank_history[committed]; matrix = bank_matrix[committed];
     }
     void ring_flush() { spec.clear(); speculative = false; }
+    // Research (NEMO_LOOP=circuit): the state of a second pass through this block, in
+    // banks that rotate with the first. Call once before that pass and once after.
+    float *twin_history[3] = {}, *twin_matrix[3] = {};
+    void exchange() {
+        std::swap(bank_history, twin_history);
+        std::swap(bank_matrix, twin_matrix);
+        history = bank_history[committed]; matrix = bank_matrix[committed];
+        if (!speculative) return;
+        const int w = spec.back(), r = spec.size() > 1 ? spec[spec.size()-2] : committed;
+        read_history = bank_history[r]; read_matrix = bank_matrix[r];
+        next_history = bank_history[w]; next_matrix = bank_matrix[w];
+    }
     float* scratch;
     float* fit = nullptr; // set around one call by Stage::adapt; null launches nothing
 
