@@ -167,6 +167,14 @@ void serve(Session& session) {
             std::cout<<session.state_digest(true)<<std::endl;
             continue;
         }
+        // DP block part lo hi: one committed span, see Session::part_digest.
+        if (state_test && cmd=="DP" && pending.empty() && !session.tokens.empty()) {
+            int block,part,lo,hi;
+            std::string digest;
+            if (number(in,block) && number(in,part) && number(in,lo) && number(in,hi) && end(in))
+                digest=session.part_digest(block,part,lo,hi);
+            if (!digest.empty()) { std::cout<<digest<<std::endl; continue; }
+        }
         // K keep crc32 adler32 [ids...]: the prompt is the first `keep` tokens
         // of the engine's own list plus the given suffix. Both checksums of the
         // kept prefix must match, else STALE <tokens> and the adapter resends P.

@@ -64,6 +64,57 @@ std::string state_digest(bool draft_only=false) {
     }
     return hex;
 }
+// Lab-only companion to D/J: one hash cannot say where two runs over equal
+// IDs part. Block L depends only on blocks <=L, so the origin is no deeper
+// than the shallowest differing span (quantized KV and decayed GDP state can
+// hide it in between). Empty = no such span. Parts:
+//   0/1 GDP history/matrix (lo=hi=0); 2/3 KV/index for positions [lo,hi)
+//   (block 44 = MTP); block 45 = previous hidden/scores as 0/1.
+// Read-only: proposals, score ownership and the selected device are kept.
+std::string part_digest(int block,int part,int lo,int hi) {
+    constexpr int mtp=cuts.back(), tail=mtp+1;
+    const bool rows=part>=2;
+    if (block<0 || block>tail || part<0 || part>3 || (block==mtp && !draft) ||
+        (rows ? block==tail || lo<0 || lo>=hi || hi>int(tokens.size()) : block==mtp || lo || hi)) return {};
+    std::vector<float> buf(vocab);
+    std::string chain; // SHA-256 of the ordered per-chunk SHA-256 values
+    auto add=[&](const void* data,size_t bytes) {
+        auto one=snapshot::sha(data,bytes);
+        if (one.size()!=64) throw std::runtime_error("state part digest failed");
+        chain+=one;
+    };
+    auto device=[&](const float* p,size_t bytes) {
+        while (bytes) {
+            size_t n=std::min(bytes,buf.size()*sizeof(float));
+            HIP_OK(hipMemcpy(buf.data(),p,n,hipMemcpyDeviceToHost));
+            add(buf.data(),n);
+            p+=n/sizeof(float); bytes-=n;
+        }
+    };
+    int saved_device;
+    HIP_OK(hipGetDevice(&saved_device));
+    auto layout=committed();
+    int index=2;
+    auto cache=[&](Layout::Rows r) {if (index++==part) device(r.at(lo),r.bytes(lo,hi));};
+    if (block==tail) {
+        if (!part) add(layout.hidden().ptr,layout.hidden().count*sizeof(float));
+        else if (!Layout::device_scores(device_winner)) add(scores.data(),vocab*sizeof(float));
+        else if (split) { split->gather(buf.data()); add(buf.data(),vocab*sizeof(float)); }
+        else { stages[3]->select(); device(stages[3]->logits,vocab*sizeof(float)); }
+    } else if (block==mtp) {
+        draft->owner.select();
+        layout.mtp(cache);
+    } else {
+        int d=0;
+        while (block>=cuts[d+1]) ++d;
+        stages[d]->select();
+        auto& l=stages[d]->blocks[block-cuts[d]]->l;
+        if (rows) Layout::target(l,cache);
+        else if (part<int(l.states.size())) device(l.states[part].ptr,l.states[part].count*sizeof(float));
+    }
+    HIP_OK(hipSetDevice(saved_device));
+    return chain.empty() ? chain : snapshot::sha(chain.data(),chain.size());
+}
 void save(bool parking=false) {
     int pos=int(tokens.size());
     if (!pos || (!snapshots.empty() && snapshots.back().pos==pos)) return;
