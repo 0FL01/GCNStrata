@@ -48,6 +48,7 @@ bool number(std::istringstream& in, T& value) {
 #include "firm.hpp"
 #include "score.hpp"
 #include "thought_mean.hpp"
+#include "spans.hpp"
 void serve(Session& session) {
     RamCache ram(session);
     d12::Sharpen sharp;
@@ -56,6 +57,7 @@ void serve(Session& session) {
     Firm twice(session.loop_mode);
     Score score(session);
     ThoughtMean mean(session);
+    Spans spans(session);
     // A D10 binary ignores unknown environment options. Require the exact
     // profile handshake so a mismatched release cannot silently serve stock.
     if(mi50_plan() && (!session.split || !session.split->unit))
@@ -140,6 +142,8 @@ void serve(Session& session) {
                 ? loop::summarize_broad(ids,session.tokens,visits,reused,ram.completed)
                 : session.loop_mode==loop::Mode::Asked
                 ? loop::summarize_asked(ids,session.tokens,visits,reused,ram.completed)
+                : session.loop_mode==loop::Mode::Hindsight
+                ? loop::summarize_hindsight(ids,session.tokens,visits,reused,ram.completed)
                 : loop::summarize(ids,session.tokens,visits,reused,ram.completed,
                                   session.loop_mode==loop::Mode::Circuit ? 0 : loop::hold);
             if(session.loop_mode==loop::Mode::Deep) x.mismatched+=loop::misplaced(visits);
@@ -181,6 +185,17 @@ void serve(Session& session) {
             for (const auto& x:all) std::cout<<" | "<<x.from<<' '<<x.thought<<' '<<x.action<<' '<<x.calls<<' '<<x.ended
                                              <<' '<<x.asked<<' '<<x.read<<' '<<ppm(x.left,x.read)<<' '<<ppm(x.share,x.read)
                                              <<' '<<ppm(x.dose,x.read)<<' '<<ppm(x.peak,1);
+            std::cout<<std::endl;
+            continue;
+        }
+        // A under hindsight: each turn whose gate was fixed since the last P/K.
+        if (state_test && cmd=="A" && end(in) && session.loop_mode==loop::Mode::Hindsight && prompt_ready && pending.empty()) {
+            auto& stage=*session.stages[1];
+            const auto all=loop::verdicts(stage.global.model.think,session.tokens,
+                                          stage.visited(reused,int(session.tokens.size())-reused),reused);
+            std::cout<<"HINDSIGHT "<<all.size();
+            for (const auto& x:all) std::cout<<" | "<<x.from<<' '<<x.rows<<' '<<x.calls<<' '<<std::llround(x.reading*1e6)
+                                             <<' '<<std::llround(x.gate*1e6);
             std::cout<<std::endl;
             continue;
         }
@@ -289,6 +304,23 @@ void serve(Session& session) {
                 continue;
             }
         }
+        // G [lo hi kind]...: spans of the last prompt, and read these rows [lo,hi) of the next ones,
+        // kind 0 scored, 1 the mean residual; none stops.
+        if (state_test && cmd=="G" && pending.empty() && spans.available()) {
+            std::vector<Spans::Span> next;
+            bool ok=true;
+            while (ok && !end(in)) {
+                int lo,hi,kind;
+                ok=number(in,lo) && number(in,hi) && number(in,kind) && lo>0 && lo<hi && hi<=session.ctx &&
+                   (kind==0 || kind==1) && next.size()<size_t(Spans::most);
+                if (ok) { next.emplace_back(); next.back().lo=lo; next.back().hi=hi; next.back().mean=kind; }
+            }
+            if (ok) {
+                spans.print(std::cout);
+                spans.all=std::move(next);
+                continue;
+            }
+        }
         // B seed: one second pass at the tip, inside THINK, at temperature 1. The
         // tip stays. Replies whether ready would close here and the agreed IDs.
         if (state_test && cmd=="B" && ready.enabled && pending.empty() && prompt_ready && session.split && session.think_phase()>0) {
@@ -339,6 +371,7 @@ void serve(Session& session) {
                 hazard.begin();
                 score.begin();
                 mean.begin();
+                spans.begin();
                 reused=ram.begin(ids);
                 ram.completed=0; // partial P/C and X never imply generated output
                 replay_ms=0;
@@ -372,10 +405,11 @@ void serve(Session& session) {
         }
         if (cmd=="C" && end(in) && !pending.empty()) {
             auto start=snapshot::Clock::now();
-            if (hazard.armed || score.from || mean.hi) session.tape=[&](const int* ids,int count) {
+            if (hazard.armed || score.from || mean.hi || !spans.all.empty()) session.tape=[&](const int* ids,int count) {
                 if (hazard.armed) hazard.rows(ids,count);
                 if (score.from) score.read(ids,count);
                 if (mean.hi) mean.read(count);
+                if (!spans.all.empty()) spans.read(ids,count);
             };
             bool finished=session.advance(pending);
             session.tape=nullptr;

@@ -10,7 +10,8 @@
 // Exit is not a post mode either: it splits T2's own correction (see Exit).
 // GDP, retain and shared FFN never repeat. These modes add committed data to block
 // 12's append-only cache, handled like a KV row: Steady two doubles per position,
-// Reread, Ground and Renew one int. So do Adrift, with 24 bytes, and Retrace, with 28.
+// Reread, Ground and Renew one int. So do Adrift, with 24 bytes, Retrace, with 28, and
+// Hindsight, with one float that is written behind block 21.
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -73,13 +74,15 @@ namespace nemo::loop {
 //          itself gives weight to the added ones (see left_out).
 // Asked:   shipped T2, and wherever the model writes, blocks 14 and 19 also attend to the rows
 //          of the user's request that their selection left out (see petition).
+// Hindsight: shipped T2, and a learned step on the residual that leaves block 21, for the turns
+//          that a learned reading of their first rows takes for a detour (see proceed).
 enum class Mode { Off, Shadow, Replay, Reroute, Fixed, Exit, Memory, Deep, Steady, Reread, Ready, ReadyShadow, Circuit,
-                  Ground, Finish, Outset, Adrift, Returns, Renew, Retrace, Firm, Broad, Asked };
+                  Ground, Finish, Outset, Adrift, Returns, Renew, Retrace, Firm, Broad, Asked, Hindsight };
 inline bool proposes(Mode mode) { return mode==Mode::Ready || mode==Mode::ReadyShadow; }
 inline bool samples(Mode mode) { return proposes(mode) || mode==Mode::Firm; } // the stages run shipped T2
 inline bool opens(Mode mode) { return mode==Mode::Outset || mode==Mode::Returns; } // one treatment, two folds
 inline bool carries(Mode mode) { // folds Work
-    return mode==Mode::Finish || mode==Mode::Broad || mode==Mode::Asked || opens(mode);
+    return mode==Mode::Finish || mode==Mode::Broad || mode==Mode::Asked || mode==Mode::Hindsight || opens(mode);
 }
 inline const char* label(Mode mode) {
     switch(mode) {
@@ -105,6 +108,7 @@ inline const char* label(Mode mode) {
         case Mode::Firm: return "firm";
         case Mode::Broad: return "broad";
         case Mode::Asked: return "asked";
+        case Mode::Hindsight: return "hindsight";
         default: return "off";
     }
 }
@@ -113,7 +117,7 @@ inline Mode read(const char* value) {
     for(Mode mode:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Deep,Mode::Steady,
                     Mode::Reread,Mode::Ready,Mode::ReadyShadow,Mode::Circuit,Mode::Ground,Mode::Finish,
                     Mode::Outset,Mode::Adrift,Mode::Returns,Mode::Renew,Mode::Retrace,Mode::Firm,
-                    Mode::Broad,Mode::Asked})
+                    Mode::Broad,Mode::Asked,Mode::Hindsight})
         if(std::string_view(value)==label(mode)) return mode;
     throw std::runtime_error("invalid NEMO_LOOP");
 }
@@ -223,6 +227,7 @@ struct Work {
     int at=0;                            // Asked's: IDs folded so far; inside a request;
     bool asking=false;                   // the requests up to here
     Asked asks;
+    int turn=0;                          // Hindsight's, see proceed
 };
 // age is id's own. An action that [THINK] interrupts before EOS does not count.
 inline Work attend(Work w,int age,int id,int close,int tools) {
@@ -341,6 +346,56 @@ inline Work petition(Work w,int age,int id,int close,int tools,int result,int fi
         w.asking=id!=last;
     }
     return w;
+}
+
+// Hindsight. The other modes guess from IDs, lengths or attention where work is wasted. Here the
+// model's own finished sessions say it: a turn was a detour if everything the model wrote later
+// is about as probable without it, results included (tools/nemo_bench/hindsight.py). A test that
+// failed, a file that was read and used, or an edit are not: without them the later text is a
+// surprise. That needs no outcome, project, tool name or text, and only sessions of this model.
+//
+// Two vectors and a number are fitted to such turns, on residuals that leave block 21:
+//   read, bias  tells detours from needed turns by the mean of their first overture rows
+//   write       mean residual of the direct continuation (the next turn that was needed, put in
+//               the detour's place) minus that of the detour, at equal ages
+// A turn runs as shipped T2 through its first overture rows. Their mean fixes one gate,
+// clip(read.mean + bias, 0, 1), and gate*write is added to every later row of the turn through the
+// choice of a tool. From the first [ARGS] on nothing is added, so arguments are written as before.
+// The gate reads only rows it has not changed, cannot move within a turn, and no turn is ended by
+// it: every ID is still sampled. With a file of zeros, or a closed gate, a row keeps T2's bits.
+//
+// turn counts the rows of the model's turn from the [THINK] that opens it, 0 outside one and -1
+// from its first [ARGS] to EOS. A turn that opens without a thought is left alone: only later IDs
+// could tell it from an assistant turn that the client writes.
+constexpr int overture=32;
+inline Work proceed(Work w,int id,int open,int args) {
+    if(id==2) w.turn=0;
+    else if(w.turn>0) w.turn=id==args ? -1 : w.turn+1;
+    else if(!w.turn && id==open) w.turn=1;
+    return w;
+}
+NEMO_LOOP_FN inline float admitted(float x) {
+    if(!(x>0.f)) return 0.f; // also NaN
+    return x<1.f ? x : 1.f;
+}
+// Rows pos..pos+n of one turn, from its row turn. values holds read.r for rows of the overture and is
+// not looked at behind it. rows is a cache of one float per position: the running sum within the
+// overture, from its last row on the gate. Strictly in order, like follow.
+// The record: age = turn, on the last row of the overture switched and rel = the reading before
+// the clip; dose = the gate from there on, capped = at 1.
+NEMO_LOOP_FN inline void foresee(int turn,int pos,int n,const float* values,float bias,float* rows,Visit* visits) {
+    float now=pos ? rows[pos-1] : 0.f;
+    for(int i=0;i<n;++i) {
+        const int k=turn+i;
+        float level=0.f;
+        if(k<=overture) {
+            now=(k>1 ? now : 0.f)+values[i];
+            if(k==overture) { level=now/overture+bias; now=admitted(level); }
+        }
+        rows[pos+i]=now;
+        visits[pos+i]={k,(k==overture ? switched : 0)|(k>=overture && now>=1.f ? capped : 0),
+                       level>0.f ? level : 0.f,k>=overture ? now : 0.f};
+    }
 }
 
 // Steady. The effort vector s is low minus max effort, so x = r.s/|s|^2 is a
@@ -594,6 +649,22 @@ std::vector<Recall> recalls(const Ids& ids,const int* tokens,int n,int age,Work 
         if(work.own && joined && consecutive(before,age)) ++out.back().run.count;
         else if(work.own) out.push_back({{i,1,age ? age : -1},fitting(work.asks)});
         joined=work.own;
+    }
+    return out;
+}
+// Hindsight: the rows of a tile that belong to a turn, up to its first [ARGS]. age is the turn's
+// count; the overture and what follows it are separate runs. work is that of the first row's parent.
+template<class Ids>
+std::vector<Segment> strides(const Ids& ids,const int* tokens,int n,int age,Work work) {
+    std::vector<Segment> out;
+    int before=0;                        // a new turn follows at least an EOS
+    for(int i=0;i<n;++i) {
+        age=ids.age(age,tokens[i]);
+        work=ids.work(work,age,tokens[i]);
+        const int turn=work.turn;
+        if(turn>0 && before>0 && before!=overture) ++out.back().count;
+        else if(turn>0) out.push_back({i,1,turn});
+        before=turn;
     }
     return out;
 }
@@ -870,6 +941,8 @@ inline std::string recipe(Mode mode,const Exit& exit={}) {
                                  std::to_string(bulk)+":"+std::to_string(onset)+":steer:-1";
     if(mode==Mode::Asked) return "12:12:2:1:0.5:asked1:14,19:"+std::to_string(reads)+":"+
                                  std::to_string(requests)+":steer:-1";
+    // The session appends the hash of the learned file.
+    if(mode==Mode::Hindsight) return "12:12:2:1:0.5:hindsight1:22:"+std::to_string(overture)+":steer:-1";
     if(mode==Mode::Finish) return "12:12:2:1:0.5:finish1:"+std::to_string(substantial)+":"+
                                   std::to_string(reach)+":steer:-1";
     if(mode==Mode::Outset) return "12:12:2:1:0.5:outset1:"+std::to_string(hold)+":"+
@@ -1215,6 +1288,81 @@ std::vector<Reply> replies(const Ids& ids,const std::vector<int>& tokens,const s
         now.peak=std::max(now.peak,v.rel);
     }
     close(false);
+    return out;
+}
+
+// Hindsight, over the rows behind the overture of a turn, up to its first [ARGS]. In the summary:
+//   open      rows with a step added; dose is the mean gate over all rows
+//   capped    rows with a gate of 1
+//   switched  turns whose gate was fixed since reused; the quantiles are of their readings, 0 if
+//             negative, and switch_energy is the share of them that opened
+//   mismatched  also a gate that moved within a turn
+template<class Ids>
+Summary summarize_hindsight(const Ids& ids,const std::vector<int>& tokens,const std::vector<Visit>& visits,int reused,int prompt) {
+    if(reused<0 || reused>prompt || size_t(prompt)>tokens.size() || visits.size()!=tokens.size()-reused)
+        throw std::runtime_error("invalid loop range");
+    Summary out;
+    std::vector<float> rel;
+    double dose=0;
+    long opened=0;
+    float gate=-1.f;                     // of the turn, -1 before it is known
+    int age=0;
+    Work work;
+    for(int i=0;i<int(tokens.size());++i) {
+        age=ids.age(age,tokens[i]);
+        work=ids.work(work,age,tokens[i]);
+        const int turn=std::max(0,work.turn);
+        if(turn<=overture) gate=-1.f;
+        if(i<reused) continue;
+        const Visit& v=visits[i-reused];
+        if(v.age!=turn || !std::isfinite(v.rel) || !std::isfinite(v.dose) || v.dose<0 || v.dose>1 ||
+           bool(v.flags&switched)!=(turn==overture) || bool(v.flags&capped)!=(v.dose==1.f) ||
+           (turn<overture && v.dose) || (turn!=overture && v.rel) || (gate>=0 && v.dose!=gate)) {
+            ++out.mismatched;
+            continue;
+        }
+        if(turn<overture) continue;
+        gate=v.dose;
+        if(turn==overture) { ++out.switched; opened+=v.dose>0; rel.push_back(v.rel); continue; }
+        ++out.rows;
+        out.output+=i>=prompt;
+        out.open+=v.dose>0;
+        out.capped+=bool(v.flags&capped);
+        dose+=v.dose;
+    }
+    auto ppm=[](double x) { return long(x*1e6+.5); };
+    if(out.rows) out.dose=ppm(dose/out.rows);
+    if(rel.empty()) return out;
+    std::sort(rel.begin(),rel.end());
+    out.rel_p50=ppm(rel[(rel.size()-1)/2]);
+    out.rel_p90=ppm(rel[(rel.size()-1)*9/10]);
+    out.switch_energy=ppm(double(opened)/rel.size());
+    return out;
+}
+// Command A under Hindsight: every turn whose gate was fixed since reused. rows ends at its first [ARGS]
+// or EOS.
+struct Verdict { int from=0, rows=0; bool calls=false; float reading=0, gate=0; };
+template<class Ids>
+std::vector<Verdict> verdicts(const Ids& ids,const std::vector<int>& tokens,const std::vector<Visit>& visits,int reused) {
+    if(reused<0 || size_t(reused)>tokens.size() || visits.size()!=tokens.size()-reused)
+        throw std::runtime_error("invalid loop range");
+    std::vector<Verdict> out;
+    bool listed=false;
+    int age=0;
+    Work work;
+    for(int i=0;i<int(tokens.size());++i) {
+        const int before=work.turn;
+        age=ids.age(age,tokens[i]);
+        work=ids.work(work,age,tokens[i]);
+        if(listed && before>0 && work.turn<0) out.back().calls=true;
+        if(work.turn<=0) { listed=false; continue; }
+        if(work.turn==overture && i>=reused) {
+            const Visit& v=visits[i-reused];
+            out.push_back({i-overture+1,0,false,v.rel,v.dose});
+            listed=true;
+        }
+        if(listed) out.back().rows=work.turn;
+    }
     return out;
 }
 

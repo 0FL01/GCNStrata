@@ -35,7 +35,8 @@ class ProfileTests(HttpFixture):
                     self.parse(fields)
             digest.assert_not_called()
         for name, value in [('NEMO_PROFILE', 'off'), ('NEMO_STEER', str(self.vector)), ('NEMO_LOOP', 'replay'),
-                            ('NEMO_LOOP_EXIT', 'live')]:
+                            ('NEMO_LOOP_EXIT', 'live'), ('NEMO_LOOP_ADAPTER', str(self.vector)),
+                            ('NEMO_LOOP_ADAPTER_SHA256', '0' * 64)]:
             with self.assertRaises(SystemExit):
                 self.parse({}, **{name: value})
         with self.assertRaises(SystemExit):
@@ -239,6 +240,33 @@ for line in sys.stdin:
         for env in bad:
             with self.subTest(env=env), patch.dict(os.environ, env), self.assertRaises(ValueError):
                 Engine('/nonexistent', self.model, 512, profile='t2', steering=steering)
+
+    def test_research_adapter(self):
+        spaces, files = set(), []
+        for byte in (0, 1):
+            path = self.model.with_suffix(f'.adapter{byte}')
+            path.write_bytes(bytes([byte]) * 73732)
+            files.append((str(path), hashlib.sha256(path.read_bytes()).hexdigest()))
+        for path, sha in files:
+            with patch.dict(os.environ, NEMO_LOOP='hindsight', NEMO_LOOP_ADAPTER=path, NEMO_LOOP_ADAPTER_SHA256=sha):
+                engine = self.start('t2')
+            self.assertTrue(engine.bind_space(bytes(32)))
+            spaces.add(engine._space)
+            self.assertEqual((engine.identity['loop'], engine.identity['loop_adapter_sha256']), ('hindsight', sha))
+            self.assertEqual(json.load(self.request(chat()))['timings']['loop']['rows'], 9)
+        self.assertEqual(len(spaces), 2)
+        path, sha = files[0]
+        full = dict(NEMO_LOOP='hindsight', NEMO_LOOP_ADAPTER=path, NEMO_LOOP_ADAPTER_SHA256=sha)
+        bad = [{k: v for k, v in full.items() if k != name} for name in full]
+        bad += [dict(full, NEMO_LOOP='broad'), dict(full, NEMO_LOOP_ADAPTER_SHA256=files[1][1]),
+                dict(full, NEMO_LOOP_ADAPTER_SHA256=sha.upper()), dict(NEMO_LOOP='hindsight')]
+        short = self.model.with_suffix('.short')
+        short.write_bytes(bytes(73728))
+        bad.append(dict(full, NEMO_LOOP_ADAPTER=str(short),
+                        NEMO_LOOP_ADAPTER_SHA256=hashlib.sha256(short.read_bytes()).hexdigest()))
+        for env in bad:
+            with self.subTest(env=env), patch.dict(os.environ, env), self.assertRaises(ValueError):
+                Engine('/nonexistent', self.model, 512, profile='t2', steering=str(self.vector))
 
     def test_research_loop_fails_closed(self):
         from serve.nemo.chat import EngineError

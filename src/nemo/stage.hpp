@@ -180,6 +180,32 @@ struct Stage {
     loop::Reread again;
     // Circuit only, tile scratch: the residual before and after the first pass.
     float *before=nullptr, *once=nullptr;
+    // Hindsight only. gates is a cache of block 12 like effort, written once the whole stage has
+    // run; levels is tile scratch. learned holds read, then write.
+    float *gates=nullptr, *levels=nullptr, *learned=nullptr;
+    float bias=0;
+    void configure_adapter(const std::vector<float>& file) { // after configure_loop
+        select();
+        gates=blocks.front()->l.cache(1);
+        levels=global.alloc(tile_rows);
+        learned=global.alloc(2*size_t(wide));
+        HIP_OK(hipMemcpy(learned,file.data(),2*size_t(wide)*sizeof(float),hipMemcpyHostToDevice));
+        bias=file.at(2*size_t(wide));
+    }
+    // age and work belong to the parent of the first row. r is what the next stage receives.
+    void redirect(const int* tokens,int pos,int n,int age,const loop::Work& work) {
+        flush(r,pending,stream);
+        HIP_OK(hipMemsetAsync(gates+pos,0,size_t(n)*sizeof(float),stream));
+        HIP_OK(hipMemsetAsync(visits+pos,0,size_t(n)*sizeof(loop::Visit),stream));
+        for(const auto& x:loop::strides(global.model.think,tokens,n,age,work)) {
+            float* row=r+size_t(x.at)*wide;
+            const bool reads=x.age<=loop::overture;
+            if(reads) effort_read<<<x.count,256,0,stream>>>(row,learned,1.f,levels);
+            hindsight_follow<<<1,64,0,stream>>>(x.age,pos+x.at,x.count,levels,bias,gates,visits);
+            if(!reads) hindsight_write<<<x.count*wide/256,256,0,stream>>>(row,learned+wide,gates+pos+x.at);
+        }
+        HIP_OK(hipGetLastError());
+    }
     void configure_loop(loop::Mode mode,const loop::Exit& exit,int ctx) {
         if(mode==loop::Mode::Off) return;
         select();
@@ -466,7 +492,7 @@ struct Stage {
     // before the primary overwrites their scratch. No additional GDP write.
     // Only split this block: downstream DSA still receives the whole tile.
     // work belongs to the parent of the first row like age, and leaves as the last
-    // row's. Finish, Outset, Returns, Broad and Asked only.
+    // row's. Finish, Outset, Returns, Broad, Asked and Hindsight only.
     int adapt(const int* tokens,int pos,int n,int age,loop::Work* work) {
         const auto& controls=global.model.think;
         auto& b=*blocks.front();
@@ -477,10 +503,12 @@ struct Stage {
         const bool folds=loop::carries(loop_mode);
         if(folds && !work) throw std::runtime_error("missing phase of work");
         // Reread, Ground, Renew, Broad and Asked leave block 12 to shipped T2; their records are not
-        // block 12's. So does Circuit.
-        const bool rereads=again.visits!=nullptr, circles=once!=nullptr;
+        // block 12's. So do Circuit and Hindsight.
+        const bool redirects=gates!=nullptr;
+        const bool rereads=again.visits!=nullptr || redirects, circles=once!=nullptr;
         const int parent=age;
-        if(rereads) mark(tokens,pos,n,age,work); // before the loop moves work on
+        const loop::Work origin=redirects ? *work : loop::Work{};
+        if(again.visits) mark(tokens,pos,n,age,work); // before the loop moves work on
         for(int t=0;t<n;) {
             age=controls.age(age,tokens[t]);
             const int start=age;
@@ -564,6 +592,7 @@ struct Stage {
             blocks[i]->run(r,pos,n,stream,n==1?fork.get():nullptr,n==1?fused():nullptr);
             if(circles && blocks[i]->idx==loop::circuit_last) recirculate(tokens,pos,n,parent);
         }
+        if(redirects) redirect(tokens,pos,n,parent,origin);
         return age;
     }
     void speculate() { for (auto& b:blocks) if (b->gdp) b->gdp->ring_speculate(); }

@@ -225,6 +225,17 @@ __global__ void mark_asked(int age,int n,loop::Visit* visits) {
     const int i=blockIdx.x*256+threadIdx.x;
     if(i<n) visits[i]={age>0 ? age+i : -1,loop::capped,0.f,0.f};
 }
+// NEMO_LOOP=hindsight (loop.hpp), on the residual that leaves the stage. effort_read with size2=1 is
+// the projection. One thread for the run, as in effort_follow.
+__global__ void hindsight_follow(int turn,int pos,int n,const float* values,float bias,float* gates,loop::Visit* visits) {
+    if(!threadIdx.x) loop::foresee(turn,pos,n,values,bias,gates,visits);
+}
+// gates points at that of the first row. A closed one, or a zero step, leaves the residual bits alone.
+__global__ void hindsight_write(float* r,const float* write,const float* gates) {
+    const int i=blockIdx.x*256+threadIdx.x;
+    const float d=gates[i/wide]*write[i%wide];
+    if(d!=0.f) r[i]+=d;
+}
 // NEMO_LOOP=circuit: consecutive THINK rows, one CTA each. before and once are the
 // residual around the first pass; r enters as the second pass left it.
 static_assert(architecture::graph.blocks[loop::circuit_first].mixer==architecture::Mixer::DSA &&

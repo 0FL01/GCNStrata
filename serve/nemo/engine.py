@@ -25,7 +25,8 @@ RAM_FIELDS = ('source', 'lcp', 'installed', 'computed', 'save_us', 'restore_us',
 # production_policy already rejects it for --config. Ratios are parts per million.
 LOOPS = ('shadow', 'replay', 'reroute', 'fixed', 'exit', 'memory', 'deep', 'steady', 'reread',
          'ready', 'ready-shadow', 'circuit', 'ground', 'finish', 'outset', 'adrift',
-         'outset-returns', 'renew', 'retrace', 'firm', 'broad', 'asked')
+         'outset-returns', 'renew', 'retrace', 'firm', 'broad', 'asked', 'hindsight')
+ADAPTER_BYTES = (2 * 9216 + 1) * 4  # hindsight's learned file, FP32
 LOOP_FIELDS = ('rows', 'output_rows', 'open', 'capped', 'switched', 'mismatched',
                'rel_p50_ppm', 'rel_p90_ppm', 'dose_mean_ppm', 'switch_energy_ppm')
 EXIT_FIELDS = ('familiar_p10_ppm', 'familiar_p50_ppm', 'familiar_p90_ppm', 'familiar_head_ppm',
@@ -70,7 +71,7 @@ class Engine:
     tokens can seed K; X abandons the pending suffix, not the native prefix.
     """
 
-    loop = loop_exit = None
+    loop = loop_exit = adapter_sha256 = None
     steering_sha256 = STEERING_SHA256
 
     def __init__(self, binary, model, ctx, *, profile='off', steering=None, decode_plan='stock'):
@@ -93,6 +94,16 @@ class Engine:
         if ((self.loop == 'exit') != (self.loop_exit is not None) or
                 self.loop_exit is not None and not EXIT_SPEC.fullmatch(self.loop_exit)):
             raise ValueError('invalid research exit')
+        # hindsight alone, which needs both: a learned file and its hash.
+        adapter, declared = env.get('NEMO_LOOP_ADAPTER'), env.pop('NEMO_LOOP_ADAPTER_SHA256', None)
+        if [adapter is not None, declared is not None] != [self.loop == 'hindsight'] * 2:
+            raise ValueError('invalid research adapter')
+        if adapter is not None:
+            with open(adapter, 'rb') as src:
+                learned = src.read(ADAPTER_BYTES + 1)
+            if len(learned) != ADAPTER_BYTES or hashlib.sha256(learned).hexdigest() != declared:
+                raise ValueError('research adapter digest mismatch')
+            self.adapter_sha256 = declared
         # Research only, like NEMO_LOOP: the hash of a learned vector, verified by __main__.
         research = env.pop('NEMO_STEER_SHA256', None)
         if research is not None:
@@ -150,6 +161,8 @@ class Engine:
             identity['loop'] = self.loop
         if self.loop_exit is not None:
             identity['loop_exit'] = self.loop_exit
+        if self.adapter_sha256 is not None:
+            identity['loop_adapter_sha256'] = self.adapter_sha256
         return identity
 
     def _reset_prompt(self):
@@ -200,6 +213,8 @@ class Engine:
             limit = 256 if command in (b'M\n', b'L\n') else 128
             if command.startswith(b'U '):
                 limit = 192 * 1024  # state-test only: 9216 finite %.9g coordinates
+            if command[:2] in (b'G ', b'G\n') or command == b'A\n' and self.loop == 'hindsight':
+                limit = 1024 * 1024  # state-test only: up to six such means, or a record per turn
             if command.startswith((b"H ", b"B ")) and self.loop in ("ready", "ready-shadow"):
                 limit = 512  # single measured thought or 16-ID branch
             while True:
@@ -277,6 +292,8 @@ class Engine:
             raise EngineError()
         if self.profile != 'off':
             profile = f'{self.profile}+{self._loop_name}' if self.loop else self.profile
+            if self.adapter_sha256 is not None:
+                profile += f'={self.adapter_sha256}'
             domain = f'nemo:{profile}:{H5_SHA256}:{self.steering_sha256}'.encode('ascii')
             space = hashlib.sha256(domain + space).digest()
         if self._space == space:

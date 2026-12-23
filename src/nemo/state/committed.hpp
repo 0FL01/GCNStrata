@@ -64,6 +64,7 @@ std::string state_digest(bool draft_only=false, bool include_recipe=true) {
                 add(work.asks.from,sizeof(work.asks.from));
                 add(work.asks.count,sizeof(work.asks.count));
             }
+            if(include_recipe && loop_mode==loop::Mode::Hindsight) add(&work.turn,sizeof(work.turn));
         }
         history([&](Span h){device(h.ptr,h.count*sizeof(float));});
         for (auto& stage:stages) {

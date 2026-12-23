@@ -310,6 +310,37 @@ Test the premise before running a client:
 
 Neither step shows that whole sessions get faster.
 
+`NEMO_LOOP=hindsight` (lab only) is shipped `t2` plus a small adapter learned from the model's own
+finished sessions. A turn was a detour if everything the model wrote later is as probable to the
+model without it, results included. The adapter reads the mean residual behind block 21 over the
+first 32 rows of a turn, which run as `t2`, and fixes one gate from 0 to 1. The gate scales one
+learned step on every later row up to the turn's first `[ARGS]`: the residual of the direct
+continuation less that of the detour. Arguments, turns without a thought and prompt text are left
+alone. Every ID, `[/THINK]` and EOS included, is still sampled; no length, count, tool name or text
+is looked at. The gate takes one float per position in block 12's cache.
+
+It needs both `NEMO_LOOP_ADAPTER` (FP32: read 9216, write 9216, bias) and
+`NEMO_LOOP_ADAPTER_SHA256`; the hash is part of the identity, the RAM namespace and `D`'s recipe. A
+file of zeros, or any with a zero write, is `t2`: compare `J` and sampled IDs (`D` differs). In
+`L`, `rows` are the rows behind the first 32, `open` and `capped` those with a gate above 0 and at 1,
+`switched` the turns decided, `rel_*` their readings before the clip, `dose_mean_ppm` the mean gate
+and `switch_energy_ppm` the share of decided turns that opened. `A` (`NEMO_STATE_TEST=1`) answers
+`HINDSIGHT n`, then per decided turn ` | from rows calls reading_ppm gate_ppm`.
+
+There is no adapter yet. [hindsight.py](../../tools/nemo_bench/hindsight.py) makes one from complete
+solo `t2` sessions of this model, or refuses: at least six that hold a detour long enough to
+compare, and one more to withhold. It uses the state-test command
+`G [lo hi kind]...`, which replies `SPANS n | at rows millinats [mean]...` for the last prompt and
+reads these spans (kind 0 nats, 1 mean residual) of the next ones. Stop at the first failure:
+
+1. `audit` on two or three sessions. Below 15% of the written IDs in detours there is nothing
+   to gain. Nothing is sampled or trained for this.
+2. `audit` on all of them and `fit --without` one: the gate and the step must each hold across
+   sessions.
+3. `check` on the withheld session: needed turns keep a closed gate, and the step favours the
+   direct continuation.
+4. Matched solo clients: `t2`, `broad`, `FILE`, `FILE.minus`. Only this measures delivery.
+
 `NEMO_LOOP=ready` leaves the target exactly shipped `t2` and changes the sampler
 inside THINK ([src/nemo/proposal.hpp](../../src/nemo/proposal.hpp)). When the
 stock draw goes on thinking, a second independent draw is taken from the same

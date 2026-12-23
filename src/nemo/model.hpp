@@ -16,13 +16,16 @@ struct ThinkTokens {
     bool ingests=false; // NEMO_LOOP=broad: watch for large batches of results
     int request=-1;     // the ID that opens a user block
     bool asks=false;    // NEMO_LOOP=asked: remember where the requests are
+    int args=-1;        // the ID that opens tool arguments
+    bool redirects=false; // NEMO_LOOP=hindsight: count the rows of a turn
     // One-based age includes the opening ID. Reopening restarts the ramp.
     int age(int parent,int id) const {
         if(acts) return loop::acting(parent,id,open,close,tools);
         return id==open ? 1 : active(parent!=0,id) ? parent+1 : 0;
     }
-    // NEMO_LOOP=finish, outset, outset-returns, broad, asked. age is id's own, from the function above.
+    // NEMO_LOOP=finish, outset, outset-returns, broad, asked, hindsight. age is id's own, from the function above.
     loop::Work work(const loop::Work& parent,int age,int id) const {
+        if(redirects) return loop::proceed(parent,id,open,args);
         if(asks) return loop::petition(parent,age,id,close,tools,result,request,user);
         if(ingests) return loop::ingest(parent,age,id,close,tools,result);
         if(returns) return loop::returned(parent,age,id,close,tools,result,user);

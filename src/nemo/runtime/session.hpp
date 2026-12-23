@@ -46,6 +46,7 @@ struct Session : CommittedState, SpeculativeSlots {
     // keeps it and repeats five later blocks, ground keeps it and rebalances attention
     // reads inside THINK, broad keeps it and widens them in long thoughts about large
     // tool results, asked keeps it and adds the request to what the model reads as it writes,
+    // hindsight keeps it and adds a learned step behind block 21 in turns it reads as detours,
     // finish drops it for thoughts that follow through on work,
     // outset and outset-returns extend T2 to some openings, adrift and retrace keep it and
     // enlarge T1's shift, the others replace it.
@@ -79,6 +80,21 @@ struct Session : CommittedState, SpeculativeSlots {
                                 loop::carries(loop_mode) || loop::samples(loop_mode));
         stages[1]->configure_depth(delta.data(),probe);
         stages[1]->configure_loop(loop::samples(loop_mode) ? loop::Mode::Off : loop_mode,loop_exit,ctx);
+        if(loop_mode==loop::Mode::Hindsight) {
+            // read and write (9216 each), bias. Zeros are the bypass.
+            std::vector<float> file(2*size_t(wide)+1);
+            std::ifstream source(std::getenv("NEMO_LOOP_ADAPTER"),std::ios::binary);
+            const auto bytes=std::streamsize(file.size()*sizeof(float));
+            if(!source.read(reinterpret_cast<char*>(file.data()),bytes) || source.peek()!=EOF || source.bad() ||
+               !std::all_of(file.begin(),file.end(),[](float v){return std::isfinite(v);}))
+                throw std::runtime_error("expected finite FP32 NEMO_LOOP_ADAPTER");
+            if(state_test) {
+                const auto sha=snapshot::sha(file.data(),size_t(bytes));
+                if(sha.size()!=64) throw std::runtime_error("adapter SHA failed");
+                digest_recipe+=":adapter:"+sha;
+            }
+            stages[1]->configure_adapter(file);
+        }
     }
     int ctx;
     std::array<std::unique_ptr<Stage>,4> stages;
@@ -97,6 +113,8 @@ struct Session : CommittedState, SpeculativeSlots {
     PromptAnchors anchors;
     explicit Session(Model& m, int cap): ctx(cap), args_id(m.args_token()),inst_end(m.inst_end()),tool_end(m.tool_end()) {
         if (loop_mode!=loop::Mode::Off && profile!=Profile::T2) throw std::runtime_error("NEMO_LOOP requires NEMO_PROFILE=t2");
+        if ((loop_mode==loop::Mode::Hindsight)!=(std::getenv("NEMO_LOOP_ADAPTER")!=nullptr))
+            throw std::runtime_error("NEMO_LOOP_ADAPTER belongs to NEMO_LOOP=hindsight");
         if (std::getenv("NEMO_CHUNK")) chunk=std::stoi(std::getenv("NEMO_CHUNK"));
         if (chunk<1 || chunk>16384) throw std::runtime_error("invalid NEMO_CHUNK");
         if (std::getenv("NEMO_MICRO")) micro=std::stoi(std::getenv("NEMO_MICRO"));
@@ -147,6 +165,11 @@ struct Session : CommittedState, SpeculativeSlots {
             m.think.result=tool_end;
             m.think.user=inst_end;
             m.think.asks=true;
+        }
+        if(loop_mode==loop::Mode::Hindsight) {
+            if(args_id<0) throw std::runtime_error("NEMO_LOOP=hindsight requires block controls");
+            m.think.args=args_id;
+            m.think.redirects=true;
         }
         if(profile!=Profile::Off) configure_depth(m.think);
         if (!split) {

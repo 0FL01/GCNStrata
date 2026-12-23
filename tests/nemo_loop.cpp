@@ -25,7 +25,7 @@ static void selection() {
     for(Mode m:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Deep,Mode::Steady,
                 Mode::Reread,Mode::Ready,Mode::ReadyShadow,Mode::Circuit,Mode::Ground,
                 Mode::Finish,Mode::Outset,Mode::Adrift,Mode::Returns,Mode::Renew,
-                Mode::Retrace,Mode::Firm,Mode::Broad,Mode::Asked})
+                Mode::Retrace,Mode::Firm,Mode::Broad,Mode::Asked,Mode::Hindsight})
         assert(read(label(m))==m);
     assert(read("fixed")==Mode::Fixed);
     for(const char* bad:{"","off","1","Replay","replay "}) assert(throws([&]{ read(bad); }));
@@ -1625,8 +1625,112 @@ static void petitioning() {
     assert(summarize_asked(ids,all,visits,0,total).mismatched==3);
 }
 
+// Hindsight: which rows belong to a turn, and one gate per turn from its first rows. 7 opens arguments.
+struct Turns : Ids {
+    Work work(const Work& parent,int,int id) const { return proceed(parent,id,1,7); }
+};
+static void redirecting() {
+    assert(recipe(Mode::Hindsight)=="12:12:2:1:0.5:hindsight1:22:32:steer:-1");
+    assert(carries(Mode::Hindsight) && !opens(Mode::Hindsight) && !samples(Mode::Hindsight));
+    for(float x:{-1.f,0.f,std::nanf("")}) assert(admitted(x)==0.f);
+    assert(admitted(.5f)==.5f && admitted(1.f)==1.f && admitted(std::numeric_limits<float>::infinity())==1.f);
+
+    std::vector<int> all, expected, from;
+    std::vector<float> values;                            // read.r of each row
+    auto put=[&](int id,int count=1) { all.insert(all.end(),count,id); };
+    auto outside=[&](int id,int count=1) {                // not a row of a turn
+        put(id,count);
+        expected.resize(all.size(),0);
+        values.resize(all.size(),100.f);
+    };
+    auto turn=[&](float value,int thought,int rest) {
+        from.push_back(int(all.size()));
+        put(1); put(9,thought-1); put(3); put(9,rest);
+        for(int k=1;k<=thought+1+rest;++k) expected.push_back(k);
+        values.resize(all.size(),value);
+    };
+    auto arguments=[&](int count) { put(7); put(9,count); expected.resize(all.size(),-1); values.resize(all.size(),100.f); };
+    outside(9,50);
+    turn(.75f,100,4); arguments(20); outside(2); outside(9,30); outside(8);
+    turn(9.f,10,5); outside(2);                           // too short for a gate
+    outside(4); outside(9,3); outside(7); outside(9,40); outside(2); // a call without a thought
+    turn(3.f,40,20); arguments(1);
+    put(1); put(9,40);                                    // nothing opens again behind the arguments
+    expected.resize(all.size(),-1); values.resize(all.size(),100.f);
+    outside(2);
+    turn(0.f,50,10); outside(2);
+    const float bias=-.25f;                               // levels .5, 2.75 and -.25
+    const Turns ids{};
+    const int total=int(all.size());
+    std::vector<int> ages;
+    std::vector<Work> works;
+    for(int i=0;i<total;++i) {
+        ages.push_back(ids.age(i ? ages[i-1] : 0,all[i]));
+        works.push_back(ids.work(i ? works[i-1] : Work{},ages[i],all[i]));
+        assert(works[i].turn==expected[i]);
+    }
+    // A thought that opens within a turn does not start another.
+    Work w;
+    for(int id:{1,9,3,1,9}) w=ids.work(w,0,id);
+    assert(w.turn==5);
+
+    // As Stage::redirect, from any prefix and in any tiles.
+    struct State { std::vector<float> gates; std::vector<Visit> visits; };
+    auto run=[&](State s,int at,int tile) {
+        for(;at<total;at+=tile) {
+            const int n=std::min(tile,total-at);
+            for(int i=at;i<at+n;++i) { s.gates[i]=0.f; s.visits[i]={0,0,0.f,0.f}; }
+            for(const auto& x:strides(ids,all.data()+at,n,at ? ages[at-1] : 0,at ? works[at-1] : Work{})) {
+                const bool reads=x.age<=overture;
+                assert(!reads || x.age+x.count-1<=overture);
+                std::vector<float> levels(x.count,std::nanf("")); // not looked at behind the overture
+                if(reads) std::copy_n(values.begin()+at+x.at,x.count,levels.begin());
+                foresee(x.age,at+x.at,x.count,levels.data(),bias,s.gates.data(),s.visits.data());
+            }
+        }
+        return s;
+    };
+    const State whole=run({std::vector<float>(total,7.f),std::vector<Visit>(total,Visit{7,7,7.f,7.f})},0,256);
+    for(int tile:{1,2,7,64,256}) for(int cut:{0,from[0]+1,from[0]+overture-1,from[0]+overture,from[0]+60,from[2]+5}) {
+        State s=whole;                                    // and wrong drafts behind the prefix
+        for(int i=cut;i<total;++i) { s.gates[i]=9.f; s.visits[i]={9,9,9.f,9.f}; }
+        s=run(s,cut,tile);
+        assert(!std::memcmp(s.gates.data(),whole.gates.data(),total*sizeof(float)));
+        assert(!std::memcmp(s.visits.data(),whole.visits.data(),total*sizeof(Visit)));
+    }
+    for(int i=0;i<total;++i) {
+        const int k=std::max(0,expected[i]);
+        const float gate=k<overture ? 0.f : i<from[1] ? .5f : i<from[3] ? 1.f : 0.f;
+        assert(whole.visits[i].age==k && whole.visits[i].dose==gate);
+        if(!k || k>=overture) assert(whole.gates[i]==gate);
+    }
+
+    const Summary x=summarize_hindsight(ids,all,whole.visits,0,total);
+    assert(!x.mismatched && !x.output && x.rows==73+29+29 && x.open==73+29 && x.capped==29 && x.switched==3);
+    assert(x.rel_p50==500000 && x.switch_energy==666667 && x.dose==long((73*.5+29)/131*1e6+.5));
+    // Cut behind a decision: the rows count, the turn does not.
+    const int cut=from[0]+50;
+    std::vector<Visit> tail(whole.visits.begin()+cut,whole.visits.end());
+    const Summary y=summarize_hindsight(ids,all,tail,cut,from[3]);
+    assert(!y.mismatched && y.switched==2 && y.rows==55+29+29 && y.output==29);
+
+    const auto by=verdicts(ids,all,whole.visits,0);
+    assert(by.size()==3 && by[0].from==from[0] && by[1].from==from[2] && by[2].from==from[3]);
+    assert(by[0].rows==105 && by[0].calls && by[0].reading==.5f && by[0].gate==.5f);
+    assert(by[1].rows==61 && by[1].calls && by[1].reading==2.75f && by[1].gate==1.f);
+    assert(by[2].rows==61 && !by[2].calls && by[2].reading==0.f && by[2].gate==0.f);
+    assert(verdicts(ids,all,tail,cut).size()==2);
+
+    std::vector<Visit> bad=whole.visits;
+    bad[from[0]+70].dose=.25f;                            // the gate moved
+    bad[from[0]+80].age=1;
+    bad[from[1]+3].dose=.5f;                              // open before it could be known
+    bad[from[0]-1].age=1;                                 // a row of the prompt
+    assert(summarize_hindsight(ids,all,bad,0,total).mismatched==4);
+}
+
 int main() {
-    firming(); broadening(); petitioning();
+    firming(); broadening(); petitioning(); redirecting();
     circuits(); grounding(); renewing(); finishing(); drifting(); retracing();
     openings(false,false); openings(true,false); openings(true,true);
     steadiness(); rereading(); readiness(); hazards();
