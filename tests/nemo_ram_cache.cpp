@@ -168,26 +168,26 @@ int main(){
     c.memory_probe=[](){return 40*RamCache::GiB;};
     for(int n=100;n<125;++n) {s.tokens.assign(n,1000); c.park({});}
     assert(c.entries.size()==1 && c.entries.front()->points.size()==8); c.clear();
-    // Lab command G. For equal IDs stock and every arm find only the rows they parked themselves.
+    // Lab command G. For equal IDs an arm finds nothing and leaves nothing; stock keeps its branch.
     {
         using nemo::loop::Arm;
         const std::string bound=c.space;
         const Tokens same(8192,1000);
-        const std::vector<Arm> arms{Arm{},Arm{100,2},Arm{100,1},Arm{100,0},Arm{200,1}};
         auto leave=[&] { s.snapshots.clear(); s.tokens.clear(); c.completed=0; };
-        for(const Arm& arm:arms) {
-            leave(); c.space=arm.space(bound);
+        auto bind=[&](const Arm& arm) { leave(); c.space=arm.space(bound); c.transient=arm.from>0; };
+        bind({}); s.tokens=same; c.park({});
+        const auto own=c.entries.front();
+        const size_t used=c.used;
+        for(const Arm& arm:{Arm{100,2},Arm{100,1},Arm{100,0},Arm{200,1},Arm{100,2}}) {
+            bind(arm);
             assert(c.begin(same)==0 && !c.source && !c.lcp);
-            s.tokens=same; c.park({});
+            s.tokens=same; c.park({});                      // a jump back inside the arm
+            s.tokens=same; c.transition();                  // N while it is active
+            assert(c.entries.size()==1 && c.entries.front()==own && c.used==used && !own->uses);
         }
-        assert(c.entries.size()==arms.size());
-        for(const Arm& arm:arms) {
-            leave(); c.space=arm.space(bound);
-            assert(c.begin(same)==8192 && c.source==2);
-        }
-        for(const auto& e:c.entries) assert(e->uses==1);
-        for(const auto& e:c.entries) for(const auto& r:e->rows) assert(r.use_count()==1); // no shared rows
-        leave(); c.clear(); c.space=bound;
+        bind({});
+        assert(c.begin(same)==8192 && c.source==2 && own->uses==1);
+        leave(); c.clear(); c.transition_ms=0;
     }
     s.words=c.words=(32<<18)-3;
     s.tokens.assign(8192,1000); s.snapshots.push_back({4096,State(s.words),{0,0},{0}});

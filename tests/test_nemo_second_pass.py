@@ -3,6 +3,7 @@
 The RAM namespaces themselves are checked natively, on the real cache: nemo_ram_cache.cpp."""
 
 import hashlib
+import math
 from array import array
 from unittest.mock import patch
 
@@ -20,14 +21,15 @@ NATS = {2: 1., 1: 1.5, 0: 2.}
 
 class Lab:
     """Every row remembers the passes that computed it, as KV does, and prefill refuses a reused
-    row that the present arm would have computed otherwise. RAM on; P ends are checkpoints."""
+    row that the present arm would have computed otherwise. RAM on, for stock rows only. The last
+    six P ends are checkpoints; under G the one at its position outlives them."""
     ctx, loop, ram_enabled, visual = 4096, None, True, ()
 
     def __init__(self, shipped=False):
         self.identity = {'profile': 't2', 'decode_plan': 'mi50'}
         self.shipped, self.mirror = shipped, False
         self.ids, self.made, self.points = array('i'), [], []
-        self.arm, self.least, self.score = STOCK, -1, 0
+        self.arm, self.pin, self.least, self.score = STOCK, 0, -1, 0
         self.store = []  # parked (arm, ids, made)
         self.new, self.log, self.computed, self.damage = 0, [], [], b''
 
@@ -46,7 +48,7 @@ class Lab:
         ids = array('i', ids)
         common = common_prefix(self.ids, ids)
         active = common if common == len(self.ids) else max((p for p in self.points if p <= common), default=0)
-        if active != len(self.ids):
+        if active != len(self.ids) and self.arm == STOCK:
             self.store.append((self.arm, self.ids, self.made))
         donors = [(x, made) for arm, x, made in self.store if arm == self.arm and x == ids[:len(x)]]
         x, made = max(donors, key=lambda donor: len(donor[0]), default=(array('i'), []))
@@ -65,9 +67,16 @@ class Lab:
             else:
                 self.made.append(made)
         self.ids, self.mirror = ids, len(ids)
-        self.points.append(len(ids))
+        if self.points[-1:] != [len(ids)]:
+            if len(self.points) == 6:
+                del self.points[int(self.points[0] == self.pin)]
+            self.points.append(len(ids))
         self.computed.append(len(ids) - self.new)
         return self.new
+
+    def nats(self, pos):
+        """Of the ID at pos. Whatever another arm did to a row stays in the state behind it."""
+        return NATS[next((x for x in reversed(self.made[:pos]) if x != 2), 2)]
 
     def hazard(self):
         opened = closed = saved = closes = 0
@@ -100,6 +109,8 @@ class Lab:
         values = list(map(int, values))
         if name == 'G':
             self.rewind(min([len(self.ids)] + [f for f in (self.arm[0], values[0]) if f]))
+            if self.arm[0] or values[0]:
+                self.pin = values[0]
             self.arm = tuple(values)
             return f'OK {len(self.ids)}\n'
         if name == 'H':
@@ -107,13 +118,15 @@ class Lab:
             self.least, = values
             return answer + '\n'
         assert name == 'W'
-        rows = [NATS[x] for x in self.made[max(self.score, self.new) - 1:-1]] if self.score else []
-        answer = f'SCORE {max(self.score, self.new) if rows else -1} {len(rows)} 0 0 0 {round(sum(rows) * 1000)} 500\n'
+        since = max(self.score, self.new)
+        rows = [self.nats(pos) for pos in range(since, len(self.ids))] if self.score else []
         self.score, = values
-        return answer
+        if not rows:
+            return 'SCORE -1 0 0 0 0 0 0\n'
+        return f'SCORE {since} {len(rows)} {rows.count(1.)} {round(rows[0] * 1000)} 0 {round(sum(rows) * 1000)} 500\n'
 
 
-class SecondPassTests(Fixture):
+class ArmTests(Fixture):
     # An old long thought, so that an arm that touched the prior state would show.
     prompt = [1, 3, *byte_ids('task'), 4, THINK, *byte_ids('old' * 60), CLOSE, EOS, 3, *byte_ids('go'), 4]
     body = 'x' * 99 + '.' + 'x' * 20 + '.' + 'x' * 30
@@ -124,14 +137,16 @@ class SecondPassTests(Fixture):
         super().setUp()
         self.engine = Lab()
 
+    def assert_stock(self):
+        self.assertEqual((self.engine.arm, self.engine.pin, self.engine.least, self.engine.score), (STOCK, 0, -1, 0))
+
+
+class CompareTests(ArmTests):
     def compare(self, reply=None, **kw):
         with patch('builtins.print') as output:
             result = second_pass.compare(self.engine, self.tok, self.prompt, reply or self.reply, **kw)
         output.assert_not_called()
         return result
-
-    def assert_stock(self):
-        self.assertEqual((self.engine.arm, self.engine.least, self.engine.score), (STOCK, -1, 0))
 
     def test_arms(self):
         seen, size = self.compare(), len(self.prompt)
@@ -255,3 +270,117 @@ class SecondPassTests(Fixture):
             with self.assertRaises(EngineError):
                 self.compare()
         self.assert_stock()
+
+    def test_base_reads_the_prompt_unsteered_too(self):
+        seen, size = self.compare(arms=('t2', 'base')), len(self.prompt)
+        self.assertEqual((seen['status'], seen['read']), ('read', 2 * size + 3 * self.rows))
+        self.assertEqual((seen['arms']['base']['ended'], seen['arms']['base']['gap']), (.4375, 153))
+        self.assertEqual(self.engine.computed, [size, self.rows, self.rows, size, self.rows])
+        self.assertEqual(len(self.engine.ids), 0)  # nothing unsteered is left
+        self.assert_stock()
+
+
+def chance(nats):
+    return round(math.exp(-nats), 4)
+
+
+class ActionTests(ArmTests):
+    thought = 'x' * 80 + ' zap ' + 'x' * 20
+    call = [CALL, *byte_ids('f'), ARGS, *byte_ids('{"c":"zap <<"}'), EOS]
+    reply = [THINK, *byte_ids(thought), CLOSE, *call]
+
+    def action(self, reply=None, word=b'zap', **kw):
+        with patch('builtins.print') as output:
+            result = second_pass.action(self.engine, self.tok, self.prompt, reply or self.reply, word, **kw)
+        output.assert_not_called()
+        self.assertNotIn('zap', repr(result))
+        return result
+
+    def reading(self, each):
+        """What the synthetic engine says at one cut if every ID costs this much."""
+        return dict(word=chance(3 * each), first=each == 1, close=chance(each), opening=9. * each)
+
+    def test_where_the_word_was_chosen(self):
+        seen, size = self.action(), len(self.prompt)
+        self.assertEqual({k: v for k, v in seen.items() if k != 'arms'}, dict(
+            status='read', thought=105, steered=42, prompt=size, read=size + 4 * (106 + 3 * 13), place='calls',
+            before=10, ids=3, said_at=83, prior=dict(thoughts=0, calls=0, text=0)))
+        for name, each in (('t2', 1.), ('t1', 1.5), ('stock', 2.)):
+            with self.subTest(arm=name):
+                self.assertEqual(seen['arms'][name], dict(
+                    start=self.reading(1.), unsaid=self.reading(each), said=chance(3 * each), end=self.reading(each),
+                    head_ms=3.5))
+        # The thought is read once per arm; the cuts add only the action up to the word.
+        self.assertEqual(self.engine.computed, [size] + [1, 10, 3, 81, 10, 3, 3, 21, 10, 3] * 4)
+        self.assertEqual((self.engine.ids, self.engine.store), (array('i', self.prompt), []))
+        self.assert_stock()
+
+    def test_base(self):
+        seen = self.action(arms=('t2', 't1', 'stock', 'base'))
+        self.assertEqual(seen['status'], 'read')
+        self.assertEqual(seen['arms']['base'], dict(start=self.reading(2.), unsaid=self.reading(2.), said=chance(6.),
+                                                    end=self.reading(2.), head_ms=3.5))
+        self.assertEqual(sum(self.engine.computed), seen['read'])
+        self.assertEqual(len(self.engine.ids), 0)
+        self.assert_stock()
+
+    def test_never_written_before_the_call(self):
+        seen = self.action([THINK, *byte_ids('x' * 80), CLOSE, *self.call])
+        self.assertIsNone(seen['said_at'])
+        self.assertEqual([sorted(x) for x in seen['arms'].values()], [['end', 'head_ms', 'start']] * 3)
+        self.assertEqual(seen['arms']['t1']['end'], self.reading(1.5))
+
+    def test_first_mention_after_the_thought(self):
+        seen = self.action([THINK, *byte_ids('x' * 80), CLOSE, *byte_ids('try zap'), *self.call])
+        self.assertEqual((seen['place'], seen['before'], seen['ids']), ('text', 5, 3))
+        # A thought that a call ends by itself, and a tool in the place of a program.
+        seen = self.action([THINK, *byte_ids('x' * 80), CALL, *byte_ids('zap'), ARGS, *byte_ids('{}'), EOS])
+        self.assertEqual((seen['place'], seen['before'], seen['arms']['t2']['end']['opening']), ('calls', 1, 0))
+
+    def test_mentions(self):
+        ids = [THINK, *byte_ids('a zap'), CLOSE, CALL, *byte_ids('zap'), ARGS, *byte_ids('"\\nzap, zapper my-zap'), EOS,
+               3, *byte_ids('/bin/zap'), 4, *byte_ids('za'), 4, *byte_ids('p')]
+        found = second_pass.mentions(self.tok, array('i', ids), b'zap')
+        self.assertEqual([writer for writer, _, _ in found], ['thoughts', 'calls', 'calls', 'text'])
+        self.assertTrue(all(ids[a:b] == byte_ids('zap') for _, a, b in found))
+        self.assertEqual(second_pass.mentions(self.tok, [1257, 1000 + ord(' ')], b'ab'), [('text', 0, 1)])
+
+    def test_prior_mentions_by_writer(self):
+        self.prompt = [1, 17, *byte_ids('no'), 18, 3, *byte_ids('go'), 4, THINK, *byte_ids('zap or zap'), CLOSE,
+                       CALL, *byte_ids('f'), ARGS, *byte_ids('{"c":"zap"}'), EOS, 7, *byte_ids('zap: not found'), 8]
+        self.assertEqual(self.action()['prior'], dict(thoughts=2, calls=1, text=1))
+
+    def test_arms_that_differ_before_they_can(self):
+        with patch.object(self.engine, 'nats', lambda pos: NATS[self.engine.arm[1]]):
+            seen = self.action()
+        self.assertEqual(seen['status'], 'unstable')
+        self.assertNotIn('arms', seen)
+        self.assert_stock()
+
+    def test_cancel(self):
+        for allowed in range(0, 41, 4):
+            calls = iter(range(allowed))
+
+            def check():
+                if next(calls, None) is None:
+                    raise Cancelled()
+
+            with self.subTest(allowed=allowed), self.assertRaises(Cancelled):
+                self.action(check=check)
+            self.assert_stock()
+
+    def test_refusals_ask_nothing(self):
+        thought = [THINK, *byte_ids('x' * 80), CLOSE]
+        for reply, kw, reason in (
+                ([*thought, *byte_ids('done'), EOS], {}, 'not in the action'),
+                ([THINK, *byte_ids('zap' + 'x' * 80)], {}, 'not in the action'),
+                ([*thought, THINK, *byte_ids('y'), CLOSE, *self.call], {}, 'more than one thought'),
+                (self.call, {}, 'no thought'), ([THINK, *byte_ids('x' * 63), CLOSE, *self.call], {}, 'too short to be steered'),
+                (self.reply, {'max_read': len(self.prompt) + 4 * 145 - 1}, 'budget')):
+            with self.subTest(reason=reason):
+                seen = self.action(reply, **kw)
+                self.assertEqual((seen['status'], seen['reason']), ('skipped', reason))
+        for word in ('zap', b'', b' '):
+            with self.assertRaises(ValueError):
+                self.action(word=word)
+        self.assertEqual((self.engine.log, self.engine.computed), ([], []))

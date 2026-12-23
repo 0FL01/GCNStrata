@@ -49,6 +49,7 @@ struct RamCache {
     using Entry=std::shared_ptr<Branch>;
     Session& s;
     std::string space;
+    bool transient=false; // lab command G: the live rows are an arm's and never enter the store
     size_t evicted=0,expired=0,pressure=0,alloc_failures=0;
     double save_ms=0,restore_ms=0,transition_ms=0;
     int lcp=0,source=0,completed=0;
@@ -215,7 +216,7 @@ struct RamCache {
     }
     void park(const Entry& donor) try {
         maintain();
-        if(!limit || paused || s.tokens.empty() || !s.stages[0]->visual.rows.empty()) return;
+        if(!limit || paused || transient || s.tokens.empty() || !s.stages[0]->visual.rows.empty()) return;
         auto match=lookup(s.tokens);
         // An unchanged committed tip is already recoverable. Do not copy
         // IDs or re-publish its blocks just because the GPU is leaving it.

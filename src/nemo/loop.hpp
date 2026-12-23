@@ -146,7 +146,7 @@ struct Arm {
     static bool valid(int from,int passes) {
         return from ? from>0 && passes>=0 && passes<=2 : passes==2;
     }
-    // Where its RAM branches live. N takes only 64 hexadecimal digits, so no binding is an arm's.
+    // Where it looks for RAM branches. N takes only 64 hexadecimal digits, so none is ever there.
     std::string space(const std::string& home) const {
         return from ? home+":G:"+std::to_string(from)+":"+std::to_string(passes) : home;
     }

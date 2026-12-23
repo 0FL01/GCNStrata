@@ -84,12 +84,14 @@ void serve(Session& session) {
     uint64_t attempts=0, accepted=0;
     const bool report=session.draft && std::getenv("NEMO_DRAFT_STATS");
     // Lab command G. A RAM branch is found by namespace and IDs, and an arm computes other rows
-    // for the same IDs, so each arm has a namespace of its own beside the bound one. Call this
-    // only when every live row is one that next computes too.
+    // for the same IDs. So an arm looks in a namespace where nothing is, and parks nothing: it
+    // can neither borrow a branch of stock nor evict one. Call this only when every live row
+    // is one that next computes too.
     std::string home=ram.space;
     auto bind=[&](const loop::Arm& next) {
         session.stages[1]->arm=next;
         ram.space=next.space(home);
+        ram.transient=next.from>0;
     };
     CommandInput input(STDIN_FILENO);
     while (input.line(line,[&]{ram.maintain();})) {
@@ -202,7 +204,7 @@ void serve(Session& session) {
             if(session.draft) session.draft->reset_policy();
             if(session.draft_head) session.draft_head->foreign=DraftHead::window;
             home=space;
-            bind({}); // after transition has parked the outgoing rows under their own arm
+            bind({}); // after transition, which parks outgoing rows only if they are stock's
             std::cout<<"OK 0"<<std::endl;
             continue;
         }
@@ -275,9 +277,9 @@ void serve(Session& session) {
             continue;
         }
         // G from passes: late THINK rows from there on as T2 (2), without its second pass (1) or
-        // unsteered (0), in a RAM namespace of that arm. G 0 2 is t2 again, and so are N, V and R.
-        // The live rows before from stay; those that the other arm computed are dropped, not
-        // parked. The next P is required.
+        // unsteered (0), apart from RAM. G 0 2 is t2 again, and so are N, V and R. The live rows
+        // before from stay; those that the other arm computed are dropped. A checkpoint at from
+        // is kept however many prompts follow, for the next arm. The next P is required.
         if (state_test && cmd=="G" && pending.empty() && ram.limit && session.profile==Profile::T2 &&
             session.loop_mode==loop::Mode::Off) {
             loop::Arm next;
@@ -285,6 +287,7 @@ void serve(Session& session) {
                 loop::Arm::valid(next.from,next.passes)) {
                 const auto& arm=session.stages[1]->arm;
                 session.rewind(arm.common(next,int(session.tokens.size()))); // also drops drafts in flight
+                if(arm.from || next.from) session.early_anchor=next.from;
                 bind(next);
                 ram.completed=0;
                 prompt_ready=args_saved=false;

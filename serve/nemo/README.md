@@ -368,13 +368,15 @@ row `from` stays shipped `t2`'s: THINK rows past the first 64 of their thought g
 without the second pass (`1`), neither (`0`), or `t2`'s own arithmetic as a control (`2`).
 `G 0 2` is shipped `t2` again and the state at start; `N`, `V` and `R` return to it too. It
 needs `NEMO_STATE_TEST=1`, no `NEMO_LOOP` and a RAM budget (lab: the serving 32768 MiB). Live
-rows before `from` stay, so arms can continue one active prefix. Rows that the other arm
-computed are dropped without being parked, and each arm parks and finds RAM branches only in
-a namespace of its own, so equal IDs never bring rows from another arm or from stock. The
-answer is `OK <rows left>`; a new `P` is required, and prefill and `S` then follow the arm.
+rows before `from` stay, and a checkpoint at `from` is kept through any number of prompts, so
+arms can continue one active prefix. Rows that the other arm computed are dropped. An arm
+finds no RAM branch and parks none, so equal IDs never bring rows from another arm or from
+stock, and stock's branches are not evicted for an arm's. The answer is `OK <rows left>`; a
+new `P` is required, and prefill and `S` then follow the arm.
 [tools/nemo_oracle/second_pass.py](../../tools/nemo_oracle/second_pass.py)
-combines it with `H` and `W` to ask of one recorded thought whether the second pass kept it
-open.
+combines it with `H` and `W` on one recorded turn: `compare` asks whether the second pass kept
+its thought open, `action` where the program it called was chosen: before the thought, in it,
+on writing the name down, or at the call. Its docstring says how to read both.
 
 Verify a new build once, RAM on. Let `p` be a prompt of `n` IDs and `q` the same with a thought
 well past 192 IDs behind it. The first two items read `q` from the live `p` or its checkpoint,
