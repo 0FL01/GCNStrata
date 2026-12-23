@@ -214,6 +214,18 @@ complete thoughts; for the model and sampler that generated them it should be ne
 `P` that prefix under `ready-shadow` and send `B <seed>`: `BRANCH supported n ids…` is one
 second pass there, and its mean over seeds and cuts estimates the support rate.
 
+`W <from>` is a third such command, for any profile and mode. It reports the last
+prompt and scores the following ones from row `from` on (`W 0` stops): how probable the
+recorded IDs were at temperature 1 without filters. Nothing is sampled. The reply is
+`SCORE at rows top first opening all us`, the last four as thousandths of a nat (surprise,
+lower is more probable) for the first scored ID, the 16 after it and all of them, then
+microseconds; `top` counts IDs that were the first choice. `at` must equal `from`,
+otherwise the first rows were reused and not scored. To ask how early a thought had
+settled the action it led to, end it at a cut, append `[/THINK]` and the recorded
+action, and score from `[/THINK]`: `all - first` is the action alone. A low value shows
+that the action was within reach there, not that the model would have taken it. A
+high one says nothing about other actions as good.
+
 `NEMO_LOOP=exit` splits T2's correction into the same experts on the shifted
 input (held) and the change of route on top of it (route), each with its own
 gain `0.5*clip(w . (1, familiar, decisive, familiar*decisive), -1, 1)`.

@@ -44,11 +44,13 @@ bool number(std::istringstream& in, T& value) {
 #include "sharpen.hpp"
 #include "ready.hpp"
 #include "hazard.hpp"
+#include "score.hpp"
 void serve(Session& session) {
     RamCache ram(session);
     d12::Sharpen sharp;
     Ready ready(session.loop_mode);
     Hazard hazard(session,Ready::controls(session));
+    Score score(session);
     // A D10 binary ignores unknown environment options. Require the exact
     // profile handshake so a mismatched release cannot silently serve stock.
     if(mi50_plan() && (!session.split || !session.split->unit))
@@ -225,6 +227,15 @@ void serve(Session& session) {
                 continue;
             }
         }
+        // W from: scores of the last prompt, and score the next ones from that row; 0 stops.
+        if (state_test && cmd=="W" && pending.empty() && score.available()) {
+            int from;
+            if (number(in,from) && end(in) && from>=0 && from<session.ctx) {
+                score.print(std::cout);
+                score.from=from;
+                continue;
+            }
+        }
         // B seed: one second pass at the tip, inside THINK, at temperature 1. The
         // tip stays. Replies whether ready would close here and the agreed IDs.
         if (state_test && cmd=="B" && ready.enabled && pending.empty() && prompt_ready && session.split && session.think_phase()>0) {
@@ -272,6 +283,7 @@ void serve(Session& session) {
                 args_saved=false;
                 ready.audit={};
                 hazard.begin();
+                score.begin();
                 reused=ram.begin(ids);
                 ram.completed=0; // partial P/C and X never imply generated output
                 replay_ms=0;
@@ -305,7 +317,10 @@ void serve(Session& session) {
         }
         if (cmd=="C" && end(in) && !pending.empty()) {
             auto start=snapshot::Clock::now();
-            if (hazard.armed) session.tape=[&](const int* ids,int count){hazard.rows(ids,count);};
+            if (hazard.armed || score.from) session.tape=[&](const int* ids,int count) {
+                if (hazard.armed) hazard.rows(ids,count);
+                if (score.from) score.read(ids,count);
+            };
             bool finished=session.advance(pending);
             session.tape=nullptr;
             replay_ms+=1000*snapshot::elapsed(start);
