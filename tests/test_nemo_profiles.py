@@ -6,7 +6,7 @@ import os
 from unittest.mock import patch
 
 from serve.nemo import __main__ as service
-from serve.nemo.engine import Engine, H5_SHA256, STEERING_SHA256
+from serve.nemo.engine import BROAD, COMBINED, Engine, H5_SHA256, STEERING_SHA256
 from tests.test_nemo_serve import HttpFixture, chat
 
 
@@ -87,22 +87,30 @@ class ProfileTests(HttpFixture):
         mock.write_text('''#!/usr/bin/env python3
 import os, sys
 assert os.getenv('NEMO_PROFILE', 'off') == %r and os.getenv('NEMO_STEER') == %r
-print('READY' if 'NEMO_PROFILE' not in os.environ else 'READY ' + os.environ['NEMO_PROFILE'], flush=True)
+combined = os.getenv('NEMO_PROFILE') == 't2-think-broad'
+base = 'READY' if 'NEMO_PROFILE' not in os.environ else 'READY ' + os.environ['NEMO_PROFILE']
+print(base + (' mi50 h5mx1 %s' if combined else ''), flush=True)
 for line in sys.stdin:
     cmd, *args = line.split()
     if cmd == 'Q': break
     if cmd == 'N': print('OK 0', flush=True)
     if cmd == 'P':
         pos = len(args)
+        y = draws = 0
         tokens = iter([34, 1097, 1098, 35, 1099, 2])
         print('OK 0', flush=True)
-    if cmd == 'Y': print('OK', pos, flush=True)
+    if cmd == 'Y':
+        y = args == ['0.5']
+        print('OK', pos, flush=True)
+    if cmd == 'B' and combined: print('B', pos, 0, draws, 0, flush=True)
     if cmd == 'S':
         pos += 1
+        draws += y
         print('T', next(tokens), flush=True)
-''' % (self.profile, self.steering))
+''' % (self.profile, self.steering, BROAD))
         mock.chmod(0o700)
-        engine = Engine(mock, self.model, 512, profile=self.profile, steering=self.steering)
+        engine = Engine(mock, self.model, 512, profile=self.profile, steering=self.steering,
+                        decode_plan='mi50' if self.profile == COMBINED else 'stock')
         self.addCleanup(engine.close)
         return engine
 
@@ -132,6 +140,39 @@ for line in sys.stdin:
                                                  steering_sha256=STEERING_SHA256))
         latest, = metrics['requests']
         self.assertEqual((latest['y_changes'], latest['y_draws']), (2, 3))
+
+    def test_combined(self):
+        with patch.object(service, 'verify_inputs'):
+            fields = dict(self.active, profile=COMBINED, ram_cache_mib=32768)
+            with self.assertRaises(SystemExit):
+                self.parse(fields)
+            self.assertEqual(self.parse(dict(fields, decode_plan='mi50')).profile, COMBINED)
+        engine = self.start(COMBINED)
+        self.assertEqual(engine.identity['broad_recipe'], BROAD)
+        self.assertTrue(engine.bind_space(bytes(32)))
+        domain = f'nemo:{COMBINED}:{H5_SHA256}:{STEERING_SHA256}:{BROAD}'.encode()
+        self.assertEqual(engine._space, hashlib.sha256(domain + bytes(32)).digest())
+        with patch.object(engine, '_round_trip', wraps=engine._round_trip) as ipc:
+            first = json.load(self.request(chat(max_tokens=2)))
+            self.assertEqual(first['timings']['y_draws'], 1)
+            data = self.request(chat(stream=True, stream_options={'include_usage': True})).read()
+        cmds = [c.args[0] for c in ipc.call_args_list]
+        self.assertEqual(b''.join(c[:1] for c in cmds), b'PSYSBPSYSSSYSSB')
+        self.assertEqual([x for x in cmds if x.startswith(b'Y')], [b'Y 0.5\n', b'Y 0.5\n', b'Y -1\n'])
+        events = [json.loads(line[6:]) for line in data.splitlines() if line.startswith(b'data: {')]
+        last, = json.load(self.request(path='/metrics'))['requests']
+        for stats in (last, events[-1]['timings']):
+            self.assertEqual([stats[k] for k in ('y_draws','y_changes','broad_n','broad_y_n')], [3,2,0,0])
+        with patch.object(engine, 'broad_counts', return_value=(1, 0, 0)):
+            self.assertEqual(self.request(chat()).status, 502)
+
+    def test_combined_invalid_coverage(self):
+        from serve.nemo.chat import EngineError
+        engine = self.start(COMBINED)
+        engine.position = 10
+        for reply in ('B 9 2 3 2', 'B 10 2 3 3', 'B 10 9 4 2', 'B 10 0 -1 0', 'B 10 0 0'):
+            with patch.object(engine, '_round_trip', return_value=reply), self.assertRaises(EngineError):
+                engine.broad_counts()
 
     def test_open_reasoning_on_first_draw(self):
         engine = self.start()

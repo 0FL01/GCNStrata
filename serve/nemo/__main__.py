@@ -11,7 +11,7 @@ import sys
 from contextlib import closing
 
 from .chat import EngineError
-from .engine import DECODE_PLANS, PROFILES, Engine, H5_SHA256, STEERING_SHA256
+from .engine import BROAD_PROFILES, DECODE_PLANS, PROFILES, Engine, H5_SHA256, STEERING_SHA256
 from .progress import ProgressLog
 from .server import Server, unique_object
 from .tekken import Tekken
@@ -72,7 +72,7 @@ def production_config(path):
         raise ValueError('invalid decode plan')
     optional = {}
     profile = cfg.pop('profile', 'off')
-    if profile not in PROFILES or profile == 't2-broad' and decode_plan != 'mi50':
+    if profile not in PROFILES or profile in BROAD_PROFILES and decode_plan != 'mi50':
         raise ValueError('invalid profile')
     if profile != 'off':
         optional['steering'] = cfg.pop('steering', None)
@@ -145,8 +145,8 @@ def parse_args(argv=None):
     if not hasattr(args, 'model') or not hasattr(args, 'engine'):
         parser.error('provide --model and --engine or --config')
     if getattr(args, 'profile', 'off') != 'off':
-        if args.profile == 't2-broad' and getattr(args, 'decode_plan', 'stock') != 'mi50':
-            parser.error('t2-broad requires mi50')
+        if args.profile in BROAD_PROFILES and getattr(args, 'decode_plan', 'stock') != 'mi50':
+            parser.error('Broad profiles require mi50')
         if not hasattr(args, 'steering'):
             parser.error('active profile requires --steering')
         try:

@@ -751,6 +751,9 @@ struct BasicDSA {
     // t2-broad only, set by Stage::configure_broad for blocks 14 and 19; null launches
     // nothing. other is the second read of a single row, then what both reads weighed.
     const broad::Run* wider = nullptr;
+    // Stage 1 may already have issued the next position when the verified ID
+    // commits. A miss overwrites the rejected slot; stage 0 alone runs siblings.
+    bool second_read[2]{};
     float* other = nullptr;
     static constexpr int work_slots = 32000000;
 
@@ -829,6 +832,7 @@ struct BasicDSA {
 
     void attention(float* y, int n, hipStream_t s) {
         using namespace dsa_detail;
+        if (wider) second_read[(n-1)&1] = n>top && wider->count;
         const int count = n > top ? top : n;
         const int tiles = (count + tile-1)/tile;
         if (n > top) {

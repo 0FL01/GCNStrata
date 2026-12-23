@@ -32,7 +32,7 @@ host embedding table. The adapter requests sample counters privately via
 `ram_cache_mib` (0–49152 MiB, omitted or zero disables RAM, not GPU reuse).
 A positive budget sets `NEMO_RAM_MIB` internally; never export it for `--config`.
 The optional production JSON field `profile` is `"off"` by default. `"t1"`,
-`"t2"` and `"t2-think"` require a matching D12 engine and an absolute
+`"t2"`, `"t2-think"`, `"t2-broad"` and `"t2-think-broad"` require a matching engine and an absolute
 `steering` file path; omit `steering` when off. Keep both inputs immutable.
 Before launch the adapter checks SHA-256 of the steering file and the entire
 H5 GGUF against the pins in `engine.py` (allow an extra model read at startup).
@@ -41,10 +41,19 @@ For standalone use, add `--profile t1` (or `t2` / `t2-think`) and
 `--steering /absolute/path/edge0.f32` instead of `--config`. The adapter
 requires a matching native profile acknowledgment; an old D10 binary is not
 an opt-in implementation. The profile is fixed for the process. Standalone health and the `engine` object in `/metrics`
-report the profile and, when active, both hashes. Only `t2-think` changes the
+report the profile and, when active, both hashes. Only `t2-think` and `t2-think-broad` change the
 sampler at reasoning boundaries (`Y 0.5` inside, `Y -1` outside); `y_draws`
 and `y_changes` in timings and latest request metrics count enabled draws
 and explicit sampler changes, not implicit prompt resets.
+
+The two Broad profiles require `mi50`. The `broad_recipe` handshake binds the
+additional sparse read in blocks 14 and 19: 4096 instead of 2048 positions after
+2048 THINK IDs if the thought opened near a large tool result batch (8192 IDs;
+see `src/nemo/broad.hpp`). The combined profile also reports `broad_n` and
+`broad_y_n`: generated rows with both reads, and how many of those IDs were
+drawn with sharpening. Rejected proposals and prefill are not counted. These
+counts reset with each prompt, including full reuse. A short chat can have both
+counts zero even though the feature is enabled.
 
 The optional JSON string `decode_plan` defaults to `"stock"` (legacy behavior).
 The only [qualified MI50 deployment](../../docs/OPERATIONS.md#current-production)

@@ -14,7 +14,7 @@ from contextlib import contextmanager, suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from .chat import EngineError, Invalid, Output, dumps, render, require, tool_policy
-from .engine import Cancelled
+from .engine import COMBINED, THINK_SAMPLERS, Cancelled
 from .progress import Progress
 
 
@@ -445,7 +445,7 @@ class Handler(BaseHTTPRequestHandler):
             prompt_s = time.monotonic() - started
             progress.prefilled(reused, previous, prompt_s, engine.ram_stats)
             # Each P/K resets native Y, also after a cancelled or truncated turn.
-            pulse = engine.profile == 't2-think'
+            pulse = engine.profile in THINK_SAMPLERS
             thinking = False
             y_changes = y_draws = 0
             decode_s = 0.0
@@ -473,6 +473,14 @@ class Handler(BaseHTTPRequestHandler):
             if not output.done:
                 for delta in output.finish():
                     emit(delta)
+            policy = {}
+            if pulse:
+                policy.update(y_changes=y_changes, y_draws=y_draws)
+            if engine.profile == COMBINED:
+                wide, sharp, both = engine.broad_counts()
+                if sharp != y_draws or wide + sharp - both > count:
+                    raise EngineError()
+                policy.update(broad_n=wide, broad_y_n=both)
             fresh = len(ids) - reused
             offered, accepted = progress.offered, progress.accepted
             with self.server.mutex:
@@ -480,8 +488,7 @@ class Handler(BaseHTTPRequestHandler):
                                       'engine_generated': count, 'output_tokens': count,
                                       'drafts_offered': offered, 'drafts_accepted': accepted,
                                       'reasoning_tokens': output.reasoning_tokens, 'reasoning_recoveries': 0}
-                if pulse:
-                    self.server.latest.update(y_changes=y_changes, y_draws=y_draws)
+                self.server.latest.update(policy)
         progress.stage = 'response'
         timings = {'prompt_n': fresh, 'cache_n': reused, 'predicted_n': count,
                    'draft_n': offered, 'draft_n_accepted': accepted,
@@ -492,8 +499,7 @@ class Handler(BaseHTTPRequestHandler):
         usage = {'prompt_tokens': len(ids), 'completion_tokens': count, 'total_tokens': len(ids) + count,
                  'prompt_tokens_details': {'cached_tokens': reused},
                  'completion_tokens_details': {'reasoning_tokens': output.reasoning_tokens}}
-        if pulse:
-            timings.update(y_changes=y_changes, y_draws=y_draws)
+        timings.update(policy)
         if visual:
             timings.update(vision_ms=ms, vision_cache_hits=hits)
             usage['prompt_tokens_details']['image_tokens'] = visual

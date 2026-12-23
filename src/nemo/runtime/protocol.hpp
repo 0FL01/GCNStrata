@@ -60,7 +60,7 @@ void serve(Session& session) {
     std::cout<<"READY";
     if(session.profile!=Profile::Off) std::cout<<' '<<std::getenv("NEMO_PROFILE");
     if(mi50_plan()) std::cout<<" mi50 h5mx1";
-    if(session.profile==Profile::T2Broad) std::cout<<' '<<broad::recipe;
+    if(broad_profile(session.profile)) std::cout<<' '<<broad::recipe;
     std::cout<<std::endl;
     std::string line;
     Tokens pending;
@@ -69,6 +69,8 @@ void serve(Session& session) {
     int reused=0;
     double replay_ms=0;
     uint64_t attempts=0, accepted=0;
+    const bool combined=session.profile==Profile::T2ThinkBroad;
+    int wide=0, sharpened=0, both=0;
     const bool report=session.draft && std::getenv("NEMO_DRAFT_STATS");
     CommandInput input(STDIN_FILENO);
     while (input.line(line,[&]{ram.maintain();})) {
@@ -76,7 +78,7 @@ void serve(Session& session) {
         if (cmd=="Q" && end(in)) break;
         if (session.split && (cmd=="P" || cmd=="K" || cmd=="X" || cmd=="N" || cmd=="R" || cmd=="SL"))
             session.split->anticipate=false;
-        if(session.profile==Profile::T2Think) {
+        if(think_sampler(session.profile)) {
             if(cmd=="P" || cmd=="K" || cmd=="X" || cmd=="R" || cmd=="N" || cmd=="V")
                 sharp.set(session,-1);
             if(cmd=="Y" && prompt_ready && pending.empty()) {
@@ -87,6 +89,11 @@ void serve(Session& session) {
                     continue;
                 }
             }
+        }
+        // One fence after the reply, not another round trip per sample.
+        if (combined && cmd=="B" && end(in) && prompt_ready && pending.empty()) {
+            std::cout<<"B "<<session.tokens.size()<<' '<<wide<<' '<<sharpened<<' '<<both<<std::endl;
+            continue;
         }
         // V count LF, then count little-endian (int32 position, float32[3072]) records.
         // Only the trusted adapter writes this pipe. Fail closed on framing errors.
@@ -201,6 +208,7 @@ void serve(Session& session) {
             if (!ids.empty()) {
                 prompt_ready=false;
                 args_saved=false;
+                wide=sharpened=both=0;
                 reused=ram.begin(ids);
                 ram.completed=0; // partial P/C and X never imply generated output
                 replay_ms=0;
@@ -259,6 +267,19 @@ void serve(Session& session) {
                 if (report) std::cout<<" "<<(session.draft->attempts-attempts)<<" "<<(session.draft->accepted-accepted);
                 std::cout<<std::endl;
                 session.decode(id,topk_detail::supported(temp,p,k,min_p));
+                if (combined) {
+                    // Count only verified rows, after both stage-1 dispatches.
+                    // P/K resets these counters even on a full RAM hit.
+                    const int slot=(session.tokens.size()-1)&1;
+                    const int age=session.think_phase();
+                    const bool again=broad::widened(age,session.work);
+                    for (auto& b:session.stages[1]->blocks)
+                        if (b->dsa && b->dsa->second_read[slot]!=again)
+                            throw std::runtime_error("inconsistent Broad dispatch");
+                    wide+=again;
+                    sharpened+=sharp.omega>=0;
+                    both+=again && sharp.omega>=0;
+                }
                 if (id==session.args_id && !std::exchange(args_saved,true)) session.save();
                 continue;
             }

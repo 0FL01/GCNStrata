@@ -23,7 +23,9 @@ struct CommittedState {
     CommittedState(): scores(vocab) {}
 };
 
-enum class Profile { Off, T1, T2, T2Think, T2Broad };
+enum class Profile { Off, T1, T2, T2Think, T2Broad, T2ThinkBroad };
+inline bool broad_profile(Profile p) { return p==Profile::T2Broad || p==Profile::T2ThinkBroad; }
+inline bool think_sampler(Profile p) { return p==Profile::T2Think || p==Profile::T2ThinkBroad; }
 inline Profile read_profile() {
     const char* value=std::getenv("NEMO_PROFILE");
     const std::string_view name=value ? value : "off";
@@ -32,6 +34,7 @@ inline Profile read_profile() {
     if(name=="t2") return Profile::T2;
     if(name=="t2-think") return Profile::T2Think;
     if(name=="t2-broad") return Profile::T2Broad;
+    if(name=="t2-think-broad") return Profile::T2ThinkBroad;
     throw std::runtime_error("invalid NEMO_PROFILE");
 }
 namespace snapshot { std::string sha(const void*,size_t); }
@@ -42,7 +45,7 @@ struct Session : CommittedState, SpeculativeSlots {
     void configure_depth(const ThinkTokens& ids) {
         if(trace || ids.open<0 || ids.close<0 || ids.tools<0)
             throw std::runtime_error("NEMO_PROFILE requires split head and THINK controls");
-        const bool broadens=profile==Profile::T2Broad;
+        const bool broadens=broad_profile(profile);
         if(broadens && (!mi50_plan() || ids.result<0)) throw std::runtime_error("t2-broad requires mi50 and the tool result control");
         auto path=std::getenv("NEMO_STEER");
         std::array<float,wide> delta;
@@ -183,7 +186,7 @@ struct Session : CommittedState, SpeculativeSlots {
         while(phase_prefix<tokens.size()) {
             const int id=tokens[phase_prefix++];
             phase=ids.age(phase,id);
-            if(profile==Profile::T2Broad) work=ids.work(work,phase,id);
+            if(broad_profile(profile)) work=ids.work(work,phase,id);
         }
         return phase;
     }

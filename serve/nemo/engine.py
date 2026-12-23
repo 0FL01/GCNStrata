@@ -15,7 +15,10 @@ from .chat import EngineError
 
 H5_SHA256 = 'c2fd1d7ac804df54ec06fb0dc3c4aa2d73ee53dd14fef1ab7f7447064fd6214d'
 STEERING_SHA256 = '37dd65586cabc3ec7a2d6c5d51fc6c65943be8c729ec8393b782c8e755fe161b'
-PROFILES = ('off', 't1', 't2', 't2-think', 't2-broad')
+COMBINED = 't2-think-broad'
+BROAD_PROFILES = ('t2-broad', COMBINED)
+THINK_SAMPLERS = ('t2-think', COMBINED)
+PROFILES = ('off', 't1', 't2', 't2-think', *BROAD_PROFILES)
 BROAD = 'broad2:14,19:4096:8192:2048'
 DECODE_PLANS = ('stock', 'mi50')
 STARTUP_TIMEOUT_S = 600
@@ -57,7 +60,7 @@ class Engine:
     def __init__(self, binary, model, ctx, *, profile='off', steering=None, decode_plan='stock'):
         if profile not in PROFILES or (profile == 'off') != (steering is None):
             raise ValueError('invalid engine profile')
-        if decode_plan not in DECODE_PLANS or profile == 't2-broad' and decode_plan != 'mi50':
+        if decode_plan not in DECODE_PLANS or profile in BROAD_PROFILES and decode_plan != 'mi50':
             raise ValueError('invalid decode plan')
         self._decode_plan = decode_plan
         self._profile = profile
@@ -84,7 +87,7 @@ class Engine:
             ready = 'READY' if profile == 'off' else f'READY {profile}'
             if decode_plan != 'stock':
                 ready += f' {decode_plan} h5mx1'
-            if profile == 't2-broad':
+            if profile in BROAD_PROFILES:
                 ready += ' ' + BROAD
             if self._round_trip(b'', STARTUP_TIMEOUT_S) != ready + '\n':
                 raise EngineError()
@@ -106,7 +109,7 @@ class Engine:
             identity['decode_plan'] = self._decode_plan
             identity['weight_layout'] = 'h5mx1'
             identity['model_sha256'] = H5_SHA256
-        if self.profile == 't2-broad':
+        if self.profile in BROAD_PROFILES:
             identity['broad_recipe'] = BROAD
         return identity
 
@@ -231,7 +234,7 @@ class Engine:
             raise EngineError()
         if self.profile != 'off':
             domain = f'nemo:{self.profile}:{H5_SHA256}:{STEERING_SHA256}'.encode('ascii')
-            if self.profile == 't2-broad':
+            if self.profile in BROAD_PROFILES:
                 domain += b':' + BROAD.encode('ascii')
             space = hashlib.sha256(domain + space).digest()
         if self._space == space:
@@ -296,6 +299,23 @@ class Engine:
         self.position = len(ids)
         self._mirror = target
         return value
+
+    def broad_counts(self):
+        """Count verified widened rows, sharpened draws and their intersection."""
+        if self.profile != COMBINED:
+            raise EngineError()
+        fields = self._round_trip(b'B\n', COMMAND_TIMEOUT_S).split()
+        if (len(fields) != 5 or fields[:2] != ['B', str(self.position)] or
+                not all(x.isdigit() and len(x) <= 10 for x in fields[2:])):
+            raise EngineError()
+        wide, sharp, both = map(int, fields[2:])
+        if not (both <= min(wide, sharp) and wide + sharp - both <= self.position):
+            raise EngineError()
+        return wide, sharp, both
+
+    @property
+    def broad_rows(self):
+        return self.broad_counts()[0]
 
     def set_think(self, enabled):
         command = b'Y 0.5\n' if enabled else b'Y -1\n'
