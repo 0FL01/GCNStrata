@@ -23,7 +23,7 @@ static void selection() {
     assert(read(nullptr)==Mode::Off);
     for(Mode m:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Deep,Mode::Steady,
                 Mode::Reread,Mode::Ready,Mode::ReadyShadow,Mode::Circuit,Mode::Ground,
-                Mode::Finish,Mode::Outset})
+                Mode::Finish,Mode::Outset,Mode::Gate})
         assert(read(label(m))==m);
     assert(read("fixed")==Mode::Fixed);
     for(const char* bad:{"","off","1","Replay","replay "}) assert(throws([&]{ read(bad); }));
@@ -951,8 +951,100 @@ static void openings() {
     assert(summarize_outset(ids,all,visits,0,n).mismatched==2);
 }
 
+static void learning() {
+    assert(recipe(Weights{})=="12:12:2:1:0.5:gate1:64:00000000:00000000:steer:-1");
+    assert(recipe(Weights{-0.f,1.f})=="12:12:2:1:0.5:gate1:64:00000000:3f800000:steer:-1");
+    const Weights some=read_weights(Mode::Gate,"0.25,-1e0");
+    assert(some.bias==.25f && some.recycled==-1.f && read_weights(Mode::Off,nullptr).bias==0.f);
+    for(const char* bad:{"","0","0,","0,0,0","0,0 "," 0,0","nan,0","0;0"})
+        assert(throws([&]{ read_weights(Mode::Gate,bad); }));
+    const std::string longer="0,"+std::string(40,'0');
+    assert(throws([&]{ read_weights(Mode::Gate,longer.c_str()); }));
+    assert(throws([]{ read_weights(Mode::Gate,nullptr); }) && throws([]{ read_weights(Mode::Off,"0,0"); }));
+
+    const Novelty usual{50,30,100};                       // mean .5, variance .05
+    auto level=[&](double x) { return recycled({50+x*hold,99,164},usual); };
+    assert(level(.5)==0.f && level(.6)>0.f && level(.6)<1.f && level(.4)<0.f && level(1)>level(.6) && level(1)<1.f);
+    assert(!recycled({90,99,163},usual) && !recycled({90,99,127},{50,30,63}) && !recycled({114,99,164},{50,25,100}));
+    assert(amount({.5f,.5f},.5f)==.75f && amount({1,1},.5f)==1.f && amount({-1,1},-.5f)==-1.f && amount({},.9f)==0.f);
+    assert(amount({0,std::numeric_limits<float>::quiet_NaN()},1.f)==0.f);
+
+    std::vector<int> ids;
+    auto put=[&](int id,int n=1) { ids.insert(ids.end(),n,id); };
+    put(9,70); put(1); put(9,399); put(3); put(9,30); put(1); put(9,20); put(3); put(9,5);
+    const int second=int(ids.size());
+    put(1); put(9,299); put(3); put(2);
+    const int n=int(ids.size());
+    std::vector<float> values(n);
+    for(int i=0;i<n;++i) values[i]=.4f+.3f*float(i*7919%101)/101+(i>second+150 ? .2f : 0.f);
+
+    // Tiles as Stage::adapt cuts them; values stands for gate_read.
+    const Ids control{};
+    struct Trace { std::vector<Novelty> rows; std::vector<Visit> visits; };
+    auto segment=[&](Trace& out,Weights w,int age,int at,int count,const float* from) {
+        std::vector<float> scratch(from,from+count);
+        if(age<=hold) std::fill(scratch.begin(),scratch.end(),99.f); // left from an earlier tile
+        std::fill_n(out.visits.begin()+at,count,Visit{0,0,0,0});
+        learned(age>hold ? age : 0,at,count,w,scratch.data(),out.rows.data(),out.visits.data());
+    };
+    auto walk=[&](Trace& out,Weights w,int from,int tile) {
+        out.rows.resize(n); out.visits.resize(n);
+        int age=0;
+        for(int i=0;i<from;++i) age=control.age(age,ids[i]);
+        for(int lo=from;lo<n;lo+=tile) for(int t=lo, hi=std::min(lo+tile,n);t<hi;) {
+            age=control.age(age,ids[t]);
+            const int start=age;
+            int end=t+1;
+            for(;end<hi;++end) {
+                const int next=control.age(age,ids[end]);
+                if((next>hold)!=(start>hold)) break;
+                age=next;
+            }
+            segment(out,w,start,t,end-t,values.data()+t);
+            t=end;
+        }
+    };
+    auto same=[](const Trace& a,const Trace& b) {
+        return !std::memcmp(a.rows.data(),b.rows.data(),a.rows.size()*sizeof(Novelty)) &&
+               !std::memcmp(a.visits.data(),b.visits.data(),a.visits.size()*sizeof(Visit));
+    };
+    const Weights w{.1f,.6f};
+    Trace whole, zero;
+    walk(whole,w,0,256); walk(zero,{},0,256);
+    for(int tile:{1,7,64,100}) { Trace t; walk(t,w,0,tile); assert(same(whole,t)); }
+    for(int cut:{1,70+hold,71+hold,second,second+100,n-1}) {
+        Trace t=whole;
+        std::fill(t.rows.begin()+cut,t.rows.end(),Novelty{1e9,5,5});
+        walk(t,w,cut,64);
+        assert(same(whole,t));
+    }
+    Trace drafted;                                        // a wrong draft ahead of every ID
+    drafted.rows.resize(n); drafted.visits.resize(n);
+    for(int i=0,age=0;i<n;++i) {
+        age=control.age(age,ids[i]);
+        const float wrong=-3;
+        segment(drafted,w,age,i,1,&values[i]);
+        if(i+1<n) segment(drafted,w,control.age(age,9),i+1,1,&wrong);
+    }
+    assert(same(whole,drafted));
+
+    // What the gate reads does not depend on its weights; at zero nothing is written.
+    assert(!std::memcmp(whole.rows.data(),zero.rows.data(),n*sizeof(Novelty)));
+    bool moved=false;
+    for(int i=0;i<n;++i) {
+        const Visit &a=whole.visits[i], &b=zero.visits[i];
+        assert(a.age==b.age && a.rel==b.rel && (a.flags&switched)==(b.flags&switched) && b.dose==(b.age ? 1.f : 0.f));
+        const float phi=a.flags&switched ? a.rel : -a.rel;
+        assert(!a.age || a.dose==1.f+amount(w,phi));
+        moved|=a.age && a.rel>0;
+    }
+    assert(moved && whole.visits[second+280].flags&switched); // the higher values
+    const Summary x=summarize(control,ids,whole.visits,0,n);
+    assert(!x.mismatched && x.rows==336+236);
+}
+
 int main() {
-    circuits(); grounding(); finishing(); openings();
+    circuits(); grounding(); finishing(); openings(); learning();
     steadiness(); rereading(); readiness(); hazards();
     selection(); persistence(); turning(); gate(); accounting(); exits(); witness();
     std::puts("NEMO_LOOP selection, one-pass identity, bound, exit corners and exposure accounting hold");

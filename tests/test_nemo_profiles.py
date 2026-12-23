@@ -35,7 +35,7 @@ class ProfileTests(HttpFixture):
                     self.parse(fields)
             digest.assert_not_called()
         for name, value in [('NEMO_PROFILE', 'off'), ('NEMO_STEER', str(self.vector)), ('NEMO_LOOP', 'replay'),
-                            ('NEMO_LOOP_EXIT', 'live')]:
+                            ('NEMO_LOOP_EXIT', 'live'), ('NEMO_LOOP_GATE', '0,0')]:
             with self.assertRaises(SystemExit):
                 self.parse({}, **{name: value})
         with self.assertRaises(SystemExit):
@@ -62,8 +62,9 @@ class ProfileTests(HttpFixture):
 import os, sys
 assert os.getenv('NEMO_PROFILE', 'off') == %r and os.getenv('NEMO_STEER') == %r
 loop, spec = os.getenv('NEMO_LOOP'), os.getenv('NEMO_LOOP_EXIT')
+shown = spec or os.getenv('NEMO_LOOP_GATE')
 print(('READY' if 'NEMO_PROFILE' not in os.environ else 'READY ' + os.environ['NEMO_PROFILE']) +
-      (' loop-' + loop if loop else '') + ('=' + spec if spec else ''), flush=True)
+      (' loop-' + loop if loop else '') + ('=' + shown if shown else ''), flush=True)
 for line in sys.stdin:
     cmd, *args = line.split()
     if cmd == 'Q': break
@@ -189,6 +190,23 @@ for line in sys.stdin:
         for env in bad:
             with self.subTest(env=env), patch.dict(os.environ, env), self.assertRaises(ValueError):
                 Engine('/nonexistent', self.model, 512, profile='t2', steering=steering)
+
+    def test_research_gate(self):
+        spaces = set()
+        for spec in ('0,0', '0.25,0', '0,-2.5e-1'):
+            with patch.dict(os.environ, NEMO_LOOP='gate', NEMO_LOOP_GATE=spec):
+                engine = self.start('t2')
+            self.assertTrue(engine.bind_space(bytes(32)))
+            spaces.add(engine._space)
+            self.assertEqual((engine.identity['loop'], engine.identity['loop_gate']), ('gate', spec))
+            loop = json.load(self.request(chat()))['timings']['loop']
+            self.assertEqual((len(loop), loop['rows']), (10, 9))
+        self.assertEqual(len(spaces), 3)
+        bad = [dict(NEMO_LOOP='gate'), dict(NEMO_LOOP_GATE='0,0'), dict(NEMO_LOOP='fixed', NEMO_LOOP_GATE='0,0')]
+        bad += [dict(NEMO_LOOP='gate', NEMO_LOOP_GATE=x) for x in ('', '0', 'zero', '0,0,0', '0,0\n', '0, 0', '0,' + '0' * 40)]
+        for env in bad:
+            with self.subTest(env=env), patch.dict(os.environ, env), self.assertRaises(ValueError):
+                Engine('/nonexistent', self.model, 512, profile='t2', steering=str(self.vector))
 
     def test_research_loop_fails_closed(self):
         from serve.nemo.chat import EngineError

@@ -44,9 +44,11 @@ struct Session : CommittedState, SpeculativeSlots {
     // second attention read elsewhere, ready changes only the THINK sampler, circuit
     // keeps it and repeats five later blocks, ground keeps it and rebalances attention
     // reads inside THINK, finish drops it for thoughts that follow through on work,
-    // outset extends T2 to some openings, the others replace it.
+    // outset extends T2 to some openings, gate adds a trained shift after its block,
+    // the others replace it.
     const loop::Mode loop_mode=loop::read(std::getenv("NEMO_LOOP"));
     const loop::Exit loop_exit=loop::read_exit(loop_mode,std::getenv("NEMO_LOOP_EXIT"));
+    const loop::Weights loop_weights=loop::read_weights(loop_mode,std::getenv("NEMO_LOOP_GATE"));
     std::string digest_recipe;
     void configure_depth(const ThinkTokens& ids) {
         if(trace || ids.open<0 || ids.close<0 || ids.tools<0)
@@ -63,15 +65,18 @@ struct Session : CommittedState, SpeculativeSlots {
             auto sha=snapshot::sha(delta.data(),sizeof(delta));
             if(sha.size()!=64) throw std::runtime_error("effort vector SHA failed");
             digest_recipe=t2 ? "12:12:2:1:0.5:steer:-1" : "12:12:1:0:0:steer:-1";
-            if(loop_mode!=loop::Mode::Off) digest_recipe=loop::recipe(loop_mode,loop_exit);
+            if(loop_mode==loop::Mode::Gate) digest_recipe=loop::recipe(loop_weights);
+            else if(loop_mode!=loop::Mode::Off) digest_recipe=loop::recipe(loop_mode,loop_exit);
             digest_recipe+=":route-ramp1:"+sha;
         }
         const bool probe=t2 && (loop_mode==loop::Mode::Off || loop_mode==loop::Mode::Fixed ||
                                 loop_mode==loop::Mode::Exit || loop_mode==loop::Mode::Memory ||
                                 loop_mode==loop::Mode::Deep || loop_mode==loop::Mode::Reread ||
                                 loop_mode==loop::Mode::Circuit || loop_mode==loop::Mode::Ground ||
+                                loop_mode==loop::Mode::Gate ||
                                 loop::carries(loop_mode) || loop::proposes(loop_mode));
         stages[1]->configure_depth(delta.data(),probe);
+        stages[1]->weights=loop_weights;
         stages[1]->configure_loop(loop::proposes(loop_mode) ? loop::Mode::Off : loop_mode,loop_exit,ctx);
     }
     int ctx;

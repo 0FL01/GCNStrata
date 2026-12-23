@@ -175,12 +175,17 @@ struct Stage {
     loop::Reread again;
     // Circuit only, tile scratch: the residual before and after the first pass.
     float *before=nullptr, *once=nullptr;
+    // Gate only. novelty is a cache of block 12 like effort; amounts is tile scratch, and
+    // so is fit, shared with Exit. Set weights before configure_loop.
+    loop::Weights weights;
+    loop::Novelty* novelty=nullptr;
+    float* amounts=nullptr;
     void configure_loop(loop::Mode mode,const loop::Exit& exit,int ctx) {
         if(mode==loop::Mode::Off) return;
         select();
         loop_mode=mode;
-        // Fixed, Exit, Memory, Deep, Reread, Circuit, Ground, Finish and Outset use T2's
-        // entry and first_out from configure_depth. Steady has no second visit.
+        // Fixed, Exit, Memory, Deep, Reread, Circuit, Ground, Finish, Outset and Gate use
+        // T2's entry and first_out from configure_depth. Steady has no second visit.
         if(mode==loop::Mode::Circuit) {
             before=global.alloc(tile_rows*wide);
             once=global.alloc(tile_rows*wide);
@@ -203,6 +208,11 @@ struct Stage {
         if(mode==loop::Mode::Steady) {
             effort=reinterpret_cast<loop::Effort*>(blocks.front()->l.cache(sizeof(loop::Effort)/sizeof(float)));
             doses=global.alloc(tile_rows);
+        }
+        if(mode==loop::Mode::Gate) {
+            novelty=reinterpret_cast<loop::Novelty*>(blocks.front()->l.cache(sizeof(loop::Novelty)/sizeof(float)));
+            amounts=global.alloc(tile_rows);
+            fit=global.alloc(size_t(tile_rows)*2*gdp_detail::nv);
         }
         if(mode==loop::Mode::Memory) {
             readout=global.alloc(tile_rows*width);
@@ -386,7 +396,7 @@ struct Stage {
         const bool held=loop_mode==loop::Mode::Fixed || readout, gated=loop_mode==loop::Mode::Exit;
         const bool deep=loop_mode==loop::Mode::Deep, steady=loop_mode==loop::Mode::Steady;
         const bool finish=loop_mode==loop::Mode::Finish, outset=loop_mode==loop::Mode::Outset;
-        const bool folds=loop::carries(loop_mode);
+        const bool folds=loop::carries(loop_mode), learns=novelty!=nullptr;
         if(folds && !work) throw std::runtime_error("missing phase of work");
         // Reread and Ground leave block 12 to shipped T2; their records are not
         // block 12's. So does Circuit.
@@ -437,7 +447,7 @@ struct Stage {
             }
             // Block::step records fork.ready on this stream after the probe
             // copy. finish joins the primary route before flush consumes it.
-            if(gated && late) b.gdp->fit=fit;
+            if((gated || learns) && late) b.gdp->fit=fit;
             if(late) b.mixed=readout; // null in every mode but Memory
             b.run(row,pos+t,count,stream,count==1?fork.get():nullptr,count==1?fused():nullptr);
             b.gdp->fit=nullptr;
@@ -451,13 +461,21 @@ struct Stage {
                 route_response<<<count*width/256,256,0,stream>>>(row,primary,probe,b.ffn->write,0.5f);
                 HIP_OK(hipGetLastError());
             }
+            if(learns) {
+                // Shipped T2's block is complete and flushed. Every row extends the sums.
+                if(late) gate_read<<<count,256,0,stream>>>(fit,amounts);
+                gate_follow<<<1,64,0,stream>>>(late ? start : 0,pos+t,count,weights,amounts,novelty,visits);
+                if(late && (weights.bias!=0.f || weights.recycled!=0.f))
+                    gate_write<<<count*wide/256,256,0,stream>>>(row,direction,start,amounts);
+                HIP_OK(hipGetLastError());
+            }
             if(visits && !rereads && !circles) {
                 if(late) {
                     if(gated) conditional_exit(row,pos+t,start,count);
                     else if(rest) {
                         loop_rest<<<(count+255)/256,256,0,stream>>>(start,count,visits+pos+t);
                         HIP_OK(hipGetLastError());
-                    } else if(!held && !deep && !folds && !steady) revisit(row,pos+t,start,count);
+                    } else if(!held && !deep && !folds && !steady && !learns) revisit(row,pos+t,start,count);
                 } else HIP_OK(hipMemsetAsync(visits+pos+t,0,size_t(count)*sizeof(loop::Visit),stream));
             }
             t=end;

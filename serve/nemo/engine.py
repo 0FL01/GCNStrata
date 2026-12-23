@@ -24,7 +24,7 @@ RAM_FIELDS = ('source', 'lcp', 'installed', 'computed', 'save_us', 'restore_us',
 # Research only (src/nemo/loop.hpp): ambient NEMO_LOOP on a standalone t2 process.
 # production_policy already rejects it for --config. Ratios are parts per million.
 LOOPS = ('shadow', 'replay', 'reroute', 'fixed', 'exit', 'memory', 'deep', 'steady', 'reread',
-         'ready', 'ready-shadow', 'circuit', 'ground', 'finish', 'outset')
+         'ready', 'ready-shadow', 'circuit', 'ground', 'finish', 'outset', 'gate')
 LOOP_FIELDS = ('rows', 'output_rows', 'open', 'capped', 'switched', 'mismatched',
                'rel_p50_ppm', 'rel_p90_ppm', 'dose_mean_ppm', 'switch_energy_ppm')
 EXIT_FIELDS = ('familiar_p10_ppm', 'familiar_p50_ppm', 'familiar_p90_ppm', 'familiar_head_ppm',
@@ -35,6 +35,8 @@ READY_FIELDS = ('think_draws', 'proposals', 'supported', 'accepted', 'after_supp
                 'compared', 'same_tool', 'same_action', 'second_pass_rows', 'second_pass_us')
 # NEMO_LOOP_EXIT, required by exit alone. Native parses the numbers; READY echoes it.
 EXIT_SPEC = re.compile(r'(?=.{1,80}\Z)(?:zero|live|witness|[0-9.e+-]+(?:,[0-9.e+-]+){7})')
+# NEMO_LOOP_GATE=bias,recycled likewise, required by gate alone.
+GATE_SPEC = re.compile(r'(?=.{3,40}\Z)[0-9.e+-]+,[0-9.e+-]+')
 # Below this common prefix a full P is cheap enough; above it, K sends only the
 # suffix with checksums of the kept prefix (verified natively, else STALE).
 DELTA_MIN_KEEP = 4096
@@ -67,7 +69,7 @@ class Engine:
     tokens can seed K; X abandons the pending suffix, not the native prefix.
     """
 
-    loop = loop_exit = None
+    loop = loop_exit = loop_gate = None
 
     def __init__(self, binary, model, ctx, *, profile='off', steering=None, decode_plan='stock'):
         if profile not in ('off', 't1', 't2', 't2-think') or (profile == 'off') != (steering is None):
@@ -89,6 +91,10 @@ class Engine:
         if ((self.loop == 'exit') != (self.loop_exit is not None) or
                 self.loop_exit is not None and not EXIT_SPEC.fullmatch(self.loop_exit)):
             raise ValueError('invalid research exit')
+        self.loop_gate = env.get('NEMO_LOOP_GATE')
+        if ((self.loop == 'gate') != (self.loop_gate is not None) or
+                self.loop_gate is not None and not GATE_SPEC.fullmatch(self.loop_gate)):
+            raise ValueError('invalid research gate')
         self.ram_enabled = bool(int(env.get('NEMO_RAM_MIB', '0')))
         for key in ('STRATA_API_KEY', 'NEMO_PROFILE', 'NEMO_STEER', 'NEMO_DECODE_PLAN'):
             env.pop(key, None)
@@ -121,7 +127,8 @@ class Engine:
 
     @property
     def _loop_name(self):
-        return self.loop if self.loop_exit is None else f'{self.loop}={self.loop_exit}'
+        spec = self.loop_gate if self.loop_exit is None else self.loop_exit
+        return self.loop if spec is None else f'{self.loop}={spec}'
 
     @property
     def identity(self):
@@ -136,6 +143,8 @@ class Engine:
             identity['loop'] = self.loop
         if self.loop_exit is not None:
             identity['loop_exit'] = self.loop_exit
+        if self.loop_gate is not None:
+            identity['loop_gate'] = self.loop_gate
         return identity
 
     def _reset_prompt(self):

@@ -173,6 +173,27 @@ describe openings: `rows` counts the changed rows, `capped` opening rows left al
 `dose_mean_ppm` are those of `fixed` over `rows`. `mismatched` also covers late THINK.
 None of these measures whether a thought took a better course.
 
+`NEMO_LOOP=gate` is shipped `t2` plus a trained amount of the effort vector, added after
+block 12 on every THINK row past the 64-ID hold: `u = clip(bias + recycled*phi, -1, 1)`
+shifts, on `t2`'s ramp. Later blocks see close to stock MAX at `u=-1` and about twice
+`t2`'s shift at 1. `phi`, between -1 and 1, says how much better block 12's own memory
+predicted the last 64 IDs than the THINK before them; positive means the thought is
+writing what it already holds. It requires `NEMO_LOOP_GATE=bias,recycled`, which READY
+echoes and which is part of the RAM namespace. At `0,0` nothing is written: the IDs and
+the draft state must equal `t2` (compare `J`; `D` also covers the three FP64 sums per
+position behind `phi`). In `L`, `rel_*` is `|phi|`, `switched` counts rows with positive
+`phi`, `dose_mean_ppm` is the mean of `1+u` and `capped` counts rows at a bound; `rel_*`
+and `switched` must not change with the weights on the same IDs.
+
+The weights are fitted, not chosen. With `NEMO_STATE_TEST=1` and MTP, `E 1` reports the
+last prompt and scores the following ones (`E 0` stops): `CREDIT thoughts us`, then per
+thought ` | from rows acts think act`, its position, the IDs drawn inside it and in the
+action after it, and their surprise in thousandths of a nat. Send `R` first, so that no
+part of the tape is reused. Score each recorded run of shipped `t2` at `0,0` and at
+±0.25 of either weight, add its graded outcome, and pass all runs to
+[gate_fit.py](../../tools/nemo_bench/gate_fit.py). It rejects tapes that shipped `t2` at
+temperature 1 did not generate and keeps the weights without consistent evidence.
+
 `NEMO_LOOP=ready` leaves the target exactly shipped `t2` and changes the sampler
 inside THINK ([src/nemo/proposal.hpp](../../src/nemo/proposal.hpp)). When the
 stock draw goes on thinking, a second independent draw is taken from the same

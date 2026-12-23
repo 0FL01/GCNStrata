@@ -35,6 +35,33 @@ __global__ void effort_read(const float* r,const float* delta,float size2,float*
 __global__ void effort_follow(int age,int pos,int n,float* values,loop::Effort* rows,loop::Visit* visits) {
     if(!threadIdx.x) loop::follow(age,pos,n,values,rows,visits);
 }
+// NEMO_LOOP=gate: how much of each row's GDP values the memory predicted, from recall's
+// fit. One CTA per row; the same reduction as exit_gate's.
+__global__ void gate_read(const float* fit,float* out) {
+    constexpr int rows=gdp_detail::nv;
+    static_assert(rows==6*256);
+    __shared__ float part[2][4];
+    const int t=threadIdx.x, row=blockIdx.x;
+    fit+=size_t(row)*2*rows;
+    float miss=0, total=0;
+    for(int j=0;j<6;++j) { miss+=fit[2*(j*256+t)]; total+=fit[2*(j*256+t)+1]; }
+    miss=moe_detail::sum_wave(miss); total=moe_detail::sum_wave(total);
+    if(!(t&63)) { part[0][t>>6]=miss; part[1][t>>6]=total; }
+    __syncthreads();
+    if(!t) out[row]=loop::familiar((part[0][0]+part[0][1])+(part[0][2]+part[0][3]),
+                                   (part[1][0]+part[1][1])+(part[1][2]+part[1][3]));
+}
+// One thread for the whole segment, like effort_follow.
+__global__ void gate_follow(int age,int pos,int n,loop::Weights w,float* values,loop::Novelty* rows,loop::Visit* visits) {
+    if(!threadIdx.x) loop::learned(age,pos,n,w,values,rows,visits);
+}
+// After the finished block. An amount of zero leaves the residual bits alone.
+__global__ void gate_write(float* r,const float* delta,int age,const float* amounts) {
+    const int i=blockIdx.x*256+threadIdx.x, row=i/wide;
+    const float u=amounts[row]*loop::ramp(age+row);
+    if(u==0.f) return;
+    r[i]+=u*delta[i%wide];
+}
 // Condition the correction on expert sensitivity to effort. Apply only
 // the difference in writes, never a second retain or shared-FFN update.
 __global__ void route_response(float* r,const float* primary,const float* probe,const float* write,float gain) {
