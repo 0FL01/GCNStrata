@@ -1405,11 +1405,14 @@ static void firming() {
     assert(all[3].from==26 && all[3].rows==1);
 }
 
-// Broad: two softmaxes joined by their weights are the softmax of the union.
+// Broad: two softmaxes joined by their weights are the softmax of the union, and only long
+// thoughts that open on a large batch of results are widened. 6 ends a user block, 8 a result.
+struct Batches : Ids {
+    Work work(const Work& parent,int age,int id) const { return ingest(parent,age,id,3,4,8); }
+};
 static void broadening() {
-    assert(recipe(Mode::Broad)=="12:12:2:1:0.5:broad1:14,19:4096:steer:-1");
-    assert(!carries(Mode::Broad) && !samples(Mode::Broad));
-    assert(!widens(2*reads-1) && widens(2*reads));
+    assert(recipe(Mode::Broad)=="12:12:2:1:0.5:broad2:14,19:4096:8192:2048:steer:-1");
+    assert(carries(Mode::Broad) && !opens(Mode::Broad) && !samples(Mode::Broad));
 
     struct Read { float peak, sum; double out; };
     auto attend=[](const std::vector<float>& logit,const std::vector<float>& value,int from,int to) {
@@ -1438,17 +1441,67 @@ static void broadening() {
         if(lead==-300.f) assert(share==1.f);
     }
 
-    // Records cover every THINK row from the first. 1 opens, 3 closes.
-    const std::vector<int> ids{9,9,1,9,9,3,4,9,2};
-    std::vector<Visit> visits(ids.size(),Visit{0,0,0.f,0.f});
-    visits[2]={1,capped,0.f,0.f};
-    visits[3]={2,0,.25f,.125f};
-    visits[4]={3,switched,.75f,.25f};
-    const auto x=summarize(Ids{},ids,visits,0,4,0);
-    assert(x.rows==3 && x.output==1 && x.open==2 && x.capped==1 && x.switched==1 && !x.mismatched);
-    assert(x.rel_p50==250000 && x.dose==125000);
-    visits[3].age=0;
-    assert(summarize(Ids{},ids,visits,0,4,0).mismatched==1);
+    // Both limits, to the ID: the size of the batch and the growth since.
+    const Batches ids{};
+    auto opened=[&](int size,int gap) {
+        Work w;
+        for(int i=1;i<size;++i) w=ids.work(w,0,9);
+        w=ids.work(w,0,8);
+        for(int i=0;i<gap;++i) w=ids.work(w,0,9);
+        return ids.work(w,1,1).exposed;
+    };
+    assert(opened(bulk,0) && opened(bulk,bulk-1) && !opened(bulk-1,0) && !opened(bulk,bulk));
+
+    std::vector<int> all, starts;
+    auto put=[&](int id,int count=1) { all.insert(all.end(),count,id); };
+    auto result=[&](int count) { put(9,count-1); put(8); };
+    auto done=[&] { put(9,2); put(2); };                  // the client's own turn
+    auto user=[&](int count=6) { put(9,count-1); put(6); };
+    auto turn=[&](int thought) { starts.push_back(int(all.size())); put(1); put(9,thought-1); put(3); put(4); put(9,19); put(2); };
+    user();                                      turn(3000); // the request
+    for(int i=0;i<6;++i) result(1400);
+    done(); user();                              turn(3000); // six results, exposed
+    result(300); done(); user();                 turn(2048); // exposed, but short
+    result(300); done(); user();                 turn(2200); // exposed
+    result(300); done(); user();                 turn(3000); // 8250 IDs since
+    result(5000); done(); user();                turn(10);
+    result(5000); done(); user();                turn(2100); // two turns of the model's, no batch
+    user(9000);                                  turn(2100); // a long request is none either
+    result(4200); done(); result(4200); user();  turn(2100); // the client's turn ends nothing
+    const std::vector<bool> expected{0,1,1,1,0,0,0,0,1};
+    const int total=int(all.size());
+    std::vector<int> ages;
+    std::vector<Work> works;
+    for(int i=0;i<total;++i) {
+        ages.push_back(ids.age(i ? ages[i-1] : 0,all[i]));
+        works.push_back(ids.work(i ? works[i-1] : Work{},ages[i],all[i]));
+    }
+    assert(starts.size()==expected.size());
+    for(size_t k=0;k<starts.size();++k) assert(works[starts[k]].exposed==expected[k]);
+
+    // Tiles and restored prefixes give the same rows; everything else has none.
+    auto walk=[&](int from,int tile) {
+        std::vector<Visit> out(total,Visit{0,0,0.f,0.f});
+        for(int at=from;at<total;at+=tile)
+            for(const auto& x:exposures(ids,all.data()+at,std::min(tile,total-at),at ? ages[at-1] : 0,at ? works[at-1] : Work{}))
+                for(int i=0;i<x.count;++i) out[at+x.at+i]={x.age+i,i%2 ? switched : 0,.25f,.125f};
+        return out;
+    };
+    auto visits=walk(0,total);
+    for(int i=0;i<total;++i) assert(visits[i].age==(widened(ages[i],works[i]) ? ages[i] : 0));
+    for(int tile:{1,7,64,1000}) for(int from:{0,starts[1]-1,starts[1]+onset,starts[1]+2500,starts[8]}) {
+        const auto v=walk(from,tile);
+        for(int i=from;i<total;++i) assert(v[i].age==visits[i].age);
+    }
+    const Summary x=summarize_broad(ids,all,visits,0,total);
+    assert(x.rows==952+152+52 && x.open==x.rows && x.switched==x.rows/2 && !x.output && !x.mismatched);
+    assert(x.capped==952+952+52+52 && x.rel_p50==250000 && x.dose==125000);
+    const int from=starts[1]+onset+100;                   // the choice comes from the reused prefix
+    const Summary y=summarize_broad(ids,all,std::vector<Visit>(visits.begin()+from,visits.end()),from,from);
+    assert(!y.mismatched && y.rows==x.rows-100 && y.output==y.rows);
+    visits[starts[1]+onset].flags=capped;                 // marked, but never read twice
+    visits[starts[0]+onset].age=onset+1;                  // and one that should have been left alone
+    assert(summarize_broad(ids,all,visits,0,total).mismatched==2);
 }
 
 int main() {

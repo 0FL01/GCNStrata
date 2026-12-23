@@ -86,14 +86,13 @@ __global__ __launch_bounds__(64) void weigh(const float* partial, float* mass) {
     }
 }
 
-// Each head's softmax over both selections, from the two separate ones. n is the causal
-// length of the first query; a row without a second selection of its own keeps its bits.
+// Each head's softmax over both selections, from the two separate ones. The context of
+// every row here holds more than two of them (loop::bulk).
 __global__ __launch_bounds__(256) void widen(float* out, const float* again, const float* first,
-                                             const float* second, loop::Visit* visits, int n) {
+                                             const float* second, loop::Visit* visits) {
     static_assert(dim == 256);
     __shared__ float size[4], moved[4];
     const int t = threadIdx.x, row = blockIdx.x;
-    if (!loop::widens(n+row)) return;
     out += row*heads*dim;
     again += row*heads*dim;
     first += row*heads*2;

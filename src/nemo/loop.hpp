@@ -68,14 +68,15 @@ namespace nemo::loop {
 //          reasoning before it, so the reading need not wait for ID 2048 (see compared).
 // Firm:    shipped T2 as the target, unchanged. Outside THINK an ID is drawn twice and the
 //          more probable one stands: see firm.hpp.
-// Broad:   shipped T2, and inside THINK blocks 14 and 19 attend to twice as many rows, as
-//          far as the model itself gives weight to the added ones (see left_out).
+// Broad:   shipped T2, and where a long thought opened on a large batch of tool results (see
+//          ingest), blocks 14 and 19 attend to twice as many rows, as far as the model
+//          itself gives weight to the added ones (see left_out).
 enum class Mode { Off, Shadow, Replay, Reroute, Fixed, Exit, Memory, Deep, Steady, Reread, Ready, ReadyShadow, Circuit,
                   Ground, Finish, Outset, Adrift, Returns, Renew, Retrace, Firm, Broad };
 inline bool proposes(Mode mode) { return mode==Mode::Ready || mode==Mode::ReadyShadow; }
 inline bool samples(Mode mode) { return proposes(mode) || mode==Mode::Firm; } // the stages run shipped T2
 inline bool opens(Mode mode) { return mode==Mode::Outset || mode==Mode::Returns; } // one treatment, two folds
-inline bool carries(Mode mode) { return mode==Mode::Finish || opens(mode); } // folds Work
+inline bool carries(Mode mode) { return mode==Mode::Finish || mode==Mode::Broad || opens(mode); } // folds Work
 inline const char* label(Mode mode) {
     switch(mode) {
         case Mode::Shadow: return "shadow";
@@ -179,12 +180,15 @@ inline bool shallow(int age) { return age>hold && age<=onset; }
 // not know whether the work succeeded, nor what any ID says.
 // Host only, a fold over committed IDs like the THINK age: nothing to save or restore.
 constexpr int substantial=512, reach=16384;
+constexpr int bulk=8192;                 // Broad, see ingest
 struct Work {
     int size=-1;                         // IDs of the action being written, -1 outside one
     int read=reach;                      // IDs brought in since the last substantial one
     bool through=false;
     bool seen=false, tried=false;        // Outset's, which uses only these and size
-    bool own=false;                      // Returns: a thought or a call since the last EOS
+    bool own=false;                      // Returns, Broad: a thought or a call since the last EOS
+    int inflow=0, since=bulk;            // Broad's, both up to bulk: IDs brought in since the
+    bool exposed=false;                  // model's last turn, IDs since a batch; this thought
 };
 // age is id's own. An action that [THINK] interrupts before EOS does not count.
 inline Work attend(Work w,int age,int id,int close,int tools) {
@@ -239,6 +243,30 @@ inline Work returned(Work w,int age,int id,int close,int tools,int result,int us
     w.own=id!=2 && (w.own || age>0 || id==close || id==tools);
     return begin(w,age,id,close,tools,result,user);
 }
+
+// Broad. A batch is everything brought in since the model's own last turn, up to the end of
+// a tool result, once that is bulk IDs: one large result or several smaller ones. As for
+// Returns, a turn with neither a thought nor a call is the client's and ends nothing, and
+// text without a result behind it, such as a meter or a request, is no batch.
+// A thought is exposed if it opens before the context has grown by another bulk IDs since
+// the batch, whoever wrote them. That is fixed by its opening ID. Its first onset IDs are
+// shipped T2 all the same, so a short thought never differs; only where the model keeps an
+// exposed thought open past them is a row widened. Nothing counts turns or knows a tool.
+inline Work ingest(Work w,int age,int id,int close,int tools,int result) {
+    if(age==1) w.exposed=w.since<bulk;
+    if(w.since<bulk) ++w.since;
+    if(id==2) {
+        if(w.own) w.inflow=0;
+        w.own=false;
+        return w;
+    }
+    w.own=w.own || age>0 || id==close || id==tools;
+    if(w.own) return w;
+    if(w.inflow<bulk) ++w.inflow;
+    if(id==result && w.inflow==bulk) w.since=0;
+    return w;
+}
+inline bool widened(int age,const Work& w) { return age>onset && w.exposed; }
 
 // Steady. The effort vector s is low minus max effort, so x = r.s/|s|^2 is a
 // calibrated reading of the residual r that enters block 12: one unit is the
@@ -449,6 +477,21 @@ std::vector<Segment> segments(const Ids& ids,const int* tokens,int n,int& age,bo
     }
     return out;
 }
+// Broad: the widened rows of a tile. age and work belong to the parent of the first one.
+template<class Ids>
+std::vector<Segment> exposures(const Ids& ids,const int* tokens,int n,int age,Work work) {
+    std::vector<Segment> out;
+    bool joined=false; // between two thoughts there is always an opening row, which is none
+    for(int i=0;i<n;++i) {
+        age=ids.age(age,tokens[i]);
+        work=ids.work(work,age,tokens[i]);
+        const bool now=widened(age,work);
+        if(now && joined) ++out.back().count;
+        else if(now) out.push_back({i,1,age});
+        joined=now;
+    }
+    return out;
+}
 // What the attention blocks of a stage need; runs are the asking rows of the tile.
 struct Reread {
     int* known=nullptr;
@@ -464,13 +507,13 @@ struct Reread {
 // gone for that query, however much weight attention itself would have given it. So take the
 // next 2048 by the same scores, attend to them alike, and make one softmax of the two:
 //   out = first + share*(second-first),  share = weight of the second / weight of both
-// This is what a cut at 4096 would have returned, up to rounding. Nothing is preferred, no
-// row loses its place to another kind of row, and no size, tool or turn is looked for: where
-// the first 2048 already hold all the weight, share is 0 and the read stays shipped T2's.
-// So share is both the gate and the measure of whether the cut costs anything. It does not
-// say that the added rows are useful, and the model was trained with the cut in place.
-// THINK rows only, and only where the context holds two full selections.
-NEMO_LOOP_FN inline bool widens(int n) { return n>=2*reads; }
+// This is what a cut at 4096 would have returned, up to rounding. Nothing is preferred and no
+// row loses its place to another kind of row: where the first 2048 already hold all the
+// weight, share is 0 and the read stays shipped T2's. So share also measures whether the
+// cut costs anything. It does not say that the added rows are useful, and the model was
+// trained with the cut in place. Only widened() rows ask; behind a batch there are always
+// two full selections.
+static_assert(bulk>=2*reads);
 // Each read by its largest logit and its sum of exp(logit-largest).
 NEMO_LOOP_FN inline float left_out(float peak,float sum,float next_peak,float next_sum) {
     const float top=peak>next_peak ? peak : next_peak;
@@ -716,7 +759,8 @@ inline std::string recipe(Mode mode,const Exit& exit={}) {
                                    std::to_string(circuit_last)+":steer:-1";
     if(mode==Mode::Renew) return "12:12:2:1:0.5:renew1:14,19:2048:0.5:steer:-1";
     if(mode==Mode::Ground) return "12:12:2:1:0.5:ground1:14,19:0.5:steer:-1";
-    if(mode==Mode::Broad) return "12:12:2:1:0.5:broad1:14,19:"+std::to_string(2*reads)+":steer:-1";
+    if(mode==Mode::Broad) return "12:12:2:1:0.5:broad2:14,19:"+std::to_string(2*reads)+":"+
+                                 std::to_string(bulk)+":"+std::to_string(onset)+":steer:-1";
     if(mode==Mode::Finish) return "12:12:2:1:0.5:finish1:"+std::to_string(substantial)+":"+
                                   std::to_string(reach)+":steer:-1";
     if(mode==Mode::Outset) return "12:12:2:1:0.5:outset1:"+std::to_string(hold)+":"+
@@ -738,10 +782,7 @@ struct Summary {
     long rel_p50=0, rel_p90=0, dose=0;   // rel quantiles, mean dose (zero rows included)
     long switch_energy=0;                // share of sum(rel^2) on switched rows
 };
-// Rows up to age untouched have no record: hold for the block-12 modes, 0 for Circuit and
-// Broad. Broad: rel = share, the mean over heads, dose = |written|/|first read|, each the
-// larger of the two blocks'; capped = no second read, switched = a head gave the added rows
-// more weight than the first 2048.
+// Rows up to age untouched have no record: hold for the block-12 modes, 0 for Circuit.
 template<class Ids>
 Summary summarize(const Ids& ids,const std::vector<int>& tokens,const std::vector<Visit>& visits,int reused,int prompt,
                   int untouched=hold) {
@@ -915,6 +956,47 @@ Summary summarize_outset(const Ids& ids,const std::vector<int>& tokens,const std
         out.output+=i>=prompt;
         out.open+=v.dose>0;
         out.switched+=age==1;
+        rel.push_back(v.rel);
+        dose+=v.dose;
+    }
+    if(rel.empty()) return out;
+    std::sort(rel.begin(),rel.end());
+    auto ppm=[](double x) { return long(x*1e6+.5); };
+    out.rel_p50=ppm(rel[(rel.size()-1)/2]);
+    out.rel_p90=ppm(rel[(rel.size()-1)*9/10]);
+    out.dose=ppm(dose/rel.size());
+    return out;
+}
+
+// Broad, over the widened rows; no other row has a record. rel = share, the mean over heads,
+// dose = |written|/|first read|, each the larger of the two blocks'. In the summary:
+//   capped      rows past onset left alone, because their thought is not exposed
+//   switched    a head gave the added rows more weight than the first 2048
+//   mismatched  also a widened row that no block has read twice
+template<class Ids>
+Summary summarize_broad(const Ids& ids,const std::vector<int>& tokens,const std::vector<Visit>& visits,int reused,int prompt) {
+    if(reused<0 || reused>prompt || size_t(prompt)>tokens.size() || visits.size()!=tokens.size()-reused)
+        throw std::runtime_error("invalid loop range");
+    Summary out;
+    std::vector<float> rel;
+    double dose=0;
+    int age=0;
+    Work work;
+    for(int i=0;i<int(tokens.size());++i) {
+        age=ids.age(age,tokens[i]);
+        work=ids.work(work,age,tokens[i]);
+        if(i<reused) continue;
+        const Visit& v=visits[i-reused];
+        const bool on=widened(age,work);
+        if(v.age!=(on ? age : 0) || (v.flags&capped) || !std::isfinite(v.rel) || !std::isfinite(v.dose)) {
+            ++out.mismatched;
+            continue;
+        }
+        if(!on) { out.capped+=age>onset; continue; }
+        ++out.rows;
+        out.output+=i>=prompt;
+        out.open+=v.dose>0;
+        out.switched+=bool(v.flags&switched);
         rel.push_back(v.rel);
         dose+=v.dose;
     }

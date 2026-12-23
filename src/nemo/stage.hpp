@@ -250,8 +250,17 @@ struct Stage {
             }
         }
     }
-    void mark(const int* tokens,int pos,int n,int age) {
+    void mark(const int* tokens,int pos,int n,int age,const loop::Work* work) {
         again.runs.clear();
+        if(again.broad) {
+            // Without an exposed row nothing else is launched: this tile is shipped T2's.
+            HIP_OK(hipMemsetAsync(visits+pos,0,size_t(n)*sizeof(loop::Visit),stream));
+            again.runs=loop::exposures(global.model.think,tokens,n,age,*work);
+            for(const auto& x:again.runs)
+                mark_rows<<<(x.count+255)/256,256,0,stream>>>(x.age,pos+x.at,x.count,nullptr,visits,true);
+            HIP_OK(hipGetLastError());
+            return;
+        }
         for(const auto& x:loop::segments(global.model.think,tokens,n,age,again.thinking)) {
             mark_rows<<<(x.count+255)/256,256,0,stream>>>(x.age,pos+x.at,x.count,again.known,visits,again.thinking);
             if(loop::asks(x.age,again.thinking)) again.runs.push_back(x);
@@ -442,7 +451,7 @@ struct Stage {
     // before the primary overwrites their scratch. No additional GDP write.
     // Only split this block: downstream DSA still receives the whole tile.
     // work belongs to the parent of the first row like age, and leaves as the last
-    // row's. Finish, Outset and Returns only.
+    // row's. Finish, Outset, Returns and Broad only.
     int adapt(const int* tokens,int pos,int n,int age,loop::Work* work) {
         const auto& controls=global.model.think;
         auto& b=*blocks.front();
@@ -456,7 +465,7 @@ struct Stage {
         // block 12's. So does Circuit.
         const bool rereads=again.visits!=nullptr, circles=once!=nullptr;
         const int parent=age;
-        if(rereads) mark(tokens,pos,n,age);
+        if(rereads) mark(tokens,pos,n,age,work); // before the loop moves work on
         for(int t=0;t<n;) {
             age=controls.age(age,tokens[t]);
             const int start=age;
@@ -517,7 +526,7 @@ struct Stage {
                 if(held) held_probe(pos+t,start,count);
                 const float* primary=held ? first_out : route;
                 const float* probe=held ? route : first_out;
-                if(deep || folds) loop_response<<<count,256,0,stream>>>(primary,probe,start,0.5f,visits+pos+t);
+                if(deep || (folds && !rereads)) loop_response<<<count,256,0,stream>>>(primary,probe,start,0.5f,visits+pos+t);
                 route_response<<<count*width/256,256,0,stream>>>(row,primary,probe,b.ffn->write,0.5f);
                 HIP_OK(hipGetLastError());
             }

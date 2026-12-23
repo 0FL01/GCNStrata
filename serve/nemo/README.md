@@ -247,19 +247,27 @@ counts, not a score for empty strata. Compare raw readings too: a signal lost to
 clipping is not evidence for the applied gate. Repeated ages are not independent.
 This tests prediction, not whether steering helps.
 
-`NEMO_LOOP=broad` is shipped `t2` with a wider sparse read inside THINK. Attention keeps the
-2048 rows that a separate index scores highest; one large tool result can hold several times
-as many. At blocks 14 and 19 a THINK row also attends to the next 2048 by the same scores,
-and the two reads are joined by the model's own attention weights, as one cut at 4096 would
-have done. Nothing is withheld or preferred, and no size, turn or tool is looked for: where
-the first rows hold all the weight, the read is `t2`'s. It starts at 4096 rows of context and
-keeps no state. Until then the draft state must equal `t2` (compare `J`). In the `L` fields `rows` are
-all THINK rows, `capped` those without a second read, `rel_*` the share of attention weight
-on the added rows (the mean over heads, the larger of the two blocks'), `dose_mean_ppm` the
-mean relative change of the read, and `switched` rows where some head gave the added rows
-more than half. A small share means that the cut costs these blocks nothing; a large one
-does not show that the added rows help. To measure one recorded thought, `P` its prompt,
-then append the thought and read `L`.
+`NEMO_LOOP=broad` is shipped `t2` with a wider sparse read in long thoughts about large tool
+output. Attention keeps the 2048 rows that a separate index scores highest; a batch of
+results can hold several times as many. At blocks 14 and 19 a widened row also attends to
+the next 2048 by the same scores, and the two reads are joined by the model's own attention
+weights, as one cut at 4096 would have done.
+
+A batch is at least 8192 IDs brought in since the model's own last turn, up to the end of a
+tool result; an assistant turn with neither THINK nor a call is the client's and ends
+nothing. A thought is exposed if it opens before the context has grown by another 8192 IDs.
+Only its rows past ID 2048 are widened. All other rows, short thoughts included, run `t2`'s
+kernels alone. The choice is a fold over committed IDs on the host, so there is no new state
+to save, and turns, tool names, text and time are not looked at.
+
+Until a row is widened the draft state must equal `t2` (compare `J`). In the `L` fields
+`rows` are the widened rows, `capped` rows past ID 2048 of thoughts that are not exposed,
+`rel_*` the share of attention weight on the added rows (the mean over heads, the larger of
+the two blocks'), `dose_mean_ppm` the mean relative change of the read, `switched` rows where
+some head gave the added rows more than half. `mismatched` includes widened rows that were
+not read twice; `switch_energy_ppm` is 0. A small share means that the cut costs these blocks
+nothing; a large one does not show that the added rows help. To measure without sampling, `P` the
+prompt with the batch, append a thought of more than 2048 IDs and read `L`.
 
 `NEMO_LOOP=ready` leaves the target exactly shipped `t2` and changes the sampler
 inside THINK ([src/nemo/proposal.hpp](../../src/nemo/proposal.hpp)). When the

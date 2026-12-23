@@ -44,7 +44,8 @@ struct Session : CommittedState, SpeculativeSlots {
     // second attention read elsewhere, ready changes only the THINK sampler and firm
     // only the one outside THINK, circuit
     // keeps it and repeats five later blocks, ground keeps it and rebalances attention
-    // reads inside THINK, broad keeps it and widens them, finish drops it for thoughts that follow through on work,
+    // reads inside THINK, broad keeps it and widens them in long thoughts about large
+    // tool results, finish drops it for thoughts that follow through on work,
     // outset and outset-returns extend T2 to some openings, adrift and retrace keep it and
     // enlarge T1's shift, the others replace it.
     const loop::Mode loop_mode=loop::read(std::getenv("NEMO_LOOP"));
@@ -73,7 +74,7 @@ struct Session : CommittedState, SpeculativeSlots {
                                 loop_mode==loop::Mode::Deep || loop_mode==loop::Mode::Reread ||
                                 loop_mode==loop::Mode::Circuit || loop_mode==loop::Mode::Ground ||
                                 loop_mode==loop::Mode::Adrift || loop_mode==loop::Mode::Renew ||
-                                loop_mode==loop::Mode::Retrace || loop_mode==loop::Mode::Broad ||
+                                loop_mode==loop::Mode::Retrace ||
                                 loop::carries(loop_mode) || loop::samples(loop_mode));
         stages[1]->configure_depth(delta.data(),probe);
         stages[1]->configure_loop(loop::samples(loop_mode) ? loop::Mode::Off : loop_mode,loop_exit,ctx);
@@ -134,6 +135,11 @@ struct Session : CommittedState, SpeculativeSlots {
             if(tool_end<0 || inst_end<0) throw std::runtime_error("NEMO_LOOP=outset requires block controls");
             m.think.result=tool_end;
             m.think.user=inst_end;
+        }
+        if(loop_mode==loop::Mode::Broad) {
+            if(tool_end<0) throw std::runtime_error("NEMO_LOOP=broad requires block controls");
+            m.think.result=tool_end;
+            m.think.ingests=true;
         }
         if(profile!=Profile::Off) configure_depth(m.think);
         if (!split) {

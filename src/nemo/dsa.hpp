@@ -881,7 +881,7 @@ struct BasicDSA {
         using namespace dsa_detail;
         select_rows(index, iquery, weights, scores, bins, cuts, ids, pos+1, rows, s, decode, nullptr, nullptr, ids);
         attend_rows(query, cache, ids, second, pos+1, rows, parts, available, s, second_mass);
-        widen<<<rows,256,0,s>>>(out, second, first_mass, second_mass, again->visits+pos, pos+1);
+        widen<<<rows,256,0,s>>>(out, second, first_mass, second_mass, again->visits+pos);
         HIP_OK(hipGetLastError());
     }
 
