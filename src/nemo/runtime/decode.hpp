@@ -22,7 +22,9 @@ inline void Session::decode(int id,bool ranked) {
     // Only the verified ID and its direct child can enter stage 1 here.
     // Even on a sibling win the rejected primary is not the child's parent.
     const int parent=think_phase();
+    const loop::Work before=work; // of the same prefix as parent
     const int child=profile!=Profile::Off ? stages[1]->global.model.think.age(parent,id) : 0;
+    const loop::Work after=loop_mode==loop::Mode::Finish ? stages[1]->global.model.think.work(before,child,id) : before;
     const bool hit=tentative>=0 && tentative==id;
     if (tentative>=0 && !std::exchange(observed,false)) draft->observe(hit);
     const int next=tentative2; // in flight at pos+1 (stage 0 done) when hit
@@ -36,8 +38,9 @@ inline void Session::decode(int id,bool ranked) {
         stages[d]->select();
         if (spec) stages[d]->speculate();
         else if (!stages[d]->clean()) throw std::runtime_error("verified token over speculative banks");
+        loop::Work state=position==pos ? before : after;
         stages[d]->step(&token,position,1,d?slot_edge(d-1,position):nullptr,
-                        d==3?previous+width:slot_edge(d,position),true,position==pos?parent:child);
+                        d==3?previous+width:slot_edge(d,position),true,position==pos?parent:child,&state);
         if (spec) stages[d]->settle();
     };
     const bool speculate=pos+2<ctx;

@@ -16,6 +16,10 @@ struct ThinkTokens {
         if(acts) return loop::acting(parent,id,open,close,tools);
         return id==open ? 1 : active(parent!=0,id) ? parent+1 : 0;
     }
+    // NEMO_LOOP=finish. age is id's own, from the function above.
+    loop::Work work(const loop::Work& parent,int age,int id) const {
+        return loop::attend(parent,age,id,close,tools);
+    }
     bool active(bool parent,int id) const {
         return id==open || (parent && id!=close && id!=tools && id!=2);
     }

@@ -12,6 +12,7 @@ struct Ids {
         if(id==1) return 1;
         return parent && id!=2 && id!=3 && id!=4 ? parent+1 : 0;
     }
+    Work work(const Work& parent,int age,int id) const { return attend(parent,age,id,3,4); }
 };
 template<class F> static bool throws(F f) {
     try { f(); } catch(const std::runtime_error&) { return true; }
@@ -21,7 +22,8 @@ template<class F> static bool throws(F f) {
 static void selection() {
     assert(read(nullptr)==Mode::Off);
     for(Mode m:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Deep,Mode::Steady,
-                Mode::Reread,Mode::Ready,Mode::ReadyShadow,Mode::Circuit,Mode::Ground})
+                Mode::Reread,Mode::Ready,Mode::ReadyShadow,Mode::Circuit,Mode::Ground,
+                Mode::Finish})
         assert(read(label(m))==m);
     assert(read("fixed")==Mode::Fixed);
     for(const char* bad:{"","off","1","Replay","replay "}) assert(throws([&]{ read(bad); }));
@@ -768,8 +770,103 @@ static void grounding() {
     assert(throws([&]{ report(n+1); }));
 }
 
+static void finishing() {
+    assert(recipe(Mode::Finish)=="12:12:2:1:0.5:finish1:512:16384:steer:-1" && !proposes(Mode::Finish));
+    const Ids ids{};
+    std::vector<int> all, starts, lengths;
+    auto put=[&](int id,int n=1) { all.insert(all.end(),n,id); };
+    auto think=[&](int n) { starts.push_back(int(all.size())); lengths.push_back(n); put(1); put(9,n-1); put(3); };
+    auto act=[&](int n) { put(4); put(9,n-1); put(2); };  // n IDs before EOS
+    auto read=[&](int n) { put(9,n); };                   // results, users and meters alike
+    read(3000);
+    think(100); act(100);  read(5000);                    // much text, but not the model's
+    think(200); act(2498); read(300);                     // the first attempt
+    think(150); act(80);   read(400);
+    think(90);  act(511);  read(50);
+    think(80);  act(512);  read(300);                     // the second
+    think(300); act(60);   read(16000);
+    think(100); act(60);   read(reach-16300);             // the last ID of the reach
+    think(100); act(900);  read(10);                      // one attempt at something else
+    think(100); act(600);  read(10);
+    think(100); act(5);
+    const std::vector<bool> expected{0,0,0,0,0,1,1,0,0,1};
+    const int n=int(all.size());
+
+    std::vector<int> ages;
+    std::vector<Work> works;
+    for(int i=0;i<n;++i) {
+        ages.push_back(ids.age(i ? ages[i-1] : 0,all[i]));
+        works.push_back(ids.work(i ? works[i-1] : Work{},ages[i],all[i]));
+    }
+    for(size_t k=0;k<starts.size();++k)                   // one choice from the opening ID on
+        for(int i=0;i<lengths[k];++i) assert(ages[starts[k]+i]==i+1 && works[starts[k]+i].through==expected[k]);
+
+    auto fold=[&](Work w,const std::vector<int>& more) {
+        int age=0;
+        for(int id:more) { age=ids.age(age,id); w=ids.work(w,age,id); }
+        return w;
+    };
+    std::vector<int> call(601,9), cut(700,9);             // calls without a thought count too
+    call.front()=4; call.back()=2;
+    Work w=fold({},call);
+    assert(!w.through && !w.read && w.size==-1);
+    w=fold(w,call);
+    assert(w.through);
+    std::vector<int> thought(50000,9);                    // no thought uses up the reach
+    thought.front()=1;
+    const Work same=fold(w,thought);
+    assert(same.through && same.read==w.read);
+    cut.front()=4; cut.push_back(1);                      // never ended, so never counted
+    assert(fold(fold({},call),cut).read==0 && !fold(fold({},call),cut).through);
+    assert(!fold(w,std::vector<int>(reach,9)).through && fold(w,std::vector<int>(reach-1,9)).through);
+
+    // Tiles as Stage::adapt cuts them.
+    auto walk=[&](std::vector<Visit>& out,int from,int tile) {
+        int age=from ? ages[from-1] : 0;
+        Work work=from ? works[from-1] : Work{};
+        for(int lo=from;lo<n;lo+=tile) for(int t=lo, hi=std::min(lo+tile,n);t<hi;) {
+            age=ids.age(age,all[t]);
+            const int start=age;
+            const bool late=start>hold;
+            work=ids.work(work,start,all[t]);
+            const bool rest=late && work.through;
+            int end=t+1;
+            for(;end<hi;++end) {
+                const int next=ids.age(age,all[end]);
+                if((next>hold)!=late) break;
+                age=next;
+                work=ids.work(work,age,all[end]);
+            }
+            for(int i=t;i<end;++i)
+                out[i]=late ? Visit{start+i-t,rest ? capped : 0,rest ? 0.f : .04f,rest ? 0.f : .02f} : Visit{0,0,0,0};
+            t=end;
+        }
+    };
+    auto equal=[](const std::vector<Visit>& a,const std::vector<Visit>& b) {
+        return a.size()==b.size() && !std::memcmp(a.data(),b.data(),a.size()*sizeof(Visit));
+    };
+    std::vector<Visit> whole(n);
+    walk(whole,0,n);
+    for(int tile:{1,7,64,256}) { std::vector<Visit> v(n); walk(v,0,tile); assert(equal(whole,v)); }
+    for(int from:{1,starts[1]+70,starts[5],starts[5]+64,starts[5]+200,starts[7]-1,n-1}) {
+        std::vector<Visit> v=whole;
+        std::fill(v.begin()+from,v.end(),Visit{7,7,7,7});
+        walk(v,from,64);
+        assert(equal(whole,v));
+    }
+
+    Summary x=summarize(ids,all,whole,0,n);
+    assert(x.rows==680 && x.capped==308 && x.open==372 && !x.mismatched && !misattributed(ids,all,whole,0));
+    const int from=starts[5]+100;                         // the choice comes from the reused prefix
+    const std::vector<Visit> tail(whole.begin()+from,whole.end());
+    assert(!misattributed(ids,all,tail,from) && !summarize(ids,all,tail,from,n).mismatched);
+    whole[starts[5]+70].flags=0;
+    whole[starts[0]+70].flags=capped;
+    assert(misattributed(ids,all,whole,0)==2);
+}
+
 int main() {
-    circuits(); grounding();
+    circuits(); grounding(); finishing();
     steadiness(); rereading(); readiness(); hazards();
     selection(); persistence(); turning(); gate(); accounting(); exits(); witness();
     std::puts("NEMO_LOOP selection, one-pass identity, bound, exit corners and exposure accounting hold");

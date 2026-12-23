@@ -54,8 +54,10 @@ namespace nemo::loop {
 // Ground:  shipped T2, and wherever an attention read of blocks 14 and 19 inside THINK
 //          returns mostly THINK rows, a second read brings the rest of the context
 //          back to half of it (see restored).
+// Finish:  no new arithmetic. A thought is shipped T2 while the model searches and exact
+//          T1 while it follows through on work it has attempted (see attend).
 enum class Mode { Off, Shadow, Replay, Reroute, Fixed, Exit, Memory, Deep, Steady, Reread, Ready, ReadyShadow, Circuit,
-                  Ground };
+                  Ground, Finish };
 inline bool proposes(Mode mode) { return mode==Mode::Ready || mode==Mode::ReadyShadow; }
 inline const char* label(Mode mode) {
     switch(mode) {
@@ -72,13 +74,14 @@ inline const char* label(Mode mode) {
         case Mode::ReadyShadow: return "ready-shadow";
         case Mode::Circuit: return "circuit";
         case Mode::Ground: return "ground";
+        case Mode::Finish: return "finish";
         default: return "off";
     }
 }
 inline Mode read(const char* value) {
     if(!value) return Mode::Off;
     for(Mode mode:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Deep,Mode::Steady,
-                    Mode::Reread,Mode::Ready,Mode::ReadyShadow,Mode::Circuit,Mode::Ground})
+                    Mode::Reread,Mode::Ready,Mode::ReadyShadow,Mode::Circuit,Mode::Ground,Mode::Finish})
         if(std::string_view(value)==label(mode)) return mode;
     throw std::runtime_error("invalid NEMO_LOOP");
 }
@@ -110,7 +113,8 @@ NEMO_LOOP_FN inline float ramp(int age) {
 // compare it with dose, rel is twice that. Do not compare these ratios with
 // those of the post modes, which are measured before the expansion.
 // Deep: rel and dose likewise, but of shipped T2's rerouted probe. Late rows up
-// to onset ran as T1: both zero, capped set.
+// to onset ran as T1: both zero, capped set. Finish: the same for late rows of a
+// thought that follows through.
 // Steady: dose is the applied multiple of T1's shift (before the ramp), rel its
 // distance from 1; switched = more than T1, capped = at 0 or 2.
 // Exit: rel and switched describe T2's whole ungated response, also expanded;
@@ -133,6 +137,37 @@ static_assert(sizeof(Visit)==16);
 constexpr int onset=2048;
 static_assert(onset>=hold);
 inline bool shallow(int age) { return age>hold && age<=onset; }
+
+// Finish. An action is what the model writes after a thought, or from a call without
+// one, up to EOS. It is substantial from 512 IDs. One such action is often a first
+// attempt that changes nothing. A second one, before the context has brought in reach
+// IDs that the model did not write, means that work is under way: thoughts that open
+// from there on are T1. Every further substantial action starts the reach anew; without
+// one it runs out and thoughts are T2 again, so a later task that needs reading of its
+// own is searched as the first one was. reach is below the least reading (22.6K IDs)
+// seen before a first long thought.
+// Only what the model did not write runs the clock: tool results, user text, a meter
+// after every turn. THINK does not, however long, nor do small actions. So the choice
+// is fixed while a thought is open and cannot depend on that thought's length. It does
+// not know whether the work succeeded, nor what any ID says.
+// Host only, a fold over committed IDs like the THINK age: nothing to save or restore.
+constexpr int substantial=512, reach=16384;
+struct Work {
+    int size=-1;                         // IDs of the action being written, -1 outside one
+    int read=reach;                      // IDs brought in since the last substantial one
+    bool through=false;
+};
+// age is id's own. An action that [THINK] interrupts before EOS does not count.
+inline Work attend(Work w,int age,int id,int close,int tools) {
+    if(age>0) w.size=-1;
+    else if(id==close || (id==tools && w.size<0)) w.size=0;
+    else if(w.size>=0 && id!=2) ++w.size;
+    else if(w.size>=0) {
+        if(w.size>=substantial) { w.through=w.read<reach; w.read=0; }
+        w.size=-1;
+    } else if(w.read<reach && ++w.read==reach) w.through=false;
+    return w;
+}
 
 // Steady. The effort vector s is low minus max effort, so x = r.s/|s|^2 is a
 // calibrated reading of the residual r that enters block 12: one unit is the
@@ -453,6 +488,8 @@ inline std::string recipe(Mode mode,const Exit& exit={}) {
     if(mode==Mode::Circuit) return "12:12:2:1:0.5:circuit1:"+std::to_string(circuit_first)+"-"+
                                    std::to_string(circuit_last)+":steer:-1";
     if(mode==Mode::Ground) return "12:12:2:1:0.5:ground1:14,19:0.5:steer:-1";
+    if(mode==Mode::Finish) return "12:12:2:1:0.5:finish1:"+std::to_string(substantial)+":"+
+                                  std::to_string(reach)+":steer:-1";
     std::ostringstream out;
     out<<"12:12:2:post-"<<label(mode)<<"1:"<<gain<<':'<<quiet<<':'<<limit<<":steer:-1";
     return out.str();
@@ -509,6 +546,22 @@ Summary summarize(const Ids& ids,const std::vector<int>& tokens,const std::vecto
 inline long misplaced(const std::vector<Visit>& visits) {
     long out=0;
     for(const Visit& v:visits) out+=bool(v.flags&capped)!=shallow(v.age);
+    return out;
+}
+// Finish likewise, against the choice the committed IDs imply. For arguments that
+// summarize has accepted; rows it counts for their age are not counted twice.
+template<class Ids>
+long misattributed(const Ids& ids,const std::vector<int>& tokens,const std::vector<Visit>& visits,int reused) {
+    long out=0;
+    int age=0;
+    Work work;
+    for(int i=0;i<int(tokens.size());++i) {
+        age=ids.age(age,tokens[i]);
+        work=ids.work(work,age,tokens[i]);
+        if(i<reused || age<=hold) continue;
+        const Visit& v=visits[i-reused];
+        out+=v.age==age && bool(v.flags&capped)!=work.through;
+    }
     return out;
 }
 

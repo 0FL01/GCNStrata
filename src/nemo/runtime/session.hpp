@@ -43,7 +43,8 @@ struct Session : CommittedState, SpeculativeSlots {
     // the thought, steady drops it and doses T1's shift, reread keeps it and adds a
     // second attention read elsewhere, ready changes only the THINK sampler, circuit
     // keeps it and repeats five later blocks, ground keeps it and rebalances attention
-    // reads inside THINK, the others replace it.
+    // reads inside THINK, finish drops it for thoughts that follow through on work, the
+    // others replace it.
     const loop::Mode loop_mode=loop::read(std::getenv("NEMO_LOOP"));
     const loop::Exit loop_exit=loop::read_exit(loop_mode,std::getenv("NEMO_LOOP_EXIT"));
     std::string digest_recipe;
@@ -69,7 +70,7 @@ struct Session : CommittedState, SpeculativeSlots {
                                 loop_mode==loop::Mode::Exit || loop_mode==loop::Mode::Memory ||
                                 loop_mode==loop::Mode::Deep || loop_mode==loop::Mode::Reread ||
                                 loop_mode==loop::Mode::Circuit || loop_mode==loop::Mode::Ground ||
-                                loop::proposes(loop_mode));
+                                loop_mode==loop::Mode::Finish || loop::proposes(loop_mode));
         stages[1]->configure_depth(delta.data(),probe);
         stages[1]->configure_loop(loop::proposes(loop_mode) ? loop::Mode::Off : loop_mode,loop_exit,ctx);
     }
@@ -189,15 +190,21 @@ struct Session : CommittedState, SpeculativeSlots {
     // replace even an equal-length prefix with an interior donor endpoint.
     size_t phase_prefix=0;
     int phase=0;
+    loop::Work work;     // of the same prefix as phase; only Finish reads it
     int think_phase() {
         if(profile==Profile::Off) return 0;
         const auto& ids=stages[1]->global.model.think;
-        while(phase_prefix<tokens.size()) phase=ids.age(phase,tokens[phase_prefix++]);
+        while(phase_prefix<tokens.size()) {
+            const int id=tokens[phase_prefix++];
+            phase=ids.age(phase,id);
+            if(loop_mode==loop::Mode::Finish) work=ids.work(work,phase,id);
+        }
         return phase;
     }
     void discard() {
         phase_prefix=0;
         phase=0;
+        work={};
         if (pipe3) for (int d=0;d<3;++d) stages[d]->flush_spec();
         reset_proposal();
     }

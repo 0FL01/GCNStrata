@@ -179,8 +179,8 @@ struct Stage {
         if(mode==loop::Mode::Off) return;
         select();
         loop_mode=mode;
-        // Fixed, Exit, Memory, Deep, Reread, Circuit and Ground use T2's entry and
-        // first_out from configure_depth. Steady has no second visit.
+        // Fixed, Exit, Memory, Deep, Reread, Circuit, Ground and Finish use T2's entry
+        // and first_out from configure_depth. Steady has no second visit.
         if(mode==loop::Mode::Circuit) {
             before=global.alloc(tile_rows*wide);
             once=global.alloc(tile_rows*wide);
@@ -377,12 +377,16 @@ struct Stage {
     // A counterfactual shortcut uses the same block-12 router and experts
     // before the primary overwrites their scratch. No additional GDP write.
     // Only split this block: downstream DSA still receives the whole tile.
-    int adapt(const int* tokens,int pos,int n,int age) {
+    // work belongs to the parent of the first row like age, and leaves as the last
+    // row's. Finish only.
+    int adapt(const int* tokens,int pos,int n,int age,loop::Work* work) {
         const auto& controls=global.model.think;
         auto& b=*blocks.front();
         auto& moe=*b.moe;
         const bool held=loop_mode==loop::Mode::Fixed || readout, gated=loop_mode==loop::Mode::Exit;
         const bool deep=loop_mode==loop::Mode::Deep, steady=loop_mode==loop::Mode::Steady;
+        const bool finish=loop_mode==loop::Mode::Finish;
+        if(finish && !work) throw std::runtime_error("missing phase of work");
         // Reread and Ground leave block 12 to shipped T2; their records are not
         // block 12's. So does Circuit.
         const bool rereads=again.known!=nullptr, circles=once!=nullptr;
@@ -392,7 +396,10 @@ struct Stage {
             age=controls.age(age,tokens[t]);
             const int start=age;
             const bool late=start>64;
-            const bool rest=deep && loop::shallow(start);
+            if(finish) *work=controls.work(*work,start,tokens[t]);
+            // For Finish one choice holds for all late rows below: they are
+            // consecutive, hence of one thought, and THINK does not change it.
+            const bool rest=(deep && loop::shallow(start)) || (finish && late && work->through);
             float* entry=rest ? nullptr : this->entry; // null is T1
             int end=t+1;
             while(end<n) {
@@ -400,6 +407,7 @@ struct Stage {
                 if((next>64)!=late || (deep && loop::shallow(next)!=rest) ||
                    (steady && !loop::consecutive(age,next))) break;
                 age=next;
+                if(finish) *work=controls.work(*work,age,tokens[end]);
                 ++end;
             }
             int count=end-t;
@@ -434,7 +442,7 @@ struct Stage {
                 if(held) held_probe(pos+t,start,count);
                 const float* primary=held ? first_out : route;
                 const float* probe=held ? route : first_out;
-                if(deep) loop_response<<<count,256,0,stream>>>(primary,probe,start,0.5f,visits+pos+t);
+                if(deep || finish) loop_response<<<count,256,0,stream>>>(primary,probe,start,0.5f,visits+pos+t);
                 route_response<<<count*width/256,256,0,stream>>>(row,primary,probe,b.ffn->write,0.5f);
                 HIP_OK(hipGetLastError());
             }
@@ -444,7 +452,7 @@ struct Stage {
                     else if(rest) {
                         loop_rest<<<(count+255)/256,256,0,stream>>>(start,count,visits+pos+t);
                         HIP_OK(hipGetLastError());
-                    } else if(!held && !deep && !steady) revisit(row,pos+t,start,count);
+                    } else if(!held && !deep && !finish && !steady) revisit(row,pos+t,start,count);
                 } else HIP_OK(hipMemsetAsync(visits+pos+t,0,size_t(count)*sizeof(loop::Visit),stream));
             }
             t=end;
@@ -501,14 +509,15 @@ struct Stage {
     }
     // Transfer only three 3072-wide vectors per edge. Pinned bounce buffers
     // avoid depending on P2P access across the host's two PCIe switches.
-    int step(const int* tokens, int pos, int n, float* input, float* output, bool last, int thinking=0) {
+    int step(const int* tokens, int pos, int n, float* input, float* output, bool last, int thinking=0,
+             loop::Work* work=nullptr) {
         auto s=stream;
         if (!device) {
             embed(tokens,n);
             visual.overlay(r,pos,n,3,s);
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"embed",-1,r+t*wide,wide,s);
         } else move_rows(r,input,size_t(n)*wide,hipMemcpyHostToDevice,s);
-        if(direction) thinking=adapt(tokens,pos,n,thinking);
+        if(direction) thinking=adapt(tokens,pos,n,thinking,work);
         else for (auto& b : blocks) b->run(r,pos,n,s,n==1 ? fork.get() : nullptr,n==1 ? fused() : nullptr);
         flush(r,pending,s);
         if (device!=3) move_rows(output,r,size_t(n)*wide,hipMemcpyDeviceToHost,s);

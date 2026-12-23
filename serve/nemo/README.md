@@ -143,6 +143,21 @@ of the reads over the first, `dose_mean_ppm` the mean of what was written, and
 `switch_energy_ppm` the mean share of THINK in the first read. None of these
 measures whether a thought is right or repeats itself.
 
+`NEMO_LOOP=finish` runs each thought either as shipped `t2` or as exact `t1`, chosen
+before it opens and fixed until it closes. An action is what the model writes from
+the end of a thought (or a call without one) to EOS, and is substantial from 512 IDs.
+Thoughts are `t1` once a second substantial action has ended before the context took
+in 16384 IDs the model did not write. Each further substantial action renews that
+span; when it runs out, thoughts are `t2` again and two are needed once more. THINK
+and small actions do not use up the span, tool results and user text (a meter
+included) do. No text, exit code, tool name or message role is interpreted, and
+success is not judged. The choice is a fold over committed IDs on the host, so there
+is no new state to save, and prefill, drafts, rewind and RAM donors agree. Until a
+thought runs as `t1` past its 64th ID, the draft state must equal `t2` (compare `J`).
+The `L` fields are those of `deep`: `capped` counts late rows that ran as `t1`,
+`open` those with a `t2` response, `rows` both, and `mismatched` also covers the
+choice. In a request that computed only its own thought, `capped` is 0 or `rows`.
+
 `NEMO_LOOP=ready` leaves the target exactly shipped `t2` and changes the sampler
 inside THINK ([src/nemo/proposal.hpp](../../src/nemo/proposal.hpp)). When the
 stock draw goes on thinking, a second independent draw is taken from the same
