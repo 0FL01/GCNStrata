@@ -269,6 +269,47 @@ not read twice; `switch_energy_ppm` is 0. A small share means that the cut costs
 nothing; a large one does not show that the added rows help. To measure without sampling, `P` the
 prompt with the batch, append a thought of more than 2048 IDs and read `L`.
 
+`NEMO_LOOP=asked` (lab only) is shipped `t2` plus the user's request. An attention query keeps
+2048 rows of the whole context, so in a long session the few hundred rows that say what was
+asked compete with every result and thought. The hypothesis is that a model which does not
+read the request cannot see that it is fulfilled, and goes on checking. On every row the model
+writes, thought and action, blocks 14 and 19 also attend to the rows of the request that their
+selection left out, and the two reads are joined by the model's own attention weights, as
+`broad` joins its two. No row is displaced and nothing is preferred. Where the selection
+already holds the whole request, or the missing rows get no weight, `t2`'s bits stay.
+
+A request is a user block with no tool result since the model's own last turn; a meter behind
+results is none. The second read holds 2048 rows: whole requests, from the latest back, and one
+that does not fit is passed over. At most eight are remembered. A user block after an answer
+with neither THINK nor a call is missed if results came before that answer. This is a fold over
+committed IDs on the host: no new device state, no text, tool name, turn count or outcome. EOS,
+`[THINK]` and tool calls are sampled as before. Until a row that the model wrote lies past
+position 2048 the draft state must equal `t2` (compare `J`).
+
+In `L`, `rows` are the rows the model wrote, `capped` those without a second read (no request
+that fits, or a context of one selection), `open` those whose read had left out some of the
+request, `switched` those where a head gave the missing rows more than half the weight. Over
+rows with a second read, `rel_*` is the weight on the missing rows (mean over heads),
+`dose_mean_ppm` the relative change of the read and `switch_energy_ppm` the part of the request
+that was left out; count and ratios are the larger of the two blocks'. `A`
+(`NEMO_STATE_TEST=1`, raw pipe) answers `ASKED n`, then for each turn computed whole since the
+last `P` ` | from thought action calls ended asked read left_ppm share_ppm dose_ppm peak_ppm`:
+first position, rows in and outside THINK, whether it holds a call and an EOS, rows of the
+request, rows with a second read, and their means.
+
+Test the premise before running a client:
+
+1. **Is the request missing?** Replay recorded `t2` sessions without sampling (`R`, `P`, `C`
+   while `MORE`, `L`, `A`). If `left_ppm` or `share_ppm` is near zero on the turns after the work
+   was complete, the hypothesis is wrong. Stop there.
+2. **Does it change the right decision?** Take recorded prompts from two groups: *complete* (an
+   independent check passes everything asked) and *incomplete* (something asked for is still
+   missing). From each, sample one turn under `t2` and under `asked` with the same seeds, and
+   record whether it ends in a call or an answer. The hypothesis predicts more answers on
+   complete prompts and no more on incomplete ones. More on both is only brevity: reject it.
+
+Neither step shows that whole sessions get faster.
+
 `NEMO_LOOP=ready` leaves the target exactly shipped `t2` and changes the sampler
 inside THINK ([src/nemo/proposal.hpp](../../src/nemo/proposal.hpp)). When the
 stock draw goes on thinking, a second independent draw is taken from the same

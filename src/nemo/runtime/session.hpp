@@ -45,7 +45,8 @@ struct Session : CommittedState, SpeculativeSlots {
     // only the one outside THINK, circuit
     // keeps it and repeats five later blocks, ground keeps it and rebalances attention
     // reads inside THINK, broad keeps it and widens them in long thoughts about large
-    // tool results, finish drops it for thoughts that follow through on work,
+    // tool results, asked keeps it and adds the request to what the model reads as it writes,
+    // finish drops it for thoughts that follow through on work,
     // outset and outset-returns extend T2 to some openings, adrift and retrace keep it and
     // enlarge T1's shift, the others replace it.
     const loop::Mode loop_mode=loop::read(std::getenv("NEMO_LOOP"));
@@ -140,6 +141,12 @@ struct Session : CommittedState, SpeculativeSlots {
             if(tool_end<0) throw std::runtime_error("NEMO_LOOP=broad requires block controls");
             m.think.result=tool_end;
             m.think.ingests=true;
+        }
+        if(loop_mode==loop::Mode::Asked) {
+            if(tool_end<0 || inst_end<0 || m.think.request<0) throw std::runtime_error("NEMO_LOOP=asked requires block controls");
+            m.think.result=tool_end;
+            m.think.user=inst_end;
+            m.think.asks=true;
         }
         if(profile!=Profile::Off) configure_depth(m.think);
         if (!split) {

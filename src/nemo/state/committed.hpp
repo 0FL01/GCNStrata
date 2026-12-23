@@ -58,6 +58,12 @@ std::string state_digest(bool draft_only=false, bool include_recipe=true) {
                 const int progress[]={work.inflow,work.since,int(work.exposed),int(work.own)};
                 add(progress,sizeof(progress));
             }
+            if(include_recipe && loop_mode==loop::Mode::Asked) {
+                const int progress[]={int(work.seen),int(work.own),int(work.asking),work.asks.n};
+                add(progress,sizeof(progress));
+                add(work.asks.from,sizeof(work.asks.from));
+                add(work.asks.count,sizeof(work.asks.count));
+            }
         }
         history([&](Span h){device(h.ptr,h.count*sizeof(float));});
         for (auto& stage:stages) {

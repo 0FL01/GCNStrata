@@ -138,6 +138,8 @@ void serve(Session& session) {
                 ? loop::summarize_retrace(ids,session.tokens,visits,reused,ram.completed)
                 : session.loop_mode==loop::Mode::Broad
                 ? loop::summarize_broad(ids,session.tokens,visits,reused,ram.completed)
+                : session.loop_mode==loop::Mode::Asked
+                ? loop::summarize_asked(ids,session.tokens,visits,reused,ram.completed)
                 : loop::summarize(ids,session.tokens,visits,reused,ram.completed,
                                   session.loop_mode==loop::Mode::Circuit ? 0 : loop::hold);
             if(session.loop_mode==loop::Mode::Deep) x.mismatched+=loop::misplaced(visits);
@@ -165,6 +167,20 @@ void serve(Session& session) {
             std::cout<<(retraces ? "RETRACE " : "ADRIFT ")<<all.size();
             for (const auto& x:all) std::cout<<" | "<<x.from<<' '<<x.rows<<' '<<x.opens<<' '<<x.half<<' '<<x.changed
                                              <<' '<<long(x.peak*1e6+.5);
+            std::cout<<std::endl;
+            continue;
+        }
+        // A under asked: each turn of the model's computed whole since the last P/K.
+        if (state_test && cmd=="A" && end(in) && session.loop_mode==loop::Mode::Asked && prompt_ready && pending.empty()) {
+            auto& stage=*session.stages[1];
+            const auto& ids=stage.global.model.think;
+            const auto all=loop::replies(ids,session.tokens,
+                                         stage.visited(reused,int(session.tokens.size())-reused),reused,ids.tools);
+            auto ppm=[](double sum,long n) { return n ? long(1e6*sum/n+.5) : 0L; };
+            std::cout<<"ASKED "<<all.size();
+            for (const auto& x:all) std::cout<<" | "<<x.from<<' '<<x.thought<<' '<<x.action<<' '<<x.calls<<' '<<x.ended
+                                             <<' '<<x.asked<<' '<<x.read<<' '<<ppm(x.left,x.read)<<' '<<ppm(x.share,x.read)
+                                             <<' '<<ppm(x.dose,x.read)<<' '<<ppm(x.peak,1);
             std::cout<<std::endl;
             continue;
         }

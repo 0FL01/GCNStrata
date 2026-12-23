@@ -25,7 +25,7 @@ static void selection() {
     for(Mode m:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Deep,Mode::Steady,
                 Mode::Reread,Mode::Ready,Mode::ReadyShadow,Mode::Circuit,Mode::Ground,
                 Mode::Finish,Mode::Outset,Mode::Adrift,Mode::Returns,Mode::Renew,
-                Mode::Retrace,Mode::Firm,Mode::Broad})
+                Mode::Retrace,Mode::Firm,Mode::Broad,Mode::Asked})
         assert(read(label(m))==m);
     assert(read("fixed")==Mode::Fixed);
     for(const char* bad:{"","off","1","Replay","replay "}) assert(throws([&]{ read(bad); }));
@@ -1504,8 +1504,129 @@ static void broadening() {
     assert(summarize_broad(ids,all,visits,0,total).mismatched==2);
 }
 
+// Asked: which user blocks are requests, which rows ask, and what the second read holds.
+// 5 and 6 delimit a user block, 8 ends a tool result.
+struct Requests : Ids {
+    Work work(const Work& parent,int age,int id) const { return petition(parent,age,id,3,4,8,5,6); }
+};
+static void petitioning() {
+    assert(recipe(Mode::Asked)=="12:12:2:1:0.5:asked1:14,19:2048:8:steer:-1");
+    assert(carries(Mode::Asked) && !opens(Mode::Asked) && !samples(Mode::Asked));
+    // No row left out, or none with weight: shipped T2's read, bit for bit.
+    for(float peak:{-90.f,0.f,.5f,90.f}) assert(left_out(peak,1.f,-3.402823466e38f,0.f)==0.f);
+
+    std::vector<int> all, turns, asked;                   // asked: where a request opens
+    std::vector<bool> own;
+    auto put=[&](int id,int count=1,bool model=false) { all.insert(all.end(),count,id); own.insert(own.end(),count,model); };
+    auto user=[&](int count) { put(5); put(9,count-2); put(6); };
+    auto request=[&](int count) { asked.push_back(int(all.size())); user(count); };
+    auto result=[&](int count) { put(9,count-1); put(8); };
+    auto call=[&](int thought) {
+        turns.push_back(int(all.size()));
+        put(1,1,true); put(9,thought-1,true); put(3,1,true); put(4,1,true); put(9,18,true); put(2);
+    };
+    auto answer=[&](int thought) {
+        turns.push_back(int(all.size()));
+        put(1,1,true); put(9,thought-1,true); put(3,1,true); put(9,30,true); put(2);
+    };
+    put(9,1900);                                          // system prompt and tools
+    request(100);                              call(100); // crosses row 2048
+    result(700); put(9,2); put(2); user(20);   call(300); // the client's turn and its meter
+    result(300); user(20);                     call(80);  // a meter right behind the result
+    result(50);                                answer(60);
+    request(40);                               call(90);
+    result(50);                                answer(50);
+    request(reads+1);                          call(70);  // more than one read can hold
+    const std::vector<int> known{1,1,1,1,2,2,3}, seats{100,100,100,100,140,140,140};
+
+    const Requests ids{};
+    const int total=int(all.size());
+    std::vector<int> ages;
+    std::vector<Work> works;
+    for(int i=0;i<total;++i) {
+        ages.push_back(ids.age(i ? ages[i-1] : 0,all[i]));
+        works.push_back(ids.work(i ? works[i-1] : Work{},ages[i],all[i]));
+        assert(works[i].own==own[i] && works[i].at==i+1);
+    }
+    assert(turns.size()==known.size() && asked.size()==3);
+    for(size_t k=0;k<turns.size();++k) {
+        const Asked& x=works[turns[k]].asks;
+        assert(x.n==known[k] && x.from[0]==asked[known[k]-1] && fitting(x).total()==seats[k]);
+        for(int i=0;i<x.n;++i) assert(all[x.from[i]]==5 && all[x.from[i]+x.count[i]-1]==6);
+    }
+    // The long one is passed over, the two before it are not.
+    const Asked two=fitting(works[turns[6]].asks);
+    assert(two.n==2 && two.from[0]==asked[1] && two.from[1]==asked[0]);
+    for(int s=0;s<two.total();++s) assert(two.slot(two.row(s))==s);
+    assert(two.row(two.total())==-1 && two.slot(asked[0]-1)==-1 && two.slot(asked[0]+100)==-1);
+    // Only the latest are kept. A user block that the model writes itself is none.
+    Work w;
+    for(int k=0;k<requests+2;++k) for(int id:{5,9,6}) w=ids.work(w,0,id);
+    assert(w.asks.n==requests && w.asks.from[0]==3*(requests+1) && w.asks.from[requests-1]==6);
+    w=ids.work(ids.work(w,1,1),2,5);
+    assert(w.own && !w.asking && w.asks.from[0]==3*(requests+1));
+
+    // Any partition, any restored prefix and any wrong draft give the same rows and requests.
+    const auto whole=recalls(ids,all.data(),total,0,Work{});
+    auto same=[](const Asked& a,const Asked& b) {
+        return a.n==b.n && !std::memcmp(a.from,b.from,sizeof(a.from)) && !std::memcmp(a.count,b.count,sizeof(a.count));
+    };
+    auto spread=[&](std::vector<int>& mark,std::vector<Asked>& what,int at,const std::vector<Recall>& runs) {
+        for(const auto& x:runs) for(int i=0;i<x.run.count;++i) {
+            mark[at+x.run.at+i]=x.run.age>0 ? x.run.age+i : -1;
+            what[at+x.run.at+i]=x.asked;
+        }
+    };
+    std::vector<int> marks(total,0);
+    std::vector<Asked> what(total);
+    spread(marks,what,0,whole);
+    for(int i=0;i<total;++i) assert(marks[i]==(!own[i] ? 0 : ages[i] ? ages[i] : -1));
+    for(int tile:{1,7,64,256}) for(int from:{0,turns[1]-1,turns[1]+1,turns[1]+300,asked[1]+5,turns[6]}) {
+        std::vector<int> m(total,0);
+        std::vector<Asked> q(total);
+        for(int at=from;at<total;at+=tile)
+            spread(m,q,at,recalls(ids,all.data()+at,std::min(tile,total-at),at ? ages[at-1] : 0,at ? works[at-1] : Work{}));
+        for(int i=from;i<total;++i) assert(m[i]==marks[i] && same(q[i],what[i]));
+    }
+
+    // Records as mark_asked and recall leave them: a quarter of the seats left out in thoughts.
+    std::vector<Visit> visits;
+    long capped_rows=0, open=0, rows=0;
+    for(int i=0;i<total;++i) {
+        rows+=own[i];
+        if(!own[i]) { visits.push_back({0,0,0.f,0.f}); continue; }
+        if(i<reads) { ++capped_rows; visits.push_back({marks[i],capped,0.f,0.f}); continue; }
+        const bool left=marks[i]>0;
+        open+=left;
+        visits.push_back({marks[i],left ? what[i].total()/4<<2 : 0,left ? .25f : 0.f,left ? .125f : 0.f});
+    }
+    assert(capped_rows==48 && rows==100+300+80+60+90+50+70+5*20+2*31);
+    const Summary x=summarize_asked(ids,all,visits,0,total);
+    assert(!x.mismatched && x.rows==rows && x.capped==capped_rows && x.open==open && !x.output && !x.switched);
+    assert(x.rel_p50==250000 && x.dose>0 && x.dose<125000 && x.switch_energy>0 && x.switch_energy<250000);
+    const int from=turns[4]+30;                           // the requests come from the reused prefix
+    const std::vector<Visit> tail(visits.begin()+from,visits.end());
+    const Summary y=summarize_asked(ids,all,tail,from,from);
+    assert(!y.mismatched && y.output==y.rows && y.rows==60+20+50+31+70+20);
+
+    const auto by=replies(ids,all,visits,0,4);
+    assert(by.size()==turns.size());
+    for(size_t k=0;k<by.size();++k)
+        assert(by[k].from==turns[k] && by[k].asked==seats[k] && by[k].ended && by[k].calls==(k!=3 && k!=5));
+    assert(by[0].thought==100 && by[0].action==20 && by[0].read==100+20-48 && by[3].action==31);
+    assert(by[1].read==320 && by[1].left==75. && by[1].share==75. && by[1].peak==.25f);
+    assert(replies(ids,all,tail,from,4).size()==2);       // the turn that the prefix cuts is not reported
+    const std::vector<int> open_turn(all.begin(),all.end()-1);
+    assert(!replies(ids,open_turn,std::vector<Visit>(visits.begin(),visits.end()-1),0,4).back().ended);
+
+    visits[turns[1]].flags=capped;                        // marked, but never read twice
+    visits[turns[2]].flags=(seats[2]+1)<<2;               // more left out than was asked
+    visits[turns[2]-1].age=-1;                            // a row that is not the model's
+    assert(summarize_asked(ids,all,visits,0,total).mismatched==3);
+}
+
 int main() {
-    firming(); broadening();
+    firming(); broadening(); petitioning();
     circuits(); grounding(); renewing(); finishing(); drifting(); retracing();
     openings(false,false); openings(true,false); openings(true,true);
     steadiness(); rereading(); readiness(); hazards();

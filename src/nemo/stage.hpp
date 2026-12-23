@@ -237,9 +237,11 @@ struct Stage {
         }
         visits=static_cast<loop::Visit*>(global.reserve(size_t(ctx)*sizeof(loop::Visit)));
         HIP_OK(hipMemset(visits,0,size_t(ctx)*sizeof(loop::Visit)));
-        if(mode==loop::Mode::Reread || mode==loop::Mode::Ground || mode==loop::Mode::Renew || mode==loop::Mode::Broad) {
+        if(mode==loop::Mode::Reread || mode==loop::Mode::Ground || mode==loop::Mode::Renew || mode==loop::Mode::Broad ||
+           mode==loop::Mode::Asked) {
             again.renew=mode==loop::Mode::Renew;
-            again.broad=mode==loop::Mode::Broad;
+            again.recalls=mode==loop::Mode::Asked;
+            again.broad=mode==loop::Mode::Broad || again.recalls;
             again.thinking=mode!=loop::Mode::Reread;
             if(!again.broad) again.known=reinterpret_cast<int*>(blocks.front()->l.cache(1));
             again.visits=visits;
@@ -252,6 +254,19 @@ struct Stage {
     }
     void mark(const int* tokens,int pos,int n,int age,const loop::Work* work) {
         again.runs.clear();
+        if(again.recalls) {
+            // Without a row that the model wrote this tile is shipped T2's.
+            again.asked.clear();
+            HIP_OK(hipMemsetAsync(visits+pos,0,size_t(n)*sizeof(loop::Visit),stream));
+            for(const auto& x:loop::recalls(global.model.think,tokens,n,age,*work)) {
+                mark_asked<<<(x.run.count+255)/256,256,0,stream>>>(x.run.age,x.run.count,visits+pos+x.run.at);
+                if(!x.asked.n) continue;
+                again.runs.push_back(x.run);
+                again.asked.push_back(x.asked);
+            }
+            HIP_OK(hipGetLastError());
+            return;
+        }
         if(again.broad) {
             // Without an exposed row nothing else is launched: this tile is shipped T2's.
             HIP_OK(hipMemsetAsync(visits+pos,0,size_t(n)*sizeof(loop::Visit),stream));
@@ -451,7 +466,7 @@ struct Stage {
     // before the primary overwrites their scratch. No additional GDP write.
     // Only split this block: downstream DSA still receives the whole tile.
     // work belongs to the parent of the first row like age, and leaves as the last
-    // row's. Finish, Outset, Returns and Broad only.
+    // row's. Finish, Outset, Returns, Broad and Asked only.
     int adapt(const int* tokens,int pos,int n,int age,loop::Work* work) {
         const auto& controls=global.model.think;
         auto& b=*blocks.front();
@@ -461,7 +476,7 @@ struct Stage {
         const bool finish=loop_mode==loop::Mode::Finish, outset=loop::opens(loop_mode); // also Returns
         const bool folds=loop::carries(loop_mode);
         if(folds && !work) throw std::runtime_error("missing phase of work");
-        // Reread, Ground, Renew and Broad leave block 12 to shipped T2; their records are not
+        // Reread, Ground, Renew, Broad and Asked leave block 12 to shipped T2; their records are not
         // block 12's. So does Circuit.
         const bool rereads=again.visits!=nullptr, circles=once!=nullptr;
         const int parent=age;

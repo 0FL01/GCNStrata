@@ -14,13 +14,16 @@ struct ThinkTokens {
     int result=-1, user=-1; // NEMO_LOOP=outset: the IDs that end a tool result and a user block
     bool returns=false; // NEMO_LOOP=outset-returns: a client's turn behind a result ends nothing
     bool ingests=false; // NEMO_LOOP=broad: watch for large batches of results
+    int request=-1;     // the ID that opens a user block
+    bool asks=false;    // NEMO_LOOP=asked: remember where the requests are
     // One-based age includes the opening ID. Reopening restarts the ramp.
     int age(int parent,int id) const {
         if(acts) return loop::acting(parent,id,open,close,tools);
         return id==open ? 1 : active(parent!=0,id) ? parent+1 : 0;
     }
-    // NEMO_LOOP=finish, outset, outset-returns, broad. age is id's own, from the function above.
+    // NEMO_LOOP=finish, outset, outset-returns, broad, asked. age is id's own, from the function above.
     loop::Work work(const loop::Work& parent,int age,int id) const {
+        if(asks) return loop::petition(parent,age,id,close,tools,result,request,user);
         if(ingests) return loop::ingest(parent,age,id,close,tools,result);
         if(returns) return loop::returned(parent,age,id,close,tools,result,user);
         if(result>=0) return loop::begin(parent,age,id,close,tools,result,user);
@@ -205,6 +208,7 @@ private:
                     const auto text = h.str();
                     if (tokens && j >= 1000) ascii[j] = ascii_token(text);
                     if (tokens && j < 1000 && text == "[/INST]") inst = int(j);
+                    if (tokens && j < 1000 && text == "[INST]") think.request = int(j);
                     if (tokens && j < 1000 && text == "[/TOOL_RESULTS]") tool = int(j);
                     if (tokens && j < 1000 && text == "[THINK]") think.open = int(j);
                     if (tokens && j < 1000 && text == "[/THINK]") think.close = int(j);

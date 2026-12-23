@@ -117,3 +117,57 @@ __global__ __launch_bounds__(256) void widen(float* out, const float* again, con
     v.rel = fmaxf(v.rel,added/heads);
     v.dose = fmaxf(v.dose,sqrtf(b/(a+1e-20f)));
 }
+
+// NEMO_LOOP=asked: one CTA per query replaces its first selection by the rows of the request
+// that are not in it, each at its own slot; -1 is an empty seat. asked holds at most top rows.
+__global__ __launch_bounds__(256) void outstanding(int* ids, loop::Asked asked) {
+    __shared__ int read[top];
+    ids += blockIdx.x*top;
+    const int t = threadIdx.x;
+    for (int i = t; i < top; i += 256) read[i] = 0;
+    __syncthreads();
+    for (int i = t; i < top; i += 256) {
+        const int slot = asked.slot(ids[i]);
+        if (slot >= 0) read[slot] = 1;
+    }
+    __syncthreads();
+    for (int i = t; i < top; i += 256) ids[i] = read[i] ? -1 : asked.row(i);
+}
+
+// As widen, over those rows. A head with an empty second read has share 0 and keeps its bits.
+__global__ __launch_bounds__(256) void recall(float* out, const float* again, const float* first,
+                                              const float* second, const int* missing, loop::Visit* visits) {
+    static_assert(dim == 256);
+    __shared__ float size[4], moved[4], seats[4];
+    const int t = threadIdx.x, row = blockIdx.x;
+    out += row*heads*dim;
+    again += row*heads*dim;
+    first += row*heads*2;
+    second += row*heads*2;
+    missing += row*top;
+    float a = 0, b = 0, added = 0, left = 0;
+    for (int i = t; i < top; i += 256) left += missing[i] >= 0 ? 1.f : 0.f;
+    bool most = false;
+#pragma unroll 1
+    for (int h = 0; h < heads; ++h) {
+        const float share = loop::left_out(first[2*h],first[2*h+1],second[2*h],second[2*h+1]);
+        const float x = out[h*dim+t];
+        a += x*x;
+        added += share;
+        most |= share > .5f;
+        if (share != 0.f) {
+            const float d = share*(again[h*dim+t] - x);
+            b += d*d;
+            out[h*dim+t] = x+d;
+        }
+    }
+    a = sum256(a,size);
+    b = sum256(b,moved);
+    left = sum256(left,seats);
+    if (t) return;
+    loop::Visit& v = visits[row];
+    const int before = v.flags>>2, count = int(left) > before ? int(left) : before; // at most top: exact
+    v.flags = (count<<2) | (v.flags & loop::switched) | (most ? loop::switched : 0);
+    v.rel = fmaxf(v.rel,added/heads);
+    v.dose = fmaxf(v.dose,sqrtf(b/(a+1e-20f)));
+}

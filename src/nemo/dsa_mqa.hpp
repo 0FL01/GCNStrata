@@ -2,7 +2,9 @@
 
 // Included inside nemo::dsa_detail. Only sparse rows: all tiles
 // are full, and merge consumes the same per-head partials as attend<true>.
-template<bool compressed>
+// gaps (NEMO_LOOP=asked): a negative ID is an empty seat without weight. A tile of them
+// leaves the lowest peak and no mass, and a head without any row a merged zero.
+template<bool compressed, bool gaps = false>
 __global__ __launch_bounds__(64) void attend_mqa(const float* q, const float* cache,
                                                  const int* ids, float* partial) {
     constexpr int group = 4;
@@ -17,12 +19,17 @@ __global__ __launch_bounds__(64) void attend_mqa(const float* q, const float* ca
     // Four 16-lane dots per head. Interleave independent heads, never
     // channels within a dot or keys within a value accumulation.
     int offsets[rounds];
+    bool empty[rounds]; // gaps only; the 16 lanes of a key agree
     float p[rounds][group], mx[group];
 #pragma unroll
     for (int h = 0; h < group; ++h) mx[h] = -3.402823466e38f;
 #pragma unroll
     for (int r = 0; r < rounds; ++r) {
         offsets[r] = ids[4*r];
+        if constexpr (gaps) {
+            empty[r] = offsets[r] < 0;
+            if (empty[r]) offsets[r] = 0;
+        }
         float dot[group] = {};
 #pragma unroll
         for (int j = 0; j < 4; ++j) {
@@ -37,6 +44,7 @@ __global__ __launch_bounds__(64) void attend_mqa(const float* q, const float* ca
 #pragma unroll
         for (int h = 0; h < group; ++h) {
             p[r][h] = sum<16>(dot[h]) * 0.0625f;
+            if constexpr (gaps) if (empty[r]) p[r][h] = -3.402823466e38f;
             mx[h] = fmaxf(mx[h], p[r][h]);
         }
     }
@@ -49,6 +57,7 @@ __global__ __launch_bounds__(64) void attend_mqa(const float* q, const float* ca
 #pragma unroll
         for (int r = 0; r < rounds; ++r) {
             p[r][h] = expf(p[r][h] - m);
+            if constexpr (gaps) if (empty[r]) p[r][h] = 0.f;
             mass += p[r][h];
         }
         mass += __shfl_xor(mass, 16, 64);

@@ -706,6 +706,7 @@ __global__ __launch_bounds__(64) void attend(const float* q, const float* cache,
     }
 }
 
+template<bool gaps = false>
 __global__ void merge(const float* partial, int max_tiles, float* out, int count) {
     const int tiles = count == top ? top/tile : (count + blockIdx.y + tile-1)/tile;
     if (tiles <= 1) return; // attend wrote this row directly
@@ -722,7 +723,7 @@ __global__ void merge(const float* partial, int max_tiles, float* out, int count
         const float p = expf(m - mx);
         scale[t] = p;
         const float mass = sum<64>(t < tiles ? p * partial[t*stride+dim+1] : 0.f);
-        if (!t) denom = mass;
+        if (!t) denom = gaps && mass == 0.f ? 1.f : mass; // no rows left out: zero vector
     }
     __syncthreads();
     float a = 0;
@@ -844,7 +845,10 @@ struct BasicDSA {
             const bool wider = again && again->broad && !again->runs.empty();
             float* mass = wider ? other + heads*dim : nullptr;
             attend_rows(q, cache, selected, o, n, 1, partial, heads*(top/tile)*stride, s, mass);
-            if (wider)
+            if (wider && again->recalls)
+                recollect(q, o, n-1, 1, again->asked.front(), selected, other, mass, mass + 2*heads,
+                          partial, heads*(top/tile)*stride, s);
+            else if (wider)
                 broaden(q, iq, iw, o, n-1, 1, selected, keys, hist, state, other, mass, mass + 2*heads,
                         partial, heads*(top/tile)*stride, true, s);
             else if (again && !again->runs.empty())
@@ -852,7 +856,7 @@ struct BasicDSA {
                        partial, heads*(top/tile)*stride, true, s);
         } else {
             attend<false,compressed><<<dim3(tiles,heads),64,0,s>>>(q, cache, count, partial, o);
-            if (tiles > 1) merge<<<heads,256,0,s>>>(partial, tiles, o, count);
+            if (tiles > 1) merge<false><<<heads,256,0,s>>>(partial, tiles, o, count);
         }
         q8(wo, o, y, heads*dim, 3072, s);
     }
@@ -882,6 +886,17 @@ struct BasicDSA {
         select_rows(index, iquery, weights, scores, bins, cuts, ids, pos+1, rows, s, decode, nullptr, nullptr, ids);
         attend_rows(query, cache, ids, second, pos+1, rows, parts, available, s, second_mass);
         widen<<<rows,256,0,s>>>(out, second, first_mass, second_mass, again->visits+pos);
+        HIP_OK(hipGetLastError());
+    }
+
+    // NEMO_LOOP=asked, in broaden's place and under its terms. The rows are given, so nothing is
+    // scored or selected; all of them precede row pos.
+    void recollect(const float* query, float* out, int pos, int rows, const loop::Asked& asked, int* ids, float* second,
+                   const float* first_mass, float* second_mass, float* parts, int available, hipStream_t s) const {
+        using namespace dsa_detail;
+        outstanding<<<rows,256,0,s>>>(ids, asked);
+        attend_rows(query, cache, ids, second, pos+1, rows, parts, available, s, second_mass, true);
+        recall<<<rows,256,0,s>>>(out, second, first_mass, second_mass, ids, again->visits+pos);
         HIP_OK(hipGetLastError());
     }
 
@@ -942,9 +957,11 @@ struct BasicDSA {
 
     // Split only partials when possible: at 8-16K all 128 rows can share
     // a selection pass even though their attention partials exceed 32M.
-    // mass, if any, receives what each head of a sparse row weighed (NEMO_LOOP=broad).
+    // mass, if any, receives what each head of a sparse row weighed (NEMO_LOOP=broad, asked).
+    // gaps: ids may hold empty seats (asked).
     static void attend_rows(const float* q, const float* cache, const int* ids, float* out,
-                            int first, int rows, float* parts, int available, hipStream_t s, float* mass = nullptr) {
+                            int first, int rows, float* parts, int available, hipStream_t s, float* mass = nullptr,
+                            bool gaps = false) {
         using namespace dsa_detail;
         const int longest = ids ? top : first+rows-1;
         const int cap = available / (heads * ((longest+tile-1)/tile) * stride);
@@ -956,11 +973,14 @@ struct BasicDSA {
             const float* query = q + r*heads*dim;
             const int* selected = ids ? ids+r*top : nullptr;
             float* dst = out + r*heads*dim;
-            if (selected)
+            if (selected && gaps)
+                attend_mqa<compressed,true><<<dim3(heads/4,tiles,size),64,0,s>>>(query, cache, selected, parts);
+            else if (selected)
                 attend_mqa<compressed><<<dim3(heads/4,tiles,size),64,0,s>>>(query, cache, selected, parts);
             else
                 attend<true,compressed><<<dim3(heads,size,tiles),64,0,s>>>(query, cache, count, parts, dst);
-            if (tiles > 1) merge<<<dim3(heads,size),256,0,s>>>(parts, tiles, dst, count);
+            if (tiles > 1 && gaps) merge<true><<<dim3(heads,size),256,0,s>>>(parts, tiles, dst, count);
+            else if (tiles > 1) merge<false><<<dim3(heads,size),256,0,s>>>(parts, tiles, dst, count);
             if (mass && selected) weigh<<<dim3(heads,size),64,0,s>>>(parts, mass + r*heads*2);
         }
     }
@@ -1020,9 +1040,13 @@ struct BasicDSA {
                             pos+r+1, rows, parts, available - rows*top, s, mass ? mass + r*heads*2 : nullptr);
                 // Part of a run within these rows: no launch needs more scratch
                 // than the first read of all of them just did.
-                if (second) for (const auto& run:again->runs) {
+                if (second) for (size_t k = 0; k < again->runs.size(); ++k) {
+                    const auto& run = again->runs[k];
                     const int lo = std::max(run.at,r), hi = std::min(run.at+run.count,r+rows);
-                    if (lo < hi && mass)
+                    if (lo < hi && again->recalls)
+                        recollect(bq + lo*heads*dim, bo + lo*heads*dim, pos+lo, hi-lo, again->asked[k], ids + (lo-r)*top,
+                                  second, mass + lo*heads*2, mass + n*heads*2, parts, available - rows*top, s);
+                    else if (lo < hi && mass)
                         broaden(bq + lo*heads*dim, biq + (lo-dense)*ih*idim, biw + (lo-dense)*ih, bo + lo*heads*dim,
                                 pos+lo, hi-lo, ids + (lo-r)*top, scores, bins_out, bins_out + rows*bins,
                                 second, mass + lo*heads*2, mass + n*heads*2,

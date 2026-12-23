@@ -220,6 +220,11 @@ __global__ void mark_rows(int age,int pos,int n,int* known,loop::Visit* visits,b
     if(loop::asks(age,thinking)) visits[pos+i]={loop::row_age(age,i),loop::capped,0.f,0.f};
     else visits[pos+i]={0,0,0.f,0.f};
 }
+// NEMO_LOOP=asked: the run of one loop::Recall. Capped until a block has read a second time.
+__global__ void mark_asked(int age,int n,loop::Visit* visits) {
+    const int i=blockIdx.x*256+threadIdx.x;
+    if(i<n) visits[i]={age>0 ? age+i : -1,loop::capped,0.f,0.f};
+}
 // NEMO_LOOP=circuit: consecutive THINK rows, one CTA each. before and once are the
 // residual around the first pass; r enters as the second pass left it.
 static_assert(architecture::graph.blocks[loop::circuit_first].mixer==architecture::Mixer::DSA &&

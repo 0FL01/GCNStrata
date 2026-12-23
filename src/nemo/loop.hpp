@@ -71,12 +71,16 @@ namespace nemo::loop {
 // Broad:   shipped T2, and where a long thought opened on a large batch of tool results (see
 //          ingest), blocks 14 and 19 attend to twice as many rows, as far as the model
 //          itself gives weight to the added ones (see left_out).
+// Asked:   shipped T2, and wherever the model writes, blocks 14 and 19 also attend to the rows
+//          of the user's request that their selection left out (see petition).
 enum class Mode { Off, Shadow, Replay, Reroute, Fixed, Exit, Memory, Deep, Steady, Reread, Ready, ReadyShadow, Circuit,
-                  Ground, Finish, Outset, Adrift, Returns, Renew, Retrace, Firm, Broad };
+                  Ground, Finish, Outset, Adrift, Returns, Renew, Retrace, Firm, Broad, Asked };
 inline bool proposes(Mode mode) { return mode==Mode::Ready || mode==Mode::ReadyShadow; }
 inline bool samples(Mode mode) { return proposes(mode) || mode==Mode::Firm; } // the stages run shipped T2
 inline bool opens(Mode mode) { return mode==Mode::Outset || mode==Mode::Returns; } // one treatment, two folds
-inline bool carries(Mode mode) { return mode==Mode::Finish || mode==Mode::Broad || opens(mode); } // folds Work
+inline bool carries(Mode mode) { // folds Work
+    return mode==Mode::Finish || mode==Mode::Broad || mode==Mode::Asked || opens(mode);
+}
 inline const char* label(Mode mode) {
     switch(mode) {
         case Mode::Shadow: return "shadow";
@@ -100,6 +104,7 @@ inline const char* label(Mode mode) {
         case Mode::Retrace: return "retrace";
         case Mode::Firm: return "firm";
         case Mode::Broad: return "broad";
+        case Mode::Asked: return "asked";
         default: return "off";
     }
 }
@@ -108,7 +113,7 @@ inline Mode read(const char* value) {
     for(Mode mode:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Deep,Mode::Steady,
                     Mode::Reread,Mode::Ready,Mode::ReadyShadow,Mode::Circuit,Mode::Ground,Mode::Finish,
                     Mode::Outset,Mode::Adrift,Mode::Returns,Mode::Renew,Mode::Retrace,Mode::Firm,
-                    Mode::Broad})
+                    Mode::Broad,Mode::Asked})
         if(std::string_view(value)==label(mode)) return mode;
     throw std::runtime_error("invalid NEMO_LOOP");
 }
@@ -181,14 +186,43 @@ inline bool shallow(int age) { return age>hold && age<=onset; }
 // Host only, a fold over committed IDs like the THINK age: nothing to save or restore.
 constexpr int substantial=512, reach=16384;
 constexpr int bulk=8192;                 // Broad, see ingest
+// Asked: the rows of up to requests user blocks, latest first. slot numbers all of them.
+constexpr int requests=8;
+struct Asked {
+    int from[requests]={}, count[requests]={}, n=0;
+    NEMO_LOOP_FN int total() const {
+        int sum=0;
+        for(int i=0;i<n;++i) sum+=count[i];
+        return sum;
+    }
+    NEMO_LOOP_FN int slot(int row) const { // -1: not one of them
+        int before=0;
+        for(int i=0;i<n;++i) {
+            const int j=row-from[i];
+            if(j>=0 && j<count[i]) return before+j;
+            before+=count[i];
+        }
+        return -1;
+    }
+    NEMO_LOOP_FN int row(int slot) const { // -1: there are fewer
+        for(int i=0;i<n;++i) {
+            if(slot<count[i]) return from[i]+slot;
+            slot-=count[i];
+        }
+        return -1;
+    }
+};
 struct Work {
     int size=-1;                         // IDs of the action being written, -1 outside one
     int read=reach;                      // IDs brought in since the last substantial one
     bool through=false;
     bool seen=false, tried=false;        // Outset's, which uses only these and size
-    bool own=false;                      // Returns, Broad: a thought or a call since the last EOS
+    bool own=false;                      // Returns, Broad, Asked: a thought or a call since the last EOS
     int inflow=0, since=bulk;            // Broad's, both up to bulk: IDs brought in since the
     bool exposed=false;                  // model's last turn, IDs since a batch; this thought
+    int at=0;                            // Asked's: IDs folded so far; inside a request;
+    bool asking=false;                   // the requests up to here
+    Asked asks;
 };
 // age is id's own. An action that [THINK] interrupts before EOS does not count.
 inline Work attend(Work w,int age,int id,int close,int tools) {
@@ -267,6 +301,47 @@ inline Work ingest(Work w,int age,int id,int close,int tools,int result) {
     return w;
 }
 inline bool widened(int age,const Work& w) { return age>onset && w.exposed; }
+
+// Asked. To stop, a model has to compare what it has done with what it was asked. The request
+// is a few hundred rows at the far end of the context, and each sparse read keeps 2048 rows of
+// all there is: the longer the work, the more results and thoughts compete for them. A request
+// that is not read cannot be seen to be fulfilled, and one more check is always plausible.
+// Deciding rows that read THINK (Reread, Ground, Renew) or not enough (Broad) is another
+// matter: neither looks at whether the request itself is there.
+// So wherever the model writes, thought and action alike, take the rows of the request that
+// the selection left out, attend to them with the same query, and make one softmax of the two
+// reads as Broad does. The request gets the weight that attention itself gives it: nothing is
+// preferred, no row is displaced, and a read that already holds the whole request, or gives
+// the missing part no weight, keeps its bits. Nothing here favours stopping. While something
+// asked for is still open, the same rows speak for going on.
+//
+// A request is a user block, [INST] to [/INST], with no tool result since the model's own last
+// turn. A block behind results, such as a meter, is none; as for Returns, a turn with neither
+// a thought nor a call is the client's and ends nothing. So after an answer without a thought,
+// the next user block is missed if results came before that answer. Only control IDs enter.
+// first and last are those of a user block.
+inline Work petition(Work w,int age,int id,int close,int tools,int result,int first,int last) {
+    const int at=w.at++;
+    if(id==2) {
+        if(w.own) w.seen=false;
+        w.own=w.asking=false;
+        return w;
+    }
+    w.own=w.own || age>0 || id==close || id==tools;
+    if(w.own) return w; // the model's own rows: w.own is also what asks, see recalls
+    if(id==result) w.seen=true;
+    if(id==first && !w.seen) {
+        for(int i=requests-1;i>0;--i) { w.asks.from[i]=w.asks.from[i-1]; w.asks.count[i]=w.asks.count[i-1]; }
+        w.asks.from[0]=at;
+        w.asks.count[0]=1;
+        if(w.asks.n<requests) ++w.asks.n;
+        w.asking=true;
+    } else if(w.asking) {
+        ++w.asks.count[0];
+        w.asking=id!=last;
+    }
+    return w;
+}
 
 // Steady. The effort vector s is low minus max effort, so x = r.s/|s|^2 is a
 // calibrated reading of the residual r that enters block 12: one unit is the
@@ -492,6 +567,36 @@ std::vector<Segment> exposures(const Ids& ids,const int* tokens,int n,int age,Wo
     }
     return out;
 }
+// Asked: one second read has reads seats. Whole requests take them from the latest back; one
+// that does not fit is passed over, not cut.
+inline Asked fitting(const Asked& all) {
+    Asked out;
+    int left=reads;
+    for(int i=0;i<all.n;++i) {
+        if(all.count[i]>left) continue;
+        out.from[out.n]=all.from[i];
+        out.count[out.n++]=all.count[i];
+        left-=all.count[i];
+    }
+    return out;
+}
+// The rows of a tile that the model wrote, with what they were asked. age and work belong to
+// the parent of the first one. A run is of consecutive THINK ages or, age -1, outside THINK.
+struct Recall { Segment run; Asked asked; };
+template<class Ids>
+std::vector<Recall> recalls(const Ids& ids,const int* tokens,int n,int age,Work work) {
+    std::vector<Recall> out;
+    bool joined=false; // the EOS between two turns belongs to neither
+    for(int i=0;i<n;++i) {
+        const int before=age;
+        age=ids.age(age,tokens[i]);
+        work=ids.work(work,age,tokens[i]);
+        if(work.own && joined && consecutive(before,age)) ++out.back().run.count;
+        else if(work.own) out.push_back({{i,1,age ? age : -1},fitting(work.asks)});
+        joined=work.own;
+    }
+    return out;
+}
 // What the attention blocks of a stage need; runs are the asking rows of the tile.
 struct Reread {
     int* known=nullptr;
@@ -499,7 +604,9 @@ struct Reread {
     bool thinking=false;                 // Ground: other rows, and restored() for gain
     bool renew=false;                    // exclude earlier thoughts only
     bool broad=false;                    // exclude what the first read selected, and weigh; no known
+    bool recalls=false;                  // Asked, with broad: only rows of the request, no selection
     std::vector<Segment> runs;
+    std::vector<Asked> asked;            // Asked: one per run, never empty
 };
 
 // Broad. An attention query keeps the 2048 rows that a small separate index scores highest.
@@ -761,6 +868,8 @@ inline std::string recipe(Mode mode,const Exit& exit={}) {
     if(mode==Mode::Ground) return "12:12:2:1:0.5:ground1:14,19:0.5:steer:-1";
     if(mode==Mode::Broad) return "12:12:2:1:0.5:broad2:14,19:"+std::to_string(2*reads)+":"+
                                  std::to_string(bulk)+":"+std::to_string(onset)+":steer:-1";
+    if(mode==Mode::Asked) return "12:12:2:1:0.5:asked1:14,19:"+std::to_string(reads)+":"+
+                                 std::to_string(requests)+":steer:-1";
     if(mode==Mode::Finish) return "12:12:2:1:0.5:finish1:"+std::to_string(substantial)+":"+
                                   std::to_string(reach)+":steer:-1";
     if(mode==Mode::Outset) return "12:12:2:1:0.5:outset1:"+std::to_string(hold)+":"+
@@ -1006,6 +1115,106 @@ Summary summarize_broad(const Ids& ids,const std::vector<int>& tokens,const std:
     out.rel_p50=ppm(rel[(rel.size()-1)/2]);
     out.rel_p90=ppm(rel[(rel.size()-1)*9/10]);
     out.dose=ppm(dose/rel.size());
+    return out;
+}
+
+// Asked, over the rows the model wrote, thoughts and actions. A record holds the THINK age, or
+// -1 outside THINK, and in the bits above switched how many rows of the request the first read
+// had left out. rel = their share of the attention weight, the mean over heads, dose =
+// |written|/|first read|; the count and both ratios are each the larger of the two blocks'.
+// In the summary:
+//   open      rows whose read had left out some of the request
+//   capped    rows without a second read: no request that fits, or a context of one selection
+//   switched  a head gave the rows left out more weight than all it had read
+//   the quantiles, the mean dose and switch_energy, the mean part of the request that was
+//   left out, cover every row with a second read
+inline bool recalled(int i,const Work& w) { return w.own && i>=reads && fitting(w.asks).n; }
+inline bool faithful(const Visit& v,int i,int age,const Work& w) {
+    const int count=v.flags>>2;
+    if(v.age!=(!w.own ? 0 : age ? age : -1) || !std::isfinite(v.rel) || !std::isfinite(v.dose)) return false;
+    if(!recalled(i,w)) return v.flags==(w.own ? capped : 0) && !v.rel && !v.dose;
+    return !(v.flags&capped) && count>=0 && count<=fitting(w.asks).total() && (count || (!v.rel && !v.dose));
+}
+template<class Ids>
+Summary summarize_asked(const Ids& ids,const std::vector<int>& tokens,const std::vector<Visit>& visits,int reused,int prompt) {
+    if(reused<0 || reused>prompt || size_t(prompt)>tokens.size() || visits.size()!=tokens.size()-reused)
+        throw std::runtime_error("invalid loop range");
+    Summary out;
+    std::vector<float> rel;
+    double dose=0, missing=0;
+    int age=0;
+    Work work;
+    for(int i=0;i<int(tokens.size());++i) {
+        age=ids.age(age,tokens[i]);
+        work=ids.work(work,age,tokens[i]);
+        if(i<reused) continue;
+        const Visit& v=visits[i-reused];
+        if(!faithful(v,i,age,work)) { ++out.mismatched; continue; }
+        if(!work.own) continue;
+        ++out.rows;
+        out.output+=i>=prompt;
+        if(v.flags&capped) { ++out.capped; continue; }
+        const int count=v.flags>>2;
+        out.open+=count>0;
+        out.switched+=bool(v.flags&switched);
+        rel.push_back(v.rel);
+        dose+=v.dose;
+        missing+=double(count)/fitting(work.asks).total();
+    }
+    if(rel.empty()) return out;
+    std::sort(rel.begin(),rel.end());
+    auto ppm=[](double x) { return long(x*1e6+.5); };
+    out.rel_p50=ppm(rel[(rel.size()-1)/2]);
+    out.rel_p90=ppm(rel[(rel.size()-1)*9/10]);
+    out.dose=ppm(dose/rel.size());
+    out.switch_energy=ppm(missing/rel.size());
+    return out;
+}
+// Command A under Asked: the same by turn of the model's, for each turn computed whole since
+// reused. The means cover its rows with a second read.
+struct Reply {
+    int from=0, thought=0, action=0;     // position of the first row; rows in and outside THINK
+    bool calls=false, ended=false;       // a tool call; EOS
+    int asked=0;                         // rows of the request that the second read can hold
+    long read=0;
+    double left=0, share=0, dose=0;      // sums: part of the request left out, rel, dose
+    float peak=0;                        // largest rel
+};
+template<class Ids>
+std::vector<Reply> replies(const Ids& ids,const std::vector<int>& tokens,const std::vector<Visit>& visits,int reused,int tools) {
+    if(reused<0 || size_t(reused)>tokens.size() || visits.size()!=tokens.size()-reused)
+        throw std::runtime_error("invalid loop range");
+    std::vector<Reply> out;
+    Reply now;
+    bool writing=false;
+    auto close=[&](bool ended) {
+        now.ended=ended;
+        if(writing && now.from>=reused) out.push_back(now);
+        writing=false;
+    };
+    int age=0;
+    Work work;
+    for(int i=0;i<int(tokens.size());++i) {
+        age=ids.age(age,tokens[i]);
+        work=ids.work(work,age,tokens[i]);
+        if(!work.own) { close(tokens[i]==2); continue; }
+        if(!writing) {
+            now={};
+            now.from=i;
+            now.asked=fitting(work.asks).total();
+            writing=true;
+        }
+        ++(age ? now.thought : now.action);
+        now.calls|=tokens[i]==tools;
+        if(i<reused || !recalled(i,work)) continue;
+        const Visit& v=visits[i-reused];
+        ++now.read;
+        now.left+=double(v.flags>>2)/now.asked;
+        now.share+=v.rel;
+        now.dose+=v.dose;
+        now.peak=std::max(now.peak,v.rel);
+    }
+    close(false);
     return out;
 }
 
