@@ -55,7 +55,7 @@ struct Session : CommittedState, SpeculativeSlots {
             if(sha.size()!=64) throw std::runtime_error("effort vector SHA failed");
             digest_recipe=t2 ? "12:12:2:1:0.5:steer:-1" : "12:12:1:0:0:steer:-1";
             digest_recipe+=":route-ramp1:"+sha;
-            if(profile==Profile::T2Echo) digest_recipe+=":echo1";
+            if(profile==Profile::T2Echo) digest_recipe+=":echo2";
         }
         stages[1]->configure_depth(delta.data(),t2);
     }
