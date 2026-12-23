@@ -23,7 +23,7 @@ struct CommittedState {
     CommittedState(): scores(vocab) {}
 };
 
-enum class Profile { Off, T1, T2, T2Think };
+enum class Profile { Off, T1, T2, T2Think, T2Broad };
 inline Profile read_profile() {
     const char* value=std::getenv("NEMO_PROFILE");
     const std::string_view name=value ? value : "off";
@@ -31,6 +31,7 @@ inline Profile read_profile() {
     if(name=="t1") return Profile::T1;
     if(name=="t2") return Profile::T2;
     if(name=="t2-think") return Profile::T2Think;
+    if(name=="t2-broad") return Profile::T2Broad;
     throw std::runtime_error("invalid NEMO_PROFILE");
 }
 namespace snapshot { std::string sha(const void*,size_t); }
@@ -41,6 +42,8 @@ struct Session : CommittedState, SpeculativeSlots {
     void configure_depth(const ThinkTokens& ids) {
         if(trace || ids.open<0 || ids.close<0 || ids.tools<0)
             throw std::runtime_error("NEMO_PROFILE requires split head and THINK controls");
+        const bool broadens=profile==Profile::T2Broad;
+        if(broadens && (!mi50_plan() || ids.result<0)) throw std::runtime_error("t2-broad requires mi50 and the tool result control");
         auto path=std::getenv("NEMO_STEER");
         std::array<float,wide> delta;
         std::ifstream input(path?path:"",std::ios::binary);
@@ -53,9 +56,11 @@ struct Session : CommittedState, SpeculativeSlots {
             auto sha=snapshot::sha(delta.data(),sizeof(delta));
             if(sha.size()!=64) throw std::runtime_error("effort vector SHA failed");
             digest_recipe=t2 ? "12:12:2:1:0.5:steer:-1" : "12:12:1:0:0:steer:-1";
+            if(broadens) digest_recipe=std::string("12:12:2:1:0.5:")+broad::recipe+":steer:-1";
             digest_recipe+=":route-ramp1:"+sha;
         }
         stages[1]->configure_depth(delta.data(),t2);
+        if(broadens) stages[1]->configure_broad();
     }
     int ctx;
     std::array<std::unique_ptr<Stage>,4> stages;
@@ -171,15 +176,21 @@ struct Session : CommittedState, SpeculativeSlots {
     // replace even an equal-length prefix with an interior donor endpoint.
     size_t phase_prefix=0;
     int phase=0;
+    broad::Work work; // of the same prefix as phase; folded by t2-broad only
     int think_phase() {
         if(profile==Profile::Off) return 0;
         const auto& ids=stages[1]->global.model.think;
-        while(phase_prefix<tokens.size()) phase=ids.age(phase,tokens[phase_prefix++]);
+        while(phase_prefix<tokens.size()) {
+            const int id=tokens[phase_prefix++];
+            phase=ids.age(phase,id);
+            if(profile==Profile::T2Broad) work=ids.work(work,phase,id);
+        }
         return phase;
     }
     void discard() {
         phase_prefix=0;
         phase=0;
+        work={};
         if (pipe3) for (int d=0;d<3;++d) stages[d]->flush_spec();
         reset_proposal();
     }

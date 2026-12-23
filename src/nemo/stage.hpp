@@ -1,6 +1,7 @@
 #pragma once
 #include "block.hpp"
 #include "depth.hpp"
+#include <optional>
 
 namespace nemo {
 const bool use_mtp = std::getenv("NEMO_MTP") != nullptr;
@@ -146,11 +147,32 @@ struct Stage {
             first_out=global.alloc(tile_rows*width);
         }
     }
+    // One causal interval per tile, shared only by the two target DSA blocks.
+    std::optional<broad::Run> wider;
+    void configure_broad() {
+        static_assert(tile_rows<broad::onset);
+        select();
+        wider.emplace();
+        size_t i=0;
+        for(auto& b:blocks) if(b->dsa) {
+            if(i>=std::size(broad::blocks) || b->idx!=broad::blocks[i++])
+                throw std::runtime_error("unexpected t2-broad block");
+            b->dsa->other=b->l.alloc(dsa_detail::heads*(dsa_detail::dim+4));
+            b->dsa->wider=&*wider;
+        }
+        if(i!=std::size(broad::blocks)) throw std::runtime_error("missing t2-broad block");
+    }
     // A counterfactual shortcut uses the same block-12 router and experts
     // before the primary overwrites their scratch. No additional GDP write.
     // Only split this block: downstream DSA still receives the whole tile.
-    int adapt(const int* tokens,int pos,int n,int age) {
+    // work, read by t2-broad only, belongs to the parent of the first row like
+    // age, and leaves as the last row's.
+    int adapt(const int* tokens,int pos,int n,int age,broad::Work* work) {
         const auto& controls=global.model.think;
+        if(wider) {
+            if(!work || n>tile_rows) throw std::runtime_error("invalid t2-broad tile");
+            *wider=broad::exposure(controls,tokens,n,age,*work);
+        }
         auto& b=*blocks.front();
         auto& moe=*b.moe;
         for(int t=0;t<n;) {
@@ -230,14 +252,15 @@ struct Stage {
     }
     // Transfer only three 3072-wide vectors per edge. Pinned bounce buffers
     // avoid depending on P2P access across the host's two PCIe switches.
-    int step(const int* tokens, int pos, int n, float* input, float* output, bool last, int thinking=0) {
+    int step(const int* tokens, int pos, int n, float* input, float* output, bool last, int thinking=0,
+             broad::Work* work=nullptr) {
         auto s=stream;
         if (!device) {
             embed(tokens,n);
             visual.overlay(r,pos,n,3,s);
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"embed",-1,r+t*wide,wide,s);
         } else move_rows(r,input,size_t(n)*wide,hipMemcpyHostToDevice,s);
-        if(direction) thinking=adapt(tokens,pos,n,thinking);
+        if(direction) thinking=adapt(tokens,pos,n,thinking,work);
         else for (auto& b : blocks) b->run(r,pos,n,s,n==1 ? fork.get() : nullptr,n==1 ? fused() : nullptr);
         flush(r,pending,s);
         if (device!=3) move_rows(output,r,size_t(n)*wide,hipMemcpyDeviceToHost,s);

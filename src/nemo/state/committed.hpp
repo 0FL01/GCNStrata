@@ -41,6 +41,11 @@ std::string state_digest(bool draft_only=false) {
             add(digest_recipe.c_str(),digest_recipe.size()+1);
             const int age=think_phase();
             add(&age,sizeof(age));
+            if(profile==Profile::T2Broad) {
+                // The next rows can differ at the same THINK age. Avoid struct padding.
+                const int progress[]={work.inflow,work.since,int(work.exposed),int(work.own)};
+                add(progress,sizeof(progress));
+            }
         }
         history([&](Span h){device(h.ptr,h.count*sizeof(float));});
         for (auto& stage:stages) {

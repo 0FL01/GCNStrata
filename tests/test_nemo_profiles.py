@@ -25,6 +25,33 @@ class ProfileTests(HttpFixture):
         with patch.dict(os.environ, {'STRATA_API_KEY': 'fixture', **env}, clear=True), patch('sys.stderr'):
             return service.parse_args(['--config', str(self.path), *extra])[0]
 
+    def test_broad_handshake(self):
+        from serve.nemo.chat import EngineError
+        from serve.nemo.engine import BROAD
+        fields = dict(self.active, profile='t2-broad', ram_cache_mib=32768)
+        with patch.object(service, 'verify_inputs') as verify:
+            with self.assertRaises(SystemExit):
+                self.parse(fields)
+            self.assertEqual(self.parse(dict(fields, decode_plan='mi50')).profile, 't2-broad')
+            verify.assert_called_once_with(str(self.model), str(self.vector))
+        mock = self.model.with_suffix('.py')
+        for recipe in ['', ' bad', ' ' + BROAD]:
+            mock.write_text('#!/usr/bin/env python3\nprint("READY t2-broad mi50 h5mx1%s",flush=True)\ninput()\n' % recipe)
+            mock.chmod(0o700)
+            def launch():
+                return Engine(mock, self.model, 512, profile='t2-broad', decode_plan='mi50', steering=str(self.vector))
+            if recipe != ' ' + BROAD:
+                with self.assertRaises(EngineError):
+                    launch()
+                continue
+            e = launch()
+            self.addCleanup(e.close)
+            self.assertEqual(e.identity['broad_recipe'], BROAD)
+            with patch.object(e, '_replace_binding'):
+                e.bind_space(bytes(32))
+                domain = f'nemo:t2-broad:{H5_SHA256}:{STEERING_SHA256}:{BROAD}'.encode()
+                self.assertEqual(e._space, hashlib.sha256(domain + bytes(32)).digest())
+
     def test_strict_profile(self):
         self.assertEqual(self.parse({}), self.parse({'profile': 'off'}))
         with patch.object(service, 'verify_inputs') as digest:
