@@ -192,6 +192,35 @@ for line in sys.stdin:
                 with self.assertRaises(SystemExit):
                     self.parse(fields, NEMO_STEER_SHA256=sha)
 
+    def test_research_frame(self):
+        self.start('off')
+        request = chat('q')
+        request['messages'] += [
+            {'role': 'assistant', 'tool_calls': [{'id': 'f', 'function': {'name': 'f', 'arguments': '{}'}}]},
+            {'role': 'tool', 'tool_call_id': 'f', 'content': 'private'}, {'role': 'user', 'content': 'private'}]
+        sizes = {}
+        for frame, expected in ((None, None), ('stock', 'tail=ERU'), ('results', 'tail=ER')):
+            lines = []
+            with patch.object(self.server, 'frame', frame), patch.object(self.server, 'log_progress', lines.append):
+                sizes[frame] = json.load(self.request(request))['usage']['prompt_tokens']
+            shapes = [line for line in lines if line.startswith('[SHAPE]')]
+            self.assertEqual(len(shapes), int(frame is not None))
+            for line in shapes:
+                self.assertIn(f'frame={frame} ', line)
+                self.assertEqual(line.split()[-1], expected)
+                self.assertNotIn('private', line)
+        self.assertEqual(sizes['stock'], sizes[None])
+        args = ['--engine', '/native', '--model', str(self.model)]
+        for value, accepted in (('stock', True), ('results', True), ('', False), ('Results', False)):
+            with patch.dict(os.environ, {'NEMO_FRAME': value}, clear=True), patch('sys.stderr'):
+                if accepted:
+                    self.assertEqual(service.parse_args(args)[0].frame, value)
+                else:
+                    with self.assertRaises(SystemExit):
+                        service.parse_args(args)
+        with self.assertRaises(SystemExit):
+            self.parse({}, NEMO_FRAME='stock')
+
     def test_research_ready(self):
         spaces = set()
         for loop in ('ready', 'ready-shadow'):

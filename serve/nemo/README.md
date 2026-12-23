@@ -290,6 +290,22 @@ Here `capped` counts changed sets admitted at less than `t2`'s gain, and
 `decisive_*` reports this trust, which is 1 on rows without a change. Mean trust
 on changed rows is `1 - rows*(1 - route_gain_ppm/500000)/switched`.
 
+`NEMO_FRAME=results` (standalone, any profile and mode; the engine does not use it)
+changes how the adapter renders user text that directly follows tool results, such as a
+line that an agent client adds after every step. Stock rendering gives it a user block
+of its own, `[/TOOL_RESULTS][INST]…[/INST]`, where a new request would stand. With
+`results` the same words, after a blank line, end the result of the step's last call. No
+word is matched, added (beyond the blank line) or removed; the rule covers history too, so prefix reuse is as before.
+Other user blocks, and one with an image, keep their frame. **Research only:** the
+adapter cannot tell a client's line from a message a person sends in mid-run, and this
+gives both the standing of tool output. Do not use it where people interrupt a run.
+`NEMO_FRAME=stock` renders exactly as without the variable. Both log one `[SHAPE]` line per request
+if progress is logged: `turns` and `results` in the prompt, `user_after_results`
+(always 0 with `results`, images aside), `unasked` (assistant turns with neither thought
+nor call behind results), `largest` (IDs of the longest finished action, as `outset`
+counts them) and `tail`, the control blocks after the last call: `E` end of turn, `R`
+result, `U` user, `S` system, `T` thought. No IDs, names or text. `--config` rejects the variable.
+
 The optional JSON string `decode_plan` defaults to `"stock"` (legacy behavior).
 The only [qualified MI50 deployment](../../docs/OPERATIONS.md#current-production)
 is `"decode_plan": "mi50"` with `"profile": "off"` on H5, 32768 MiB RAM,

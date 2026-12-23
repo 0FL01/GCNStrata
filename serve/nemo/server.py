@@ -13,7 +13,7 @@ import uuid
 from contextlib import contextmanager, suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from .chat import EngineError, Invalid, Output, dumps, render, require, tool_policy
+from .chat import EngineError, Invalid, Output, dumps, render, require, shape, tool_policy
 from .engine import Cancelled
 from .progress import Progress
 
@@ -31,6 +31,7 @@ class Server(ThreadingHTTPServer):
 
     def __init__(self, address, engine, tok, model, keys=()):
         self.vision = None
+        self.frame = None  # research only: 'stock' logs [SHAPE], 'results' also reframes
         self.engine = engine
         self.tok = tok
         self.model = model
@@ -281,7 +282,7 @@ class Handler(BaseHTTPRequestHandler):
         request = self.body()
         require(request.get('model', self.server.model) == self.server.model, 'unknown model')
         self.images = [] if self.server.vision else None
-        ids = render(self.server.tok, request, self.server.engine.ctx, self.images)
+        ids = render(self.server.tok, request, self.server.engine.ctx, self.images, self.server.frame == 'results')
         settings = options(request, self.server.engine.ctx, len(ids))
         self.job_id = 'chatcmpl-' + uuid.uuid4().hex
         self.cancel = threading.Event()
@@ -400,6 +401,8 @@ class Handler(BaseHTTPRequestHandler):
                  stops, stream, include_usage, allow_tools):
         progress.log('REQ', f'prompt={len(ids)} effort={effort} stream={int(stream)} '
                             f'limit={limit} pending={pending}')
+        if self.server.frame is not None and self.server.log_progress is not None:
+            progress.log('SHAPE', f'frame={self.server.frame} {shape(self.server.tok, ids)}')
         base = {'id': self.job_id, 'model': self.server.model, 'created': int(time.time()),
                 'object': 'chat.completion.chunk' if stream else 'chat.completion'}
         content, reasoning, calls = [], [], []

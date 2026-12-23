@@ -1,6 +1,6 @@
 """NemoChonk V15 control boundaries, using the existing synthetic GGUF."""
 
-from serve.nemo.chat import Invalid, Output, render
+from serve.nemo.chat import Invalid, Output, render, shape
 from tests.test_nemo_serve import Fixture, byte_ids, chat
 
 
@@ -45,6 +45,60 @@ class ProtocolTests(Fixture):
             {'role': 'assistant', 'content': 'z'}]
         self.assertEqual(render(self.tok, request, 512),
                          base + [1257, 34, *byte_ids('r'), 35, *byte_ids('y\n\nz'), 2])
+
+    def steps(self):
+        def call(*keys):
+            return {'role': 'assistant', 'reasoning_content': 'r', 'tool_calls': [
+                {'id': k, 'function': {'name': k, 'arguments': '{}'}} for k in keys]}
+
+        def result(key, text):
+            return {'role': 'tool', 'tool_call_id': key, 'content': text}
+
+        return call, result, {'role': 'user', 'content': 'm'}
+
+    def test_user_text_joins_results(self):
+        call, result, meter = self.steps()
+        request = chat('q')
+        # Results out of call order: the words end the block rendered last, g's.
+        request['messages'] += [call('f', 'g'), result('g', 'y'), result('f', 'x'), meter]
+        stock = render(self.tok, request, 512)
+        self.assertEqual(stock[-9:], [7, *byte_ids('x'), 8, 7, *byte_ids('y'), 8, 3, *byte_ids('m'), 4])
+        framed = render(self.tok, request, 512, None, True)
+        self.assertEqual(framed, stock[:-4] + byte_ids('\n\nm') + [8])
+        # Step by step each prompt extends the last one, up to the client's edits.
+        request['messages'] += [call('h'), result('h', '')]
+        self.assertEqual(render(self.tok, request, 512, None, True)[:len(framed)], framed)
+        request['messages'] += [meter, meter]
+        self.assertEqual(render(self.tok, request, 512, None, True)[-6:], [7, *byte_ids('m\n\nm'), 8])
+        self.assertEqual(request['messages'][2]['content'], 'y')  # the request is untouched
+
+    def test_other_user_blocks_keep_their_frame(self):
+        call, result, meter = self.steps()
+        plain = chat('q')
+        plain['messages'] += [meter, call('f'), result('f', 'x'), {'role': 'assistant', 'content': 'done'}, meter]
+        self.assertEqual(render(self.tok, plain, 512, None, True), render(self.tok, plain, 512))
+        broken = chat('q')
+        broken['messages'] += [call('f', 'g'), result('g', 'y'), meter]
+        for attach in (False, True):
+            with self.assertRaises(Invalid):
+                render(self.tok, broken, 512, None, attach)
+
+    def test_shape(self):
+        call, result, meter = self.steps()
+        request = chat('q')
+
+        def read(attach=False):
+            return dict(x.split('=') for x in shape(self.tok, render(self.tok, request, 512, None, attach)).split())
+
+        self.assertEqual(read(), dict(turns='0', results='0', user_after_results='0', unasked='0', largest='0', tail='U'))
+        request['messages'] += [call('f', 'g'), result('f', 'x'), result('g', 'y')]
+        # [/THINK] [TOOL_CALLS] f [ARGS] {} twice, then EOS: ten IDs of action.
+        self.assertEqual(read(), dict(turns='1', results='2', user_after_results='0', unasked='0', largest='10', tail='ER'))
+        request['messages'].append(meter)
+        self.assertEqual((read()['user_after_results'], read()['tail']), ('1', 'ERU'))
+        self.assertEqual((read(True)['user_after_results'], read(True)['tail']), ('0', 'ER'))
+        request['messages'][-1] = {'role': 'assistant', 'content': 'm'}
+        self.assertEqual((read()['unasked'], read()['tail']), ('1', 'ERE'))
 
     def test_implicit_think_end_and_parallel_calls(self):
         # vllm/parser/mistral.py: repeated THINK_START, TOOL_CALLS from

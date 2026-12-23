@@ -133,7 +133,73 @@ def assistant_chunks(batch, prefix):
         yield 'text', value.rstrip(' ') if prefix and plain else value
 
 
-def render(tok, request, ctx, images=None):
+def attached(messages):
+    """Research framing (NEMO_FRAME=results): user text behind tool results joins them.
+
+    An agent client may add a line of its own after every step. As a user block it
+    stands where a new request stands, between the results and the thought about them.
+    Here the same words end the last result of the step instead. Applied alike to
+    history, so a prompt stays a prefix of the next one. Rendering still validates.
+    """
+    out = []
+    call = at = None  # the step's last call, whose result is rendered last; its position
+    for message in messages:
+        role = message.get('role')
+        if role == 'assistant':
+            calls = message.get('tool_calls')
+            if isinstance(calls, list) and calls and isinstance(calls[-1], dict):
+                call = calls[-1].get('id')
+            at = None
+        elif role == 'tool':
+            if call is not None and (message.get('tool_call_id') or message.get('call_id')) == call:
+                at = len(out)
+        elif role == 'user' and at is not None and out[-1].get('role') == 'tool':
+            parts = list(chunks(message, False, True))
+            if all(kind == 'text' for kind, _ in parts):  # an image keeps its user block
+                words = ''.join(value for _, value in parts)
+                if words:
+                    result = ''.join(value for _, value in chunks(out[at], False))
+                    out[at] = {**out[at], 'content': f'{result}\n\n{words}' if result else words}
+                continue
+        out.append(message)
+    return out
+
+
+def shape(tok, ids):
+    """Content-free structure of a prompt: counts and the order of its control IDs.
+
+    tail lists what follows the last tool call, runs collapsed: E end of an assistant
+    turn, R tool result, U user block, S system block, T thought. ER is an ordinary
+    continuation, ERU one with a user block behind the results. An E after the R is an
+    assistant turn that nobody asked for (unasked). Without any call it is the whole
+    prompt, SU for an opening. largest is the longest finished action, counted as in
+    src/nemo/loop.hpp: from the end of a thought, or a call without one, to EOS.
+    """
+    special = tok.special
+    letters = {tok.eos: 'E', special['[/TOOL_RESULTS]']: 'R', special['[/INST]']: 'U',
+               special['[/SYSTEM_PROMPT]']: 'S', special['[TOOL_CALLS]']: 'C', special['[THINK]']: 'T'}
+    close = special['[/THINK]']
+    order = []
+    largest, begun = 0, None
+    for at, token in enumerate(ids):
+        if token >= tok.count:
+            continue
+        letter = letters.get(token, '')
+        order.append(letter)
+        if token == close or (letter == 'C' and begun is None):
+            begun = at
+        elif letter == 'T':
+            begun = None
+        elif letter == 'E' and begun is not None:
+            largest = max(largest, at - begun - 1)
+            begun = None
+    order = ''.join(order)
+    tail = ''.join(letter for letter, _ in groupby(order.rpartition('C')[2]))
+    return (f'turns={order.count("E")} results={order.count("R")} user_after_results={order.count("RU")} '
+            f'unasked={order.count("RE")} largest={largest} tail={tail[-12:] or "-"}')
+
+
+def render(tok, request, ctx, images=None, attach=False):
     messages = request.get('messages')
     require(isinstance(messages, list) and messages and all(isinstance(m, dict) for m in messages))
     continuing = request.get('continue_final_message', False)
@@ -150,6 +216,8 @@ def render(tok, request, ctx, images=None):
         effort = 'high'
     require(effort in ('low', 'high', 'max'), 'reasoning_effort must be low, high or max')
     tools = tools_for(request)
+    if attach:
+        messages = attached(messages)
     ids = [tok.bos]
 
     def text(value):

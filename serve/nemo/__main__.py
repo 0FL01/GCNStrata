@@ -160,6 +160,11 @@ def parse_args(argv=None):
             verify_file(args.model, H5_SHA256)
         except (OSError, ValueError):
             parser.error("missing or unqualified mi50 weights")
+    # Research only, adapter side (chat.attached, chat.shape); --config rejects it.
+    if 'NEMO_FRAME' in os.environ:
+        args.frame = os.environ['NEMO_FRAME']
+        if args.frame not in ('stock', 'results'):
+            parser.error('invalid NEMO_FRAME')
     defaults = dict(ctx=8192, host='127.0.0.1', port=8080, model_id='mistral-5-nano',
                     api_key=os.environ.get('STRATA_API_KEY'))
     args = argparse.Namespace(**(defaults | vars(args)))
@@ -196,6 +201,7 @@ def main():
                             steering=getattr(args, 'steering', None),
                             decode_plan=getattr(args, 'decode_plan', 'stock'))) as engine:
             with StrataServer((args.host, args.port), engine, tok, args.model_id, keys) as server:
+                server.frame = getattr(args, 'frame', None)
                 if getattr(args, 'vision', None):
                     from .vision import Vision
                     if [tok.special[k] for k in ('[IMG]', '[IMG_BREAK]', '[IMG_END]')] != [10, 12, 13]:
