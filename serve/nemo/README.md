@@ -214,6 +214,23 @@ whatever profile sampled it. For that, `A` (`NEMO_STATE_TEST=1`, raw pipe) answe
 which the opening first exceeds 0 and reaches one half (0 if never), the rows changed
 and the highest reading.
 
+To test whether ordering predicts persistence beyond age, replay recorded **non-Adrift**
+IDs with their original prefixes, without sampling. At THINK ages `a = 2049, 3073, 4097, …`
+(opening ID is 1), `P` through age `a-1`, then append just ID `a` with `K` or a longer
+`P`. Drain `MORE` with `C` each time. Require the second `OK` to reuse exactly the
+previous length. `L` now covers just that row: `rows=switched=1`, `output=mismatched=0`.
+`rel_p50_ppm` is the reading through `a-1`; `dose_mean_ppm` is the opening. Continue
+forward on the same tape. `A` omits prefix-cut thoughts; whole-thought peaks and
+active counts also see the future.
+
+At each age compare thoughts reaching `a+1024` with those ending sooner. Exclude
+unknown outcomes (truncated before that horizon without a close), deduplicate repeated
+prefixes and count each pair at that age once. Score 1 if the survivor had higher
+opening, 0 if lower, ½ for ties. An age-only schedule scores ½; report pair and tie
+counts, not a score for empty strata. Compare raw readings too: a signal lost to
+clipping is not evidence for the applied gate. Repeated ages are not independent.
+This tests prediction, not whether steering helps.
+
 `NEMO_LOOP=ready` leaves the target exactly shipped `t2` and changes the sampler
 inside THINK ([src/nemo/proposal.hpp](../../src/nemo/proposal.hpp)). When the
 stock draw goes on thinking, a second independent draw is taken from the same

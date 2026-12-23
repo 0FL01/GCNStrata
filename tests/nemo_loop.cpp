@@ -1165,6 +1165,19 @@ static void drifting() {
     assert(same(whole,drafted));
 
     whole.visits.resize(n);
+    // L after appending one recorded ID to a reused prefix. Same age, different
+    // ordering; the row is prompt, not generated, and needs no future visits.
+    auto landmark=[&](int from,int age) {
+        const int i=from+age-1;
+        const std::vector<int> prefix(ids.begin(),ids.begin()+i+1);
+        const auto z=summarize(control,prefix,{whole.visits[i]},i,i+1);
+        assert(z.rows==1 && !z.output && !z.mismatched && z.rel_p50==z.rel_p90);
+        return z;
+    };
+    assert(!landmark(progress,2048).switched && landmark(progress,2049).switched==1);
+    const auto on=landmark(progress,5121), back=landmark(again,5121);
+    assert(on.switched==1 && back.switched==1 && on.rel_p50<back.rel_p50);
+    assert(!on.dose && back.dose==1000000);
     const Summary x=summarize(control,ids,whole.visits,0,n);
     assert(!x.mismatched && x.rows==(7000+9016+6144+2048)-4*hold && x.open>0 && x.capped>0 && x.capped<=x.open);
     assert(x.switched==(7000+9016+6144)-3*2048);
