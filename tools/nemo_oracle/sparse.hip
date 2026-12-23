@@ -26,6 +26,52 @@ struct Device {
     }
 };
 
+// Exercise the actual MI50 front, upstream of score selection. Opposite
+// values cancel the mean. Columns 0 and 256 are the first two squares
+// accumulated in one lane; swapping which is rounded first changes the
+// variance. Project coordinate zero so the difference survives Q8 encoding.
+void index_query_parity() {
+    constexpr int width = 3072, out = ih*idim, n = 4;
+    constexpr float pairs[n][2] = {{0x1.8e39ep+0f,0x1.840c3p+0f}, {0x1.19395p+0f,0x1.115f3p+0f},
+                                   {0x1.26f4p-3f,0x1.b6b6ap+0f}, {0x1.1fc68p-2f,0x1.6b30dp+0f}};
+    std::vector<float> x(n*width);
+    for (int i=0; i<n; ++i) for (int j=0; j<2; ++j) {
+        x[i*width+256*j] = pairs[i][j];
+        x[i*width+256*j+1] = -pairs[i][j];
+    }
+    Device dev;
+    auto* input = dev.upload(x);
+    auto* gain = dev.upload(std::vector<float>(width, 1.f));
+    auto* bias = dev.upload(std::vector<float>(width));
+    auto* zero = dev.upload(std::vector<unsigned char>(idim*(width/32)*34));
+    std::vector<unsigned char> w(out*(width/32)*34);
+    for (int i=0; i<out; ++i) {
+        const int offset = i*(width/32)*34;
+        w[offset+1] = 0x3c; // little-endian binary16 scale 1
+        w[offset+2] = 1;
+    }
+    auto* weight = dev.upload(nemo::q8i::convert(w.data(), w.size(), width, out));
+    auto* norm = dev.alloc<float>(n*width);
+    auto* bulk = dev.alloc<float>(n*out);
+    auto* single = dev.alloc<float>(n*out);
+    auto* raw = dev.alloc<float>(idim);
+    auto* iw = dev.alloc<float>(ih);
+    auto* index = dev.alloc<float>(index_stride);
+    auto* counter = dev.upload(std::vector<unsigned>(1));
+    norm_query<<<n,256>>>(input, gain, bias, norm);
+    nemo::q8_batch(weight, norm, bulk, width, out, n, nullptr);
+    for (int i=0; i<n; ++i)
+        index_front<<<front_blocks,512>>>(zero, weight, zero, input+i*width, gain, bias,
+                                           gain+width-idim, bias+width-idim, raw, single+i*out, iw, index, counter);
+    HIP_OK(hipGetLastError());
+    std::vector<float> a(n*out), b(n*out);
+    HIP_OK(hipMemcpy(a.data(), bulk, a.size()*sizeof(float), hipMemcpyDeviceToHost));
+    HIP_OK(hipMemcpy(b.data(), single, b.size()*sizeof(float), hipMemcpyDeviceToHost));
+    for (size_t i=0; i<a.size(); ++i)
+        if (!(a[i]>0.f && a[i]<40.f && a[i]==b[i])) throw std::runtime_error("MI50 index query mismatch");
+    std::puts("MI50 index query matches prefill");
+}
+
 std::vector<int> reference_ids(int n, const Element* index, const float* iq, const float* iw) {
     std::vector<double> score(n);
     std::vector<int> ids(n);
@@ -279,6 +325,8 @@ template<int rows, int last> void benchmark() {
 } // namespace
 
 int main(int argc, char** argv) try {
+    index_query_parity();
+    if (argc == 2 && std::string(argv[1]) == "--index") return 0;
     for (int first : {2047, 65535, 349998, 499998}) {
         probe<true>(first, first == 2047 ? 2 : 0);
         probe<false>(first, first == 2047 ? 2 : 0);
