@@ -56,9 +56,12 @@ namespace nemo::loop {
 //          back to half of it (see restored).
 // Finish:  no new arithmetic. A thought is shipped T2 while the model searches and exact
 //          T1 while it follows through on work it has attempted (see attend).
+// Outset:  shipped T2, and until a request has its first substantial action, T2's full
+//          response also on the first 64 IDs of thoughts about tool results (see begin).
 enum class Mode { Off, Shadow, Replay, Reroute, Fixed, Exit, Memory, Deep, Steady, Reread, Ready, ReadyShadow, Circuit,
-                  Ground, Finish };
+                  Ground, Finish, Outset };
 inline bool proposes(Mode mode) { return mode==Mode::Ready || mode==Mode::ReadyShadow; }
+inline bool carries(Mode mode) { return mode==Mode::Finish || mode==Mode::Outset; } // folds Work
 inline const char* label(Mode mode) {
     switch(mode) {
         case Mode::Shadow: return "shadow";
@@ -75,13 +78,15 @@ inline const char* label(Mode mode) {
         case Mode::Circuit: return "circuit";
         case Mode::Ground: return "ground";
         case Mode::Finish: return "finish";
+        case Mode::Outset: return "outset";
         default: return "off";
     }
 }
 inline Mode read(const char* value) {
     if(!value) return Mode::Off;
     for(Mode mode:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Deep,Mode::Steady,
-                    Mode::Reread,Mode::Ready,Mode::ReadyShadow,Mode::Circuit,Mode::Ground,Mode::Finish})
+                    Mode::Reread,Mode::Ready,Mode::ReadyShadow,Mode::Circuit,Mode::Ground,Mode::Finish,
+                    Mode::Outset})
         if(std::string_view(value)==label(mode)) return mode;
     throw std::runtime_error("invalid NEMO_LOOP");
 }
@@ -114,7 +119,8 @@ NEMO_LOOP_FN inline float ramp(int age) {
 // those of the post modes, which are measured before the expansion.
 // Deep: rel and dose likewise, but of shipped T2's rerouted probe. Late rows up
 // to onset ran as T1: both zero, capped set. Finish: the same for late rows of a
-// thought that follows through.
+// thought that follows through. Outset: likewise for late rows, never capped, and also
+// for the opening rows it changes, see summarize_outset.
 // Steady: dose is the applied multiple of T1's shift (before the ramp), rel its
 // distance from 1; switched = more than T1, capped = at 0 or 2.
 // Exit: rel and switched describe T2's whole ungated response, also expanded;
@@ -156,6 +162,7 @@ struct Work {
     int size=-1;                         // IDs of the action being written, -1 outside one
     int read=reach;                      // IDs brought in since the last substantial one
     bool through=false;
+    bool seen=false, tried=false;        // Outset's, which uses only these and size
 };
 // age is id's own. An action that [THINK] interrupts before EOS does not count.
 inline Work attend(Work w,int age,int id,int close,int tools) {
@@ -168,6 +175,33 @@ inline Work attend(Work w,int age,int id,int close,int tools) {
     } else if(w.read<reach && ++w.read==reach) w.through=false;
     return w;
 }
+
+// Outset. T1 and T2 leave the first 64 IDs of every thought at stock MAX, so the text
+// that says what the thought is going to do is written before either acts on that thought.
+// Here those rows get what T2 gives an ID past age 192. From age 65 the thought is
+// shipped T2 again, ramp included: a later difference can only come through the IDs and
+// states of the opening.
+// Only while the current request has no completed substantial action (Finish's 512 IDs),
+// and only for thoughts that open after a tool result: before the first attempt the
+// environment has not answered any work yet, and more thought cannot supply that. The
+// first thought about a request keeps its MAX opening, and so does every thought after
+// the attempt, whatever came of it. A user block without a tool result since the last
+// EOS is a new request; one behind the results, such as a meter, is not.
+// Nothing here changes inside a thought, so the choice is fixed by its opening ID.
+inline Work begin(Work w,int age,int id,int close,int tools,int result,int user) {
+    if(age>0) w.size=-1;
+    else if(id==2) {
+        w.tried|=w.size>=substantial;
+        w.seen=false;
+        w.size=-1;
+    } else if(id==close || (id==tools && w.size<0)) w.size=0;
+    else if(w.size>=0) ++w.size;
+    else if(id==result) w.seen=true;
+    else if(id==user && !w.seen) w.tried=false;
+    return w;
+}
+inline bool outset(int age,const Work& w) { return age>0 && age<=hold && w.seen && !w.tried; }
+constexpr int whole=hold+128; // added to an age: ramp_input is at 1 for every row
 
 // Steady. The effort vector s is low minus max effort, so x = r.s/|s|^2 is a
 // calibrated reading of the residual r that enters block 12: one unit is the
@@ -490,6 +524,8 @@ inline std::string recipe(Mode mode,const Exit& exit={}) {
     if(mode==Mode::Ground) return "12:12:2:1:0.5:ground1:14,19:0.5:steer:-1";
     if(mode==Mode::Finish) return "12:12:2:1:0.5:finish1:"+std::to_string(substantial)+":"+
                                   std::to_string(reach)+":steer:-1";
+    if(mode==Mode::Outset) return "12:12:2:1:0.5:outset1:"+std::to_string(hold)+":"+
+                                  std::to_string(substantial)+":steer:-1";
     std::ostringstream out;
     out<<"12:12:2:post-"<<label(mode)<<"1:"<<gain<<':'<<quiet<<':'<<limit<<":steer:-1";
     return out.str();
@@ -562,6 +598,47 @@ long misattributed(const Ids& ids,const std::vector<int>& tokens,const std::vect
         const Visit& v=visits[i-reused];
         out+=v.age==age && bool(v.flags&capped)!=work.through;
     }
+    return out;
+}
+
+// Outset, over the opening rows it changes. Late rows have T2's records: they are
+// checked, not counted. In the summary:
+//   open      changed rows whose probe differed from the primary
+//   capped    opening rows left at stock MAX; rows+capped is every row up to hold
+//   switched  thoughts opened this way (rows of age 1)
+template<class Ids>
+Summary summarize_outset(const Ids& ids,const std::vector<int>& tokens,const std::vector<Visit>& visits,int reused,int prompt) {
+    if(reused<0 || reused>prompt || size_t(prompt)>tokens.size() || visits.size()!=tokens.size()-reused)
+        throw std::runtime_error("invalid loop range");
+    Summary out;
+    std::vector<float> rel;
+    double dose=0;
+    int age=0;
+    Work work;
+    for(int i=0;i<int(tokens.size());++i) {
+        age=ids.age(age,tokens[i]);
+        work=ids.work(work,age,tokens[i]);
+        if(i<reused) continue;
+        const Visit& v=visits[i-reused];
+        const bool opening=outset(age,work);
+        if(v.age!=(opening || age>hold ? age : 0) || v.flags || !std::isfinite(v.rel) || !std::isfinite(v.dose)) {
+            ++out.mismatched;
+            continue;
+        }
+        if(!opening) { out.capped+=age>0 && age<=hold; continue; }
+        ++out.rows;
+        out.output+=i>=prompt;
+        out.open+=v.dose>0;
+        out.switched+=age==1;
+        rel.push_back(v.rel);
+        dose+=v.dose;
+    }
+    if(rel.empty()) return out;
+    std::sort(rel.begin(),rel.end());
+    auto ppm=[](double x) { return long(x*1e6+.5); };
+    out.rel_p50=ppm(rel[(rel.size()-1)/2]);
+    out.rel_p90=ppm(rel[(rel.size()-1)*9/10]);
+    out.dose=ppm(dose/rel.size());
     return out;
 }
 

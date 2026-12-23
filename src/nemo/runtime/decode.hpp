@@ -24,7 +24,7 @@ inline void Session::decode(int id,bool ranked) {
     const int parent=think_phase();
     const loop::Work before=work; // of the same prefix as parent
     const int child=profile!=Profile::Off ? stages[1]->global.model.think.age(parent,id) : 0;
-    const loop::Work after=loop_mode==loop::Mode::Finish ? stages[1]->global.model.think.work(before,child,id) : before;
+    const loop::Work after=loop::carries(loop_mode) ? stages[1]->global.model.think.work(before,child,id) : before;
     const bool hit=tentative>=0 && tentative==id;
     if (tentative>=0 && !std::exchange(observed,false)) draft->observe(hit);
     const int next=tentative2; // in flight at pos+1 (stage 0 done) when hit

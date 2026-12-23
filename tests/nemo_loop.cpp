@@ -23,7 +23,7 @@ static void selection() {
     assert(read(nullptr)==Mode::Off);
     for(Mode m:{Mode::Shadow,Mode::Replay,Mode::Reroute,Mode::Fixed,Mode::Exit,Mode::Memory,Mode::Deep,Mode::Steady,
                 Mode::Reread,Mode::Ready,Mode::ReadyShadow,Mode::Circuit,Mode::Ground,
-                Mode::Finish})
+                Mode::Finish,Mode::Outset})
         assert(read(label(m))==m);
     assert(read("fixed")==Mode::Fixed);
     for(const char* bad:{"","off","1","Replay","replay "}) assert(throws([&]{ read(bad); }));
@@ -865,8 +865,94 @@ static void finishing() {
     assert(misattributed(ids,all,whole,0)==2);
 }
 
+// 6 closes a user block, 8 a tool result.
+struct Blocks : Ids {
+    Work work(const Work& parent,int age,int id) const { return begin(parent,age,id,3,4,8,6); }
+};
+static void openings() {
+    assert(recipe(Mode::Outset)=="12:12:2:1:0.5:outset1:64:512:steer:-1");
+    assert(carries(Mode::Outset) && carries(Mode::Finish) && !carries(Mode::Off) && !carries(Mode::Ground));
+    assert(ramp(whole+1)==1.f && ramp(whole+hold)==1.f);
+    const Blocks ids{};
+    std::vector<int> all, starts, lengths;
+    auto put=[&](int id,int n=1) { all.insert(all.end(),n,id); };
+    auto think=[&](int n) { starts.push_back(int(all.size())); lengths.push_back(n); put(1); put(9,n-1); };
+    auto act=[&](int n) { put(3); put(4); put(9,n-1); put(2); }; // n IDs before EOS
+    auto result=[&] { put(9,5); put(8); };
+    auto user=[&] { put(9,5); put(6); };
+    user();                   think(100); act(60);        // about the request itself
+    result(); result();       think(300); act(20);
+    result(); user();         think(20);  act(511);       // a meter; one ID short of substantial
+    result();                 think(64);  think(70); act(512); // reopened, then the attempt
+    result();                 think(200); act(20);
+    result(); user();         think(90);  act(20);        // a meter is no new request
+    user();                   think(90);  act(20);        // a new one
+    result();                 think(65);  act(600);
+    const std::vector<bool> expected{0,1,1,1,1,0,0,0,1};
+    const int n=int(all.size());
+
+    std::vector<int> ages;
+    std::vector<Work> works;
+    for(int i=0;i<n;++i) {
+        ages.push_back(ids.age(i ? ages[i-1] : 0,all[i]));
+        works.push_back(ids.work(i ? works[i-1] : Work{},ages[i],all[i]));
+    }
+    long changed=0, alone=0;
+    for(size_t k=0;k<starts.size();++k) for(int i=0;i<lengths[k];++i) {
+        assert(ages[starts[k]+i]==i+1 && outset(i+1,works[starts[k]+i])==(expected[k] && i<hold));
+        if(i<hold) ++(expected[k] ? changed : alone);
+    }
+    for(int i=0;i<n;++i) if(!ages[i]) assert(!outset(ages[i],works[i]));
+    assert(works.back().tried && !works.back().seen);
+
+    // Tiles as Stage::adapt cuts them. dose stands for the ramp that the row ran at.
+    auto walk=[&](std::vector<Visit>& out,int from,int tile) {
+        int age=from ? ages[from-1] : 0;
+        Work work=from ? works[from-1] : Work{};
+        for(int lo=from;lo<n;lo+=tile) for(int t=lo, hi=std::min(lo+tile,n);t<hi;) {
+            age=ids.age(age,all[t]);
+            const int start=age;
+            work=ids.work(work,start,all[t]);
+            const bool opening=outset(start,work), late=start>hold || opening;
+            int end=t+1;
+            for(;end<hi;++end) {
+                const int next=ids.age(age,all[end]);
+                if((next>hold)!=(start>hold) || outset(next,work)!=opening || (opening && !consecutive(age,next))) break;
+                age=next;
+                work=ids.work(work,age,all[end]);
+            }
+            for(int i=t;i<end;++i)
+                out[i]=late ? Visit{start+i-t,0,.04f,ramp((opening ? whole+start : start)+i-t)} : Visit{0,0,0,0};
+            t=end;
+        }
+    };
+    auto equal=[](const std::vector<Visit>& a,const std::vector<Visit>& b) {
+        return a.size()==b.size() && !std::memcmp(a.data(),b.data(),a.size()*sizeof(Visit));
+    };
+    std::vector<Visit> visits(n);
+    walk(visits,0,n);
+    for(int i=0;i<n;++i) assert(visits[i].dose==(outset(ages[i],works[i]) ? 1.f : ramp(ages[i]))); // else T2's
+    for(int tile:{1,7,64,256}) { std::vector<Visit> v(n); walk(v,0,tile); assert(equal(visits,v)); }
+    for(int from:{1,starts[1],starts[1]+30,starts[1]+64,starts[4]-1,starts[6]+3,n-1}) {
+        std::vector<Visit> v=visits;
+        std::fill(v.begin()+from,v.end(),Visit{7,7,7,7});
+        walk(v,from,64);
+        assert(equal(visits,v));
+    }
+
+    const Summary x=summarize_outset(ids,all,visits,0,n);
+    assert(changed==276 && alone==256 && x.rows==changed && x.open==changed && x.capped==alone && x.switched==5);
+    assert(!x.mismatched && !x.output && x.dose==1000000 && x.rel_p50==40000);
+    const int from=starts[1]+30;                          // the choice comes from the reused prefix
+    const Summary y=summarize_outset(ids,all,std::vector<Visit>(visits.begin()+from,visits.end()),from,from);
+    assert(!y.mismatched && y.rows==changed-30 && y.output==y.rows && y.switched==4);
+    visits[starts[1]].age=0;                              // left alone, though it should not be
+    visits[starts[0]+3].age=4;                            // and the reverse
+    assert(summarize_outset(ids,all,visits,0,n).mismatched==2);
+}
+
 int main() {
-    circuits(); grounding(); finishing();
+    circuits(); grounding(); finishing(); openings();
     steadiness(); rereading(); readiness(); hazards();
     selection(); persistence(); turning(); gate(); accounting(); exits(); witness();
     std::puts("NEMO_LOOP selection, one-pass identity, bound, exit corners and exposure accounting hold");

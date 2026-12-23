@@ -119,6 +119,8 @@ void serve(Session& session) {
                 ? loop::summarize_reread(ids,session.tokens,visits,reused,ram.completed)
                 : session.loop_mode==loop::Mode::Ground
                 ? loop::summarize_ground(ids,session.tokens,visits,reused,ram.completed)
+                : session.loop_mode==loop::Mode::Outset
+                ? loop::summarize_outset(ids,session.tokens,visits,reused,ram.completed)
                 : loop::summarize(ids,session.tokens,visits,reused,ram.completed,
                                   session.loop_mode==loop::Mode::Circuit ? 0 : loop::hold);
             if(session.loop_mode==loop::Mode::Deep) x.mismatched+=loop::misplaced(visits);

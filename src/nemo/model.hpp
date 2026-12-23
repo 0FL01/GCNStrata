@@ -11,13 +11,15 @@ namespace nemo {
 struct ThinkTokens {
     int open=-1, close=-1, tools=-1;
     bool acts=false; // NEMO_LOOP=reread: negative ages after a thought
+    int result=-1, user=-1; // NEMO_LOOP=outset: the IDs that end a tool result and a user block
     // One-based age includes the opening ID. Reopening restarts the ramp.
     int age(int parent,int id) const {
         if(acts) return loop::acting(parent,id,open,close,tools);
         return id==open ? 1 : active(parent!=0,id) ? parent+1 : 0;
     }
-    // NEMO_LOOP=finish. age is id's own, from the function above.
+    // NEMO_LOOP=finish, outset. age is id's own, from the function above.
     loop::Work work(const loop::Work& parent,int age,int id) const {
+        if(result>=0) return loop::begin(parent,age,id,close,tools,result,user);
         return loop::attend(parent,age,id,close,tools);
     }
     bool active(bool parent,int id) const {

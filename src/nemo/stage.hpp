@@ -179,8 +179,8 @@ struct Stage {
         if(mode==loop::Mode::Off) return;
         select();
         loop_mode=mode;
-        // Fixed, Exit, Memory, Deep, Reread, Circuit, Ground and Finish use T2's entry
-        // and first_out from configure_depth. Steady has no second visit.
+        // Fixed, Exit, Memory, Deep, Reread, Circuit, Ground, Finish and Outset use T2's
+        // entry and first_out from configure_depth. Steady has no second visit.
         if(mode==loop::Mode::Circuit) {
             before=global.alloc(tile_rows*wide);
             once=global.alloc(tile_rows*wide);
@@ -378,15 +378,16 @@ struct Stage {
     // before the primary overwrites their scratch. No additional GDP write.
     // Only split this block: downstream DSA still receives the whole tile.
     // work belongs to the parent of the first row like age, and leaves as the last
-    // row's. Finish only.
+    // row's. Finish and Outset only.
     int adapt(const int* tokens,int pos,int n,int age,loop::Work* work) {
         const auto& controls=global.model.think;
         auto& b=*blocks.front();
         auto& moe=*b.moe;
         const bool held=loop_mode==loop::Mode::Fixed || readout, gated=loop_mode==loop::Mode::Exit;
         const bool deep=loop_mode==loop::Mode::Deep, steady=loop_mode==loop::Mode::Steady;
-        const bool finish=loop_mode==loop::Mode::Finish;
-        if(finish && !work) throw std::runtime_error("missing phase of work");
+        const bool finish=loop_mode==loop::Mode::Finish, outset=loop_mode==loop::Mode::Outset;
+        const bool folds=loop::carries(loop_mode);
+        if(folds && !work) throw std::runtime_error("missing phase of work");
         // Reread and Ground leave block 12 to shipped T2; their records are not
         // block 12's. So does Circuit.
         const bool rereads=again.known!=nullptr, circles=once!=nullptr;
@@ -395,8 +396,10 @@ struct Stage {
         for(int t=0;t<n;) {
             age=controls.age(age,tokens[t]);
             const int start=age;
-            const bool late=start>64;
-            if(finish) *work=controls.work(*work,start,tokens[t]);
+            if(folds) *work=controls.work(*work,start,tokens[t]);
+            // Outset's opening rows take T2's path, past the end of the ramp.
+            const bool opening=outset && loop::outset(start,*work);
+            const bool late=start>64 || opening;
             // For Finish one choice holds for all late rows below: they are
             // consecutive, hence of one thought, and THINK does not change it.
             const bool rest=(deep && loop::shallow(start)) || (finish && late && work->through);
@@ -404,10 +407,12 @@ struct Stage {
             int end=t+1;
             while(end<n) {
                 int next=controls.age(age,tokens[end]);
-                if((next>64)!=late || (deep && loop::shallow(next)!=rest) ||
-                   (steady && !loop::consecutive(age,next))) break;
+                // For Outset the parent's work decides: a THINK ID changes neither flag.
+                if((next>64)!=(start>64) || (deep && loop::shallow(next)!=rest) ||
+                   (steady && !loop::consecutive(age,next)) ||
+                   (outset && (loop::outset(next,*work)!=opening || (opening && !loop::consecutive(age,next))))) break;
                 age=next;
-                if(finish) *work=controls.work(*work,age,tokens[end]);
+                if(folds) *work=controls.work(*work,age,tokens[end]);
                 ++end;
             }
             int count=end-t;
@@ -420,7 +425,7 @@ struct Stage {
                 HIP_OK(hipGetLastError());
             }
             if(late) {
-                ramp_input<<<count*wide/256,256,0,stream>>>(row,entry,direction,start,1.f,entry && !readout ? 1.f : 0.f,doses);
+                ramp_input<<<count*wide/256,256,0,stream>>>(row,entry,direction,opening ? loop::whole+start : start,1.f,entry && !readout ? 1.f : 0.f,doses);
                 HIP_OK(hipGetLastError());
                 if(entry && !held && !gated) {
                     wide_input(entry,b.sc_read,b.sc_gain,b.shortcut,stream,count);
@@ -442,7 +447,7 @@ struct Stage {
                 if(held) held_probe(pos+t,start,count);
                 const float* primary=held ? first_out : route;
                 const float* probe=held ? route : first_out;
-                if(deep || finish) loop_response<<<count,256,0,stream>>>(primary,probe,start,0.5f,visits+pos+t);
+                if(deep || folds) loop_response<<<count,256,0,stream>>>(primary,probe,start,0.5f,visits+pos+t);
                 route_response<<<count*width/256,256,0,stream>>>(row,primary,probe,b.ffn->write,0.5f);
                 HIP_OK(hipGetLastError());
             }
@@ -452,7 +457,7 @@ struct Stage {
                     else if(rest) {
                         loop_rest<<<(count+255)/256,256,0,stream>>>(start,count,visits+pos+t);
                         HIP_OK(hipGetLastError());
-                    } else if(!held && !deep && !finish && !steady) revisit(row,pos+t,start,count);
+                    } else if(!held && !deep && !folds && !steady) revisit(row,pos+t,start,count);
                 } else HIP_OK(hipMemsetAsync(visits+pos+t,0,size_t(count)*sizeof(loop::Visit),stream));
             }
             t=end;

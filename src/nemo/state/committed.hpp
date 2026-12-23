@@ -46,6 +46,10 @@ std::string state_digest(bool draft_only=false, bool include_recipe=true) {
                 const int progress[]={work.size,work.read,int(work.through)};
                 add(progress,sizeof(progress));
             }
+            if(include_recipe && loop_mode==loop::Mode::Outset) {
+                const int progress[]={work.size,int(work.seen),int(work.tried)};
+                add(progress,sizeof(progress));
+            }
         }
         history([&](Span h){device(h.ptr,h.count*sizeof(float));});
         for (auto& stage:stages) {

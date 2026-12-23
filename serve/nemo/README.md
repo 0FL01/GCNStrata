@@ -158,6 +158,21 @@ The `L` fields are those of `deep`: `capped` counts late rows that ran as `t1`,
 `open` those with a `t2` response, `rows` both, and `mismatched` also covers the
 choice. In a request that computed only its own thought, `capped` is 0 or `rows`.
 
+`NEMO_LOOP=outset` is shipped `t2` plus its full response on the first 64 IDs of some
+thoughts, rows that `t1` and `t2` leave at stock MAX. These are the thoughts that open
+after a tool result while the current request has no completed substantial action
+(`finish`'s 512 IDs to EOS). From the 65th ID they are `t2` with its usual ramp. The
+first thought about a request and every thought after that action are unchanged `t2`.
+A user block with no tool result since the last EOS starts a new request; a meter
+behind the results does not. A context that begins with a summary has no attempt yet.
+No result, exit code, tool name or text is interpreted, and an attempt counts whatever
+came of it. Like `finish`, the choice is a fold over committed IDs on the host. Until
+the first such opening the draft state must equal `t2` (compare `J`). The `L` fields
+describe openings: `rows` counts the changed rows, `capped` opening rows left alone,
+`switched` thoughts opened this way, `open` rows whose probe differed, and `rel_*` and
+`dose_mean_ppm` are those of `fixed` over `rows`. `mismatched` also covers late THINK.
+None of these measures whether a thought took a better course.
+
 `NEMO_LOOP=ready` leaves the target exactly shipped `t2` and changes the sampler
 inside THINK ([src/nemo/proposal.hpp](../../src/nemo/proposal.hpp)). When the
 stock draw goes on thinking, a second independent draw is taken from the same
