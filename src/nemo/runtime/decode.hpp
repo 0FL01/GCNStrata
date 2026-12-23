@@ -23,6 +23,11 @@ inline void Session::decode(int id,bool ranked) {
     // Even on a sibling win the rejected primary is not the child's parent.
     const int parent=think_phase();
     const int child=profile!=Profile::Off ? stages[1]->global.model.think.age(parent,id) : 0;
+    // id is verified. The query at pos+1 sees its effect; the one at pos+2
+    // also depends on the unverified ID between them, previewed below.
+    sync_echo();
+    echo.extend(&id,pos,1);
+    const Veil own=echo.at(pos), after=echo.at(pos+1);
     const bool hit=tentative>=0 && tentative==id;
     if (tentative>=0 && !std::exchange(observed,false)) draft->observe(hit);
     const int next=tentative2; // in flight at pos+1 (stage 0 done) when hit
@@ -32,12 +37,13 @@ inline void Session::decode(int id,bool ranked) {
     resolve(pos,hit,recover);
     auto* host=ranked ? reinterpret_cast<top_detail::Best*>(cdf_host) : nullptr;
     int projected=-1;
-    auto run=[&](int d, int token, int position, bool spec) {
+    auto run=[&](int d, int token, int position, bool spec, int before=-1) {
         stages[d]->select();
         if (spec) stages[d]->speculate();
         else if (!stages[d]->clean()) throw std::runtime_error("verified token over speculative banks");
         stages[d]->step(&token,position,1,d?slot_edge(d-1,position):nullptr,
-                        d==3?previous+width:slot_edge(d,position),true,position==pos?parent:child);
+                        d==3?previous+width:slot_edge(d,position),true,position==pos?parent:child,
+                        position==pos?own:position==pos+1?after:echo.preview(before));
         if (spec) stages[d]->settle();
     };
     const bool speculate=pos+2<ctx;
@@ -51,7 +57,7 @@ inline void Session::decode(int id,bool ranked) {
         double tb1=0,tb2=0,tc1=0,tc2=0,ta1=0,ta2=0;
         auto b_task=std::async(std::launch::async,[&] {
             run(1,next,pos+1,true); tb1=since();
-            stages[2]->range(pos+1,slot_edge(1,pos+1),nullptr,0,split2(),true);
+            stages[2]->range(pos+1,slot_edge(1,pos+1),nullptr,0,split2(),true,after);
             tb2=since();
         });
         auto c_task=std::async(std::launch::async,[&] {
@@ -73,7 +79,7 @@ inline void Session::decode(int id,bool ranked) {
                             u.read_history=u.history;u.read_matrix=u.matrix;
                         }
                         tc1=since();
-                        stages[0]->step(&alt,pos+1,1,nullptr,slot_edge(0,pos+2),true);
+                        stages[0]->step(&alt,pos+1,1,nullptr,slot_edge(0,pos+2),true,0,after);
                         stages[0]->settle(); tc2=since();sibling=alt;
                         return -1;
                     }
@@ -88,12 +94,12 @@ inline void Session::decode(int id,bool ranked) {
                 draft->append(previous,&id,pos-1,1); // also fences the stream
             }
             tc1=since();
-            run(0,g,pos+2,true); tc2=since();
+            run(0,g,pos+2,true,next); tc2=since();
             return g;
         });
         std::exception_ptr failure;
         try {
-            stages[2]->range(pos,nullptr,slot_edge(2,pos),split2(),int(stages[2]->blocks.size()),false);
+            stages[2]->range(pos,nullptr,slot_edge(2,pos),split2(),int(stages[2]->blocks.size()),false,own);
             run(3,id,pos,false); ta1=since();
             projected=split->project_host(previous+width,host); ta2=since();
         } catch (...) { failure=std::current_exception(); }
@@ -111,7 +117,7 @@ inline void Session::decode(int id,bool ranked) {
         // MTP row pos-1 still holds the chained estimate: write the real pair.
         stages[0]->flush_spec();
         draft->append(previous,&id,pos-1,1);
-        stages[2]->range(pos,nullptr,slot_edge(2,pos),split2(),int(stages[2]->blocks.size()),false);
+        stages[2]->range(pos,nullptr,slot_edge(2,pos),split2(),int(stages[2]->blocks.size()),false,own);
         run(3,id,pos,false);
         commit(&id,1);
         return;
@@ -143,7 +149,7 @@ inline void Session::decode(int id,bool ranked) {
             mark([&]{ b_guess=g; drafted=true; });
             for (int d=0;d<3;++d) {
                 if (!wait([&]{return done>d;})) return;
-                if (d==2) stages[2]->range(pos+1,slot_edge(1,pos+1),nullptr,0,split2(),true);
+                if (d==2) stages[2]->range(pos+1,slot_edge(1,pos+1),nullptr,0,split2(),true,after);
                 else run(d,g,pos+1,true);
                 mark([&]{ b_done=d+1; });
             }
@@ -159,7 +165,7 @@ inline void Session::decode(int id,bool ranked) {
             const int g=draft->pick(pos);
             draft_head->pair=false;
             do_check=need_gap && draft_head->gap<cutoff;
-            run(0,g,pos+2,true);
+            run(0,g,pos+2,true,b_guess);
             return g;
         } catch (...) { mark([&]{ failed=true; }); throw; }
     };
@@ -174,7 +180,7 @@ inline void Session::decode(int id,bool ranked) {
     double rt[6]={};
     try {
         for (int d=int(recover);d<4;++d) {
-            if (d==2) stages[2]->range(pos,slot_edge(1,pos),slot_edge(2,pos),0,int(stages[2]->blocks.size()),false);
+            if (d==2) stages[2]->range(pos,slot_edge(1,pos),slot_edge(2,pos),0,int(stages[2]->blocks.size()),false,own);
             else run(d,id,pos,false);
             rt[d]=rms();
             mark([&]{ done=d+1; });

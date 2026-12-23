@@ -15,6 +15,7 @@ from .chat import EngineError
 
 H5_SHA256 = 'c2fd1d7ac804df54ec06fb0dc3c4aa2d73ee53dd14fef1ab7f7447064fd6214d'
 STEERING_SHA256 = '37dd65586cabc3ec7a2d6c5d51fc6c65943be8c729ec8393b782c8e755fe161b'
+PROFILES = ('off', 't1', 't2', 't2-think', 't2-echo')
 DECODE_PLANS = ('stock', 'mi50')
 STARTUP_TIMEOUT_S = 600
 COMMAND_TIMEOUT_S = 300
@@ -53,7 +54,7 @@ class Engine:
     """
 
     def __init__(self, binary, model, ctx, *, profile='off', steering=None, decode_plan='stock'):
-        if profile not in ('off', 't1', 't2', 't2-think') or (profile == 'off') != (steering is None):
+        if profile not in PROFILES or (profile == 'off') != (steering is None):
             raise ValueError('invalid engine profile')
         if decode_plan not in DECODE_PLANS:
             raise ValueError('invalid decode plan')

@@ -23,7 +23,7 @@ struct CommittedState {
     CommittedState(): scores(vocab) {}
 };
 
-enum class Profile { Off, T1, T2, T2Think };
+enum class Profile { Off, T1, T2, T2Think, T2Echo };
 inline Profile read_profile() {
     const char* value=std::getenv("NEMO_PROFILE");
     const std::string_view name=value ? value : "off";
@@ -31,6 +31,7 @@ inline Profile read_profile() {
     if(name=="t1") return Profile::T1;
     if(name=="t2") return Profile::T2;
     if(name=="t2-think") return Profile::T2Think;
+    if(name=="t2-echo") return Profile::T2Echo;
     throw std::runtime_error("invalid NEMO_PROFILE");
 }
 namespace snapshot { std::string sha(const void*,size_t); }
@@ -54,6 +55,7 @@ struct Session : CommittedState, SpeculativeSlots {
             if(sha.size()!=64) throw std::runtime_error("effort vector SHA failed");
             digest_recipe=t2 ? "12:12:2:1:0.5:steer:-1" : "12:12:1:0:0:steer:-1";
             digest_recipe+=":route-ramp1:"+sha;
+            if(profile==Profile::T2Echo) digest_recipe+=":echo1";
         }
         stages[1]->configure_depth(delta.data(),t2);
     }
@@ -107,6 +109,12 @@ struct Session : CommittedState, SpeculativeSlots {
         }
         if (pipe3) for (int d=0;d<3;++d) stages[d]->ring_init();
         if(profile!=Profile::Off) configure_depth(m.think);
+        if(profile==Profile::T2Echo) {
+            const int spans=EchoHistory::capacity_for(ctx);
+            HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&echo_table),spans*sizeof(EchoSpan),
+                                 hipHostMallocPortable|hipHostMallocCoherent));
+            echo.bind(m.think,echo_table,spans);
+        }
         if (!split) {
             stages[3]->select();
             top_buffer=static_cast<top_detail::Best*>(stages[3]->global.reserve(topk_detail::scratch_bytes(vocab)));
@@ -122,6 +130,7 @@ struct Session : CommittedState, SpeculativeSlots {
     ~Session() {
         std::cerr<<"GD checks="<<checks<<" dis="<<dis<<" wins="<<wins<<" kept="<<kept<<" alt_ms="<<alt_t/std::max(1,wins)<<"\n";
         if (pinned) (void)hipHostFree(pinned);
+        if (echo_table) (void)hipHostFree(echo_table);
         if (time_chain && rsn) std::cerr<<"pipe3 restart n="<<rsn<<" x: S0 "<<rs[0]/rsn<<" S1 "<<rs[1]/rsn<<" S2 "<<rs[2]/rsn<<" S3 "<<rs[3]/rsn<<" head "<<rs[4]/rsn<<" total "<<rs[5]/rsn<<'\n';
         if (time_chain && p3n) std::cerr<<"pipe3 steady n="<<p3n<<" A: S3 "<<p3[0]/p3n<<" head "<<p3[1]/p3n<<" | B: S1 "<<p3[2]/p3n<<" S2 "<<p3[3]/p3n<<" | C: draft "<<p3[4]/p3n<<" S0 "<<p3[5]/p3n<<" | total "<<p3[6]/p3n<<'\n';
     }
@@ -177,9 +186,15 @@ struct Session : CommittedState, SpeculativeSlots {
         while(phase_prefix<tokens.size()) phase=ids.age(phase,tokens[phase_prefix++]);
         return phase;
     }
+    // T2Echo only, otherwise inert. Same lifetime rule as think_phase: rebuilt
+    // from committed IDs after any rewind, restore or failed decode.
+    EchoHistory echo;
+    EchoSpan* echo_table=nullptr;
+    void sync_echo() { echo.extend(tokens.data(),0,int(tokens.size())); }
     void discard() {
         phase_prefix=0;
         phase=0;
+        echo.reset();
         if (pipe3) for (int d=0;d<3;++d) stages[d]->flush_spec();
         reset_proposal();
     }

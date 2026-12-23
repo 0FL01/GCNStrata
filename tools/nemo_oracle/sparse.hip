@@ -72,7 +72,8 @@ void index_query_parity() {
     std::puts("MI50 index query matches prefill");
 }
 
-std::vector<int> reference_ids(int n, const Element* index, const float* iq, const float* iw) {
+std::vector<int> reference_ids(int n, const Element* index, const float* iq, const float* iw,
+                               const std::vector<char>& hidden = {}) {
     std::vector<double> score(n);
     std::vector<int> ids(n);
     std::iota(ids.begin(), ids.end(), 0);
@@ -82,6 +83,7 @@ std::vector<int> reference_ids(int n, const Element* index, const float* iq, con
             for (int j = 0; j < idim; ++j) dot += double(index[i*idim+j])*iq[h*idim+j];
             score[i] += std::max(0., dot)*iw[h]; // omit common positive scale
         }
+        if (!hidden.empty() && hidden[i]) score[i] = -std::numeric_limits<double>::infinity();
     }
     std::partial_sort(ids.begin(), ids.begin()+top, ids.end(), [&](int a, int b) {
         return score[a] == score[b] ? a < b : score[a] > score[b];
@@ -203,6 +205,51 @@ void probe(int first, int dense) {
         }
         std::printf("%s n=%d %s max_abs=%.3g\n", compressed ? "target-e4m3" : "mtp-fp16", first+r, r < dense ? "dense" : "ids=exact", worst);
     }
+}
+
+// t2-echo: veiled rows would otherwise rank first. Two spans begin inside the
+// tile, so its queries need different sets; decode must select the same IDs.
+void veil_parity(int last) {
+    constexpr int rows = 3;
+    const int first = last-rows+1, pitch = (last+31)/32*32; // row r queries first-1+r
+    const std::vector<nemo::EchoSpan> spans = {{64,256,400,0}, {600,37,first,0}, {700,256,first+1,0}};
+    std::mt19937 rng(906);
+    auto sample = [&] { return int(rng() >> 28)-8; };
+    std::vector<Element> index(last*idim);
+    std::vector<float> iq(rows*ih*idim);
+    const std::vector<float> iw(rows*ih, 22.62741851806640625f);
+    for (auto& x : index) x = sample();
+    for (auto& x : iq) x = sample();
+    for (int h = 0; h < rows*ih; ++h) iq[h*idim] = 8;
+    for (const auto& s : spans) for (int i = s.lo; i < s.lo+s.rows; ++i) {
+        std::fill_n(index.data()+i*idim, idim, Element(0));
+        index[i*idim] = 4096;
+    }
+    Device dev;
+    auto* idx = reinterpret_cast<float*>(dev.upload(index));
+    auto* q = dev.upload(iq);
+    auto* w = dev.upload(iw);
+    auto* keys = dev.alloc<unsigned>(rows*pitch);
+    auto* hist = dev.alloc<unsigned>(rows*65536);
+    auto* state = dev.alloc<unsigned>(2*rows);
+    auto* ids = dev.alloc<int>(rows*top);
+    const nemo::Veil veil{dev.upload(spans), int(spans.size())};
+    auto compare = [&](int r, int slot, const char* path) {
+        HIP_OK(hipGetLastError());
+        std::vector<char> hidden(first+r);
+        for (const auto& s : spans) if (s.from <= first-1+r) std::fill_n(hidden.begin()+s.lo, s.rows, 1);
+        const auto expected = reference_ids(first+r, index.data(), iq.data()+r*ih*idim, iw.data()+r*ih, hidden);
+        std::vector<int> got(top);
+        HIP_OK(hipMemcpy(got.data(), ids+slot*top, top*sizeof(int), hipMemcpyDeviceToHost));
+        if (got != expected) throw std::runtime_error(std::string("veil mismatch ")+path+" n="+std::to_string(first+r));
+    };
+    nemo::TargetDSA::select_rows(idx, q, w, keys, hist, state, ids, first, rows, nullptr, false, veil);
+    for (int r = 0; r < rows; ++r) compare(r, r, "prefill");
+    for (int r = 0; r < rows; ++r) {
+        nemo::TargetDSA::select_rows(idx, q+r*ih*idim, w+r*ih, keys, hist, state, ids, first+r, 1, nullptr, true, veil);
+        compare(r, 0, "decode");
+    }
+    std::printf("veil last=%d prefill=decode=reference\n", last);
 }
 
 template<int rows, int last> void benchmark() {
@@ -327,6 +374,9 @@ template<int rows, int last> void benchmark() {
 int main(int argc, char** argv) try {
     index_query_parity();
     if (argc == 2 && std::string(argv[1]) == "--index") return 0;
+    // Every selection path: resident tiles, long decode and hot histograms.
+    for (int last : {2051, 4096, 8192, 16384, 16386, 20000, 70000, 200000}) veil_parity(last);
+    if (argc == 2 && std::string(argv[1]) == "--veil") return 0;
     for (int first : {2047, 65535, 349998, 499998}) {
         probe<true>(first, first == 2047 ? 2 : 0);
         probe<false>(first, first == 2047 ? 2 : 0);

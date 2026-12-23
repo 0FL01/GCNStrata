@@ -197,9 +197,11 @@ struct Stage {
     // split stage is shared by two in-flight tokens, so passes serialize.
     std::mutex busy;
     float* slots=nullptr;
-    void range(int pos, const float* input, float* output, int first, int last, bool spec) {
+    void set_veil(Veil v) { for (auto& b:blocks) if (b->dsa) b->dsa->veil=v; }
+    void range(int pos, const float* input, float* output, int first, int last, bool spec, Veil veil) {
         std::lock_guard<std::mutex> guard(busy);
         select();
+        set_veil(veil);
         float* rb=slots+size_t(pos%3)*wide;
         if (!first) move_rows(rb,input,wide,hipMemcpyHostToDevice,stream);
         for (int i=first;i<last;++i) {
@@ -230,8 +232,9 @@ struct Stage {
     }
     // Transfer only three 3072-wide vectors per edge. Pinned bounce buffers
     // avoid depending on P2P access across the host's two PCIe switches.
-    int step(const int* tokens, int pos, int n, float* input, float* output, bool last, int thinking=0) {
+    int step(const int* tokens, int pos, int n, float* input, float* output, bool last, int thinking, Veil veil) {
         auto s=stream;
+        set_veil(veil);
         if (!device) {
             embed(tokens,n);
             visual.overlay(r,pos,n,3,s);

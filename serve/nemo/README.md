@@ -46,6 +46,13 @@ sampler at reasoning boundaries (`Y 0.5` inside, `Y -1` outside); `y_draws`
 and `y_changes` in timings and latest request metrics count enabled draws
 and explicit sampler changes, not implicit prompt resets.
 
+`"t2-echo"` is an unqualified experiment: T2 with the same inputs, sampler and
+prompt IDs, plus one rule in sparse attention. After a turn's EOS, a THINK block
+with the same IDs as an earlier one ranks last for target DSA slots. If fewer
+than 2048 other rows exist, redundant rows can still fill the remaining slots.
+The first copy, every action and every tool result stay eligible. Without an
+exact repeat it computes what `t2` computes. It imposes no reasoning cap.
+
 The optional JSON string `decode_plan` defaults to `"stock"` (legacy behavior).
 The only [qualified MI50 deployment](../../docs/OPERATIONS.md#current-production)
 is `"decode_plan": "mi50"` with `"profile": "off"` on H5, 32768 MiB RAM,

@@ -256,6 +256,15 @@ __global__ __launch_bounds__(256) void score_tiled(const float* __restrict__ ind
     }
 }
 
+// Zero is below every finite score's key, so a veiled row is selected only if
+// fewer than top rows remain. Row r of the launch is the query at first-1+r;
+// a span takes effect at its own position, even in the middle of a tile.
+__global__ void veil_keys(const EchoSpan* spans, unsigned* keys, int first, int pitch) {
+    const EchoSpan span = spans[blockIdx.x];
+    const int t = threadIdx.x, r = blockIdx.y;
+    if (t < span.rows && span.from < first+r) keys[r*pitch + span.lo+t] = 0;
+}
+
 // Four most-significant-byte passes find the exact kth score. No inter-block
 // ordering assumptions: each block owns a histogram, then one CTA selects.
 // Stripe hot bytes over LDS banks, then reduce locally before choose.
@@ -747,6 +756,7 @@ struct BasicDSA {
     unsigned *keys, *hist, *state;
     int* selected;
     float* work;
+    Veil veil; // set by Stage before each pass; always empty for MTP
     static constexpr int work_slots = 32000000;
 
     explicit BasicDSA(Layer& l) {
@@ -798,7 +808,7 @@ struct BasicDSA {
         using namespace dsa_detail;
         project_cache<false>(x, pos, s);
         const int n = pos + 1;
-        if (n > top) select_rows(index, iq, iw, keys, hist, state, selected, n, 1, s);
+        if (n > top) select_rows(index, iq, iw, keys, hist, state, selected, n, 1, s, true, veil);
         attention(y, n, s);
     }
 
@@ -816,7 +826,7 @@ struct BasicDSA {
         using namespace dsa_detail;
         index_front<<<front_blocks,512,0,s>>>(wik, wiq, wiw, x, qn, qb, kn, kb,
                                               qin, iq, iw, index + pos*index_stride, f.counter);
-        select_rows(index, iq, iw, keys, hist, state, selected, pos+1, 1, s);
+        select_rows(index, iq, iw, keys, hist, state, selected, pos+1, 1, s, true, veil);
         HIP_OK(hipGetLastError());
         HIP_OK(hipStreamWaitEvent(s,f.cached,0));
         attention(y, pos+1, s);
@@ -842,12 +852,13 @@ struct BasicDSA {
     static void select_rows(const float* index, const float* iq, const float* iw,
                             unsigned* keys, unsigned* hist, unsigned* state, int* selected,
                             int first, int rows, hipStream_t s,
-                            bool decode = true) {
+                            bool decode = true, Veil veil = {}) {
         using namespace dsa_detail;
         const int last = first + rows - 1;
         const int pitch = (last+31)/32 * 32;
         if (decode && rows == 1 && last > 16384) {
             score_long<<<(last+15)/16,128,0,s>>>(index,iq,iw,keys,hist,last);
+            if (veil.count) veil_keys<<<dim3(veil.count,rows),256,0,s>>>(veil.spans, keys, first, pitch);
             if (last <= 131072) select_long<2>(keys,last,hist,state,selected,s);
             else if (last <= 262144) select_long<4>(keys,last,hist,state,selected,s);
             // scatter_long scans at most 4*64 preceding CTA counts. Each
@@ -860,6 +871,7 @@ struct BasicDSA {
             score_tiled<<<dim3((rows+3)/4,(pitch+63)/64),256,0,s>>>(index, iq, iw, keys, first, rows, pitch);
         else
             score<<<dim3(rows,pitch/32),256,0,s>>>(index, iq, iw, keys, first);
+        if (veil.count) veil_keys<<<dim3(veil.count,rows),256,0,s>>>(veil.spans, keys, first, pitch);
         if (rows == 1 && last <= 16384) {
             if (last <= 4096) resident<4><<<1,1024,0,s>>>(keys, last, selected);
             else if (last <= 8192) resident<8><<<1,1024,0,s>>>(keys, last, selected);
@@ -950,7 +962,7 @@ struct BasicDSA {
                 auto* scores = reinterpret_cast<unsigned*>(parts);
                 auto* bins_out = scores + rows*pitch;
                 select_rows(index, biq + (r-dense)*ih*idim, biw + (r-dense)*ih,
-                            scores, bins_out, bins_out + rows*bins, ids, pos+r+1, rows, s, false);
+                            scores, bins_out, bins_out + rows*bins, ids, pos+r+1, rows, s, false, veil);
                 attend_rows(bq + r*heads*dim, cache, ids, bo + r*heads*dim,
                             pos+r+1, rows, parts, available - rows*top, s);
             }
