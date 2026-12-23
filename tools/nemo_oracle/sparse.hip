@@ -159,6 +159,60 @@ void probe(int first, int dense) {
     }
 }
 
+// Unlike benchmark<1,...>, compare the *tiled* row with both independent
+// singleton grids. Dyadic-only inputs can hide a one-ULP score discrepancy.
+void score_parity() {
+    constexpr int first=33088, rows=4, last=first+rows-1, pitch=(last+31)/32*32;
+    std::mt19937 rng(906);
+    auto sample = [&] { return float(int(rng() >> 8)-8388608)/7123451.f; };
+    std::vector<Element> index(last*idim);
+    std::vector<float> q(rows*ih*idim), weights(rows*ih);
+    for (auto& x:index) x=sample();
+    // Normal, near-zero and cancellation-prone index keys.
+    for (int r=1;r<last;r+=3) for(int j=0;j<idim;j+=8)
+        index[r*idim+j]=sample()*0x1p-15f;
+    for (auto& x:q) x=sample();
+    for (auto& x:weights) x=sample();
+    Device dev;
+    auto* idx=reinterpret_cast<float*>(dev.upload(index));
+    auto* iq=dev.upload(q);
+    auto* iw=dev.upload(weights);
+    auto* hist=dev.alloc<unsigned>(65536);
+    auto* keys=dev.alloc<unsigned>(rows*pitch);
+    std::vector<unsigned> tiled(rows*pitch), solo(pitch), large(pitch);
+    score_tiled<<<dim3(1,(pitch+63)/64),256>>>(idx,iq,iw,keys,first,rows,pitch);
+    HIP_OK(hipGetLastError());
+    HIP_OK(hipMemcpy(tiled.data(),keys,tiled.size()*4,hipMemcpyDeviceToHost));
+    int small_bad=0,long_bad=0,total=0,normal_bad=0,subnormal_bad=0;
+    for(int r=0;r<rows;++r) {
+        const int n=first+r;
+        auto* query=iq+r*ih*idim;
+        auto* weight=iw+r*ih;
+        score<<<dim3(1,(n+31)/32),256>>>(idx,query,weight,keys,n);
+        HIP_OK(hipGetLastError());
+        HIP_OK(hipMemcpy(solo.data(),keys,n*4,hipMemcpyDeviceToHost));
+        score_long<<<(n+15)/16,128>>>(idx,query,weight,keys,hist,n);
+        HIP_OK(hipGetLastError());
+        HIP_OK(hipMemcpy(large.data(),keys,n*4,hipMemcpyDeviceToHost));
+        for(int i=0;i<n;++i) {
+            small_bad+=tiled[r*pitch+i]!=solo[i];
+            long_bad+=tiled[r*pitch+i]!=large[i];
+            if (tiled[r*pitch+i]!=large[i]) {
+                bool subnormal=false;
+                for(int j=0;j<idim;++j) {
+                    const float x=std::fabs(float(index[i*idim+j]));
+                    subnormal|=x!=0 && x<0x1p-14f;
+                }
+                if (subnormal) ++subnormal_bad; else ++normal_bad;
+            }
+            ++total;
+        }
+    }
+    std::printf("sparse score parity: %d keys, singleton=%d long=%d differences vs tiled\n",total,small_bad,long_bad);
+    std::printf("long differences by key: normal=%d with-subnormal=%d\n",normal_bad,subnormal_bad);
+    if(small_bad || long_bad) throw std::runtime_error("sparse score parity");
+}
+
 template<int rows, int last> void benchmark() {
     using Attention = nemo::TargetDSA;
     // Odd row count exercises the query tail; causal lengths cross tile boundaries.
@@ -279,6 +333,7 @@ template<int rows, int last> void benchmark() {
 } // namespace
 
 int main(int argc, char** argv) try {
+    if (argc == 2 && std::string(argv[1]) == "--scores") { score_parity(); return 0; }
     for (int first : {2047, 65535, 349998, 499998}) {
         probe<true>(first, first == 2047 ? 2 : 0);
         probe<false>(first, first == 2047 ? 2 : 0);
