@@ -4,11 +4,11 @@ namespace nemo {
 // the GDP, shared expert and committed layout stay single-visit.
 static_assert(architecture::cuts[1]==12 && architecture::graph.blocks[12].moe &&
               architecture::graph.blocks[12].mixer==architecture::Mixer::GDP);
-// Leave the first 64 IDs alone, then ramp over 128 IDs. The probe
+// elapsed=1 on the first affected row. Ramp over 128 IDs. The probe
 // changes only the shortcut input, never the main GDP or shared expert.
-__global__ void ramp_input(float* r,float* probe,const float* delta,int age,float scale,float carry) {
+__global__ void ramp_input(float* r,float* probe,const float* delta,int elapsed,float scale,float carry) {
     int i=blockIdx.x*256+threadIdx.x;
-    float ramp=fminf(1.f,(age+int(i/wide)-64)*(1.f/128));
+    float ramp=fminf(1.f,(elapsed+int(i/wide))*(1.f/128));
     float shift=(scale*ramp)*delta[i%wide];
     float v=r[i]+shift;
     r[i]=v;

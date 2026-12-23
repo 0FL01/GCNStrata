@@ -46,6 +46,13 @@ sampler at reasoning boundaries (`Y 0.5` inside, `Y -1` outside); `y_draws`
 and `y_changes` in timings and latest request metrics count enabled draws
 and explicit sampler changes, not implicit prompt resets.
 
+Research `t2-late` uses the same pinned H5 and steering inputs as `t2`.
+It leaves rows 1–2048 of each THINK (opening marker included) unshifted,
+then ramps **both** the residual shift and its shifted shortcut probe over
+128 rows. There is no budget cut, sampler change or cross-turn latch. The
+first 2048 rows have OFF arithmetic, not necessarily OFF outputs after an
+earlier intervention in the prefix. Use separate process/cache identities.
+
 The optional JSON string `decode_plan` defaults to `"stock"` (legacy behavior).
 The only [qualified MI50 deployment](../../docs/OPERATIONS.md#current-production)
 is `"decode_plan": "mi50"` with `"profile": "off"` on H5, 32768 MiB RAM,

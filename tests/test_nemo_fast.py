@@ -61,7 +61,7 @@ class DecodePlanTests(unittest.TestCase):
             return engine, spawn.call_args.kwargs['env']
 
     def test_identity_and_child_environment(self):
-        for profile in ('off', 't1', 't2', 't2-think'):
+        for profile in ('off', 't1', 't2', 't2-think', 't2-late'):
             options = {} if profile == 'off' else dict(profile=profile, steering='/vector')
             ready = 'READY' if profile == 'off' else f'READY {profile}'
             expected = dict(profile=profile)

@@ -23,13 +23,14 @@ struct CommittedState {
     CommittedState(): scores(vocab) {}
 };
 
-enum class Profile { Off, T1, T2, T2Think };
+enum class Profile { Off, T1, T2, T2Think, T2Late };
 inline Profile read_profile() {
     const char* value=std::getenv("NEMO_PROFILE");
     const std::string_view name=value ? value : "off";
     if(name=="off") return Profile::Off;
     if(name=="t1") return Profile::T1;
     if(name=="t2") return Profile::T2;
+    if(name=="t2-late") return Profile::T2Late;
     if(name=="t2-think") return Profile::T2Think;
     throw std::runtime_error("invalid NEMO_PROFILE");
 }
@@ -48,14 +49,18 @@ struct Session : CommittedState, SpeculativeSlots {
            !std::all_of(delta.begin(),delta.end(),[](float v){return std::isfinite(v);}))
             throw std::runtime_error("expected finite FP32 NEMO_STEER");
         const bool t2=profile!=Profile::T1;
+        // Unlike a late second visit on top of T1, delay BOTH the residual
+        // shift and the second route. Count the opening ID as row 1.
+        const int onset=profile==Profile::T2Late ? 2048 : 64;
         if(state_test) {
             // Preserve D11 D/J comparability. Y changes the draw, not the target.
             auto sha=snapshot::sha(delta.data(),sizeof(delta));
             if(sha.size()!=64) throw std::runtime_error("effort vector SHA failed");
             digest_recipe=t2 ? "12:12:2:1:0.5:steer:-1" : "12:12:1:0:0:steer:-1";
+            if(profile==Profile::T2Late) digest_recipe+=":onset"+std::to_string(onset);
             digest_recipe+=":route-ramp1:"+sha;
         }
-        stages[1]->configure_depth(delta.data(),t2);
+        stages[1]->configure_depth(delta.data(),t2,onset);
     }
     int ctx;
     std::array<std::unique_ptr<Stage>,4> stages;

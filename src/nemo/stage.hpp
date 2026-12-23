@@ -137,7 +137,9 @@ struct Stage {
     }
     // Only stage 1 owns a direction. T1 needs no probe scratch.
     float *direction=nullptr, *entry=nullptr, *first_out=nullptr;
-    void configure_depth(const float* delta,bool t2) {
+    int onset=64;
+    void configure_depth(const float* delta,bool t2,int untouched) {
+        onset=untouched;
         select();
         direction=global.alloc(wide);
         HIP_OK(hipMemcpy(direction,delta,wide*sizeof(float),hipMemcpyHostToDevice));
@@ -156,11 +158,11 @@ struct Stage {
         for(int t=0;t<n;) {
             age=controls.age(age,tokens[t]);
             const int start=age;
-            const bool late=start>64;
+            const bool late=start>onset;
             int end=t+1;
             while(end<n) {
                 int next=controls.age(age,tokens[end]);
-                if((next>64)!=late) break;
+                if((next>onset)!=late) break;
                 age=next;
                 ++end;
             }
@@ -168,7 +170,7 @@ struct Stage {
             float* row=r+t*wide;
             const float* route=count==1 ? moe.routed : moe.scratch->h;
             if(late) {
-                ramp_input<<<count*wide/256,256,0,stream>>>(row,entry,direction,start,1.f,entry ? 1.f : 0.f);
+                ramp_input<<<count*wide/256,256,0,stream>>>(row,entry,direction,start-onset,1.f,entry ? 1.f : 0.f);
                 HIP_OK(hipGetLastError());
                 if(entry) {
                     wide_input(entry,b.sc_read,b.sc_gain,b.shortcut,stream,count);
