@@ -9,6 +9,7 @@ namespace nemo {
 // Only input IDs drive depth. EOS is pinned by metadata validation below.
 struct ThinkTokens {
     int open=-1, close=-1, tools=-1;
+    int inst_open=-1, results=-1; // [TOOL_RESULTS], not part of the thought
     // One-based age includes the opening ID. Reopening restarts the ramp.
     int age(int parent,int id) const {
         return id==open ? 1 : active(parent!=0,id) ? parent+1 : 0;
@@ -191,8 +192,10 @@ private:
                 if (ok) for (size_t j = 0; j < n; ++j) {
                     const auto text = h.str();
                     if (tokens && j >= 1000) ascii[j] = ascii_token(text);
+                    if (tokens && j < 1000 && text == "[INST]") think.inst_open = int(j);
                     if (tokens && j < 1000 && text == "[/INST]") inst = int(j);
                     if (tokens && j < 1000 && text == "[/TOOL_RESULTS]") tool = int(j);
+                    if (tokens && j < 1000 && text == "[TOOL_RESULTS]") think.results = int(j);
                     if (tokens && j < 1000 && text == "[THINK]") think.open = int(j);
                     if (tokens && j < 1000 && text == "[/THINK]") think.close = int(j);
                     if (tokens && j < 1000 && text == "[TOOL_CALLS]") think.tools = int(j);

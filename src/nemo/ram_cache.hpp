@@ -223,7 +223,10 @@ struct RamCache {
     void park(const Entry& donor) try {
         maintain();
         if(!limit || paused || s.tokens.empty() || !s.stages[0]->visual.rows.empty()) return;
-        auto match=lookup(s.tokens);
+        // Evidence arms can differ over equal IDs; the stored labels say where.
+        Tokens keyed;
+        const Tokens& key=s.relabel(s.tokens,keyed);
+        auto match=lookup(key);
         // An unchanged committed tip is already recoverable. Do not copy
         // IDs or re-publish its blocks just because the GPU is leaving it.
         if(match.donor && match.donor->points[match.index].pos==int(s.tokens.size())) return;
@@ -280,7 +283,7 @@ struct RamCache {
         b->ids=allocate(4*b->n);
         for(auto& point:b->points) if(!point.data) point.data=allocate(bytes);
         for(auto& r:b->rows) if(!r->data) r->data=allocate(r->offset[4]);
-        std::memcpy(b->ids->p,s.tokens.data(),4*b->n);
+        std::memcpy(b->ids->p,key.data(),4*b->n);
         // Build privately. No live edge ever borrows an unpublished ID slab.
         // Commit with non-allocating swaps only after all copies succeed.
         std::deque<Entry> next;
@@ -344,7 +347,8 @@ struct RamCache {
         for(auto& cp:s.snapshots) if(cp.pos<=common) active=std::max(active,cp.pos);
         Entry donor;
         Point best{};
-        auto match=lookup(ids);
+        Tokens keyed;
+        auto match=lookup(s.relabel(ids,keyed));
         lcp=std::max(lcp,match.common);
         // Replay saved per position exceeds transfer cost, so the deepest
         // exact endpoint dominates every shallower RAM candidate.

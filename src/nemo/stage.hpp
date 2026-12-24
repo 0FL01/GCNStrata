@@ -2,6 +2,8 @@
 #include "block.hpp"
 #include "depth.hpp"
 #include "credit.hpp"
+#include "evidence.hpp"
+#include "evidence_state.hpp"
 
 namespace nemo {
 const bool use_mtp = std::getenv("NEMO_MTP") != nullptr;
@@ -135,6 +137,21 @@ struct Stage {
             g.committed=0;
         }
         slots=global.alloc(3*size_t(wide));
+    }
+    // Evidence profile only. Both calls precede the marked row on this stage,
+    // which is never speculative: the committed bank is the only live one.
+    std::unique_ptr<EvidenceState> memory;
+    void evidence_init() {
+        select();
+        memory=std::make_unique<EvidenceState>(global,blocks);
+    }
+    void remember() {
+        if (!clean()) throw std::runtime_error("evidence anchor over speculative banks");
+        memory->remember(stream);
+    }
+    void contrast(const evidence::Policy& policy,const evidence::Action* action,evidence::Decision& made) {
+        if (!clean()) throw std::runtime_error("evidence decision over speculative banks");
+        memory->contrast(device,policy,action,made,stream);
     }
     // Only stage 1 owns a direction. T1 needs no probe scratch.
     float *direction=nullptr, *entry=nullptr, *first_out=nullptr;

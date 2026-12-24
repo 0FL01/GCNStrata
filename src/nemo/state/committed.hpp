@@ -4,7 +4,8 @@ using Layout=StateLayout<Session>;
 Layout committed() {return {*this};}
 template<class F> void history(F fn) {committed().history(fn);}
 
-std::string state_digest(bool draft_only=false) {
+// plain hashes exactly the bytes that an OFF session hashes at this prefix.
+std::string state_digest(bool draft_only=false,bool plain=false) {
     struct FD { int fd; ~FD() { if (fd>=0) ::close(fd); } };
     sockaddr_alg addr{AF_ALG,"hash",0,0,"sha256"};
     FD alg{::socket(AF_ALG,SOCK_SEQPACKET|SOCK_CLOEXEC,0)};
@@ -37,7 +38,7 @@ std::string state_digest(bool draft_only=false) {
     } else {
         // GDP before KV, independent of physical partition boundaries.
         add(&pos,sizeof(pos));
-        if(profile!=Profile::Off) {
+        if(profile!=Profile::Off && !plain) {
             add(digest_recipe.c_str(),digest_recipe.size()+1);
             const int age=think_phase();
             add(&age,sizeof(age));
@@ -49,7 +50,12 @@ std::string state_digest(bool draft_only=false) {
                 if(count) add(o->choices.data(),count*sizeof(credit::Choice));
             }
         }
-        history([&](Span h){device(h.ptr,h.count*sizeof(float));});
+        if (!plain) history([&](Span h){device(h.ptr,h.count*sizeof(float));});
+        else for (auto& stage:stages) {
+            stage->select();
+            for (auto& b:stage->blocks) if (b->gdp)
+                for (int i=0;i<2;++i) device(b->l.states[i].ptr,b->l.states[i].count*sizeof(float));
+        }
         for (auto& stage:stages) {
             stage->select();
             for (auto& b:stage->blocks) Layout::target(b->l,cache);

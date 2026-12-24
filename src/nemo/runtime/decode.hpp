@@ -26,7 +26,12 @@ inline void Session::decode(int id,bool ranked) {
     const bool hit=tentative>=0 && tentative==id;
     if (tentative>=0 && !std::exchange(observed,false)) draft->observe(hit);
     const int next=tentative2; // in flight at pos+1 (stage 0 done) when hit
-    const bool recover=sibling>=0 && sibling==id && pos+2<ctx;
+    // Evidence only: draft nothing across a row that may edit memory. After a
+    // barrier the next row always restarts on committed banks.
+    if (recall && tentative>=0 && pos && recall->markers.at(tokens.back(),id)!=evidence::Mark::None)
+        throw std::runtime_error("speculative evidence row");
+    const bool speculate=pos+2<ctx && !(recall && recall->markers.barrier(id));
+    const bool recover=sibling>=0 && sibling==id && speculate;
     const bool check=check_next && pos>=long_gate;
     const bool need_gap=pos+1>=long_gate;
     resolve(pos,hit,recover);
@@ -40,7 +45,6 @@ inline void Session::decode(int id,bool ranked) {
                         d==3?previous+width:slot_edge(d,position),true,position==pos?parent:child);
         if (spec) stages[d]->settle();
     };
-    const bool speculate=pos+2<ctx;
     bool do_check=false;
     if (hit && speculate && next>=0) {
         // Steady: A = id finishes; B = next crosses stages 1..2; C is drafted
@@ -57,6 +61,10 @@ inline void Session::decode(int id,bool ranked) {
         auto c_task=std::async(std::launch::async,[&] {
             // Only the real pair at row pos-1 survives. The next cycle
             // writes row pos with the verified pair on either hit or miss.
+            if (recall && recall->markers.barrier(next)) {
+                draft->append(previous,&id,pos-1,1);
+                return -1; // B is a barrier: no C, even on stage 0
+            }
             int g=ac_copy(id,next);
             if (g<0) {
                 draft->step(previous,id,pos-1);
@@ -117,6 +125,7 @@ inline void Session::decode(int id,bool ranked) {
         return;
     }
     if (!speculate) return forward(&id,1);
+    const auto entry=entering(id);
     // Restart: id crosses every stage; B (fresh draft) follows it through
     // stages 0..2; C (chained) follows B into stage 0.
     std::mutex lock;
@@ -154,6 +163,7 @@ inline void Session::decode(int id,bool ranked) {
             // Chain after B leaves stage 0: the chained MTP and its projection
             // would otherwise slow B's stage 0 on GPU 0 (restart -0.4 ms).
             if (!wait([&]{return drafted && b_done>0;})) return -1;
+            if (recall && recall->markers.barrier(b_guess)) return -1;
             draft->chain(b_guess,pos);
             draft_head->pair=need_gap;
             const int g=draft->pick(pos);
@@ -174,6 +184,11 @@ inline void Session::decode(int id,bool ranked) {
     double rt[6]={};
     try {
         for (int d=int(recover);d<4;++d) {
+            if (entry.mark!=evidence::Mark::None) {
+                // The proposal enters stage d only after done passes d.
+                stages[d]->select();
+                enter(d,entry);
+            }
             if (d==2) stages[2]->range(pos,slot_edge(1,pos),slot_edge(2,pos),0,int(stages[2]->blocks.size()),false);
             else run(d,id,pos,false);
             rt[d]=rms();

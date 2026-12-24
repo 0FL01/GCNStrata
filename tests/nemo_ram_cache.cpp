@@ -4,8 +4,9 @@
 #include <dlfcn.h>
 #include <poll.h>
 #include "../src/nemo/command_input.hpp"
-#include "../src/nemo/credit.hpp"
+#include "../src/nemo/evidence.hpp"
 namespace credit=nemo::credit;
+namespace evidence=nemo::evidence;
 static thread_local int fail_at=-1;
 void* operator new(size_t n) {
     if(fail_at>=0 && fail_at--==0) throw std::bad_alloc();
@@ -50,6 +51,8 @@ struct Session {
     size_t words=1;
     credit::Option* policy=nullptr;
     credit::Option* option() {return policy;}
+    evidence::Control* arms=nullptr;
+    const Tokens& relabel(const Tokens& ids,Tokens& out) const {return arms?arms->relabel(ids,out):ids;}
     template<class F> void history(F f){f(Span{nullptr,words});}
     void discard(){}
     void save(bool){if(snapshots.empty() || snapshots.back().pos!=int(tokens.size()))
@@ -227,6 +230,36 @@ int main(){
         store(); c.entries.front()->choices.front().sign=-1;
         assert(restore(thought)==0 && c.entries.empty() && option.choices.empty());
         c.clear(); s.snapshots.clear(); s.policy=nullptr;
+    }
+    // Evidence arms over identical IDs share rows before the decision only.
+    {
+        c.clear(); c.completed=0; s.snapshots.clear(); s.words=c.words=1;
+        evidence::Control arms({},{34,7,8}); s.arms=&arms;
+        Tokens thought(8192,21);
+        thought[4996]=2; thought[4997]=7; thought[4999]=8; thought[5000]=34;
+        const evidence::Plan plus{{5000,{{1,1,1,1},false}}}, sham{{5000,{{1,1,1,1},true}}};
+        auto park=[&](const evidence::Plan& plan){
+            arms.install(plan);
+            s.tokens=thought; s.snapshots.clear();
+            s.snapshots.push_back({4096,State(s.words),{0,0},{0}});
+            c.park({});
+        };
+        auto restore=[&](const evidence::Plan& plan){
+            arms.install(plan);
+            s.snapshots.clear(); s.tokens.clear();
+            const int reused=c.begin(thought);
+            assert(std::equal(s.tokens.begin(),s.tokens.end(),thought.begin())); // never a label
+            return reused;
+        };
+        park(plus);
+        assert(restore(plus)==8192 && restore(sham)==4096 && restore({})==4096);
+        thought[5000]=35; // editing the marked ID must not hit the old branch
+        assert(restore(plus)==4096);
+        thought[5000]=34;
+        park(sham);
+        assert(c.entries.size()==2);
+        assert(restore(plus)==8192 && restore(sham)==8192 && restore({})==4096);
+        c.clear(); s.snapshots.clear(); s.arms=nullptr;
     }
     s.tokens.clear(); s.words=1;
     { RamCache restart(s); assert(restart.begin(Tokens(500,12))==0); }

@@ -20,6 +20,9 @@ H5_SHA256 = 'c2fd1d7ac804df54ec06fb0dc3c4aa2d73ee53dd14fef1ab7f7447064fd6214d'
 STEERING_SHA256 = '37dd65586cabc3ec7a2d6c5d51fc6c65943be8c729ec8393b782c8e755fe161b'
 DECODE_PLANS = ('stock', 'mi50')
 PROFILES = ('off', 't1', 't2', 't2-think', 't2-credit')
+# Never in PROFILES: production configuration must not be able to name it.
+LAB_PROFILE = 'evidence'
+EVIDENCE_ZERO = struct.pack('<8s13d', b'D13EVI01', 1.0, *[0.0] * 12)
 CREDIT_BYTES = 12336
 CREDIT_FIELDS = ('choices', 'positive', 'flipped', 'late')
 STARTUP_TIMEOUT_S = 600
@@ -68,6 +71,39 @@ def verify_credit(path, pin):
         raise ValueError('invalid credit policy')
 
 
+def verify_evidence(path, pin):
+    """Pinned D13EVI01 policy (layout: src/nemo/evidence.hpp). No path is the null."""
+    if path is None and pin is None:
+        return hashlib.sha256(EVIDENCE_ZERO).hexdigest()
+    if not isinstance(pin, str) or not isinstance(path, (str, os.PathLike)) or not os.path.isfile(path):
+        raise ValueError('missing evidence policy or pin')
+    with open(path, 'rb') as file:
+        raw = file.read(len(EVIDENCE_ZERO) + 1)
+    if len(raw) != len(EVIDENCE_ZERO) or hashlib.sha256(raw).hexdigest() != pin:
+        raise ValueError('unqualified evidence policy')
+    magic, limit, *weights = struct.unpack('<8s13d', raw)
+    if magic != b'D13EVI01' or not 0 < limit <= 2 or not all(map(math.isfinite, weights)):
+        raise ValueError('invalid evidence policy')
+    return pin
+
+
+def evidence_plan(actions, ctx):
+    """[{row, lambda: [4], sham?}] in ascending rows, as sent by the lab runner."""
+    if not isinstance(actions, list) or len(actions) > 64:
+        raise ValueError('invalid evidence plan')
+    plan = []
+    for item in actions:
+        if not isinstance(item, dict) or item.keys() - {'sham'} != {'row', 'lambda'}:
+            raise ValueError('invalid evidence action')
+        row, strength, sham = item['row'], item['lambda'], item.get('sham', False)
+        if (type(row) is not int or not (plan[-1][0] if plan else 0) < row < ctx or type(sham) is not bool or
+                not isinstance(strength, list) or len(strength) != 4 or
+                not all(type(v) in (int, float) and abs(v) <= 2 for v in strength)):
+            raise ValueError('invalid evidence action')
+        plan.append((row, sham, tuple(map(float, strength))))
+    return tuple(plan)
+
+
 class Cancelled(Exception):
     pass
 
@@ -80,9 +116,17 @@ class Engine:
     """
 
     def __init__(self, binary, model, ctx, *, profile='off', steering=None, decode_plan='stock',
-                 credit=None, credit_sha256=None):
-        if profile not in PROFILES or (profile == 'off') != (steering is None):
+                 credit=None, credit_sha256=None, evidence=None, evidence_sha256=None):
+        if (profile not in (*PROFILES, LAB_PROFILE) or
+                (profile in ('off', LAB_PROFILE)) != (steering is None)):
             raise ValueError('invalid engine profile')
+        if profile == LAB_PROFILE:
+            if decode_plan != 'mi50':
+                raise ValueError('evidence requires the mi50 decode plan')
+            self._evidence_sha256 = verify_evidence(evidence, evidence_sha256)
+        elif evidence is not None or evidence_sha256 is not None:
+            raise ValueError('an evidence policy requires the evidence profile')
+        self._evidence_plan = ()
         if decode_plan not in DECODE_PLANS:
             raise ValueError('invalid decode plan')
         if profile == 't2-credit':
@@ -104,9 +148,13 @@ class Engine:
         env = os.environ.copy()
         self.ram_enabled = bool(int(env.get('NEMO_RAM_MIB', '0')))
         for key in ('STRATA_API_KEY', 'NEMO_PROFILE', 'NEMO_STEER', 'NEMO_DECODE_PLAN',
-                    'NEMO_CREDIT', 'NEMO_CREDIT_SHA256'):
+                    'NEMO_CREDIT', 'NEMO_CREDIT_SHA256', 'NEMO_EVIDENCE', 'NEMO_EVIDENCE_SHA256'):
             env.pop(key, None)
-        if profile != 'off':
+        if profile == LAB_PROFILE:
+            env['NEMO_PROFILE'] = profile
+            if evidence is not None:
+                env.update(NEMO_EVIDENCE=str(evidence), NEMO_EVIDENCE_SHA256=evidence_sha256)
+        elif profile != 'off':
             env.update(NEMO_PROFILE=profile, NEMO_STEER=steering)
         if profile == 't2-credit':
             env.update(NEMO_CREDIT=credit, NEMO_CREDIT_SHA256=credit_sha256)
@@ -122,6 +170,8 @@ class Engine:
             ready = 'READY' if profile == 'off' else f'READY {profile}'
             if profile == 't2-credit':
                 ready += f' {credit_sha256} {STEERING_SHA256}'
+            if profile == LAB_PROFILE:
+                ready += f' {self._evidence_sha256}'
             if decode_plan != 'stock':
                 ready += f' {decode_plan} h5mx1'
             if self._round_trip(b'', STARTUP_TIMEOUT_S) != ready + '\n':
@@ -138,7 +188,9 @@ class Engine:
     @property
     def identity(self):
         identity = {'profile': self.profile}
-        if self.profile != 'off':
+        if self.profile == LAB_PROFILE:
+            identity['evidence_sha256'] = self._evidence_sha256
+        elif self.profile != 'off':
             identity.update(model_sha256=H5_SHA256, steering_sha256=STEERING_SHA256)
         if self._decode_plan != 'stock':
             identity['decode_plan'] = self._decode_plan
@@ -193,7 +245,7 @@ class Engine:
             poller.register(fd, select.POLLIN)
             reply = bytearray()
             # M has 64-bit counters; the Credit READY line has two full hashes.
-            limit = 256 if command in (b'', b'M\n') else 128
+            limit = 512 if command == b'EA\n' else 256 if command in (b'', b'M\n') else 128
             while True:
                 wait()
                 chunk = os.read(fd, limit - len(reply))
@@ -267,7 +319,10 @@ class Engine:
     def bind_space(self, space):
         if not isinstance(space, bytes) or len(space) != 32:
             raise EngineError()
-        if self.profile != 'off':
+        if self.profile == LAB_PROFILE:
+            domain = f'nemo:{LAB_PROFILE}:{H5_SHA256}:{self._evidence_sha256}'.encode('ascii')
+            space = hashlib.sha256(domain + space).digest()
+        elif self.profile != 'off':
             domain = f'nemo:{self.profile}:{H5_SHA256}:{STEERING_SHA256}'.encode('ascii')
             if self.profile == 't2-credit':
                 domain += b':' + self._credit_sha256.encode('ascii')
@@ -282,6 +337,32 @@ class Engine:
     def bind_visual(self, identity, payload, count):
         self._replace_binding(payload, count)
         self.visual = identity
+
+    def set_evidence(self, plan):
+        """Evidence only, before a prompt. Native keeps the rows both plans share."""
+        if plan == self._evidence_plan:
+            return
+        fields = [str(len(plan))]
+        for row, sham, strength in plan:
+            fields += [str(row), str(int(sham)), *map(repr, strength)]
+        self._replace_binding(f'E {" ".join(fields)}\n'.encode('ascii'), len(plan))
+        self._evidence_plan = plan
+
+    def read_evidence(self):
+        """Last decision executed, replays included. Also waits for the last token."""
+        fields = self._round_trip(b'EA\n', COMMAND_TIMEOUT_S).split()
+        try:
+            if len(fields) != 18 or fields[0] != 'EA':
+                raise ValueError()
+            applied, row, rows, planned, sham = map(int, fields[1:6])
+            values = list(map(float, fields[6:]))
+            if not all(map(math.isfinite, values)) or planned not in (0, 1) or sham not in (0, 1):
+                raise ValueError()
+        except ValueError as exc:
+            self.proc.kill()
+            raise EngineError() from exc
+        return {'applied': applied, 'row': row, 'rows': rows, 'planned': bool(planned), 'sham': bool(sham),
+                'lambda': values[:4], 'novelty': values[4:8], 'turn': values[8:]}
 
     def _read_ram(self, reused, size):
         fields = self._round_trip(b'M\n', COMMAND_TIMEOUT_S).split()

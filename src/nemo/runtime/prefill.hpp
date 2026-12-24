@@ -14,6 +14,7 @@ inline void Session::forward(const int* ids, int count) {
     auto start=stage_stats ? Clock::now() : Clock::time_point{};
     int base=int(tokens.size());
     const int parent=think_phase();
+    const auto entry=entering(ids[0]);
     // A stage serializes all its own recurrence. Different stages can
     // execute different positions concurrently without shifting history.
     std::mutex lock;
@@ -28,7 +29,10 @@ inline void Session::forward(const int* ids, int count) {
     auto worker=[&](int d) {
         try {
             int thinking=parent;
-            if (d<4) stages[d]->select();
+            if (d<4) {
+                stages[d]->select();
+                enter(d,entry);
+            }
             for (int i=0;i<count;i+=step) {
                 int n=std::min(count-i,step);
                 if (count>step) {

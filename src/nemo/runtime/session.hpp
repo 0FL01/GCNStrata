@@ -23,7 +23,7 @@ struct CommittedState {
     CommittedState(): scores(vocab) {}
 };
 
-enum class Profile { Off, T1, T2, T2Think, T2Credit };
+enum class Profile { Off, T1, T2, T2Think, T2Credit, Evidence };
 inline Profile read_profile() {
     const char* value=std::getenv("NEMO_PROFILE");
     const std::string_view name=value ? value : "off";
@@ -32,6 +32,7 @@ inline Profile read_profile() {
     if(name=="t2") return Profile::T2;
     if(name=="t2-think") return Profile::T2Think;
     if(name=="t2-credit") return Profile::T2Credit;
+    if(name=="evidence") return Profile::Evidence;
     throw std::runtime_error("invalid NEMO_PROFILE");
 }
 namespace snapshot { std::string sha(const void*,size_t); }
@@ -69,6 +70,29 @@ struct Session : CommittedState, SpeculativeSlots {
     }
     // Null unless t2-credit. Rows below the token cursor belong to the prefix.
     credit::Option* option() { return stages[1]->option.get(); }
+    // Null unless evidence. OFF arithmetic plus one memory edit per decision row.
+    std::unique_ptr<evidence::Control> recall;
+    void configure_recall(const ThinkTokens& ids) {
+        const evidence::Markers markers{ids.open,ids.results,tool_end,ids.inst_open,inst_end};
+        if(trace || !pipe3 || !mi50_plan() || markers.open<0 || markers.results<0 || markers.results_end<0 || markers.inst<0 || markers.inst_end<0)
+            throw std::runtime_error("evidence requires the mi50 plan, MTP and tool controls");
+        if(std::getenv("NEMO_STEER")) throw std::runtime_error("evidence takes no steering vector");
+        const char* pin=std::getenv("NEMO_EVIDENCE_SHA256");
+        recall=std::make_unique<evidence::Control>(evidence::load(std::getenv("NEMO_EVIDENCE"),pin?pin:""),markers);
+        digest_recipe="evidence1:"+recall->policy.sha;
+        for(auto& stage:stages) stage->evidence_init();
+    }
+    evidence::Control::Entering entering(int id) {
+        return recall ? recall->entering(tokens,id) : evidence::Control::Entering{};
+    }
+    // On stage d's own device and thread, before that stage runs the row.
+    void enter(int d,const evidence::Control::Entering& e) {
+        if(e.mark==evidence::Mark::Anchor) stages[d]->remember();
+        if(e.mark==evidence::Mark::Decide) stages[d]->contrast(recall->policy,e.action,recall->last);
+    }
+    const Tokens& relabel(const Tokens& ids,Tokens& out) const {
+        return recall ? recall->relabel(ids,out) : ids;
+    }
     int ctx;
     std::array<std::unique_ptr<Stage>,4> stages;
     int chunk=8192, micro=tile_rows;
@@ -87,6 +111,8 @@ struct Session : CommittedState, SpeculativeSlots {
     explicit Session(Model& m, int cap): ctx(cap), args_id(m.args_token()),inst_end(m.inst_end()),tool_end(m.tool_end()) {
         if (profile!=Profile::T2Credit && (std::getenv("NEMO_CREDIT") || std::getenv("NEMO_CREDIT_SHA256")))
             throw std::runtime_error("NEMO_CREDIT requires the t2-credit profile");
+        if (profile!=Profile::Evidence && (std::getenv("NEMO_EVIDENCE") || std::getenv("NEMO_EVIDENCE_SHA256")))
+            throw std::runtime_error("NEMO_EVIDENCE requires the evidence profile");
         if (std::getenv("NEMO_CHUNK")) chunk=std::stoi(std::getenv("NEMO_CHUNK"));
         if (chunk<1 || chunk>16384) throw std::runtime_error("invalid NEMO_CHUNK");
         if (std::getenv("NEMO_MICRO")) micro=std::stoi(std::getenv("NEMO_MICRO"));
@@ -120,7 +146,9 @@ struct Session : CommittedState, SpeculativeSlots {
             if (!trace) draft->mtp.work=draft->layer.alloc(tile_rows*3*width);
         }
         if (pipe3) for (int d=0;d<3;++d) stages[d]->ring_init();
-        if(profile!=Profile::Off) configure_depth(m.think);
+        // After ring_init: the anchor is a state of its own, never a ring bank.
+        if(profile==Profile::Evidence) configure_recall(m.think);
+        else if(profile!=Profile::Off) configure_depth(m.think);
         if (!split) {
             stages[3]->select();
             top_buffer=static_cast<top_detail::Best*>(stages[3]->global.reserve(topk_detail::scratch_bytes(vocab)));
@@ -267,6 +295,8 @@ struct Session : CommittedState, SpeculativeSlots {
                 n=n<=2048 ? 1024 : ((n-1024+micro-1)/micro)*micro;
             auto anchor=std::upper_bound(anchors.begin(),anchors.end(),pos);
             if(anchor!=anchors.end()) n=std::min(n,*anchor-pos);
+            // Memory changes only between runs, so a marked row starts one.
+            if(recall) n=recall->markers.clip(ids.data(),pos,n);
             forward(ids.data()+pos,n);
             if (tokens.size()%16384==0 || (anchor!=anchors.end() && *anchor==pos+n)) save();
         }

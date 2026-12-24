@@ -61,6 +61,7 @@ void serve(Session& session) {
     if(session.profile!=Profile::Off) std::cout<<' '<<std::getenv("NEMO_PROFILE");
     // Attest the policy bytes in use, not the pin that was requested.
     if(const auto* o=session.option()) std::cout<<' '<<o->policy.sha<<' '<<session.credit_steering_sha;
+    if(session.recall) std::cout<<' '<<session.recall->policy.sha;
     if(mi50_plan()) std::cout<<" mi50 h5mx1";
     std::cout<<std::endl;
     std::string line;
@@ -166,6 +167,51 @@ void serve(Session& session) {
         }
         if (cmd=="OA" && session.option() && end(in) && pending.empty()) {
             std::cout<<"OA "<<activity.choices<<' '<<activity.positive<<' '<<activity.flipped<<' '<<activity.late<<std::endl;
+            continue;
+        }
+        // E count (row sham l0 l1 l2 l3)*count replaces the whole plan. The live
+        // prefix keeps only rows on which both plans agree; the outgoing arm is
+        // parked first. The next command must be P or K.
+        if (cmd=="E" && session.recall && pending.empty()) {
+            evidence::Plan next;
+            int count=0;
+            bool ok=number(in,count) && count>=0 && count<=evidence::max_plan;
+            for (int i=0;ok && i<count;++i) {
+                evidence::Entry e;
+                int sham=0;
+                ok=number(in,e.row) && number(in,sham) && (sham==0 || sham==1);
+                for (double& v:e.action.lambda) ok=ok && number(in,v);
+                e.action.sham=sham;
+                next.push_back(e);
+            }
+            if (!ok || !end(in) || !evidence::valid(next,session.ctx)) {
+                std::cout<<"ERR invalid evidence plan"<<std::endl;
+                continue;
+            }
+            const int agreed=evidence::diverge(session.recall->plan,next);
+            if (agreed<int(session.tokens.size())) {
+                ram.park({});
+                session.rewind(agreed);
+                ram.completed=0;
+            }
+            session.recall->install(std::move(next));
+            prompt_ready=args_saved=false;
+            std::cout<<"OK "<<count<<std::endl;
+            continue;
+        }
+        // Last decision executed here, including replayed history.
+        if (cmd=="EA" && session.recall && end(in) && pending.empty()) {
+            const auto& e=session.recall->last;
+            char text[400];
+            int n=std::snprintf(text,sizeof(text),"EA %llu %d %d %d %d",(unsigned long long)session.recall->applied,
+                                e.row,e.rows,int(e.planned),int(e.sham));
+            for (const auto* part:{&e.lambda,&e.novelty,&e.turn}) for (double v:*part)
+                n+=std::snprintf(text+n,sizeof(text)-n," %.9g",v);
+            std::cout<<text<<std::endl;
+            continue;
+        }
+        if (state_test && cmd=="D0" && end(in) && pending.empty() && !session.tokens.empty()) {
+            std::cout<<session.state_digest(false,true)<<std::endl;
             continue;
         }
         if (state_test && cmd=="D" && end(in) && pending.empty() && !session.tokens.empty()) {
