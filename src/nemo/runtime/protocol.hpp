@@ -176,7 +176,7 @@ void serve(Session& session) {
         if (state_test && cmd=="U" && session.profile==Profile::Off) {
             int lo=0,hi=0;
             const bool ok=pending.empty() && number(in,lo) && number(in,hi) && end(in) &&
-                lo>=0 && hi<session.ctx && (lo<hi || (!lo && !hi));
+                lo>=0 && hi<=session.ctx && (lo<hi || (!lo && !hi));
             if (ok) mean.print(std::cout);
             mean.arm(ok?lo:0,ok?hi:0);
             if (ok) continue;
