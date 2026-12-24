@@ -28,6 +28,7 @@ assert (env['NEMO_RAM_MIB'], env['NEMO_LOCK_EMBED'], env['NEMO_MTP'], env['NEMO_
 assert sys.argv[2] == '500000' and not {'OPERATOR_SECRET', 'NEMO_CHUNK'} & set(os.environ)
 profile = env['NEMO_PROFILE']
 assert ('NEMO_CREDIT_LAB' in env) == (profile == 't2-credit')
+assert ('NEMO_CREDIT_SCORE' in env) == (profile == 't2-credit')
 print('READY', profile, 'mi50 h5mx1', flush=True)
 gate, tokens, calls = [1.0, 0.0, 0.0], [], 0
 digest = lambda *x: hashlib.sha256(repr(x).encode()).hexdigest()
@@ -254,6 +255,35 @@ class Files(unittest.TestCase):
 
     def basis(self, train):
         return self.run_quiet(credit.basis_command, self.args(rollouts=train, out=str(self.root / 'basis')))
+
+    def test_price_matches_suffixes_and_probes(self):
+        train = self.save(self.rows())
+        self.basis(train)
+        prices = []
+        for mode in ('scalar', 'batch', 'check'):
+            dest = self.root / mode
+            with patch.dict(os.environ, NEMO_CREDIT_SCORE=mode):
+                out = self.run_quiet(credit.price_command, self.args(rollouts=train, out=str(dest)))
+            r = json.loads(dest.read_bytes())
+            self.assertEqual(out[-1]['scorer'], mode)
+            self.assertEqual(r['slopes'], out[-1]['slopes'])
+            self.assertTrue(any(r['slopes']))
+            self.assertTrue(any(t['rows'] == 960 for t in r['prices']))
+            prices.append([{k: v for k, v in t.items() if not k.endswith('_s')} for t in r['prices']])
+        self.assertEqual(prices[0], prices[1])
+        self.assertEqual(prices[0], prices[2])
+
+    def test_lab_only_scorer(self):
+        with patch.dict(os.environ, NEMO_CREDIT_SCORE='unknown'):
+            with self.assertRaisesRegex(SystemExit, 'unknown credit head'):
+                credit.score_mode()
+        for mode in ('scalar', 'batch', 'check'):
+            with patch.dict(os.environ, NEMO_CREDIT_SCORE=mode):
+                self.assertEqual(credit.score_mode(), mode)
+                with credit.Native(self.args(), 't2'):
+                    pass
+                with credit.Native(self.args()):
+                    pass
 
     def test_zero_gate_and_move(self):
         self.assertEqual(len(credit.ZERO), 12296)

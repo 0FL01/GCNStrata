@@ -11,6 +11,7 @@ measures d log P(turn)/d gate without autograd.
   $C zero zero.gate
   $C basis     $G --out basis.json
   $C reference $G --out reference.json                      (plain t2 process)
+  NEMO_CREDIT_SCORE=scalar $C price $G --basis basis.json --out scalar.json  # also batch/check
   $C parity    $G --basis basis.json --reference reference.json
   $C replay    $G --basis basis.json --out scores.jsonl
   $C fit --scores scores.jsonl --basis basis.json --steer axis.bin --out fit/
@@ -322,6 +323,12 @@ def spread(rows, count):
 
 # ---- native replay -----------------------------------------------------------
 
+def score_mode():
+    mode = os.getenv('NEMO_CREDIT_SCORE', 'scalar')
+    need(mode in ('scalar', 'batch', 'check'), 'unknown credit head')
+    return mode
+
+
 class Native:
     KEEP = ('PATH', 'HOME', 'LD_LIBRARY_PATH', 'LANG', 'LC_ALL', 'TMPDIR', 'OPENBLAS_NUM_THREADS',
             'CUDA_VISIBLE_DEVICES')
@@ -339,7 +346,10 @@ class Native:
         if os.getenv('NEMO_PAR_LOAD') == '1':
             env['NEMO_PAR_LOAD'] = '1'
         if profile == 't2-credit':
-            env.update(NEMO_CREDIT_LAB='1', NEMO_CREDIT=str(self.write(ZERO)), NEMO_CREDIT_SHA256=sha(ZERO))
+            env.update(NEMO_CREDIT_LAB='1', NEMO_CREDIT=str(self.write(ZERO)), NEMO_CREDIT_SHA256=sha(ZERO),
+                       NEMO_CREDIT_SCORE=score_mode())
+            if os.getenv('NEMO_CREDIT_TIMES') == '1':
+                env['NEMO_CREDIT_TIMES'] = '1'
         self.proc = subprocess.Popen([args.engine, args.model, str(CTX)], env=env, text=True, encoding='ascii',
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         ready = self.proc.stdout.readline().strip()
@@ -476,6 +486,73 @@ def reference_command(args):
     tell('done', command='reference', depth=len(prefix), drawn=len(drawn), engine=out['engine'])
 
 
+def price_command(args):
+    """Time the same real TRAIN suffixes with and without the known-token head.
+
+    Compare runs with scalar/batch/check by rows (including D/J and exact logp),
+    not time to start a second engine or time spent in the state oracle.
+    """
+    from time import perf_counter
+    ids = controls(args.model)
+    rows = load_rollouts(args.rollouts, 'train')
+    basis = load_basis(args.basis, args.steer)
+    # Distinct purposes: draw/scale boundaries, an actual medium response,
+    # and a long response spanning the native chunk. Prefer cheap prefixes.
+    choices = [(len(p), i, j, len(o)) for i, r in enumerate(rows) for j, (p, o) in enumerate(sampled(r))]
+    need(choices, 'no TRAIN case')
+    def pick(size):
+        _, i, j, _ = min(choices, key=lambda x: (x[3] < size, x[0] if x[3] >= size else -x[3]))
+        return next(itertools.islice(sampled(rows[i]), j, None))
+    p, o = pick(1024)
+    long_p, long_o = pick(8193)
+    lengths = sorted({min(n, len(o)) for n in (1, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 63, 64, 65, 127, 128, 129, 193, 257, 960, 1024)})
+    pool = [(p, o[:n]) for n in lengths] + [(p, o), (long_p, long_o)]
+    results = []
+    with Native(args) as native:
+        native.install(ZERO)
+        native.prompt(p)
+        native.append(o[:65], len(steered(p, o[:65], ids)))  # scratch and kernel warmup
+        for i, (prompt, output) in enumerate(pool):
+            late = len(steered(prompt, output, ids))
+            stats = dict(case=i, depth=len(prompt), rows=len(output), late=late,
+                         tape=sha(canonical([prompt, output])))
+            # Cross the order to avoid pricing first-touch or restore as head cost.
+            repeats = 2 if i >= len(lengths) - 2 else 1
+            for rep in range(repeats):
+                observed = None
+                for scored in (bool(rep), not rep):
+                    start = perf_counter()
+                    native.prompt(prompt)
+                    ready = perf_counter()
+                    result = native.append(output, late, scored)
+                    end = perf_counter()
+                    state = native.state()
+                    # S samples from the committed tip after GS, not a new P.
+                    # No IDs leave the host; catch stale head or scratch use.
+                    draws = [int(native.call(f'S 1 1 0 {seed}', ('T',))[1]) for seed in range(4)]
+                    need(not observed or (state, draws) == observed, 'head changed state or continuation')
+                    observed = state, draws
+                    results.append(dict(**stats, rep=rep, scored=scored, state=state, draws=sha(canonical(draws)), value=result,
+                                        prefill_s=ready - start, wall_s=end - ready))
+        # Same central differences as the learner. All arms start empty;
+        # no derivative may use a state produced by a different gate.
+        prefix, actual, _ = parity_window(args, ids)
+        slopes = []
+        for j in range(len(basis['mean'])):
+            lp = []
+            for sign in (1, -1):
+                native.install(move(ZERO, basis, [sign * PROBE * (i == j) for i in range(len(basis['mean']))]))
+                native.prompt(prefix)
+                lp.append(native.append(actual, BLOCK)[0])
+            slopes.append((lp[0] - lp[1]) / (2 * PROBE))
+    report = dict(engine=sha(Path(args.engine).read_bytes()), basis=sha(Path(args.basis).read_bytes()),
+                  scorer=score_mode(), prices=results, slopes=slopes)
+    save(args.out, canonical(report))
+    times = [sum(t['wall_s'] for t in results if t['scored'] == mode) for mode in (False, True)]
+    tell('done', command='price', scorer=score_mode(), cases=len(pool), slopes=slopes,
+         rows=sum(t['rows'] for t in results if t['scored']), unscored_s=times[0], scored_s=times[1])
+
+
 def parity_command(args):
     """Zero gate = T2; live = replay = cold; and the gate really moves log P."""
     ids, basis = controls(args.model), load_basis(args.basis, args.steer)
@@ -539,6 +616,8 @@ def replay_command(args):
     basis, ids = load_basis(args.basis, args.steer), controls(args.model)
     identity = dict(basis=sha(Path(args.basis).read_bytes()), base=sha(base), probe=PROBE,
                     engine=sha(Path(args.engine).read_bytes()))
+    if score_mode() != 'scalar':
+        identity['score_mode'] = score_mode()
     rows = load_rollouts(args.rollouts, 'train')
     names = {identity['base']} | ({'t2'} if base == ZERO else set())
     need(all(row['policy'] in names for row in rows), 'rollouts were sampled by a different gate; pass it as --base')
@@ -883,6 +962,7 @@ def main():
     p.add_argument('--blocks', type=int, default=16, choices=range(4, 257))
     p.add_argument('--seed', type=int, default=1)
     command('reference', *native, 'out')
+    command('price', *native, 'basis', 'out')
     command('parity', *native, 'basis', 'reference')
     command('replay', *native, 'basis', 'out').add_argument('--base', help='gate that sampled the rollouts (default T2)')
     p = command('fit', 'scores', 'basis', 'steer', 'out')
