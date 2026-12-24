@@ -41,9 +41,11 @@ bool number(std::istringstream& in, T& value) {
 #include "../ram_cache.hpp"
 #include "../command_input.hpp"
 #include "sharpen.hpp"
+#include "score.hpp"
 void serve(Session& session) {
     RamCache ram(session);
     d12::Sharpen sharp;
+    GdpProbe gdp(session);
     // A D10 binary ignores unknown environment options. Require the exact
     // profile handshake so a mismatched release cannot silently serve stock.
     if(mi50_plan() && (!session.split || !session.split->unit))
@@ -99,6 +101,7 @@ void serve(Session& session) {
             std::string space;
             if (!(in>>space) || !snapshot::digest(space) || !end(in))
                 throw std::runtime_error("invalid namespace");
+            gdp.clear();
             pending.clear(); prompt_ready=args_saved=false;
             ram.transition();
             session.stages[0]->visual.rows.clear();
@@ -120,6 +123,7 @@ void serve(Session& session) {
                     !input.read(reinterpret_cast<char*>(next.rows.at(pos).data()),width*4))
                     throw std::runtime_error("invalid visual row");
             }
+            gdp.clear();
             pending.clear();
             prompt_ready=args_saved=false;
             ram.transition();
@@ -144,6 +148,7 @@ void serve(Session& session) {
         }
         if (cmd=="R" && end(in)) {
             ram.clear(); ram.completed=0;
+            gdp.clear();
             pending.clear();
             prompt_ready=false;
             args_saved=false;
@@ -167,6 +172,8 @@ void serve(Session& session) {
             std::cout<<session.state_digest(true)<<std::endl;
             continue;
         }
+        // Diagnostic only; a rejected G gets the ordinary ERR below.
+        if (cmd=="G" && gdp.run(in,prompt_ready && pending.empty() && ram.completed==int(session.tokens.size()))) continue;
         // K keep crc32 adler32 [ids...]: the prompt is the first `keep` tokens
         // of the engine's own list plus the given suffix. Both checksums of the
         // kept prefix must match, else STALE <tokens> and the adapter resends P.
