@@ -2,8 +2,9 @@
 // t2-credit: one learned write strength per steered thought. Host code only.
 // The T2 gain is .5*(1+strength*sign) on every row of a thought from age 65.
 // sign=+1 with probability sigmoid(z), z=clamp(offset+v.x,-limit,limit), chosen
-// once at age 65. x is block 12's normalized shortcut input at that row, after
-// the steering ramp and before the sign has acted anywhere in the thought.
+// once at age 65. x is the normalized block-12 probe shortcut (entry,
+// two ramp shifts), not the single-shift primary. Both training and serving
+// read this row before the sign has acted anywhere in the thought.
 // The uniform number is a PRF of the thought's absolute opening position. It
 // never touches the sampling RNG.
 //

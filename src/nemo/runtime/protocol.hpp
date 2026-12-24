@@ -60,7 +60,7 @@ void serve(Session& session) {
     std::cout<<"READY";
     if(session.profile!=Profile::Off) std::cout<<' '<<std::getenv("NEMO_PROFILE");
     // Attest the policy bytes in use, not the pin that was requested.
-    if(const auto* o=session.option()) std::cout<<' '<<o->policy.sha;
+    if(const auto* o=session.option()) std::cout<<' '<<o->policy.sha<<' '<<session.credit_steering_sha;
     if(mi50_plan()) std::cout<<" mi50 h5mx1";
     std::cout<<std::endl;
     std::string line;

@@ -121,7 +121,7 @@ class Engine:
             os.set_blocking(self.proc.stdout.fileno(), False)
             ready = 'READY' if profile == 'off' else f'READY {profile}'
             if profile == 't2-credit':
-                ready += f' {credit_sha256}'
+                ready += f' {credit_sha256} {STEERING_SHA256}'
             if decode_plan != 'stock':
                 ready += f' {decode_plan} h5mx1'
             if self._round_trip(b'', STARTUP_TIMEOUT_S) != ready + '\n':
@@ -192,8 +192,8 @@ class Engine:
             fd = self.proc.stdout.fileno()
             poller.register(fd, select.POLLIN)
             reply = bytearray()
-            # M can contain twelve 64-bit counters; other replies are short.
-            limit = 256 if command == b'M\n' else 128
+            # M has 64-bit counters; the Credit READY line has two full hashes.
+            limit = 256 if command in (b'', b'M\n') else 128
             while True:
                 wait()
                 chunk = os.read(fd, limit - len(reply))

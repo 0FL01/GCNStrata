@@ -23,7 +23,7 @@ import hashlib, os, sys
 assert os.environ['NEMO_PROFILE'] == 't2-credit' and os.environ['NEMO_DECODE_PLAN'] == 'mi50'
 sha = hashlib.sha256(open(os.environ['NEMO_CREDIT'], 'rb').read()).hexdigest()
 assert sha == os.environ['NEMO_CREDIT_SHA256']
-print('READY t2-credit', sha, 'mi50 h5mx1', flush=True)
+print('READY t2-credit', sha, 'STEERING_PIN', 'mi50 h5mx1', flush=True)
 made = [5, 3, 1, 900]
 for line in sys.stdin:
     cmd, *args = line.split()
@@ -70,7 +70,7 @@ class CreditTests(HttpFixture):
 
     def start_engine(self):
         mock = self.model.with_suffix('.py')
-        mock.write_text(MOCK)
+        mock.write_text(MOCK.replace('STEERING_PIN', STEERING_SHA256))
         mock.chmod(0o700)
         engine = Engine(mock, self.model, 512, **self.options())
         self.addCleanup(engine.close)
@@ -135,7 +135,7 @@ class CreditTests(HttpFixture):
     def test_handshake_and_child_environment(self):
         _, env = self.start('READY mi50 h5mx1\n', decode_plan='mi50')
         self.assertFalse({'NEMO_CREDIT', 'NEMO_CREDIT_SHA256'} & env.keys())
-        engine, env = self.start(f'READY t2-credit {self.pin} mi50 h5mx1\n', **self.options())
+        engine, env = self.start(f'READY t2-credit {self.pin} {STEERING_SHA256} mi50 h5mx1\n', **self.options())
         self.assertEqual((env['NEMO_PROFILE'], env['NEMO_CREDIT'], env['NEMO_CREDIT_SHA256']),
                          ('t2-credit', str(self.policy), self.pin))
         self.assertEqual(engine.identity, dict(
@@ -144,7 +144,9 @@ class CreditTests(HttpFixture):
         with patch('http.server.ThreadingHTTPServer.__init__', return_value=None):
             server = service.StrataServer(('', 0), engine, None, 'fixture')
         self.assertEqual(server.health()['credit_sha256'], self.pin)
-        for reply in ('READY t2-credit mi50 h5mx1\n', f'READY t2-credit {"0" * 64} mi50 h5mx1\n',
+        for reply in ('READY t2-credit mi50 h5mx1\n', f'READY t2-credit {self.pin} mi50 h5mx1\n',
+                      f'READY t2-credit {self.pin} {"0" * 64} mi50 h5mx1\n',
+                      f'READY t2-credit {"0" * 64} {STEERING_SHA256} mi50 h5mx1\n',
                       f'READY t2 {self.pin} mi50 h5mx1\n', f'READY t2-credit {self.pin}\n'):
             with self.subTest(reply=reply), self.assertRaises(EngineError):
                 self.start(reply, **self.options())

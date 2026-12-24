@@ -38,7 +38,7 @@ namespace snapshot { std::string sha(const void*,size_t); }
 struct Session : CommittedState, SpeculativeSlots {
     // Immutable for the entire graph, including every RAM donor.
     const Profile profile=read_profile();
-    std::string digest_recipe;
+    std::string digest_recipe, credit_steering_sha;
     void configure_depth(const ThinkTokens& ids) {
         if(trace || ids.open<0 || ids.close<0 || ids.tools<0)
             throw std::runtime_error("NEMO_PROFILE requires split head and THINK controls");
@@ -61,7 +61,8 @@ struct Session : CommittedState, SpeculativeSlots {
             if(!mi50_plan() || !pipe3) throw std::runtime_error("t2-credit requires the mi50 plan and MTP");
             const char* pin=std::getenv("NEMO_CREDIT_SHA256");
             auto option=std::make_unique<credit::Option>(credit::load(std::getenv("NEMO_CREDIT"),pin?pin:""));
-            // Same recipe as the research engine, so D is comparable with it.
+            // Attest the actual input to configure_depth, not another read of the path.
+            credit_steering_sha=credit::sha256(reinterpret_cast<const unsigned char*>(delta.data()),sizeof(delta));
             if(state_test) digest_recipe+=":credit-option2:"+option->policy.sha;
             stages[1]->option=std::move(option);
         }

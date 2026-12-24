@@ -41,6 +41,13 @@ std::string state_digest(bool draft_only=false) {
             add(digest_recipe.c_str(),digest_recipe.size()+1);
             const int age=think_phase();
             add(&age,sizeof(age));
+            // A donor can rewind into any of these thoughts. Never include
+            // speculative stage-1 decisions on or beyond the committed tip.
+            if(const auto* o=option()) {
+                const uint64_t count=credit::before(o->choices,int(pos));
+                add(&count,sizeof(count));
+                if(count) add(o->choices.data(),count*sizeof(credit::Choice));
+            }
         }
         history([&](Span h){device(h.ptr,h.count*sizeof(float));});
         for (auto& stage:stages) {
