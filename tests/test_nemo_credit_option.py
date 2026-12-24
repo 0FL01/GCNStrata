@@ -6,6 +6,7 @@ import itertools
 import json
 import math
 import os
+import random
 import shlex
 import shutil
 import struct
@@ -30,10 +31,10 @@ def with_options(row, *found):
     return row
 
 
-def world(reverse=()):
+def world(reverse=(), projects=2):
     """The rollout whose signs follow x[0] wins; its sibling does the opposite."""
     rows = []
-    for p in range(2):
+    for p in range(projects):
         for name, side in (('a', 1), ('b', -1)):
             won = (side > 0) != (p in reverse)
             rows.append(with_options(rollout(f'p{p}', f'r{p}', name, won=won, turns=4),
@@ -321,7 +322,8 @@ class Learner(unittest.TestCase):
         self.assertLessEqual(report['kl_per_trajectory'], credit.KL + 1e-9)
         self.assertLessEqual(report['rms_logit'], credit.CAP + 1e-9)
         self.assertLess(report['cross_project']['p'], 0.02)
-        self.assertTrue(report['supported'])
+        self.assertTrue(report['cross_project']['passes'] and report['cross_project']['diagnostic'])
+        self.assertFalse(report['supported'])       # redrawn actions cannot support a policy
 
     def test_disagreeing_projects(self):
         rows = world(reverse=(1,))
@@ -331,7 +333,7 @@ class Learner(unittest.TestCase):
             row['elapsed_s'] = 400
         report = option.fit(rows, draws=99)[2]
         self.assertLess(report['cross_project']['value'], 0)
-        self.assertFalse(report['supported'])
+        self.assertFalse(report['cross_project']['passes'] or report['supported'])
 
     def test_conditioning_separates_state_from_shift(self):
         report = option.conditioning(world())
@@ -356,6 +358,109 @@ class Learner(unittest.TestCase):
         rows = world(reverse=(1,))
         self.assertLess(option.conditioning(rows)['mean']['state']['gain'], 0)
         self.assertIsNone(option.conditioning(rows[:2]))
+
+    KINDS = list(itertools.product(('outcome', 'speed'), ('within', 'between', 'shift')))
+
+    def test_project_flips_match_brute_force(self):
+        # Four projects, one with two roots, unequal thoughts, mixed outcomes.
+        rng, rows = random.Random(5), []
+        for p, r in ((0, 0), (1, 0), (2, 0), (2, 1), (3, 0)):
+            for name in 'ab':
+                rows.append(with_options(
+                    rollout(f'p{p}', f'p{p}r{r}', name, won=name == 'ab'[(p + r) % 2], turns=3,
+                            elapsed_s=rng.randrange(300, 800)),
+                    *[(t, rng.choice((1, -1)), [rng.gauss(p, 1), rng.gauss(0, 3), rng.gauss(0, 0.1)])
+                      for t in range(3) for _ in range(rng.randrange(1, 3))]))
+
+        def values(flip):
+            changed = [r | dict(options=[o | dict(sign=o['sign'] * flip[int(r['project'][1])]) for o in r['options']])
+                       for r in rows]
+            found = option.project_test(changed)
+            return [found[kind][part]['value'] for kind, part in self.KINDS]
+
+        report = option.project_test(rows)
+        self.assertEqual([report[k] for k in ('projects', 'flips', 'resolution')], [4, 8, 0.125])
+        # Recompute everything from flipped rows, also for the redundant global flip.
+        null = list(zip(*[values(flip) for flip in itertools.product((1, -1), repeat=4)]))
+        for (kind, part), brute in zip(self.KINDS, null):
+            found = report[kind][part]
+            with self.subTest(kind=kind, part=part):
+                self.assertAlmostEqual(found['value'], brute[0], places=12)
+                self.assertEqual(found['p'], sum(x >= brute[0] - 1e-12 for x in brute) / 16)
+                self.assertEqual(found['ties'], sum(abs(x - brute[0]) <= 1e-12 for x in brute) // 2 - 1)
+                self.assertEqual(found['smallest_p'], sum(x >= max(brute) - 1e-12 for x in brute) / 16)
+                self.assertAlmostEqual(math.fsum(found['per_project'].values()), found['value'], places=12)
+
+    def test_flip_test_by_hand(self):
+        # e_p*e_q*a: 1+2-4 observed, then 1-2+4, -1+2+4, -1-2-4.
+        found = option.flip_test([[0, 1, 2], [0, 0, 0], [0, -4, 0]])
+        self.assertEqual(found, dict(value=-1, p=0.75, ties=0, smallest_p=0.25))
+        self.assertEqual(option.flip_test([[0, 0], [0, 0]]), dict(value=0, p=1, ties=1, smallest_p=1))
+
+    def test_resolution_floor_at_six_independent_projects(self):
+        for n in (2, 4, 5, 6, 8):
+            report = option.fit(world(projects=n), draws=199)[2]
+            self.assertTrue(report['cross_project']['passes'])
+            test = report['project_test']
+            self.assertEqual(test['delivery_contrast'], n)
+            self.assertEqual(test['outcome']['within']['p'], 2 ** (1 - n))
+            self.assertEqual(report['supported'], n >= 6)
+
+    def test_project_is_the_unit(self):
+        # Three projects agree on the state; a second root adds no resolution.
+        rows = world(projects=3) + [r | dict(root=r['root'] + 'x', policy=r['policy'] + 'x') for r in world(projects=3)]
+        report = option.project_test(rows)
+        self.assertEqual((report['projects'], report['flips'], report['resolution']), (3, 4, 0.25))
+        within, shift = report['outcome']['within'], report['outcome']['shift']
+        self.assertGreater(min(within['per_project'].values()), 0)
+        self.assertEqual((within['p'], within['ties'], within['smallest_p']), (0.25, 0, 0.25))
+        self.assertEqual((shift['p'], shift['ties']), (1, 3))       # +1 and -1 are balanced
+
+        # A project whose two roots cancel carries no evidence, only ties.
+        for i, row in enumerate(rows):
+            if row['project'] == 'p2' and row['root'].endswith('x'):
+                rows[i] = world(reverse=(2,), projects=3)[i % 6] | dict(root=row['root'], policy=row['policy'])
+        within = option.project_test(rows)['outcome']['within']
+        self.assertEqual((within['p'], within['ties'], within['smallest_p']), (0.5, 1, 0.5))
+        self.assertAlmostEqual(within['per_project']['p2'], 0)
+
+    def test_project_test_separates_shift_and_speed(self):
+        # +1 helps in every state: a shift, and nothing for the state part.
+        rows = [with_options(rollout(f'p{p}', f'r{p}', name, won=side > 0, turns=4),
+                             *[(t, side, [float(x)]) for t, x in enumerate((1, -1, 3, 2))])
+                for p in range(3) for name, side in (('a', 1), ('b', -1))]
+        outcome = option.project_test(rows)['outcome']
+        self.assertEqual([(outcome[k]['p'], outcome[k]['ties']) for k in ('shift', 'between', 'within')],
+                         [(0.25, 0), (1, 3), (1, 3)])
+
+        # Both siblings deliver and one is faster: no evidence about outcomes.
+        rows = world(projects=3)
+        for row in rows:
+            faster = row['delivered']
+            row.update(delivered=True, durable=True, elapsed_s=400 if faster else 800)
+            row['turns'][-1]['checks'] = 1
+        report = option.project_test(rows)
+        self.assertEqual([(report[k]['within']['p'], report[k]['within']['smallest_p']) for k in ('speed', 'outcome')],
+                         [(0.25, 0.25), (1, 1)])
+        self.assertEqual(report['contrast'], dict(outcome=0, speed=3))
+        self.assertIsNone(option.project_test(rows[:2]))
+
+    def test_project_test_is_the_state_policy_of_the_fold(self):
+        # Per project, between + within is conditioning()'s state gain up to one
+        # positive factor, here without the clamp.
+        rows = world(projects=3)
+        for i, row in enumerate(rows):
+            for o in row['options']:
+                o['x'] = [o['x'][0] * (1 + 0.1 * i), 0.5 * i]
+        rows[2]['options'].pop()            # p1 now has a mean state and an average effect
+        folds, report = option.conditioning(rows)['projects'], option.project_test(rows)
+        parts = {name: [math.fsum(report[k][part]['per_project'][name] for k in ('outcome', 'speed'))
+                        for part in ('within', 'between')] for name in folds}
+        state = folds['p1']['state']        # its states lie inside those of the training projects
+        self.assertLess(state['held']['largest'], state['train']['largest'])
+        self.assertGreater(state['gain'], 0)
+        self.assertGreater(abs(state['within'] / state['gain'] - 1), 1e-3)
+        self.assertAlmostEqual(state['within'] / state['gain'], parts['p1'][0] / sum(parts['p1']), places=5)
 
     def test_held_out_project_fits_nothing(self):
         before = option.conditioning(world())['projects']['p1']
@@ -525,6 +630,7 @@ class Commands(unittest.TestCase):
         report = self.run_quiet(option.fit_command, args)[-1]
         self.assertIsNone(report['cross_project'])      # one project cannot support itself
         self.assertIsNone(report['conditioning'])
+        self.assertIsNone(report['project_test'])
         self.assertFalse(report['supported'])
         self.assertNotIn('v', report)
         candidate = json.loads(credit.read_private(args.out))

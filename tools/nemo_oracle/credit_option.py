@@ -50,9 +50,32 @@ projects held out of the fit, with a constant shift separated from
 choosing by state. It decides nothing. The other fields describe the plain
 gradient, whose step (kl_per_trajectory, rms_logit, largest_logit) no engine
 runs; cross_project includes the intercept and scales x with all projects.
+
+"project_test" flips the signs of whole projects, over all 2^(N-1) distinct
+flips of N projects. outcome.within is the primary diagnostic: does
+choosing between a project's thoughts agree with the other projects on delivery
+and checks. The other five say where an effect sits (a constant, a shift per
+project, speed) and are not corrected for being several.
+  resolution   2^(1-N), the lowest p any data could give
+  ties         other flips with the observed value, all counted in p
+  smallest_p   the lowest p any flip of these data gives: a project whose
+               credits cancel adds no evidence, only ties
+  contrast     projects with nonzero outcome or speed credits, not necessarily
+               different terminal results (see delivery_contrast). The
+               learner's direction uses both credits, so a project that differs
+               only in speed still counts in outcome's flips: read outcome
+               against its own contrast, not against N
+A small p rejects "the signs changed nothing". It does not say that the policy
+improves delivery, by how much, or that a new project behaves like these: folds
+share projects and the alignment is first order. Only a live comparison on
+projects outside the fit can. "supported" means TRAIN evidence only: require
+both the existing action diagnostic and positive outcome.within at p<=0.05.
+Choose the final project count in advance. Looking after each batch, changing
+that count or stopping on a small p makes these tests exploratory only.
 """
 
 import argparse
+import itertools
 import json
 import math
 import os
@@ -271,6 +294,8 @@ def fit(rows, draws=999, seed=0):
     if len(names) > 1:
         # Sum over projects of g_other.g_held. If the signs affect nothing, any
         # redraw of them was equally likely with the same x and advantages.
+        # A diagnostic of that null only: actions are not independent evidence,
+        # and x is scaled with all projects.
         apart = [[k if p != q else 0.0 for k, q in zip(row, projects)] for row, p in zip(gram, projects)]
         held = [a * inner(k, push) for a, k in zip(push, apart)]
         rng, hits = random.Random(seed), 0
@@ -279,6 +304,10 @@ def fit(rows, draws=999, seed=0):
             hits += inner(other, [inner(k, other) for k in apart]) >= math.fsum(held) - 1e-15
         cross = dict(value=math.fsum(held), p=(hits + 1) / (draws + 1),
                      per_project={n: math.fsum(h for h, p in zip(held, projects) if p == n) for n in names})
+        cross.update(unit='action', diagnostic=True, passes=cross['value'] > 0 and cross['p'] <= 0.05 and
+                     all(x > 0 for x in cross['per_project'].values()))
+    blocked = project_test(rows)
+    primary = blocked and blocked['outcome']['within']
     per = Counter(label(r) for r, *_ in items)
     report = dict(
         projects=len(names), roots=len(credit.by_root(rows)), rollouts=len(rows), actions=len(items),
@@ -292,36 +321,44 @@ def fit(rows, draws=999, seed=0):
         signal=norm / chance,
         cross_project=cross, kl_per_trajectory=step * step * kl, rms_logit=step * rms,
         largest_logit=step * max(map(abs, z)), in_sample_gain=step * norm,
-        supported=bool(cross and cross['value'] > 0 and cross['p'] <= 0.05 and
-                       all(x > 0 for x in cross['per_project'].values())))
+        project_test=blocked,
+        supported=bool(primary and primary['value'] > 0 and primary['p'] <= 0.05 and cross['passes']))
     return offset, v, report
 
 
-def policies_from(rows):
-    """{name: (Logit, stats)}: a constant, a state-only and a joint policy, each
-    alone at the full KL and logit budget. Everything comes from rows. The
-    Logit is what an engine executes, with v already rounded to FP32.
+def calibrate(items):
+    """(mean, scale) of x over pushes(). Reads no sign and no outcome.
 
     x is centred with the weights of the gradient, so an effect that is the same
     in every state cancels from the state part. Its variances shrink toward
     their mean by one pseudo-rollout: a feature that barely moved in a few
-    rollouts cannot get a huge scale. Logits stay within the range seen here.
+    rollouts cannot get a huge scale.
     """
-    items = pushes(rows)
-    if not items:
-        return {}
-    weight, push = [x[2] for x in items], [x[3] for x in items]
+    weight = [x[2] for x in items]
     columns, mass = list(zip(*(o['x'] for _, o, *_ in items))), math.fsum(weight)
     mean = [inner(weight, c) / mass for c in columns]
     var = [math.fsum(w * (x - m) ** 2 for w, x in zip(weight, c)) / mass for c, m in zip(columns, mean)]
     pooled, n = math.fsum(var) / len(var), len({label(r) for r, *_ in items})
     varies = pooled > 1e-12 * inner(mean, mean) / len(mean)     # more than rounding
-    scale = [math.sqrt((n + 1) / (n * s + pooled) / len(var)) if varies else 0.0 for s in var]
+    return mean, [math.sqrt((n + 1) / (n * s + pooled) / len(var)) if varies else 0.0 for s in var]
 
-    def standard(x):
-        return array('d', [(a - m) * s for a, m, s in zip(x, mean, scale)])
 
-    f = [standard(o['x']) for _, o, *_ in items]
+def standard(items, mean, scale):
+    return [array('d', [(a - m) * s for a, m, s in zip(o['x'], mean, scale)]) for _, o, *_ in items]
+
+
+def policies_from(rows):
+    """{name: (Logit, stats)}: a constant, a state-only and a joint policy, each
+    alone at the full KL and logit budget. Everything comes from rows. The
+    Logit is what an engine executes, with v already rounded to FP32. Logits
+    stay within the range seen here.
+    """
+    items = pushes(rows)
+    if not items:
+        return {}
+    weight, push = [x[2] for x in items], [x[3] for x in items]
+    mass, (mean, scale) = math.fsum(weight), calibrate(items)
+    f = standard(items, mean, scale)
     shift, state = math.fsum(push), [inner(push, c) for c in zip(*f)]
     if shift * shift <= 1e-12 * inner(push, push):              # exact cancellation
         shift = 0.0
@@ -392,6 +429,84 @@ def conditioning(rows):
     return dict(projects=folds, mean={
         kind: {k: math.fsum(f[kind][k] for f in scored) / len(scored) for k in ('gain', 'outcome', 'speed', 'within')}
         for kind in ('constant', 'state', 'joint')} if scored else None)
+
+
+def flip_test(table, error=0.0):
+    """Exact one-sided test of sum(table) when the signs of project p flip as a
+    block, which multiplies table[p][q] by e_p*e_q. Flipping all projects
+    changes nothing, so the first keeps its sign. Values closer than error are
+    ties and count against the observed one."""
+    n = len(table)
+    pairs = [(p, q, table[p][q] + table[q][p]) for p in range(n) for q in range(p)]
+    null = [math.fsum(e[p] * e[q] * a for p, q, a in pairs) for e in itertools.product((1,), *[(1, -1)] * (n - 1))]
+    value, top = null[0], max(null)
+    return dict(value=value, p=sum(x >= value - error for x in null) / len(null),
+                ties=sum(abs(x - value) <= error for x in null) - 1,
+                smallest_p=sum(x >= top - error for x in null) / len(null))
+
+
+def project_test(rows):
+    """Do the credits of different projects agree more than under random signs?
+
+    Entry [p][q] of a table is the credit of held-out project p along the
+    gradient of training project q, with x calibrated without p. The gradient is
+    the learner's; the credit of p is split into outcome (delivery and checks)
+    and speed, and the direction into
+      shift    one constant for every thought
+      between  the state direction at p's mean state: a shift per project
+      within   the state direction around that mean: choosing between thoughts
+    between + within is the fold's state policy of conditioning() before its
+    positive step size and clamp.
+
+    A project flips as a block: all its roots, siblings and actions. If signs
+    affect nothing, that is exact, whatever the dependence inside a project.
+    None for fewer than 2 or more than 16 projects.
+    """
+    names = sorted({r['project'] for r in rows})
+    n = len(names)
+    if not 2 <= n <= 16:
+        return None
+    items = pushes(rows, credit.WEIGHTS | dict(speed=0.0))
+    weight, credits = [x[2] for x in items], dict(
+        outcome=[x[3] for x in items],
+        speed=[x[3] for x in pushes(rows, credit.WEIGHTS | dict(delivery=0.0, checks=0.0))])
+    push = list(map(sum, zip(*credits.values())))
+    groups = [[i for i, (r, *_) in enumerate(items) if r['project'] == name] for name in names]
+    parts = ('within', 'between', 'shift')
+    tables = {(kind, part): [[0.0] * n for _ in names] for kind in credits for part in parts}
+    size = dict.fromkeys(parts, 0.0)        # of the terms that may cancel, for ties
+    for p, held in enumerate(groups):
+        train = [x for i, x in enumerate(items) if i not in held]
+        if not held or not train:
+            continue
+        f = standard(items, *calibrate(train))
+        norm = [math.sqrt(inner(x, x)) for x in f]
+        w = [weight[i] for i in held]
+        mass, reach = math.fsum(w), max(norm[i] for i in held)
+        for q, group in enumerate(groups):
+            if q == p or not group:
+                continue
+            g = [push[i] for i in group]
+            direction = [inner(g, column) for column in zip(*(f[i] for i in group))]
+            z = [inner(f[i], direction) for i in held]
+            middle, shift = inner(w, z) / mass, math.fsum(g)
+            for kind, all_credits in credits.items():
+                c = [all_credits[i] for i in held]
+                tables[kind, 'within'][p][q] = math.fsum(a * (b - middle) for a, b in zip(c, z))
+                tables[kind, 'between'][p][q] = math.fsum(c) * middle
+                tables[kind, 'shift'][p][q] = math.fsum(c) * shift
+            state = mass * reach * math.fsum(weight[i] * norm[i] for i in group)
+            size['within'] += state
+            size['between'] += state
+            size['shift'] += mass * math.fsum(weight[i] for i in group)
+    out = dict(projects=n, flips=2 ** (n - 1), resolution=0.5 ** (n - 1), primary='outcome.within', contrast={
+        kind: sum(any(abs(c[i]) > 1e-12 * weight[i] for i in group) for group in groups) for kind, c in credits.items()})
+    out['delivery_contrast'] = len({p for (p, _), group in credit.by_root(rows).items()
+                                    if len({r['delivered'] and r['durable'] for r in group}) > 1})
+    for (kind, part), table in tables.items():
+        out.setdefault(kind, {})[part] = flip_test(table, 1e-12 * size[part]) | dict(
+            per_project=dict(zip(names, map(math.fsum, table))))
+    return out
 
 
 # ---- commands ----------------------------------------------------------------
