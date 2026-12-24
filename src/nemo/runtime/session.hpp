@@ -79,7 +79,7 @@ struct Session : CommittedState, SpeculativeSlots {
         if(std::getenv("NEMO_STEER")) throw std::runtime_error("evidence takes no steering vector");
         const char* pin=std::getenv("NEMO_EVIDENCE_SHA256");
         recall=std::make_unique<evidence::Control>(evidence::load(std::getenv("NEMO_EVIDENCE"),pin?pin:""),markers);
-        digest_recipe="evidence1:"+recall->policy.sha;
+        digest_recipe="evidence2:"+recall->policy.sha;
         for(auto& stage:stages) stage->evidence_init();
     }
     evidence::Control::Entering entering(int id) {

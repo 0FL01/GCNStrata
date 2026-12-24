@@ -202,12 +202,30 @@ void serve(Session& session) {
         // Last decision executed here, including replayed history.
         if (cmd=="EA" && session.recall && end(in) && pending.empty()) {
             const auto& e=session.recall->last;
-            char text[400];
+            char text[512];
             int n=std::snprintf(text,sizeof(text),"EA %llu %d %d %d %d",(unsigned long long)session.recall->applied,
                                 e.row,e.rows,int(e.planned),int(e.sham));
-            for (const auto* part:{&e.lambda,&e.novelty,&e.turn}) for (double v:*part)
+            for (const auto* part:{&e.lambda,&e.novelty,&e.turn,&e.inverted}) for (double v:*part)
                 n+=std::snprintf(text+n,sizeof(text)-n," %.9g",v);
             std::cout<<text<<std::endl;
+            continue;
+        }
+        if (state_test && session.recall && (cmd=="EF" || cmd=="EK") &&
+            end(in) && pending.empty() && prompt_ready && !session.tokens.empty()) {
+            auto& e=*session.recall;
+            std::vector<float> z(vocab);
+            if(session.device_winner>=0) session.split->gather(z.data());
+            else z=session.scores;
+            if(cmd=="EF") {
+                e.reference_ids=session.tokens;
+                e.reference.swap(z);
+                std::cout<<"OK"<<std::endl;
+            } else if(e.reference_ids!=session.tokens) std::cout<<"ERR KL prefix"<<std::endl;
+            else {
+                char text[64];
+                std::snprintf(text,sizeof(text),"KL %.12g",e.kl(e.reference,z));
+                std::cout<<text<<std::endl;
+            }
             continue;
         }
         if (state_test && cmd=="D0" && end(in) && pending.empty() && !session.tokens.empty()) {

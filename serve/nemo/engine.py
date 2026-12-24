@@ -22,7 +22,7 @@ DECODE_PLANS = ('stock', 'mi50')
 PROFILES = ('off', 't1', 't2', 't2-think', 't2-credit')
 # Never in PROFILES: production configuration must not be able to name it.
 LAB_PROFILE = 'evidence'
-EVIDENCE_ZERO = struct.pack('<8s13d', b'D13EVI01', 1.0, *[0.0] * 12)
+EVIDENCE_ZERO = struct.pack('<8s13d', b'D13EVI02', 1.0, *[0.0] * 12)
 CREDIT_BYTES = 12336
 CREDIT_FIELDS = ('choices', 'positive', 'flipped', 'late')
 STARTUP_TIMEOUT_S = 600
@@ -72,7 +72,7 @@ def verify_credit(path, pin):
 
 
 def verify_evidence(path, pin):
-    """Pinned D13EVI01 policy (layout: src/nemo/evidence.hpp). No path is the null."""
+    """Pinned D13EVI02 policy (layout: src/nemo/evidence.hpp). No path is the null."""
     if path is None and pin is None:
         return hashlib.sha256(EVIDENCE_ZERO).hexdigest()
     if not isinstance(pin, str) or not isinstance(path, (str, os.PathLike)) or not os.path.isfile(path):
@@ -82,7 +82,7 @@ def verify_evidence(path, pin):
     if len(raw) != len(EVIDENCE_ZERO) or hashlib.sha256(raw).hexdigest() != pin:
         raise ValueError('unqualified evidence policy')
     magic, limit, *weights = struct.unpack('<8s13d', raw)
-    if magic != b'D13EVI01' or not 0 < limit <= 2 or not all(map(math.isfinite, weights)):
+    if magic != b'D13EVI02' or not 0 < limit <= 2 or not all(map(math.isfinite, weights)):
         raise ValueError('invalid evidence policy')
     return pin
 
@@ -352,7 +352,7 @@ class Engine:
         """Last decision executed, replays included. Also waits for the last token."""
         fields = self._round_trip(b'EA\n', COMMAND_TIMEOUT_S).split()
         try:
-            if len(fields) != 18 or fields[0] != 'EA':
+            if len(fields) != 22 or fields[0] != 'EA':
                 raise ValueError()
             applied, row, rows, planned, sham = map(int, fields[1:6])
             values = list(map(float, fields[6:]))
@@ -362,7 +362,7 @@ class Engine:
             self.proc.kill()
             raise EngineError() from exc
         return {'applied': applied, 'row': row, 'rows': rows, 'planned': bool(planned), 'sham': bool(sham),
-                'lambda': values[:4], 'novelty': values[4:8], 'turn': values[8:]}
+                'lambda': values[:4], 'novelty': values[4:8], 'turn': values[8:12], 'inverted': values[12:]}
 
     def _read_ram(self, reused, size):
         fields = self._round_trip(b'M\n', COMMAND_TIMEOUT_S).split()

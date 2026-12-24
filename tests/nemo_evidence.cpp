@@ -57,6 +57,9 @@ static double angle(const Matrix& a,const Matrix& b,int h) {
 static bool near(double a,double b,double e=1e-5) { return std::fabs(a-b)<=e*std::max(1.,std::fabs(b)); }
 
 int main() {
+    assert(Control::kl({1000,1000},{0,0})==0);
+    assert(std::fabs(Control::kl({0,0},{0,2})-std::log(std::cosh(1.)))<1e-12);
+    assert(fails([]{Control::kl({0,1},{0});}));
     // Marks. IDs as in the vocabulary: 7/8 results, 34 [THINK], 2 EOS.
     const Markers m{34,7,8,3,4};
     assert(m.at(2,7)==Mark::Anchor && m.at(8,7)==Mark::None && m.at(8,34)==Mark::Decide);
@@ -133,7 +136,7 @@ int main() {
 
     // Policy bytes. The default is the canonical null.
     Raw raw{};
-    std::memcpy(raw.data(),"D13EVI01",8); put(raw,8,1.);
+    std::memcpy(raw.data(),"D13EVI02",8); put(raw,8,1.);
     const auto none=load(nullptr,"");
     assert(none.sha==sha(raw) && none.lambda(2,1.3,40000)==0 && !std::signbit(none.lambda(0,0,1)));
     assert(fails([&]{load(nullptr,none.sha);}));
@@ -150,7 +153,7 @@ int main() {
     };
     const double inf=std::numeric_limits<double>::infinity();
     assert(!rejected([](Raw&){}));
-    assert(rejected([](Raw& r){r[7]='2';}) && rejected([&](Raw& r){put(r,96,inf);}));
+    assert(rejected([](Raw& r){r[7]='1';}) && rejected([&](Raw& r){put(r,96,inf);}));
     for(double v:{0.,-1.,2.5,inf,std::nan("")}) assert(rejected([&](Raw& r){put(r,8,v);}));
     file.write(std::string(file_bytes+1,'x'));
     assert(fails([&]{load(file.path,none.sha);}));
@@ -182,21 +185,28 @@ int main() {
     const auto less=run(&minus,none,made);
     const auto other=run(&sham,none,made);
     assert(turn>0.05 && near(made.turn[0],turn,1e-9)); // same dose
-    Matrix D(S.size());
-    for(size_t i=0;i<S.size();++i) D[i]=S[i]-A[i];
     for(int h=0;h<heads;++h) {
         for(const auto* arm:{&more,&less,&other}) assert(near(dot(*arm,*arm,h),dot(S,S,h))); // no gain
-        assert(near(angle(less,A,h),1));            // -1 is the pre-observation memory
-        assert(angle(more,D,h)>angle(S,D,h));       // +1 turns toward the observation
-        assert(angle(more,A,h)<angle(S,A,h));       // and away from the old memory
+        const double r=angle(S,A,h);
+        if(r<=0) {
+            assert(near(angle(more,S,h),1) && near(angle(less,S,h),1));
+            continue;
+        }
+        assert(angle(more,A,h)>=0 && angle(more,A,h)<r);
+        assert(angle(less,A,h)>r);
+        // Projection onto the old head relative to the orthogonal write.
+        const auto odds=[](double c){return c/std::sqrt(1-c*c);};
+        assert(near(odds(angle(more,A,h)),std::exp(-1.)*odds(r)));
+        assert(near(odds(angle(less,A,h)),std::exp(1.)*odds(r)));
         assert(near(angle(other,S,h),angle(more,S,h)));
-        assert(std::fabs(angle(other,D,h))<angle(more,D,h)-0.05); // in another direction
     }
     // Without a usable direction a head is left alone, never divided by zero.
     double cosine=0;
     assert(blend({},0,1,false,cosine).self==1 && cosine==1);
     assert(blend({4,4,4,0},0,-1,false,cosine).cross==0 && cosine==1); // A=0
     assert(blend({4,2,3,0},0,1,true,cosine).cross==0 && cosine==1);   // empty sham
+    // gamma=0: adding 0.25*(S-A) would inject a negative projection.
+    assert(blend({1,1,2,0},1,.25,false,cosine).cross==0 && cosine==1);
     std::vector<Sums> bad=sums; bad[3].dd=inf;
     assert(fails([&]{decide(0,bad.data(),heads,none,&plus,mixb.data(),made);}));
 }

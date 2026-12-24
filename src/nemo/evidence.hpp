@@ -2,21 +2,19 @@
 // Lab-only profile "evidence": one edit of the recurrent memory per tool
 // observation, at the [THINK] that answers it. Host code only.
 //
-// Let A be the GDP matrices before the first [TOOL_RESULTS] of a batch and S
-// the matrices after its last [/TOOL_RESULTS]. D=S-A is what the observation
-// did to memory: writes minus what they erased and decayed. Before [THINK] is
-// evaluated, every head becomes
-//     S' = |S| (S + lambda D) / |S + lambda D|
-// lambda=+1 moves the read away from the pre-observation memory, lambda=-1 is
-// exactly that older memory (rescaled), lambda=0 leaves every bit alone. The
-// norm is fixed, so no arm is a gain. The sham turns each head by the same
-// angle toward the observation delta of the *next* head instead of its own.
+// A is a head before the result batch and S after the batch. Decompose
+// S = W + gamma*A with W perpendicular to A. Scale only the retained
+// component by exp(-u), then restore the norm. This cannot write -A into a
+// head that forgot A, or flip the sign of either component. Positive u
+// emphasizes the innovation. Negative u emphasizes the surviving prior.
+// A sham rotates equally far toward an unrelated head's observation delta.
+// It controls state angle, NOT the magnitude of the change in logits.
 //
 // Everything after the edit is the unmodified graph, so the edit is ordinary
 // committed state: a pure function of the prefix, the policy and the plan.
 //
 // Policy file, little-endian, exactly 112 bytes:
-//   0  8  "D13EVI01"    8  8  FP64 limit, 0<limit<=2    16  FP64 w[4][3]
+//   0  8  "D13EVI02"    8  8  FP64 limit, 0<limit<=2    16  FP64 w[4][3]
 // lambda[d] = limit*tanh(w[d] . {1, novelty[d], log2(1+rows)/16}) on stage d.
 // All zero is the null policy.
 #include "credit.hpp"
@@ -116,7 +114,7 @@ inline Policy parse(const std::array<unsigned char,file_bytes>& raw) {
     std::memcpy(p.w.data(),raw.data()+16,sizeof(p.w));
     bool finite=true;
     for(const auto& a:p.w) for(double v:a) finite&=std::isfinite(v);
-    if(std::memcmp(raw.data(),"D13EVI01",8) || !(p.limit>0 && p.limit<=max_lambda) || !finite)
+    if(std::memcmp(raw.data(),"D13EVI02",8) || !(p.limit>0 && p.limit<=max_lambda) || !finite)
         throw std::runtime_error("invalid evidence policy");
     return p;
 }
@@ -126,7 +124,7 @@ inline Policy load(const char* path,const std::string& pin) {
     if(!path) {
         if(!pin.empty()) throw std::runtime_error("evidence pin without a policy");
         const double limit=1;
-        std::memcpy(raw.data(),"D13EVI01",8);
+        std::memcpy(raw.data(),"D13EVI02",8);
         std::memcpy(raw.data()+8,&limit,8);
         return parse(raw);
     }
@@ -155,15 +153,19 @@ constexpr float mix(float s,double x,const Blend& b) {
 inline Blend blend(const Sums& s,double next,double lambda,bool sham,double& cosine) {
     cosine=1;
     if(lambda==0 || !(s.ss>0)) return {};
-    const double tt=s.ss+lambda*(2*s.sd+lambda*s.dd);
+    // A = S - D. A tiny projection is not a license to fabricate memory.
+    const double aa=s.ss-2*s.sd+s.dd, sa=s.ss-s.sd;
+    if(!(aa>1e-12*s.ss && sa>0)) return {};
+    const double z=-std::expm1(-lambda)*(sa/aa);
+    const double tt=s.ss+z*(z*aa-2*sa); // |S - z*A|^2
     if(!(tt>s.ss*1e-12)) return {};
-    const double c=std::clamp((s.ss+lambda*s.sd)/std::sqrt(s.ss*tt),-1.,1.);
+    const double c=std::clamp((s.ss-z*sa)/std::sqrt(s.ss*tt),-1.,1.);
     if(!sham) {
         cosine=c;
         const double scale=std::sqrt(s.ss/tt);
-        return {scale,scale*lambda};
+        return {scale*(1-z),scale*z};
     }
-    const double sine=std::fabs(lambda)*std::sqrt(std::max(0.,s.dd-s.sd*s.sd/s.ss)/tt);
+    const double sine=std::fabs(z)*std::sqrt(std::max(0.,aa-sa*sa/s.ss)/tt);
     const double perpendicular=next-s.sx*s.sx/s.ss;
     if(!(perpendicular>next*1e-12)) return {};
     cosine=c;
@@ -177,17 +179,22 @@ struct Decision {
     bool planned=false, sham=false;
     // Per stage: strength, mean |D|^2/(|S|^2+|A|^2) in [0,2], and the RMS
     // relative change |S'-S|/|S| that was applied.
-    std::array<double,stages> lambda{}, novelty{}, turn{};
+    std::array<double,stages> lambda{}, novelty{}, turn{}, inverted{};
 };
 // Each stage decides from its own heads. No value crosses a device edge.
 inline void decide(int stage,const Sums* sums,int count,const Policy& policy,const Action* action,
                    Blend* out,Decision& made) {
     double novelty=0;
+    made.inverted[stage]=0;
     for(int i=0;i<count;++i) {
         const auto& s=sums[i];
         if(!std::isfinite(s.ss+s.sd+s.dd+s.sx)) throw std::runtime_error("nonfinite recurrent memory");
         const double both=2*s.ss-2*s.sd+s.dd; // |S|^2+|A|^2
         if(both>0) novelty+=s.dd/both;
+        // At +.25 the previous rule (1.25 S - .25 A) reverses any
+        // nonnegative projection smaller than .2 A. Not a reward signal.
+        const double sa=s.ss-s.sd, aa=s.ss-2*s.sd+s.dd;
+        if(sa>=0 && 5*sa<aa) made.inverted[stage]+=1./count;
     }
     novelty/=count;
     const double lambda=action ? action->lambda[stage] : policy.lambda(stage,novelty,made.rows);
@@ -211,6 +218,25 @@ struct Control {
     std::vector<Action> seen;
     Decision last;
     uint64_t applied=0;
+    std::vector<float> reference;
+    std::vector<int> reference_ids;
+    // Compare the actual untruncated T=1 target distributions. No sampled
+    // token or hidden text is returned, and the head owner never changes.
+    static double kl(const std::vector<float>& base,const std::vector<float>& other) {
+        if(base.empty() || base.size()!=other.size()) throw std::runtime_error("invalid KL pair");
+        const double a=*std::max_element(base.begin(),base.end());
+        const double b=*std::max_element(other.begin(),other.end());
+        double z=0, w=0, total=0;
+        for(size_t i=0;i<base.size();++i) {
+            const double x=base[i]-a, y=other[i]-b, p=std::exp(x);
+            z+=p;
+            w+=std::exp(y);
+            total+=p*(x-y);
+        }
+        const double value=total/z+std::log(w/z);
+        if(!std::isfinite(value) || value< -1e-10) throw std::runtime_error("invalid KL");
+        return std::max(0.,value);
+    }
     Control(Policy p,Markers m): policy(std::move(p)),markers(m) {}
     // The caller first rewinds the live prefix to diverge(plan,next).
     void install(Plan next) {
