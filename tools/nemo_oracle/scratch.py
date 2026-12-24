@@ -83,7 +83,7 @@ def is_object(text):
         return False
 
 
-def next_turn(engine, tok, ids, settings, seed, cap, progress=None):
+def next_turn(engine, tok, ids, settings, seed, cap, progress=None, *, action_key=digest):
     limit, temp, top_p, top_k, min_p, _, stops, _, _, policy = settings
     output = Output(tok, stops, policy, ids)
     start = perf_counter()
@@ -118,7 +118,7 @@ def next_turn(engine, tok, ids, settings, seed, cap, progress=None):
                 outcome = 'invalid'
             break
     return dict(generated=len(sampled), reasoning=output.reasoning_tokens, outcome=outcome,
-                action=digest(calls) if calls else None, sha256=digest(sampled),
+                action=action_key(calls) if calls else None, sha256=digest(sampled),
                 seconds=round(perf_counter() - start, 3))
 
 
