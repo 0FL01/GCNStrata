@@ -1,6 +1,6 @@
 #pragma once
-// Lab-only profile "evidence": one edit of the recurrent memory per tool
-// observation, at the [THINK] that answers it. Host code only.
+// Lab-only profile "evidence": edit the recurrent memory at the [THINK]
+// answering a tool observation or a follow-up ticket. Host code only.
 //
 // A is a head before the result batch and S after the batch. Decompose
 // S = W + gamma*A with W perpendicular to A. Scale only the retained
@@ -14,7 +14,7 @@
 // committed state: a pure function of the prefix, the policy and the plan.
 //
 // Policy file, little-endian, exactly 112 bytes:
-//   0  8  "D13EVI02"    8  8  FP64 limit, 0<limit<=2    16  FP64 w[4][3]
+//   0  8  "D13EVI03"    8  8  FP64 limit, 0<limit<=2    16  FP64 w[4][3]
 // lambda[d] = limit*tanh(w[d] . {1, novelty[d], log2(1+rows)/16}) on stage d.
 // All zero is the null policy.
 #include "credit.hpp"
@@ -27,21 +27,30 @@ static_assert(file_bytes==112);
 
 enum class Mark { None, Anchor, Decide };
 struct Markers {
-    int open=-1, results=-1, results_end=-1, inst=-1, inst_end=-1;
+    int open=-1, results=-1, results_end=-1, inst=-1, inst_end=-1, close=-1;
     static constexpr int eos=2;
     // Parallel results form one observation: only the first follows EOS.
     Mark at(int previous,int id) const {
-        if(id==results && previous==eos) return Mark::Anchor;
+        if((id==results || id==inst) && previous==eos) return Mark::Anchor;
         if(id==open && (previous==results_end || previous==inst_end)) return Mark::Decide;
         return Mark::None;
     }
     // A marked row changes state before it runs, so it may never be in flight
-    // as a proposal. Its predecessor is one of these two IDs.
+    // as a proposal. Its predecessor is one of these barrier IDs.
     bool barrier(int id) const { return id==eos || id==results_end || id==inst_end; }
     // Longest run from pos in which only the first row can be marked.
     int clip(const int* ids,int pos,int n) const {
         for(int i=1;i<n;++i) if(at(ids[pos+i-1],ids[pos+i])!=Mark::None) return i;
         return n;
+    }
+    // A follow-up after a completed, answered turn starts a new observation.
+    // Do NOT replace the pre-tool anchor at a meter (results, text, EOS,
+    // INST). Only recognize plain final text following a closed thought.
+    bool ticket(const int* ids,int row) const {
+        if(row<2 || ids[row-1]!=eos) return false;
+        int i=row-2;
+        while(i>0 && ids[i]>=1000) --i;
+        return ids[i]==close;
     }
     // First row of the observation answered at row, or -1.
     int anchor(const int* ids,int row) const {
@@ -52,7 +61,9 @@ struct Markers {
         if(i>0 && ids[i]==inst_end) {
             --i;
             while(i>0 && ids[i]>=1000) --i;
-            if(i<=0 || ids[i--]!=inst) return -1;
+            if(i<=0 || ids[i]!=inst) return -1;
+            if(ticket(ids,i)) return i;
+            --i;
             if(i>0 && ids[i]==eos) --i;
             while(i>0 && ids[i]>=1000) --i;
         }
@@ -114,7 +125,7 @@ inline Policy parse(const std::array<unsigned char,file_bytes>& raw) {
     std::memcpy(p.w.data(),raw.data()+16,sizeof(p.w));
     bool finite=true;
     for(const auto& a:p.w) for(double v:a) finite&=std::isfinite(v);
-    if(std::memcmp(raw.data(),"D13EVI02",8) || !(p.limit>0 && p.limit<=max_lambda) || !finite)
+    if(std::memcmp(raw.data(),"D13EVI03",8) || !(p.limit>0 && p.limit<=max_lambda) || !finite)
         throw std::runtime_error("invalid evidence policy");
     return p;
 }
@@ -124,7 +135,7 @@ inline Policy load(const char* path,const std::string& pin) {
     if(!path) {
         if(!pin.empty()) throw std::runtime_error("evidence pin without a policy");
         const double limit=1;
-        std::memcpy(raw.data(),"D13EVI02",8);
+        std::memcpy(raw.data(),"D13EVI03",8);
         std::memcpy(raw.data()+8,&limit,8);
         return parse(raw);
     }
@@ -301,6 +312,7 @@ struct Control {
         const int row=int(tokens.size());
         if(!row) return {};
         const auto mark=markers.at(tokens.back(),id);
+        if(mark==Mark::Anchor && id==markers.inst && !markers.ticket(tokens.data(),row)) return {};
         if(mark!=evidence::Mark::Decide) return {mark,nullptr};
         const int first=markers.anchor(tokens.data(),row);
         if(first<0) return {};

@@ -92,7 +92,7 @@ int main() {
         assert(c.base==-1000 && c.alt==0 && c.kl==1000 && c.tv==1 && c.different==1);
     }
     // Marks. IDs as in the vocabulary: 7/8 results, 34 [THINK], 2 EOS.
-    const Markers m{34,7,8,3,4};
+    const Markers m{34,7,8,3,4,35};
     assert(m.at(2,7)==Mark::Anchor && m.at(8,7)==Mark::None && m.at(8,34)==Mark::Decide);
     assert(m.at(4,34)==Mark::Decide && m.at(8,9)==Mark::None && m.at(2,34)==Mark::None);
     assert(m.barrier(2) && m.barrier(8) && !m.barrier(7) && !m.barrier(34));
@@ -106,7 +106,30 @@ int main() {
     const Ids metered{1,2,7,1100,8,7,1101,8,1102,1103,2,3,1104,4,34};
     assert(m.anchor(metered.data(),14)==2 && m.barrier(4));
     const Ids user{1,2,7,8,34,35,1100,2,3,1104,4,34};
-    assert(m.anchor(user.data(),11)==-1);
+    assert(m.anchor(user.data(),11)==8);
+    // The INST after a tool can look just like an ordinary user block.
+    // Require that prefill partitioning and replay preserve the correct anchor.
+    for (const auto* sample:{&user,&metered}) {
+        const int tip=int(sample->size())-1;
+        const int expected=sample==&user?8:2;
+        for(int chunk:{1,4,64}) {
+            Control c({},m);
+            c.install({{tip,{{.25,.25,.25,.25},false}}});
+            int last=-1;
+            Ids prefix;
+            for(int i=0;i<=tip;) {
+                auto entry=c.entering(prefix,(*sample)[i]);
+                if(entry.mark==Mark::Anchor) last=i;
+                if(i==tip) assert(last==expected && entry.mark==Mark::Decide && entry.action &&
+                                  c.last.rows==tip-expected && c.last.planned);
+                int n=m.clip(sample->data(),i,std::min(chunk,tip+1-i));
+                prefix.insert(prefix.end(),sample->begin()+i,sample->begin()+i+n);
+                i+=n;
+            }
+        }
+    }
+    const Ids missing{1,1100,2,3,1101,4,34};
+    assert(m.anchor(missing.data(),6)==-1 && !m.ticket(missing.data(),3));
     // Every partition starts a run at each marked row.
     std::mt19937 rng(20261224);
     for(int round=0;round<200;++round) {
@@ -167,7 +190,7 @@ int main() {
 
     // Policy bytes. The default is the canonical null.
     Raw raw{};
-    std::memcpy(raw.data(),"D13EVI02",8); put(raw,8,1.);
+    std::memcpy(raw.data(),"D13EVI03",8); put(raw,8,1.);
     const auto none=load(nullptr,"");
     assert(none.sha==sha(raw) && none.lambda(2,1.3,40000)==0 && !std::signbit(none.lambda(0,0,1)));
     assert(fails([&]{load(nullptr,none.sha);}));
@@ -184,7 +207,7 @@ int main() {
     };
     const double inf=std::numeric_limits<double>::infinity();
     assert(!rejected([](Raw&){}));
-    assert(rejected([](Raw& r){r[7]='1';}) && rejected([&](Raw& r){put(r,96,inf);}));
+    assert(rejected([](Raw& r){r[7]='2';}) && rejected([&](Raw& r){put(r,96,inf);}));
     for(double v:{0.,-1.,2.5,inf,std::nan("")}) assert(rejected([&](Raw& r){put(r,8,v);}));
     file.write(std::string(file_bytes+1,'x'));
     assert(fails([&]{load(file.path,none.sha);}));

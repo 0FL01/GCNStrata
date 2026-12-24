@@ -73,13 +73,13 @@ struct Session : CommittedState, SpeculativeSlots {
     // Null unless evidence. OFF arithmetic plus one memory edit per decision row.
     std::unique_ptr<evidence::Control> recall;
     void configure_recall(const ThinkTokens& ids) {
-        const evidence::Markers markers{ids.open,ids.results,tool_end,ids.inst_open,inst_end};
-        if(trace || !pipe3 || !mi50_plan() || markers.open<0 || markers.results<0 || markers.results_end<0 || markers.inst<0 || markers.inst_end<0)
+        const evidence::Markers markers{ids.open,ids.results,tool_end,ids.inst_open,inst_end,ids.close};
+        if(trace || !pipe3 || !mi50_plan() || markers.open<0 || markers.close<0 || markers.results<0 || markers.results_end<0 || markers.inst<0 || markers.inst_end<0)
             throw std::runtime_error("evidence requires the mi50 plan, MTP and tool controls");
         if(std::getenv("NEMO_STEER")) throw std::runtime_error("evidence takes no steering vector");
         const char* pin=std::getenv("NEMO_EVIDENCE_SHA256");
         recall=std::make_unique<evidence::Control>(evidence::load(std::getenv("NEMO_EVIDENCE"),pin?pin:""),markers);
-        digest_recipe="evidence2:"+recall->policy.sha;
+        digest_recipe="evidence3:"+recall->policy.sha;
         for(auto& stage:stages) stage->evidence_init();
     }
     evidence::Control::Entering entering(int id) {
