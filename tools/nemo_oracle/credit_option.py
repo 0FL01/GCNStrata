@@ -29,6 +29,10 @@ something the signs can cause; drop the whole root and report it instead.
 Files are 0600. The features and the candidate stay in them; stdout has counts
 and statistics only. The candidate describes a stochastic policy. No engine
 runs it, and its deterministic mean is a different, untested controller.
+
+In the fit report, cross_project includes the intercept and scales x with all
+projects. "conditioning" keeps each held-out project out of everything fitted
+and separates a constant shift from choosing by state. It decides nothing.
 """
 
 import argparse
@@ -145,7 +149,7 @@ def check_policies(rows):
 
 # ---- learner -----------------------------------------------------------------
 
-def pushes(rows):
+def pushes(rows, weights=credit.WEIGHTS):
     """[(row, option, weight, push)]: the gradient at theta=0 is sum push*f(x).
 
     weight averages rollouts, then roots, then projects, as in credit.py. The
@@ -157,7 +161,7 @@ def pushes(rows):
     out = []
     for (project, _), group in groups.items():
         weight = 1 / (len(group) * roots[project] * len(roots))
-        for row, advantage in zip(group, credit.advantages(group)):
+        for row, advantage in zip(group, credit.advantages(group, weights)):
             for o in row['options']:
                 if o['after'] or o['turn'] + 1 < len(advantage):
                     out.append((row, o, weight, weight * advantage[o['turn']] * o['sign'] / 2))
@@ -235,6 +239,92 @@ def fit(rows, draws=999, seed=0):
         supported=bool(cross and cross['value'] > 0 and cross['p'] <= 0.05 and
                        all(x > 0 for x in cross['per_project'].values())))
     return offset, v, report
+
+
+def policies_from(rows):
+    """{name: (logit(x), stats)}: a constant, a state-only and a joint policy,
+    each alone at the full KL and logit budget. Everything comes from rows.
+
+    x is centred with the weights of the gradient, so an effect that is the same
+    in every state cancels from the state part. Its variances shrink toward
+    their mean by one pseudo-rollout: a feature that barely moved in a few
+    rollouts cannot get a huge scale. Logits stay within the range seen here.
+    """
+    items = pushes(rows)
+    if not items:
+        return {}
+    weight, push = [x[2] for x in items], [x[3] for x in items]
+    columns, mass = list(zip(*(o['x'] for _, o, *_ in items))), math.fsum(weight)
+    mean = [inner(weight, c) / mass for c in columns]
+    var = [math.fsum(w * (x - m) ** 2 for w, x in zip(weight, c)) / mass for c, m in zip(columns, mean)]
+    pooled, n = math.fsum(var) / len(var), len({label(r) for r, *_ in items})
+    varies = pooled > 1e-12 * inner(mean, mean) / len(mean)     # more than rounding
+    scale = [math.sqrt((n + 1) / (n * s + pooled) / len(var)) if varies else 0.0 for s in var]
+
+    def standard(x):
+        return array('d', [(a - m) * s for a, m, s in zip(x, mean, scale)])
+
+    f = [standard(o['x']) for _, o, *_ in items]
+    shift, state = math.fsum(push), [inner(push, c) for c in zip(*f)]
+    if shift * shift <= 1e-12 * inner(push, push):              # exact cancellation
+        shift = 0.0
+    if inner(state, state) <= 1e-12 * math.fsum(p * p * inner(x, x) for p, x in zip(push, f)):
+        state = [0.0] * len(state)
+    z, out = [inner(state, x) for x in f], {}
+    for name, a, b in (('constant', shift, 0.0), ('state', 0.0, 1.0), ('joint', shift, 1.0)):
+        raw = [a + b * t for t in z]
+        power = math.fsum(w * t * t for w, t in zip(weight, raw))
+        step = min(math.sqrt(8 * credit.KL / power), credit.CAP * math.sqrt(mass / power)) if power else 0.0
+        top = step * max(map(abs, raw))
+
+        def logit(x, a=step * a, b=step * b, top=top):
+            return max(-top, min(top, a + b * inner(state, standard(x))))
+
+        out[name] = logit, dict(kl=step * step * power / 8, rms=step * math.sqrt(power / mass), largest=top)
+    return out
+
+
+def conditioning(rows):
+    """Does choosing by state predict more than a constant shift elsewhere?
+
+    For each project, policies_from() sees the other projects only. gain is then
+    the first-order change of this project's mean return, sum push*logit, and
+    equals outcome (delivery and checks) + speed. within is the gain left after
+    removing the policy's mean logit on this project, that is, what choosing
+    between its states adds. null_sd is the spread of gain if this project's
+    signs did nothing. held shows the KL and logits the policy reaches here,
+    which training did not calibrate.
+
+    Report only: nothing is refused or selected. Actions share outcomes, so the
+    unit is the project, and the folds share training projects.
+    """
+    names = sorted({r['project'] for r in rows})
+    if len(names) < 2:
+        return None
+    folds = {}
+    for name in names:
+        inside = [r for r in rows if r['project'] == name]
+        policies = policies_from([r for r in rows if r['project'] != name])
+        items = pushes(inside, credit.WEIGHTS | dict(speed=0.0))
+        outcome = [x[3] for x in items]
+        speed = [x[3] for x in pushes(inside, credit.WEIGHTS | dict(delivery=0.0, checks=0.0))]
+        push, weight = [a + b for a, b in zip(outcome, speed)], [x[2] for x in items]
+        fold = folds[name] = dict(actions=len(items), rollouts=len(inside))
+        if not items:
+            continue
+        mass = math.fsum(weight)
+        for kind, (logit, train) in policies.items():
+            z = [logit(o['x']) for _, o, *_ in items]
+            gains, power = list(map(mul, push, z)), math.fsum(w * t * t for w, t in zip(weight, z))
+            fold[kind] = dict(
+                gain=math.fsum(gains), outcome=inner(outcome, z), speed=inner(speed, z),
+                within=math.fsum(gains) - inner(weight, z) / mass * math.fsum(push),
+                null_sd=math.sqrt(inner(gains, gains)), train=train,
+                held=dict(kl=power / 8, rms=math.sqrt(power / mass), largest=max(map(abs, z))))
+    scored = [f for f in folds.values() if 'joint' in f]
+    return dict(projects=folds, mean={
+        kind: {k: math.fsum(f[kind][k] for f in scored) / len(scored) for k in ('gain', 'outcome', 'speed', 'within')}
+        for kind in ('constant', 'state', 'joint')} if scored else None)
 
 
 # ---- commands ----------------------------------------------------------------
@@ -332,7 +422,7 @@ def fit_command(args):
             o['x'] = struct.unpack(f'>{WIDTH}f', bytes.fromhex(o['x']))
             need(o['sign'] in (1, -1) and all(map(math.isfinite, o['x'])), 'invalid option')
     offset, v, report = fit(rows, args.draws)
-    report.update(options_sha256=credit.sha(Path(args.options).read_bytes()), identity=rows[0]['identity'])
+    report.update(conditioning=conditioning(rows), options_sha256=credit.sha(Path(args.options).read_bytes()), identity=rows[0]['identity'])
     credit.save(args.out, credit.canonical(dict(policy='P(+1)=sigmoid(offset+v.x) at age 65; not deployable',
                                                 offset=offset, v=v, report=report)))
     credit.tell('done', command='fit', **report)

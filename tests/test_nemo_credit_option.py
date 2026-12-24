@@ -144,6 +144,66 @@ class Learner(unittest.TestCase):
         self.assertLess(report['cross_project']['value'], 0)
         self.assertFalse(report['supported'])
 
+    def test_conditioning_separates_state_from_shift(self):
+        report = option.conditioning(world())
+        for fold in report['projects'].values():
+            state = fold['state']
+            self.assertEqual((fold['actions'], fold['constant']['gain']), (8, 0))
+            self.assertGreater(min(state['outcome'], state['speed'], state['within'], state['null_sd']), 0)
+            self.assertAlmostEqual(state['gain'], state['outcome'] + state['speed'])
+            self.assertAlmostEqual(state['gain'], state['within'])      # its mean logit is 0 here
+        self.assertAlmostEqual(report['mean']['joint']['gain'], report['mean']['state']['gain'])
+
+        # +1 helps in every state: the state part must find nothing.
+        rows = [with_options(rollout(f'p{p}', f'r{p}', name, won=side > 0, turns=4),
+                             *[(t, side, [float(x)]) for t, x in enumerate((1, -1, 3, 2))])
+                for p in range(2) for name, side in (('a', 1), ('b', -1))]
+        for fold in option.conditioning(rows)['projects'].values():
+            self.assertGreater(fold['constant']['gain'], 0)
+            self.assertAlmostEqual(fold['constant']['within'], 0)
+            self.assertEqual(fold['state']['gain'], 0)
+            self.assertAlmostEqual(fold['joint']['gain'], fold['constant']['gain'])
+
+        rows = world(reverse=(1,))
+        self.assertLess(option.conditioning(rows)['mean']['state']['gain'], 0)
+        self.assertIsNone(option.conditioning(rows[:2]))
+
+    def test_held_out_project_fits_nothing(self):
+        before = option.conditioning(world())['projects']['p1']
+        rows = world()
+        for i, row in enumerate(rows[2:]):
+            row.update(elapsed_s=400 + i, delivered=False)
+            for o in row['options']:
+                o.update(x=[1000 * o['x'][0]], sign=1)
+        after = option.conditioning(rows)['projects']['p1']
+        self.assertNotEqual(before['state']['gain'], after['state']['gain'])
+        for kind in ('constant', 'state', 'joint'):
+            self.assertEqual(before[kind]['train'], after[kind]['train'])
+            self.assertLessEqual(after[kind]['train']['kl'], credit.KL + 1e-9)
+            self.assertLessEqual(after[kind]['train']['rms'], credit.CAP + 1e-9)
+            # Even far outside the training range.
+            self.assertLessEqual(after[kind]['held']['largest'], after[kind]['train']['largest'])
+
+    def test_barely_moving_feature_stays_small(self):
+        # In p0 the second feature copies the first at 1e-9 of its size; in p1
+        # it is large and opposite. Plain whitening would follow it.
+        rows = world()
+        for i, row in enumerate(rows):
+            for o in row['options']:
+                o['x'].append((1e-9 if i < 2 else -1.0) * o['x'][0])
+        for fold in option.conditioning(rows)['projects'].values():
+            self.assertGreater(fold['state']['gain'], 0)
+        # Features that never move give no state policy, and no error.
+        for row in rows:
+            for o in row['options']:
+                o['x'] = [0.1, 0.3]
+        report = option.conditioning(rows)
+        self.assertEqual(report['mean']['state']['gain'], 0)
+        # Nor does a project without a single action.
+        for row in rows[:2]:
+            row['options'] = []
+        self.assertIsNone(option.conditioning(rows)['mean'])
+
     def test_refuses(self):
         rows = world()
         for bad, message in (([rows[0] | dict(policy=rows[1]['policy'])] + rows[1:], 'own salt'),
@@ -259,6 +319,7 @@ class Commands(unittest.TestCase):
         args = SimpleNamespace(options=self.args.out, out=str(self.root / 'candidate'), draws=19)
         report = self.run_quiet(option.fit_command, args)[-1]
         self.assertIsNone(report['cross_project'])      # one project cannot support itself
+        self.assertIsNone(report['conditioning'])
         self.assertFalse(report['supported'])
         self.assertNotIn('v', report)
         self.assertEqual(len(json.loads(credit.read_private(args.out))['v']), 3072)
