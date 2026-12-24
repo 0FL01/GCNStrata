@@ -42,6 +42,9 @@ struct RamCache {
         int n=0;
         std::vector<std::shared_ptr<Rows>> rows;
         std::vector<Point> points;
+        // t2-credit only: at most one 16-byte choice per 65 IDs, on the heap
+        // like the other branch metadata, not counted against the budget.
+        credit::Choices choices;
         int hits=0;
         uint64_t seal=0;
         const int* tokens() const { return reinterpret_cast<const int*>(ids->p); }
@@ -66,6 +69,10 @@ struct RamCache {
             uint64_t row[]={seal,uint64_t(r->lo),uint64_t(r->hi),
                             hash(r->offset.data(),sizeof(r->offset)),hash(r->sum.data(),sizeof(r->sum))};
             seal=hash(row,sizeof(row));
+        }
+        if(!b.choices.empty()) {
+            uint64_t made[]={seal,b.choices.size(),hash(b.choices.data(),b.choices.size()*sizeof(credit::Choice))};
+            seal=hash(made,sizeof(made));
         }
         return seal;
     }
@@ -231,6 +238,9 @@ struct RamCache {
         auto b=std::make_shared<Branch>();
         b->space=space;
         b->n=s.tokens.size(); b->hits=s.draft->hits;
+        // A discarded proposal may still have a choice at or past the tip.
+        if(const auto* o=s.option())
+            b->choices.assign(o->choices.begin(),o->choices.begin()+credit::before(o->choices,b->n));
         int backed=match.common;
         Entry parent=match.parent?match.parent->shared_from_this():nullptr;
         // Share whole immutable fragments. Never overwrite the tail of a
@@ -348,6 +358,7 @@ struct RamCache {
         // remain fatal because some GPU rows may already have changed.
         auto prepare_start=Clock::now();
         std::unique_ptr<std::deque<Checkpoint>> prepared;
+        credit::Choices choices;
         if(donor) try {
             size_t bytes=Layout::point_bytes(words);
             if(hash(best.data->p,bytes)!=best.sum) throw std::runtime_error("RAM point integrity");
@@ -357,6 +368,15 @@ struct RamCache {
             const char* p=best.data->p;
             Layout::point(cp,[&](float* dst,size_t n){std::memcpy(dst,p,n); p+=n;});
             s.tokens.reserve(best.pos);
+            if(const auto* o=s.option()) {
+                choices.assign(donor->choices.begin(),donor->choices.begin()+credit::before(donor->choices,best.pos));
+                // The GPU keeps its own rows below common. Same IDs, same
+                // bindings, so both lineages must have chosen alike there.
+                const int shared=std::min(common,best.pos);
+                if(!std::equal(choices.begin(),choices.begin()+credit::before(choices,shared),
+                               o->choices.begin(),o->choices.begin()+credit::before(o->choices,shared)))
+                    throw std::runtime_error("RAM t2-credit choices differ");
+            }
         } catch(const std::bad_alloc&) {
             ++alloc_failures; donor.reset(); prepared.reset();
         }
@@ -380,6 +400,7 @@ struct RamCache {
             donor->touched=Clock::now(); ++donor->uses;
             s.discard();
             transfer(*donor,common,best.pos,true);
+            if(auto* o=s.option()) o->choices.swap(choices);
             s.snapshots.swap(*prepared);
             s.tokens.clear(); // force recurrent restore even at equal lengths
             s.rewind(best.pos);

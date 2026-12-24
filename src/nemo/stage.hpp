@@ -1,6 +1,7 @@
 #pragma once
 #include "block.hpp"
 #include "depth.hpp"
+#include "credit.hpp"
 
 namespace nemo {
 const bool use_mtp = std::getenv("NEMO_MTP") != nullptr;
@@ -146,10 +147,16 @@ struct Stage {
             first_out=global.alloc(tile_rows*width);
         }
     }
+    // t2-credit only, stage 1 only. Passes over this stage are serialized, and
+    // the session reads the choices only after joining them.
+    static_assert(credit::inputs==width);
+    std::unique_ptr<credit::Option> option;
     // A counterfactual shortcut uses the same block-12 router and experts
     // before the primary overwrites their scratch. No additional GDP write.
     // Only split this block: downstream DSA still receives the whole tile.
     int adapt(const int* tokens,int pos,int n,int age) {
+        // This pass owns every row from pos, including a rejected proposal's.
+        if(option) option->truncate(pos);
         const auto& controls=global.model.think;
         auto& b=*blocks.front();
         auto& moe=*b.moe;
@@ -167,11 +174,18 @@ struct Stage {
             int count=end-t;
             float* row=r+t*wide;
             const float* route=count==1 ? moe.routed : moe.scratch->h;
+            float gain=0.5f; // a late run lies in one thought
             if(late) {
                 ramp_input<<<count*wide/256,256,0,stream>>>(row,entry,direction,start,1.f,entry ? 1.f : 0.f);
                 HIP_OK(hipGetLastError());
                 if(entry) {
                     wide_input(entry,b.sc_read,b.sc_gain,b.shortcut,stream,count);
+                    // Read x before run() reuses the shortcut buffer.
+                    if(option) gain=option->gain(pos+t,start,[&](float* x) {
+                        HIP_OK(hipGetLastError());
+                        HIP_OK(hipMemcpyAsync(x,b.shortcut,width*sizeof(float),hipMemcpyDeviceToHost,stream));
+                        HIP_OK(hipStreamSynchronize(stream));
+                    });
                     if(count==1) moe.route(b.shortcut,stream);
                     else moe.batch_route(b.shortcut,count,stream);
                     HIP_OK(hipGetLastError());
@@ -183,7 +197,7 @@ struct Stage {
             b.run(row,pos+t,count,stream,count==1?fork.get():nullptr,count==1?fused():nullptr);
             if(n>1 || (late && entry)) flush(row,pending,stream);
             if(late && entry) {
-                route_response<<<count*width/256,256,0,stream>>>(row,route,first_out,b.ffn->write,0.5f);
+                route_response<<<count*width/256,256,0,stream>>>(row,route,first_out,b.ffn->write,gain);
                 HIP_OK(hipGetLastError());
             }
             t=end;

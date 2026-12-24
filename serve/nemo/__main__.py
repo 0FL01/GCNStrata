@@ -11,7 +11,7 @@ import sys
 from contextlib import closing
 
 from .chat import EngineError
-from .engine import DECODE_PLANS, Engine, H5_SHA256, STEERING_SHA256
+from .engine import DECODE_PLANS, PROFILES, Engine, H5_SHA256, STEERING_SHA256, verify_credit
 from .progress import ProgressLog
 from .server import Server, unique_object
 from .tekken import Tekken
@@ -72,10 +72,16 @@ def production_config(path):
         raise ValueError('invalid decode plan')
     optional = {}
     profile = cfg.pop('profile', 'off')
-    if profile not in ('off', 't1', 't2', 't2-think'):
+    if profile not in PROFILES:
         raise ValueError('invalid profile')
     if profile != 'off':
         optional['steering'] = cfg.pop('steering', None)
+    pin = None
+    if profile == 't2-credit':
+        if decode_plan != 'mi50':
+            raise ValueError('t2-credit requires the mi50 decode plan')
+        optional['credit'] = cfg.pop('credit', None)
+        pin = cfg.pop('credit_sha256', None)
     if 'vision' in cfg:
         optional['vision'] = cfg.pop('vision')
         if 'vision_gpu' in cfg:
@@ -90,6 +96,9 @@ def production_config(path):
         if (not isinstance(path, str) or not os.path.isabs(path) or path.startswith('//')
                 or path == '/' or os.path.normpath(path) != path or not path.isprintable()):
             raise ValueError('invalid model path')
+    if profile == 't2-credit':
+        verify_credit(optional['credit'], pin)
+        optional['credit_sha256'] = pin
     if profile != 'off':
         verify_inputs(model, optional['steering'])
         optional['profile'] = profile
@@ -108,9 +117,11 @@ def parse_args(argv=None):
                                      allow_abbrev=False, argument_default=argparse.SUPPRESS)
     parser.add_argument('--config', action='append', help='production JSON; use alone')
     parser.add_argument('--model')
-    parser.add_argument('--profile', choices=('off', 't1', 't2', 't2-think'))
+    parser.add_argument('--profile', choices=PROFILES)
     parser.add_argument('--decode-plan', choices=DECODE_PLANS)
     parser.add_argument('--steering')
+    parser.add_argument('--credit', help='D13OPT02 policy file (t2-credit only)')
+    parser.add_argument('--credit-sha256', help='SHA-256 pin of --credit')
     parser.add_argument('--vision-gpu', help='trusted local Pixtral HIP shared library')
     parser.add_argument('--vision', help='pinned Pixtral safetensors (CPU)')
     parser.add_argument('--engine')
@@ -144,10 +155,17 @@ def parse_args(argv=None):
         parser.error('--vision-gpu requires --vision')
     if not hasattr(args, 'model') or not hasattr(args, 'engine'):
         parser.error('provide --model and --engine or --config')
+    credit = getattr(args, 'profile', 'off') == 't2-credit'
+    if any(hasattr(args, name) != credit for name in ('credit', 'credit_sha256')):
+        parser.error('--credit and --credit-sha256 are required by, and only valid with, --profile t2-credit')
+    if credit and getattr(args, 'decode_plan', 'stock') != 'mi50':
+        parser.error('t2-credit requires --decode-plan mi50')
     if getattr(args, 'profile', 'off') != 'off':
         if not hasattr(args, 'steering'):
             parser.error('active profile requires --steering')
         try:
+            if credit:
+                verify_credit(args.credit, args.credit_sha256)
             verify_inputs(args.model, args.steering)
         except (OSError, ValueError):
             parser.error('missing or unqualified profile inputs')
@@ -192,7 +210,9 @@ def main():
         tok = Tekken(args.model)
         with closing(Engine(args.engine, args.model, args.ctx, profile=getattr(args, 'profile', 'off'),
                             steering=getattr(args, 'steering', None),
-                            decode_plan=getattr(args, 'decode_plan', 'stock'))) as engine:
+                            decode_plan=getattr(args, 'decode_plan', 'stock'),
+                            credit=getattr(args, 'credit', None),
+                            credit_sha256=getattr(args, 'credit_sha256', None))) as engine:
             with StrataServer((args.host, args.port), engine, tok, args.model_id, keys) as server:
                 if getattr(args, 'vision', None):
                     from .vision import Vision

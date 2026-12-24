@@ -99,6 +99,7 @@ void rewind(int common) {
     for (auto& stage:stages) { stage->select(); HIP_OK(hipDeviceSynchronize()); }
     device_winner=-1;
     tokens.resize(cp?cp->pos:0);
+    if(auto* o=option()) o->truncate(int(tokens.size()));
     if(early_anchor>int(tokens.size())) early_anchor=0;
     committed().reset_copy_index();
     if (cp) {

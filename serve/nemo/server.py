@@ -84,7 +84,11 @@ class Server(ThreadingHTTPServer):
             live = {'state': 'busy' if admitted else 'idle', 'running': running, 'queued': admitted - running}
             if self.progress:
                 live['progress'] = self.progress.live
-            return {'engine': {'context': self.engine.ctx, **self.engine.identity}, 'totals': {'requests': self.total},
+            totals = {'requests': self.total}
+            if self.engine.profile == 't2-credit':
+                # Process lifetime, including cancelled requests once a later one starts.
+                totals['credit'] = self.engine.credit_stats
+            return {'engine': {'context': self.engine.ctx, **self.engine.identity}, 'totals': totals,
                     'live': live,
                     'requests': [self.latest] if self.latest else []}
 
@@ -448,6 +452,8 @@ class Handler(BaseHTTPRequestHandler):
             pulse = engine.profile == 't2-think'
             thinking = False
             y_changes = y_draws = 0
+            credit = {}
+            decided = engine.read_credit() if engine.profile == 't2-credit' else None
             decode_s = 0.0
             for count in range(1, limit + 1):
                 self.check()
@@ -473,13 +479,16 @@ class Handler(BaseHTTPRequestHandler):
             if not output.done:
                 for delta in output.finish():
                     emit(delta)
+            if decided is not None:
+                credit = {f'credit_{k}': v - decided[k] for k, v in engine.read_credit().items()}
             fresh = len(ids) - reused
             offered, accepted = progress.offered, progress.accepted
             with self.server.mutex:
                 self.server.latest = {'prompt_total': len(ids), 'prompt_read': fresh, 'reused': reused,
                                       'engine_generated': count, 'output_tokens': count,
                                       'drafts_offered': offered, 'drafts_accepted': accepted,
-                                      'reasoning_tokens': output.reasoning_tokens, 'reasoning_recoveries': 0}
+                                      'reasoning_tokens': output.reasoning_tokens, 'reasoning_recoveries': 0,
+                                      **credit}
                 if pulse:
                     self.server.latest.update(y_changes=y_changes, y_draws=y_draws)
         progress.stage = 'response'
@@ -487,7 +496,7 @@ class Handler(BaseHTTPRequestHandler):
                    'draft_n': offered, 'draft_n_accepted': accepted,
                    'prompt_ms': prompt_s * 1000, 'predicted_ms': decode_s * 1000,
                    'prompt_per_second': fresh / prompt_s if prompt_s else None,
-                   'predicted_per_second': count / decode_s if decode_s else None}
+                   'predicted_per_second': count / decode_s if decode_s else None, **credit}
         finish = ('tool_calls' if output.index >= 0 and not output.stopped else 'stop') if output.done else 'length'
         usage = {'prompt_tokens': len(ids), 'completion_tokens': count, 'total_tokens': len(ids) + count,
                  'prompt_tokens_details': {'cached_tokens': reused},

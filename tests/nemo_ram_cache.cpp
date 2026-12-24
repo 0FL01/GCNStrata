@@ -4,6 +4,8 @@
 #include <dlfcn.h>
 #include <poll.h>
 #include "../src/nemo/command_input.hpp"
+#include "../src/nemo/credit.hpp"
+namespace credit=nemo::credit;
 static thread_local int fail_at=-1;
 void* operator new(size_t n) {
     if(fail_at>=0 && fail_at--==0) throw std::bad_alloc();
@@ -46,6 +48,8 @@ struct Session {
     struct Split {bool ranked=false,current=false;} sp,*split=&sp;
     Tokens tokens; std::deque<Checkpoint> snapshots;
     size_t words=1;
+    credit::Option* policy=nullptr;
+    credit::Option* option() {return policy;}
     template<class F> void history(F f){f(Span{nullptr,words});}
     void discard(){}
     void save(bool){if(snapshots.empty() || snapshots.back().pos!=int(tokens.size()))
@@ -185,6 +189,45 @@ int main(){
     c.memory_probe=[](){return 6*RamCache::GiB;}; c.maintain();
     assert(c.entries.empty() && c.used && c.valid(*held));
     held.reset(); assert(!c.used);
+    // t2-credit choices belong to the prefix: parked, clipped to the restored
+    // endpoint, sealed, and left alone when a restore cannot be prepared.
+    {
+        c.memory_probe=[](){return 40*RamCache::GiB;};
+        c.clear(); c.completed=0; s.snapshots.clear(); s.words=c.words=1;
+        credit::Option option{credit::Policy{}}; s.policy=&option;
+        const Tokens thought(8192,21);
+        const credit::Choices made{{100,1,.5},{5000,-1,-.25}};
+        auto store=[&](){
+            c.clear(); s.snapshots.clear(); s.tokens=thought;
+            s.snapshots.push_back({4096,State(s.words),{0,0},{0}});
+            option.choices=made; option.choices.push_back({8192,1,1}); // rejected proposal
+            c.park({});
+            assert(c.entries.size()==1 && c.entries.front()->choices==made);
+        };
+        auto restore=[&](const Tokens& ids){
+            s.snapshots.clear(); s.tokens.clear(); option.choices.clear();
+            return c.begin(ids);
+        };
+        store();
+        assert(restore(thought)==8192 && c.source==2 && option.choices==made);
+        Tokens fork=thought; std::fill(fork.begin()+4096,fork.end(),22);
+        assert(restore(fork)==4096 && option.choices==credit::Choices(made.begin(),made.begin()+1));
+        for(int i=0;i<20;++i) {
+            s.snapshots.clear(); s.tokens.clear(); option.choices.clear();
+            fail_at=i; const int reused=c.begin(thought); fail_at=-1;
+            assert(reused ? reused==8192 && option.choices==made : s.tokens.empty() && option.choices.empty());
+        }
+        // The live prefix keeps its own rows, so it must have chosen alike.
+        store(); s.snapshots.clear(); s.tokens.assign(200,21); option.choices={{100,-1,.5}};
+        bool differs=false;
+        try {c.begin(thought);} catch(const std::runtime_error&) {differs=true;}
+        assert(differs && s.tokens.size()==200);
+        option.choices={made.front()};
+        assert(c.begin(thought)==8192 && option.choices==made);
+        store(); c.entries.front()->choices.front().sign=-1;
+        assert(restore(thought)==0 && c.entries.empty() && option.choices.empty());
+        c.clear(); s.snapshots.clear(); s.policy=nullptr;
+    }
     s.tokens.clear(); s.words=1;
     { RamCache restart(s); assert(restart.begin(Tokens(500,12))==0); }
     s.pipe3=false; bool rejected=false;

@@ -59,6 +59,8 @@ void serve(Session& session) {
     }
     std::cout<<"READY";
     if(session.profile!=Profile::Off) std::cout<<' '<<std::getenv("NEMO_PROFILE");
+    // Attest the policy bytes in use, not the pin that was requested.
+    if(const auto* o=session.option()) std::cout<<' '<<o->policy.sha;
     if(mi50_plan()) std::cout<<" mi50 h5mx1";
     std::cout<<std::endl;
     std::string line;
@@ -68,6 +70,9 @@ void serve(Session& session) {
     int reused=0;
     double replay_ms=0;
     uint64_t attempts=0, accepted=0;
+    // t2-credit, process lifetime. Committed samples only: prompts, replays and
+    // rejected proposals are not actions of the policy.
+    struct { uint64_t choices=0, positive=0, flipped=0, late=0; } activity;
     const bool report=session.draft && std::getenv("NEMO_DRAFT_STATS");
     CommandInput input(STDIN_FILENO);
     while (input.line(line,[&]{ram.maintain();})) {
@@ -157,6 +162,10 @@ void serve(Session& session) {
             prompt_ready=args_saved=false;
             pending.clear();
             std::cout<<"OK 0"<<std::endl;
+            continue;
+        }
+        if (cmd=="OA" && session.option() && end(in) && pending.empty()) {
+            std::cout<<"OA "<<activity.choices<<' '<<activity.positive<<' '<<activity.flipped<<' '<<activity.late<<std::endl;
             continue;
         }
         if (state_test && cmd=="D" && end(in) && pending.empty() && !session.tokens.empty()) {
@@ -258,6 +267,16 @@ void serve(Session& session) {
                 if (report) std::cout<<" "<<(session.draft->attempts-attempts)<<" "<<(session.draft->accepted-accepted);
                 std::cout<<std::endl;
                 session.decode(id,topk_detail::supported(temp,p,k,min_p));
+                if (const auto* o=session.option()) {
+                    const int age=session.think_phase(), row=int(session.tokens.size())-1;
+                    activity.late+=age>=credit::decision_age;
+                    if (age==credit::decision_age) {
+                        const int sign=o->at(row).sign;
+                        ++activity.choices;
+                        activity.positive+=sign>0;
+                        activity.flipped+=sign!=o->policy.uniform(row);
+                    }
+                }
                 if (id==session.args_id && !std::exchange(args_saved,true)) session.save();
                 continue;
             }

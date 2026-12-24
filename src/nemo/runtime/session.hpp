@@ -23,7 +23,7 @@ struct CommittedState {
     CommittedState(): scores(vocab) {}
 };
 
-enum class Profile { Off, T1, T2, T2Think };
+enum class Profile { Off, T1, T2, T2Think, T2Credit };
 inline Profile read_profile() {
     const char* value=std::getenv("NEMO_PROFILE");
     const std::string_view name=value ? value : "off";
@@ -31,6 +31,7 @@ inline Profile read_profile() {
     if(name=="t1") return Profile::T1;
     if(name=="t2") return Profile::T2;
     if(name=="t2-think") return Profile::T2Think;
+    if(name=="t2-credit") return Profile::T2Credit;
     throw std::runtime_error("invalid NEMO_PROFILE");
 }
 namespace snapshot { std::string sha(const void*,size_t); }
@@ -56,7 +57,17 @@ struct Session : CommittedState, SpeculativeSlots {
             digest_recipe+=":route-ramp1:"+sha;
         }
         stages[1]->configure_depth(delta.data(),t2);
+        if(profile==Profile::T2Credit) {
+            if(!mi50_plan() || !pipe3) throw std::runtime_error("t2-credit requires the mi50 plan and MTP");
+            const char* pin=std::getenv("NEMO_CREDIT_SHA256");
+            auto option=std::make_unique<credit::Option>(credit::load(std::getenv("NEMO_CREDIT"),pin?pin:""));
+            // Same recipe as the research engine, so D is comparable with it.
+            if(state_test) digest_recipe+=":credit-option2:"+option->policy.sha;
+            stages[1]->option=std::move(option);
+        }
     }
+    // Null unless t2-credit. Rows below the token cursor belong to the prefix.
+    credit::Option* option() { return stages[1]->option.get(); }
     int ctx;
     std::array<std::unique_ptr<Stage>,4> stages;
     int chunk=8192, micro=tile_rows;
@@ -73,6 +84,8 @@ struct Session : CommittedState, SpeculativeSlots {
     int early_anchor=0;
     PromptAnchors anchors;
     explicit Session(Model& m, int cap): ctx(cap), args_id(m.args_token()),inst_end(m.inst_end()),tool_end(m.tool_end()) {
+        if (profile!=Profile::T2Credit && (std::getenv("NEMO_CREDIT") || std::getenv("NEMO_CREDIT_SHA256")))
+            throw std::runtime_error("NEMO_CREDIT requires the t2-credit profile");
         if (std::getenv("NEMO_CHUNK")) chunk=std::stoi(std::getenv("NEMO_CHUNK"));
         if (chunk<1 || chunk>16384) throw std::runtime_error("invalid NEMO_CHUNK");
         if (std::getenv("NEMO_MICRO")) micro=std::stoi(std::getenv("NEMO_MICRO"));

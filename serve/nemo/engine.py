@@ -1,8 +1,11 @@
 """One persistent, serialized ASCII protocol connection."""
 
 import hashlib
+import math
 import os
+import re
 import select
+import struct
 import zlib
 from array import array
 import subprocess
@@ -16,6 +19,9 @@ from .chat import EngineError
 H5_SHA256 = 'c2fd1d7ac804df54ec06fb0dc3c4aa2d73ee53dd14fef1ab7f7447064fd6214d'
 STEERING_SHA256 = '37dd65586cabc3ec7a2d6c5d51fc6c65943be8c729ec8393b782c8e755fe161b'
 DECODE_PLANS = ('stock', 'mi50')
+PROFILES = ('off', 't1', 't2', 't2-think', 't2-credit')
+CREDIT_BYTES = 12336
+CREDIT_FIELDS = ('choices', 'positive', 'flipped', 'late')
 STARTUP_TIMEOUT_S = 600
 COMMAND_TIMEOUT_S = 300
 RAM_FIELDS = ('source', 'lcp', 'installed', 'computed', 'save_us', 'restore_us', 'replay_us',
@@ -41,22 +47,53 @@ def common_prefix(a, b):
     return lo
 
 
+def verify_credit(path, pin):
+    """Reject anything but the pinned D13OPT02 policy (layout: src/nemo/credit.hpp).
+
+    The engine repeats both checks on the bytes it loads and returns their hash.
+    """
+    if not isinstance(pin, str) or not re.fullmatch('[0-9a-f]{64}', pin):
+        raise ValueError('invalid credit pin')
+    if not isinstance(path, (str, os.PathLike)) or not os.path.isfile(path):
+        raise ValueError('missing credit policy')
+    with open(path, 'rb') as file:
+        raw = file.read(CREDIT_BYTES + 1)
+    if len(raw) != CREDIT_BYTES or hashlib.sha256(raw).hexdigest() != pin:
+        raise ValueError('unqualified credit policy')
+    magic, strength, zero = struct.unpack_from('<8sfI', raw)
+    offset, limit = struct.unpack_from('<2d', raw, 32)
+    direction = struct.unpack_from('<3072f', raw, 48)
+    if (magic != b'D13OPT02' or strength != 0.5 or zero or not math.isfinite(offset) or
+            not 0 < limit <= 32 or not all(map(math.isfinite, direction)) or not any(direction)):
+        raise ValueError('invalid credit policy')
+
+
 class Cancelled(Exception):
     pass
 
 
 class Engine:
-    """Within a session: [N] [V] (P | K [STALE → P]) C* [M] ([Y] S)*.
+    """Within a session: [N] [V] (P | K [STALE → P]) C* [M] [OA] ([Y] S)* [OA].
 
     MORE parks native prefill until C or X. Only complete prompts and sampled
     tokens can seed K; X abandons the pending suffix, not the native prefix.
     """
 
-    def __init__(self, binary, model, ctx, *, profile='off', steering=None, decode_plan='stock'):
-        if profile not in ('off', 't1', 't2', 't2-think') or (profile == 'off') != (steering is None):
+    def __init__(self, binary, model, ctx, *, profile='off', steering=None, decode_plan='stock',
+                 credit=None, credit_sha256=None):
+        if profile not in PROFILES or (profile == 'off') != (steering is None):
             raise ValueError('invalid engine profile')
         if decode_plan not in DECODE_PLANS:
             raise ValueError('invalid decode plan')
+        if profile == 't2-credit':
+            if decode_plan != 'mi50':
+                raise ValueError('t2-credit requires the mi50 decode plan')
+            verify_credit(credit, credit_sha256)
+        elif credit is not None or credit_sha256 is not None:
+            raise ValueError('a credit policy requires the t2-credit profile')
+        self._credit_sha256 = credit_sha256
+        # Lifetime counters, as of the last OA. Never of prompts or proposals.
+        self.credit_stats = dict.fromkeys(CREDIT_FIELDS, 0) if profile == 't2-credit' else None
         self._decode_plan = decode_plan
         self._profile = profile
         self.ctx = ctx
@@ -66,10 +103,13 @@ class Engine:
         self.lock = threading.Lock()
         env = os.environ.copy()
         self.ram_enabled = bool(int(env.get('NEMO_RAM_MIB', '0')))
-        for key in ('STRATA_API_KEY', 'NEMO_PROFILE', 'NEMO_STEER', 'NEMO_DECODE_PLAN'):
+        for key in ('STRATA_API_KEY', 'NEMO_PROFILE', 'NEMO_STEER', 'NEMO_DECODE_PLAN',
+                    'NEMO_CREDIT', 'NEMO_CREDIT_SHA256'):
             env.pop(key, None)
         if profile != 'off':
             env.update(NEMO_PROFILE=profile, NEMO_STEER=steering)
+        if profile == 't2-credit':
+            env.update(NEMO_CREDIT=credit, NEMO_CREDIT_SHA256=credit_sha256)
         if decode_plan != 'stock':
             env['NEMO_DECODE_PLAN'] = decode_plan
         env['NEMO_DRAFT_STATS'] = '1'
@@ -80,6 +120,8 @@ class Engine:
             os.set_blocking(self.proc.stdin.fileno(), False)
             os.set_blocking(self.proc.stdout.fileno(), False)
             ready = 'READY' if profile == 'off' else f'READY {profile}'
+            if profile == 't2-credit':
+                ready += f' {credit_sha256}'
             if decode_plan != 'stock':
                 ready += f' {decode_plan} h5mx1'
             if self._round_trip(b'', STARTUP_TIMEOUT_S) != ready + '\n':
@@ -102,6 +144,8 @@ class Engine:
             identity['decode_plan'] = self._decode_plan
             identity['weight_layout'] = 'h5mx1'
             identity['model_sha256'] = H5_SHA256
+        if self.profile == 't2-credit':
+            identity['credit_sha256'] = self._credit_sha256
         return identity
 
     def _reset_prompt(self):
@@ -225,6 +269,8 @@ class Engine:
             raise EngineError()
         if self.profile != 'off':
             domain = f'nemo:{self.profile}:{H5_SHA256}:{STEERING_SHA256}'.encode('ascii')
+            if self.profile == 't2-credit':
+                domain += b':' + self._credit_sha256.encode('ascii')
             space = hashlib.sha256(domain + space).digest()
         if self._space == space:
             return False
@@ -294,6 +340,21 @@ class Engine:
         if self._round_trip(command, 60) != f'OK {self.position}\n':
             self.proc.kill()
             raise EngineError()
+
+    def read_credit(self):
+        """t2-credit only. Also waits for the last sampled token to be decoded."""
+        fields = self._round_trip(b'OA\n', COMMAND_TIMEOUT_S).split()
+        if (len(fields) != len(CREDIT_FIELDS) + 1 or fields[0] != 'OA' or
+                not all(v.isdigit() for v in fields[1:])):
+            self.proc.kill()
+            raise EngineError()
+        stats = dict(zip(CREDIT_FIELDS, map(int, fields[1:])))
+        if (any(stats[k] < v for k, v in self.credit_stats.items()) or
+                not max(stats['positive'], stats['flipped']) <= stats['choices'] <= stats['late']):
+            self.proc.kill()
+            raise EngineError()
+        self.credit_stats = stats
+        return stats
 
     def sample(self, temperature, top_p, top_k, seed, min_p=0.0):
         command = f'S {temperature} {top_p} {top_k} {seed}'
