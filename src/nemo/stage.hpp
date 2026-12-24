@@ -146,6 +146,46 @@ struct Stage {
             first_out=global.alloc(tile_rows*width);
         }
     }
+    // t2-renew only (renew.hpp). known is a cache of block 12, so rewind, RAM donors and
+    // D treat it as they treat KV: a rejected draft row is overwritten, a reused prefix
+    // keeps its rows. fired is telemetry and in none of them.
+    renew::Reread again;
+    void configure_renew() {
+        select();
+        again.known=reinterpret_cast<int*>(blocks.front()->l.cache(1));
+        again.fired=reinterpret_cast<int*>(global.alloc(global.ctx));
+        int found=0;
+        for(auto& b:blocks) if(b->dsa) {
+            const int bit=renew::bit(b->idx);
+            if(!bit) throw std::runtime_error("unexpected renew block"); // named in the recipe
+            b->dsa->other=b->l.alloc(dsa_detail::heads*dsa_detail::dim+1);
+            b->dsa->bit=bit;
+            b->dsa->again=&again;
+            found|=bit;
+        }
+        if(found!=3) throw std::runtime_error("missing renew block");
+    }
+    // age is the parent of the first row, as for adapt. The whole tile is marked before
+    // any DSA block of this stage runs on the same stream.
+    void mark(const int* tokens,int pos,int n,int age) {
+        again.runs.clear();
+        for(const auto& x:renew::segments(global.model.think,tokens,n,age)) {
+            mark_rows<<<(x.count+255)/256,256,0,stream>>>(x.age,pos+x.at,x.count,again.known,again.fired);
+            if(x.age) again.runs.push_back(x);
+        }
+        HIP_OK(hipGetLastError());
+    }
+    // Telemetry of rows from..from+count. The stage must be idle, as between commands.
+    std::vector<int> fired(int from,int count) {
+        std::vector<int> out(count);
+        if(!count) return out;
+        int saved;
+        HIP_OK(hipGetDevice(&saved));
+        select();
+        HIP_OK(hipMemcpy(out.data(),again.fired+from,size_t(count)*sizeof(int),hipMemcpyDeviceToHost));
+        HIP_OK(hipSetDevice(saved));
+        return out;
+    }
     // A counterfactual shortcut uses the same block-12 router and experts
     // before the primary overwrites their scratch. No additional GDP write.
     // Only split this block: downstream DSA still receives the whole tile.
@@ -153,6 +193,7 @@ struct Stage {
         const auto& controls=global.model.think;
         auto& b=*blocks.front();
         auto& moe=*b.moe;
+        if(again.known) mark(tokens,pos,n,age);
         for(int t=0;t<n;) {
             age=controls.age(age,tokens[t]);
             const int start=age;

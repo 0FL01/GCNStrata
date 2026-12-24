@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import mock_open, patch
 
 from serve.nemo import __main__ as service
-from serve.nemo.engine import Engine, EngineError, H5_SHA256, STEERING_SHA256
+from serve.nemo.engine import Engine, EngineError, H5_SHA256, RENEW, STEERING_SHA256
 
 
 class DecodePlanTests(unittest.TestCase):
@@ -79,6 +79,36 @@ class DecodePlanTests(unittest.TestCase):
             self.assertEqual(server.health()['decode_plan'], 'mi50')
             self.assertEqual(server.health()['weight_layout'], 'h5mx1')
             self.assertEqual(server.metrics()['engine']['decode_plan'], 'mi50')
+
+    def test_renew_requires_mi50_and_exact_recipe(self):
+        options = dict(profile='t2-renew', steering='/vector')
+        for plan in ({}, {'decode_plan': 'stock'}):
+            with self.assertRaises(ValueError):
+                Engine('engine', '/model', 512, **options, **plan)
+            with patch.object(service, 'verify_inputs') as verify, self.assertRaises(ValueError):
+                self.config(**options, **plan)
+            verify.assert_not_called()
+        with patch.object(service, 'verify_inputs') as verify:
+            args = self.config(**options, decode_plan='mi50', ram_cache_mib=32768)
+            verify.assert_called_once_with('/model', '/vector')
+            self.assertEqual((args.profile, args.decode_plan), ('t2-renew', 'mi50'))
+        cli = ['--model', '/model', '--engine', 'engine', '--profile', 't2-renew', '--steering', '/vector']
+        with patch.dict(os.environ, {}, clear=True), patch('sys.stderr'), patch.object(service, 'verify_inputs'):
+            for extra in ([], ['--decode-plan', 'stock']):
+                with self.assertRaises(SystemExit):
+                    service.parse_args(cli + extra)
+            self.assertEqual(service.parse_args(cli + ['--decode-plan', 'mi50'])[0].profile, 't2-renew')
+
+        ready = 'READY t2-renew mi50 h5mx1'
+        engine, env = self.start(f'{ready} {RENEW}\n', decode_plan='mi50', **options)
+        self.assertEqual((env['NEMO_PROFILE'], env['NEMO_DECODE_PLAN']), ('t2-renew', 'mi50'))
+        self.assertEqual(engine.identity, dict(profile='t2-renew', model_sha256=H5_SHA256, steering_sha256=STEERING_SHA256,
+                                               decode_plan='mi50', weight_layout='h5mx1', renew_recipe=RENEW))
+        for reply in (ready, f'{ready} {RENEW}0', f'{ready} {RENEW} ', f'READY t2 mi50 h5mx1 {RENEW}'):
+            with self.subTest(reply=reply), self.assertRaises(EngineError):
+                self.start(reply + '\n', decode_plan='mi50', **options)
+        with self.assertRaises(EngineError):
+            self.start(f'READY t2 mi50 h5mx1 {RENEW}\n', profile='t2', steering='/vector', decode_plan='mi50')
 
     def test_exact_handshake(self):
         for reply in ('READY mi50\n', 'READY mi50 h5mx2\n', 'READY\n', 'READY off mi50\n', 'READY MI50\n', 'READY mi50 \n'):

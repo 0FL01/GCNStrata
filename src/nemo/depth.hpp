@@ -23,4 +23,12 @@ __global__ void route_response(float* r,const float* primary,const float* probe,
     for(int lane=0;lane<3;++lane)
         r[(i/width)*wide+lane*width+i%width]+=d*(2.f*logistic(write[lane]));
 }
+// t2-renew: the committed count of one segment (renew.hpp), before the stage's DSA
+// blocks read it. A replaced or replayed row also loses its old telemetry here.
+__global__ void mark_rows(int age,int pos,int count,int* known,int* fired) {
+    const int i=blockIdx.x*256+threadIdx.x;
+    if(i>=count) return;
+    known[pos+i]=renew::tally(pos ? known[pos-1] : 0,age,i);
+    fired[pos+i]=0;
+}
 } // namespace nemo

@@ -15,6 +15,8 @@ from .chat import EngineError
 
 H5_SHA256 = 'c2fd1d7ac804df54ec06fb0dc3c4aa2d73ee53dd14fef1ab7f7447064fd6214d'
 STEERING_SHA256 = '37dd65586cabc3ec7a2d6c5d51fc6c65943be8c729ec8393b782c8e755fe161b'
+PROFILES = ('off', 't1', 't2', 't2-think', 't2-renew')
+RENEW = 'renew1:14,19:2048:0.5'  # src/nemo/renew.hpp
 DECODE_PLANS = ('stock', 'mi50')
 STARTUP_TIMEOUT_S = 600
 COMMAND_TIMEOUT_S = 300
@@ -46,16 +48,16 @@ class Cancelled(Exception):
 
 
 class Engine:
-    """Within a session: [N] [V] (P | K [STALE → P]) C* [M] ([Y] S)*.
+    """Within a session: [N] [V] (P | K [STALE → P]) C* [M] ([Y] S)* [L].
 
     MORE parks native prefill until C or X. Only complete prompts and sampled
     tokens can seed K; X abandons the pending suffix, not the native prefix.
     """
 
     def __init__(self, binary, model, ctx, *, profile='off', steering=None, decode_plan='stock'):
-        if profile not in ('off', 't1', 't2', 't2-think') or (profile == 'off') != (steering is None):
+        if profile not in PROFILES or (profile == 'off') != (steering is None):
             raise ValueError('invalid engine profile')
-        if decode_plan not in DECODE_PLANS:
+        if decode_plan not in DECODE_PLANS or (profile == 't2-renew' and decode_plan != 'mi50'):
             raise ValueError('invalid decode plan')
         self._decode_plan = decode_plan
         self._profile = profile
@@ -82,6 +84,8 @@ class Engine:
             ready = 'READY' if profile == 'off' else f'READY {profile}'
             if decode_plan != 'stock':
                 ready += f' {decode_plan} h5mx1'
+            if profile == 't2-renew':
+                ready += f' {RENEW}'
             if self._round_trip(b'', STARTUP_TIMEOUT_S) != ready + '\n':
                 raise EngineError()
         except BaseException:
@@ -102,6 +106,8 @@ class Engine:
             identity['decode_plan'] = self._decode_plan
             identity['weight_layout'] = 'h5mx1'
             identity['model_sha256'] = H5_SHA256
+        if self.profile == 't2-renew':
+            identity['renew_recipe'] = RENEW
         return identity
 
     def _reset_prompt(self):
@@ -225,6 +231,8 @@ class Engine:
             raise EngineError()
         if self.profile != 'off':
             domain = f'nemo:{self.profile}:{H5_SHA256}:{STEERING_SHA256}'.encode('ascii')
+            if self.profile == 't2-renew':
+                domain += b':' + RENEW.encode('ascii')
             space = hashlib.sha256(domain + space).digest()
         if self._space == space:
             return False
@@ -294,6 +302,19 @@ class Engine:
         if self._round_trip(command, 60) != f'OK {self.position}\n':
             self.proc.kill()
             raise EngineError()
+
+    def renewed(self, prompt, reply):
+        """t2-renew: activated query x layer reads, at most two per computed row.
+
+        Returns those of the prompt rows this request computed (replays included,
+        reused rows not) and those of its reply. Drafts not accepted never count.
+        """
+        fields = self._round_trip(b'L\n', COMMAND_TIMEOUT_S).split()
+        if (len(fields) != 3 or fields[0] != 'RENEW' or not all(v.isdigit() for v in fields[1:]) or
+                int(fields[1]) > 2 * prompt or int(fields[2]) > 2 * reply):
+            self.proc.kill()
+            raise EngineError()
+        return int(fields[1]), int(fields[2])
 
     def sample(self, temperature, top_p, top_k, seed, min_p=0.0):
         command = f'S {temperature} {top_p} {top_k} {seed}'

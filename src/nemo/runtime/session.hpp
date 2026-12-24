@@ -23,7 +23,7 @@ struct CommittedState {
     CommittedState(): scores(vocab) {}
 };
 
-enum class Profile { Off, T1, T2, T2Think };
+enum class Profile { Off, T1, T2, T2Think, T2Renew };
 inline Profile read_profile() {
     const char* value=std::getenv("NEMO_PROFILE");
     const std::string_view name=value ? value : "off";
@@ -31,6 +31,10 @@ inline Profile read_profile() {
     if(name=="t1") return Profile::T1;
     if(name=="t2") return Profile::T2;
     if(name=="t2-think") return Profile::T2Think;
+    if(name=="t2-renew") {
+        if(!mi50_plan()) throw std::runtime_error("t2-renew requires the mi50 plan");
+        return Profile::T2Renew;
+    }
     throw std::runtime_error("invalid NEMO_PROFILE");
 }
 namespace snapshot { std::string sha(const void*,size_t); }
@@ -53,9 +57,11 @@ struct Session : CommittedState, SpeculativeSlots {
             auto sha=snapshot::sha(delta.data(),sizeof(delta));
             if(sha.size()!=64) throw std::runtime_error("effort vector SHA failed");
             digest_recipe=t2 ? "12:12:2:1:0.5:steer:-1" : "12:12:1:0:0:steer:-1";
+            if(profile==Profile::T2Renew) digest_recipe=std::string("12:12:2:1:0.5:")+renew::recipe+":steer:-1";
             digest_recipe+=":route-ramp1:"+sha;
         }
         stages[1]->configure_depth(delta.data(),t2);
+        if(profile==Profile::T2Renew) stages[1]->configure_renew();
     }
     int ctx;
     std::array<std::unique_ptr<Stage>,4> stages;

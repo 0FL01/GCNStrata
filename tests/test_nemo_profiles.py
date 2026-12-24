@@ -6,7 +6,7 @@ import os
 from unittest.mock import patch
 
 from serve.nemo import __main__ as service
-from serve.nemo.engine import Engine, H5_SHA256, STEERING_SHA256
+from serve.nemo.engine import Engine, H5_SHA256, RENEW, STEERING_SHA256
 from tests.test_nemo_serve import HttpFixture, chat
 
 
@@ -60,7 +60,8 @@ class ProfileTests(HttpFixture):
         mock.write_text('''#!/usr/bin/env python3
 import os, sys
 assert os.getenv('NEMO_PROFILE', 'off') == %r and os.getenv('NEMO_STEER') == %r
-print('READY' if 'NEMO_PROFILE' not in os.environ else 'READY ' + os.environ['NEMO_PROFILE'], flush=True)
+print('READY' if 'NEMO_PROFILE' not in os.environ else 'READY ' + os.environ['NEMO_PROFILE'],
+      *([os.environ['NEMO_DECODE_PLAN'], 'h5mx1', %r] if 'NEMO_DECODE_PLAN' in os.environ else []), flush=True)
 for line in sys.stdin:
     cmd, *args = line.split()
     if cmd == 'Q': break
@@ -70,12 +71,14 @@ for line in sys.stdin:
         tokens = iter([34, 1097, 1098, 35, 1099, 2])
         print('OK 0', flush=True)
     if cmd == 'Y': print('OK', pos, flush=True)
+    if cmd == 'L': print('RENEW 4 3', flush=True)
     if cmd == 'S':
         pos += 1
         print('T', next(tokens), flush=True)
-''' % (self.profile, self.steering))
+''' % (self.profile, self.steering, RENEW))
         mock.chmod(0o700)
-        engine = Engine(mock, self.model, 512, profile=self.profile, steering=self.steering)
+        engine = Engine(mock, self.model, 512, profile=self.profile, steering=self.steering,
+                        decode_plan='mi50' if self.profile == 't2-renew' else 'stock')
         self.addCleanup(engine.close)
         return engine
 
@@ -117,17 +120,55 @@ for line in sys.stdin:
 
     def test_no_pulse_and_separate_namespaces(self):
         spaces = set()
-        for profile in ('off', 't1', 't2', 't2-think'):
+        for profile in ('off', 't1', 't2', 't2-think', 't2-renew'):
             engine = self.start(profile)
             self.assertTrue(engine.bind_space(bytes(32)))
             self.assertFalse(engine.bind_space(bytes(32)))
             spaces.add(engine._space)
+            if profile not in ('off', 't2-renew'):
+                # Shipped donors stay where they were.
+                domain = f'nemo:{profile}:{H5_SHA256}:{STEERING_SHA256}'.encode()
+                self.assertEqual(engine._space, hashlib.sha256(domain + bytes(32)).digest())
             if profile != 't2-think':
                 with patch.object(engine, 'set_think') as pulse:
                     response = json.load(self.request(chat(profile='t2-think')))
                     self.assertEqual(response['choices'][0]['message']['content'], 'c')
                     pulse.assert_not_called()
-        self.assertEqual(len(spaces), 4)
+        self.assertEqual(len(spaces), 5)
+
+    def test_renew_exposure(self):
+        engine = self.start('t2-renew')
+        with patch.object(engine, '_round_trip', wraps=engine._round_trip) as ipc:
+            first = json.load(self.request(chat()))
+            data = self.request(chat(stream=True, stream_options={'include_usage': True})).read()
+        # Once per request, after its last draw.
+        self.assertEqual(b''.join(c.args[0][:1] for c in ipc.call_args_list), b'PSSSSSSL' * 2)
+        last = [json.loads(line[6:]) for line in data.splitlines() if line.startswith(b'data: {')][-1]
+        metrics = json.load(self.request(path='/metrics'))
+        for counts in (first['timings'], last['timings'], metrics['requests'][0]):
+            self.assertEqual((counts['renew_n'], counts['renew_prompt_n']), (3, 4))
+        self.assertEqual(metrics['engine']['renew_recipe'], RENEW)
+        self.assertEqual((metrics['totals']['renew_n'], metrics['totals']['renew_prompt_n']), (6, 8))
+
+    def test_only_renew_asks_for_exposure(self):
+        for profile in ('off', 't1', 't2', 't2-think'):
+            engine = self.start(profile)
+            with patch.object(engine, '_round_trip', wraps=engine._round_trip) as ipc:
+                timings = json.load(self.request(chat()))['timings']
+            self.assertNotIn(b'L\n', [c.args[0] for c in ipc.call_args_list])
+            metrics = json.load(self.request(path='/metrics'))
+            for counts in (timings, metrics['engine'], metrics['totals'], metrics['requests'][0]):
+                self.assertFalse([key for key in counts if key.startswith('renew')])
+
+    def test_bad_exposure_fails_closed(self):
+        # The reply has six rows, hence at most twelve reads.
+        for reply in ('ERR invalid command or context\n', 'RENEW 4\n', 'RENEW 4 -1\n', 'RENEW 4 13\n', 'RENEW 99999 3\n'):
+            with self.subTest(reply=reply):
+                engine = self.start('t2-renew')
+                original = engine._round_trip
+                with patch.object(engine, '_round_trip', side_effect=lambda c, t: reply if c == b'L\n' else original(c, t)):
+                    self.assertEqual(self.request(chat()).status, 502)
+                self.assertNotEqual(engine.proc.wait(timeout=2), 0)
 
     def test_wrong_y_cursor_fails_closed(self):
         engine = self.start()

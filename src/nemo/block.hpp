@@ -1,6 +1,7 @@
 #pragma once
 #include "memory.hpp"
 #include "mx_codec.hpp"
+#include "renew.hpp"
 
 namespace nemo {
 template<bool gathered>

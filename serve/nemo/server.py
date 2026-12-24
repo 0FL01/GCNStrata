@@ -44,6 +44,7 @@ class Server(ThreadingHTTPServer):
         self.jobs = {}
         self.total = 0
         self.latest = None
+        self.renewed = {}  # t2-renew totals over finished requests; empty otherwise
         self.progress = None
         self.log_progress = None
         self.mutex = threading.Lock()
@@ -84,7 +85,8 @@ class Server(ThreadingHTTPServer):
             live = {'state': 'busy' if admitted else 'idle', 'running': running, 'queued': admitted - running}
             if self.progress:
                 live['progress'] = self.progress.live
-            return {'engine': {'context': self.engine.ctx, **self.engine.identity}, 'totals': {'requests': self.total},
+            return {'engine': {'context': self.engine.ctx, **self.engine.identity},
+                    'totals': {'requests': self.total, **self.renewed},
                     'live': live,
                     'requests': [self.latest] if self.latest else []}
 
@@ -475,11 +477,20 @@ class Handler(BaseHTTPRequestHandler):
                     emit(delta)
             fresh = len(ids) - reused
             offered, accepted = progress.offered, progress.accepted
+            renewed = {}
+            if engine.profile == 't2-renew':
+                # Exposure of this finished request, read once after its last draw.
+                prompt_n, reply_n = engine.renewed(fresh, count)
+                renewed = {'renew_n': reply_n, 'renew_prompt_n': prompt_n}
+                progress.log('RENEW', f'reply={reply_n} prompt={prompt_n}')
             with self.server.mutex:
                 self.server.latest = {'prompt_total': len(ids), 'prompt_read': fresh, 'reused': reused,
                                       'engine_generated': count, 'output_tokens': count,
                                       'drafts_offered': offered, 'drafts_accepted': accepted,
-                                      'reasoning_tokens': output.reasoning_tokens, 'reasoning_recoveries': 0}
+                                      'reasoning_tokens': output.reasoning_tokens, 'reasoning_recoveries': 0,
+                                      **renewed}
+                for key, value in renewed.items():
+                    self.server.renewed[key] = self.server.renewed.get(key, 0) + value
                 if pulse:
                     self.server.latest.update(y_changes=y_changes, y_draws=y_draws)
         progress.stage = 'response'
@@ -487,7 +498,7 @@ class Handler(BaseHTTPRequestHandler):
                    'draft_n': offered, 'draft_n_accepted': accepted,
                    'prompt_ms': prompt_s * 1000, 'predicted_ms': decode_s * 1000,
                    'prompt_per_second': fresh / prompt_s if prompt_s else None,
-                   'predicted_per_second': count / decode_s if decode_s else None}
+                   'predicted_per_second': count / decode_s if decode_s else None, **renewed}
         finish = ('tool_calls' if output.index >= 0 and not output.stopped else 'stop') if output.done else 'length'
         usage = {'prompt_tokens': len(ids), 'completion_tokens': count, 'total_tokens': len(ids) + count,
                  'prompt_tokens_details': {'cached_tokens': reused},

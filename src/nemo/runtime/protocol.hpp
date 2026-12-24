@@ -60,6 +60,7 @@ void serve(Session& session) {
     std::cout<<"READY";
     if(session.profile!=Profile::Off) std::cout<<' '<<std::getenv("NEMO_PROFILE");
     if(mi50_plan()) std::cout<<" mi50 h5mx1";
+    if(session.profile==Profile::T2Renew) std::cout<<' '<<renew::recipe;
     std::cout<<std::endl;
     std::string line;
     Tokens pending;
@@ -86,6 +87,16 @@ void serve(Session& session) {
                     continue;
                 }
             }
+        }
+        // Activated query x layer reads of this prompt's computed rows (replays included,
+        // reused rows not), then of its reply so far. Every sampled token is decoded by
+        // now. An accepted draft row counts once, a draft past the cursor not at all.
+        if(cmd=="L" && end(in) && session.profile==Profile::T2Renew && prompt_ready && pending.empty()) {
+            const int fresh=ram.completed-reused;
+            const auto fired=session.stages[1]->fired(reused,int(session.tokens.size())-reused);
+            std::cout<<"RENEW "<<renew::activated(fired.data(),fresh)<<' '
+                     <<renew::activated(fired.data()+fresh,fired.size()-fresh)<<std::endl;
+            continue;
         }
         // V count LF, then count little-endian (int32 position, float32[3072]) records.
         // Only the trusted adapter writes this pipe. Fail closed on framing errors.
