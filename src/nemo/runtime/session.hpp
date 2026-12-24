@@ -76,6 +76,17 @@ struct Session : CommittedState, SpeculativeSlots {
     // keeps T2's recipe, so its D/J can be compared with plain T2 directly.
     std::string plain_recipe;
     std::string load_credit(const char* path,const std::string& pin,bool passive_swap=false) {
+        // A random option policy uses the gate's path, pin and identity.
+        if(const auto option=credit_option::load(path)) {
+            const auto sha=snapshot::sha(option->raw.data(),option->raw.size());
+            if(sha.size()!=64 || sha!=pin) throw std::runtime_error("t2-credit gate SHA mismatch");
+            if(passive_swap) throw std::runtime_error("GV requires two disabled gates");
+            stages[1]->configure_option(*option);
+            if(plain_recipe.empty()) plain_recipe=digest_recipe;
+            digest_recipe=plain_recipe;
+            if(state_test && option->strength) digest_recipe+=":credit-option1:"+sha;
+            return sha;
+        }
         std::array<float,width+2> gate;
         std::ifstream input(path?path:"",std::ios::binary);
         if(!input.read(reinterpret_cast<char*>(gate.data()),sizeof(gate)) || input.peek()!=EOF || input.bad() ||
@@ -85,7 +96,7 @@ struct Session : CommittedState, SpeculativeSlots {
         if(sha.size()!=64 || sha!=pin) throw std::runtime_error("t2-credit gate SHA mismatch");
         // The only legal change with a live prefix is between two tracing
         // axes whose gain is identically 0.5, independent of the shortcut.
-        if(passive_swap && (!credit_lab || gate[0]!=0 || stages[1]->credit_limit!=0))
+        if(passive_swap && (!credit_lab || gate[0]!=0 || stages[1]->credit_limit!=0 || stages[1]->option))
             throw std::runtime_error("GV requires two disabled gates");
         stages[1]->configure_credit(gate.data(),credit_lab);
         if(plain_recipe.empty()) plain_recipe=digest_recipe;

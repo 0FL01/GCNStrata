@@ -65,7 +65,9 @@ class Engine:
                 raise ValueError('missing gate pin')
             with open(credit, 'rb') as f:
                 gate = f.read(3074*4+1)
-            if len(gate) != 3074*4 or hashlib.sha256(gate).hexdigest() != credit_sha256:
+            # Either a gate or the 32-byte random policy of credit_option.hpp.
+            sized = len(gate) == 3074*4 or (len(gate) == 32 and gate[:8] == b'D13OPT01')
+            if not sized or hashlib.sha256(gate).hexdigest() != credit_sha256:
                 raise ValueError('gate mismatch')
         elif credit is not None or credit_sha256 is not None:
             raise ValueError('unexpected credit parameters')

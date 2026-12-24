@@ -1,6 +1,8 @@
 #pragma once
 #include "block.hpp"
 #include "depth.hpp"
+#include "credit_option.hpp"
+#include <deque>
 
 namespace nemo {
 const bool use_mtp = std::getenv("NEMO_MTP") != nullptr;
@@ -165,6 +167,19 @@ struct Stage {
         credit_limit=gate[0];
         credit_offset=gate[1];
         HIP_OK(hipMemcpy(credit,gate+2,width*sizeof(float),hipMemcpyHostToDevice));
+        option.reset();
+    }
+    // Random option policy instead of a gate. GO alone sets option_trace, to
+    // keep the shortcut input of each thought's first steered row (age 65):
+    // the state before its sign has acted anywhere.
+    struct OptionRow { int opening,sign; std::array<float,width> x; };
+    std::optional<credit_option::Policy> option;
+    std::deque<OptionRow> option_rows; // stable addresses for pending copies
+    bool option_trace=false;
+    void configure_option(const credit_option::Policy& policy) {
+        select();
+        HIP_OK(hipStreamSynchronize(stream));
+        option=policy;
     }
     void trace_credit() {
         if(!credit_host) return;
@@ -197,12 +212,21 @@ struct Stage {
             int count=end-t;
             float* row=r+t*wide;
             const float* route=count==1 ? moe.routed : moe.scratch->h;
+            const int opening=pos+t-start+1; // a late run lies in one thought
             if(late) {
                 ramp_input<<<count*wide/256,256,0,stream>>>(row,entry,direction,start,1.f,entry ? 1.f : 0.f);
                 HIP_OK(hipGetLastError());
                 if(entry) {
                     wide_input(entry,b.sc_read,b.sc_gain,b.shortcut,stream,count);
-                    if(credit) {
+                    if(option) {
+                        const int sign=option->sign(opening);
+                        credit_trace.rows+=count; credit_trace.sum+=sign*count; credit_trace.square+=count;
+                        if(option_trace && start==65) {
+                            option_rows.push_back({opening,sign,{}});
+                            HIP_OK(hipMemcpyAsync(option_rows.back().x.data(),b.shortcut,width*sizeof(float),
+                                                  hipMemcpyDeviceToHost,stream));
+                        }
+                    } else if(credit) {
                         // Read x before run() reuses the shortcut buffer.
                         credit_gate<<<count,256,0,stream>>>(b.shortcut,credit,credit_offset,credit_limit,credit_out+2*t);
                         HIP_OK(hipGetLastError());
@@ -219,8 +243,8 @@ struct Stage {
             b.run(row,pos+t,count,stream,count==1?fork.get():nullptr,count==1?fused():nullptr);
             if(n>1 || (late && entry)) flush(row,pending,stream);
             if(late && entry) {
-                if(credit) credit_response<<<count*width/256,256,0,stream>>>(row,route,first_out,b.ffn->write,credit_out+2*t);
-                else route_response<<<count*width/256,256,0,stream>>>(row,route,first_out,b.ffn->write,0.5f);
+                if(credit && !option) credit_response<<<count*width/256,256,0,stream>>>(row,route,first_out,b.ffn->write,credit_out+2*t);
+                else route_response<<<count*width/256,256,0,stream>>>(row,route,first_out,b.ffn->write,option ? option->gain(opening) : 0.5f);
                 HIP_OK(hipGetLastError());
             }
             t=end;

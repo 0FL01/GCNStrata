@@ -61,8 +61,12 @@ for line in sys.stdin:
 """)
         mock.chmod(0o700)
         spaces = []
-        for byte in (0, 1):
-            gate.write_bytes(bytes([byte]) + bytes(3074*4-1))
+        gate.write_bytes(bytes(32))     # the size of a policy, not its magic
+        with self.assertRaisesRegex(ValueError, 'gate mismatch'):
+            Engine('missing', self.model, 512, **opts, credit=gate,
+                   credit_sha256=hashlib.sha256(bytes(32)).hexdigest())
+        for content in (bytes(3074*4), b'D13OPT01' + bytes(24)):
+            gate.write_bytes(content)
             digest = hashlib.sha256(gate.read_bytes()).hexdigest()
             with patch.dict(os.environ, {'NEMO_CREDIT_LAB':'1'}):
                 e = Engine(mock, self.model, 512, **opts, credit=gate, credit_sha256=digest)

@@ -189,16 +189,39 @@ void serve(Session& session) {
                 continue;
             }
             // GS 0|1 ids...: append sampled IDs after P, optionally scoring them.
-            if (cmd=="GS" && prompt_ready && pending.empty()) {
+            // GO ids...: the same append, unscored, under a random option policy:
+            // O rows steered count {opening sign x}, x = 3072 FP32 as hex words.
+            auto& options=*session.stages[1];
+            const bool observe=cmd=="GO" && options.option;
+            if ((cmd=="GS" || observe) && prompt_ready && pending.empty()) {
                 Tokens ids; int id=0, scored=0;
-                bool valid=number(in,scored) && (scored==0 || scored==1);
+                bool valid=observe || (number(in,scored) && (scored==0 || scored==1));
                 while (valid && !end(in)) {
                     valid=number(in,id) && id>=0 && id<vocab && session.tokens.size()+ids.size()<size_t(session.ctx);
                     if (valid) ids.push_back(id);
                 }
                 if (valid && !ids.empty()) {
+                    options.option_rows.clear();
+                    options.option_trace=observe;
                     const auto r=CreditReplay::run(session,ids,scored,args_saved);
+                    options.option_trace=false;
                     std::ostringstream out;
+                    if (observe) {
+                        out<<"O "<<r.rows<<' '<<r.gate.rows<<' '<<options.option_rows.size();
+                        for (const auto& row:options.option_rows) {
+                            std::string hex;
+                            for (float x:row.x) {
+                                if (!std::isfinite(x)) throw std::runtime_error("nonfinite option input");
+                                uint32_t bits;
+                                std::memcpy(&bits,&x,4);
+                                for (int shift=28;shift>=0;shift-=4) hex+="0123456789abcdef"[(bits>>shift)&15];
+                            }
+                            out<<' '<<row.opening<<' '<<row.sign<<' '<<hex;
+                        }
+                        options.option_rows.clear();
+                        std::cout<<out.str()<<std::endl;
+                        continue;
+                    }
                     out.precision(17);
                     out<<"G "<<r.rows<<' '<<r.logp<<' '<<r.gate.rows<<' '<<r.gate.sum<<' '<<r.gate.square;
                     std::cout<<out.str()<<std::endl;
