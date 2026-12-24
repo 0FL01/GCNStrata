@@ -73,6 +73,8 @@ struct Session : CommittedState, SpeculativeSlots {
     int early_anchor=0;
     PromptAnchors anchors;
     explicit Session(Model& m, int cap): ctx(cap), args_id(m.args_token()),inst_end(m.inst_end()),tool_end(m.tool_end()) {
+        if (std::getenv("NEMO_ENGRAM") && profile!=Profile::Off)
+            throw std::runtime_error("Engram V3 requires profile off");
         if (std::getenv("NEMO_CHUNK")) chunk=std::stoi(std::getenv("NEMO_CHUNK"));
         if (chunk<1 || chunk>16384) throw std::runtime_error("invalid NEMO_CHUNK");
         if (std::getenv("NEMO_MICRO")) micro=std::stoi(std::getenv("NEMO_MICRO"));
@@ -177,7 +179,19 @@ struct Session : CommittedState, SpeculativeSlots {
         while(phase_prefix<tokens.size()) phase=ids.age(phase,tokens[phase_prefix++]);
         return phase;
     }
+    // Derived exclusively from committed IDs. Never advance this cursor
+    // for a candidate. An equal-length RAM replacement also calls discard.
+    engram::Suffix suffix{};
+    size_t suffix_prefix=0;
+    engram::Suffix committed_suffix() {
+        while (suffix_prefix<tokens.size()) {
+            stages[0]->graft->push(suffix,tokens[suffix_prefix]);
+            ++suffix_prefix;
+        }
+        return suffix;
+    }
     void discard() {
+        suffix={}; suffix_prefix=0;
         phase_prefix=0;
         phase=0;
         if (pipe3) for (int d=0;d<3;++d) stages[d]->flush_spec();

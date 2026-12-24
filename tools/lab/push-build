@@ -23,5 +23,8 @@ cd "$top"
 commit=$(git rev-parse HEAD)
 if [[ -n $(git status --porcelain --untracked-files=normal) ]]; then dirty=1; else dirty=0; fi
 diff_sha=$( { git diff HEAD --binary; git ls-files --others --exclude-standard -z | xargs -0 -r sha256sum; } | sha256sum | cut -c1-64)
+# amude uses an offline, vendored Rust toolchain in the lab dependency cache.
+# Give each build its own output so concurrent branches cannot race linking.
+rust='$HOME/strata-rd/cache/deps/rust193'
 git ls-files -co --exclude-standard -z | tar --null --ignore-failed-read -T - -czf - |
-  ssh -F "$ssh_conf" amude "env SOURCE_COMMIT=$commit SOURCE_DIRTY=$dirty SOURCE_DIFF_SHA256=$diff_sha ~/strata-rd/bin/nemo-build $name $replace $probes"
+  ssh -F "$ssh_conf" amude "env CARGO_HOME=$rust/home CARGO_NET_OFFLINE=true PATH=$rust/bin:/usr/local/bin:/usr/bin:/bin:/opt/rocm/bin SOURCE_COMMIT=$commit SOURCE_DIRTY=$dirty SOURCE_DIFF_SHA256=$diff_sha ~/strata-rd/bin/nemo-build $name $replace $probes"

@@ -37,6 +37,11 @@ std::string state_digest(bool draft_only=false) {
     } else {
         // GDP before KV, independent of physical partition boundaries.
         add(&pos,sizeof(pos));
+        if (stages[0]->graft) {
+            add(engram::manifest,sizeof(engram::manifest));
+            const auto context=committed_suffix();
+            add(&context,sizeof(context));
+        }
         if(profile!=Profile::Off) {
             add(digest_recipe.c_str(),digest_recipe.size()+1);
             const int age=think_phase();

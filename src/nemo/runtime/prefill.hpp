@@ -29,6 +29,23 @@ inline void Session::forward(const int* ids, int count) {
         try {
             int thinking=parent;
             if (d<4) stages[d]->select();
+            auto* graft=d==0?stages[0]->graft.get():nullptr;
+            auto suffix=graft?committed_suffix():engram::Suffix{};
+            // Pipeline suffix hashing -> NVMe -> GPU0. Two slots per boundary:
+            // read i+1 waits for read i, step i+2 waits for step i's fence.
+            // Futures join in reverse order before destroying the suffix.
+            uint32_t index[2][tile_rows*24];
+            auto hash=[&](int i) {
+                graft->hash(suffix,ids+i,std::min(count-i,step),index[(i/step)%2]);
+            };
+            std::future<void> hashing;
+            auto load=[&](int i) {
+                if (i) hashing.get(); else hash(i);
+                if (i+step<count) hashing=std::async(std::launch::async,hash,i+step);
+                int slot=(i/step)%2;
+                return graft->read(index[slot],std::min(count-i,step),slot);
+            };
+            std::future<const unsigned char*> ahead;
             for (int i=0;i<count;i+=step) {
                 int n=std::min(count-i,step);
                 if (count>step) {
@@ -46,7 +63,12 @@ inline void Session::forward(const int* ids, int count) {
                 }
                 auto& stage=*stages[d];
                 auto edge=[&](int j){return pinned+(j*batch+i)*wide;};
-                thinking=stage.step(ids+i,base+i,n,d?edge(d-1):nullptr,d==3?(draft?previous+(i+1)*width:nullptr):edge(d),i+n==count,thinking);
+                const unsigned char* rows=nullptr;
+                if (graft) {
+                    rows=i?ahead.get():load(i);
+                    if (i+n<count) ahead=std::async(std::launch::async,load,i+n);
+                }
+                thinking=stage.step(ids+i,base+i,n,d?edge(d-1):nullptr,d==3?(draft?previous+(i+1)*width:nullptr):edge(d),i+n==count,thinking,rows);
                 if (stage_stats) busy[d]+=std::chrono::duration<double>(Clock::now()-begun).count();
                 if (count>step) {
                     { std::lock_guard<std::mutex> g(lock); done[d]=i+n; }

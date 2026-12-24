@@ -21,6 +21,7 @@ struct ThinkTokens {
 // Single-file MC Fidelity preview. Pin the directory contract, not the weight contents.
 struct Model {
     ThinkTokens think;
+    std::vector<std::string> pieces; // Tekken raw pieces only for the graft
     explicit Model(const char* path) : file_(path) {
         Header h{file_.base};
         if (h.read<uint32_t>() != 0x46554747 || h.read<uint32_t>() != 3)
@@ -100,7 +101,8 @@ private:
     int args_ = -1, inst_ = -1, tool_ = -1;
     // Inverse GPT-2 bytes_to_unicode: code points 33..126 are themselves,
     // 256..289 stand for bytes 0..32 and 127; everything else is >= 128.
-    static bool ascii_token(std::string_view s) {
+    static bool ascii_token(std::string_view s,std::string* raw) {
+        bool ascii=true;
         for (size_t i = 0; i < s.size();) {
             const unsigned char c = s[i];
             uint32_t cp; int n;
@@ -108,14 +110,20 @@ private:
             else if ((c >> 5) == 6) { cp = c & 0x1f; n = 2; }
             else if ((c >> 4) == 14) { cp = c & 0x0f; n = 3; }
             else { cp = c & 0x07; n = 4; }
-            if (i + n > s.size()) return false;
+            if (i + n > s.size()) throw std::runtime_error("truncated GPT-2 byte");
             for (int k = 1; k < n; ++k) cp = (cp << 6) | (static_cast<unsigned char>(s[i+k]) & 0x3f);
             i += n;
-            if (!((cp >= 33 && cp <= 126) || (cp >= 256 && cp <= 289))) return false;
+            if (cp>=256 && cp<=288) cp-=256;
+            else if (cp>=289 && cp<=322) cp-=162;
+            else if (cp==323) cp=173;
+            else if (!(cp>=33 && cp<=126) && !(cp>=161 && cp<=255 && cp!=173))
+                throw std::runtime_error("invalid GPT-2 byte in Tekken vocabulary");
+            ascii &= cp<128;
+            if (raw) raw->push_back(char(cp));
         }
-        return true;
+        return ascii;
     }
-    static void metadata(Header& h, std::vector<uint8_t>& ascii, int& args, int& inst, int& tool, ThinkTokens& think) {
+    void metadata(Header& h, std::vector<uint8_t>& ascii, int& args, int& inst, int& tool, ThinkTokens& think) {
         using Type = strata::MetaType;
         struct Strings { uint64_t count; };
         using Value = std::variant<uint32_t, float, std::string_view, Strings>;
@@ -187,10 +195,13 @@ private:
                 const auto n = std::get<Strings>(v).count;
                 ok = type == Type::ARRAY && h.read<Type>() == Type::STRING && h.read<uint64_t>() == n;
                 const bool tokens = key == "tokenizer.ggml.tokens";
-                if (ok && tokens) ascii.assign(n, 1);
+                if (ok && tokens) {
+                    ascii.assign(n,1);
+                    if (std::getenv("NEMO_ENGRAM")) pieces.resize(n);
+                }
                 if (ok) for (size_t j = 0; j < n; ++j) {
                     const auto text = h.str();
-                    if (tokens && j >= 1000) ascii[j] = ascii_token(text);
+                    if (tokens && j >= 1000) ascii[j] = ascii_token(text,pieces.empty()?nullptr:&pieces[j]);
                     if (tokens && j < 1000 && text == "[/INST]") inst = int(j);
                     if (tokens && j < 1000 && text == "[/TOOL_RESULTS]") tool = int(j);
                     if (tokens && j < 1000 && text == "[THINK]") think.open = int(j);

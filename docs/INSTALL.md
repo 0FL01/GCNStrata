@@ -4,7 +4,7 @@ The maintained inference target is Linux with a gfx906-capable ROCm/HIP stack. U
 
 ## Standalone Nemo (D10–D13)
 
-Use the [GPU build](../README.md#standalone-nemo-build) for `strata-nemo` and Pixtral. The standalone build skips GGML; the GPU vision adapter needs rocBLAS. Add `-DSTRATA_NEMO_PROBES=ON` for the HIP oracle executables. For host tests without ROCm use a separate directory:
+Use the [GPU build](../README.md#standalone-nemo-build) for `strata-nemo` and Pixtral. The standalone GPU build links a static Rust tokenizer bridge (Rust 2024, tested with 1.93, C compiler, pinned `src/nemo/engram_bridge/Cargo.lock`). Use `cargo vendor --locked` plus a Cargo source replacement for disconnected builds. The amude builder uses `~/strata-rd/cache/deps/rust193/{bin,lib,home,vendor}` (`home/config.toml` points to the vendored sources); no Rust toolchain is needed by the service. The standalone build skips GGML; the GPU vision adapter needs rocBLAS. Add `-DSTRATA_NEMO_PROBES=ON` for the HIP oracle executables. For host tests without ROCm use a separate directory:
 
 ```sh
 cmake -S . -B build-nemo-host -DSTRATA_NEMO_ONLY=ON -DSTRATA_BUILD_TESTS=ON

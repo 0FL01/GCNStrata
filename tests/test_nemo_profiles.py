@@ -59,6 +59,7 @@ class ProfileTests(HttpFixture):
         mock = self.model.with_suffix('.py')
         mock.write_text('''#!/usr/bin/env python3
 import os, sys
+assert 'NEMO_ENGRAM' not in os.environ
 assert os.getenv('NEMO_PROFILE', 'off') == %r and os.getenv('NEMO_STEER') == %r
 print('READY' if 'NEMO_PROFILE' not in os.environ else 'READY ' + os.environ['NEMO_PROFILE'], flush=True)
 for line in sys.stdin:
@@ -75,7 +76,8 @@ for line in sys.stdin:
         print('T', next(tokens), flush=True)
 ''' % (self.profile, self.steering))
         mock.chmod(0o700)
-        engine = Engine(mock, self.model, 512, profile=self.profile, steering=self.steering)
+        with patch.dict(os.environ, {'NEMO_ENGRAM': 'ambient'}):
+            engine = Engine(mock, self.model, 512, profile=self.profile, steering=self.steering)
         self.addCleanup(engine.close)
         return engine
 
@@ -155,3 +157,89 @@ for line in sys.stdin:
                 parsed, _ = service.parse_args(args+extra)
                 verify.assert_called_once_with(str(self.model), str(self.vector))
                 self.assertEqual(parsed.profile, 't1')
+
+
+class EngramTests(HttpFixture):
+    def setUp(self):
+        super().setUp()
+        self.root = str(self.model.parent)
+        self.manifest = self.model.parent / 'SHA256SUMS'
+        self.manifest.write_bytes(b'fixture manifest')
+        self.digest = hashlib.sha256(self.manifest.read_bytes()).hexdigest()
+        pins = patch.multiple('serve.nemo.engine', ENGRAM_ROOT=self.root, ENGRAM_SHA256=self.digest)
+        pins.start()
+        self.addCleanup(pins.stop)
+
+    def test_trusted_config_only(self):
+        cfg = dict(arch='nemo', exe='/qualified-strata', model_name='mistral-5-nano', model=str(self.model),
+                   context=500000, bind='0.0.0.0', port=8080, profile='off', decode_plan='mi50',
+                   ram_cache_mib=32768, engram=self.root)
+        path = self.model.with_suffix('.json')
+
+        def load(**changes):
+            path.write_text(json.dumps(cfg | changes))
+            return service.production_config(path)
+
+        with patch.object(service, 'verify_file') as verify:
+            self.assertEqual(load().engram, self.root)
+            verify.assert_called_once_with(str(self.model), H5_SHA256)
+            for opts in (dict(engram=None), dict(engram='/other'), dict(decode_plan='stock'),
+                         dict(profile='t1', steering='/vector')):
+                with self.subTest(opts=opts), self.assertRaises(ValueError):
+                    load(**opts)
+            self.manifest.write_bytes(b'wrong')
+            with self.assertRaises(ValueError):
+                load()
+        with self.assertRaises(ValueError):
+            service.production_policy({'NEMO_ENGRAM': self.root})
+        with patch('sys.stderr'), self.assertRaises(SystemExit):
+            service.parse_args(['--engine', '/native', '--model', '/model', '--engram', self.root])
+
+    def start_engine(self, reply=None):
+        mock = self.model.with_suffix('.py')
+        mock.write_text('''#!/usr/bin/env python3
+import os, sys
+assert os.getenv('NEMO_ENGRAM') == %r
+print('READY mi50 h5mx1', flush=True)
+n = 10**18
+for line in sys.stdin:
+    cmd = line.split()[0]
+    if cmd == 'Q': break
+    if cmd == 'E': print(%r or ('E %s ' + ' '.join(map(str, (n, n, n, n*2, n)))), flush=True)
+    if cmd in ('P', 'N'): print('OK 0', flush=True)
+    if cmd == 'S':
+        n += 1
+        print('T 2', flush=True)
+''' % (self.root, reply, self.digest))
+        mock.chmod(0o700)
+        with patch.dict(os.environ, {'NEMO_ENGRAM': 'ambient'}, clear=True):
+            engine = Engine(mock, self.model, 512, decode_plan='mi50', engram=self.root)
+        self.addCleanup(engine.close)
+        return engine
+
+    def test_bad_handshake(self):
+        for reply in ('ERR', 'E off 0 0 0 0 0', 'E ' + '0'*64 + ' 0 0 0 0 0',
+                      f'E {self.digest} 0 -1 0 0 0', f'E {self.digest} 0 0 0 0'):
+            with self.subTest(reply=reply), self.assertRaises(service.EngineError):
+                self.start_engine(reply)
+
+    def test_identity_and_metrics(self):
+        with patch('tests.test_nemo_serve.Server', service.StrataServer):
+            self.start_server()
+        engine = self.server.engine
+        engine.bind_space(bytes(32))
+        self.assertNotEqual(engine._space, bytes(32))
+        with patch.object(engine, '_round_trip', wraps=engine._round_trip) as ipc:
+            with engine.lock:
+                for path in ('/health', '/v1/status'):
+                    self.assertEqual(json.load(self.request(path=path))['engram_sha256'], self.digest)
+                self.assertEqual(json.load(self.request(path='/metrics'))['requests'], [])
+                ipc.assert_not_called()
+            for _ in range(2):
+                self.assertEqual(self.request(chat(engram='off')).status, 200)
+                latest, = json.load(self.request(path='/metrics'))['requests']
+                self.assertEqual(latest['engram'], dict(evaluations=1, fired=1, reads=1, bytes=2, cache_hits=1))
+            self.assertEqual([c.args[0][:1] for c in ipc.call_args_list], [b'E', b'P', b'S', b'E'] * 2)
+        with patch.object(engine, '_round_trip', return_value=f'E {self.digest} 0 0 0 0 0\n'):
+            self.assertEqual(self.request(chat()).status, 502)
+        self.assertNotEqual(engine.proc.wait(timeout=2), 0)

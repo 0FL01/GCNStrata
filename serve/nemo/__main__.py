@@ -11,7 +11,7 @@ import sys
 from contextlib import closing
 
 from .chat import EngineError
-from .engine import DECODE_PLANS, Engine, H5_SHA256, STEERING_SHA256
+from .engine import DECODE_PLANS, Engine, H5_SHA256, STEERING_SHA256, verify_engram
 from .progress import ProgressLog
 from .server import Server, unique_object
 from .tekken import Tekken
@@ -76,6 +76,9 @@ def production_config(path):
         raise ValueError('invalid profile')
     if profile != 'off':
         optional['steering'] = cfg.pop('steering', None)
+    if 'engram' in cfg:
+        optional['engram'] = cfg.pop('engram')
+        verify_engram(optional['engram'], profile, decode_plan)
     if 'vision' in cfg:
         optional['vision'] = cfg.pop('vision')
         if 'vision_gpu' in cfg:
@@ -192,6 +195,7 @@ def main():
         tok = Tekken(args.model)
         with closing(Engine(args.engine, args.model, args.ctx, profile=getattr(args, 'profile', 'off'),
                             steering=getattr(args, 'steering', None),
+                            engram=getattr(args, 'engram', None),
                             decode_plan=getattr(args, 'decode_plan', 'stock'))) as engine:
             with StrataServer((args.host, args.port), engine, tok, args.model_id, keys) as server:
                 if getattr(args, 'vision', None):

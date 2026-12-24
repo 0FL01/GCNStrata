@@ -32,12 +32,21 @@ inline void Session::decode(int id,bool ranked) {
     resolve(pos,hit,recover);
     auto* host=ranked ? reinterpret_cast<top_detail::Best*>(cdf_host) : nullptr;
     int projected=-1;
-    auto run=[&](int d, int token, int position, bool spec) {
+    auto* graft=stages[0]->graft.get();
+    const auto prefix=graft?committed_suffix():engram::Suffix{};
+    auto run=[&](int d, int token, int position, bool spec, int second=-1, const unsigned char* staged=nullptr) {
         stages[d]->select();
         if (spec) stages[d]->speculate();
         else if (!stages[d]->clean()) throw std::runtime_error("verified token over speculative banks");
+        engram::Suffix path;
+        if (!d && graft && !staged) {
+            path=prefix;
+            if (position>pos) graft->push(path,id);
+            if (position>pos+1) graft->push(path,second);
+        }
         stages[d]->step(&token,position,1,d?slot_edge(d-1,position):nullptr,
-                        d==3?previous+width:slot_edge(d,position),true,position==pos?parent:child);
+                        d==3?previous+width:slot_edge(d,position),true,position==pos?parent:child,
+                        staged,!d && graft && !staged ? &path : nullptr);
         if (spec) stages[d]->settle();
     };
     const bool speculate=pos+2<ctx;
@@ -73,7 +82,9 @@ inline void Session::decode(int id,bool ranked) {
                             u.read_history=u.history;u.read_matrix=u.matrix;
                         }
                         tc1=since();
-                        stages[0]->step(&alt,pos+1,1,nullptr,slot_edge(0,pos+2),true);
+                        auto path=prefix;
+                        if (graft) graft->push(path,id); // sibling, not child of next
+                        stages[0]->step(&alt,pos+1,1,nullptr,slot_edge(0,pos+2),true,0,nullptr,graft?&path:nullptr);
                         stages[0]->settle(); tc2=since();sibling=alt;
                         return -1;
                     }
@@ -88,7 +99,7 @@ inline void Session::decode(int id,bool ranked) {
                 draft->append(previous,&id,pos-1,1); // also fences the stream
             }
             tc1=since();
-            run(0,g,pos+2,true); tc2=since();
+            run(0,g,pos+2,true,next); tc2=since();
             return g;
         });
         std::exception_ptr failure;
@@ -124,6 +135,15 @@ inline void Session::decode(int id,bool ranked) {
     int done=int(recover), b_done=0;
     bool drafted=false, failed=false;
     int b_guess=-1;
+    // Only the two host row slots are shared between the three lookups.
+    // A and C reuse slot 0, separated by the stage 0 fence (done>0).
+    bool a_read=recover, b_read=false;
+    auto fetch=[&](int position,int token) {
+        auto path=prefix;
+        if (position>pos) graft->push(path,id);
+        if (position>pos+1) graft->push(path,b_guess);
+        return graft->gather(path,&token,1,(position-pos)%2);
+    };
     auto wait=[&](auto pred) {
         std::unique_lock<std::mutex> g(lock);
         changed.wait(g,[&]{return failed || pred();});
@@ -135,31 +155,44 @@ inline void Session::decode(int id,bool ranked) {
     };
     auto b_task=std::async(std::launch::async,[&] {
         try {
-            // Keep the draft off GPU 0 while the verified token's stage 0 runs.
-            if (!wait([&]{return done>0;})) return;
+            // With Engram, overlap the restart projection with A's disk read.
+            // Single-token MTP has private buffers; no batch workspace is used.
+            if (!graft && !wait([&]{return done>0;})) return;
             // Restart picks run on GPUs 0 and 3, off the target token's path.
             draft_head->restart=true;
             const int g=draft->predict(previous,id,pos-1);
             mark([&]{ b_guess=g; drafted=true; });
+            const unsigned char* rows=nullptr;
+            if (graft) {
+                if (!wait([&]{return a_read;})) return;
+                rows=fetch(pos+1,g);
+                mark([&]{b_read=true;});
+            }
             for (int d=0;d<3;++d) {
                 if (!wait([&]{return done>d;})) return;
                 if (d==2) stages[2]->range(pos+1,slot_edge(1,pos+1),nullptr,0,split2(),true);
-                else run(d,g,pos+1,true);
+                else run(d,g,pos+1,true,-1,d?nullptr:rows);
                 mark([&]{ b_done=d+1; });
             }
         } catch (...) { mark([&]{ failed=true; }); throw; }
     });
     auto chain=[&] {
         try {
-            // Chain after B leaves stage 0: the chained MTP and its projection
-            // would otherwise slow B's stage 0 on GPU 0 (restart -0.4 ms).
-            if (!wait([&]{return drafted && b_done>0;})) return -1;
+            // Keep the chain off A's critical path. For Engram, overlap it
+            // with B's private single-row pass, then fetch C during B.
+            if (!wait([&]{return drafted && (graft ? done>0 : b_done>0);})) return -1;
             draft->chain(b_guess,pos);
             draft_head->pair=need_gap;
             const int g=draft->pick(pos);
             draft_head->pair=false;
             do_check=need_gap && draft_head->gap<cutoff;
-            run(0,g,pos+2,true);
+            const unsigned char* rows=nullptr;
+            if (graft) {
+                if (!wait([&]{return b_read;})) return -1;
+                rows=fetch(pos+2,g);
+                if (!wait([&]{return b_done>0;})) return -1;
+            }
+            run(0,g,pos+2,true,b_guess,rows);
             return g;
         } catch (...) { mark([&]{ failed=true; }); throw; }
     };
@@ -175,7 +208,11 @@ inline void Session::decode(int id,bool ranked) {
     try {
         for (int d=int(recover);d<4;++d) {
             if (d==2) stages[2]->range(pos,slot_edge(1,pos),slot_edge(2,pos),0,int(stages[2]->blocks.size()),false);
-            else run(d,id,pos,false);
+            else if (!d && graft) {
+                const auto* rows=fetch(pos,id);
+                mark([&]{a_read=true;});
+                run(0,id,pos,false,-1,rows);
+            } else run(d,id,pos,false);
             rt[d]=rms();
             mark([&]{ done=d+1; });
         }

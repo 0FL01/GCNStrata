@@ -15,6 +15,9 @@ from .chat import EngineError
 
 H5_SHA256 = 'c2fd1d7ac804df54ec06fb0dc3c4aa2d73ee53dd14fef1ab7f7447064fd6214d'
 STEERING_SHA256 = '37dd65586cabc3ec7a2d6c5d51fc6c65943be8c729ec8393b782c8e755fe161b'
+ENGRAM_ROOT = '/home/radneon/models-nvme/nemo-engram-l1-20261224'
+ENGRAM_SHA256 = '54b3559a5707dc7275b308f986b340caa843ac30bc17045e56b8f583d097641a'
+ENGRAM_FIELDS = ('evaluations', 'fired', 'reads', 'bytes', 'cache_hits')
 DECODE_PLANS = ('stock', 'mi50')
 STARTUP_TIMEOUT_S = 600
 COMMAND_TIMEOUT_S = 300
@@ -23,6 +26,18 @@ RAM_FIELDS = ('source', 'lcp', 'installed', 'computed', 'save_us', 'restore_us',
 # Below this common prefix a full P is cheap enough; above it, K sends only the
 # suffix with checksums of the kept prefix (verified natively, else STALE).
 DELTA_MIN_KEEP = 4096
+
+
+def verify_engram(root, profile, decode_plan):
+    if root != ENGRAM_ROOT or profile != 'off' or decode_plan != 'mi50':
+        raise ValueError('invalid Engram configuration')
+    # The control plane verifies the large payload under read leases. Pin only
+    # the small manifest here and require the loaded native identity after READY.
+    with open(os.path.join(root, 'SHA256SUMS'), 'rb') as manifest:
+        data = manifest.read(4097)
+        if len(data) > 4096 or hashlib.sha256(data).hexdigest() != ENGRAM_SHA256:
+            raise ValueError('unqualified Engram manifest')
+    return ENGRAM_SHA256
 
 
 def common_prefix(a, b):
@@ -52,11 +67,13 @@ class Engine:
     tokens can seed K; X abandons the pending suffix, not the native prefix.
     """
 
-    def __init__(self, binary, model, ctx, *, profile='off', steering=None, decode_plan='stock'):
+    def __init__(self, binary, model, ctx, *, profile='off', steering=None, decode_plan='stock', engram=None):
         if profile not in ('off', 't1', 't2', 't2-think') or (profile == 'off') != (steering is None):
             raise ValueError('invalid engine profile')
         if decode_plan not in DECODE_PLANS:
             raise ValueError('invalid decode plan')
+        self._engram_sha256 = verify_engram(engram, profile, decode_plan) if engram is not None else None
+        self._engram_stats = {}
         self._decode_plan = decode_plan
         self._profile = profile
         self.ctx = ctx
@@ -66,12 +83,14 @@ class Engine:
         self.lock = threading.Lock()
         env = os.environ.copy()
         self.ram_enabled = bool(int(env.get('NEMO_RAM_MIB', '0')))
-        for key in ('STRATA_API_KEY', 'NEMO_PROFILE', 'NEMO_STEER', 'NEMO_DECODE_PLAN'):
+        for key in ('STRATA_API_KEY', 'NEMO_PROFILE', 'NEMO_STEER', 'NEMO_DECODE_PLAN', 'NEMO_ENGRAM'):
             env.pop(key, None)
         if profile != 'off':
             env.update(NEMO_PROFILE=profile, NEMO_STEER=steering)
         if decode_plan != 'stock':
             env['NEMO_DECODE_PLAN'] = decode_plan
+        if engram is not None:
+            env['NEMO_ENGRAM'] = engram
         env['NEMO_DRAFT_STATS'] = '1'
         self.proc = subprocess.Popen([binary, model, str(ctx)], stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -84,6 +103,7 @@ class Engine:
                 ready += f' {decode_plan} h5mx1'
             if self._round_trip(b'', STARTUP_TIMEOUT_S) != ready + '\n':
                 raise EngineError()
+            self.engram_stats()
         except BaseException:
             self.proc.kill()
             self.close()
@@ -102,6 +122,8 @@ class Engine:
             identity['decode_plan'] = self._decode_plan
             identity['weight_layout'] = 'h5mx1'
             identity['model_sha256'] = H5_SHA256
+        if self._engram_sha256:
+            identity['engram_sha256'] = self._engram_sha256
         return identity
 
     def _reset_prompt(self):
@@ -148,8 +170,8 @@ class Engine:
             fd = self.proc.stdout.fileno()
             poller.register(fd, select.POLLIN)
             reply = bytearray()
-            # M can contain twelve 64-bit counters; other replies are short.
-            limit = 256 if command == b'M\n' else 128
+            # M has twelve 64-bit counters; E has a SHA256 and five counters.
+            limit = 256 if command in (b'M\n', b'E\n') else 128
             while True:
                 wait()
                 chunk = os.read(fd, limit - len(reply))
@@ -226,6 +248,9 @@ class Engine:
         if self.profile != 'off':
             domain = f'nemo:{self.profile}:{H5_SHA256}:{STEERING_SHA256}'.encode('ascii')
             space = hashlib.sha256(domain + space).digest()
+        elif self._engram_sha256:
+            domain = f'nemo:off:{H5_SHA256}:engram:{self._engram_sha256}'.encode('ascii')
+            space = hashlib.sha256(domain + space).digest()
         if self._space == space:
             return False
         self._replace_binding(b'N ' + space.hex().encode('ascii') + b'\n', 0)
@@ -236,6 +261,22 @@ class Engine:
     def bind_visual(self, identity, payload, count):
         self._replace_binding(payload, count)
         self.visual = identity
+
+    def engram_stats(self):
+        """Process counters; only query at startup or inside the exclusive session."""
+        if not self._engram_sha256:
+            return {}
+        fields = self._round_trip(b'E\n', COMMAND_TIMEOUT_S).split()
+        if (len(fields) != 2 + len(ENGRAM_FIELDS) or fields[:2] != ['E', self._engram_sha256] or
+                not all(v.isdigit() for v in fields[2:])):
+            self.proc.kill()
+            raise EngineError()
+        stats = dict(zip(ENGRAM_FIELDS, map(int, fields[2:])))
+        if any(not self._engram_stats.get(k, 0) <= v < 2**64 for k, v in stats.items()):
+            self.proc.kill()
+            raise EngineError()
+        self._engram_stats = stats
+        return stats
 
     def _read_ram(self, reused, size):
         fields = self._round_trip(b'M\n', COMMAND_TIMEOUT_S).split()

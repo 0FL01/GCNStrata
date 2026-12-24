@@ -1,6 +1,7 @@
 #pragma once
 #include "block.hpp"
 #include "depth.hpp"
+#include "engram.hpp"
 
 namespace nemo {
 const bool use_mtp = std::getenv("NEMO_MTP") != nullptr;
@@ -37,6 +38,7 @@ struct Stage {
     hipStream_t stream{};
     Layer global;
     std::unique_ptr<Fork> fork;
+    std::unique_ptr<engram::Lookup> graft;
     std::vector<std::unique_ptr<Block>> blocks;
     // Deferred single-token residual update (fused into the next norm).
     const bool fuse=!trace;
@@ -101,7 +103,13 @@ struct Stage {
         r=global.alloc(tile_rows*wide);
         scratch=global.alloc(scratch_words);
         auto* buf=global.alloc(tile_rows*wide);
-        if (!d) load_embedding(m);
+        if (!d) {
+            load_embedding(m);
+            if (auto root=std::getenv("NEMO_ENGRAM")) {
+                if (!mi50_plan() || !*root) throw std::runtime_error("Engram requires mi50 and a bundle");
+                graft=std::make_unique<engram::Lookup>(global,root);
+            }
+        }
         for (int i=cuts[d]; i<cuts[d+1]; ++i) blocks.push_back(std::make_unique<Block>(m,i,ctx,scratch,buf));
         if (d==3) {
             read=wide_read(global,"output_wide_read.weight"); gain=global.f32("output_norm.weight");
@@ -230,7 +238,8 @@ struct Stage {
     }
     // Transfer only three 3072-wide vectors per edge. Pinned bounce buffers
     // avoid depending on P2P access across the host's two PCIe switches.
-    int step(const int* tokens, int pos, int n, float* input, float* output, bool last, int thinking=0) {
+    int step(const int* tokens, int pos, int n, float* input, float* output, bool last, int thinking=0,
+             const unsigned char* rows=nullptr, engram::Suffix* single=nullptr) {
         auto s=stream;
         if (!device) {
             embed(tokens,n);
@@ -238,7 +247,16 @@ struct Stage {
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"embed",-1,r+t*wide,wide,s);
         } else move_rows(r,input,size_t(n)*wide,hipMemcpyHostToDevice,s);
         if(direction) thinking=adapt(tokens,pos,n,thinking);
-        else for (auto& b : blocks) b->run(r,pos,n,s,n==1 ? fork.get() : nullptr,n==1 ? fused() : nullptr);
+        else for (auto& b : blocks) {
+            // Logical layer zero is GDP + standalone dense in the MC directory.
+            if (graft && b->idx==2) {
+                flush(r,pending,s);
+                // On decode, hide the read behind the first two blocks.
+                if (single) rows=graft->gather(*single,tokens,1,0);
+                graft->apply(r,rows,n,s);
+            }
+            b->run(r,pos,n,s,n==1 ? fork.get() : nullptr,n==1 ? fused() : nullptr);
+        }
         flush(r,pending,s);
         if (device!=3) move_rows(output,r,size_t(n)*wide,hipMemcpyDeviceToHost,s);
         else {

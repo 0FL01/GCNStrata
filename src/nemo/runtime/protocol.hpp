@@ -73,6 +73,15 @@ void serve(Session& session) {
     while (input.line(line,[&]{ram.maintain();})) {
         std::istringstream in(line); std::string cmd; in>>cmd;
         if (cmd=="Q" && end(in)) break;
+        if (cmd=="E" && end(in)) {
+            if (auto& lookup=session.stages[0]->graft) {
+                session.stages[0]->select();
+                const auto [eval,fired]=lookup->graft.stats();
+                const auto io=lookup->table.stats();
+                std::cout<<"E "<<engram::manifest<<' '<<eval<<' '<<fired<<' '<<io.reads<<' '<<io.bytes<<' '<<io.cache_hits<<std::endl;
+            } else std::cout<<"E off 0 0 0 0 0"<<std::endl;
+            continue;
+        }
         if (session.split && (cmd=="P" || cmd=="K" || cmd=="X" || cmd=="N" || cmd=="R" || cmd=="SL"))
             session.split->anticipate=false;
         if(session.profile==Profile::T2Think) {
@@ -128,7 +137,7 @@ void serve(Session& session) {
             std::cout<<"OK "<<count<<std::endl;
             continue;
         }
-        if (state_test && session.profile==Profile::Off && (cmd=="SW" || cmd=="SL") && pending.empty()) {
+        if (state_test && !session.stages[0]->graft && session.profile==Profile::Off && (cmd=="SW" || cmd=="SL") && pending.empty()) {
             std::string key, ids;
             const bool load=cmd=="SL";
             bool ok=(in>>key>>ids) && end(in) && (load || prompt_ready) &&

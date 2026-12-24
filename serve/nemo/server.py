@@ -430,6 +430,9 @@ class Handler(BaseHTTPRequestHandler):
             emit({'role': 'assistant'})
         queued_at = time.monotonic()
         with self.keepalive(), self.server.slot(self.check, progress) as engine:
+            # Snapshot under the engine lock, never the status mutex. Rebase
+            # every request so cancelled sessions cannot pollute the next one.
+            before = engine.engram_stats()
             progress.start(queued_at)
             started = time.monotonic()
             # A single credential is already partitioned by process lifetime.
@@ -475,11 +478,14 @@ class Handler(BaseHTTPRequestHandler):
                     emit(delta)
             fresh = len(ids) - reused
             offered, accepted = progress.offered, progress.accepted
+            after = engine.engram_stats()
             with self.server.mutex:
                 self.server.latest = {'prompt_total': len(ids), 'prompt_read': fresh, 'reused': reused,
                                       'engine_generated': count, 'output_tokens': count,
                                       'drafts_offered': offered, 'drafts_accepted': accepted,
                                       'reasoning_tokens': output.reasoning_tokens, 'reasoning_recoveries': 0}
+                if after:
+                    self.server.latest['engram'] = {k: v - before[k] for k, v in after.items()}
                 if pulse:
                     self.server.latest.update(y_changes=y_changes, y_draws=y_draws)
         progress.stage = 'response'

@@ -303,3 +303,9 @@ rewind. Malformed binary framing terminates the child. `V 0\n` clears all rows.
 The adapter owns digest identity; it never sends K across a binding change.
 Unchanged bindings persist through P/K, C/X, snapshot recovery and decoding;
 R clears the token state, not the binding. Existing text-only clients need no V.
+
+### Engram L1 V3
+
+This is a fixed optional H5MX1 graph, not a new steering profile. Only `profile=off`, `decode_plan=mi50`, `ram_cache_mib=32768` with the qualified `engram` bundle directory enable it. Omit the field for ordered OFF Fix. Do not select by environment variable. The release guard pins the read-only bundle including the 104,449,681,792-byte Q8_0 table. The service checks its inventory and requires native confirmation; read failures invalidate the engine. `engram_sha256` on health/status identifies the manifest. Authenticated `/metrics` reports per-request Engram evaluations (including drafts evaluated by the target), gates fired and host reads/bytes/cache hits, not committed-token counts or physical media traffic.
+
+Use the [native V3 adapter](https://huggingface.co/nxtlvltech/NemoChonk-Nano-95B-A7B-Engram-L1-Graft-V3/tree/7cbec9ba54ddc54c12af7ac3a37396f0bf348a85), not Basalt. Logical layer 1 starts after MC blocks 0 and 1. Normal Tekken bytes advance a causal 256-byte UTF-8 suffix; controls including image delimiters clear it and receive no graft. Query the pinned DS4.1 tokenizer without added controls and hash 2/3/4-grams into 24 absolute rows. A private suffix follows each speculative path. Rewinds derive the suffix from the exact committed prefix; file snapshots are disabled for this graph. The key and value weights are scaled by exact powers of two for FP16 storage; one tiny key term is restored separately in FP32. Inputs and projection results round to BF16 precision. Only stream 2 receives `gamma * g * v` when the sigmoid `g >= 0.705` (no threshold subtraction). Values are projected only for selected rows.
