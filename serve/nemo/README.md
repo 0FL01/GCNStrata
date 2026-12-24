@@ -46,6 +46,27 @@ sampler at reasoning boundaries (`Y 0.5` inside, `Y -1` outside); `y_draws`
 and `y_changes` in timings and latest request metrics count enabled draws
 and explicit sampler changes, not implicit prompt resets.
 
+`t2-credit` is a separate MI50 candidate, not an alias for `t2-think`.
+Like `t2`, it requires the original H5 and steering file. It additionally
+requires `credit` (absolute path) and `credit_sha256` (64 lowercase hex
+digits), or `--credit` and `--credit-sha256` in standalone mode. Neither
+field belongs on OFF. Never export `NEMO_CREDIT*`. Native startup attests
+both loaded inputs as `READY t2-credit <credit SHA> <steering SHA> mi50 h5mx1`.
+Use an approved file and matching adapter, not a filename as identity.
+
+The [D13OPT02 sidecar](../../src/nemo/credit.hpp) is a 12,336-byte state
+policy, not a GGUF or LoRA. At THINK age 65, the normalized block-12 probe
+input and a deterministic draw keyed by the policy salt and absolute opening
+position select gain 0.25 or 0.75 for the routed correction in that thought.
+It does not change the sampler or decide when to end a thought. A RAM donor
+carries decisions with its verified prefix. No disk snapshots on this profile.
+`timings.credit_choices` counts committed generated decisions, `credit_positive`
+counts high gains, `credit_flipped` compares to uniform at the same states and
+`credit_late` counts generated positions at age ≥65. None includes rejected
+drafts or prompt replay. A continuation inside a thought can have late rows
+but no new choice. `totals.credit` in `/metrics` gives the last native sample
+of process-lifetime counters, not a score for solution quality.
+
 The optional JSON string `decode_plan` defaults to `"stock"` (legacy behavior).
 The only [qualified MI50 deployment](../../docs/OPERATIONS.md#current-production)
 is `"decode_plan": "mi50"` with `"profile": "off"` on H5, 32768 MiB RAM,
