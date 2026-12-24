@@ -60,6 +60,37 @@ int main() {
     assert(Control::kl({1000,1000},{0,0})==0);
     assert(std::fabs(Control::kl({0,0},{0,2})-std::log(std::cosh(1.)))<1e-12);
     assert(fails([]{Control::kl({0,1},{0});}));
+    {
+        ReferenceBlock block;
+        Contrast c;
+        Ids prefix{1,2};
+        const Matrix base{1,0,0}, alt{0,0,1};
+        assert(!block.check(0,prefix,alt,c) && !block.record(1,prefix,0,base));
+        assert(!block.record(0,prefix,-1,base) && !block.record(0,prefix,3,base));
+        assert(block.record(0,prefix,0,base));
+        assert(!block.record(1,prefix,1,base) && !block.record(1,{1,2,1},1,base));
+        assert(!block.record(2,{1,2,0},1,base));
+        for(int i=1;i<=64;++i) {
+            prefix.push_back((i-1)%3);
+            assert(block.record(i,prefix,i%3,base)==(i<64));
+        }
+        assert(!block.check(64,prefix,alt,c));
+        prefix.pop_back();
+        assert(block.check(63,prefix,base,c) && c.kl==0 && c.tv==0 && c.different==0);
+        assert(!block.check(62,prefix,alt,c));
+        prefix[0]=0;
+        assert(!block.check(63,prefix,alt,c));
+        assert(block.check(0,{1,2},alt,c));
+        const double e=std::exp(1.), z=e+2;
+        assert(near(c.base,1-std::log(z),1e-14) && near(c.alt,-std::log(z),1e-14));
+        assert(near(c.kl,(e-1)/z,1e-14) && near(c.tv,(e-1)/z,1e-14));
+        assert(near(c.different,e/z,1e-14)); // middle bin moves despite unchanged mass
+        assert(block.check(1,{1,2,0},alt,c) && c.base==c.alt);
+        assert(block.record(0,{2},1,{1000,0}));
+        assert(!block.check(1,{1,2,0},alt,c));
+        assert(block.check(0,{2},{0,1000},c));
+        assert(c.base==-1000 && c.alt==0 && c.kl==1000 && c.tv==1 && c.different==1);
+    }
     // Marks. IDs as in the vocabulary: 7/8 results, 34 [THINK], 2 EOS.
     const Markers m{34,7,8,3,4};
     assert(m.at(2,7)==Mark::Anchor && m.at(8,7)==Mark::None && m.at(8,34)==Mark::Decide);

@@ -210,6 +210,59 @@ inline void decide(int stage,const Sums* sums,int count,const Policy& policy,con
     made.turn[stage]=std::sqrt(std::max(0.,turn/count));
 }
 
+// Full T=1 softmax, natural logs. Common continuous uniform in vocabulary
+// order: matching draws occupy the intersection of each pair of CDF bins.
+struct Contrast { double base, alt, kl, tv, different; };
+inline Contrast compare(const std::vector<float>& base,const std::vector<float>& alt,size_t observed) {
+    if(observed>=base.size() || base.size()!=alt.size()) throw std::runtime_error("invalid KL pair");
+    const double a=*std::max_element(base.begin(),base.end());
+    const double b=*std::max_element(alt.begin(),alt.end());
+    double z=0, w=0, total=0;
+    for(size_t i=0;i<base.size();++i) {
+        const double x=base[i]-a, y=alt[i]-b, p=std::exp(x);
+        z+=p;
+        w+=std::exp(y);
+        total+=p*(x-y);
+    }
+    const double kl=total/z+std::log(w/z);
+    if(!std::isfinite(kl) || kl< -1e-10) throw std::runtime_error("invalid KL");
+    double u=0, v=0, tv=0, same=0;
+    for(size_t i=0;i<base.size();++i) {
+        const double left=std::max(u/z,v/w);
+        const double p=std::exp(base[i]-a), q=std::exp(alt[i]-b);
+        u+=p;
+        v+=q;
+        tv+=std::fabs(p/z-q/w);
+        same+=std::max(0.,std::min(u/z,v/w)-left);
+    }
+    return {base[observed]-a-std::log(z),alt[observed]-b-std::log(w),std::max(0.,kl),
+            std::min(1.,tv/2),std::clamp(1-same,0.,1.)};
+}
+
+// State-test only. Store the common history once, including each observed
+// continuation. Plan changes and RAM restores must not rewind this block.
+class ReferenceBlock {
+    std::vector<int> path;
+    std::vector<std::vector<float>> rows;
+public:
+    bool record(size_t slot,const std::vector<int>& ids,int observed,std::vector<float> scores) {
+        if(slot>=64 || ids.empty() || size_t(observed)>=scores.size()) return false;
+        if(slot==0) {
+            rows.clear();
+            path=ids;
+        } else if(slot!=rows.size() || path!=ids || rows.front().size()!=scores.size()) return false;
+        path.push_back(observed);
+        rows.push_back(std::move(scores));
+        return true;
+    }
+    bool check(size_t slot,const std::vector<int>& ids,const std::vector<float>& scores,Contrast& out) const {
+        if(slot>=rows.size() || ids.size()!=path.size()-rows.size()+slot ||
+           !std::equal(ids.begin(),ids.end(),path.begin())) return false;
+        out=compare(rows[slot],scores,path[ids.size()]);
+        return true;
+    }
+};
+
 struct Control {
     Policy policy;
     Markers markers;
@@ -220,22 +273,8 @@ struct Control {
     uint64_t applied=0;
     std::vector<float> reference;
     std::vector<int> reference_ids;
-    // Compare the actual untruncated T=1 target distributions. No sampled
-    // token or hidden text is returned, and the head owner never changes.
     static double kl(const std::vector<float>& base,const std::vector<float>& other) {
-        if(base.empty() || base.size()!=other.size()) throw std::runtime_error("invalid KL pair");
-        const double a=*std::max_element(base.begin(),base.end());
-        const double b=*std::max_element(other.begin(),other.end());
-        double z=0, w=0, total=0;
-        for(size_t i=0;i<base.size();++i) {
-            const double x=base[i]-a, y=other[i]-b, p=std::exp(x);
-            z+=p;
-            w+=std::exp(y);
-            total+=p*(x-y);
-        }
-        const double value=total/z+std::log(w/z);
-        if(!std::isfinite(value) || value< -1e-10) throw std::runtime_error("invalid KL");
-        return std::max(0.,value);
+        return compare(base,other,0).kl;
     }
     Control(Policy p,Markers m): policy(std::move(p)),markers(m) {}
     // The caller first rewinds the live prefix to diverge(plan,next).

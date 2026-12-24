@@ -66,6 +66,7 @@ void serve(Session& session) {
     std::cout<<std::endl;
     std::string line;
     Tokens pending;
+    evidence::ReferenceBlock block;
     bool prompt_ready=false;
     bool args_saved=false; // one argument checkpoint per reply
     int reused=0;
@@ -210,13 +211,34 @@ void serve(Session& session) {
             std::cout<<text<<std::endl;
             continue;
         }
-        if (state_test && session.recall && (cmd=="EF" || cmd=="EK") &&
-            end(in) && pending.empty() && prompt_ready && !session.tokens.empty()) {
+        // EB slot observed: slot zero replaces the block. EC slot: compare
+        // at the identical prefix, without sampling or changing score ownership.
+        if (state_test && session.recall && (cmd=="EF" || cmd=="EK" || cmd=="EB" || cmd=="EC") &&
+            pending.empty() && prompt_ready && !session.tokens.empty()) {
+            size_t slot=0;
+            int observed=0;
+            if(((cmd=="EB" || cmd=="EC") && !number(in,slot)) ||
+               (cmd=="EB" && !number(in,observed)) || !end(in)) {
+                std::cout<<"ERR evidence arguments"<<std::endl;
+                continue;
+            }
             auto& e=*session.recall;
             std::vector<float> z(vocab);
             if(session.device_winner>=0) session.split->gather(z.data());
             else z=session.scores;
-            if(cmd=="EF") {
+            if(cmd=="EB") {
+                const bool ok=block.record(slot,session.tokens,observed,std::move(z));
+                std::cout<<(ok ? "OK" : "ERR evidence block")<<std::endl;
+            } else if(cmd=="EC") {
+                evidence::Contrast c;
+                if(!block.check(slot,session.tokens,z,c)) std::cout<<"ERR evidence prefix"<<std::endl;
+                else {
+                    char text[160];
+                    std::snprintf(text,sizeof(text),"EC %.17g %.17g %.17g %.17g %.17g",
+                                  c.base,c.alt,c.kl,c.tv,c.different);
+                    std::cout<<text<<std::endl;
+                }
+            } else if(cmd=="EF") {
                 e.reference_ids=session.tokens;
                 e.reference.swap(z);
                 std::cout<<"OK"<<std::endl;
