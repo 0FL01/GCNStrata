@@ -644,6 +644,33 @@ class Commands(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, 'IDs changed'):
             self.run_quiet(option.capture_command)
 
+    def test_state_only_uses_the_centered_direction_not_a_zero_offset(self):
+        self.run_quiet(option.capture_command)
+        rows = credit.read_lines(self.args.out)
+        def fixture(vary):
+            for i, row in enumerate(rows):
+                for o in row['options']:
+                    o['x'] = struct.pack('>f', 8.0 + i * vary).hex() * option.WIDTH
+                    o['sign'] = 1 if not i or o['turn'] else -1
+            credit.save(self.args.out, b''.join(credit.canonical(row) + b'\n' for row in rows))
+        args = SimpleNamespace(options=self.args.out, out=str(self.root / 'candidate'), draws=19)
+        fixture(True)
+        base = self.run_quiet(option.fit_command, args)[-1]
+        self.assertEqual(base['executed_kind'], 'joint')
+        args.state_only = True
+        held = self.run_quiet(option.fit_command, args)[-1]
+        self.assertEqual(held['executed_kind'], 'state')
+        self.assertEqual(held['options_sha256'], base['options_sha256'])
+        candidate = json.loads(credit.read_private(args.out))
+        logit = option.Logit(candidate['offset'], candidate['limit'], candidate['v'])
+        self.assertNotEqual(logit.offset, 0)
+        self.assertAlmostEqual(option.score(logit, [8.5] * option.WIDTH), 0)
+        self.assertLess(option.score(logit, [9] * option.WIDTH), 0)
+        self.assertGreater(option.score(logit, [8] * option.WIDTH), 0)
+        fixture(False)
+        with self.assertRaisesRegex(SystemExit, 'no conditional direction'):
+            self.run_quiet(option.fit_command, args)
+
     def export(self, salt, strength=0.5):
         (self.root / 'base').write_bytes(option.pack(strength, salt))
         return self.run_quiet(option.export_command, SimpleNamespace(

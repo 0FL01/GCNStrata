@@ -12,6 +12,7 @@ gradient for all 3073 parameters. No engine derivative or token score is used.
   $C capture --rollouts train.jsonl --model H5.gguf --policies policies/ \\
              --engine ./native/strata-nemo --steer axis.bin --out options.jsonl
   $C fit     --options options.jsonl --out candidate.json
+  $C fit     --options options.jsonl --out centered.json --state-only
   $C export  --candidate candidate.json --base policies/SHA.option --out arms/
 
 Rollouts use credit.py's schema and reward. "policy" is the SHA-256 of the file
@@ -43,7 +44,11 @@ and statistics only. The candidate is a stochastic policy per thought. Its
 deterministic mean per token is a different, untested controller.
 
 In the fit report, "executed" describes the policy in the candidate: the joint
-policy of policies_from() on all rows. Its numbers are in-sample. v is a sum of
+policy of policies_from() by default. --state-only excludes the global shift
+before scaling the state component to the same KL and RMS limits. Its raw
+coordinate offset is still needed for centering; the mean probability may
+still differ from 1/2. Neither export changes the evidence test. The executed
+numbers are in-sample. v is a sum of
 at most one direction per training action, in 3072 dimensions, so they say
 nothing about quality. "conditioning" estimates first-order alignment using the same construction on
 projects held out of the fit, with a constant shift separated from
@@ -611,8 +616,12 @@ def fit_command(args):
             need(o['sign'] in (1, -1) and all(map(math.isfinite, o['x'])), 'invalid option')
             need(o.get('propensity', 0.5) == 0.5, f'{label(row)}: actions of a learned policy have another score')
     _, _, report = fit(rows, args.draws)
-    logit, stats = policies_from(rows)['joint']
+    kind = 'state' if getattr(args, 'state_only', False) else 'joint'
+    logit, stats = policies_from(rows)[kind]
+    if kind == 'state':
+        need(logit.limit > 0 and any(logit.v), 'no conditional direction to export')
     constant, spread = matched(rows, logit)
+    report['executed_kind'] = kind
     report.update(executed=stats | spread | dict(constant=constant), conditioning=conditioning(rows),
                   options_sha256=credit.sha(Path(args.options).read_bytes()), identity=rows[0]['identity'])
     credit.save(args.out, credit.canonical(dict(
@@ -653,6 +662,7 @@ def main():
         for key in keys:
             p.add_argument('--' + key, required=True)
         if name == 'fit':
+            p.add_argument('--state-only', action='store_true', help='omit the unconditional write shift')
             p.add_argument('--draws', type=int, default=999, help='sign redraws for the cross-project null')
     args = parser.parse_args()
     globals()[args.command + '_command'](args)
