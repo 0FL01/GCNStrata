@@ -41,9 +41,11 @@ bool number(std::istringstream& in, T& value) {
 #include "../ram_cache.hpp"
 #include "../command_input.hpp"
 #include "sharpen.hpp"
+#include "thought_mean.hpp"
 void serve(Session& session) {
     RamCache ram(session);
     d12::Sharpen sharp;
+    ThoughtMean mean;
     // A D10 binary ignores unknown environment options. Require the exact
     // profile handshake so a mismatched release cannot silently serve stock.
     if(mi50_plan() && (!session.split || !session.split->unit))
@@ -73,6 +75,8 @@ void serve(Session& session) {
     while (input.line(line,[&]{ram.maintain();})) {
         std::istringstream in(line); std::string cmd; in>>cmd;
         if (cmd=="Q" && end(in)) break;
+        // Any other command, valid or not, may end or replace the measured prompt.
+        if (cmd!="C" && cmd!="S" && cmd!="M" && cmd!="D" && cmd!="J" && cmd!="SW" && cmd!="U") mean.clear();
         if (session.split && (cmd=="P" || cmd=="K" || cmd=="X" || cmd=="N" || cmd=="R" || cmd=="SL"))
             session.split->anticipate=false;
         if(session.profile==Profile::T2Think) {
@@ -167,6 +171,16 @@ void serve(Session& session) {
             std::cout<<session.state_digest(true)<<std::endl;
             continue;
         }
+        // U lo hi: print the last prompt's mean, then arm rows [lo,hi) for the next ones.
+        // U 0 0 stops. A rejected U also disarms.
+        if (state_test && cmd=="U" && session.profile==Profile::Off) {
+            int lo=0,hi=0;
+            const bool ok=pending.empty() && number(in,lo) && number(in,hi) && end(in) &&
+                lo>=0 && hi<session.ctx && (lo<hi || (!lo && !hi));
+            if (ok) mean.print(std::cout);
+            mean.arm(ok?lo:0,ok?hi:0);
+            if (ok) continue;
+        }
         // K keep crc32 adler32 [ids...]: the prompt is the first `keep` tokens
         // of the engine's own list plus the given suffix. Both checksums of the
         // kept prefix must match, else STALE <tokens> and the adapter resends P.
@@ -201,6 +215,7 @@ void serve(Session& session) {
                 prompt_ready=false;
                 args_saved=false;
                 reused=ram.begin(ids);
+                mean.begin(reused,int(ids.size()));
                 ram.completed=0; // partial P/C and X never imply generated output
                 replay_ms=0;
                 session.anchors.clear();
@@ -233,8 +248,11 @@ void serve(Session& session) {
         }
         if (cmd=="C" && end(in) && !pending.empty()) {
             auto start=snapshot::Clock::now();
+            const int base=int(session.tokens.size());
             bool finished=session.advance(pending);
             replay_ms+=1000*snapshot::elapsed(start);
+            // One forward at most, every stage idle: its stage-0 handoff is still at pinned.
+            if (mean.hi) mean.read(session.pinned,base,int(session.tokens.size())-base,finished);
             if (finished) {
                 ram.completed=int(pending.size());
                 prompt_ready=true;

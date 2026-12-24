@@ -150,6 +150,8 @@ class Engine:
             reply = bytearray()
             # M can contain twelve 64-bit counters; other replies are short.
             limit = 256 if command == b'M\n' else 128
+            if command.startswith(b'U ') and self.profile == 'off' and os.getenv('NEMO_STATE_TEST') == '1':
+                limit = 32 * 9217  # isolated measurement of the 9216-wide handoff
             while True:
                 wait()
                 chunk = os.read(fd, limit - len(reply))
