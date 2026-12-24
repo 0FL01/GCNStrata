@@ -42,6 +42,53 @@ __device__ __forceinline__ unsigned e4m3(float x) {
     return ((u >> 24) & 128u) | min(mag,126u);
 }
 
+// The byte as binary16 with exponent bias increased by eight, including
+// subnormals: the E4M3 value is 256 times the result.
+__device__ __forceinline__ _Float16 e4m3_half(unsigned b) {
+    unsigned short bits = ((b&128u)<<8) | ((b&127u)<<7);
+    _Float16 h;
+    __builtin_memcpy(&h,&bits,2);
+    return h;
+}
+
+// ceil(log2(peak/448)) by comparing mantissas against 1.75.
+__device__ __forceinline__ int e4m3_exp(float peak) {
+    const unsigned u = __float_as_uint(peak);
+    return int(u>>23)-127-8 + ((u&0x7fffffu)>0x600000u);
+}
+
+// LAB BUILD ONLY: upstream dsa.fp8_indexer. Selection sees E4M3FN index K
+// (per row) and Q (per head), rounded from FP32 and dequantized in place.
+// Storage stays FP16 K / FP32 Q. False restores the unquantized indexer.
+constexpr bool index_fp8 = true;
+
+// One wave owns a 128-channel group, two channels per lane.
+__device__ __forceinline__ void index_round(float& a, float& c) {
+    float peak = fmaxf(fmaxf(fabsf(a),fabsf(c)),1e-10f);
+#pragma unroll
+    for (int j=32; j; j/=2) peak = fmaxf(peak,__shfl_xor(peak,j,64));
+    const int exp = e4m3_exp(peak);
+    const float inv = __uint_as_float(unsigned(127-exp)<<23);
+    const float scale = __uint_as_float(unsigned(127+8+exp)<<23);
+    a = float(e4m3_half(e4m3(a*inv)))*scale;
+    c = float(e4m3_half(e4m3(c*inv)))*scale;
+}
+
+// Shared by store and index_front. Round before the FP16 conversion.
+__device__ __forceinline__ void pack_key(float* out, float a, float c) {
+    if constexpr (index_fp8) index_round(a,c);
+    pack(out,a,c);
+}
+
+// One CTA per head of FP32 index Q.
+__global__ void __launch_bounds__(64) round_query(float* q) {
+    q += blockIdx.x*idim + 2*threadIdx.x;
+    float a = q[0], c = q[1];
+    index_round(a,c);
+    q[0] = a;
+    q[1] = c;
+}
+
 using KV4 = float __attribute__((ext_vector_type(4)));
 template<bool compressed>
 __device__ __forceinline__ KV4 read_kv(const float* cache, int row, int channel) {
@@ -53,12 +100,7 @@ __device__ __forceinline__ KV4 read_kv(const float* cache, int row, int channel)
     KV4 result;
 #pragma unroll
     for (int j=0; j<4; ++j) {
-        unsigned b = (word>>(8*j))&255u;
-        // Binary16 with exponent bias increased by eight, including subnormals.
-        unsigned short bits = ((b&128u)<<8) | ((b&127u)<<7);
-        _Float16 h;
-        __builtin_memcpy(&h,&bits,2);
-        result[j] = float(h)*(256.f*scale);
+        result[j] = float(e4m3_half((word>>(8*j))&255u))*(256.f*scale);
     }
     return result;
 }
@@ -75,10 +117,7 @@ __global__ void store(const float* k, const float* v, const float* raw, const fl
             float peak = fmaxf(fabsf(src[0]),fabsf(src[1]));
 #pragma unroll
             for (int j=32; j; j/=2) peak = fmaxf(peak,__shfl_xor(peak,j,64));
-            // ceil_pow2(peak/448) by comparing mantissas against 1.75.
-            int exp = int(__float_as_uint(peak)>>23)-127-8;
-            exp += (__float_as_uint(peak)&0x7fffffu)>0x600000u;
-            exp = max(-126,exp);
+            const int exp = max(-126,e4m3_exp(peak));
             float scale = peak ? __uint_as_float(unsigned(exp+127)<<23) : 0.f;
             float inv = peak ? __uint_as_float(unsigned(127-exp)<<23) : 0.f;
             unsigned short pair = e4m3(src[0]*inv) | (e4m3(src[1]*inv)<<8);
@@ -95,7 +134,7 @@ __global__ void store(const float* k, const float* v, const float* raw, const fl
     a -= mean;
     c -= mean;
     const float inv = rsqrtf(sum<64>(a*a + c*c) / idim + 1e-6f);
-    pack(index + blockIdx.y * index_stride + lane * pair_slots, a * inv * w[i] + b[i], c * inv * w[i+1] + b[i+1]);
+    pack_key(index + blockIdx.y * index_stride + lane * pair_slots, a * inv * w[i] + b[i], c * inv * w[i+1] + b[i+1]);
 }
 
 __device__ __forceinline__ float sum256(float x, float* shared) {
@@ -839,13 +878,16 @@ struct BasicDSA {
 
     // One radix/compaction launch sequence for the entire sparse suffix.
     // Each row has its own causal length, threshold and position-stable ties.
-    static void select_rows(const float* index, const float* iq, const float* iw,
+    // Every decode, prefill and MTP query passes here; iq is rounded in place
+    // (idempotent), so no producer or scorer needs its own quantizer.
+    static void select_rows(const float* index, float* iq, const float* iw,
                             unsigned* keys, unsigned* hist, unsigned* state, int* selected,
                             int first, int rows, hipStream_t s,
                             bool decode = true) {
         using namespace dsa_detail;
         const int last = first + rows - 1;
         const int pitch = (last+31)/32 * 32;
+        if constexpr (index_fp8) round_query<<<rows*ih,64,0,s>>>(iq);
         if (decode && rows == 1 && last > 16384) {
             score_long<<<(last+15)/16,128,0,s>>>(index,iq,iw,keys,hist,last);
             if (last <= 131072) select_long<2>(keys,last,hist,state,selected,s);

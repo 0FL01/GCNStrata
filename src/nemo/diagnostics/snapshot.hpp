@@ -32,7 +32,7 @@ struct Header {
 };
 std::string layout(Session& s) {
     std::ostringstream o;
-    o<<"gfx906:E4M3/128:fp16-index:fp16-mtp:"<<s.chunk<<':'<<s.micro<<':'<<s.pipe_tail;
+    o<<"gfx906:E4M3/128:"<<(dsa_detail::index_fp8?"e4m3-index":"fp16-index")<<":fp16-mtp:"<<s.chunk<<':'<<s.micro<<':'<<s.pipe_tail;
     for(int cut:cuts) o<<':'<<cut;
     for(auto& stage:s.stages) for(auto& b:stage->blocks){
         o<<'/'<<b->l.prefix;

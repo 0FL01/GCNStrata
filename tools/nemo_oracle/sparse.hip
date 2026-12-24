@@ -72,6 +72,73 @@ void index_query_parity() {
     std::puts("MI50 index query matches prefill");
 }
 
+// Upstream rule in host doubles: 2^ceil(log2(max(1e-10,amax)/448)), clamp to
+// +/-448, nearest-even E4M3 (three fraction bits, subnormal spacing 2^-9).
+void reference_fp8(const float* x, float* y) {
+    double peak = 1e-10;
+    for (int j=0; j<idim; ++j) peak = std::max(peak, std::abs(double(x[j])));
+    const double scale = std::exp2(std::ceil(std::log2(peak/448)));
+    for (int j=0; j<idim; ++j) {
+        const double v = std::min(448., std::max(-448., x[j]/scale));
+        int e;
+        (void)std::frexp(v, &e);
+        const double step = std::ldexp(1., std::max(e-4,-9));
+        y[j] = float(std::nearbyint(v/step)*step*scale);
+    }
+}
+
+// Q goes through the production selection entry; K through both writers.
+// Zero K projections make the affine norm return its bias, our FP32 input.
+void index_fp8_oracle() {
+    if constexpr (!index_fp8) return;
+    constexpr int width = 3072, rows = 2, groups = rows*ih, first = top+1, last = first+rows-1;
+    const float peaks[groups] = {1.75f, std::nextafter(1.75f,2.f), 448.f, 3.1f, .01f, 1e-12f, 0.f, 6.f};
+    std::mt19937 rng(906);
+    std::vector<float> x(groups*idim), expected(x.size()), got(x.size());
+    for (int g=0; g<groups; ++g) {
+        for (int j=0; j<idim; ++j) x[g*idim+j] = peaks[g]*(float(int(rng()>>8)-8388608)/8388608.f);
+        x[g*idim+17] = -peaks[g];
+    }
+    // Scale 1/64: ties to even in the normal and subnormal ranges, and the
+    // carry from the largest subnormal midpoint into the first normal.
+    const float ties[] = {17, -19, 1.f/1024, -3.f/1024, 15.f/1024};
+    for (int j=0; j<5; ++j) x[(groups-1)*idim+j] = ties[j]/64;
+    for (int g=0; g<groups; ++g) reference_fp8(x.data()+g*idim, expected.data()+g*idim);
+
+    Device dev;
+    auto* zeros = dev.upload(std::vector<float>(last*index_stride));
+    auto* q = dev.upload(x);
+    nemo::DSA::select_rows(zeros, q, zeros, dev.alloc<unsigned>(rows*((last+31)/32*32)),
+        dev.alloc<unsigned>(rows*65536), dev.alloc<unsigned>(2*rows), dev.alloc<int>(rows*top),
+        first, rows, nullptr, false);
+    HIP_OK(hipGetLastError());
+    HIP_OK(hipMemcpy(got.data(), q, got.size()*sizeof(float), hipMemcpyDeviceToHost));
+    if (got != expected) throw std::runtime_error("index Q E4M3 mismatch");
+
+    auto* weights = dev.upload(std::vector<unsigned char>(ih*idim*(width/32)*34));
+    auto* ones = dev.upload(std::vector<float>(width, 1.f));
+    auto* bias = dev.upload(x);
+    auto* cache = dev.alloc<float>(kv_stride);
+    auto* raw = dev.alloc<float>(idim);
+    auto* iq = dev.alloc<float>(ih*idim);
+    auto* iw = dev.alloc<float>(ih);
+    auto* counter = dev.upload(std::vector<unsigned>(1));
+    float* index[] = {dev.alloc<float>(index_stride), dev.alloc<float>(index_stride)};
+    for (int g=0; g<groups; ++g) {
+        store<false><<<dim3(5,1),64>>>(zeros, zeros, zeros, ones, bias+g*idim, cache, index[0]);
+        index_front<<<front_blocks,512>>>(weights, weights, weights, zeros, ones, zeros,
+                                          ones, bias+g*idim, raw, iq, iw, index[1], counter);
+        HIP_OK(hipGetLastError());
+        for (auto* row : index) {
+            Element k[idim];
+            HIP_OK(hipMemcpy(k, row, sizeof(k), hipMemcpyDeviceToHost));
+            for (int j=0; j<idim; ++j)
+                if (k[j] != Element(expected[g*idim+j])) throw std::runtime_error("index K E4M3 mismatch");
+        }
+    }
+    std::puts("index Q/K match upstream E4M3 rule");
+}
+
 std::vector<int> reference_ids(int n, const Element* index, const float* iq, const float* iw) {
     std::vector<double> score(n);
     std::vector<int> ids(n);
@@ -326,6 +393,7 @@ template<int rows, int last> void benchmark() {
 
 int main(int argc, char** argv) try {
     index_query_parity();
+    index_fp8_oracle();
     if (argc == 2 && std::string(argv[1]) == "--index") return 0;
     for (int first : {2047, 65535, 349998, 499998}) {
         probe<true>(first, first == 2047 ? 2 : 0);
