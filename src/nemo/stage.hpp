@@ -146,11 +146,30 @@ struct Stage {
             first_out=global.alloc(tile_rows*width);
         }
     }
+    // t2-brief only (brief.hpp): the rows of the current tile, for this stage's DSA blocks.
+    brief::Focus focus;
+    bool focused=false;
+    void configure_brief() {
+        select();
+        int found=0;
+        for(auto& b:blocks) if(b->dsa && brief::covers(b->idx)) {
+            b->dsa->prior=b->l.alloc(tile_rows);
+            b->dsa->focus=&focus;
+            ++found;
+        }
+        if(found!=2) throw std::runtime_error("missing brief block"); // named in the recipe
+        focused=true;
+    }
     // A counterfactual shortcut uses the same block-12 router and experts
     // before the primary overwrites their scratch. No additional GDP write.
     // Only split this block: downstream DSA still receives the whole tile.
-    int adapt(const int* tokens,int pos,int n,int age) {
+    // opening belongs to the parent of the first row like age, and leaves as the last row's.
+    int adapt(const int* tokens,int pos,int n,int age,brief::Opening* opening) {
         const auto& controls=global.model.think;
+        if(focused) {
+            if(!opening) throw std::runtime_error("missing opening brief");
+            focus.mark(controls,global.model.opening,*opening,tokens,pos,n,age);
+        }
         auto& b=*blocks.front();
         auto& moe=*b.moe;
         for(int t=0;t<n;) {
@@ -230,14 +249,15 @@ struct Stage {
     }
     // Transfer only three 3072-wide vectors per edge. Pinned bounce buffers
     // avoid depending on P2P access across the host's two PCIe switches.
-    int step(const int* tokens, int pos, int n, float* input, float* output, bool last, int thinking=0) {
+    int step(const int* tokens, int pos, int n, float* input, float* output, bool last, int thinking=0,
+             brief::Opening* opening=nullptr) {
         auto s=stream;
         if (!device) {
             embed(tokens,n);
             visual.overlay(r,pos,n,3,s);
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"embed",-1,r+t*wide,wide,s);
         } else move_rows(r,input,size_t(n)*wide,hipMemcpyHostToDevice,s);
-        if(direction) thinking=adapt(tokens,pos,n,thinking);
+        if(direction) thinking=adapt(tokens,pos,n,thinking,opening);
         else for (auto& b : blocks) b->run(r,pos,n,s,n==1 ? fork.get() : nullptr,n==1 ? fused() : nullptr);
         flush(r,pending,s);
         if (device!=3) move_rows(output,r,size_t(n)*wide,hipMemcpyDeviceToHost,s);

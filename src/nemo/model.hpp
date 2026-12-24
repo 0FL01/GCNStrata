@@ -2,6 +2,7 @@
 
 #include "strata/artifact/gguf_reader.hpp"
 #include "architecture.hpp"
+#include "brief.hpp"
 #include <variant>
 
 namespace nemo {
@@ -21,13 +22,16 @@ struct ThinkTokens {
 // Single-file MC Fidelity preview. Pin the directory contract, not the weight contents.
 struct Model {
     ThinkTokens think;
+    brief::Controls opening; // t2-brief only
     explicit Model(const char* path) : file_(path) {
         Header h{file_.base};
         if (h.read<uint32_t>() != 0x46554747 || h.read<uint32_t>() != 3)
             throw std::runtime_error("Nemo: expected GGUF v3");
         const auto count = h.read<uint64_t>();
         if (count != 1139) throw std::runtime_error("Nemo: expected 1139 tensors");
-        metadata(h, ascii_, args_, inst_, tool_, think);
+        metadata(h, ascii_, args_, inst_, tool_, think, opening);
+        opening.inst_end = inst_;
+        opening.tool_end = tool_;
         directory(h, count);
         validate_shapes();
     }
@@ -115,7 +119,7 @@ private:
         }
         return true;
     }
-    static void metadata(Header& h, std::vector<uint8_t>& ascii, int& args, int& inst, int& tool, ThinkTokens& think) {
+    static void metadata(Header& h, std::vector<uint8_t>& ascii, int& args, int& inst, int& tool, ThinkTokens& think, brief::Controls& opening) {
         using Type = strata::MetaType;
         struct Strings { uint64_t count; };
         using Value = std::variant<uint32_t, float, std::string_view, Strings>;
@@ -197,6 +201,9 @@ private:
                     if (tokens && j < 1000 && text == "[/THINK]") think.close = int(j);
                     if (tokens && j < 1000 && text == "[TOOL_CALLS]") think.tools = int(j);
                     if (tokens && j < 1000 && text == "[ARGS]") args = int(j);
+                    if (tokens && j < 1000 && text == "[SYSTEM_PROMPT]") opening.system = int(j);
+                    if (tokens && j < 1000 && text == "[/SYSTEM_PROMPT]") opening.system_end = int(j);
+                    if (tokens && j < 1000 && text == "[INST]") opening.inst = int(j);
                 }
             }
             if (!ok) throw std::runtime_error("Nemo: incompatible " + std::string(key));

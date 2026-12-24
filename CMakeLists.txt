@@ -64,7 +64,7 @@ endif()
 
 if(STRATA_BUILD_TESTS)
   enable_testing()
-  foreach(t nemo_sampling_test nemo_ram_cache nemo_ram_radix nemo_unit_draw nemo_mx_planes)
+  foreach(t nemo_sampling_test nemo_ram_cache nemo_ram_radix nemo_unit_draw nemo_mx_planes nemo_brief)
     add_executable(${t} tests/${t}.cpp)
     target_compile_features(${t} PRIVATE cxx_std_17)
     target_compile_options(${t} PRIVATE -UNDEBUG)

@@ -2,9 +2,10 @@
 
 // Included inside nemo::dsa_detail. Only sparse rows: all tiles
 // are full, and merge consumes the same per-head partials as attend<true>.
-template<bool compressed>
-__global__ __launch_bounds__(64) void attend_mqa(const float* q, const float* cache,
-                                                 const int* ids, float* partial) {
+// weighted (t2-brief) adds this query's prior to the logits of its brief rows.
+template<bool compressed, bool weighted>
+__device__ __forceinline__ void attend_tile(const float* q, const float* cache, const int* ids, float* partial,
+                                            const brief::Rows& opening, const float* prior) {
     constexpr int group = 4;
     static_assert(heads % group == 0 && dim == 256 && tile == 32 && top % tile == 0 && top > tile);
     constexpr int tiles = top/tile, rounds = tile/4;
@@ -37,6 +38,7 @@ __global__ __launch_bounds__(64) void attend_mqa(const float* q, const float* ca
 #pragma unroll
         for (int h = 0; h < group; ++h) {
             p[r][h] = sum<16>(dot[h]) * 0.0625f;
+            if constexpr (weighted) p[r][h] += opening.has(offsets[r]) ? prior[row] : 0.f;
             mx[h] = fmaxf(mx[h], p[r][h]);
         }
     }
@@ -85,4 +87,26 @@ __global__ __launch_bounds__(64) void attend_mqa(const float* q, const float* ca
             }
         }
     }
+}
+
+template<bool compressed>
+__global__ __launch_bounds__(64) void attend_mqa(const float* q, const float* cache,
+                                                 const int* ids, float* partial) {
+    attend_tile<compressed,false>(q, cache, ids, partial, {}, nullptr);
+}
+
+// t2-brief: the prior of each query from its own selection, one wave per query.
+__global__ __launch_bounds__(64) void brief_prior(const int* ids, brief::Rows opening, float* prior) {
+    ids += blockIdx.x*top;
+    int kept = 0;
+    for (int i = threadIdx.x; i < top; i += 64) kept += opening.has(ids[i]);
+#pragma unroll
+    for (int i = 32; i; i >>= 1) kept += __shfl_xor(kept, i, 64);
+    if (!threadIdx.x) prior[blockIdx.x] = brief::prior(kept, top);
+}
+
+template<bool compressed>
+__global__ __launch_bounds__(64) void attend_brief(const float* q, const float* cache, const int* ids, float* partial,
+                                                   brief::Rows opening, const float* prior) {
+    attend_tile<compressed,true>(q, cache, ids, partial, opening, prior);
 }

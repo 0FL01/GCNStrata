@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import mock_open, patch
 
 from serve.nemo import __main__ as service
-from serve.nemo.engine import Engine, EngineError, H5_SHA256, STEERING_SHA256
+from serve.nemo.engine import BRIEF, Engine, EngineError, H5_SHA256, STEERING_SHA256
 
 
 class DecodePlanTests(unittest.TestCase):
@@ -79,6 +79,24 @@ class DecodePlanTests(unittest.TestCase):
             self.assertEqual(server.health()['decode_plan'], 'mi50')
             self.assertEqual(server.health()['weight_layout'], 'h5mx1')
             self.assertEqual(server.metrics()['engine']['decode_plan'], 'mi50')
+
+    def test_brief_is_a_separate_identity(self):
+        options = dict(steering='/vector', decode_plan='mi50')
+        engine, env = self.start(f'READY t2-brief mi50 h5mx1 {BRIEF}\n', profile='t2-brief', **options)
+        self.assertEqual(env['NEMO_PROFILE'], 't2-brief')
+        self.assertEqual(engine.identity['brief_recipe'], BRIEF)
+        plain, _ = self.start('READY t2 mi50 h5mx1\n', profile='t2', **options)
+        self.assertNotIn('brief_recipe', plain.identity)
+        for e in (engine, plain):
+            with patch.object(e, '_replace_binding'):
+                self.assertTrue(e.bind_space(bytes(32)))
+        self.assertNotEqual(engine._space, plain._space)
+        for reply in ('READY t2-brief mi50 h5mx1\n', f'READY t2-brief mi50 h5mx1 {BRIEF}0\n', f'READY t2 mi50 h5mx1 {BRIEF}\n'):
+            with self.subTest(reply=reply), self.assertRaises(EngineError):
+                self.start(reply, profile='t2-brief', **options)
+        with patch.object(service, 'verify_inputs'):
+            args = self.config(profile='t2-brief', steering='/vector', decode_plan='mi50', ram_cache_mib=32768)
+        self.assertEqual(args.profile, 't2-brief')
 
     def test_exact_handshake(self):
         for reply in ('READY mi50\n', 'READY mi50 h5mx2\n', 'READY\n', 'READY off mi50\n', 'READY MI50\n', 'READY mi50 \n'):

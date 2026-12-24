@@ -747,6 +747,9 @@ struct BasicDSA {
     unsigned *keys, *hist, *state;
     int* selected;
     float* work;
+    // t2-brief only, set by Stage::configure_brief; null is T2. prior has one float per tile row.
+    const brief::Focus* focus = nullptr;
+    float* prior = nullptr;
     static constexpr int work_slots = 32000000;
 
     explicit BasicDSA(Layer& l) {
@@ -829,7 +832,8 @@ struct BasicDSA {
         if (n > top) {
             // Single-query sparse tiles are full too. Reuse each K/V gather
             // across the same group of heads as batched prefill.
-            attend_rows(q, cache, selected, o, n, 1, partial, heads*(top/tile)*stride, s);
+            attend_rows(q, cache, selected, o, n, 1, partial, heads*(top/tile)*stride, s,
+                        focus && !focus->runs.empty() ? &focus->rows : nullptr, prior);
         } else {
             attend<false,compressed><<<dim3(tiles,heads),64,0,s>>>(q, cache, count, partial, o);
             if (tiles > 1) merge<<<heads,256,0,s>>>(partial, tiles, o, count);
@@ -887,8 +891,10 @@ struct BasicDSA {
 
     // Split only partials when possible: at 8-16K all 128 rows can share
     // a selection pass even though their attention partials exceed 32M.
+    // opening, if any, puts the t2-brief prior on all of these sparse rows.
     static void attend_rows(const float* q, const float* cache, const int* ids, float* out,
-                            int first, int rows, float* parts, int available, hipStream_t s) {
+                            int first, int rows, float* parts, int available, hipStream_t s,
+                            const brief::Rows* opening = nullptr, float* prior = nullptr) {
         using namespace dsa_detail;
         const int longest = ids ? top : first+rows-1;
         const int cap = available / (heads * ((longest+tile-1)/tile) * stride);
@@ -900,7 +906,10 @@ struct BasicDSA {
             const float* query = q + r*heads*dim;
             const int* selected = ids ? ids+r*top : nullptr;
             float* dst = out + r*heads*dim;
-            if (selected)
+            if (selected && opening) {
+                brief_prior<<<size,64,0,s>>>(selected, *opening, prior);
+                attend_brief<compressed><<<dim3(heads/4,tiles,size),64,0,s>>>(query, cache, selected, parts, *opening, prior);
+            } else if (selected)
                 attend_mqa<compressed><<<dim3(heads/4,tiles,size),64,0,s>>>(query, cache, selected, parts);
             else
                 attend<true,compressed><<<dim3(heads,size,tiles),64,0,s>>>(query, cache, count, parts, dst);
@@ -951,8 +960,14 @@ struct BasicDSA {
                 auto* bins_out = scores + rows*pitch;
                 select_rows(index, biq + (r-dense)*ih*idim, biw + (r-dense)*ih,
                             scores, bins_out, bins_out + rows*bins, ids, pos+r+1, rows, s, false);
-                attend_rows(bq + r*heads*dim, cache, ids, bo + r*heads*dim,
-                            pos+r+1, rows, parts, available - rows*top, s);
+                // One call, unless the t2-brief prior covers only some of the rows.
+                for (int at = r; at < r+rows;) {
+                    bool on = false;
+                    const int end = focus ? focus->stretch(at, r+rows, on).to : r+rows;
+                    attend_rows(bq + at*heads*dim, cache, ids + (at-r)*top, bo + at*heads*dim,
+                                pos+at+1, end-at, parts, available - rows*top, s, on ? &focus->rows : nullptr, prior);
+                    at = end;
+                }
             }
         }
         q8_batch(wo, bo, y, heads*dim, 3072, n, s);

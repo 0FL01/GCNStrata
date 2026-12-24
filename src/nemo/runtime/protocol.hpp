@@ -60,6 +60,7 @@ void serve(Session& session) {
     std::cout<<"READY";
     if(session.profile!=Profile::Off) std::cout<<' '<<std::getenv("NEMO_PROFILE");
     if(mi50_plan()) std::cout<<" mi50 h5mx1";
+    if(session.profile==Profile::T2Brief) std::cout<<' '<<brief::recipe;
     std::cout<<std::endl;
     std::string line;
     Tokens pending;
