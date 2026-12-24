@@ -53,7 +53,7 @@ class Engine:
     """
 
     def __init__(self, binary, model, ctx, *, profile='off', steering=None, decode_plan='stock',
-                 credit=None, credit_sha256=None):
+                 credit=None, credit_sha256=None, credit_capture=False):
         if profile not in ('off', 't1', 't2', 't2-think', 't2-credit') or (profile == 'off') != (steering is None):
             raise ValueError('invalid engine profile')
         if decode_plan not in DECODE_PLANS:
@@ -69,7 +69,9 @@ class Engine:
             sized = len(gate) == 3074*4 or (len(gate), gate[:8]) in ((32, b'D13OPT01'), (12336, b'D13OPT02'))
             if not sized or hashlib.sha256(gate).hexdigest() != credit_sha256:
                 raise ValueError('gate mismatch')
-        elif credit is not None or credit_sha256 is not None:
+            if credit_capture and gate[:8] != b'D13OPT01':
+                raise ValueError('capture needs a uniform option policy')
+        elif credit is not None or credit_sha256 is not None or credit_capture:
             raise ValueError('unexpected credit parameters')
         self._credit_sha256 = credit_sha256
         self._decode_plan = decode_plan
@@ -82,12 +84,15 @@ class Engine:
         env = os.environ.copy()
         self.ram_enabled = bool(int(env.get('NEMO_RAM_MIB', '0')))
         for key in ('STRATA_API_KEY', 'NEMO_PROFILE', 'NEMO_STEER', 'NEMO_DECODE_PLAN',
-                    'NEMO_CREDIT', 'NEMO_CREDIT_SHA256', 'NEMO_CREDIT_LAB'):
+                    'NEMO_CREDIT', 'NEMO_CREDIT_SHA256', 'NEMO_CREDIT_LAB',
+                    'NEMO_CREDIT_CAPTURE'):
             env.pop(key, None)
         if profile != 'off':
             env.update(NEMO_PROFILE=profile, NEMO_STEER=steering)
         if profile == 't2-credit':
             env.update(NEMO_CREDIT=credit, NEMO_CREDIT_SHA256=credit_sha256)
+        if credit_capture:      # native also requires the caller's NEMO_STATE_TEST=1
+            env['NEMO_CREDIT_CAPTURE'] = '1'
         if decode_plan != 'stock':
             env['NEMO_DECODE_PLAN'] = decode_plan
         env['NEMO_DRAFT_STATS'] = '1'
@@ -100,6 +105,8 @@ class Engine:
             ready = 'READY' if profile == 'off' else f'READY {profile}'
             if decode_plan != 'stock':
                 ready += f' {decode_plan} h5mx1'
+            if credit_capture:  # an older engine would ignore the variable
+                ready += ' capture'
             if self._round_trip(b'', STARTUP_TIMEOUT_S) != ready + '\n':
                 raise EngineError()
         except BaseException:
@@ -145,7 +152,7 @@ class Engine:
             self.proc.stdin.close()
             self.proc.stdout.close()
 
-    def _round_trip(self, command, timeout):
+    def _round_trip(self, command, timeout, limit=None):
         # One deadline includes pipe backpressure and partial replies. No timer
         # thread per sampled token, and no late timeout can hit a later request.
         deadline = time.monotonic() + timeout
@@ -169,7 +176,7 @@ class Engine:
             poller.register(fd, select.POLLIN)
             reply = bytearray()
             # M can contain twelve 64-bit counters; other replies are short.
-            limit = 256 if command == b'M\n' else 128
+            limit = limit or (256 if command == b'M\n' else 128)
             while True:
                 wait()
                 chunk = os.read(fd, limit - len(reply))
@@ -310,6 +317,22 @@ class Engine:
         self.position = len(ids)
         self._mirror = target
         return value
+
+    def take_options(self):
+        """Remove and return the decisions sampled since the last call (credit_capture only).
+
+        For a rollout's "captured" list in credit_option.py. Call it within
+        session(), after a reply. Private training data: never log it.
+        """
+        out = []
+        while True:
+            fields = self._round_trip(b'OX\n', COMMAND_TIMEOUT_S, 3072*8 + 128).split()
+            if fields == ['OX', '0']:
+                return out
+            if len(fields) != 6 or fields[0] != 'OX' or len(fields[2]) != 64 or len(fields[5]) != 3072*8:
+                self.proc.kill()
+                raise EngineError()
+            out.append(dict(history=fields[2], opening=int(fields[3]), sign=int(fields[4]), x=fields[5]))
 
     def set_think(self, enabled):
         command = b'Y 0.5\n' if enabled else b'Y -1\n'

@@ -30,6 +30,14 @@ const bool credit_lab=[] {
     return state_test && p && p[0]=='1' && !p[1];
 }();
 
+// Keeps the option input of each sampled decision for OX, so that a D13OPT01
+// rollout needs no GO replay. serve() refuses it in any other setup, and says
+// "capture" in READY. Neither the state nor the digests depend on it.
+const bool credit_capture=[] {
+    const char* p=std::getenv("NEMO_CREDIT_CAPTURE");
+    return p && p[0]=='1' && !p[1];
+}();
+
 enum class Profile { Off, T1, T2, T2Think, T2Credit };
 inline Profile read_profile() {
     const char* value=std::getenv("NEMO_PROFILE");
@@ -228,7 +236,7 @@ struct Session : CommittedState, SpeculativeSlots {
     const credit_option::Phase& think_phase() {
         if(profile==Profile::Off) return phase;
         const auto& ids=stages[1]->global.model.think;
-        if(!phase_prefix) { phase={}; phase.keyed=stages[1]->learned(); }
+        if(!phase_prefix) { phase={}; phase.keyed=stages[1]->learned() || credit_capture; }
         while(phase_prefix<tokens.size()) {
             const int id=tokens[phase_prefix++];
             phase.push(ids.age(phase.age,id),id);

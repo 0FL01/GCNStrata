@@ -42,6 +42,17 @@ bool number(std::istringstream& in, T& value) {
 #include "../command_input.hpp"
 #include "sharpen.hpp"
 #include "credit.hpp"
+// FP32 bit patterns, most significant digit first.
+std::string option_hex(const std::array<float,width>& x) {
+    std::string hex;
+    for (float value:x) {
+        if (!std::isfinite(value)) throw std::runtime_error("nonfinite option input");
+        uint32_t bits;
+        std::memcpy(&bits,&value,4);
+        for (int shift=28;shift>=0;shift-=4) hex+="0123456789abcdef"[(bits>>shift)&15];
+    }
+    return hex;
+}
 void serve(Session& session) {
     RamCache ram(session);
     d12::Sharpen sharp;
@@ -58,9 +69,14 @@ void serve(Session& session) {
             (!session.draft->mtp.moe.up.raw || !session.draft->mtp.moe.down.raw)))
             throw std::runtime_error("incomplete H5MX1 layout");
     }
+    // Uniform policy only, and no GA in the same process to replace it.
+    if (credit_capture && (!state_test || credit_lab || session.profile!=Profile::T2Credit || !session.draft ||
+                           !session.stages[1]->option || session.stages[1]->learned()))
+        throw std::runtime_error("NEMO_CREDIT_CAPTURE requires a uniform option policy and the state oracle, without the credit lab");
     std::cout<<"READY";
     if(session.profile!=Profile::Off) std::cout<<' '<<std::getenv("NEMO_PROFILE");
     if(mi50_plan()) std::cout<<" mi50 h5mx1";
+    if(credit_capture) std::cout<<" capture";
     std::cout<<std::endl;
     std::string line;
     Tokens pending;
@@ -73,6 +89,10 @@ void serve(Session& session) {
     // must not be interpreted as actions of the evaluated controller.
     struct { uint64_t choices=0, positive=0, flipped=0, late=0; } activity;
     auto learned_lab=[&]{ return state_test && session.profile==Profile::T2Credit && session.stages[1]->learned(); };
+    // Sampled decisions not yet read by OX, in sampling order, each with the
+    // SHA-256 of its int32 LE IDs through the decision row. Prompts, rewinds
+    // and namespaces do not remove them: they have been sampled.
+    std::deque<std::pair<std::string,credit_option::Row>> captured;
     const bool report=session.draft && std::getenv("NEMO_DRAFT_STATS");
     CommandInput input(STDIN_FILENO);
     while (input.line(line,[&]{ram.maintain();})) {
@@ -117,9 +137,9 @@ void serve(Session& session) {
             int count;
             if (!number(in,count) || !end(in) || count<0 || count>16384 || count>=session.ctx)
                 throw std::runtime_error("invalid visual count");
-            // Its decisions are keyed by IDs, which do not identify an image.
-            if (count && session.stages[1]->learned())
-                throw std::runtime_error("a learned option policy is text only");
+            // Decisions are keyed by IDs, which do not identify an image.
+            if (count && (session.stages[1]->learned() || credit_capture))
+                throw std::runtime_error("learned option policies and live capture are text only");
             VisualRows next;
             for (int i=0;i<count;++i) {
                 int pos;
@@ -169,6 +189,19 @@ void serve(Session& session) {
         }
         if (cmd=="OA" && learned_lab() && end(in) && pending.empty()) {
             std::cout<<"OA "<<activity.choices<<' '<<activity.positive<<' '<<activity.flipped<<' '<<activity.late<<std::endl;
+            continue;
+        }
+        // Removes and returns the oldest captured decision, or OX 0:
+        // OX count sha opening sign x, x as in GO. One per call bounds the line.
+        if (credit_capture && cmd=="OX" && end(in) && pending.empty()) {
+            std::ostringstream out;
+            out<<"OX "<<captured.size();
+            if (!captured.empty()) {
+                const auto& [history,row]=captured.front();
+                out<<' '<<history<<' '<<row.opening<<' '<<row.sign<<' '<<option_hex(row.x);
+                captured.pop_front();
+            }
+            std::cout<<out.str()<<std::endl;
             continue;
         }
         if (state_test && cmd=="D" && end(in) && pending.empty() && !session.tokens.empty()) {
@@ -221,14 +254,7 @@ void serve(Session& session) {
                     if (observe) {
                         out<<"O "<<r.rows<<' '<<r.gate.rows<<' '<<options.option_rows.size();
                         for (const auto& row:options.option_rows) {
-                            std::string hex;
-                            for (float x:row.x) {
-                                if (!std::isfinite(x)) throw std::runtime_error("nonfinite option input");
-                                uint32_t bits;
-                                std::memcpy(&bits,&x,4);
-                                for (int shift=28;shift>=0;shift-=4) hex+="0123456789abcdef"[(bits>>shift)&15];
-                            }
-                            out<<' '<<row.opening<<' '<<row.sign<<' '<<hex;
+                            out<<' '<<row.opening<<' '<<row.sign<<' '<<option_hex(row.x);
                         }
                         options.option_rows.clear();
                         std::cout<<out.str()<<std::endl;
@@ -331,7 +357,19 @@ void serve(Session& session) {
                 std::cout<<"T "<<id;
                 if (report) std::cout<<" "<<(session.draft->attempts-attempts)<<" "<<(session.draft->accepted-accepted);
                 std::cout<<std::endl;
+                if (credit_capture) session.stages[1]->option_trace=true;
                 session.decode(id,topk_detail::supported(temp,p,k,min_p));
+                if (credit_capture) {
+                    // Every stage-1 pass was joined and fenced in decode.
+                    auto& stage=*session.stages[1];
+                    stage.option_trace=false;
+                    if (const auto row=credit_option::take(stage.option_rows,session.think_phase())) {
+                        const auto sha=snapshot::sha(session.tokens.data(),session.tokens.size()*sizeof(int));
+                        if (sha.size()!=64 || row->opening!=int(session.tokens.size())-65)
+                            throw std::runtime_error("captured option decision has no identity");
+                        captured.emplace_back(sha,*row);
+                    }
+                }
                 if (learned_lab()) {
                     const auto& phase=session.think_phase();
                     activity.late+=phase.age>=65;

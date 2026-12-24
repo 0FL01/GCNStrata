@@ -20,6 +20,13 @@ Salts are used once: one rollout, one engine process,
 one Solo session. A side request with a steered thought at the same position
 would share its random sign.
 
+capture --live starts no engine. Each rollout then carries "captured": the list
+from Engine.take_options() of the engine that sampled it with credit_capture.
+--engine names that same binary; nothing here can check it. The output has the
+format of a replay and its state is live_dj itself, so live inputs are certified
+once by running both on the same rollouts: the two output files must be equal,
+byte for byte, in distinct fresh files. A replay ignores "captured".
+
 export writes three files the engine runs, all with the salt and strength of
 --base, so that all thoughts at one position share one random number:
   learned   P(+1) = sigmoid(clamp(offset + v.x, -limit, limit)) at age 65
@@ -419,6 +426,39 @@ def audit_command(args):
     credit.tell('done', command='audit', rollouts=len(rows), refused=bad)
 
 
+def option_row(turn, tokens, opening, action, x, salt, logit):
+    """One option of the output file, checked against the policy."""
+    need(len(x) == 8 * WIDTH, 'short option input')
+    z = score(logit, struct.unpack(f'>{WIDTH}f', bytes.fromhex(x)))
+    need(action == sign(salt, opening, z), 'native and policy disagree on a sign')
+    return dict(turn=turn, opening=opening, sign=action, x=x, after=len(tokens) - opening - FIRST) | (
+        {} if logit is UNIFORM else dict(propensity=chance(z)))
+
+
+def live_options(row, ids, salt):
+    """(options, unused): the inputs kept while this rollout was sampled.
+
+    An input belongs to an action only if its hash is that of the rollout's own
+    IDs through the decision row. A side request or abandoned reply is not
+    admissible in Solo: it may have used one of the rollout's random signs.
+    """
+    found, options, used = {}, [], set()
+    for o in row['captured']:
+        need(o['history'] not in found, f'{label(row)}: two live inputs for one history')
+        found[o['history']] = o
+    for turn, (prompt, output, expected) in enumerate(actions(row, ids)):
+        tokens = array('i', prompt + output)
+        for opening in expected:
+            history = credit.sha(tokens[:opening + FIRST].tobytes())
+            need(history in found, f'{label(row)}: a sampled thought has no live input')
+            o = found[history]
+            need(o['opening'] == opening, f'{label(row)}: live input at another position')
+            used.add(history)
+            options.append(option_row(turn, tokens, opening, o['sign'], o['x'], salt, UNIFORM))
+    need(len(used) == len(found), f'{label(row)}: unused live decision in Solo')
+    return options, 0
+
+
 def capture_command(args):
     rows, ids = credit.load_rollouts(args.rollouts, 'train'), credit.controls(args.model)
     check_policies(rows)
@@ -432,16 +472,21 @@ def capture_command(args):
         policies[label(row)] = data, *read_policy(data)
         for _ in actions(row, ids):  # refuse all bad data before loading a model
             pass
+        need(not args.live or 'captured' in row, f'{label(row)}: not sampled with live capture')
+        need(not args.live or policies[label(row)][-1] is UNIFORM, 'live capture is for uniform policies')
     need(len({salt for _, _, salt, _ in policies.values()}) == len(rows),
          'two rollouts share a salt: capture paired arms into separate files')
     credit.check_groups(rows)
+    # Never certify a live capture by resuming its own output as a replay.
+    if args.live or any('captured' in r for r in rows):
+        need(not os.path.exists(args.out), 'live comparison requires fresh output files')
     done = {label(r): r for r in credit.read_lines(args.out)} if os.path.exists(args.out) else {}
     need(done.keys() <= set(map(label, rows)), 'existing file contains unrelated rollouts')
     need(all(r['identity'] == identity for r in done.values()), 'existing options use another engine or axis')
 
     def store(row, **found):
         need(found['state'] == row['live_dj'], f'{label(row)}: replay differs from live D/J')
-        kept = {k: v for k, v in row.items() if k != 'turns'}
+        kept = {k: v for k, v in row.items() if k not in ('turns', 'captured')}
         kept['turns'] = [{k: t.get(k) for k in ('start_s', 'checks', 'tool_failed')} for t in row['turns']]
         done[label(row)] = dict(kept, identity=identity, **found)
         credit.save(args.out, b''.join(credit.canonical(r) + b'\n' for r in done.values()))
@@ -454,7 +499,13 @@ def capture_command(args):
             store(row, **{k: old[k] for k in ('options', 'strength', 'state')})  # grades may be newer
         else:
             pending.append(row)
-    if pending:
+    if args.live:
+        for row in pending:
+            _, strength, salt, _ = policies[label(row)]
+            options, unused = live_options(row, ids, salt)
+            store(row, options=options, strength=strength, state=row['live_dj'])
+            credit.tell('live', rollout=label(row), actions=len(options), unused=unused)
+    elif pending:
         with credit.Native(args) as native:
             for row in pending:
                 data, strength, salt, logit = policies[label(row)]
@@ -467,14 +518,8 @@ def capture_command(args):
                     need(n == len(output) and late == len(credit.steered(prompt, output, ids)), 'short or misplaced replay')
                     need(count == len(expected) and len(reply) == 4 + 3 * count, 'native and IDs disagree on the thoughts')
                     for opening, at, action, x in zip(expected, reply[4::3], reply[5::3], reply[6::3]):
-                        need(len(x) == 8 * WIDTH, 'short option input')
-                        z = score(logit, struct.unpack(f'>{WIDTH}f', bytes.fromhex(x)))
-                        need((int(at), int(action)) == (opening, sign(salt, opening, z)),
-                             'native and policy disagree on a sign')
-                        options.append(dict(turn=turn, opening=opening, sign=int(action), x=x,
-                                            after=len(prompt) + len(output) - opening - FIRST))
-                        if logit is not UNIFORM:
-                            options[-1]['propensity'] = chance(z)
+                        need(int(at) == opening, 'native and IDs disagree on a thought')
+                        options.append(option_row(turn, prompt + output, opening, int(action), x, salt, logit))
                     credit.tell('progress', command='capture', rollout=label(row), turn=turn + 1, turns=turns,
                                 actions=len(options))
                 state = native.state()
@@ -482,7 +527,7 @@ def capture_command(args):
                 # Compare with D and J of the live session after its last ID.
                 credit.tell('state', rollout=label(row), D=state[0], J=state[1])
     credit.tell('done', command='capture', rollouts=len(done), captured_now=len(pending),
-                actions=sum(len(r['options']) for r in done.values()))
+                actions=sum(len(r['options']) for r in done.values()), live=args.live)
 
 
 def fit_command(args):
@@ -539,6 +584,8 @@ def main():
             p.add_argument('--' + key, required=True)
         if name == 'fit':
             p.add_argument('--draws', type=int, default=999, help='sign redraws for the cross-project null')
+        if name == 'capture':
+            p.add_argument('--live', action='store_true', help='use each rollout\'s "captured" inputs, without an engine')
     args = parser.parse_args()
     globals()[args.command + '_command'](args)
 

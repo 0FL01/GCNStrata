@@ -18,6 +18,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <fstream>
 #include <map>
 #include <optional>
@@ -116,7 +117,7 @@ struct Key {
 };
 struct Phase {
     int age=0;
-    bool keyed=false;       // learned policy only; otherwise age is all there is
+    bool keyed=false;       // learned policy or live capture; otherwise only age
     Key history, decision;  // through the last ID; through this thought's age 65
     void push(int next,int id) {
         age=next;
@@ -144,4 +145,23 @@ struct Decisions {
         return at->second.sign;
     }
 };
+
+// What one pass read at a row of age 65. key is zero unless Phase is keyed.
+struct Row { int opening, sign; Key key; std::array<float,inputs> x; };
+// Live capture. rows holds every such pass since the last call, rejected
+// proposals included; phase is that of all committed IDs after one sampled ID.
+// Returns the row that this ID committed, if it is a decision. Only an ID of
+// age 64 can leave a pass, its proposed child's, that a later call may commit.
+inline std::optional<Row> take(std::deque<Row>& rows,const Phase& phase) {
+    std::optional<Row> out;
+    if(phase.age==65) {
+        const auto at=std::find_if(rows.rbegin(),rows.rend(),[&](const Row& r) {
+            return r.key.a==phase.decision.a && r.key.b==phase.decision.b;
+        });
+        if(!phase.keyed || at==rows.rend()) throw std::runtime_error("a sampled option decision was not captured");
+        out=*at;
+    }
+    if(phase.age!=64) rows.clear();
+    return out;
+}
 } // namespace nemo::credit_option

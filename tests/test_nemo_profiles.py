@@ -6,7 +6,7 @@ import os
 from unittest.mock import patch
 
 from serve.nemo import __main__ as service
-from serve.nemo.engine import Engine, H5_SHA256, STEERING_SHA256
+from serve.nemo.engine import Engine, EngineError, H5_SHA256, STEERING_SHA256
 from tests.test_nemo_serve import HttpFixture, chat
 
 
@@ -80,6 +80,51 @@ for line in sys.stdin:
             finally:
                 e.close()
         self.assertEqual(len(set(spaces)), 3)
+
+    def test_credit_capture_is_explicit(self):
+        policy = self.model.with_suffix('.gate')
+        mock = self.model.with_suffix('.py')
+        mock.write_text("""#!/usr/bin/env python3
+import os, sys
+capture = os.environ.get('NEMO_CREDIT_CAPTURE') == '1' and 'OLD_ENGINE' not in os.environ
+print('READY t2-credit mi50 h5mx1' + ' capture' * capture, flush=True)
+left = 2
+for line in sys.stdin:
+    if line == 'Q\\n': break
+    if line == 'OX\\n' and capture:
+        print(f'OX {left} ' + 'a'*64 + f' {left} -1 ' + '3f800000'*3072 if left else 'OX 0', flush=True)
+        left = max(0, left - 1)
+    else: print('ERR invalid command or context', flush=True)
+""")
+        mock.chmod(0o700)
+
+        def engine(content=b'D13OPT01' + bytes(24), **kw):
+            policy.write_bytes(content)
+            return Engine(mock, self.model, 512, profile='t2-credit', steering=str(self.vector), decode_plan='mi50',
+                          credit=policy, credit_sha256=hashlib.sha256(content).hexdigest(), **kw)
+
+        for content in (bytes(3074*4), b'D13OPT02' + bytes(12328)):
+            with self.assertRaisesRegex(ValueError, 'uniform'):
+                engine(content, credit_capture=True)
+        with self.assertRaises(ValueError):
+            Engine('missing', self.model, 512, credit_capture=True)
+        e = engine(credit_capture=True)
+        try:
+            row = dict(history='a'*64, sign=-1, x='3f800000'*3072)
+            self.assertEqual(e.take_options(), [row | dict(opening=2), row | dict(opening=1)])
+            self.assertEqual(e.take_options(), [])
+        finally:
+            e.close()
+        with patch.dict(os.environ, OLD_ENGINE='1'), self.assertRaises(EngineError):
+            engine(credit_capture=True)
+        # Never inherited: only the caller's argument turns it on.
+        with patch.dict(os.environ, NEMO_CREDIT_CAPTURE='1'):
+            e = engine()
+        try:
+            with self.assertRaises(EngineError):
+                e.take_options()
+        finally:
+            e.close()
 
     def test_exact_bytes(self):
         with self.assertRaises(SystemExit):

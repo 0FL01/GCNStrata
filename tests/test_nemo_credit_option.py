@@ -100,7 +100,7 @@ struct Engine {
     std::vector<float> gain;
     Decisions decisions;
     Engine(const Policy& p,int n):policy(p),gain(n) {}
-    Phase run(const Ids& ids,int pos,int n,Phase phase) {
+    Phase run(const Ids& ids,int pos,int n,Phase phase,std::deque<Row>* rows=nullptr) {
         for(int t=pos;t<pos+n;) {
             phase.push(age(phase.age,ids[t]),ids[t]);
             const int start=phase.age;
@@ -112,7 +112,12 @@ struct Engine {
             }
             float g=0;
             if(start>65) g=policy.gain(decisions.recall(phase.decision));
-            else if(start==65) g=policy.gain(decisions.choose(policy,phase.decision,t-start+1,input(ids,t+1).data()));
+            else if(start==65) {
+                const auto x=input(ids,t+1);
+                const int sign=decisions.choose(policy,phase.decision,t-start+1,x.data());
+                if(rows) rows->push_back({t-start+1,sign,phase.decision,x});
+                g=policy.gain(sign);
+            }
             std::fill(gain.begin()+t,gain.begin()+end,g);
             t=end;
         }
@@ -188,6 +193,41 @@ int main(int argc,char** argv) {    // learned, uniform, zero, then invalid file
         ids[i+1]=real;
     }
     CHECK(live.gain==want);
+
+    // Live capture with the same proposals: every 500 IDs start with 100 of a
+    // prompt, which discards the proposal. Only sampled decisions are returned,
+    // once and in order, whether an accepted proposal or a rerun computed them.
+    Engine heard(*uniform,N);
+    std::deque<Row> rows;
+    int sampled=0, accepted=0, rejected=0;
+    ready=false;
+    p=before(ids,0);
+    for(int i=0;i<N;++i) {
+        const bool prompt=i%500<100, hit=ready && !prompt;
+        if(!hit) heard.run(ids,i,1,p,prompt ? nullptr : &rows);
+        p.push(age(p.age,ids[i]),ids[i]);
+        ready=false;
+        if(prompt) continue;
+        if(i+1<N) {
+            const int real=ids[i+1];
+            if(r()%2) ready=true;
+            else ids[i+1]=r()%3 ? real+1 : 3;
+            heard.run(ids,i+1,1,p,&rows);
+            ids[i+1]=real;
+        }
+        const size_t passes=rows.size();
+        const auto row=take(rows,p);
+        CHECK(bool(row)==(p.age==65) && rows.size()<=2);
+        if(!row) continue;
+        ++sampled; accepted+=hit; rejected+=passes>1;
+        CHECK(row->opening==i-64 && row->sign==uniform->sign(i-64) && row->x==input(ids,i+1));
+    }
+    CHECK(sampled>8 && accepted>0 && rejected>0);
+    rows={Row{1,1,Key{1,2},{}}};        // another ID at the same place, and no pass of the right one
+    p=Phase{};
+    p.age=65;
+    p.keyed=true;
+    CHECK(throws([&]{ take(rows,p); }));
 
     // Rewind or restore anywhere, with the phase derived from IDs alone.
     for(int k=0;k<200;++k) {
@@ -477,7 +517,7 @@ class Commands(unittest.TestCase):
             (self.root / name).write_text(name)
         self.args = SimpleNamespace(rollouts=str(self.root / 'train'), model='mock', policies=str(self.root),
                                     engine=str(self.root / 'engine'), steer=str(self.root / 'steer'),
-                                    out=str(self.root / 'options'))
+                                    out=str(self.root / 'options'), live=False)
         for p in (patch.object(credit, 'controls', lambda model: CONTROLS), patch.object(credit, 'Native', Fake)):
             p.start()
             self.addCleanup(p.stop)
@@ -573,6 +613,48 @@ class Commands(unittest.TestCase):
         # The learner's score is that of P=1/2.
         with self.assertRaisesRegex(SystemExit, 'learned policy'):
             self.run_quiet(option.fit_command, SimpleNamespace(options=out, out=str(self.root / 'bad'), draws=9))
+
+    def test_live_capture_equals_replay(self):
+        other = dict(history='0' * 64, opening=1, sign=1, x='00' * 4 * 3072)     # e.g. a side request
+        for i, row in enumerate(self.rows):
+            salt = option.unpack((self.root / f"{row['policy']}.option").read_bytes())[1]
+            row['captured'] = [dict(
+                history=credit.sha(struct.pack(f'<{opening + 65}i', *(prompt + output)[:opening + 65])),
+                opening=opening, sign=option.sign(salt, opening), x=struct.pack('>3072f', *[opening + 0.5] * 3072).hex())
+                for prompt, output, found in option.actions(row, CONTROLS) for opening in found]
+        self.save()
+        self.run_quiet(option.capture_command)
+        out = self.root / 'live'
+        args = SimpleNamespace(**vars(self.args) | dict(out=str(out), live=True))
+        with patch.object(credit, 'Native', side_effect=AssertionError):
+            lines = self.run_quiet(option.capture_command, args)
+        self.assertEqual([x['unused'] for x in lines if x['event'] == 'live'], [0, 0])
+        self.assertLess(max(len(json.dumps(x)) for x in lines), 1000)
+        self.assertEqual(out.read_bytes(), Path(self.args.out).read_bytes())
+        self.assertEqual(os.stat(out).st_mode & 0o777, 0o600)
+
+        for live in (True, False):
+            with self.assertRaisesRegex(SystemExit, 'fresh output'):
+                self.run_quiet(option.capture_command, SimpleNamespace(**vars(args) | dict(live=live)))
+        first, second = self.rows[0]['captured']
+        for captured, message in (([first], 'no live input'),
+                                  ([first, second | dict(history=second['history'][::-1])], 'no live input'),
+                                  ([first, second, second | dict(x=first['x'])], 'two live inputs'),
+                                  ([first, second, second], 'two live inputs'),
+                                  ([first, second, other], 'unused live decision'),
+                                  ([first, second | dict(opening=1)], 'another position'),
+                                  ([first, second | dict(sign=-second['sign'])], 'disagree on a sign'),
+                                  ([first, second | dict(x=second['x'][8:])], 'short option input')):
+            out.unlink(missing_ok=True)
+            self.rows[0]['captured'] = captured
+            self.save()
+            with self.subTest(message=message), self.assertRaisesRegex(SystemExit, message):
+                self.run_quiet(option.capture_command, args)
+            self.assertFalse(out.exists())
+        del self.rows[0]['captured']
+        self.save()
+        with self.assertRaisesRegex(SystemExit, 'not sampled with live capture'):
+            self.run_quiet(option.capture_command, args)
 
     def test_refuse_drift_even_on_resume(self):
         self.run_quiet(option.capture_command)

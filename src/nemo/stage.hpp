@@ -170,15 +170,14 @@ struct Stage {
         option.reset();
         decisions={};
     }
-    // Random option policy instead of a gate. GO alone sets option_trace, to
-    // keep the shortcut input of each thought's first steered row (age 65):
-    // the state before its sign has acted anywhere.
+    // Random option policy instead of a gate. GO, and S under live capture,
+    // set option_trace to keep the shortcut input of each thought's first
+    // steered row (age 65): the state before its sign has acted anywhere.
     static_assert(credit_option::inputs==width);
-    struct OptionRow { int opening,sign; std::array<float,width> x; };
     std::optional<credit_option::Policy> option;
     credit_option::Decisions decisions;
     std::array<float,width> option_x;
-    std::deque<OptionRow> option_rows; // stable addresses for pending copies
+    std::deque<credit_option::Row> option_rows; // stable addresses for pending copies
     bool option_trace=false;
     bool learned() const { return option && option->learned; }
     void configure_option(const credit_option::Policy& policy) {
@@ -199,7 +198,7 @@ struct Stage {
             sign=decisions.choose(*option,phase.decision,opening,option_x.data());
         }
         if(option_trace && start==65) {
-            option_rows.push_back({opening,sign,{}});
+            option_rows.push_back({opening,sign,phase.decision,{}});
             HIP_OK(hipMemcpyAsync(option_rows.back().x.data(),x,width*sizeof(float),hipMemcpyDeviceToHost,stream));
         }
         return sign;
