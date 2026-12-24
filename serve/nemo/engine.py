@@ -52,11 +52,24 @@ class Engine:
     tokens can seed K; X abandons the pending suffix, not the native prefix.
     """
 
-    def __init__(self, binary, model, ctx, *, profile='off', steering=None, decode_plan='stock'):
-        if profile not in ('off', 't1', 't2', 't2-think') or (profile == 'off') != (steering is None):
+    def __init__(self, binary, model, ctx, *, profile='off', steering=None, decode_plan='stock',
+                 credit=None, credit_sha256=None):
+        if profile not in ('off', 't1', 't2', 't2-think', 't2-credit') or (profile == 'off') != (steering is None):
             raise ValueError('invalid engine profile')
         if decode_plan not in DECODE_PLANS:
             raise ValueError('invalid decode plan')
+        # Explicit lab caller only. No credit parameters in production config.
+        if profile == 't2-credit':
+            if (decode_plan != 'mi50' or not credit or not isinstance(credit_sha256, str) or
+                    len(credit_sha256) != 64 or set(credit_sha256) - set('0123456789abcdef')):
+                raise ValueError('missing gate pin')
+            with open(credit, 'rb') as f:
+                gate = f.read(3074*4+1)
+            if len(gate) != 3074*4 or hashlib.sha256(gate).hexdigest() != credit_sha256:
+                raise ValueError('gate mismatch')
+        elif credit is not None or credit_sha256 is not None:
+            raise ValueError('unexpected credit parameters')
+        self._credit_sha256 = credit_sha256
         self._decode_plan = decode_plan
         self._profile = profile
         self.ctx = ctx
@@ -66,10 +79,13 @@ class Engine:
         self.lock = threading.Lock()
         env = os.environ.copy()
         self.ram_enabled = bool(int(env.get('NEMO_RAM_MIB', '0')))
-        for key in ('STRATA_API_KEY', 'NEMO_PROFILE', 'NEMO_STEER', 'NEMO_DECODE_PLAN'):
+        for key in ('STRATA_API_KEY', 'NEMO_PROFILE', 'NEMO_STEER', 'NEMO_DECODE_PLAN',
+                    'NEMO_CREDIT', 'NEMO_CREDIT_SHA256', 'NEMO_CREDIT_LAB'):
             env.pop(key, None)
         if profile != 'off':
             env.update(NEMO_PROFILE=profile, NEMO_STEER=steering)
+        if profile == 't2-credit':
+            env.update(NEMO_CREDIT=credit, NEMO_CREDIT_SHA256=credit_sha256)
         if decode_plan != 'stock':
             env['NEMO_DECODE_PLAN'] = decode_plan
         env['NEMO_DRAFT_STATS'] = '1'
@@ -102,6 +118,8 @@ class Engine:
             identity['decode_plan'] = self._decode_plan
             identity['weight_layout'] = 'h5mx1'
             identity['model_sha256'] = H5_SHA256
+        if self.profile == 't2-credit':
+            identity['credit_sha256'] = self._credit_sha256
         return identity
 
     def _reset_prompt(self):
@@ -225,6 +243,8 @@ class Engine:
             raise EngineError()
         if self.profile != 'off':
             domain = f'nemo:{self.profile}:{H5_SHA256}:{STEERING_SHA256}'.encode('ascii')
+            if self.profile == 't2-credit':
+                domain += b':' + self._credit_sha256.encode('ascii')
             space = hashlib.sha256(domain + space).digest()
         if self._space == space:
             return False

@@ -40,6 +40,40 @@ class ProfileTests(HttpFixture):
         with self.assertRaises(SystemExit):
             self.parse({}, ['--profile', 't2'])
 
+    def test_credit_lab_only_and_identity(self):
+        with self.assertRaises(SystemExit):
+            self.parse(dict(self.active, profile='t2-credit'))
+        opts = dict(profile='t2-credit', steering=str(self.vector), decode_plan='mi50')
+        gate = self.model.with_suffix('.gate')
+        gate.write_bytes(bytes(3074*4))
+        with self.assertRaises(ValueError):
+            Engine('missing', self.model, 512, **opts, credit=gate, credit_sha256='0'*64)
+        with self.assertRaises(ValueError):
+            Engine('missing', self.model, 512, credit=gate)
+        mock = self.model.with_suffix('.py')
+        mock.write_text("""#!/usr/bin/env python3
+import os, sys
+assert 'NEMO_CREDIT_LAB' not in os.environ and os.environ['NEMO_CREDIT_SHA256']
+print('READY t2-credit mi50 h5mx1', flush=True)
+for line in sys.stdin:
+    if line == 'Q\\n': break
+    if line.startswith('N '): print('OK 0', flush=True)
+""")
+        mock.chmod(0o700)
+        spaces = []
+        for byte in (0, 1):
+            gate.write_bytes(bytes([byte]) + bytes(3074*4-1))
+            digest = hashlib.sha256(gate.read_bytes()).hexdigest()
+            with patch.dict(os.environ, {'NEMO_CREDIT_LAB':'1'}):
+                e = Engine(mock, self.model, 512, **opts, credit=gate, credit_sha256=digest)
+            try:
+                self.assertEqual(e.identity['credit_sha256'], digest)
+                self.assertTrue(e.bind_space(bytes(32)))
+                spaces.append(e._space)
+            finally:
+                e.close()
+        self.assertNotEqual(*spaces)
+
     def test_exact_bytes(self):
         with self.assertRaises(SystemExit):
             self.parse(self.active)

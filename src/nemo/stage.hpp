@@ -146,6 +146,36 @@ struct Stage {
             first_out=global.alloc(tile_rows*width);
         }
     }
+    // t2-credit: {limit, offset, v[width]}. Replaced only on an idle stage,
+    // before any history exists. The host trace is for lab replay only.
+    struct CreditTrace { long rows=0; double sum=0,square=0; };
+    float *credit=nullptr, *credit_out=nullptr;
+    float credit_limit=0, credit_offset=0;
+    std::unique_ptr<float[]> credit_host;
+    std::vector<std::pair<int,int>> credit_rows;
+    CreditTrace credit_trace;
+    void configure_credit(const float* gate,bool observe) {
+        select();
+        HIP_OK(hipStreamSynchronize(stream));
+        if(!credit) {
+            credit=global.alloc(width);
+            credit_out=global.alloc(2*tile_rows);
+            if(observe) credit_host=std::make_unique<float[]>(2*tile_rows);
+        }
+        credit_limit=gate[0];
+        credit_offset=gate[1];
+        HIP_OK(hipMemcpy(credit,gate+2,width*sizeof(float),hipMemcpyHostToDevice));
+    }
+    void trace_credit() {
+        if(!credit_host) return;
+        for(auto [at,n]:std::exchange(credit_rows,{})) {
+            HIP_OK(hipMemcpy(credit_host.get(),credit_out+2*at,2*n*sizeof(float),hipMemcpyDeviceToHost));
+            for(int i=0;i<n;++i) {
+                const double u=credit_host[2*i+1];
+                ++credit_trace.rows; credit_trace.sum+=u; credit_trace.square+=u*u;
+            }
+        }
+    }
     // A counterfactual shortcut uses the same block-12 router and experts
     // before the primary overwrites their scratch. No additional GDP write.
     // Only split this block: downstream DSA still receives the whole tile.
@@ -172,6 +202,12 @@ struct Stage {
                 HIP_OK(hipGetLastError());
                 if(entry) {
                     wide_input(entry,b.sc_read,b.sc_gain,b.shortcut,stream,count);
+                    if(credit) {
+                        // Read x before run() reuses the shortcut buffer.
+                        credit_gate<<<count,256,0,stream>>>(b.shortcut,credit,credit_offset,credit_limit,credit_out+2*t);
+                        HIP_OK(hipGetLastError());
+                        if(credit_host) credit_rows.emplace_back(t,count);
+                    }
                     if(count==1) moe.route(b.shortcut,stream);
                     else moe.batch_route(b.shortcut,count,stream);
                     HIP_OK(hipGetLastError());
@@ -183,7 +219,8 @@ struct Stage {
             b.run(row,pos+t,count,stream,count==1?fork.get():nullptr,count==1?fused():nullptr);
             if(n>1 || (late && entry)) flush(row,pending,stream);
             if(late && entry) {
-                route_response<<<count*width/256,256,0,stream>>>(row,route,first_out,b.ffn->write,0.5f);
+                if(credit) credit_response<<<count*width/256,256,0,stream>>>(row,route,first_out,b.ffn->write,credit_out+2*t);
+                else route_response<<<count*width/256,256,0,stream>>>(row,route,first_out,b.ffn->write,0.5f);
                 HIP_OK(hipGetLastError());
             }
             t=end;
@@ -257,6 +294,7 @@ struct Stage {
         }
         HIP_OK(hipGetLastError());
         HIP_OK(hipStreamSynchronize(s));
+        trace_credit();
         return thinking;
     }
 };

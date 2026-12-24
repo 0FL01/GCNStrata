@@ -23,7 +23,14 @@ struct CommittedState {
     CommittedState(): scores(vocab) {}
 };
 
-enum class Profile { Off, T1, T2, T2Think };
+// Replaces the t2-credit gate in process and scores forced histories (GA/GS).
+// Requires NEMO_STATE_TEST=1 as well. Never serve with this set.
+const bool credit_lab=[] {
+    const char* p=std::getenv("NEMO_CREDIT_LAB");
+    return state_test && p && p[0]=='1' && !p[1];
+}();
+
+enum class Profile { Off, T1, T2, T2Think, T2Credit };
 inline Profile read_profile() {
     const char* value=std::getenv("NEMO_PROFILE");
     const std::string_view name=value ? value : "off";
@@ -31,6 +38,7 @@ inline Profile read_profile() {
     if(name=="t1") return Profile::T1;
     if(name=="t2") return Profile::T2;
     if(name=="t2-think") return Profile::T2Think;
+    if(name=="t2-credit") return Profile::T2Credit;
     throw std::runtime_error("invalid NEMO_PROFILE");
 }
 namespace snapshot { std::string sha(const void*,size_t); }
@@ -56,6 +64,31 @@ struct Session : CommittedState, SpeculativeSlots {
             digest_recipe+=":route-ramp1:"+sha;
         }
         stages[1]->configure_depth(delta.data(),t2);
+        if(profile==Profile::T2Credit) {
+            if(!mi50_plan() || !pipe3) throw std::runtime_error("t2-credit requires mi50 pipe3");
+            const char* pin=std::getenv("NEMO_CREDIT_SHA256");
+            if(!pin) throw std::runtime_error("t2-credit requires NEMO_CREDIT_SHA256");
+            load_credit(std::getenv("NEMO_CREDIT"),pin);
+        }
+    }
+    // The caller guarantees an empty history: every state after the first
+    // steered row depends on the gate. An inactive gate is T2 bit for bit and
+    // keeps T2's recipe, so its D/J can be compared with plain T2 directly.
+    std::string plain_recipe;
+    std::string load_credit(const char* path,const std::string& pin) {
+        std::array<float,width+2> gate;
+        std::ifstream input(path?path:"",std::ios::binary);
+        if(!input.read(reinterpret_cast<char*>(gate.data()),sizeof(gate)) || input.peek()!=EOF || input.bad() ||
+           !std::all_of(gate.begin(),gate.end(),[](float v){return std::isfinite(v) && std::abs(v)<=1e6f;}) || gate[0]<0 || gate[0]>1)
+            throw std::runtime_error("expected finite FP32 t2-credit gate with limit 0..1");
+        const auto sha=snapshot::sha(gate.data(),sizeof(gate));
+        if(sha.size()!=64 || sha!=pin) throw std::runtime_error("t2-credit gate SHA mismatch");
+        stages[1]->configure_credit(gate.data(),credit_lab);
+        if(plain_recipe.empty()) plain_recipe=digest_recipe;
+        digest_recipe=plain_recipe;
+        const bool inactive=!gate[0] || std::all_of(gate.begin()+1,gate.end(),[](float v){return !v;});
+        if(state_test && !inactive) digest_recipe+=":credit1:"+sha;
+        return sha;
     }
     int ctx;
     std::array<std::unique_ptr<Stage>,4> stages;

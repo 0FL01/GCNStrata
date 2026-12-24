@@ -41,6 +41,7 @@ bool number(std::istringstream& in, T& value) {
 #include "../ram_cache.hpp"
 #include "../command_input.hpp"
 #include "sharpen.hpp"
+#include "credit.hpp"
 void serve(Session& session) {
     RamCache ram(session);
     d12::Sharpen sharp;
@@ -166,6 +167,38 @@ void serve(Session& session) {
         if (state_test && cmd=="J" && session.draft && end(in) && pending.empty() && !session.tokens.empty()) {
             std::cout<<session.state_digest(true)<<std::endl;
             continue;
+        }
+        if (credit_lab && session.profile==Profile::T2Credit && session.draft && mi50_plan()) {
+            // GA sha path: install a gate on an empty session, as after R.
+            if (cmd=="GA") {
+                std::string sha,path;
+                if (!(in>>sha>>path) || !snapshot::digest(sha) || !end(in)) throw std::runtime_error("invalid GA");
+                ram.clear(); ram.completed=0;
+                pending.clear();
+                prompt_ready=args_saved=false;
+                session.rewind(0);
+                session.draft->reset_policy();
+                session.load_credit(path.c_str(),sha);
+                std::cout<<"OK 0"<<std::endl;
+                continue;
+            }
+            // GS 0|1 ids...: append sampled IDs after P, optionally scoring them.
+            if (cmd=="GS" && prompt_ready && pending.empty()) {
+                Tokens ids; int id=0, scored=0;
+                bool valid=number(in,scored) && (scored==0 || scored==1);
+                while (valid && !end(in)) {
+                    valid=number(in,id) && id>=0 && id<vocab && session.tokens.size()+ids.size()<size_t(session.ctx);
+                    if (valid) ids.push_back(id);
+                }
+                if (valid && !ids.empty()) {
+                    const auto r=CreditReplay::run(session,ids,scored,args_saved);
+                    std::ostringstream out;
+                    out.precision(17);
+                    out<<"G "<<r.rows<<' '<<r.logp<<' '<<r.gate.rows<<' '<<r.gate.sum<<' '<<r.gate.square;
+                    std::cout<<out.str()<<std::endl;
+                    continue;
+                }
+            }
         }
         // K keep crc32 adler32 [ids...]: the prompt is the first `keep` tokens
         // of the engine's own list plus the given suffix. Both checksums of the
