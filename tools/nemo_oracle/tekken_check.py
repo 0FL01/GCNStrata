@@ -39,6 +39,14 @@ def dialogs(selected=None):
         yield {'messages': [system, user], 'tools': [tool], 'reasoning_effort': effort}
         yield {'messages': [system, user, {'role': 'assistant', 'tool_calls': [call]}, result],
                'tools': [tool], 'reasoning_effort': effort}
+        # A model thought, its call, the tool return and a separate status
+        # update. Use canonical JSON: Strata preserves raw argument strings.
+        turn = {'role': 'assistant', 'tool_calls': [call],
+                'content': [{'type': 'thinking', 'thinking': 'Check the number.', 'closed': True}]}
+        status = {'role': 'user', 'content': '[OCM prev 2% 7991/500000]'}
+        for bridge in ([], [{'role': 'assistant', 'content': 'Done.'}]):
+            yield {'messages': [system, user, turn, result, *bridge, status],
+                   'tools': [tool], 'reasoning_effort': effort}
 
 
 def main():
