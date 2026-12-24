@@ -71,11 +71,11 @@ struct Session : CommittedState, SpeculativeSlots {
             load_credit(std::getenv("NEMO_CREDIT"),pin);
         }
     }
-    // The caller guarantees an empty history: every state after the first
+    // GA requires an empty history: every state after the first
     // steered row depends on the gate. An inactive gate is T2 bit for bit and
     // keeps T2's recipe, so its D/J can be compared with plain T2 directly.
     std::string plain_recipe;
-    std::string load_credit(const char* path,const std::string& pin) {
+    std::string load_credit(const char* path,const std::string& pin,bool passive_swap=false) {
         std::array<float,width+2> gate;
         std::ifstream input(path?path:"",std::ios::binary);
         if(!input.read(reinterpret_cast<char*>(gate.data()),sizeof(gate)) || input.peek()!=EOF || input.bad() ||
@@ -83,6 +83,10 @@ struct Session : CommittedState, SpeculativeSlots {
             throw std::runtime_error("expected finite FP32 t2-credit gate with limit 0..1");
         const auto sha=snapshot::sha(gate.data(),sizeof(gate));
         if(sha.size()!=64 || sha!=pin) throw std::runtime_error("t2-credit gate SHA mismatch");
+        // The only legal change with a live prefix is between two tracing
+        // axes whose gain is identically 0.5, independent of the shortcut.
+        if(passive_swap && (!credit_lab || gate[0]!=0 || stages[1]->credit_limit!=0))
+            throw std::runtime_error("GV requires two disabled gates");
         stages[1]->configure_credit(gate.data(),credit_lab);
         if(plain_recipe.empty()) plain_recipe=digest_recipe;
         digest_recipe=plain_recipe;

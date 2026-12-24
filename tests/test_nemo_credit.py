@@ -36,15 +36,18 @@ for line in sys.stdin:
     cmd, *args = line.split()
     v = gate[0] * gate[2] * SENSITIVE
     if cmd == 'Q': break
-    if cmd == 'GA':
+    if cmd in ('GA', 'GV'):
         data = open(args[1], 'rb').read()
         assert hashlib.sha256(data).hexdigest() == args[0]
-        gate, tokens = struct.unpack('<3074f', data), []
-        print('OK 0', flush=True)
+        loaded = struct.unpack('<3074f', data)
+        if cmd == 'GA': tokens = []
+        else: assert loaded[0] == gate[0] == 0
+        gate = loaded
+        print('OK', len(tokens), flush=True)
     if cmd == 'P':
         tokens = list(map(int, args))
         print('MORE 1', flush=True)
-    if cmd == 'C': print('OK 0', flush=True)
+    if cmd == 'C': print('OK', len(tokens), flush=True)
     if cmd == 'S':
         tokens.append(50 + int(digest(args, len(tokens), v)[:4], 16) % 40)
         print('T', tokens[-1], flush=True)
@@ -255,6 +258,14 @@ class Files(unittest.TestCase):
 
     def basis(self, train):
         return self.run_quiet(credit.basis_command, self.args(rollouts=train, out=str(self.root / 'basis')))
+
+    def test_calibration_reuses_only_disabled_axes(self):
+        train = self.save(self.rows())
+        files = [self.root / name for name in ('separate', 'shared')]
+        for i, path in enumerate(files):
+            args = self.args(rollouts=train, out=str(path), features=8, shared=bool(i))
+            self.run_quiet(credit.basis_command, args)
+        self.assertEqual(files[0].read_bytes(), files[1].read_bytes())
 
     def test_price_matches_suffixes_and_probes(self):
         train = self.save(self.rows())

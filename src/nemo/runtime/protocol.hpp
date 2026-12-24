@@ -170,9 +170,15 @@ void serve(Session& session) {
         }
         if (credit_lab && session.profile==Profile::T2Credit && session.draft && mi50_plan()) {
             // GA sha path: install a gate on an empty session, as after R.
-            if (cmd=="GA") {
+            // GV changes only the passive calibration axis, retaining P.
+            if (cmd=="GA" || (cmd=="GV" && prompt_ready && pending.empty())) {
                 std::string sha,path;
-                if (!(in>>sha>>path) || !snapshot::digest(sha) || !end(in)) throw std::runtime_error("invalid GA");
+                if (!(in>>sha>>path) || !snapshot::digest(sha) || !end(in)) throw std::runtime_error("invalid gate");
+                if (cmd=="GV") {
+                    session.load_credit(path.c_str(),sha,true);
+                    std::cout<<"OK "<<session.tokens.size()<<std::endl;
+                    continue;
+                }
                 ram.clear(); ram.completed=0;
                 pending.clear();
                 prompt_ready=args_saved=false;

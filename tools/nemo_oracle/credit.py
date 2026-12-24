@@ -9,7 +9,7 @@ measures d log P(turn)/d gate without autograd.
   C="python3 -B tools/nemo_oracle/credit.py"
   G="--engine ./native/strata-nemo --model H5.gguf --steer axis.bin --rollouts train.jsonl"
   $C zero zero.gate
-  $C basis     $G --out basis.json
+  $C basis     $G --out basis.json --shared
   $C reference $G --out reference.json                      (plain t2 process)
   NEMO_CREDIT_SCORE=scalar $C price $G --basis basis.json --out scalar.json  # also batch/check
   $C parity    $G --basis basis.json --reference reference.json
@@ -393,6 +393,7 @@ class Native:
         reply = self.call('P ' + ' '.join(map(str, ids)), ('OK', 'MORE'))
         while reply[0] == 'MORE':
             reply = self.call('C', ('OK', 'MORE'))
+        return int(reply[1])
 
     def append(self, ids, expected, scored=True):
         """[log P, steered rows, sum u, sum u^2]. Native must steer the same rows."""
@@ -435,11 +436,13 @@ def basis_command(args):
     need(total >= 1024, f'only {total} steered rows in the training rollouts')
     out = dict(seed=args.seed, steer=sha(Path(args.steer).read_bytes()), engine=sha(Path(args.engine).read_bytes()),
                rows=total, mean=[], sd=[], blocks=[[label(row), turn, at, size] for row, (turn, at, size, _) in pool])
+    axes = [pack(0, 0, v) for v in directions(args.steer, args.seed, args.features)]
+    sums, squares = [0.] * len(axes), [0.] * len(axes)
+    shared = getattr(args, 'shared', False)
     done = 0
     with Native(args) as native:
-        for v in directions(args.steer, args.seed, args.features):
-            native.install(pack(0, 0, v))
-            s = q = 0
+        for start in range(1 if shared else len(axes)):
+            native.install(axes[start])
             for _, group in itertools.groupby(pool, lambda x: label(x[0])):
                 group = list(group)
                 wanted = defaultdict(list)
@@ -447,14 +450,24 @@ def basis_command(args):
                     wanted[turn].append((at, size))
                 for turn, (prompt, output) in enumerate(sampled(group[0][0])):
                     for at, size in wanted[turn]:
-                        native.prompt(prompt + output[:at])
-                        _, _, a, b = native.append(output[at:at + size], size, False)
-                        s, q, done = s + a, q + b, done + size
-                        tell('progress', command='basis', done=done, total=total * args.features)
-            var = q / total - (s / total) ** 2
-            need(var > 0, 'constant feature')
-            out['mean'].append(s / total)
-            out['sd'].append(math.sqrt(var))
+                        prefix = prompt + output[:at]
+                        for j in (range(len(axes)) if shared else (start,)):
+                            reused = native.prompt(prefix)
+                            if shared:
+                                need(not j or reused == len(prefix), 'lost the calibration checkpoint')
+                                gate = axes[j]
+                                reply = native.call(f'GV {sha(gate)} {native.write(gate)}', ('OK',))
+                                need(int(reply[1]) == len(prefix), 'passive swap moved the cursor')
+                            _, _, a, b = native.append(output[at:at + size], size, False)
+                            sums[j] += a
+                            squares[j] += b
+                            done += size
+                            tell('progress', command='basis', done=done, total=total * args.features)
+    for s, q in zip(sums, squares):
+        var = q / total - (s / total) ** 2
+        need(var > 0, 'constant feature')
+        out['mean'].append(s / total)
+        out['sd'].append(math.sqrt(var))
     save(args.out, canonical(out))
     tell('done', command='basis', sha256=sha(canonical(out)), rows=total, mean=out['mean'], sd=out['sd'])
 
@@ -958,6 +971,7 @@ def main():
     sub.add_parser('zero').add_argument('out')
     native = ('engine', 'model', 'steer', 'rollouts')
     p = command('basis', *native, 'out')
+    p.add_argument('--shared', action='store_true', help='reuse each prefix across passive axes (GV)')
     p.add_argument('--features', type=int, default=2, choices=range(2, 17))
     p.add_argument('--blocks', type=int, default=16, choices=range(4, 257))
     p.add_argument('--seed', type=int, default=1)
