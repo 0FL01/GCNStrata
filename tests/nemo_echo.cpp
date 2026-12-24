@@ -1,12 +1,13 @@
-// Host-only checks that t2-echo eligibility is a function of the prefix alone.
+// Host-only checks that t2-echo acts on stalls only, from the prefix alone.
 #include "../src/nemo/echo.hpp"
 #include <cassert>
 #include <cstdio>
 #include <random>
+#include <set>
 
 using namespace nemo;
 using Tokens=std::vector<int>;
-constexpr int BOS=1, EOS=2, OPEN=34, CLOSE=35, TOOLS=9, W=EchoHistory::window;
+constexpr int BOS=1, EOS=2, OPEN=34, CLOSE=35, TOOLS=9;
 const ThinkTokens controls{OPEN,CLOSE,TOOLS};
 
 struct Fixture {
@@ -29,33 +30,32 @@ std::set<int> rows(Veil v,int query) {
     return out;
 }
 
-// Direct definition without hashing, reading only t[0,query).
+// Direct quadratic definition. Reads only t[0,query-2]: the ID before the
+// query is still a guess when speculation launches it.
 std::set<int> reference(const Tokens& t,int query) {
-    struct Thought { int lo; Tokens ids; };
-    std::vector<Thought> done;
+    struct Turn { Tokens output; std::vector<std::pair<int,int>> thoughts; bool repeat; };
+    std::vector<Turn> done;
     std::set<int> out;
-    int open=-1; size_t turn=0;
-    for(int i=0;i<query;++i) {
-        const bool stop=t[i]==CLOSE || t[i]==TOOLS || t[i]==EOS;
-        if(stop && open>=0) {
-            if(i>open+1) done.push_back({open,Tokens(t.begin()+open,t.begin()+i)});
-            open=-1;
-        }
-        if(t[i]==OPEN) open=i;
+    int begin=0;
+    for(int i=0;i<=query-2;++i) {
         if(t[i]!=EOS) continue;
-        for(;turn<done.size();++turn) {
-            const auto& x=done[turn];
-            const int length=int(x.ids.size()), run=std::min(length,W);
-            for(int lo=0;lo+run<=length;++lo) {
-                bool copied=false;
-                for(size_t j=0;j<turn && !copied;++j) {
-                    const auto& y=done[j].ids;
-                    if(length<W) copied=y==x.ids;
-                    else copied=std::search(y.begin(),y.end(),x.ids.begin()+lo,x.ids.begin()+lo+run)!=y.end();
-                }
-                if(copied) for(int r=0;r<run;++r) out.insert(x.lo+lo+r);
-            }
+        Turn turn{{},{},false};
+        const int first=int(std::find(t.begin()+begin,t.begin()+i,OPEN)-t.begin());
+        turn.output.assign(t.begin()+first,t.begin()+i);
+        for(int a=first;a<i;++a) {
+            if(t[a]!=OPEN) continue;
+            int b=a+1;
+            while(t[b]!=OPEN && t[b]!=CLOSE && t[b]!=TOOLS && t[b]!=EOS) ++b;
+            if(b>a+1 && t[b]!=OPEN) turn.thoughts.push_back({a,b});
         }
+        begin=i+1;
+        if(!turn.thoughts.empty() && std::count(turn.output.begin(),turn.output.end(),TOOLS))
+            for(auto& old:done) turn.repeat|=!old.thoughts.empty() && old.output==turn.output;
+        const bool stalled=turn.repeat && !done.empty() && done.back().repeat;
+        done.push_back(turn);
+        if(!stalled) continue;
+        for(auto& old:done) if(old.output==turn.output || old.output==done[done.size()-2].output)
+            for(auto& x:old.thoughts) for(int r=x.first;r<x.second;++r) out.insert(r);
     }
     return out;
 }
@@ -65,118 +65,94 @@ Tokens sequence(int from,int count) {
     for(int i=0;i<count;++i) t[i]=from+i;
     return t;
 }
-Tokens join(std::initializer_list<Tokens> parts) {
-    Tokens t;
-    for(auto& p:parts) t.insert(t.end(),p.begin(),p.end());
-    return t;
-}
 
 struct Tape {
     Tokens ids{BOS};
-    std::vector<int> start; // opening marker of each thought
-    void turn(const Tokens& thought) {
-        start.push_back(int(ids.size()));
+    std::vector<std::pair<int,int>> thoughts;
+    void turn(const Tokens& thought,int action,int result=600) {
+        const int lo=int(ids.size());
         ids.push_back(OPEN);
         ids.insert(ids.end(),thought.begin(),thought.end());
-        for(int id:{CLOSE,TOOLS,500,501,EOS,7,600,8}) ids.push_back(id); // action, then result
+        thoughts.push_back({lo,int(ids.size())});
+        for(int id:{CLOSE,TOOLS,500,action,EOS,7,result,8}) ids.push_back(id);
     }
-    // Hidden rows for a query at the end, checked against the definition.
-    std::set<int> hidden() const {
+    // Hidden rows for a query at the end must be exactly these whole thoughts.
+    void expect(std::initializer_list<int> hidden) const {
         const int n=int(ids.size());
+        std::set<int> expected;
+        for(int i:hidden) for(int r=thoughts[i].first;r<thoughts[i].second;++r) expected.insert(r);
         Fixture f(n);
         f.echo.extend(ids.data(),0,n);
-        auto out=rows(f.echo.at(n),n);
-        assert(out==reference(ids,n));
-        return out;
+        assert(rows(f.echo.at(n),n)==expected);
+        assert(reference(ids,n)==expected);
     }
 };
-void expect(std::set<int>& out,int lo,int count) { for(int i=0;i<count;++i) out.insert(lo+i); }
 
-void repeated_turns() {
-    Tokens thought(443);
-    for(int i=0;i<443;++i) thought[i]=1000+i%97;
-    Tokens other=thought;
-    ++other.back();
+const Tokens A=sequence(1000,443), B=sequence(2000,60), C=sequence(3000,60);
+
+void stalls() {
+    // An alternating cycle. One repeated turn is not yet a stall.
     Tape t;
-    for(auto* x:{&thought,&thought,&other,&thought}) t.turn(*x);
-    const int size=int(t.ids.size());
-    Fixture f(size);
-    f.echo.extend(t.ids.data(),0,size);
-    const int eos=t.start[1]+444+4; // OPEN, content, CLOSE, TOOLS, name, args, EOS
+    t.turn(A,510); t.turn(B,511); t.turn(C,512); t.turn(A,510);
+    t.expect({});
+    t.turn(B,511);
+    t.expect({0,1,3,4}); // originals too, but not the unrelated thought
+    // The veil starts two rows after EOS, never inside the turn itself.
+    const int eos=t.thoughts.back().second+4, n=int(t.ids.size());
     assert(t.ids[eos]==EOS);
-    // A repeat keeps its own reasoning through its action and EOS.
-    assert(rows(f.echo.at(eos),eos).empty());
-    std::set<int> expected;
-    expect(expected,t.start[1],444);
-    assert(rows(f.echo.at(eos+1),eos+1)==expected);
-    // Later copies too, except the one changed ID. Never the first copy, an
-    // action or a tool result.
-    expect(expected,t.start[2],443);
-    expect(expected,t.start[3],444);
-    assert(t.hidden()==expected);
+    Fixture f(n);
+    f.echo.extend(t.ids.data(),0,n);
+    assert(rows(f.echo.at(eos+1),eos+1).empty());
+    assert(rows(f.echo.at(eos+2),eos+2).size()==2*444+2*61);
+    // A continued cycle hides each new copy; a novel turn ends the stall.
+    t.turn(A,510);
+    t.expect({0,1,3,4,5});
+    t.turn(C,513);
+    t.turn(A,510);
+    t.expect({0,1,3,4,5});
+
+    // Period one. A changing clock in the result does not make it progress.
+    Tape same;
+    same.turn(B,510,600); same.turn(B,510,601);
+    same.expect({});
+    same.turn(B,510,602);
+    same.expect({0,1,2});
 }
 
-void near_copies() {
-    // Eight distinct 65-ID thoughts that differ only in the final detail.
-    const Tokens shared=sequence(1000,62);
-    Tape t;
-    std::set<int> expected;
-    for(int i=0;i<8;++i) {
-        t.turn(join({shared,sequence(2000+10*i,3)}));
-        if(i) expect(expected,t.start[i],1+62);
+void ordinary_work() {
+    // The same thought before different actions, as in successive reads.
+    Tape reads;
+    for(int i=0;i<8;++i) reads.turn(B,510+i);
+    reads.expect({});
+    // The same action after thoughts that share all but the final detail.
+    Tape details;
+    for(int i=0;i<8;++i) { Tokens x=B; x.back()=4000+i; details.turn(x,510); }
+    details.expect({});
+    // Verbatim reruns, each after a new edit.
+    Tape cycle;
+    for(int i=0;i<8;++i) { cycle.turn(C,520+i); cycle.turn(B,510); }
+    cycle.expect({});
+    // No tool call, or no reasoning.
+    Tape plain;
+    for(int i=0;i<4;++i) {
+        plain.ids.insert(plain.ids.end(),{OPEN,100,101,CLOSE,102,EOS,7});
     }
-    assert(t.hidden()==expected);
-
-    // An insertion and a new beginning keep only the novel IDs eligible.
-    const Tokens a=sequence(3000,100);
-    const Tokens head(a.begin(),a.begin()+50), tail(a.begin()+50,a.end());
-    Tape edit;
-    edit.turn(a);
-    edit.turn(join({head,sequence(4000,10),tail}));
-    edit.turn(join({sequence(5000,40),a}));
-    expected.clear();
-    expect(expected,edit.start[1],1+50);
-    expect(expected,edit.start[1]+1+60,50);
-    expect(expected,edit.start[2]+1+40,100);
-    assert(edit.hidden()==expected);
+    for(int i=0;i<4;++i) plain.ids.insert(plain.ids.end(),{TOOLS,500,EOS,7,OPEN,CLOSE,TOOLS,500,EOS,7});
+    plain.expect({});
 }
 
-void not_copies() {
-    // Shared text just below one window, at the start or in the middle.
-    const Tokens a=sequence(3000,100);
-    Tape brief;
-    brief.turn(a);
-    brief.turn(join({Tokens(a.begin(),a.begin()+W-2),sequence(4000,40)}));
-    brief.turn(join({sequence(5000,40),Tokens(a.begin()+20,a.begin()+20+W-1),sequence(6000,40)}));
-    assert(brief.hidden().empty());
-    // Repetition inside one thought is still that thought's own work.
-    Tape inner;
-    inner.turn(join({a,a}));
-    assert(inner.hidden().empty());
-    // Reasoning may quote a tool result, and a result may quote reasoning.
-    Tape quote;
-    quote.ids.insert(quote.ids.end(),a.begin(),a.end());
-    quote.turn(a);
-    quote.ids.insert(quote.ids.end(),a.begin(),a.end());
-    quote.turn(sequence(7000,100));
-    assert(quote.hidden().empty());
-}
-
-// Thoughts built from slices of one text, mixed with malformed control order.
+// Few distinct turns, so stalls are common, mixed with malformed control order.
 void grow(Tokens& t,size_t size,std::mt19937& rng) {
     const int alphabet[]={OPEN,OPEN,CLOSE,TOOLS,EOS,100,100,101};
     while(t.size()<size) {
-        if(rng()%3==0) {
-            for(int i=0;i<8;++i) t.push_back(alphabet[rng()%8]);
+        if(rng()%6==0) {
+            for(int i=0;i<4;++i) t.push_back(alphabet[rng()%8]);
             continue;
         }
         t.push_back(OPEN);
-        for(int parts=1+int(rng()%2);parts;--parts) {
-            const auto slice=sequence(1000+int(rng()%4)*13,1+int(rng()%80));
-            t.insert(t.end(),slice.begin(),slice.end());
-        }
-        t.push_back(alphabet[2+rng()%3]);
-        if(rng()%2) t.push_back(EOS);
+        t.push_back(100+int(rng()%2));
+        if(rng()%2) t.push_back(CLOSE);
+        for(int id:{TOOLS,500+int(rng()%5==0),EOS,int(600+rng()%3)}) t.push_back(id);
     }
     t.resize(size);
 }
@@ -184,9 +160,9 @@ void grow(Tokens& t,size_t size,std::mt19937& rng) {
 void prefix_function() {
     std::mt19937 rng(906);
     size_t exposed=0;
-    for(int round=0;round<16;++round) {
+    for(int round=0;round<40;++round) {
         Tokens t{BOS};
-        grow(t,320,rng);
+        grow(t,240,rng);
         const int size=int(t.size());
         std::vector<std::set<int>> expected;
         for(int q=0;q<=size;++q) expected.push_back(reference(t,q));
@@ -199,13 +175,10 @@ void prefix_function() {
             p+=n;
         }
         for(int p=0;p<size;++p) {
-            // A right or wrong guess must neither differ nor leave a trace.
-            assert(rows(single.echo.preview(t[p]),p+1)==expected[p+1]);
-            Tokens wrong(t.begin(),t.begin()+p);
-            wrong.push_back(t[p]==EOS ? 100 : EOS);
-            assert(rows(single.echo.preview(wrong[p]),p+1)==reference(wrong,p+1));
             single.echo.extend(t.data()+p,p,1);
             single.echo.extend(t.data()+p,p,1); // decode may fall back to forward
+            // Every query decode has in flight already has its final veil.
+            for(int q=p;q<=std::min(p+2,size);++q) assert(rows(single.echo.at(q),q)==expected[q]);
         }
         for(int q=0;q<=size;++q)
             for(auto* f:{&bulk,&chunks,&single}) assert(rows(f->echo.at(q),q)==expected[q]);
@@ -221,15 +194,14 @@ void prefix_function() {
 }
 
 int main() {
-    repeated_turns();
-    near_copies();
-    not_copies();
+    stalls();
+    ordinary_work();
     prefix_function();
     // Every other profile leaves the tracker unbound.
     EchoHistory off;
-    const int ids[]={OPEN,100,EOS,OPEN,100,EOS};
-    off.extend(ids,0,6);
+    const int ids[]={OPEN,100,TOOLS,EOS,OPEN,100,TOOLS,EOS,OPEN,100,TOOLS,EOS};
+    off.extend(ids,0,12);
     off.reset();
-    assert(!off.at(6).count && !off.preview(EOS).count);
+    assert(!off.at(14).count);
     std::puts("echo history: ok");
 }

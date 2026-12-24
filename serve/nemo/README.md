@@ -47,12 +47,13 @@ and `y_changes` in timings and latest request metrics count enabled draws
 and explicit sampler changes, not implicit prompt resets.
 
 `"t2-echo"` is an unqualified experiment: T2 with the same inputs, sampler and
-prompt IDs, plus one rule in sparse attention. After a turn's EOS, rows covered
-by exact 32-ID matches to previous thoughts rank last for target DSA slots.
-The opening marker counts; a shorter thought must match in full. If fewer
-than 2048 other rows exist, redundant rows can still fill the remaining slots.
-First copies, new details outside matches, actions and tool results stay
-eligible. No reasoning cap. State recipe `:echo2` replaces `:echo1`.
+prompt IDs, plus a stall rule in target sparse attention. Two consecutive
+turns must each exactly repeat an earlier output from its first THINK marker
+through its tool calls. From two rows after the second EOS, all occurrences
+of those thoughts (including the originals) rank last for DSA slots. They
+may still fill remaining slots if fewer than 2048 other rows exist. Actions,
+tool results and other thoughts stay eligible. No reasoning cap. State
+recipe `:echo3` replaces the rejected shared-span rule.
 
 The optional JSON string `decode_plan` defaults to `"stock"` (legacy behavior).
 The only [qualified MI50 deployment](../../docs/OPERATIONS.md#current-production)

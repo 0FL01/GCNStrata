@@ -23,8 +23,8 @@ inline void Session::decode(int id,bool ranked) {
     // Even on a sibling win the rejected primary is not the child's parent.
     const int parent=think_phase();
     const int child=profile!=Profile::Off ? stages[1]->global.model.think.age(parent,id) : 0;
-    // id is verified. The query at pos+1 sees its effect; the one at pos+2
-    // also depends on the unverified ID between them, previewed below.
+    // id is verified, and no veil through pos+2 depends on a later ID.
+    static_assert(EchoHistory::delay>=2);
     sync_echo();
     echo.extend(&id,pos,1);
     const Veil own=echo.at(pos), after=echo.at(pos+1);
@@ -37,13 +37,13 @@ inline void Session::decode(int id,bool ranked) {
     resolve(pos,hit,recover);
     auto* host=ranked ? reinterpret_cast<top_detail::Best*>(cdf_host) : nullptr;
     int projected=-1;
-    auto run=[&](int d, int token, int position, bool spec, int before=-1) {
+    auto run=[&](int d, int token, int position, bool spec) {
         stages[d]->select();
         if (spec) stages[d]->speculate();
         else if (!stages[d]->clean()) throw std::runtime_error("verified token over speculative banks");
         stages[d]->step(&token,position,1,d?slot_edge(d-1,position):nullptr,
                         d==3?previous+width:slot_edge(d,position),true,position==pos?parent:child,
-                        position==pos?own:position==pos+1?after:echo.preview(before));
+                        echo.at(position));
         if (spec) stages[d]->settle();
     };
     const bool speculate=pos+2<ctx;
@@ -94,7 +94,7 @@ inline void Session::decode(int id,bool ranked) {
                 draft->append(previous,&id,pos-1,1); // also fences the stream
             }
             tc1=since();
-            run(0,g,pos+2,true,next); tc2=since();
+            run(0,g,pos+2,true); tc2=since();
             return g;
         });
         std::exception_ptr failure;
@@ -165,7 +165,7 @@ inline void Session::decode(int id,bool ranked) {
             const int g=draft->pick(pos);
             draft_head->pair=false;
             do_check=need_gap && draft_head->gap<cutoff;
-            run(0,g,pos+2,true,b_guess);
+            run(0,g,pos+2,true);
             return g;
         } catch (...) { mark([&]{ failed=true; }); throw; }
     };
