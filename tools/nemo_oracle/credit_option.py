@@ -12,12 +12,24 @@ gradient for all 3073 parameters. No engine derivative or token score is used.
   $C capture --rollouts train.jsonl --model H5.gguf --policies policies/ \\
              --engine ./native/strata-nemo --steer axis.bin --out options.jsonl
   $C fit     --options options.jsonl --out candidate.json
+  $C export  --candidate candidate.json --base policies/SHA.option --out arms/
 
 Rollouts use credit.py's schema and reward. "policy" is the SHA-256 of the file
 that the engine loaded. live_dj is the [D,J] pair at the end of the last turn.
 Salts are used once: one rollout, one engine process,
 one Solo session. A side request with a steered thought at the same position
 would share its random sign.
+
+export writes three files the engine runs, all with the salt and strength of
+--base, so that all thoughts at one position share one random number:
+  learned   P(+1) = sigmoid(clamp(offset + v.x, -limit, limit)) at age 65
+  constant  P(+1) = the learned policy's mean on the training actions
+  zero      P(+1) = 1/2: the signs, and in the engine D and J, of --base itself
+learned - constant is what choosing by state adds. The arms agree on a thought
+unless its random number falls between their two probabilities ("switched" in
+the report), so a small policy changes few thoughts. One base per paired
+comparison; capture verifies each arm in its own output file, and fit accepts
+rollouts with P=1/2 only.
 
 An action is keyed by the absolute position of its [THINK]. It is refused if
   - its first steered row is prompt text the rollout did not sample there:
@@ -27,21 +39,27 @@ Refusal stops the command. Dropping only the bad rollouts would select on
 something the signs can cause; drop the whole root and report it instead.
 
 Files are 0600. The features and the candidate stay in them; stdout has counts
-and statistics only. The candidate describes a stochastic policy. No engine
-runs it, and its deterministic mean is a different, untested controller.
+and statistics only. The candidate is a stochastic policy per thought. Its
+deterministic mean per token is a different, untested controller.
 
-In the fit report, cross_project includes the intercept and scales x with all
-projects. "conditioning" keeps each held-out project out of everything fitted
-and separates a constant shift from choosing by state. It decides nothing.
+In the fit report, "executed" describes the policy in the candidate: the joint
+policy of policies_from() on all rows. Its numbers are in-sample. v is a sum of
+at most one direction per training action, in 3072 dimensions, so they say
+nothing about quality. "conditioning" estimates first-order alignment using the same construction on
+projects held out of the fit, with a constant shift separated from
+choosing by state. It decides nothing. The other fields describe the plain
+gradient, whose step (kl_per_trajectory, rms_logit, largest_logit) no engine
+runs; cross_project includes the intercept and scales x with all projects.
 """
 
 import argparse
+import json
 import math
 import os
 import random
 import struct
 from array import array
-from collections import Counter
+from collections import Counter, namedtuple
 from operator import mul
 from pathlib import Path
 
@@ -49,7 +67,11 @@ import credit
 from credit import label, need
 
 MAGIC, WIDTH, FIRST = b'D13OPT01', credit.WIDTH, credit.STEERED + 1
+LEARNED = b'D13OPT02'
 MASK = (1 << 64) - 1
+# z(x) = clamp(offset + v.x, -limit, limit); v=() stands for all zeros.
+Logit = namedtuple('Logit', 'offset limit v')
+UNIFORM = Logit(0.0, 0.0, ())
 
 
 def inner(a, b):
@@ -69,6 +91,39 @@ def unpack(data):
     strength, _ = struct.unpack('<fI', data[8:16])
     need(pack(strength, data[16:]) == data, 'option policy is not canonical')
     return strength, data[16:]
+
+
+def pack_learned(strength, salt, logit):
+    offset, limit, v = logit
+    v = array('f', v or [0.0] * WIDTH)
+    need(len(v) == WIDTH and all(map(math.isfinite, (offset, *v))) and 0 <= limit <= 32 and
+         math.copysign(1, limit) > 0, 'invalid learned policy')
+    return LEARNED + pack(strength, salt)[8:] + struct.pack(f'<2d{WIDTH}f', offset, limit, *v)
+
+
+def read_policy(data):
+    """(strength, salt, Logit) of either policy file."""
+    if data[:8] != LEARNED:
+        return *unpack(data), UNIFORM
+    need(len(data) == 48 + 4 * WIDTH, 'wrong learned policy size')
+    strength, salt = unpack(MAGIC + data[8:32])
+    offset, limit, *v = struct.unpack(f'<2d{WIDTH}f', data[32:])
+    logit = Logit(offset, limit, array('f', v))
+    need(pack_learned(strength, salt, logit) == data, 'learned policy is not canonical')
+    return strength, salt, logit
+
+
+def score(logit, x):
+    """z(x), bit for bit as credit_option.hpp: a plain loop, as sum() compensates."""
+    z = logit.offset
+    for a, b in zip(logit.v, x):
+        z += a * b
+    need(math.isfinite(z), 'nonfinite logit')
+    return max(-logit.limit, min(logit.limit, z))
+
+
+def chance(z):
+    return 1 / (1 + math.exp(-z))
 
 
 def prf(salt, message):
@@ -94,8 +149,9 @@ def prf(salt, message):
     return a ^ b ^ c ^ d
 
 
-def sign(salt, opening):
-    return 1 if prf(salt, opening) >> 63 else -1
+def sign(salt, opening, z=0.0):
+    """+1 with probability chance(z). At z=0 this is the highest bit of the PRF."""
+    return 1 if (prf(salt, opening) >> 11) * 2.0 ** -53 >= 1 / (1 + math.exp(z)) else -1
 
 
 # ---- actions -----------------------------------------------------------------
@@ -242,8 +298,9 @@ def fit(rows, draws=999, seed=0):
 
 
 def policies_from(rows):
-    """{name: (logit(x), stats)}: a constant, a state-only and a joint policy,
-    each alone at the full KL and logit budget. Everything comes from rows.
+    """{name: (Logit, stats)}: a constant, a state-only and a joint policy, each
+    alone at the full KL and logit budget. Everything comes from rows. The
+    Logit is what an engine executes, with v already rounded to FP32.
 
     x is centred with the weights of the gradient, so an effect that is the same
     in every state cancels from the state part. Its variances shrink toward
@@ -276,12 +333,22 @@ def policies_from(rows):
         power = math.fsum(w * t * t for w, t in zip(weight, raw))
         step = min(math.sqrt(8 * credit.KL / power), credit.CAP * math.sqrt(mass / power)) if power else 0.0
         top = step * max(map(abs, raw))
-
-        def logit(x, a=step * a, b=step * b, top=top):
-            return max(-top, min(top, a + b * inner(state, standard(x))))
-
-        out[name] = logit, dict(kl=step * step * power / 8, rms=step * math.sqrt(power / mass), largest=top)
+        v = array('f', [step * b * t * s for t, s in zip(state, scale)])
+        out[name] = (Logit(step * a - inner(v, mean), top, v),
+                     dict(kl=step * step * power / 8, rms=step * math.sqrt(power / mass), largest=top))
     return out
+
+
+def matched(rows, logit):
+    """The constant logit with the same mean P(+1) on these actions, and how
+    often each arm differs from the zero policy under the same random numbers."""
+    items = pushes(rows)
+    weight, p = [x[2] for x in items], [chance(score(logit, o['x'])) for _, o, *_ in items]
+    mass = math.fsum(weight)
+    mean = math.fsum(map(mul, weight, p)) / mass
+    return math.log(mean / (1 - mean)), dict(
+        propensity=[min(p), mean, max(p)], switched=math.fsum(w * abs(q - 0.5) for w, q in zip(weight, p)) / mass,
+        constant_switched=abs(mean - 0.5))
 
 
 def conditioning(rows):
@@ -314,7 +381,7 @@ def conditioning(rows):
             continue
         mass = math.fsum(weight)
         for kind, (logit, train) in policies.items():
-            z = [logit(o['x']) for _, o, *_ in items]
+            z = [score(logit, o['x']) for _, o, *_ in items]
             gains, power = list(map(mul, push, z)), math.fsum(w * t * t for w, t in zip(weight, z))
             fold[kind] = dict(
                 gain=math.fsum(gains), outcome=inner(outcome, z), speed=inner(speed, z),
@@ -362,9 +429,11 @@ def capture_command(args):
         need(len(row['policy']) == 64 and not set(row['policy']) - set('0123456789abcdef'), 'policy is not a SHA-256')
         data = (Path(args.policies) / f"{row['policy']}.option").read_bytes()
         need(credit.sha(data) == row['policy'], f'{label(row)}: policy file changed')
-        policies[label(row)] = data, *unpack(data)
+        policies[label(row)] = data, *read_policy(data)
         for _ in actions(row, ids):  # refuse all bad data before loading a model
             pass
+    need(len({salt for _, _, salt, _ in policies.values()}) == len(rows),
+         'two rollouts share a salt: capture paired arms into separate files')
     credit.check_groups(rows)
     done = {label(r): r for r in credit.read_lines(args.out)} if os.path.exists(args.out) else {}
     need(done.keys() <= set(map(label, rows)), 'existing file contains unrelated rollouts')
@@ -388,7 +457,7 @@ def capture_command(args):
     if pending:
         with credit.Native(args) as native:
             for row in pending:
-                data, strength, salt = policies[label(row)]
+                data, strength, salt, logit = policies[label(row)]
                 native.install(data)
                 options, turns = [], len(row['turns']) - row['forced']
                 for turn, (prompt, output, expected) in enumerate(actions(row, ids)):
@@ -398,10 +467,14 @@ def capture_command(args):
                     need(n == len(output) and late == len(credit.steered(prompt, output, ids)), 'short or misplaced replay')
                     need(count == len(expected) and len(reply) == 4 + 3 * count, 'native and IDs disagree on the thoughts')
                     for opening, at, action, x in zip(expected, reply[4::3], reply[5::3], reply[6::3]):
-                        need((int(at), int(action)) == (opening, sign(salt, opening)), 'native and policy disagree on a sign')
                         need(len(x) == 8 * WIDTH, 'short option input')
+                        z = score(logit, struct.unpack(f'>{WIDTH}f', bytes.fromhex(x)))
+                        need((int(at), int(action)) == (opening, sign(salt, opening, z)),
+                             'native and policy disagree on a sign')
                         options.append(dict(turn=turn, opening=opening, sign=int(action), x=x,
                                             after=len(prompt) + len(output) - opening - FIRST))
+                        if logit is not UNIFORM:
+                            options[-1]['propensity'] = chance(z)
                     credit.tell('progress', command='capture', rollout=label(row), turn=turn + 1, turns=turns,
                                 actions=len(options))
                 state = native.state()
@@ -421,11 +494,35 @@ def fit_command(args):
         for o in row['options']:
             o['x'] = struct.unpack(f'>{WIDTH}f', bytes.fromhex(o['x']))
             need(o['sign'] in (1, -1) and all(map(math.isfinite, o['x'])), 'invalid option')
-    offset, v, report = fit(rows, args.draws)
-    report.update(conditioning=conditioning(rows), options_sha256=credit.sha(Path(args.options).read_bytes()), identity=rows[0]['identity'])
-    credit.save(args.out, credit.canonical(dict(policy='P(+1)=sigmoid(offset+v.x) at age 65; not deployable',
-                                                offset=offset, v=v, report=report)))
+            need(o.get('propensity', 0.5) == 0.5, f'{label(row)}: actions of a learned policy have another score')
+    _, _, report = fit(rows, args.draws)
+    logit, stats = policies_from(rows)['joint']
+    constant, spread = matched(rows, logit)
+    report.update(executed=stats | spread | dict(constant=constant), conditioning=conditioning(rows),
+                  options_sha256=credit.sha(Path(args.options).read_bytes()), identity=rows[0]['identity'])
+    credit.save(args.out, credit.canonical(dict(
+        policy='P(+1)=sigmoid(clamp(offset+v.x,-limit,limit)) once per thought at age 65; lab only',
+        strength=rows[0]['strength'], offset=logit.offset, limit=logit.limit, v=list(logit.v), constant=constant,
+        report=report)))
     credit.tell('done', command='fit', **report)
+
+
+def export_command(args):
+    candidate = json.loads(credit.read_private(args.candidate))
+    need({'strength', 'offset', 'limit', 'v', 'constant'} <= candidate.keys(), 'not an executable candidate: fit again')
+    base = Path(args.base).read_bytes()
+    strength, salt = unpack(base)
+    need(strength == candidate['strength'], 'the policy was learned at another strength')
+    constant = candidate['constant']
+    out, files = Path(args.out), {}
+    out.mkdir(mode=0o700, exist_ok=True)
+    for name, logit in (('learned', Logit(candidate['offset'], candidate['limit'], candidate['v'])),
+                        ('constant', Logit(constant, abs(constant), ())), ('zero', UNIFORM)):
+        data = pack_learned(strength, salt, logit)
+        files[name] = credit.sha(data)
+        credit.save(out / f'{files[name]}.option', data)
+    credit.tell('done', command='export', base=credit.sha(base), strength=strength,
+                candidate=credit.sha(Path(args.candidate).read_bytes()), **files)
 
 
 def main():
@@ -435,6 +532,7 @@ def main():
     p.add_argument('out')
     p.add_argument('--strength', type=float, required=True)
     for name, keys in (('audit', ('rollouts', 'model')), ('fit', ('options', 'out')),
+                       ('export', ('candidate', 'base', 'out')),
                        ('capture', ('rollouts', 'model', 'policies', 'engine', 'steer', 'out'))):
         p = sub.add_parser(name)
         for key in keys:

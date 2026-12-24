@@ -61,11 +61,14 @@ for line in sys.stdin:
 """)
         mock.chmod(0o700)
         spaces = []
-        gate.write_bytes(bytes(32))     # the size of a policy, not its magic
-        with self.assertRaisesRegex(ValueError, 'gate mismatch'):
-            Engine('missing', self.model, 512, **opts, credit=gate,
-                   credit_sha256=hashlib.sha256(bytes(32)).hexdigest())
-        for content in (bytes(3074*4), b'D13OPT01' + bytes(24)):
+        # The size of a policy without its magic, and one magic at the other's size.
+        for content in (bytes(32), bytes(12336), b'D13OPT02' + bytes(24), b'D13OPT01' + bytes(12328),
+                        b'D13OPT02' + bytes(12329)):
+            gate.write_bytes(content)
+            with self.assertRaisesRegex(ValueError, 'gate mismatch'):
+                Engine('missing', self.model, 512, **opts, credit=gate,
+                       credit_sha256=hashlib.sha256(content).hexdigest())
+        for content in (bytes(3074*4), b'D13OPT01' + bytes(24), b'D13OPT02' + bytes(12328)):
             gate.write_bytes(content)
             digest = hashlib.sha256(gate.read_bytes()).hexdigest()
             with patch.dict(os.environ, {'NEMO_CREDIT_LAB':'1'}):
@@ -76,7 +79,7 @@ for line in sys.stdin:
                 spaces.append(e._space)
             finally:
                 e.close()
-        self.assertNotEqual(*spaces)
+        self.assertEqual(len(set(spaces)), 3)
 
     def test_exact_bytes(self):
         with self.assertRaises(SystemExit):

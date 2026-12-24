@@ -76,7 +76,9 @@ struct Session : CommittedState, SpeculativeSlots {
     // keeps T2's recipe, so its D/J can be compared with plain T2 directly.
     std::string plain_recipe;
     std::string load_credit(const char* path,const std::string& pin,bool passive_swap=false) {
-        // A random option policy uses the gate's path, pin and identity.
+        // A random option policy uses the gate's path, pin and identity. One
+        // that never leaves P=1/2 keeps the recipe of the uniform policy with
+        // the same salt, so the two can be compared by D directly.
         if(const auto option=credit_option::load(path)) {
             const auto sha=snapshot::sha(option->raw.data(),option->raw.size());
             if(sha.size()!=64 || sha!=pin) throw std::runtime_error("t2-credit gate SHA mismatch");
@@ -84,7 +86,11 @@ struct Session : CommittedState, SpeculativeSlots {
             stages[1]->configure_option(*option);
             if(plain_recipe.empty()) plain_recipe=digest_recipe;
             digest_recipe=plain_recipe;
-            if(state_test && option->strength) digest_recipe+=":credit-option1:"+sha;
+            if(state_test && option->strength) {
+                const auto uniform=option->uniform();
+                digest_recipe+=option->active() ? ":credit-option2:"+sha
+                                                : ":credit-option1:"+snapshot::sha(uniform.data(),uniform.size());
+            }
             return sha;
         }
         std::array<float,width+2> gate;
@@ -218,16 +224,20 @@ struct Session : CommittedState, SpeculativeSlots {
     // Derived only from committed IDs. Rewind invalidates before RAM can
     // replace even an equal-length prefix with an interior donor endpoint.
     size_t phase_prefix=0;
-    int phase=0;
-    int think_phase() {
-        if(profile==Profile::Off) return 0;
+    credit_option::Phase phase;
+    const credit_option::Phase& think_phase() {
+        if(profile==Profile::Off) return phase;
         const auto& ids=stages[1]->global.model.think;
-        while(phase_prefix<tokens.size()) phase=ids.age(phase,tokens[phase_prefix++]);
+        if(!phase_prefix) { phase={}; phase.keyed=stages[1]->learned(); }
+        while(phase_prefix<tokens.size()) {
+            const int id=tokens[phase_prefix++];
+            phase.push(ids.age(phase.age,id),id);
+        }
         return phase;
     }
     void discard() {
         phase_prefix=0;
-        phase=0;
+        phase={};
         if (pipe3) for (int d=0;d<3;++d) stages[d]->flush_spec();
         reset_proposal();
     }

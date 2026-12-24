@@ -39,7 +39,7 @@ std::string state_digest(bool draft_only=false) {
         add(&pos,sizeof(pos));
         if(profile!=Profile::Off) {
             add(digest_recipe.c_str(),digest_recipe.size()+1);
-            const int age=think_phase();
+            const int age=think_phase().age;
             add(&age,sizeof(age));
         }
         history([&](Span h){device(h.ptr,h.count*sizeof(float));});

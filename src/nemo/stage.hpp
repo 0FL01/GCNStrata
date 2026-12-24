@@ -168,18 +168,41 @@ struct Stage {
         credit_offset=gate[1];
         HIP_OK(hipMemcpy(credit,gate+2,width*sizeof(float),hipMemcpyHostToDevice));
         option.reset();
+        decisions={};
     }
     // Random option policy instead of a gate. GO alone sets option_trace, to
     // keep the shortcut input of each thought's first steered row (age 65):
     // the state before its sign has acted anywhere.
+    static_assert(credit_option::inputs==width);
     struct OptionRow { int opening,sign; std::array<float,width> x; };
     std::optional<credit_option::Policy> option;
+    credit_option::Decisions decisions;
+    std::array<float,width> option_x;
     std::deque<OptionRow> option_rows; // stable addresses for pending copies
     bool option_trace=false;
+    bool learned() const { return option && option->learned; }
     void configure_option(const credit_option::Policy& policy) {
         select();
         HIP_OK(hipStreamSynchronize(stream));
         option=policy;
+        decisions={};
+    }
+    // The sign of a late run, before its probe is launched. A learned policy
+    // waits once per thought for the one row it reads.
+    int option_sign(const float* x,int opening,int start,const credit_option::Phase& phase) {
+        int sign;
+        if(!option->learned) sign=option->sign(opening);
+        else if(start>65) return decisions.recall(phase.decision);
+        else {
+            HIP_OK(hipMemcpyAsync(option_x.data(),x,sizeof(option_x),hipMemcpyDeviceToHost,stream));
+            HIP_OK(hipStreamSynchronize(stream));
+            sign=decisions.choose(*option,phase.decision,opening,option_x.data());
+        }
+        if(option_trace && start==65) {
+            option_rows.push_back({opening,sign,{}});
+            HIP_OK(hipMemcpyAsync(option_rows.back().x.data(),x,width*sizeof(float),hipMemcpyDeviceToHost,stream));
+        }
+        return sign;
     }
     void trace_credit() {
         if(!credit_host) return;
@@ -194,38 +217,34 @@ struct Stage {
     // A counterfactual shortcut uses the same block-12 router and experts
     // before the primary overwrites their scratch. No additional GDP write.
     // Only split this block: downstream DSA still receives the whole tile.
-    int adapt(const int* tokens,int pos,int n,int age) {
+    credit_option::Phase adapt(const int* tokens,int pos,int n,credit_option::Phase phase) {
         const auto& controls=global.model.think;
         auto& b=*blocks.front();
         auto& moe=*b.moe;
         for(int t=0;t<n;) {
-            age=controls.age(age,tokens[t]);
-            const int start=age;
+            phase.push(controls.age(phase.age,tokens[t]),tokens[t]);
+            const int start=phase.age;
             const bool late=start>64;
             int end=t+1;
             while(end<n) {
-                int next=controls.age(age,tokens[end]);
+                int next=controls.age(phase.age,tokens[end]);
                 if((next>64)!=late) break;
-                age=next;
+                phase.push(next,tokens[end]);
                 ++end;
             }
             int count=end-t;
             float* row=r+t*wide;
             const float* route=count==1 ? moe.routed : moe.scratch->h;
-            const int opening=pos+t-start+1; // a late run lies in one thought
+            float gain=0.5f; // a late run lies in one thought
             if(late) {
                 ramp_input<<<count*wide/256,256,0,stream>>>(row,entry,direction,start,1.f,entry ? 1.f : 0.f);
                 HIP_OK(hipGetLastError());
                 if(entry) {
                     wide_input(entry,b.sc_read,b.sc_gain,b.shortcut,stream,count);
                     if(option) {
-                        const int sign=option->sign(opening);
+                        const int sign=option_sign(b.shortcut,pos+t-start+1,start,phase);
+                        gain=option->gain(sign);
                         credit_trace.rows+=count; credit_trace.sum+=sign*count; credit_trace.square+=count;
-                        if(option_trace && start==65) {
-                            option_rows.push_back({opening,sign,{}});
-                            HIP_OK(hipMemcpyAsync(option_rows.back().x.data(),b.shortcut,width*sizeof(float),
-                                                  hipMemcpyDeviceToHost,stream));
-                        }
                     } else if(credit) {
                         // Read x before run() reuses the shortcut buffer.
                         credit_gate<<<count,256,0,stream>>>(b.shortcut,credit,credit_offset,credit_limit,credit_out+2*t);
@@ -244,14 +263,14 @@ struct Stage {
             if(n>1 || (late && entry)) flush(row,pending,stream);
             if(late && entry) {
                 if(credit && !option) credit_response<<<count*width/256,256,0,stream>>>(row,route,first_out,b.ffn->write,credit_out+2*t);
-                else route_response<<<count*width/256,256,0,stream>>>(row,route,first_out,b.ffn->write,option ? option->gain(opening) : 0.5f);
+                else route_response<<<count*width/256,256,0,stream>>>(row,route,first_out,b.ffn->write,gain);
                 HIP_OK(hipGetLastError());
             }
             t=end;
         }
         for(size_t i=1;i<blocks.size();++i)
             blocks[i]->run(r,pos,n,stream,n==1?fork.get():nullptr,n==1?fused():nullptr);
-        return age;
+        return phase;
     }
     void speculate() { for (auto& b:blocks) if (b->gdp) b->gdp->ring_speculate(); }
     // Blocks [first,last) of one single-token pass on a slot residual; the
@@ -291,7 +310,9 @@ struct Stage {
     }
     // Transfer only three 3072-wide vectors per edge. Pinned bounce buffers
     // avoid depending on P2P access across the host's two PCIe switches.
-    int step(const int* tokens, int pos, int n, float* input, float* output, bool last, int thinking=0) {
+    // thinking describes the IDs before pos; the result, those through pos+n.
+    credit_option::Phase step(const int* tokens, int pos, int n, float* input, float* output, bool last,
+                              credit_option::Phase thinking={}) {
         auto s=stream;
         if (!device) {
             embed(tokens,n);

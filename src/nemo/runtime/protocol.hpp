@@ -69,6 +69,10 @@ void serve(Session& session) {
     int reused=0;
     double replay_ms=0;
     uint64_t attempts=0, accepted=0;
+    // Lifetime live draws only; P, GO, cold replay and unaccepted proposals
+    // must not be interpreted as actions of the evaluated controller.
+    struct { uint64_t choices=0, positive=0, flipped=0, late=0; } activity;
+    auto learned_lab=[&]{ return state_test && session.profile==Profile::T2Credit && session.stages[1]->learned(); };
     const bool report=session.draft && std::getenv("NEMO_DRAFT_STATS");
     CommandInput input(STDIN_FILENO);
     while (input.line(line,[&]{ram.maintain();})) {
@@ -113,6 +117,9 @@ void serve(Session& session) {
             int count;
             if (!number(in,count) || !end(in) || count<0 || count>16384 || count>=session.ctx)
                 throw std::runtime_error("invalid visual count");
+            // Its decisions are keyed by IDs, which do not identify an image.
+            if (count && session.stages[1]->learned())
+                throw std::runtime_error("a learned option policy is text only");
             VisualRows next;
             for (int i=0;i<count;++i) {
                 int pos;
@@ -160,6 +167,10 @@ void serve(Session& session) {
             std::cout<<"OK 0"<<std::endl;
             continue;
         }
+        if (cmd=="OA" && learned_lab() && end(in) && pending.empty()) {
+            std::cout<<"OA "<<activity.choices<<' '<<activity.positive<<' '<<activity.flipped<<' '<<activity.late<<std::endl;
+            continue;
+        }
         if (state_test && cmd=="D" && end(in) && pending.empty() && !session.tokens.empty()) {
             std::cout<<session.state_digest()<<std::endl;
             continue;
@@ -185,11 +196,12 @@ void serve(Session& session) {
                 session.rewind(0);
                 session.draft->reset_policy();
                 session.load_credit(path.c_str(),sha);
+                activity={};
                 std::cout<<"OK 0"<<std::endl;
                 continue;
             }
             // GS 0|1 ids...: append sampled IDs after P, optionally scoring them.
-            // GO ids...: the same append, unscored, under a random option policy:
+            // GO ids...: the same append, unscored, under an option policy:
             // O rows steered count {opening sign x}, x = 3072 FP32 as hex words.
             auto& options=*session.stages[1];
             const bool observe=cmd=="GO" && options.option;
@@ -320,6 +332,17 @@ void serve(Session& session) {
                 if (report) std::cout<<" "<<(session.draft->attempts-attempts)<<" "<<(session.draft->accepted-accepted);
                 std::cout<<std::endl;
                 session.decode(id,topk_detail::supported(temp,p,k,min_p));
+                if (learned_lab()) {
+                    const auto& phase=session.think_phase();
+                    activity.late+=phase.age>=65;
+                    if (phase.age==65) {
+                        auto& stage=*session.stages[1];
+                        const int sign=stage.decisions.recall(phase.decision);
+                        ++activity.choices;
+                        activity.positive+=sign>0;
+                        activity.flipped+=sign!=stage.option->sign(int(session.tokens.size())-65);
+                    }
+                }
                 if (id==session.args_id && !std::exchange(args_saved,true)) session.save();
                 continue;
             }
