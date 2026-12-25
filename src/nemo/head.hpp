@@ -301,8 +301,10 @@ struct DraftHead {
     bool pair=false;
     static constexpr int lexical=131072; // steady proposals score this many IDs
     static constexpr int parts=4;
-    static constexpr int rows=SplitHead::rows;
-    static_assert(rows*parts==vocab && lexical*2==vocab);
+    static constexpr int device[parts]={0,1,2,3};
+    static constexpr int first[parts]={0,65536,131072,196608};
+    static constexpr int count[parts]={65536,65536,65536,65536};
+    static_assert(first[3]+count[3]==vocab);
     struct Part {
         hipStream_t stream{};
         float *input=nullptr,*scores=nullptr;
@@ -311,6 +313,10 @@ struct DraftHead {
     } part[parts];
     float* pinned=nullptr;
     top_detail::Best* best=nullptr;
+    // Keep only Q1 on GPU0. B should issue Q2 before A reaches GPU2.
+    // Test whether C also has a clear window after A passes.
+    struct Extra { void* w=nullptr; float* scores=nullptr; top_detail::Best* picks=nullptr; } extra[parts];
+    static constexpr int host_of[parts]={0,0,2,3};
     bool restart=false; // set by the session around picks made during a restart
     // Steady (chained) proposals score a lexical half of the vocabulary: every
     // ASCII token first, then the others by ID (priority i vs 8i), 131072 IDs
@@ -328,30 +334,46 @@ struct DraftHead {
             else if (foreign) --foreign;
         }
     }
-    // Restarts read the same four immutable target quarters as full steady
-    // picks. Each device has private draft input, scores, picks and stream.
-    DraftHead(std::array<std::unique_ptr<Stage>,4>& stages, const SplitHead& target) {
-        lex=target.draft_order;
+    // `target` (the SplitHead) already holds every full quarter on its own GPU
+    // with the identical repack; share those immutable weights (separate
+    // streams, inputs, scores and picks) instead of a second 204 MiB copy.
+    DraftHead(Model& model, std::array<std::unique_ptr<Stage>,4>& stages, const SplitHead* target) {
+        if (!target) throw std::runtime_error("missing split head");
+        constexpr size_t row=width/32*sizeof(QBlock);
+        if (model.bytes("output.weight")!=size_t(vocab)*row) throw std::runtime_error("invalid head");
+        auto* raw=static_cast<const unsigned char*>(model.data("output.weight"));
+        lex=target->draft_order;
         if (int(lex.size())!=lexical) throw std::runtime_error("bad draft head");
         inlex.assign(vocab,0);
         for (int id:lex) inlex[id]=1;
         for (int i=0;i<parts;++i) {
-            auto& stage=*stages[i];
+            auto& stage=*stages[device[i]];
             stage.select();
             auto& p=part[i];
-            p.hot=target.part[i].hot;
-            p.full=target.part[i].full;
+            p.hot=target->part[i].hot;
+            p.full=target->part[i].full;
             p.input=stage.global.alloc(width);
-            p.scores=stage.global.alloc(rows);
-            p.picks=static_cast<top_detail::Best*>(stage.global.reserve((rows/256+2)*sizeof(top_detail::Best)));
+            p.scores=stage.global.alloc(count[i]);
+            p.picks=static_cast<top_detail::Best*>(stage.global.reserve((count[i]/256+2)*sizeof(top_detail::Best)));
             HIP_OK(hipStreamCreateWithFlags(&p.stream,hipStreamNonBlocking));
+        }
+        for (int i:{1}) {
+            auto& stage=*stages[host_of[i]];
+            stage.select();
+            auto& x=extra[i];
+            const size_t bytes=size_t(count[i])*row;
+            x.w=stage.global.reserve(bytes);
+            HIP_OK(hipMemcpy(x.w,raw+size_t(first[i])*row,bytes,hipMemcpyHostToDevice));
+            repack_plane(x.w,bytes,width,count[i]);
+            x.scores=stage.global.alloc(count[i]);
+            x.picks=static_cast<top_detail::Best*>(stage.global.reserve((count[i]/256+2)*sizeof(top_detail::Best)));
         }
         HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),width*4+2*parts*sizeof(*best),hipHostMallocPortable));
         best=reinterpret_cast<top_detail::Best*>(pinned+width);
     }
     ~DraftHead() {
         for (int i=0;i<parts;++i) {
-            (void)hipSetDevice(i);
+            (void)hipSetDevice(device[i]);
             (void)hipStreamDestroy(part[i].stream);
         }
         (void)hipHostFree(pinned);
@@ -360,32 +382,40 @@ struct DraftHead {
         HIP_OK(hipMemcpyAsync(pinned,hidden,width*4,hipMemcpyDeviceToHost,source));
         HIP_OK(hipStreamSynchronize(source));
         const bool full=restart || foreign>0;
-        const int n=full ? rows : small;
-        constexpr int order[parts]={0,3,1,2}; // keep the steady launch order
+        const int n=full ? count[0] : small;
+        constexpr int order[parts]={0,3,1,2}; // host parts load their input first
         for (int i:order) {
-            HIP_OK(hipSetDevice(i));
-            auto& p=part[i];
-            HIP_OK(hipMemcpyAsync(p.input,pinned,width*4,hipMemcpyHostToDevice,p.stream));
-            (full ? p.full : p.hot).run(p.input,p.scores,n,p.stream);
+            const bool moved=restart && host_of[i]!=device[i];
+            const int at=moved ? host_of[i] : i;
+            auto& p=part[at];
+            HIP_OK(hipSetDevice(device[at]));
+            float* scores=moved ? extra[i].scores : part[i].scores;
+            if (!moved) HIP_OK(hipMemcpyAsync(p.input,pinned,width*4,hipMemcpyHostToDevice,p.stream));
+            if (moved) q8_plane(extra[i].w,p.input,scores,width,n,p.stream);
+            else (full ? p.full : p.hot).run(p.input,scores,n,p.stream);
         }
-        // Issue all four reads before any reductions or host receipts.
+        // Match SplitHead: issue every shard's weight read before queuing
+        // reductions and host receipts. Moved quarters share a host stream.
         for (int i:order) {
-            HIP_OK(hipSetDevice(i));
-            auto& p=part[i];
-            auto* scores=p.scores;
-            auto* picks=p.picks;
+            const bool moved=restart && host_of[i]!=device[i];
+            const int at=moved ? host_of[i] : i;
+            auto& p=part[at];
+            HIP_OK(hipSetDevice(device[at]));
+            float* scores=moved ? extra[i].scores : part[i].scores;
+            top_detail::Best* picks=moved ? extra[i].picks : part[i].picks;
             top_detail::reduce<<<n/1024,256,0,p.stream>>>(scores,picks);
             auto* result=picks+n/256;
             if(pair){
-                if(full) top_detail::finish_pair<rows><<<1,64,0,p.stream>>>(scores,picks,result);
+                if(full) top_detail::finish_pair<65536><<<1,64,0,p.stream>>>(scores,picks,result);
                 else top_detail::finish_pair<small><<<1,64,0,p.stream>>>(scores,picks,result);
-            } else if (full) top_detail::finish<rows><<<1,64,0,p.stream>>>(picks,result);
+            } else if (full) top_detail::finish<65536><<<1,64,0,p.stream>>>(picks,result);
             else top_detail::finish<small><<<1,64,0,p.stream>>>(picks,result);
             HIP_OK(hipGetLastError());
             HIP_OK(hipMemcpyAsync(best+2*i,result,(pair?2:1)*sizeof(*best),hipMemcpyDeviceToHost,p.stream));
         }
         for (int i=0;i<parts;++i) {
-            HIP_OK(hipSetDevice(i));
+            if (restart && host_of[i]!=device[i]) continue;
+            HIP_OK(hipSetDevice(device[i]));
             HIP_OK(hipStreamSynchronize(part[i].stream));
         }
         return nemo::lexical::merge(best,n,full ? nullptr : lex.data(),pair,runner,gap);

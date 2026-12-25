@@ -167,7 +167,7 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
             // With Engram, overlap the restart projection with A's disk read.
             // Single-token MTP has private buffers; no batch workspace is used.
             if (!overlap_reads && !wait([&]{return done>0;})) return;
-            // B and C both use full quarters on private draft streams.
+            // Restart leaves GPU1 entirely to target A.
             draft_head->restart=true;
             draft_head->pair=hint_b>=0;
             const int g=draft_head->forecast(draft->predict(previous,id,pos-1),hint_b,true);
