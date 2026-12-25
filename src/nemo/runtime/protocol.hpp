@@ -72,6 +72,7 @@ void serve(Session& session) {
     CommandInput input(STDIN_FILENO);
     while (input.line(line,[&]{ram.maintain();})) {
         std::istringstream in(line); std::string cmd; in>>cmd;
+        if (cmd!="S") session.drain_c();
         if (cmd=="Q" && end(in)) break;
         if (cmd=="E" && end(in)) {
             if (auto& lookup=session.stages[0]->graft) {

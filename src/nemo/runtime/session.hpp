@@ -121,7 +121,22 @@ struct Session : CommittedState, SpeculativeSlots {
         cdf_host=reinterpret_cast<double*>(pinned+words);
         if (draft || state_test) previous=pinned+3*batch*wide;
     }
+    // Only the unverified C row may still be travelling to edge 0. No
+    // CPU state mutation remains in flight. Its kernels use private banks,
+    // a private KV suffix and the stage 0 embedding/Engram host slots.
+    bool queued_c=false;
+    void fence_c() {
+        stages[0]->select();
+        HIP_OK(hipStreamSynchronize(stages[0]->stream));
+    }
+    void drain_c() {
+        if (queued_c) { fence_c(); queued_c=false; }
+    }
     ~Session() {
+        if (queued_c) {
+            (void)hipSetDevice(0);
+            (void)hipStreamSynchronize(stages[0]->stream);
+        }
         std::cerr<<"GD checks="<<checks<<" dis="<<dis<<" wins="<<wins<<" kept="<<kept<<" alt_ms="<<alt_t/std::max(1,wins)<<"\n";
         if (pinned) (void)hipHostFree(pinned);
         if (time_chain && rsn) std::cerr<<"pipe3 restart n="<<rsn<<" x: S0 "<<rs[0]/rsn<<" S1 "<<rs[1]/rsn<<" S2 "<<rs[2]/rsn<<" S3 "<<rs[3]/rsn<<" head "<<rs[4]/rsn<<" total "<<rs[5]/rsn<<'\n';
@@ -191,6 +206,7 @@ struct Session : CommittedState, SpeculativeSlots {
         return suffix;
     }
     void discard() {
+        drain_c();
         suffix={}; suffix_prefix=0;
         phase_prefix=0;
         phase=0;

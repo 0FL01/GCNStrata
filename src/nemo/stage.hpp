@@ -48,7 +48,7 @@ struct Stage {
     float *scratch=nullptr;
     int* ids=nullptr;
     // A target stage has a single writer. Stage::step fences before returning,
-    // including before publishing done/b_done during a restart. Lookahead
+    // except for a queued Engram grandchild (Session owns the fence). Lookahead
     // shares only the immutable mmap; it owns a separate staging buffer.
     static constexpr int row_blocks=width/32;
     static constexpr size_t row_bytes=row_blocks*sizeof(QBlock);
@@ -239,7 +239,7 @@ struct Stage {
     // Transfer only three 3072-wide vectors per edge. Pinned bounce buffers
     // avoid depending on P2P access across the host's two PCIe switches.
     int step(const int* tokens, int pos, int n, float* input, float* output, bool last, int thinking=0,
-             const unsigned char* rows=nullptr, engram::Suffix* single=nullptr) {
+             const unsigned char* rows=nullptr, engram::Suffix* single=nullptr,bool queue_tail=false) {
         auto s=stream;
         if (!device) {
             embed(tokens,n);
@@ -274,7 +274,7 @@ struct Stage {
             }
         }
         HIP_OK(hipGetLastError());
-        HIP_OK(hipStreamSynchronize(s));
+        if (!queue_tail) HIP_OK(hipStreamSynchronize(s));
         return thinking;
     }
 };

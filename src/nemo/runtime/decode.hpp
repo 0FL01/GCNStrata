@@ -29,6 +29,11 @@ inline void Session::decode(int id,bool ranked) {
     const bool recover=sibling>=0 && sibling==id && pos+2<ctx;
     const bool check=check_next && pos>=long_gate;
     const bool need_gap=pos+1>=long_gate;
+    const bool speculate=pos+2<ctx;
+    const bool steady=hit && speculate && next>=0;
+    if (!steady || check) drain_c();
+    const bool prior_c=queued_c;
+    queued_c=steady && !check && stages[0]->graft;
     resolve(pos,hit,recover);
     auto* host=ranked ? reinterpret_cast<top_detail::Best*>(cdf_host) : nullptr;
     int projected=-1;
@@ -46,12 +51,12 @@ inline void Session::decode(int id,bool ranked) {
         }
         stages[d]->step(&token,position,1,d?slot_edge(d-1,position):nullptr,
                         d==3?previous+width:slot_edge(d,position),true,position==pos?parent:child,
-                        staged,!d && graft && !staged ? &path : nullptr);
+                        staged,!d && graft && !staged ? &path : nullptr,
+                        queued_c && !d && position==pos+2);
         if (spec) stages[d]->settle();
     };
-    const bool speculate=pos+2<ctx;
     bool do_check=false;
-    if (hit && speculate && next>=0) {
+    if (steady) {
         // Steady: A = id finishes; B = next crosses stages 1..2; C is drafted
         // from hidden[pos-1], id and B, and enters stage 0.
         using Clock=std::chrono::steady_clock;
@@ -59,6 +64,7 @@ inline void Session::decode(int id,bool ranked) {
         auto since=[&]{ return std::chrono::duration<double,std::milli>(Clock::now()-t0).count(); };
         double tb1=0,tb2=0,tc1=0,tc2=0,ta1=0,ta2=0;
         auto b_task=std::async(std::launch::async,[&] {
+            if (prior_c) fence_c(); // wait for the pinned handoff before reading
             run(1,next,pos+1,true); tb1=since();
             stages[2]->range(pos+1,slot_edge(1,pos+1),nullptr,0,split2(),true);
             tb2=since();
@@ -98,6 +104,7 @@ inline void Session::decode(int id,bool ranked) {
                 ++copies;
                 draft->append(previous,&id,pos-1,1); // also fences the stream
             }
+            if (prior_c) fence_c(); // MTP is private; target staging is not
             tc1=since();
             run(0,g,pos+2,true,next); tc2=since();
             return g;
