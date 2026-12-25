@@ -6,7 +6,12 @@ here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 cd "${1:-$here/ds4}"
 # Pin the exact line locations in mistral5_ref_forward_token; instrument only
 # the compiler input, leaving upstream source, graph and arithmetic intact.
-printf '%s  ds4.c\n' 6baca374bb9f8f2205b68d140d3ba90d79b7ac85f560fa38c55255ad7c617250 | sha256sum -c -
+python3 - <<'PY'
+import hashlib
+from pathlib import Path
+if hashlib.sha256(Path('ds4.c').read_bytes()).hexdigest() != '6baca374bb9f8f2205b68d140d3ba90d79b7ac85f560fa38c55255ad7c617250':
+    raise SystemExit('unexpected ds4.c revision')
+PY
 {
     sed '
 74110i static void dump_row(unsigned, const char *, int, const float *, unsigned);

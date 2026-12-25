@@ -7,7 +7,6 @@ written here (no download, no model, no GPU).
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import io
 import json
 import struct
@@ -103,7 +102,7 @@ class PackVerifyHash(unittest.TestCase):
         self.dir = Path(self.tmp.name)
         self.gguf = self.dir / "m-00001-of-00002.gguf"
         write_gguf(self.gguf)
-        self.digest = hashlib.sha256(self.gguf.read_bytes()).hexdigest()
+        self.digest = strata_pack.blake3(self.gguf)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -115,19 +114,22 @@ class PackVerifyHash(unittest.TestCase):
             rc = strata_pack.verify(self.gguf, self.dir, limit, 0)
         return rc, out.getvalue()
 
+    def test_legacy_pin_is_not_blake3(self):
+        self.assertEqual(self.run_verify({"shard1_sha256": self.digest})[0], 1)
+
     def test_matching_hash_passes(self):
-        rc, _ = self.run_verify({"shard1_sha256": self.digest})
+        rc, _ = self.run_verify({"shard1_blake3": self.digest})
         self.assertEqual(rc, 0)
 
     def test_wrong_hash_fails_naming_both(self):
-        rc, out = self.run_verify({"shard1_sha256": "0" * 64})
+        rc, out = self.run_verify({"shard1_blake3": "0" * 64})
         self.assertEqual(rc, 1)
-        self.assertIn("m-00001-of-00002.gguf: sha256 " + self.digest, out)
+        self.assertIn("m-00001-of-00002.gguf: blake3 " + self.digest, out)
         self.assertIn("built from " + "0" * 64, out)
 
     def test_no_hash_or_limit_skips(self):
         self.assertEqual(self.run_verify({})[0], 0)                                  # setup builds --skip-hash
-        self.assertEqual(self.run_verify({"shard1_sha256": "0" * 64}, limit=1)[0], 0)  # --limit stays quick
+        self.assertEqual(self.run_verify({"shard1_blake3": "0" * 64}, limit=1)[0], 0)  # --limit stays quick
 
 
 class PackBuildOccupied(unittest.TestCase):

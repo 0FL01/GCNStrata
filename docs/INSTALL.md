@@ -1,5 +1,8 @@
 # Build and prepare on gfx906
 
+Lab builds require the system `b3sum` on both controller and builder (all available threads via `--num-threads 0`). Install the matching `tools/lab` scripts together. `BUILD.json` adds `source_diff_blake3`, `source_tree_blake3`, `elf_blake3` and `pixtral_blake3`; `nemo-build/2` retains its independent SHA-256 fields for existing release and GC checks. BLAKE3 values cannot be compared to historical SHA-256 pins.
+
+
 The maintained inference target is Linux with a gfx906-capable ROCm/HIP stack. Use Python 3.10+, Git, a C++20 compiler, CMake 3.24+, a build tool, and the libraries for the selected target. The existing lab and weights are already provisioned; cleanup does not reinstall them.
 
 ## Standalone Nemo (D10–D13)

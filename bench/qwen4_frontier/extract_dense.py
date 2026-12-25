@@ -8,6 +8,7 @@ import argparse, hashlib, json, pathlib, sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / 'tools'))
 import gguf_reader as G
+from weight_digest import blake3
 p = argparse.ArgumentParser()
 p.add_argument('pack', type=pathlib.Path)
 p.add_argument('gguf', type=pathlib.Path)
@@ -62,7 +63,7 @@ for name, k, n, source, dtype, offset, nbytes in pending:
     with target.open('xb') as out:
         out.write(data)
     records.append(dict(name=name, file=target.name, dtype=dtype, n=n, k=k,
-                        bytes=nbytes, sha256=hashlib.sha256(data).hexdigest(),
+                        bytes=nbytes, blake3=blake3(target),
                         source=str(source), source_offset=offset))
 manifest = dict(pack=str(a.pack), gguf=str(a.gguf),
                 pack_index_sha256=hashlib.sha256(index).hexdigest(),

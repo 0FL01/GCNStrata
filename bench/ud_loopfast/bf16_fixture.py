@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Read six bounded dense ranges and verify them against the already downloaded UD GGUF."""
-import argparse,array,hashlib,json,os,sys
+import argparse,array,hashlib,json,os,sys,subprocess
 from pathlib import Path
 EXPECTED_PLAN_SHA256='a718b9fef8b882d1a458ddc2c0dde3d04582fef6a529c6aa0c5a71ac86aaf1c0'
 if sys.flags.optimize:raise RuntimeError('assertion gates must remain enabled')
@@ -18,12 +18,14 @@ def main():
     p.add_argument('--gguf-dir',type=Path,required=True)
     p.add_argument('--out',type=Path,required=True)
     p.add_argument('--verify-whole-pack',action='store_true')
+    p.add_argument('--pack-blake3',help='trusted BLAKE3 pin required for whole-pack verification')
     a=p.parse_args();raw=a.plan.read_bytes();plan=json.loads(raw)
     assert sha(raw)==EXPECTED_PLAN_SHA256
     dense=a.pack_dense
     assert dense.is_file() and dense.stat().st_size==plan['pack_dense_size']
     if a.verify_whole_pack:
-        with dense.open('rb') as f:assert hashlib.file_digest(f,'sha256').hexdigest()==plan['pack_dense_sha256']
+        if not a.pack_blake3:p.error('--verify-whole-pack requires --pack-blake3')
+        assert subprocess.check_output(['b3sum','--num-threads','0','--no-names','--',dense],text=True).strip()==a.pack_blake3
     tmp=a.out.with_name(a.out.name+'.partial')
     assert not a.out.exists() and not tmp.exists(),'Refuse existing output; inspect it first'
     tmp.mkdir(parents=True);rows=[];verified_headers=set()
@@ -55,7 +57,8 @@ def main():
                      'pack_equals_original_ud_values':True})
     manifest={'schema':1,'fixture_plan_sha256':sha(raw),'pack_dense':str(dense),
               'pack_dense_expected_sha256':plan['pack_dense_sha256'],
-              'full_pack_sha256_checked_this_run':a.verify_whole_pack,
+              'full_pack_sha256_checked_this_run':False,
+              'full_pack_blake3_checked':a.pack_blake3 if a.verify_whole_pack else None,
               'verification':'bounded original GGUF/pack byte equality, pinned headers, pinned F32 source payload hashes',
               'original_shards_full_sha256':'previous user/root verification, not repeated by this extractor',
               'tensor_count':len(rows),'fixture_bytes':sum(t['pack_bytes'] for t in rows),'tensors':rows}

@@ -16,6 +16,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
 from gguf_reader import GGUFFile
+from weight_digest import blake3, blake3_bytes
 from capture import read_capture
 
 HEADER = struct.Struct('<8s8Q')
@@ -89,7 +90,7 @@ def export(model, frames, expected, target_sha256, out):
                     if len(data) != size:
                         raise ValueError('Short native expert range')
                     raw.extend(data)
-                    spans.append(dict(tensor=t.name, expert=expert, offset=offset, bytes=size, sha256=sha(data)))
+                    spans.append(dict(tensor=t.name, expert=expert, offset=offset, bytes=size, blake3=blake3_bytes(data)))
             (out / name).write_bytes(raw)
             capture_name = f'layer{layer}-capture.bin'
             capture_bytes = Path(frame['path']).read_bytes()
@@ -98,7 +99,7 @@ def export(model, frames, expected, target_sha256, out):
             (out / capture_name).write_bytes(capture_bytes)
             records.append(dict(layer=layer, T=frame['meta']['T'], routes=len(frame['arrays']['ids']),
                                 distinct_experts=len(ids), original_type_pair=[roles[0].type_id, roles[2].type_id],
-                                bank=name, bank_sha256=sha(raw), capture=capture_name,
+                                bank=name, bank_blake3=blake3(out / name), capture=capture_name,
                                 capture_sha256=sha(capture_bytes), ranges=spans,
                                 original_raw_bytes=len(ids)*per_expert,
                                 q8_raw_bytes=len(ids)*3*2048*512//32*34))
@@ -108,7 +109,7 @@ def export(model, frames, expected, target_sha256, out):
         raise ValueError('Model identity changed while reading bounded slices')
     owner_bytes = [sum(all_layer_bytes[i:i+10]) for i in range(0,40,10)]
     q8_owner_bytes = 10*256*3*2048*512//32*34
-    receipt = dict(schema='qwen4.moe-w8a8.fixture.v1', status='BOUNDED_NATIVE_SLICES_EXPORTED',
+    receipt = dict(schema='qwen4.moe-w8a8.fixture.v2', status='BOUNDED_NATIVE_SLICES_EXPORTED',
                    target_sha256=target_sha256, full_target_hash_recomputed=False,
                    model_stat=witness(after), model_path=str(model), raw_read_bytes=total,
                    original_owner_expert_bytes=owner_bytes, q8_owner_expert_bytes=[q8_owner_bytes]*4,

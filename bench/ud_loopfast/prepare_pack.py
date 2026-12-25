@@ -4,7 +4,7 @@ All GGUF mappings are read-only; this is preparation, not quality qualification.
 """
 from pathlib import Path
 from types import SimpleNamespace
-import argparse,hashlib,json,os,shutil,sys,time
+import argparse,hashlib,json,os,shutil,sys,time,subprocess
 import numpy as np
 p=argparse.ArgumentParser()
 for n in ('tools','gguf','donor-root','output-hc-root','tokenizer-base-gguf','tokenizer-base-pack','out'):p.add_argument('--'+n,required=True)
@@ -61,14 +61,12 @@ with (tmp/'dense.bin').open('rb') as f:
 receipt={'kind':'UD-native-with-original-BF16-HC','source':str(src),'expert_manifest_sha256':hashlib.sha256(before[1].encode()).hexdigest(),'expert_payload_bytes':before[3],'hc_count':len(provenance),'hc_bytes':sum(x['bytes'] for x in provenance),'donor_lock_sha256':hashlib.sha256(lock_bytes).hexdigest(),'output_hc_manifest_sha256':hashlib.sha256(om_bytes).hexdigest(),'hc':provenance,'tokenizer_non_template_metadata_equal':True,'tokenizer_template':'UD-original','chat_template_sha256':hashlib.sha256(ug.metadata['tokenizer.chat_template'].encode()).hexdigest(),'elapsed_s':time.monotonic()-started}
 (tmp/'original-hc-receipt.json').write_text(json.dumps(receipt,indent=2)+'\n')
 (tmp/'native_experts.txt').write_text(before[1])
-manifest=[]
-for q in sorted(tmp.rglob('*')):
- if q.is_file():
-  with q.open('rb') as f:
-   digest=hashlib.file_digest(f,'sha256').hexdigest();os.fsync(f.fileno())
-  manifest.append(digest+'  '+str(q.relative_to(tmp)))
-(tmp/'SHA256SUMS').write_text('\n'.join(manifest)+'\n')
-with (tmp/'SHA256SUMS').open('rb') as f:os.fsync(f.fileno())
+files=[q.relative_to(tmp) for q in sorted(tmp.rglob('*')) if q.is_file()]
+for q in files:
+ with (tmp/q).open('rb') as f:os.fsync(f.fileno())
+with (tmp/'BLAKE3SUMS').open('xb') as f:
+ subprocess.run(['b3sum','--num-threads','0','--',*files],cwd=tmp,stdout=f,check=True)
+ os.fsync(f.fileno())
 for d in (tmp/'tokenizer',tmp):
  fd=os.open(d,os.O_RDONLY|os.O_DIRECTORY);os.fsync(fd);os.close(fd)
 tmp.rename(out)

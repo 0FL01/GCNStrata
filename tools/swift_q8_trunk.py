@@ -2,7 +2,9 @@
 import collections
 import dataclasses
 import fcntl
-import hashlib
+import argparse
+import json
+from weight_digest import blake3, stream
 import os
 from pathlib import Path
 import struct
@@ -143,6 +145,10 @@ def verify(path, model, metadata):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--pins', type=Path, required=True, help='trusted JSON pair: sha256 and blake3 for the original source')
+    pins = json.loads(parser.parse_args().pins.read_text())
+    require(pins['sha256'] == SHA, 'wrong historical source pin')
     require(not os.path.lexists(TARGET), 'target exists')
     require(subprocess.check_output(['stat', '-f', '-c', '%T', SOURCE], text=True).strip() == 'btrfs', 'not Btrfs')
     model = GGUFFile(SOURCE)
@@ -161,23 +167,20 @@ def main():
         require(shared >= size-len(header)-2**20, 'insufficient sharing')
         # Hash the original after cloning and compare every retained byte, including
         # both COW boundaries. No destination is published on any mismatch.
-        before = hashlib.sha256(source.read(model.data_start))
-        after = hashlib.sha256(header)
-        payload = hashlib.sha256()
-        while source.tell() + SHIFT < size:
-            pos = source.tell()
-            block = source.read(min(8 << 20, size-SHIFT-pos))
-            require(block and os.pread(dst, len(block), pos+SHIFT) == block, f'mismatch at {pos}')
-            before.update(block)
-            after.update(block)
-            payload.update(block)
-        while block := source.read(8 << 20):
-            before.update(block)
-        require(before.hexdigest() == SHA, 'source digest')
+        before = blake3(SOURCE)
+        require(before == pins['blake3'], 'source BLAKE3 digest')
+        source.seek(model.data_start)
+        with stream() as payload:
+            while source.tell() + SHIFT < size:
+                pos = source.tell()
+                block = source.read(min(8 << 20, size-SHIFT-pos))
+                require(block and os.pread(dst, len(block), pos+SHIFT) == block, f'mismatch at {pos}')
+                payload.stdin.write(block)
+        after = blake3(tmp.name)
         current = SOURCE.stat()
         require(os.path.samestat(original, current) and original.st_mtime_ns == current.st_mtime_ns, 'source changed')
         os.link(tmp.name, TARGET)  # Atomic, no overwrite.
-        print('source', SHA, 'payload', payload.hexdigest(), 'trunk', after.hexdigest())
+        print('BLAKE3 source', before, 'payload', payload.digest, 'trunk', after)
 
 
 if __name__ == '__main__':

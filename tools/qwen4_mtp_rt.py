@@ -9,7 +9,7 @@ Only NumPy and this repository's GGUF reader are required. No runtime selection.
 from __future__ import annotations
 
 import argparse
-import hashlib
+from weight_digest import blake3, blake3_bytes
 import json
 from pathlib import Path
 import shutil
@@ -18,7 +18,7 @@ import numpy as np
 
 from gguf_reader import GGUFFile, BLOCK_GEOMETRY
 from qwen4_native_pack import MTP_DONOR_PIN, bf16, dequantize, q8_0
-from qwen4_weight_refresh import identity, need, sha, write_json
+from qwen4_weight_refresh import identity, need, write_json
 
 MTP_FIRST, MTP_LAST = 22180463712, 22774349919
 
@@ -165,7 +165,7 @@ def build_mtp_rt(header, output, draft_vocab, payload=None, reference_runtime=No
         for suffix, (kind, shape) in expected_indexer.items():
             t = s.tensors[b + suffix]
             need(t.type_name == kind and t.shape == shape, "unexpected omitted indexer descriptor")
-            omitted[t.name] = {"type": kind, "shape": shape, "sha256": hashlib.sha256(s.raw(t)).hexdigest()}
+            omitted[t.name] = {"type": kind, "shape": shape, "blake3": blake3_bytes(s.raw(t))}
     vocab = Path(draft_vocab).read_bytes()
     need(len(vocab) > 0 and len(vocab) % 4 == 0, "invalid draft vocabulary extent")
     ids = np.frombuffer(vocab, "<u4")
@@ -198,8 +198,8 @@ def build_mtp_rt(header, output, draft_vocab, payload=None, reference_runtime=No
         result = {"kind": "qwen4-native-mtp-runtime", "converter_donor_revision": MTP_DONOR_PIN,
                   "block": trunk, "dense_tensors": len(entries), "files": files,
                   "expert_type_ids": [gt.type_id, dt.type_id], "reference_byte_equal": bool(reference_runtime),
-                  "source_header_sha256": sha(header, 0, g.data_start),
-                  "source_tensors": [{"name": name, "sha256": hashlib.sha256(s.raw(s.tensors[name])).hexdigest()}
+                  "source_header_blake3": blake3(header, 0, g.data_start),
+                  "source_tensors": [{"name": name, "blake3": blake3_bytes(s.raw(s.tensors[name]))}
                                      for name in sorted(consumed)],
                   "omitted_indexer_tensors": omitted,
                   "indexer_omission_reason": "native MTP dense window attention does not read indexer state",

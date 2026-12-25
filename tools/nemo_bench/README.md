@@ -29,6 +29,8 @@ export STRATA_WEIGHTS_RECEIPT="$C/weights.json"
 . "$R/bin/env.sh" "$R/builds/my-d10/src"
 ```
 
+For a **new** receipt `snapcache.py` verifies H5 with system `b3sum --num-threads 0` against `33ecce5fa50d36773f943c65431e5db0e8aab91f6d023817ce741e464fd7eb4b`, then records its historical SHA-256 identity for the legacy protocol. Existing matching `weights.json` receipts need no conversion. The MC BLAKE3 pin is `0deb0ec985ad75b6b03712cc872e6b29dbdfff8b479b396b1a1f7d30bf3c92ee`.
+
 `env.sh` checks H5 SHA-256 `c2fd1d7ac804df54ec06fb0dc3c4aa2d73ee53dd14fef1ab7f7447064fd6214d`
 against the receipt and file identity, not size alone. It selects each tree's
 exact D9 or D10 policy and drops the embedding lock for lab memlock limits.

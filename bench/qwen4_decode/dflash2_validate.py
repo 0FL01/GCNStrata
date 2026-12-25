@@ -65,7 +65,7 @@ def oracle_cases(path, stem, out):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    for x in ('binary', 'elf-sha256', 'build-receipt', 'draft', 'draft-sha256', 'target',
+    for x in ('binary', 'elf-sha256', 'build-receipt', 'draft', 'draft-blake3', 'target',
               'fixture', 'oracle', 'out', 'image'):
         p.add_argument('--' + x, required=True)
     p.add_argument('--timeout', type=int, default=300)
@@ -77,7 +77,7 @@ def main():
     build = json.loads(Path(a.build_receipt).read_text())
     need(build['status'] == 'COMPILE_LINK_PASS' and build['sha256']['dflash2_qwen_bench'] == a.elf_sha256,
          'Benchmark build receipt differs')
-    need(sha(binary) == a.elf_sha256 and sha(draft) == a.draft_sha256, 'ELF/draft hash differs')
+    need(sha(binary) == a.elf_sha256 and subprocess.check_output(['b3sum', '--num-threads', '0', '--no-names', '--', draft], text=True).strip() == a.draft_blake3, 'ELF/draft hash differs')
     fixture = json.loads((stem.parent / 'fixture.private.json').read_text())
     need(fixture['status'] == 'COMPLETE_BLOCK_INPUT_TAP_FIXTURE' and fixture['width'] == 2048 and
          fixture['tap_layers'] == [20, 24, 28, 32, 36] and fixture['uncaptured_final_rows_trimmed'] == 1,
@@ -102,7 +102,7 @@ def main():
     cmd += ['--entrypoint', '/dflash-benchmark', a.image, str(draft), str(target), 'validate']
     for case in cases:
         cmd += [str(stem), case['oracle_case']]
-    receipt = {'status': 'RUNNING', 'elf_sha256': a.elf_sha256, 'draft_sha256': a.draft_sha256,
+    receipt = {'status': 'RUNNING', 'elf_sha256': a.elf_sha256, 'draft_blake3': a.draft_blake3,
                'oracle_sha256': sha(oracle), 'fixture': fixture, 'cases': cases, 'cmd': cmd,
                'driver_sha256': sha(__file__),
                'owner': owner, 'env': env, 'target_stat': {'bytes': target.stat().st_size,

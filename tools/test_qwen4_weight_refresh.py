@@ -115,8 +115,8 @@ class ArtifactTests(unittest.TestCase):
             head.write_bytes(new)
             refresh.write_json(root / "head.bin.json", {"kind": "qwen4-global-v3.2-q8-head", "head": refresh.identity(head),
                                "shape": [32, 4], "type_id": 8,
-                               "target_header_sha256": refresh.sha(source, 0, GGUFFile(source).data_start),
-                               "base_requantized_q8_sha256": __import__("hashlib").sha256(old).hexdigest()})
+                               "target_header_blake3": refresh.blake3(source, 0, GGUFFile(source).data_start),
+                               "base_requantized_q8_blake3": refresh.blake3(source, GGUFFile(source).data_start + 32, len(old))})
             r = refresh.replace_head(source, head, output)
             off = r["offset"]
             self.assertEqual(source.read_bytes(), original)

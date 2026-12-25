@@ -30,4 +30,5 @@ done
 c++ -std=c++17 -O3 -DNDEBUG -c "$probe_source/src/platform/glibc_sqrtf_compat.cpp" -o "$probe_build/sqrtf.o"
 "$probe_hipcc" --offload-arch=gfx906 "$probe_build/qsa_pattn.o" "$probe_build/pattn_value_kernels.o" \
  "$probe_build/host.o" "$probe_build/sqrtf.o" -Wl,--wrap=sqrtf -o "$probe_build/qwen4_pattn_value_probe"
-sha256sum "$probe_build/qwen4_pattn_value_probe" > "$probe_build/elf.sha256"
+probe_elf=$probe_build/qwen4_pattn_value_probe
+b3sum --num-threads 0 -- "$probe_elf" > "$probe_build/elf.blake3"

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Extract exact runtime BF16 HC fixtures from an admitted native pack, no model changes."""
-import argparse, array, hashlib, json, pathlib, sys
+import argparse, array, json, pathlib, sys
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / 'tools'))
+from weight_digest import blake3
 p=argparse.ArgumentParser();p.add_argument('pack',type=pathlib.Path);p.add_argument('out',type=pathlib.Path);p.add_argument('--layers',default='0,3,20,39');a=p.parse_args()
 a.out.mkdir(parents=True,exist_ok=True);layers={int(x) for x in a.layers.split(',')};records=[]
 for line in (a.pack/'index.txt').read_text(encoding='utf-8-sig').splitlines():
@@ -20,7 +22,7 @@ for line in (a.pack/'index.txt').read_text(encoding='utf-8-sig').splitlines():
         data=out.tobytes()
     else:assert kind==4,(name,kind)
     assert len(data)==n*k*2
-    target=a.out/(name+'.bf16');target.write_bytes(data);records.append(dict(name=name,file=target.name,n=n,k=k,bytes=len(data),sha256=hashlib.sha256(data).hexdigest(),source_file='dense.bin' if fid==0 else 'extra.bin',source_offset=offset,source_kind=kind))
+    target=a.out/(name+'.bf16');target.write_bytes(data);records.append(dict(name=name,file=target.name,n=n,k=k,bytes=len(data),blake3=blake3(target),source_file='dense.bin' if fid==0 else 'extra.bin',source_offset=offset,source_kind=kind))
 assert records,'no admitted HC tensors'
 (a.out/'manifest.json').write_text(json.dumps(dict(pack=str(a.pack),tensors=records),indent=2)+'\n')
 print(json.dumps(dict(tensors=len(records),bytes=sum(r['bytes'] for r in records),manifest=str(a.out/'manifest.json'))))

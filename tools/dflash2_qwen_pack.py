@@ -2,14 +2,14 @@
 """Convert a supported Qwen DFlash2 Safetensors checkpoint to native GGUF.
 
 No target weights are changed. Norms and conv bases are widened to exact F32;
-matrix and selector precision are explicit. Only NumPy is required. The name
+matrix and selector precision are explicit. Requires NumPy and system b3sum. The name
 mapping follows the native Qwen drafter and the pinned webzone/strata-gfx906
 57471502 DFlash2 donor; the file format is the engine's existing GGUF v3.
 """
 from __future__ import annotations
 
 import argparse
-import hashlib
+from weight_digest import blake3
 import json
 from pathlib import Path
 import struct
@@ -22,14 +22,6 @@ from gguf_reader import GGUFFile
 
 TYPES = {"F32": 0, "BF16": 30, "Q4_0": 2, "Q8_0": 8}
 BLOCKS = {"F32": (1, 4), "BF16": (1, 2), "Q4_0": (32, 18), "Q8_0": (32, 34)}
-
-
-def sha256(path):
-    h = hashlib.sha256()
-    with Path(path).open("rb") as f:
-        for b in iter(lambda: f.read(1 << 20), b""):
-            h.update(b)
-    return h.hexdigest()
 
 
 def quantize(a, kind):
@@ -122,6 +114,10 @@ def inventory(cfg):
 
 def pack(source, config, output, matrix="Q4_0", selector="BF16"):
     source, config, output = map(Path, (source, config, output))
+    def stamps():
+        return [(s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
+                for s in (source.stat(), config.stat())]
+    before = stamps()
     cfg = json.loads(config.read_text())
     items = inventory(cfg)
     with source.open("rb") as f:
@@ -140,8 +136,9 @@ def pack(source, config, output, matrix="Q4_0", selector="BF16"):
     def add(k, v, t=None): meta.add(k, v, t)
     add("general.architecture", "dflash")
     add("general.name", f"Qwen DFlash2 {cfg['hidden_size']} {matrix} selector-{selector}")
-    add("general.source.safetensors_sha256", sha256(source))
-    add("general.source.config_sha256", sha256(config))
+    source_b3, config_b3 = blake3(source), blake3(config)
+    add("general.source.safetensors_blake3", source_b3)
+    add("general.source.config_blake3", config_b3)
     dc = cfg["dflash_config"]
     values = {"block_count": 5, "embedding_length": cfg["hidden_size"],
               "feed_forward_length": cfg["intermediate_size"], "attention.head_count": cfg["num_attention_heads"],
@@ -203,9 +200,11 @@ def pack(source, config, output, matrix="Q4_0", selector="BF16"):
         if len(result.tensors) != 81:
             raise ValueError("GGUF readback inventory mismatch")
         del result
+        if before != stamps():
+            raise ValueError("pack inputs changed")
         tmp.replace(output)
-    receipt = {"source_sha256": sha256(source), "config_sha256": sha256(config),
-               "output_sha256": sha256(output), "bytes": output.stat().st_size,
+    receipt = {"source_blake3": source_b3, "config_blake3": config_b3,
+               "output_blake3": blake3(output), "bytes": output.stat().st_size,
                "matrix": matrix, "selector": selector, "tensors": len(items),
                "tap_layers": [i + 1 for i in dc["target_layer_ids"]],
                "tap_style": "block-input" if cfg["hidden_size"] == 2048 else "output"}

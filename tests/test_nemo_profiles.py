@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import subprocess
 from unittest.mock import patch
 
 from serve.nemo import __main__ as service
@@ -22,7 +23,7 @@ class ProfileTests(HttpFixture):
 
     def parse(self, fields, extra=(), **env):
         self.path.write_text(json.dumps(self.cfg | fields))
-        with patch.dict(os.environ, {'STRATA_API_KEY': 'fixture', **env}, clear=True), patch('sys.stderr'):
+        with patch.dict(os.environ, {'STRATA_API_KEY': 'fixture', 'PATH': os.environ['PATH'], **env}, clear=True), patch('sys.stderr'):
             return service.parse_args(['--config', str(self.path), *extra])[0]
 
     def test_strict_profile(self):
@@ -43,8 +44,10 @@ class ProfileTests(HttpFixture):
     def test_exact_bytes(self):
         with self.assertRaises(SystemExit):
             self.parse(self.active)
-        with patch.object(service, 'STEERING_SHA256', hashlib.sha256(self.vector.read_bytes()).hexdigest()), \
-                patch.object(service, 'H5_SHA256', hashlib.sha256(self.model.read_bytes()).hexdigest()):
+        def pin(path):
+            return subprocess.check_output(['b3sum', '--num-threads', '0', '--no-names', path], text=True).strip()
+        with patch.multiple(
+                service, STEERING_B3=pin(self.vector), H5_B3=pin(self.model)):
             for profile in ('t1', 't2', 't2-think'):
                 args = self.parse(dict(self.active, profile=profile))
                 self.assertEqual((args.profile, args.steering), (profile, str(self.vector)))

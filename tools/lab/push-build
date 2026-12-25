@@ -4,7 +4,7 @@
 # Sends the working tree exactly as it is (tracked files with local edits plus
 # untracked, not ignored files) to amude and builds it there with
 # ~/strata-rd/bin/nemo-build. Records the commit, whether the tree was dirty
-# and the sha256 of `git diff HEAD` in the build's BUILD.json.
+# and BLAKE3 and v2 SHA-256 of the diff and untracked inventory in the build's BUILD.json.
 set -euo pipefail
 name=${1:?usage: push-build NAME [--replace] [--probes] [--hyperloop-lite]}
 shift
@@ -23,9 +23,10 @@ top=$(git rev-parse --show-toplevel)
 cd "$top"
 commit=$(git rev-parse HEAD)
 if [[ -n $(git status --porcelain --untracked-files=normal) ]]; then dirty=1; else dirty=0; fi
-diff_sha=$( { git diff HEAD --binary; git ls-files --others --exclude-standard -z | xargs -0 -r sha256sum; } | sha256sum | cut -c1-64)
+diff_ids=$(python3 tools/lab/build_identity.py diff)
+read -r diff_sha diff_b3 <<< "$diff_ids"
 # amude uses an offline, vendored Rust toolchain in the lab dependency cache.
 # Give each build its own output so concurrent branches cannot race linking.
 rust='$HOME/strata-rd/cache/deps/rust193'
 git ls-files -co --exclude-standard -z | tar --null --ignore-failed-read -T - -czf - |
-  ssh -F "$ssh_conf" amude "env CARGO_HOME=$rust/home CARGO_NET_OFFLINE=true PATH=$rust/bin:/usr/local/bin:/usr/bin:/bin:/opt/rocm/bin SOURCE_COMMIT=$commit SOURCE_DIRTY=$dirty SOURCE_DIFF_SHA256=$diff_sha ~/strata-rd/bin/nemo-build $name $replace $probes $hyperloop"
+  ssh -F "$ssh_conf" amude "env CARGO_HOME=$rust/home CARGO_NET_OFFLINE=true PATH=$rust/bin:/usr/local/bin:/usr/bin:/bin:/opt/rocm/bin SOURCE_COMMIT=$commit SOURCE_DIRTY=$dirty SOURCE_DIFF_SHA256=$diff_sha SOURCE_DIFF_BLAKE3=$diff_b3 ~/strata-rd/bin/nemo-build $name $replace $probes $hyperloop"

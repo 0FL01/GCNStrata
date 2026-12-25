@@ -1,5 +1,5 @@
 """Extract only pinned NemoChonk vision tensors. No token required."""
-import hashlib
+import subprocess
 import json
 import math
 from pathlib import Path
@@ -54,20 +54,17 @@ def main(folder):
     header = json.dumps(manifest, separators=(',', ':'), sort_keys=True).encode()
     header += b' ' * (-len(header) % 8)
     tmp = folder/'vision.partial'
-    digest = hashlib.sha256()
     with tmp.open('xb') as f:
-        def write(data):
-            digest.update(data)
-            f.write(data)
-        write(struct.pack('<Q', len(header)) + header)
+        f.write(struct.pack('<Q', len(header)) + header)
         for a, b in spans:
             for i in range(a, b, 64 << 20):
-                write(fetch(start+i, start+min(i+(64 << 20), b)))
+                f.write(fetch(start+i, start+min(i+(64 << 20), b)))
                 print(f.tell(), flush=True)
     dest = folder/'vision.safetensors'
+    digest = subprocess.check_output(['b3sum', '--num-threads', '0', '--no-names', '--', tmp], text=True).strip()
     dest.hardlink_to(tmp)
     tmp.unlink()
-    print(digest.hexdigest(), dest.name)
+    print('BLAKE3', digest, dest.name)
 
 
 if __name__ == '__main__':

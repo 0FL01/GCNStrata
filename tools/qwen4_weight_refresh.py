@@ -3,7 +3,7 @@
 
 Fetches only named tensor ranges, never a full donor model. Merge accepts the
 original BF16 head and Global v3.2 LoRA once. Replacement makes a new GGUF and
-proves that every byte outside output.weight is unchanged. NumPy only.
+proves that every byte outside output.weight is unchanged. Requires NumPy and system b3sum.
 See docs/QWEN4_WEIGHT_REFRESH.md for provenance and qualification boundaries.
 """
 from __future__ import annotations
@@ -21,6 +21,7 @@ import urllib.request
 import numpy as np
 
 from gguf_reader import GGUFFile
+from weight_digest import blake3, stream
 from qwen4_native_pack import GGML_PIN, dequantize, q8_0
 
 BASE_PIN = "e45bb9529f2e6c3f4c2c91984926a3e1619f296d"
@@ -39,21 +40,6 @@ def need(ok, message):
         raise ValueError(message)
 
 
-def sha(path, first=0, size=None):
-    h = hashlib.sha256()
-    with Path(path).open("rb") as f:
-        f.seek(first)
-        while size is None or size:
-            b = f.read(4 << 20 if size is None else min(4 << 20, size))
-            if not b:
-                need(size in (None, 0), "short input while hashing")
-                break
-            h.update(b)
-            if size is not None:
-                size -= len(b)
-    return h.hexdigest()
-
-
 def write_json(path, data):
     path = Path(path)
     with path.open("x", encoding="utf-8") as f:
@@ -62,7 +48,7 @@ def write_json(path, data):
 
 
 def identity(path):
-    return {"bytes": Path(path).stat().st_size, "sha256": sha(path)}
+    return {"bytes": Path(path).stat().st_size, "blake3": blake3(path)}
 
 
 def fetch_range(url, first, last, total, output, opener=urllib.request.urlopen):
@@ -73,7 +59,7 @@ def fetch_range(url, first, last, total, output, opener=urllib.request.urlopen):
     need(not pending.exists(), f"pending destination exists: {pending}")
     request = urllib.request.Request(url, headers={"Range": f"bytes={first}-{last}",
                                     "Accept-Encoding": "identity", "User-Agent": "GCNStrata-weight-refresh"})
-    h, received = hashlib.sha256(), 0
+    received = 0
     try:
         with opener(request, timeout=90) as response:
             expected = f"bytes {first}-{last}/{total}"
@@ -89,7 +75,6 @@ def fetch_range(url, first, last, total, output, opener=urllib.request.urlopen):
                         break
                     received += len(b)
                     need(received <= last - first + 1, "range body overflow")
-                    h.update(b)
                     f.write(b)
                 f.flush()
                 os.fsync(f.fileno())
@@ -97,7 +82,7 @@ def fetch_range(url, first, last, total, output, opener=urllib.request.urlopen):
             record = {"url": url, "first": first, "last": last, "total": total,
                       "status": response.status, "content_range": expected,
                       "etag": response.headers.get("ETag"), "file": output.name,
-                      "bytes": received, "sha256": h.hexdigest()}
+                      "bytes": received, "blake3": blake3(pending)}
         pending.rename(output)
     except BaseException:
         pending.unlink(missing_ok=True)
@@ -145,7 +130,7 @@ def fetch_head(root):
         need(len({r["file"] for r in records}) == len(records), "duplicate resume entry")
         for r in records:
             need(Path(r["file"]).name == r["file"], "invalid resume filename")
-            need(identity(root / r["file"]) == {k: r[k] for k in ("bytes", "sha256")}, "resume file changed")
+            need(identity(root / r["file"]) == {k: r[k] for k in ("bytes", "blake3")}, "resume file changed")
         need({p.name for p in root.iterdir()} == {r["file"] for r in records} | {progress.name},
              "unrecorded files in resume directory")
     else:
@@ -198,7 +183,7 @@ def fetch_head(root):
         ("lora-b.bf16", adapter_url, 151774, 18527453, 18527454),
     ]:
         record = bounded(name, url, lo, hi, total)
-        print(json.dumps({k: record[k] for k in ("file", "bytes", "sha256")}), flush=True)
+        print(json.dumps({k: record[k] for k in ("file", "bytes", "blake3")}), flush=True)
     for name, url, bound in [("adapter_config.json", ADAPTER + "/peft/adapter_config.json", 65536),
                               ("tokenizer.json", BASE + "/tokenizer-compat/tokenizer.json", 32 << 20)]:
         small(name, url, bound)
@@ -218,7 +203,7 @@ def validate_inputs(root):
                    "adapter_config.json", "tokenizer.json"}, "wrong input file closure")
     for r in m["records"]:
         need(Path(r["file"]).name == r["file"], "invalid manifest name")
-        need(identity(root / r["file"]) == {k: r[k] for k in ("bytes", "sha256")}, "input bytes changed: " + r["file"])
+        need(identity(root / r["file"]) == {k: r[k] for k in ("bytes", "blake3")}, "input bytes changed: " + r["file"])
     c = json.loads((root / "adapter_config.json").read_text())
     for key, value in {"base_model_name_or_path": "Qwen/Qwen4-35B-A3B", "r": RANK,
                        "lora_alpha": RANK, "target_modules": ["lm_head"], "bias": "none",
@@ -271,11 +256,10 @@ def merge_head(root, target_header, output, rows_per_chunk=512):
     need(np.isfinite(a).all(), "nonfinite LoRA A")
     output.parent.mkdir(parents=True, exist_ok=True)
     pending = output.with_name(output.name + ".incoming")
-    base_q8_hash, merge_f32_hash = hashlib.sha256(), hashlib.sha256()
     stats = {"elements": 0, "squared_error": 0.0, "squared_weights": 0.0,
              "max_abs_quant_error": 0.0, "delta_squared": 0.0, "max_abs_delta": 0.0}
     try:
-        with pending.open("xb") as f:
+        with pending.open("xb") as f, stream() as base_q8_hash, stream() as merge_f32_hash:
             for lo in range(0, VOCAB, rows_per_chunk):
                 hi = min(VOCAB, lo + rows_per_chunk)
                 w = (np.asarray(base[lo:hi]).astype("<u4") << 16).view("<f4")
@@ -286,8 +270,8 @@ def merge_head(root, target_header, output, rows_per_chunk=512):
                 merged = np.add(w, delta, dtype=np.float32)
                 raw = q8_0(merged)
                 f.write(raw)
-                base_q8_hash.update(q8_0(w))
-                merge_f32_hash.update(merged.astype("<f4", copy=False).tobytes())
+                base_q8_hash.stdin.write(q8_0(w))
+                merge_f32_hash.stdin.write(merged.astype("<f4", copy=False).tobytes())
                 error = dequantize(raw, "Q8_0").reshape(merged.shape) - merged
                 stats["elements"] += merged.size
                 stats["squared_error"] += float(np.sum(error.astype(np.float64) ** 2))
@@ -306,11 +290,11 @@ def merge_head(root, target_header, output, rows_per_chunk=512):
               "adapter_revision": ADAPTER_PIN, "ggml_quantizer_revision": GGML_PIN,
               "formula": "FP32(W_BF16 + B_BF16 @ A_BF16); alpha/r = 1; Q8_0 once",
               "shape": [WIDTH, VOCAB], "type_id": 8, "head": identity(output),
-              "base_requantized_q8_sha256": base_q8_hash.hexdigest(),
-              "merged_fp32_sha256": merge_f32_hash.hexdigest(), "tokenizer": tok,
+              "base_requantized_q8_blake3": base_q8_hash.digest,
+              "merged_fp32_blake3": merge_f32_hash.digest, "tokenizer": tok,
               "numpy_version": np.__version__, "rows_per_chunk": rows_per_chunk,
-              "quantization": stats, "input_manifest_sha256": sha(root / "inputs.json"),
-              "target_header_sha256": sha(target_header, 0, GGUFFile(Path(target_header)).data_start),
+              "quantization": stats, "input_manifest_blake3": blake3(root / "inputs.json"),
+              "target_header_blake3": blake3(target_header, 0, GGUFFile(Path(target_header)).data_start),
               "gpu_qualified": False, "production_changed": False}
     write_json(output.with_name(output.name + ".json"), result)
     return result
@@ -331,15 +315,15 @@ def replace_head(source, head, output):
     receipt = json.loads(head.with_name(head.name + ".json").read_text())
     need(receipt["kind"] == "qwen4-global-v3.2-q8-head" and receipt["head"] == identity(head), "head provenance mismatch")
     need(receipt["shape"] == t.shape and receipt["type_id"] == t.type_id, "head descriptor mismatch")
-    need(sha(source, 0, g.data_start) == receipt["target_header_sha256"],
+    need(blake3(source, 0, g.data_start) == receipt["target_header_blake3"],
          "target metadata/tokenizer/tensor directory differs from the verified merge target")
-    old_head = sha(source, offset, size)
+    old_head = blake3(source, offset, size)
     # This proves the chosen official BF16 head is the target's unmodified
     # base across every row, independently of names and token strings.
-    need(old_head == receipt["base_requantized_q8_sha256"], "target is not the verified original Q8_0 head")
+    need(old_head == receipt["base_requantized_q8_blake3"], "target is not the verified original Q8_0 head")
     total = source.stat().st_size
-    before = {"prefix_sha256": sha(source, 0, offset),
-              "suffix_sha256": sha(source, offset + size, total - offset - size)}
+    before = {"prefix_blake3": blake3(source, 0, offset),
+              "suffix_blake3": blake3(source, offset + size, total - offset - size)}
     output.parent.mkdir(parents=True, exist_ok=True)
     pending = output.with_name(output.name + ".incoming")
     need(not pending.exists(), "replacement pending output exists")
@@ -353,16 +337,16 @@ def replace_head(source, head, output):
             f.flush()
             os.fsync(f.fileno())
         need(pending.stat().st_size == total, "GGUF extent changed")
-        after = {"prefix_sha256": sha(pending, 0, offset),
-                 "suffix_sha256": sha(pending, offset + size, total - offset - size)}
-        need(before == after and sha(pending, offset, size) == receipt["head"]["sha256"], "replacement byte proof failed")
+        after = {"prefix_blake3": blake3(pending, 0, offset),
+                 "suffix_blake3": blake3(pending, offset + size, total - offset - size)}
+        need(before == after and blake3(pending, offset, size) == receipt["head"]["blake3"], "replacement byte proof failed")
         pending.rename(output)
     except BaseException:
         pending.unlink(missing_ok=True)
         raise
     result = {"kind": "qwen4-head-only-graft", "tensor": t.name, "offset": offset,
-              "bytes": size, "gguf_bytes": total, "old_head_sha256": old_head,
-              "new_head_sha256": receipt["head"]["sha256"], "unchanged_bytes": before,
+              "bytes": size, "gguf_bytes": total, "old_head_blake3": old_head,
+              "new_head_blake3": receipt["head"]["blake3"], "unchanged_bytes": before,
               "tensor_count": len(g.tensors), "non_head_bytes_equal": True,
               "metadata_tokenizer_directory_equal": True, "gpu_qualified": False,
               "production_changed": False}

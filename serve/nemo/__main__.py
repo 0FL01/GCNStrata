@@ -1,7 +1,6 @@
 """python3 -m serve.nemo --engine /path/bin --model /path/model.gguf --ctx 8192"""
 
 import argparse
-import hashlib
 import ipaddress
 import json
 import os
@@ -15,6 +14,7 @@ from .engine import DECODE_PLANS, Engine, H5_SHA256, STEERING_SHA256, ENGRAM_SCO
 from .progress import ProgressLog
 from .server import Server, unique_object
 from .tekken import Tekken
+from .weights import H5_B3, STEERING_B3, verify_open
 
 
 # D10 specializes the D9 graph in native code. RAM is a separate JSON budget.
@@ -43,12 +43,12 @@ class StrataServer(Server):
 def verify_file(path, expected):
     if not os.path.isfile(path):
         raise ValueError('missing profile input')
+    # Keep verify_file(path, release_id) for older HTTP and replay callers.
+    pin = {H5_SHA256: H5_B3, STEERING_SHA256: STEERING_B3}.get(expected)
+    if pin is None:
+        raise ValueError('unknown profile input')
     with open(path, 'rb') as file:
-        digest = hashlib.sha256()
-        while block := file.read(4 << 20):
-            digest.update(block)
-        if digest.hexdigest() != expected:
-            raise ValueError('unqualified profile input')
+        verify_open(file, pin)
 
 
 def verify_inputs(model, steering):

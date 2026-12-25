@@ -7,11 +7,11 @@
 # downloads:
 #   ~/strata-rd/builds/NAME/src           the source tree
 #   ~/strata-rd/builds/NAME/src/native    out-of-source CMake build dir
-#   ~/strata-rd/builds/NAME/BUILD.json    source identity, flags, ELF sha256
+#   ~/strata-rd/builds/NAME/BUILD.json    source identity, flags, ELF BLAKE3 and v2 SHA-256
 # Standalone Nemo + Pixtral; optional oracle probes. No ggml checkout.
 # -fuse-cuid=none makes the ELF independent of the build path (single TU,
 # no RDC), so identical sources give identical ELFs in any directory.
-# Environment: SOURCE_COMMIT / SOURCE_DIRTY / SOURCE_DIFF_SHA256 are recorded
+# Environment: SOURCE_COMMIT / SOURCE_DIRTY / SOURCE_DIFF_{SHA256,BLAKE3} are recorded
 # when provided by push-build.
 set -euo pipefail
 umask 022
@@ -38,7 +38,9 @@ mkdir -p "$B/src"
 tar xzf - -C "$B/src"
 [[ -f $B/src/CMakeLists.txt && -f $B/src/src/nemo/main.hip ]] || { echo "not a GCNStrata tree" >&2; exit 5; }
 grep -q '^option(STRATA_NEMO_ONLY ' "$B/src/CMakeLists.txt" || { echo "standalone Nemo source required" >&2; exit 5; }
-tree_sha=$(cd "$B/src" && find . -type f ! -path './native/*' -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-64)
+helper=$(realpath "$(dirname "$0")/build_identity.py")
+tree_ids=$(cd "$B/src" && find . -type f ! -path './native/*' -print0 | sort -z | python3 "$helper" tree)
+read -r tree_sha tree_b3 <<< "$tree_ids"
 export CCACHE_DIR=$R/cache/ccache
 t0=$(date +%s)
 oracle=OFF
@@ -52,28 +54,34 @@ cmake -S "$B/src" -DSTRATA_NEMO_HYPERLOOP_LITE:FILEPATH="$bridge" -B "$B/src/nat
   -DCMAKE_HIP_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache > "$B/configure.log" 2>&1 \
   || { tail -20 "$B/configure.log" >&2; exit 6; }
 cmake --build "$B/src/native" -j 4 > "$B/build.log" 2>&1 || { grep -iE 'error' "$B/build.log" | head -30 >&2; exit 7; }
-pixtral=$(sha256sum "$B/src/native/pixtral.so" | cut -c1-64)
-elf=$(sha256sum "$B/src/native/strata-nemo" | cut -c1-64)
 # Lab inputs are not part of the source tree; link the shared corpus where the
 # historical harnesses expect it (cwd-relative `book`).
 [[ -e $R/inputs/corpus/book.txt && ! -e $B/src/book ]] && ln -s "$R/inputs/corpus/book.txt" "$B/src/book"
 python3 - "$B/BUILD.json" "$hyperloop" <<PY
-import hashlib,json,sys,os
+import hashlib,json,sys,os,subprocess
 from pathlib import Path
+native = Path(sys.argv[1]).parent / 'src/native'
+def blake3(path):
+    return subprocess.check_output(['b3sum', '--num-threads', '0', '--no-names', '--', path], text=True).strip()
 record = dict(name="$name", built_utc=__import__('time').strftime('%Y-%m-%dT%H:%M:%SZ',__import__('time').gmtime()),
   source_commit=os.environ.get('SOURCE_COMMIT'), source_dirty=os.environ.get('SOURCE_DIRTY'),
   source_diff_sha256=os.environ.get('SOURCE_DIFF_SHA256'), source_tree_sha256="$tree_sha",
-  elf_sha256="$elf", pixtral_sha256="$pixtral", probes="$oracle", hip_flags="-fuse-cuid=none", seconds=$(( $(date +%s)-t0 )),
+  source_diff_blake3=os.environ.get('SOURCE_DIFF_BLAKE3'), source_tree_blake3="$tree_b3",
+  probes="$oracle", hip_flags="-fuse-cuid=none", seconds=$(( $(date +%s)-t0 )),
   tool="nemo-build/2")
+for key, path in [('elf', native/'strata-nemo'), ('pixtral', native/'pixtral.so')]:
+    record[key + '_blake3'] = blake3(path)
+    record[key + '_sha256'] = hashlib.sha256(path.read_bytes()).hexdigest()
 if sys.argv[2]:
-    native = Path(sys.argv[1]).parent / 'src/native'
     data = (native / 'hyperloop/loop_bridge.safetensors').read_bytes()
     predictor = (native / 'hyperloop/lite1.f32').read_bytes()
     license_bytes = (native / 'hyperloop/LICENSE.md').read_bytes()
     if data + predictor + license_bytes not in (native / 'strata-nemo').read_bytes():
         sys.exit('missing embedded Hyperloop bridge, predictor or license')
-    record.update(hyperloop='lite', bridge_sha256=hashlib.sha256(data).hexdigest(),
+    record.update(hyperloop='lite', bridge_blake3=blake3(native/'hyperloop/loop_bridge.safetensors'),
+                  predictor_blake3=blake3(native/'hyperloop/lite1.f32'),
+                  bridge_sha256=hashlib.sha256(data).hexdigest(),
                   predictor_sha256=hashlib.sha256(predictor).hexdigest())
 json.dump(record, open(sys.argv[1],'w'), indent=1)
+print(record['name'], record['elf_sha256'])
 PY
-echo "$name $elf"

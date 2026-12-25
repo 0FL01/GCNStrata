@@ -3,10 +3,29 @@ from array import array
 import hashlib
 import json
 import os
+import re
+import subprocess
 from pathlib import Path
 
 
 H5 = 'c2fd1d7ac804df54ec06fb0dc3c4aa2d73ee53dd14fef1ab7f7447064fd6214d'
+H5_BLAKE3 = '33ecce5fa50d36773f943c65431e5db0e8aab91f6d023817ce741e464fd7eb4b'
+MC_BLAKE3 = '0deb0ec985ad75b6b03712cc872e6b29dbdfff8b479b396b1a1f7d30bf3c92ee'
+MC = 'dd96f7cb789fe9096604dbefa5b8efb31926c3746e04facdc7b254f126d34fd0'
+
+
+def pinned_weight(model, expected):
+    # The receipt is a closed legacy protocol: map only verified pins, never
+    # write the BLAKE3 digest itself into the sha field.
+    actual = subprocess.check_output(['b3sum', '--num-threads', '0', '--no-names', '--',
+                                      Path(model).absolute()], text=True).strip()
+    if not re.fullmatch('[0-9a-f]{64}', actual) or file_identity(model) != expected:
+        raise ValueError('model changed or invalid BLAKE3 output')
+    if actual == H5_BLAKE3:
+        return H5
+    if actual == MC_BLAKE3:
+        return MC
+    raise ValueError('unknown weights: expected pinned H5 or MC')
 
 
 def file_identity(model):
@@ -73,8 +92,7 @@ class Cache:
         if rec.get('identity') != file_id:
             if not prepare:
                 raise RuntimeError("prepare weights receipt outside lease: python3 snapcache.py DIR MODEL")
-            with open(model, 'rb') as f:
-                sha = hashlib.file_digest(f, 'sha256').hexdigest()
+            sha = pinned_weight(model, file_id)
             rec = dict(identity=file_id, sha=sha)
             tmp = receipt.with_suffix('.tmp')
             tmp.write_text(json.dumps(rec))

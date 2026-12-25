@@ -13,6 +13,7 @@ from PIL import Image
 from mistral_common.tokens.tokenizers.image import transform_image
 
 from .chat import EngineError, Invalid, require
+from .weights import VISION_B3, verify_open
 
 SHA = '5eb0a9dbca72dbd8364ab90de951b0520884a5f26895bf6b3e005c5e605eddd1'
 PROFILE = b'Pixtral:14x2:1540:mistral-common-1.13.1:' + SHA.encode()
@@ -73,9 +74,7 @@ class Vision:
         self.used = 0
         self.weights = {}
         with open(path, 'rb') as f:
-            if hashlib.file_digest(f, 'sha256').hexdigest() != SHA:
-                raise ValueError('incompatible vision artifact')
-            f.seek(0)
+            verify_open(f, VISION_B3)
             meta = json.loads(f.read(struct.unpack('<Q', f.read(8))[0]))
             start = f.tell()
             for key, desc in meta.items():

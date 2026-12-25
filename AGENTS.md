@@ -1,5 +1,7 @@
 # GCNStrata engineering contract
 
+**Checksum policy:** `sha256sum` is forbidden everywhere, including generated commands, CI, labs and examples. Use only the system package `b3sum` (BLAKE3 multicore, `--num-threads 0`, all available cores, mmap regular files) for new file checks. Reuse verified live weight leases; no duplicate model scans, stat-only trust or algorithm fallback. Preserve externally mandated IDs and immutable legacy formats; never relabel digests.
+
 ## Product and objective
 
 The primary product is **Mistral 5 NemoChonk Nano 95B-A7B**, native inference with Pixtral vision on four Vega20 / gfx906 GPUs. Optimize time to correct result (TTCR) for real single-stream English reasoning/code, including tools and changes to reasoning length. Preserve all expert banks in HBM, real 500K Nemo context and warm prefix continuation. Keep Swift Qwen4 35B-A3B as a multimodal rollback, not a required execution architecture.

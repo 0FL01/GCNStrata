@@ -17,6 +17,14 @@ network traffic. `/health` is public and indicates subprocess liveness, not
 inference success. The adapter never logs request or response bodies, headers, raw native stderr
 or error details. See [progress](#operator-progress) for operational events.
 
+For weight verification install the system `b3sum` package in the serving environment.
+On Linux the guard can instead supply a fresh read-lease proof at guarded startup
+through `/src/configs/.weight-proof.sock` on the read-only configs bind. This socket
+only returns pinned digests and file identities, never accepts control commands.
+Missing proof requires a full multicore BLAKE3 check of the open file. An invalid
+proof or failed check aborts startup. Existing model IDs on the wire and the KV
+namespace stay unchanged. Old adapters do not use this optimization.
+
 For production, run `python3 -m serve.nemo --config /configs/nemo.json` with
 one `STRATA_API_KEY` supplied by the service environment. No CLI overrides,
 duplicate or extra fields are allowed. D10 builds the D9 production graph and

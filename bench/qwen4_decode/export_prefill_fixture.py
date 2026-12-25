@@ -18,6 +18,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
 from gguf_reader import GGUFFile
+from weight_digest import blake3, blake3_bytes
 
 BANK_HEADER = struct.Struct('<8s8Q')
 MAX_EXPERT_BYTES = 256 * 1_900_544
@@ -79,29 +80,28 @@ def export(model, capture, capture_sha256, target_sha256, layer, out):
     out.mkdir(mode=0o700)
     bank = out / 'layer-original.bin'
     spans = []
-    digest = hashlib.sha256()
     with model.open('rb', buffering=0) as source, bank.open('xb') as dest:
         head = BANK_HEADER.pack(b'Q4W8PK01', 1, layer, 12, 13, n, 512, len(ids), sum(sizes))
         head += struct.pack(f'<{len(ids)}i', *ids)
-        dest.write(head); digest.update(head)
+        dest.write(head)
         for expert in ids:
             for tensor, size in zip(roles, sizes):
                 offset = gg.data_start + tensor.offset + expert * size
                 source.seek(offset); data = source.read(size)
                 if len(data) != size: raise ValueError('Short native expert range')
-                dest.write(data); digest.update(data)
-                spans.append(dict(tensor=tensor.name, expert=expert, offset=offset, bytes=size, sha256=sha(data)))
+                dest.write(data)
+                spans.append(dict(tensor=tensor.name, expert=expert, offset=offset, bytes=size, blake3=blake3_bytes(data)))
         dest.flush(); os.fsync(dest.fileno())
     witness = lambda s: [s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns]
     if witness(before) != witness(model.stat()): raise ValueError('Source changed during bounded extraction')
     if sha(capture.read_bytes()) != capture_sha256: raise ValueError('Capture changed during extraction')
     (out / 'actual-prefill.bin').write_bytes(raw)
-    receipt = dict(schema='qwen4.actual-prefill-expert-fixture.v1', status='BOUNDED_NATIVE_SLICES_EXPORTED',
+    receipt = dict(schema='qwen4.actual-prefill-expert-fixture.v2', status='BOUNDED_NATIVE_SLICES_EXPORTED',
         target_sha256=target_sha256, full_target_hash_recomputed=False, model_stat=witness(before),
         layer=layer, T=t, N=n, K=k, unique_experts=len(ids), expert_ids=ids,
         actual_activation_and_route_ids=True, routing_weights_shared_output_present=False,
         capture='actual-prefill.bin', capture_sha256=capture_sha256, capture_bytes=len(raw),
-        bank=bank.name, bank_sha256=digest.hexdigest(), bank_bytes=bank.stat().st_size,
+        bank=bank.name, bank_blake3=blake3(bank), bank_bytes=bank.stat().st_size,
         original_type_pair=[12,13], original_expert_bytes=sum(sizes), raw_expert_read_bytes=total,
         raw_expert_read_limit=MAX_EXPERT_BYTES, ranges=spans,
         exporter_sha256=sha(Path(__file__).read_bytes()), gpu_executed=False)
@@ -116,4 +116,4 @@ if __name__ == '__main__':
     p.add_argument('--layer', type=int, required=True)
     a = p.parse_args()
     result = export(a.model,a.capture,a.capture_sha256,a.target_sha256,a.layer,a.out)
-    print(json.dumps({key:result[key] for key in ('status','T','unique_experts','capture_sha256','bank_sha256','raw_expert_read_bytes')},sort_keys=True))
+    print(json.dumps({key:result[key] for key in ('status','T','unique_experts','capture_sha256','bank_blake3','raw_expert_read_bytes')},sort_keys=True))
