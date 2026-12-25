@@ -11,6 +11,8 @@ int main(int argc,char** argv) try {
     nemo::Session session(model,ctx);
     session.warmup();
     nemo::serve(session);
+    if (session.semantic) std::cerr<<"semantic_copy steady="<<session.semantic->steady
+                                  <<" restart="<<session.semantic->restart<<'\n';
     if (session.time_chain) {
         size_t local=0,early=0;
         for (auto& stage:session.stages) for (auto& b:stage->blocks) {

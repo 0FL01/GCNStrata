@@ -67,6 +67,10 @@ inline void Session::decode(int id,bool ranked) {
             // Only the real pair at row pos-1 survives. The next cycle
             // writes row pos with the verified pair on either hit or miss.
             int g=ac_copy(id,next);
+            if (g<0 && semantic && !check) {
+                g=semantic->offer(tokens,id,next);
+                if (g>=0) ++semantic->steady;
+            }
             if (g<0) {
                 draft->step(previous,id,pos-1);
                 if(check){
@@ -184,11 +188,17 @@ inline void Session::decode(int id,bool ranked) {
             // Keep the chain off A's critical path. For Engram, overlap it
             // with B's private single-row pass, then fetch C during B.
             if (!wait([&]{return drafted && (overlap_reads ? done>0 : b_done>0);})) return -1;
-            draft->chain(b_guess,pos);
-            draft_head->pair=need_gap;
-            const int g=draft->pick(pos);
-            draft_head->pair=false;
-            do_check=need_gap && draft_head->gap<cutoff;
+            // Fresh B already wrote the committed MTP row. Only the
+            // speculative C projection can be elided on restart.
+            int g=semantic ? semantic->offer(tokens,id,b_guess) : -1;
+            if (g>=0) ++semantic->restart;
+            else {
+                draft->chain(b_guess,pos);
+                draft_head->pair=need_gap;
+                g=draft->pick(pos);
+                draft_head->pair=false;
+                do_check=need_gap && draft_head->gap<cutoff;
+            }
             const unsigned char* rows=nullptr;
             if (overlap_reads) {
                 if (!wait([&]{return b_read;})) return -1;

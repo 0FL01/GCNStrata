@@ -21,7 +21,7 @@ struct ThinkTokens {
 // Single-file MC Fidelity preview. Pin the directory contract, not the weight contents.
 struct Model {
     ThinkTokens think;
-    std::vector<std::string> pieces; // Tekken raw pieces only for the graft
+    std::vector<std::string> pieces; // Tekken raw pieces for Engram or semantic drafts
     explicit Model(const char* path) : file_(path) {
         Header h{file_.base};
         if (h.read<uint32_t>() != 0x46554747 || h.read<uint32_t>() != 3)
@@ -197,7 +197,7 @@ private:
                 const bool tokens = key == "tokenizer.ggml.tokens";
                 if (ok && tokens) {
                     ascii.assign(n,1);
-                    if (std::getenv("NEMO_ENGRAM")) pieces.resize(n);
+                    if (std::getenv("NEMO_ENGRAM") || std::getenv("NEMO_SEMANTIC_COPY")) pieces.resize(n);
                 }
                 if (ok) for (size_t j = 0; j < n; ++j) {
                     const auto text = h.str();
