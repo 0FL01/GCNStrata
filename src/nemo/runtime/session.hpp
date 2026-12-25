@@ -98,6 +98,8 @@ struct Session : CommittedState, SpeculativeSlots {
             for (auto& t:threads) t.join();
             for (auto& e:err) if (e) std::rethrow_exception(e);
         } else for (int d=0; d<4; ++d) stages[d]=std::make_unique<Stage>(m,d,ctx);
+        if (stages[3]->tail && stages[3]->tail->dual()) pipe_tail=2;
+        if (time_chain) std::cerr<<"pipe3 split2="<<split2()<<'\n';
         if (stages[0]->tile && std::getenv("NEMO_CHAIN_TIMES"))
             std::cerr<<"d13 embed=1 target_bytes="<<tile_rows*Stage::row_bytes<<"\n";
         if (split_head) split=std::make_unique<SplitHead>(m,stages);
