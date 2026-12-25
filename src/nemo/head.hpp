@@ -81,7 +81,7 @@ struct SplitHead {
                 p.hot={q,scales,nullptr};
                 p.full={q+bank.spill*(width/16),scales+bank.spill*(width/64),order};
                 draft_order.insert(draft_order.end(),bank.tokens.begin(),bank.tokens.begin()+rows/2);
-                std::cerr<<"d16 lexical gpu="<<d<<" spill="<<bank.spill<<" bytes="<<total+2*rows<<"\n";
+                if (std::getenv("NEMO_CHAIN_TIMES")) std::cerr<<"d16 lexical gpu="<<d<<" spill="<<bank.spill<<" bytes="<<total+2*rows<<"\n";
             } else {
                 p.w=pool.reserve(bytes);
                 HIP_OK(hipMemcpy(p.w,raw+d*bytes,bytes,hipMemcpyHostToDevice));
@@ -319,11 +319,10 @@ struct DraftHead {
     } part[parts];
     float* pinned=nullptr;
     top_detail::Best* best=nullptr;
-    // Restart layout: quarters 0-1 on GPU 0 and 2-3 on GPU 3, which are idle
-    // while a restarting target token crosses stages 1 and 2. Extra copies of
-    // quarter 1 (GPU 0) and quarter 2 (GPU 3) use the host parts' inputs.
-    struct Extra { void* w=nullptr; float* scores=nullptr; top_detail::Best* picks=nullptr; } extra[parts];
-    static constexpr int host_of[parts]={0,0,3,3};
+    // B's restart head competes with the target on GPU1. Keep that quarter
+    // on GPU0 too. GPU2 reads its own Q2 instead of a second copy on GPU3.
+    struct Extra { void* w=nullptr; float* scores=nullptr; top_detail::Best* picks=nullptr; } extra;
+    static constexpr int host_of[parts]={0,0,2,3};
     bool restart=false; // set by the session around picks made during a restart
     // Steady (chained) proposals score a lexical half of the vocabulary: every
     // ASCII token first, then the others by ID (priority i vs 8i), 131072 IDs
@@ -364,10 +363,11 @@ struct DraftHead {
             p.picks=static_cast<top_detail::Best*>(stage.global.reserve((count[i]/256+2)*sizeof(top_detail::Best)));
             HIP_OK(hipStreamCreateWithFlags(&p.stream,hipStreamNonBlocking));
         }
-        for (int i:{1,2}) {
+        {
+            constexpr int i=1;
             auto& stage=*stages[host_of[i]];
             stage.select();
-            auto& x=extra[i];
+            auto& x=extra;
             const size_t bytes=size_t(count[i])*row;
             x.w=stage.global.reserve(bytes);
             HIP_OK(hipMemcpy(x.w,raw+size_t(first[i])*row,bytes,hipMemcpyHostToDevice));
@@ -396,9 +396,9 @@ struct DraftHead {
             const int at=moved ? host_of[i] : i;
             auto& p=part[at];
             HIP_OK(hipSetDevice(device[at]));
-            float* scores=moved ? extra[i].scores : part[i].scores;
+            float* scores=moved ? extra.scores : part[i].scores;
             if (!moved) HIP_OK(hipMemcpyAsync(p.input,pinned,width*4,hipMemcpyHostToDevice,p.stream));
-            if (moved) q8_plane(extra[i].w,p.input,scores,width,n,p.stream);
+            if (moved) q8_plane(extra.w,p.input,scores,width,n,p.stream);
             else (full ? p.full : p.hot).run(p.input,scores,n,p.stream);
         }
         // Match SplitHead: issue every shard's weight read before queuing
@@ -408,8 +408,8 @@ struct DraftHead {
             const int at=moved ? host_of[i] : i;
             auto& p=part[at];
             HIP_OK(hipSetDevice(device[at]));
-            float* scores=moved ? extra[i].scores : part[i].scores;
-            top_detail::Best* picks=moved ? extra[i].picks : part[i].picks;
+            float* scores=moved ? extra.scores : part[i].scores;
+            top_detail::Best* picks=moved ? extra.picks : part[i].picks;
             top_detail::reduce<<<n/1024,256,0,p.stream>>>(scores,picks);
             auto* result=picks+n/256;
             if(pair){

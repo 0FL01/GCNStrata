@@ -41,6 +41,7 @@ struct Stage {
 #endif
     VisualRows visual;
     int device;
+    q8i::BatchStream batch_stream;
     hipStream_t stream{};
     Layer global;
     std::unique_ptr<Fork> fork;
@@ -103,8 +104,7 @@ struct Stage {
         hipDeviceProp_t prop{};
         HIP_OK(hipGetDeviceProperties(&prop,d));
         if (std::string(prop.gcnArchName).substr(0,6)!="gfx906") throw std::runtime_error("expected gfx906");
-        HIP_OK(hipStreamCreateWithFlags(&stream,hipStreamNonBlocking));
-        q8i::workspace(stream); // allocate before any request
+        stream=batch_stream.open();
         fork=std::make_unique<Fork>();
         r=global.alloc(tile_rows*wide);
         global.scratch=scratch=global.alloc(scratch_words);
@@ -136,8 +136,6 @@ struct Stage {
     ~Stage() {
         (void)hipSetDevice(device);
         if (tile) (void)hipStreamSynchronize(stream); // also drain failed steps before releasing staging
-        q8i::release_workspace(stream);
-        (void)hipStreamDestroy(stream);
     }
     // Pipelined speculation over GDP bank rings (stages 0..2 only).
     void ring_init() {

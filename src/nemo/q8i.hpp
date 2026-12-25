@@ -249,17 +249,34 @@ inline unsigned* workspace(hipStream_t s) {
     return p;
 }
 
-// Called on the owning device before stream destruction. hipFree drains
-// outstanding work; never leave an entry for a recycled stream handle.
-inline void release_workspace(hipStream_t s) {
-    std::lock_guard<std::mutex> g(workspace_lock);
-    for (auto it=workspaces.begin(); it!=workspaces.end(); ++it) {
-        if (it->stream != s) continue;
-        (void)hipFree(it->ptr);
-        workspaces.erase(it);
-        return;
+// Own the registration even on partial Stage/Lookahead construction.
+// A recycled stream handle must never inherit an allocation on another GPU.
+struct BatchStream {
+    BatchStream() = default;
+    BatchStream(const BatchStream&) = delete;
+    BatchStream& operator=(const BatchStream&) = delete;
+    hipStream_t open() {
+        HIP_OK(hipGetDevice(&device));
+        HIP_OK(hipStreamCreateWithFlags(&stream,hipStreamNonBlocking));
+        workspace(stream);
+        return stream;
     }
-}
+    ~BatchStream() {
+        if (!stream) return;
+        (void)hipSetDevice(device);
+        std::lock_guard<std::mutex> g(workspace_lock);
+        for (auto it=workspaces.begin(); it!=workspaces.end(); ++it) {
+            if (it->stream != stream) continue;
+            (void)hipFree(it->ptr);
+            workspaces.erase(it);
+            break;
+        }
+        (void)hipStreamDestroy(stream);
+    }
+private:
+    int device=0;
+    hipStream_t stream{};
+};
 
 template<int T, int K, int W>
 void launch_panel(const void* w, const float* x, float* y, int out, int n, hipStream_t s) {
@@ -273,7 +290,8 @@ void dispatch_tokens(const void* w, const float* x, float* y, int out, int n, hi
     // A wide CTA on short suffixes spills up to 412 bytes/lane on gfx906,
     // retaining ~49 MiB per queue. Same K loop and XOR tree, fewer rows/CTA.
     if constexpr ((K == 96 || K == 128) && W == 8) {
-        if (n > 2) return launch_panel<4, K, K == 96 ? 8 : 4>(w, x, y, out, n, s);
+        if (n == 3) return launch_panel<3, K, 8>(w, x, y, out, n, s);
+        if (n > 3) return launch_panel<4, K, K == 96 ? 8 : 4>(w, x, y, out, n, s);
     }
     constexpr int cap = 768 / K;
     if constexpr (cap >= 8) { if (n > 4) return launch_panel<8, K, W>(w, x, y, out, n, s); }
