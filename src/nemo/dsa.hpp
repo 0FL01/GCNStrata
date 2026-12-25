@@ -3,8 +3,7 @@
 // Included inside namespace nemo. Mistral 5 Nano: NoPE MQA and an independent
 // four-head indexer. Index and MTP KV store two binary16s per float slot.
 namespace dsa_detail {
-constexpr int dim = 256, heads = 16, idim = 128, ih = 4, top = 2048;
-constexpr int tile = 32, stride = dim + 2;
+#include "dsa_plan.hpp"
 using Element = _Float16;
 using H4 = Element __attribute__((ext_vector_type(4)));
 constexpr int pair_slots = 2 * sizeof(Element) / sizeof(float);
@@ -747,7 +746,8 @@ struct BasicDSA {
     unsigned *keys, *hist, *state;
     int* selected;
     float* work;
-    static constexpr int work_slots = 32000000;
+    static constexpr size_t work_slots = scratch_words;
+    static_assert(work_slots <= size_t(INT_MAX));
 
     explicit BasicDSA(Layer& l) {
         using namespace dsa_detail;
@@ -771,12 +771,18 @@ struct BasicDSA {
         iw = l.alloc(ih);
         cache = l.cache(row_slots<compressed>);
         index = l.cache(index_stride);
-        partial = l.alloc(heads * (top/tile) * stride);
-        keys = reinterpret_cast<unsigned*>(l.alloc(l.ctx));
-        hist = reinterpret_cast<unsigned*>(l.alloc(256*256));
+        work = l.workspace(work_slots);
+        // A target block consumes scores on its stage stream before the next
+        // block can start. The early side stream touches only Q/K/V and ik;
+        // MoE routing uses private arrays. The draft can overlap the target
+        // on GPU0, so its independent FP16 DSA needs its own decode region.
+        constexpr size_t parts = heads * (top/tile) * stride;
+        const size_t words = parts + l.ctx + 256*256;
+        partial = compressed ? l.workspace(words) : l.alloc(words);
+        keys = reinterpret_cast<unsigned*>(partial + parts);
+        hist = keys + l.ctx;
         state = reinterpret_cast<unsigned*>(l.alloc(2));
         selected = reinterpret_cast<int*>(l.alloc(top));
-        work = l.workspace(work_slots);
     }
 
     template<bool append_only>
@@ -845,7 +851,7 @@ struct BasicDSA {
                             bool decode = true) {
         using namespace dsa_detail;
         const int last = first + rows - 1;
-        const int pitch = (last+31)/32 * 32;
+        const int pitch = score_pitch(last);
         if (decode && rows == 1 && last > 16384) {
             score_long<<<(last+15)/16,128,0,s>>>(index,iq,iw,keys,hist,last);
             if (last <= 131072) select_long<2>(keys,last,hist,state,selected,s);
@@ -869,7 +875,7 @@ struct BasicDSA {
         // Batched rows supply parallelism; fewer blocks cut histogram traffic
         // and the serial sum in choose. Keep the existing scratch upper bound.
         const bool hot = rows > 1 && last >= 65536;
-        const int blocks = hot ? 64 : (last >= 65536 ? 256 : (last+255)/256);
+        const int blocks = hist_blocks(rows, last);
         for (int shift = 24; shift >= 0; shift -= 8) {
             if (hot) histogram<8><<<dim3(blocks,rows),256,0,s>>>(keys, first, hist, state, shift, pitch);
             else histogram<1><<<dim3(blocks,rows),256,0,s>>>(keys, first, hist, state, shift, pitch);
@@ -885,26 +891,27 @@ struct BasicDSA {
         compact<true><<<grid,64,0,s>>>(keys, first, state, hist, selected, pitch);
     }
 
-    // Split only partials when possible: at 8-16K all 128 rows can share
-    // a selection pass even though their attention partials exceed 32M.
+    // Balance attention chunks across the available partial buffer so every
+    // launch has near-equal work and avoids small remainder tails.
     static void attend_rows(const float* q, const float* cache, const int* ids, float* out,
                             int first, int rows, float* parts, int available, hipStream_t s) {
         using namespace dsa_detail;
-        const int longest = ids ? top : first+rows-1;
-        const int cap = available / (heads * ((longest+tile-1)/tile) * stride);
-        if (cap<1) throw std::runtime_error("insufficient DSA workspace");
-        for (int r = 0; r < rows; r += cap) {
-            const int size = rows-r < cap ? rows-r : cap;
+        if (rows <= 0) return;
+        const int groups = plan_attend_groups(first, rows, ids != nullptr, size_t(available));
+        const int base = rows / groups, extra = rows % groups;
+        for (int g = 0, r = 0; g < groups; ++g) {
+            const int size = base + (g < extra ? 1 : 0);
             const int count = ids ? top : first+r;
             const int tiles = ((ids ? top : count+size-1)+tile-1)/tile;
-            const float* query = q + r*heads*dim;
-            const int* selected = ids ? ids+r*top : nullptr;
-            float* dst = out + r*heads*dim;
+            const float* query = q + size_t(r)*heads*dim;
+            const int* selected = ids ? ids + size_t(r)*top : nullptr;
+            float* dst = out + size_t(r)*heads*dim;
             if (selected)
                 attend_mqa<compressed><<<dim3(heads/4,tiles,size),64,0,s>>>(query, cache, selected, parts);
             else
                 attend<true,compressed><<<dim3(heads,size,tiles),64,0,s>>>(query, cache, count, parts, dst);
             if (tiles > 1) merge<<<dim3(heads,size),256,0,s>>>(parts, tiles, dst, count);
+            r += size;
         }
     }
 
@@ -912,49 +919,60 @@ struct BasicDSA {
         using namespace dsa_detail;
         if (!n) return;
         if (n == 1) return run(x, y, pos, s);
-        float* bq = work;
-        float* bo = bq + n*heads*dim;
-        float* bk = bo + n*heads*dim;
-        float* bv = bk + n*dim;
-        float* bik = bv + n*dim;
-        float* bin = bik + n*idim;
-        float* biq = bin + n*3072;
-        float* biw = biq + n*ih*idim;
-        float* scratch = biw + n*ih;
-        q8_batch(wq, x, bq, 3072, heads*dim, n, s);
+        const auto plan = BatchLayout::make(pos, n, work_slots);
+
+        // Phase 0: project K, V and index-K into the front of work and write
+        // cache/index. bk, bv and bik are dead once store completes on stream s.
+        float* bk = work + plan.bk;
+        float* bv = work + plan.bv;
+        float* bik = work + plan.bik;
         q8_batch(wk, x, bk, 3072, dim, n, s);
         q8_batch(wv, x, bv, 3072, dim, n, s);
         q8_batch(wik, x, bik, 3072, idim, n, s);
-        store<compressed><<<dim3(5,n),64,0,s>>>(bk, bv, bik, kn, kb, cache + pos*row_slots<compressed>, index + pos*index_stride);
+        store<compressed><<<dim3(5,n),64,0,s>>>(bk, bv, bik, kn, kb,
+            cache + size_t(pos)*row_slots<compressed>, index + size_t(pos)*index_stride);
 
-        const int dense = pos >= top ? 0 : (pos+n <= top ? n : top-pos);
-        const int available = work_slots - int(scratch-work);
-        if (dense) attend_rows(bq, cache, nullptr, bo, pos+1, dense, scratch, available, s);
-        if (dense < n) {
-            const float* suffix = x + dense*3072;
-            norm_query<<<n-dense,256,0,s>>>(suffix, qn, qb, bin);
-            q8_batch(wiq, bin, biq, 3072, ih*idim, n-dense, s);
-            q8_batch(wiw, suffix, biw, 3072, ih, n-dense, s);
+        // Phase 1: select all top-k IDs for the sparse suffix into work[0..sparse*top).
+        // biq, biw, bin, scores, histograms and state live above ids and die before Phase 2.
+        int* ids = reinterpret_cast<int*>(work + plan.ids);
+        if (plan.sparse) {
+            const float* suffix = x + size_t(plan.dense)*3072;
+            float* biq = work + plan.biq;
+            float* biw = work + plan.biw;
+            float* sel = work + plan.sel;
+            // norm_query stages normalized inputs at sel; wiq consumes them, then sel is free.
+            norm_query<<<plan.sparse,256,0,s>>>(suffix, qn, qb, sel);
+            q8_batch(wiq, sel, biq, 3072, ih*idim, plan.sparse, s);
+            q8_batch(wiw, suffix, biw, 3072, ih, plan.sparse, s);
 
-            // Only selected positions survive selection. Reuse scores, histograms
-            // and threshold storage for attention partials on the same stream.
-            const int last = pos+n;
-            const int pitch = (last+31)/32 * 32;
-            const int bins = last >= 65536 ? 65536 : (last+255)/256 * 256;
-            const int cap = available / (top + pitch + bins + 2);
-            if (cap<1) throw std::runtime_error("insufficient DSA workspace");
-            for (int r = dense; r < n; r += cap) {
-                const int rows = n-r < cap ? n-r : cap;
-                int* ids = reinterpret_cast<int*>(scratch);
-                float* parts = scratch + rows*top;
-                auto* scores = reinterpret_cast<unsigned*>(parts);
-                auto* bins_out = scores + rows*pitch;
-                select_rows(index, biq + (r-dense)*ih*idim, biw + (r-dense)*ih,
-                            scores, bins_out, bins_out + rows*bins, ids, pos+r+1, rows, s, false);
-                attend_rows(bq + r*heads*dim, cache, ids, bo + r*heads*dim,
-                            pos+r+1, rows, parts, available - rows*top, s);
+            const int first = pos + plan.dense + 1;
+            const int groups = plan_select_groups(first, plan.sparse, plan.sel_avail);
+            const int base = plan.sparse / groups, extra = plan.sparse % groups;
+            for (int g = 0, r = 0; g < groups; ++g) {
+                const int rows = base + (g < extra ? 1 : 0);
+                const int gfirst = first + r;
+                const int glast = gfirst + rows - 1;
+                auto* scores = reinterpret_cast<unsigned*>(sel);
+                auto* bins_out = scores + size_t(rows) * score_pitch(glast);
+                auto* state_out = bins_out + size_t(rows) * hist_words_per_row(rows, glast);
+                select_rows(index, biq + size_t(r)*ih*idim, biw + size_t(r)*ih,
+                            scores, bins_out, state_out, ids + size_t(r)*top,
+                            gfirst, rows, s, false);
+                r += rows;
             }
         }
+
+        // Phase 2: project Q and run dense/sparse attention reusing all scratch above ids.
+        float* bq = work + plan.bq;
+        float* bo = work + plan.bo;
+        float* parts = work + plan.parts;
+        q8_batch(wq, x, bq, 3072, heads*dim, n, s);
+        if (plan.dense)
+            attend_rows(bq, cache, nullptr, bo, pos+1, plan.dense, parts, int(plan.attn_avail), s);
+        if (plan.sparse)
+            attend_rows(bq + size_t(plan.dense)*heads*dim, cache, ids,
+                        bo + size_t(plan.dense)*heads*dim, pos+plan.dense+1,
+                        plan.sparse, parts, int(plan.attn_avail), s);
         q8_batch(wo, bo, y, heads*dim, 3072, n, s);
     }
 };

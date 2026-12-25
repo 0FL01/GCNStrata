@@ -199,8 +199,11 @@ struct Graft {
             return static_cast<const FourH*>(p);
         };
         wk=upload(true); wv=upload(false);
-        e=l.alloc(capacity*dim); k=l.alloc(capacity*width);
-        raw=l.alloc(capacity); gate=l.alloc(capacity); delta=l.alloc(capacity*width);
+        // The entire graft runs between blocks 1 and 2, on the stage
+        // stream. No projection or delta survives the next block.
+        e=l.workspace(capacity*(dim+2*width));
+        k=e+capacity*dim; delta=k+capacity*width;
+        raw=l.alloc(capacity); gate=l.alloc(capacity);
         active=static_cast<int*>(l.reserve((capacity+1)*sizeof(int)));
         counters=static_cast<unsigned long long*>(l.reserve(2*sizeof(*counters)));
         HIP_OK(hipMemset(counters,0,2*sizeof(*counters)));

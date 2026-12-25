@@ -13,6 +13,10 @@ from contextlib import contextmanager
 from .chat import EngineError
 
 
+# On ROCr this is also a per-process, per-GPU eager reserve (default
+# 140 MiB). Keep hot queue scratch resident: 1 MiB forces transient
+# backing on each update_norm, 8 MiB covers the MI50 graph.
+MI50_SCRATCH = str(8 << 20)
 DEFAULT_MIN_P = 0.005
 H5_SHA256 = 'c2fd1d7ac804df54ec06fb0dc3c4aa2d73ee53dd14fef1ab7f7447064fd6214d'
 STEERING_SHA256 = '37dd65586cabc3ec7a2d6c5d51fc6c65943be8c729ec8393b782c8e755fe161b'
@@ -94,6 +98,7 @@ class Engine:
             env.update(NEMO_PROFILE=profile, NEMO_STEER=steering)
         if decode_plan != 'stock':
             env['NEMO_DECODE_PLAN'] = decode_plan
+            env['HSA_SCRATCH_SINGLE_LIMIT'] = MI50_SCRATCH
         if engram is not None:
             env['NEMO_ENGRAM'] = engram
         env['NEMO_DRAFT_STATS'] = '1'

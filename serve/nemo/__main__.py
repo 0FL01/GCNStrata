@@ -10,7 +10,7 @@ import sys
 from contextlib import closing
 
 from .chat import EngineError
-from .engine import DECODE_PLANS, Engine, H5_SHA256, STEERING_SHA256, ENGRAM_SCOPE, verify_engram
+from .engine import DECODE_PLANS, MI50_SCRATCH, Engine, H5_SHA256, STEERING_SHA256, ENGRAM_SCOPE, verify_engram
 from .progress import ProgressLog
 from .server import Server, unique_object
 from .tekken import Tekken
@@ -201,6 +201,10 @@ def main():
                             decode_plan=getattr(args, 'decode_plan', 'stock'))) as engine:
             with StrataServer((args.host, args.port), engine, tok, args.model_id, keys) as server:
                 if getattr(args, 'vision', None):
+                    # Pixtral initializes a second ROCr instance in this service
+                    # process, not in the native decode child.
+                    if getattr(args, 'vision_gpu', None) and engine.identity.get('decode_plan') == 'mi50':
+                        os.environ['HSA_SCRATCH_SINGLE_LIMIT'] = MI50_SCRATCH
                     from .vision import Vision
                     if [tok.special[k] for k in ('[IMG]', '[IMG_BREAK]', '[IMG_END]')] != [10, 12, 13]:
                         raise ValueError('incompatible image tokens')

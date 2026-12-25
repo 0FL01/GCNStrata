@@ -1,5 +1,25 @@
 #pragma once
 
+namespace lex_detail {
+// Optional overlapping target and lexical matrices. Score writes, not
+// probabilities, are permuted back to canonical order before reduction.
+using namespace plane_detail;
+__global__ void __launch_bounds__(256) indexed(const Pair* q, const uint32_t* d,
+        const Inputs* x, float* y, const uint16_t* order) {
+    stream_four_rows<width/8,true>(q,d,x,y,blockIdx.x*16,order);
+}
+struct View {
+    const Pair* q=nullptr;
+    const uint32_t* scales=nullptr;
+    const uint16_t* order=nullptr;
+    void run(const float* x,float* y,int n,hipStream_t stream) const {
+        auto* a=reinterpret_cast<const Inputs*>(x);
+        if(order) indexed<<<n/16,256,0,stream>>>(q,scales,a,y,order);
+        else streamed<width/8><<<n/16,256,0,stream>>>(q,scales,a,y);
+    }
+};
+} // namespace lex_detail
+
 // One read-only quarter of output.weight per GPU. Only 12 KiB of input and
 // one candidate per device cross PCIe on the greedy path. The row reduction
 // stays local: neither the arithmetic nor the finite/tie policy changes.
@@ -12,7 +32,9 @@ struct SplitHead {
         void* w=nullptr;
         float *input=nullptr,*scores=nullptr;
         top_detail::Best* picks=nullptr;
+        lex_detail::View full, hot;
     } part[4];
+    std::vector<int> draft_order;
     float* pinned=nullptr;
     top_detail::Best* best=nullptr;
     // DMA certificates are scratch for one projection. The preceding
@@ -24,13 +46,47 @@ struct SplitHead {
         constexpr size_t bytes=size_t(rows)*width/32*sizeof(QBlock);
         if (model.bytes("output.weight")!=4*bytes) throw std::runtime_error("invalid head");
         auto* raw=static_cast<const unsigned char*>(model.data("output.weight"));
+        std::array<lexical::Bank,4> banks;
+        if (use_mtp) {
+            if (model.ascii_tokens().size()!=size_t(vocab)) throw std::runtime_error("missing token table");
+            banks=lexical::plan(vocab,lexical::shortlist(model.ascii_tokens()));
+        }
         for (int d=0;d<4;++d) {
             stages[d]->select();
             auto& pool=stages[d]->global;
             auto& p=part[d];
-            p.w=pool.reserve(bytes);
-            HIP_OK(hipMemcpy(p.w,raw+d*bytes,bytes,hipMemcpyHostToDevice));
-            repack_plane(p.w,bytes,width,rows);
+            if (use_mtp) {
+                static_assert(rows==65536 && width==3072);
+                const auto& bank=banks[d];
+                constexpr size_t stride=bytes/rows;
+                const size_t total=bank.tokens.size()*stride;
+                // Reuse a small gather tile instead of clearing and touching a
+                // host copy of every quarter before the first DMA can start.
+                constexpr size_t batch=2048;
+                auto data=std::make_unique<unsigned char[]>(stride*batch);
+                p.w=pool.reserve(total);
+                for(size_t i=0;i<bank.tokens.size();i+=batch) {
+                    size_t size=std::min(batch,bank.tokens.size()-i);
+                    for(size_t j=0;j<size;++j)
+                        std::memcpy(data.get()+j*stride,raw+size_t(bank.tokens[i+j])*stride,stride);
+                    HIP_OK(hipMemcpy(static_cast<unsigned char*>(p.w)+i*stride,data.get(),size*stride,hipMemcpyHostToDevice));
+                }
+                repack_plane(p.w,total,width,bank.tokens.size());
+                std::vector<uint16_t> dst(rows);
+                for(int j=0;j<rows;++j) dst[j]=uint16_t(bank.tokens[bank.spill+j]-d*rows);
+                auto* order=static_cast<uint16_t*>(pool.reserve(rows*sizeof(uint16_t)));
+                HIP_OK(hipMemcpy(order,dst.data(),rows*sizeof(uint16_t),hipMemcpyHostToDevice));
+                auto* q=static_cast<const plane_detail::Pair*>(p.w);
+                auto* scales=plane_detail::scale_tail(q,bank.tokens.size(),width/8);
+                p.hot={q,scales,nullptr};
+                p.full={q+bank.spill*(width/16),scales+bank.spill*(width/64),order};
+                draft_order.insert(draft_order.end(),bank.tokens.begin(),bank.tokens.begin()+rows/2);
+                if (std::getenv("NEMO_CHAIN_TIMES")) std::cerr<<"d16 lexical gpu="<<d<<" spill="<<bank.spill<<" bytes="<<total+2*rows<<"\n";
+            } else {
+                p.w=pool.reserve(bytes);
+                HIP_OK(hipMemcpy(p.w,raw+d*bytes,bytes,hipMemcpyHostToDevice));
+                repack_plane(p.w,bytes,width,rows);
+            }
             p.input=pool.alloc(width);
             p.scores=pool.alloc(rows);
             p.picks=static_cast<top_detail::Best*>(pool.reserve(topk_detail::scratch_bytes(rows)));
@@ -140,7 +196,8 @@ struct SplitHead {
             HIP_OK(hipSetDevice(d));
             auto& p=part[d];
             HIP_OK(hipMemcpyAsync(p.input,hidden,width*4,hipMemcpyHostToDevice,p.stream));
-            q8_plane(p.w,p.input,p.scores,width,rows,p.stream);
+            if (p.full.q) p.full.run(p.input,p.scores,rows,p.stream);
+            else q8_plane(p.w,p.input,p.scores,width,rows,p.stream);
             HIP_OK(hipGetLastError());
         }
         current=false;
@@ -256,9 +313,9 @@ struct DraftHead {
     static_assert(first[3]+count[3]==vocab);
     struct Part {
         hipStream_t stream{};
-        void* w=nullptr;
         float *input=nullptr,*scores=nullptr;
         top_detail::Best* picks=nullptr;
+        lex_detail::View full, hot;
     } part[parts];
     float* pinned=nullptr;
     top_detail::Best* best=nullptr;
@@ -270,7 +327,7 @@ struct DraftHead {
     bool restart=false; // set by the session around picks made during a restart
     // Steady (chained) proposals score a lexical half of the vocabulary: every
     // ASCII token first, then the others by ID (priority i vs 8i), 131072 IDs
-    // in ascending order, a quarter per GPU. Restarts keep the full vocabulary;
+    // in ascending order within each GPU shard. Restarts keep the full vocabulary;
     // verification and the target are untouched. Any committed token outside
     // the half (other scripts: Cyrillic, CJK, ...) switches steady proposals
     // back to the full vocabulary for the next `window` tokens.
@@ -284,7 +341,6 @@ struct DraftHead {
             else if (foreign) --foreign;
         }
     }
-    void* shortw[parts]={};
     // `target` (the SplitHead) already holds every full quarter on its own GPU
     // with the identical repack; share those immutable weights (separate
     // streams, inputs, scores and picks) instead of a second 204 MiB copy.
@@ -293,30 +349,16 @@ struct DraftHead {
         constexpr size_t row=width/32*sizeof(QBlock);
         if (model.bytes("output.weight")!=size_t(vocab)*row) throw std::runtime_error("invalid head");
         auto* raw=static_cast<const unsigned char*>(model.data("output.weight"));
-        {
-            const auto& ascii=model.ascii_tokens();
-            if (ascii.size()!=size_t(vocab)) throw std::runtime_error("missing token table");
-            std::vector<int> order(vocab);
-            std::iota(order.begin(),order.end(),0);
-            auto key=[&](int i){ return ascii[i] ? int64_t(i) : int64_t(i)*8; };
-            std::stable_sort(order.begin(),order.end(),[&](int a,int b){ return key(a)<key(b); });
-            lex.assign(order.begin(),order.begin()+lexical);
-            std::sort(lex.begin(),lex.end());
-            inlex.assign(vocab,0);
-            for (int id:lex) inlex[id]=1;
-        }
+        lex=target->draft_order;
+        if (int(lex.size())!=lexical) throw std::runtime_error("bad draft head");
+        inlex.assign(vocab,0);
+        for (int id:lex) inlex[id]=1;
         for (int i=0;i<parts;++i) {
             auto& stage=*stages[device[i]];
             stage.select();
             auto& p=part[i];
-            {
-                std::vector<unsigned char> data(size_t(small)*row);
-                for (int j=0;j<small;++j) std::memcpy(data.data()+size_t(j)*row,raw+size_t(lex[i*small+j])*row,row);
-                shortw[i]=stage.global.reserve(data.size());
-                HIP_OK(hipMemcpy(shortw[i],data.data(),data.size(),hipMemcpyHostToDevice));
-                repack_plane(shortw[i],data.size(),width,small);
-            }
-            p.w=target->part[device[i]].w;
+            p.hot=target->part[i].hot;
+            p.full=target->part[i].full;
             p.input=stage.global.alloc(width);
             p.scores=stage.global.alloc(count[i]);
             p.picks=static_cast<top_detail::Best*>(stage.global.reserve((count[i]/256+2)*sizeof(top_detail::Best)));
@@ -354,11 +396,10 @@ struct DraftHead {
             const int at=moved ? host_of[i] : i;
             auto& p=part[at];
             HIP_OK(hipSetDevice(device[at]));
-            void* w=moved ? extra[i].w : part[i].w;
             float* scores=moved ? extra[i].scores : part[i].scores;
             if (!moved) HIP_OK(hipMemcpyAsync(p.input,pinned,width*4,hipMemcpyHostToDevice,p.stream));
-            if (!full) w=shortw[i];
-            q8_plane(w,p.input,scores,width,n,p.stream);
+            if (moved) q8_plane(extra[i].w,p.input,scores,width,n,p.stream);
+            else (full ? p.full : p.hot).run(p.input,scores,n,p.stream);
         }
         // Match SplitHead: issue every shard's weight read before queuing
         // reductions and host receipts. Moved quarters share a host stream.
@@ -384,19 +425,6 @@ struct DraftHead {
             HIP_OK(hipSetDevice(device[i]));
             HIP_OK(hipStreamSynchronize(part[i].stream));
         }
-        int winner=0;
-        for (int i=0;i<parts;++i) {
-            if (best[2*i].id<0 || best[2*i].id>=n) throw std::runtime_error("invalid draft scores");
-            if (best[2*i].score>best[2*winner].score) winner=i;
-        }
-        if(pair){
-            int k=2*winner+1;
-            for(int j=0;j<parts;++j) if(j!=winner && (best[2*j].score>best[k].score || (best[2*j].score==best[k].score && 2*j<k))) k=2*j;
-            gap=best[2*winner].score-best[k].score;
-            const int index=k/2*n+best[k].id;
-            runner=full ? index : lex.at(index);
-        }
-        if (!full) return lex[size_t(winner)*small+best[2*winner].id];
-        return first[winner]+best[2*winner].id;
+        return nemo::lexical::merge(best,n,full ? nullptr : lex.data(),pair,runner,gap);
     }
 };

@@ -90,12 +90,16 @@ extern "C" int pixtral(float* x,int n,int w,const uint16_t** weights,int (*cance
             BLAS(rocblas_create_handle(&a.handle));
             BLAS(rocblas_set_stream(a.handle,a.s));
             const int rows=n*D, maxw=D*F;
-            size_t bytes=sizeof(float)*(size_t(rows)*12+2*maxw+16*chunk*n);
+            // Single compute stream: attention consumes 4 rows + scores, then
+            // gate/up need 6 rows. Residual and RMS output remain live in both.
+            // Neither the expanded matrix nor transfer slots alias activations.
+            static_assert(16*chunk <= 2*D && F == 3*D);
+            size_t bytes=sizeof(float)*(size_t(rows)*8+2*maxw);
             HIP(hipMemGetInfo(mem+1,&total));
             if(mem[1]<bytes+(256ul<<20)) return -2;
             HIP(hipMalloc(&a.pool,bytes));
             float *r=a.pool,*t=r+rows,*q=t+rows,*k=q+rows,*v=k+rows,*o=v+rows;
-            float *g=o+rows,*u=g+3*rows,*scores=u+3*rows,*matrix=scores+16*chunk*n;
+            float *scores=o+rows,*g=q,*u=g+3*rows,*matrix=u+3*rows;
             for(int j=0;j<2;++j) {
                 a.dev[j]=reinterpret_cast<uint16_t*>(matrix+maxw)+j*maxw;
                 HIP(hipHostMalloc(&a.host[j],maxw*2));

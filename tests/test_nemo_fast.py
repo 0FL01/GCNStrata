@@ -69,9 +69,11 @@ class DecodePlanTests(unittest.TestCase):
                 expected.update(model_sha256=H5_SHA256, steering_sha256=STEERING_SHA256)
             stock, env = self.start(ready + '\n', **options)
             self.assertNotIn('NEMO_DECODE_PLAN', env)
+            self.assertNotIn('HSA_SCRATCH_SINGLE_LIMIT', env)
             self.assertEqual(stock.identity, expected)
             fast, env = self.start(ready + ' mi50 h5mx1\n', decode_plan='mi50', **options)
             self.assertEqual(env['NEMO_DECODE_PLAN'], 'mi50')
+            self.assertEqual(env['HSA_SCRATCH_SINGLE_LIMIT'], str(8 << 20))
             self.assertEqual(env.get('NEMO_PROFILE', 'off'), profile)
             self.assertEqual(fast.identity, expected | {'decode_plan': 'mi50', 'weight_layout': 'h5mx1', 'model_sha256': H5_SHA256})
             with patch('http.server.ThreadingHTTPServer.__init__', return_value=None):

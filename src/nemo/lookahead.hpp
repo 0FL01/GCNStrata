@@ -19,6 +19,7 @@ struct Lookahead {
     QBlock* encoded;
     float *h,*e,*logits;
     std::vector<float> scores;
+    q8i::BatchStream batch_stream;
     hipStream_t stream{};
     uint64_t attempts=0,accepted=0;
     int hits=0;
@@ -34,8 +35,7 @@ struct Lookahead {
             throw std::runtime_error("Nemo: cannot lock MTP embedding table");
         encoded=static_cast<QBlock*>(layer.reserve(rows.size()*sizeof(QBlock)));
         h=layer.alloc(tile_rows*width); e=layer.alloc(tile_rows*width);
-        HIP_OK(hipStreamCreateWithFlags(&stream,hipStreamNonBlocking));
-        q8i::workspace(stream);
+        stream=batch_stream.open();
         size_t free,total;
         HIP_OK(hipMemGetInfo(&free,&total));
         std::cerr<<"mtp_gpu="<<owner.device<<" free_mib="<<(free>>20)<<'\n';
@@ -50,7 +50,6 @@ struct Lookahead {
         (void)hipSetDevice(last.device);
         if (projection) (void)hipStreamDestroy(projection);
         (void)hipSetDevice(owner.device);
-        (void)hipStreamDestroy(stream);
         std::cerr<<"mtp_verified="<<attempts<<" accepted="<<accepted<<'\n';
     }
     // Keep the accepted-hit count in saved state. Pipe3 drafts on every
