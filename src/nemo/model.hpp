@@ -43,6 +43,16 @@ struct Model {
     const void* data(const std::string& full_name) const {
         return file_.base + start + lookup(full_name).offset;
     }
+    // Q8 block matrices have the same size after Q8i packing. Reserve one
+    // contiguous extent so ROCr rounds up once per block, not per matrix.
+    size_t block_q8_bytes(const std::string& prefix) const {
+        size_t total = 0;
+        for (auto it=tensors_.lower_bound(prefix);it!=tensors_.end();++it) {
+            if (it->first.compare(0,prefix.size(),prefix)) break;
+            if (it->second.type==8) total += strata::tensor_payload_bytes(it->second);
+        }
+        return total;
+    }
     bool is_q8(const std::string& name) const { return lookup(name).type == 8; }
     const std::vector<uint64_t>& shape(const std::string& name) const { return lookup(name).shape; }
     size_t bytes(const std::string& full_name) const {

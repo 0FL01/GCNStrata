@@ -81,17 +81,32 @@ struct Layer {
         HIP_OK(hipMalloc(&owned.back(), bytes));
         return owned.back();
     }
+    unsigned char* q8_next = nullptr;
+    size_t q8_left = 0;
+    void* matrix(size_t bytes) {
+        if (prefix.empty()) return reserve(bytes);
+        if (!q8_next) {
+            q8_left = model.block_q8_bytes(prefix);
+            q8_next = static_cast<unsigned char*>(reserve(q8_left));
+        }
+        if (bytes%256 || bytes>q8_left) throw std::runtime_error("unexpected Q8 block extent");
+        q8_left -= bytes;
+        auto* p=q8_next;
+        q8_next+=bytes;
+        return p;
+    }
     const void* get(const std::string& suffix) {
         auto key = prefix + suffix;
         const size_t n = model.bytes(key);
-        void* p = reserve(n);
         if (model.is_q8(key) && key != "token_embd.weight" && key != "output.weight") {
             const auto& shape = model.shape(key);
             if (shape.size() != 2) throw std::runtime_error("expected Q8 matrix: " + key);
+            void* p = matrix(n);
             const auto v = q8i::convert(model.data(key), n, shape[0], shape[1]);
             HIP_OK(hipMemcpy(p, v.data(), n, hipMemcpyHostToDevice));
             return p;
         }
+        void* p = reserve(n);
         HIP_OK(hipMemcpy(p, model.data(key), n, hipMemcpyHostToDevice));
         if (key == "output.weight") {
             const auto& shape = model.shape(key);
