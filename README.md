@@ -4,7 +4,7 @@ GCNStrata runs **Mistral 5 NemoChonk Nano 95B-A7B** on four AMD Instinct MI50 GP
 
 Start with [Nemo architecture, gates and results](docs/goals/2026-12-17-nemo-gfx906.md), [HTTP API](serve/nemo/README.md), [D10 graph and qualification](docs/goals/2026-12-20-nemo-d10.md) and [decision ledger](docs/goals/ledger.md). [Swift Qwen4 35B-A3B Horizon61](docs/goals/2026-12-16-flow61.md) is the separate multimodal fallback. Check [deployment and rollback](docs/OPERATIONS.md) against the host; a source revision alone does not identify the running service.
 
-**amude snapshot, 2026-12-25 18:35 UTC:** [D15 Hyperloop Lite V1 + Engram L1 V3](docs/OPERATIONS.md#current-production), H5MX1 ordered DSA, `content-v3`, `profile=off`, MI50, 500K, MTP, 32768 MiB RAM cache and Pixtral GPU. [Live receipt](https://github.com/0FL01/strata-mi50-lain/blob/6e27cf63ed2731b449af1edf8a124f89217c7ded/artifacts/nemo-d15-20261225/production.json). Nemo now defaults to `min_p=0.005`; explicit zero remains available.
+**amude snapshot, 2026-12-25 19:58 UTC:** [D15 Hyperloop Lite V1 + Engram L1 V3](docs/OPERATIONS.md#current-production), H5MX1 ordered DSA, `content-v3`, `profile=off`, MI50, 500K, MTP, 32768 MiB RAM cache and Pixtral GPU. [Live receipt](https://github.com/0FL01/strata-mi50-lain/blob/a1b074106ff78ad3b25dd2ae1e71ddedaf2047ca/artifacts/blake3-admission-20261225/production.json). Nemo now defaults to `min_p=0.005`; explicit zero remains available.
 
 ## NemoChonk Nano H5 on 4× MI50
 

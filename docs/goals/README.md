@@ -12,7 +12,7 @@
 
 ## Nemo baseline
 
-[D10 — NemoChonk Nano on four gfx906](2026-12-20-nemo-d10.md) is complete. D11 recurrence is a separate research branch, not a release. Consult the [ledger](ledger.md) before repeating experiments. [Production and rollback](../OPERATIONS.md) track deployments separately: the 2026-12-25 18:35 UTC snapshot is `d13-d15min2.engram` on unmodified H5, with `d13-d14rc1.engram` as recovery.
+[D10 — NemoChonk Nano on four gfx906](2026-12-20-nemo-d10.md) is complete. D11 recurrence is a separate research branch, not a release. Consult the [ledger](ledger.md) before repeating experiments. [Production and rollback](../OPERATIONS.md) track deployments separately: the 2026-12-25 19:58 UTC snapshot is `d13-d15b3.engram` on unmodified H5, with `d13-d15min2.engram` as recovery.
 
 ## Nemo history
 
