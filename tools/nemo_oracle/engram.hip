@@ -43,13 +43,31 @@ void run(const char* path,const char* output) {
     lookup.push(thought,word);
     lookup.push(thought,model.think.open);
     lookup.push(thought,word,actual);
-    require(thought.thinking && thought.text.len==0 &&
+    require(thought.masked && thought.text.len==0 &&
             std::all_of(actual,actual+24,[](auto x){return x==UINT32_MAX;}),"hidden lookup");
-    for (int end : {model.think.close,model.think.tools,2}) {
+    for (int end : {model.think.close,2}) {
         auto branch=thought;
         lookup.push(branch,end);
         lookup.push(branch,word,actual);
-        require(!branch.thinking && thought.thinking && std::equal(expected,expected+24,actual),"stale mask");
+        require(!branch.masked && thought.masked && std::equal(expected,expected+24,actual),"stale mask");
+    }
+    // Tool-call and argument IDs start a masked span even on a direct
+    // transition from scratch. Real user and tool-result text reopens it.
+    for (auto start:{"[THINK]","[SYSTEM_PROMPT]","[AVAILABLE_TOOLS]","[MODEL_SETTINGS]","[TOOL_CALLS]","[ARGS]"}) {
+        auto token=[&](const char* name){return int(std::find(model.pieces.begin(),model.pieces.begin()+1000,name)-model.pieces.begin());};
+        auto branch=thought;
+        lookup.push(branch,token(start));
+        lookup.push(branch,word,actual);
+        require(branch.masked && branch.text.len==0 && actual[0]==UINT32_MAX,"protocol lookup");
+        auto before=lookup.skipped;
+        lookup.decode(nullptr,branch,word,s.stream);
+        require(lookup.skipped==before+1,"masked projection not skipped");
+        for (auto end:{"[INST]","[TOOL_RESULTS]"}) {
+            auto visible=branch;
+            lookup.push(visible,token(end));
+            lookup.push(visible,word,actual);
+            require(!visible.masked && std::equal(expected,expected+24,actual),"evidence masked");
+        }
     }
     engram::Context suffix{};
     float* replay=s.global.alloc(tile_rows*wide);

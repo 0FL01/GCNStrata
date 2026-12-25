@@ -173,7 +173,7 @@ class EngramTests(HttpFixture):
     def test_trusted_config_only(self):
         cfg = dict(arch='nemo', exe='/qualified-strata', model_name='mistral-5-nano', model=str(self.model),
                    context=500000, bind='0.0.0.0', port=8080, profile='off', decode_plan='mi50',
-                   ram_cache_mib=32768, engram=self.root, engram_scope='external-v3')
+                   ram_cache_mib=32768, engram=self.root, engram_scope='content-v3')
         path = self.model.with_suffix('.json')
 
         def load(**changes):
@@ -205,7 +205,7 @@ n = 10**18
 for line in sys.stdin:
     cmd = line.split()[0]
     if cmd == 'Q': break
-    if cmd == 'E': print(%r or ('E %s external-v3 ' + ' '.join(map(str, (n, n, n, n*2, n, 0)))), flush=True)
+    if cmd == 'E': print(%r or ('E %s content-v3 ' + ' '.join(map(str, (n, n, n, n*2, n, 0)))), flush=True)
     if cmd in ('P', 'N'): print('OK 0', flush=True)
     if cmd == 'S':
         n += 1
@@ -219,7 +219,7 @@ for line in sys.stdin:
 
     def test_bad_handshake(self):
         for reply in ('ERR', 'E off 0 0 0 0 0', 'E ' + '0'*64 + ' 0 0 0 0 0',
-                      f'E {self.digest} external-v3 0 -1 0 0 0 0', f'E {self.digest} full 1 1 1 2 1 0', f'E {self.digest} 0 0 0 0'):
+                      f'E {self.digest} content-v3 0 -1 0 0 0 0', f'E {self.digest} full 1 1 1 2 1 0', f'E {self.digest} 0 0 0 0'):
             with self.subTest(reply=reply), self.assertRaises(service.EngineError):
                 self.start_engine(reply)
 
@@ -234,7 +234,7 @@ for line in sys.stdin:
                 for path in ('/health', '/v1/status'):
                     status = json.load(self.request(path=path))
                     self.assertEqual(status['engram_sha256'], self.digest)
-                    self.assertEqual(status['engram_scope'], 'external-v3')
+                    self.assertEqual(status['engram_scope'], 'content-v3')
                 self.assertEqual(json.load(self.request(path='/metrics'))['requests'], [])
                 ipc.assert_not_called()
             for _ in range(2):

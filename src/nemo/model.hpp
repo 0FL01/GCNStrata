@@ -201,6 +201,7 @@ private:
                 }
                 if (ok) for (size_t j = 0; j < n; ++j) {
                     const auto text = h.str();
+                    if (tokens && j < 1000 && !pieces.empty()) pieces[j]=text;
                     if (tokens && j >= 1000) ascii[j] = ascii_token(text,pieces.empty()?nullptr:&pieces[j]);
                     if (tokens && j < 1000 && text == "[/INST]") inst = int(j);
                     if (tokens && j < 1000 && text == "[/TOOL_RESULTS]") tool = int(j);

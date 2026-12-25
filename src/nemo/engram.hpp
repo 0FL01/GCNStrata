@@ -9,10 +9,10 @@ namespace nemo::engram {
 inline constexpr char manifest[]="54b3559a5707dc7275b308f986b340caa843ac30bc17045e56b8f583d097641a";
 // This scope is a graph property, not an IPC toggle. No prompt-vs-decode
 // distinction: a retained assistant thought is treated like its live tokens.
-inline constexpr char scope[]="external-v3";
+inline constexpr char scope[]="content-v3";
 struct Context {
     Suffix text{};
-    uint32_t thinking=0;
+    uint32_t masked=0;
 };
 static_assert(sizeof(Context)==sizeof(Suffix)+sizeof(uint32_t));
 struct Lookup {
@@ -20,12 +20,26 @@ struct Lookup {
     Table table;
     Graft graft;
     const Model& model;
+    uint64_t skipped=0; // stage 0 only, observed at the same fence as GPU counters
+    std::array<int8_t,1000> controls{};
     static constexpr int stride=24*272;
     unsigned char* device;
     unsigned char* host=nullptr;
     Lookup(Layer& l,const std::string& root):bridge(root),table(root),graft(l,root,tile_rows),model(l.model) {
-        auto& t=model.think;
-        if (t.open<0 || t.close<0 || t.tools<0) throw std::runtime_error("missing Engram segment controls");
+        // Only actual Tekken controls can change scope, never lookalikes in
+        // quoted source, command output or user text. Reject vocabulary drift.
+        auto bind=[&](const char* name,int8_t value) {
+            auto first=model.pieces.begin(), last=first+controls.size();
+            auto it=std::find(first,last,name);
+            if (it==last || std::find(it+1,last,name)!=last)
+                throw std::runtime_error("bad Engram segment control");
+            controls[it-first]=value;
+        };
+        for (auto tag:{"[SYSTEM_PROMPT]","[MODEL_SETTINGS]","[AVAILABLE_TOOLS]","[THINK]","[TOOL_CALLS]","[ARGS]"})
+            bind(tag,-1);
+        for (auto tag:{"[/SYSTEM_PROMPT]","[/MODEL_SETTINGS]","[/AVAILABLE_TOOLS]","[/THINK]",
+                       "[INST]","[/INST]","[TOOL_RESULTS]","[/TOOL_RESULTS]","<s>","</s>"})
+            bind(tag,1);
         device=static_cast<unsigned char*>(l.reserve(tile_rows*stride));
         HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&host),2*tile_rows*stride,
                              hipHostMallocPortable|hipHostMallocCoherent));
@@ -35,8 +49,8 @@ struct Lookup {
     // previous word again or make n-grams across unrelated text segments.
     void push(Context& state,int id,uint32_t* rows=nullptr) const {
         const auto& text=model.pieces.at(id);
-        state.thinking=model.think.active(state.thinking,id);
-        if (id<1000 || state.thinking) {
+        if (id<1000 && controls[id]) state.masked=controls[id]<0;
+        if (id<1000 || state.masked) {
             state.text={};
             if (rows) std::fill_n(rows,24,UINT32_MAX);
         } else if (rows) bridge.feed(state.text,text,rows);
@@ -55,6 +69,14 @@ struct Lookup {
         uint32_t rows[tile_rows*24];
         hash(state,ids,n,rows);
         return read(rows,n,slot);
+    }
+    // A masked token has no rows. Its zero key cannot fire with the pinned
+    // bias and threshold. Skip both projections without waiting on the GPU.
+    void decode(float* r,Context& branch,int id,hipStream_t stream) {
+        uint32_t rows[24];
+        push(branch,id,rows);
+        if (rows[0]==UINT32_MAX) { ++skipped; return; }
+        apply(r,read(rows,1,0),1,stream);
     }
     void apply(float* r,const unsigned char* rows,int n,hipStream_t stream) {
         if (!rows) throw std::runtime_error("missing causal Engram rows");

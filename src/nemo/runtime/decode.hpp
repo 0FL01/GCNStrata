@@ -130,9 +130,9 @@ inline void Session::decode(int id,bool ranked) {
     if (!speculate) return forward(&id,1);
     // Restart: id crosses every stage; B (fresh draft) follows it through
     // stages 0..2; C (chained) follows B into stage 0.
-    // With no disk lookups in the scratch segment, use the normal restart
+    // With no disk lookups in a masked segment, use the normal restart
     // schedule. Each path still derives its own validity, even across a close.
-    const bool overlap_reads=graft && !prefix.thinking;
+    const bool overlap_reads=graft && !prefix.masked;
     std::mutex lock;
     std::condition_variable changed;
     int done=int(recover), b_done=0;

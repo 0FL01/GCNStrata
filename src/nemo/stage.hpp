@@ -252,8 +252,8 @@ struct Stage {
             if (graft && b->idx==2) {
                 flush(r,pending,s);
                 // On decode, hide the read behind the first two blocks.
-                if (single) rows=graft->gather(*single,tokens,1,0);
-                graft->apply(r,rows,n,s);
+                if (single) graft->decode(r,*single,*tokens,s);
+                else graft->apply(r,rows,n,s);
             }
             b->run(r,pos,n,s,n==1 ? fork.get() : nullptr,n==1 ? fused() : nullptr);
         }
