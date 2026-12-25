@@ -2,7 +2,7 @@
 
 ## Active research
 
-**D16 — HBM2 reclamation on D15 Lite.** [Measurements, rejected variants and lifetime constraints](ledger.md#h-nemo-d16-hbm--preserve-the-d15-graph-and-overlap-change-ownership). Require identical D/J, IDs, draft verdicts, `.005` and explicit unit forecast on all four MI50s. No change to weights, graph, context limit or cache budget.
+**D16 — HBM2 reclamation on D15 Lite, shipped Dec 25.** [Measurements, rejected variants and lifetime constraints](ledger.md#h-nemo-d16-hbm--preserve-the-d15-graph-and-overlap-change-ownership). Require identical D/J, IDs, draft verdicts, `.005` and explicit unit forecast on all four MI50s. No change to weights, graph, context limit or cache budget.
 
 **D15 — Engram + Hyperloop Lite V1.** [Single-pass graph and pinned inputs](../INSTALL.md#compiled-hyperloop-lite-d15-single-pass-candidate) · [four-MI50 results and limitations](https://github.com/0FL01/strata-mi50-lain/tree/master/artifacts/nemo-d15-20261225) · [deployment status](../OPERATIONS.md#current-production). Keep H5MX1, ordered DSA and Engram `content-v3` together. The release graph predicts a rank-one correction at block 38, not a recurrent second pass. All Nemo graphs use `min_p=0.005` when omitted; record explicit overrides when comparing to D14.
 
@@ -14,7 +14,7 @@
 
 ## Nemo baseline
 
-[D10 — NemoChonk Nano on four gfx906](2026-12-20-nemo-d10.md) is complete. D11 recurrence is a separate research branch, not a release. Consult the [ledger](ledger.md) before repeating experiments. [Production and rollback](../OPERATIONS.md) track deployments separately: the 2026-12-25 19:58 UTC snapshot is `d13-d15b3.engram` on unmodified H5, with `d13-d15min2.engram` as recovery.
+[D10 — NemoChonk Nano on four gfx906](2026-12-20-nemo-d10.md) is complete. D11 recurrence is a separate research branch, not a release. Consult the [ledger](ledger.md) before repeating experiments. [Production and rollback](../OPERATIONS.md) track deployments separately: the 2026-12-25 22:35 UTC snapshot is `d13-d16rc1.engram` on unmodified H5, with `d13-d15b3.engram` as recovery.
 
 ## Nemo history
 
