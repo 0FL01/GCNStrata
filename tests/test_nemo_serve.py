@@ -486,7 +486,7 @@ class ServingTests(HttpFixture):
 
     def test_min_p_protocol(self):
         engine = self.server.engine
-        for options, suffix in [({}, []), ({'min_p': 0.0}, []), ({'min_p': 0.005}, ['0.005']),
+        for options, suffix in [({}, ['0.005']), ({'min_p': 0.0}, ['0.0']), ({'min_p': 0.005}, ['0.005']),
                                 ({'min_p': 1}, ['1'])]:
             with patch.object(engine, '_exchange', wraps=engine._exchange) as exchange:
                 response = self.request(chat(seed=42, max_tokens=2, **options))
@@ -498,11 +498,11 @@ class ServingTests(HttpFixture):
                     self.assertTrue(fields[4].isdigit())
                     self.assertEqual(fields[5:], suffix)
 
-    def test_lite_sampler_is_local_and_overridable(self):
+    def test_nemo_sampler_default_and_overrides(self):
         def default():
             return json.load(self.request(path='/props'))['default_generation_settings']['params']['min_p']
         e = self.server.engine
-        self.assertEqual(default(), 0)
+        self.assertEqual(default(), .005)
         with patch.object(e, '_lite', True), patch.object(e, 'sample', return_value=2) as sample:
             self.assertEqual(default(), .005)
             for opts, expected in (({}, .005), ({'min_p': 0}, 0), ({'min_p': .02}, .02)):
@@ -511,7 +511,7 @@ class ServingTests(HttpFixture):
                 self.assertEqual(sample.call_args.args[4], expected)
                 latest = json.load(self.request(path='/metrics'))['requests'][0]
                 self.assertEqual(latest['sampler'], dict(temperature=1, top_p=1, top_k=0, min_p=expected, forecast=False))
-        self.assertEqual(default(), 0)
+        self.assertEqual(default(), .005)
 
     def test_non_stream(self):
         body = json.load(self.request(chat(seed=42, tools=TOOLS)))

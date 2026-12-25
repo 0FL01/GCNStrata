@@ -14,7 +14,7 @@ from contextlib import contextmanager, suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from .chat import EngineError, Invalid, Output, dumps, render, require, tool_policy
-from .engine import Cancelled
+from .engine import Cancelled, DEFAULT_MIN_P
 from .progress import Progress
 
 
@@ -31,7 +31,7 @@ KEEPALIVE_S = 10.0
 MAX_CONNECTIONS = 32
 MAX_PREPARING = 2
 MAX_JOBS = 8
-SAMPLING_DEFAULTS = {'temperature': 1.0, 'top_p': 1.0, 'top_k': 0, 'min_p': 0.0}
+SAMPLING_DEFAULTS = {'temperature': 1.0, 'top_p': 1.0, 'top_k': 0, 'min_p': DEFAULT_MIN_P}
 
 
 class Server(ThreadingHTTPServer):
@@ -59,12 +59,7 @@ class Server(ThreadingHTTPServer):
         self.stopping = threading.Event()
         super().__init__(address, Handler)
 
-    @property
-    def sampling_defaults(self):
-        # Lite is a pinned native graph (READY), not a public model alias.
-        if self.engine.identity.get('hyperloop') == 'lite':
-            return dict(SAMPLING_DEFAULTS, min_p=0.005)
-        return SAMPLING_DEFAULTS
+    sampling_defaults = SAMPLING_DEFAULTS
 
     def health(self):
         # Engine construction waits for READY before the listener is created.
@@ -507,9 +502,8 @@ class Handler(BaseHTTPRequestHandler):
                                       'engine_generated': count, 'output_tokens': count,
                                       'drafts_offered': offered, 'drafts_accepted': accepted,
                                       'reasoning_tokens': output.reasoning_tokens, 'reasoning_recoveries': 0}
-                if engine.identity.get('hyperloop') == 'lite':
-                    self.server.latest['sampler'] = dict(temperature=temp, top_p=top_p, top_k=top_k,
-                                                         min_p=min_p, forecast=hints is not None)
+                self.server.latest['sampler'] = dict(temperature=temp, top_p=top_p, top_k=top_k,
+                                                     min_p=min_p, forecast=hints is not None)
                 if after:
                     self.server.latest['engram'] = {k: v - before[k] for k, v in after.items()}
                 if pulse:

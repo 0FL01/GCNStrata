@@ -108,7 +108,7 @@ For OpenCode set `limit.context` to `500000` after deployment. This includes bot
 - `GET /v1/models` reports `mistral-5-nano` (override via `--model-id`).
 - `POST /v1/chat/completions` accepts JSON with a Content-Length, up to 16 MiB.
   Supports text, `tools` (`auto` or `none`), tool history, `reasoning_effort`
-  (`low`, `high` default, `max`), `temperature`, `top_p`, `top_k`, `min_p` (0–1, default 0), `seed`,
+  (`low`, `high` default, `max`), `temperature`, `top_p`, `top_k`, `min_p` (0–1, default 0.005), `seed`,
   `stop`, `max_tokens` or `max_completion_tokens`, and `stream`. Omitting the token limit
   permits the entire remaining context; a larger limit is clipped. Use
   `reasoning_effort`, not Qwen thinking switches. Only neutral penalties
@@ -313,6 +313,13 @@ Use the [native V3 adapter](https://huggingface.co/nxtlvltech/NemoChonk-Nano-95B
 The `content-v3` experiment applies retrieval to user text, tool results, raw documents and visible answers, but not system instructions, tool schemas, model settings, THINK or tool-call syntax and arguments. It changes which positions are valid, **not** the V3 projection or threshold. Inside a thought the model still runs its normal unlimited-by-the-graft forward pass; the donor sees no bytes and zero rows. The tool-call boundary stays masked through arguments. User and result controls open clean suffixes. `masked` counts zero-row positions including controls; `evaluations` counts target positions considered, including masked positions skipped before projection. The native handshake, health, digest and RAM namespace identify the scope. This differs from the original all-text trial.
 
 ### D14 speculative execution
+
+All Nemo profiles default to `temperature=1`, `top_p=1`, `top_k=0`, `min_p=0.005`,
+including direct `Engine.sample` when the cutoff is omitted. `/props` exposes the
+HTTP defaults and `/metrics` records the effective sampler on completed requests.
+For historical unit comparisons explicitly pass `min_p=0`. The private pipe
+sends the cutoff on every `S` call, including zero; the old four-field `S` is a
+legacy unfiltered operation, not a way to request the server default.
 
 Deploy the matching adapter and engine together. With `content-v3` and the unfiltered unit sampler (`temperature=top_p=1`, `top_k=min_p=0`), the adapter sends `H current next following` internally. All three are successive 63-bit seeds from the request RNG. Only `current` samples the target. An accepted draft does not advance that RNG an extra step. Other settings keep `S`; an S-only native throughput test misses this optimization. No client, HTTP or config change is needed.
 

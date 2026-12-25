@@ -207,7 +207,8 @@ for line in sys.stdin:
     if cmd == 'Q': break
     if cmd == 'E': print(%r or ('E %s content-v3 ' + ' '.join(map(str, (n, n, n, n*2, n, 0)))), flush=True)
     if cmd in ('P', 'N'): print('OK 0', flush=True)
-    if cmd == 'H':
+    if cmd in ('H', 'S'):
+        if cmd == 'S': assert line.split()[5:] == ['0.005']
         n += 1
         print('T 2', flush=True)
 ''' % (self.root, suffix, reply, self.digest))
@@ -259,11 +260,14 @@ for line in sys.stdin:
                     self.assertEqual(status['engram_scope'], 'content-v3')
                 self.assertEqual(json.load(self.request(path='/metrics'))['requests'], [])
                 ipc.assert_not_called()
-            for _ in range(2):
-                self.assertEqual(self.request(chat(engram='off')).status, 200)
+            for kw in ({}, {'min_p':0}):
+                self.assertEqual(self.request(chat(engram='off', **kw)).status, 200)
                 latest, = json.load(self.request(path='/metrics'))['requests']
                 self.assertEqual(latest['engram'], dict(evaluations=1, fired=1, reads=1, bytes=2, cache_hits=1, masked=0))
-            self.assertEqual([c.args[0][:1] for c in ipc.call_args_list], [b'E', b'P', b'H', b'E'] * 2)
+                self.assertEqual(latest['sampler']['min_p'], kw.get('min_p', .005))
+                self.assertEqual(latest['sampler']['forecast'], bool(kw))
+            self.assertEqual([c.args[0][:1] for c in ipc.call_args_list],
+                             [b'E', b'P', b'S', b'E', b'E', b'P', b'H', b'E'])
         with patch.object(engine, '_round_trip', return_value=f'E {self.digest} 0 0 0 0 0\n'):
             self.assertEqual(self.request(chat()).status, 502)
         self.assertNotEqual(engine.proc.wait(timeout=2), 0)

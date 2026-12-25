@@ -13,6 +13,7 @@ from contextlib import contextmanager
 from .chat import EngineError
 
 
+DEFAULT_MIN_P = 0.005
 H5_SHA256 = 'c2fd1d7ac804df54ec06fb0dc3c4aa2d73ee53dd14fef1ab7f7447064fd6214d'
 STEERING_SHA256 = '37dd65586cabc3ec7a2d6c5d51fc6c65943be8c729ec8393b782c8e755fe161b'
 BRIDGE_SHA256 = '68bb3af115f267b5b52b15a65757abd4de91806c0d54a1351b192a0be265ef12'
@@ -349,13 +350,14 @@ class Engine:
             self.proc.kill()
             raise EngineError()
 
-    def sample(self, temperature, top_p, top_k, seed, min_p=0.0, hints=None):
+    def sample(self, temperature, top_p, top_k, seed, min_p=DEFAULT_MIN_P, hints=None):
         command = f'S {temperature} {top_p} {top_k} {seed}'
         if hints is not None:
             if (temperature, top_p, top_k, min_p) != (1,1,0,0):
                 raise ValueError('unsupported draft hint')
             command = f'H {seed} {hints[0]} {hints[1]}'
-        elif min_p:
+        else:
+            # Always spell out the cutoff: legacy four-field S means unfiltered.
             command += f' {min_p}'
         mirror, self._mirror = self._mirror, None
         kind, token = self._exchange(command)

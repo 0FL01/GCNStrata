@@ -15,6 +15,14 @@ class ForecastTest(unittest.TestCase):
             for i in range(len(ids) - 2):
                 self.assertEqual(next(hints), (ids[i], (ids[i+1], ids[i+2])))
 
+    def test_direct_nemo_sampler(self):
+        e = Engine.__new__(Engine)
+        e._reset_prompt()
+        e._exchange = Mock(return_value=('T', 1234))
+        for args, cutoff in (((), '0.005'), ((0,), '0'), ((.02,), '0.02')):
+            e.sample(1,1,0,27,*args)
+            e._exchange.assert_called_with('S 1 1 0 27 ' + cutoff)
+
     def test_wire(self):
         e = Engine.__new__(Engine)
         e._reset_prompt()
