@@ -13,13 +13,45 @@ struct View {
     const uint32_t* scales=nullptr;
     const uint16_t* order=nullptr;
     const uint16_t* bf16=nullptr;
+    bf16_detail::Packed packed{};
     void run(const float* x,float* y,int n,hipStream_t stream) const {
+        if(packed.fraction) return bf16_detail::run(packed,x,y,n,stream,order);
         if(bf16) return bf16_head(bf16,x,y,n,stream,order);
         auto* a=reinterpret_cast<const Inputs*>(x);
         if(order) indexed<<<n/16,256,0,stream>>>(q,scales,a,y,order);
         else streamed<width/8><<<n/16,256,0,stream>>>(q,scales,a,y);
     }
 };
+
+inline bool pack_bf16() {
+    const char* mode=std::getenv("NEMO_BF16_HEAD");
+    if(!mode || std::string_view(mode)=="direct") return false;
+    if(std::string_view(mode)=="g256") return true;
+    throw std::runtime_error("invalid NEMO_BF16_HEAD");
+}
+// Encode in physical order on the host. Only the final planes live in HBM;
+// the full view advances past the spill without rebasing exception indices.
+inline bf16_detail::Packed upload(Layer& pool,const unsigned char* raw,size_t n,
+                                  const int* ids=nullptr) {
+    constexpr int groups=bf16_detail::groups;
+    head_pack::Bank bank(n*groups);
+    for(size_t i=0;i<n;++i) {
+        size_t id=ids ? ids[i] : i;
+        auto* row=reinterpret_cast<const uint16_t*>(raw)+id*width;
+        for(int g=0;g<groups;++g) bank.encode(i*groups+g,row+g*256);
+    }
+    size_t bytes=0;
+    auto copy=[&](const auto& plane) {
+        size_t size=plane.size()*sizeof(plane[0]);
+        bytes+=size;
+        auto* dst=size ? pool.reserve(size) : nullptr;
+        if(size) HIP_OK(hipMemcpy(dst,plane.data(),size,hipMemcpyHostToDevice));
+        return static_cast<decltype(plane.data())>(dst);
+    };
+    bf16_detail::Packed result{copy(bank.fraction),copy(bank.descriptor),copy(bank.exceptions),copy(bank.delta)};
+    if(std::getenv("NEMO_CHAIN_TIMES")) std::cerr<<"g256 rows="<<n<<" exceptions="<<bank.exceptions.size()/64<<" bytes="<<bytes<<"\n";
+    return result;
+}
 } // namespace lex_detail
 
 // One read-only quarter of output.weight per GPU. Only 12 KiB of input and
@@ -44,8 +76,10 @@ struct SplitHead {
     unit_draw::Tile* unit=nullptr;
     bool anticipate=false, current=false;
     long direct=0, fallback=0;
+    bool packed=false;
     SplitHead(Model& model, std::array<std::unique_ptr<Stage>,4>& stages) {
         const bool bf16=model.is_bf16("output.weight");
+        packed=bf16 && lex_detail::pack_bf16();
         const size_t stride=bf16 ? width*sizeof(uint16_t) : width/32*sizeof(QBlock);
         const size_t bytes=rows*stride;
         if (model.bytes("output.weight")!=4*bytes) throw std::runtime_error("invalid head");
@@ -63,22 +97,28 @@ struct SplitHead {
                 static_assert(rows==65536 && width==3072);
                 const auto& bank=banks[d];
                 const size_t total=bank.tokens.size()*stride;
-                // Reuse a small gather tile instead of clearing and touching a
-                // host copy of every quarter before the first DMA can start.
-                constexpr size_t batch=2048;
-                auto data=std::make_unique<unsigned char[]>(stride*batch);
-                p.w=pool.reserve(total);
-                for(size_t i=0;i<bank.tokens.size();i+=batch) {
-                    size_t size=std::min(batch,bank.tokens.size()-i);
-                    for(size_t j=0;j<size;++j)
-                        std::memcpy(data.get()+j*stride,raw+size_t(bank.tokens[i+j])*stride,stride);
-                    HIP_OK(hipMemcpy(static_cast<unsigned char*>(p.w)+i*stride,data.get(),size*stride,hipMemcpyHostToDevice));
+                if (packed) {
+                    p.hot.packed=lex_detail::upload(pool,raw,bank.tokens.size(),bank.tokens.data());
+                    p.full.packed=p.hot.packed.offset(bank.spill);
+                } else {
+                    // Reuse a small gather tile instead of clearing and touching a
+                    // host copy of every quarter before the first DMA can start.
+                    constexpr size_t batch=2048;
+                    auto data=std::make_unique<unsigned char[]>(stride*batch);
+                    p.w=pool.reserve(total);
+                    for(size_t i=0;i<bank.tokens.size();i+=batch) {
+                        size_t size=std::min(batch,bank.tokens.size()-i);
+                        for(size_t j=0;j<size;++j)
+                            std::memcpy(data.get()+j*stride,raw+size_t(bank.tokens[i+j])*stride,stride);
+                        HIP_OK(hipMemcpy(static_cast<unsigned char*>(p.w)+i*stride,data.get(),size*stride,hipMemcpyHostToDevice));
+                    }
                 }
                 std::vector<uint16_t> dst(rows);
                 for(int j=0;j<rows;++j) dst[j]=uint16_t(bank.tokens[bank.spill+j]-d*rows);
                 auto* order=static_cast<uint16_t*>(pool.reserve(rows*sizeof(uint16_t)));
                 HIP_OK(hipMemcpy(order,dst.data(),rows*sizeof(uint16_t),hipMemcpyHostToDevice));
-                if (bf16) {
+                if (packed) p.full.order=order;
+                else if (bf16) {
                     p.hot.bf16=static_cast<const uint16_t*>(p.w);
                     p.full.bf16=p.hot.bf16+bank.spill*width;
                     p.full.order=order;
@@ -90,7 +130,9 @@ struct SplitHead {
                     p.full={q+bank.spill*(width/16),scales+bank.spill*(width/64),order};
                 }
                 draft_order.insert(draft_order.end(),bank.tokens.begin(),bank.tokens.begin()+rows/2);
-                if (std::getenv("NEMO_CHAIN_TIMES")) std::cerr<<"d16 lexical gpu="<<d<<" spill="<<bank.spill<<" bytes="<<total+2*rows<<"\n";
+                if (!packed && std::getenv("NEMO_CHAIN_TIMES")) std::cerr<<"d16 lexical gpu="<<d<<" spill="<<bank.spill<<" bytes="<<total+2*rows<<"\n";
+            } else if (packed) {
+                p.full.packed=lex_detail::upload(pool,raw+d*bytes,rows);
             } else {
                 p.w=pool.reserve(bytes);
                 HIP_OK(hipMemcpy(p.w,raw+d*bytes,bytes,hipMemcpyHostToDevice));
@@ -206,7 +248,7 @@ struct SplitHead {
             HIP_OK(hipSetDevice(d));
             auto& p=part[d];
             HIP_OK(hipMemcpyAsync(p.input,hidden,width*4,hipMemcpyHostToDevice,p.stream));
-            if (p.full.q || p.full.bf16) p.full.run(p.input,p.scores,rows,p.stream);
+            if (p.full.q || p.full.bf16 || packed) p.full.run(p.input,p.scores,rows,p.stream);
             else q8_plane(p.w,p.input,p.scores,width,rows,p.stream);
             HIP_OK(hipGetLastError());
         }
@@ -380,13 +422,17 @@ struct DraftHead {
             stage.select();
             auto& x=extra[i];
             const size_t bytes=size_t(count[i])*row;
-            auto* w=stage.global.reserve(bytes);
-            HIP_OK(hipMemcpy(w,raw+size_t(first[i])*row,bytes,hipMemcpyHostToDevice));
-            if (bf16) x.full.bf16=static_cast<const uint16_t*>(w);
-            else {
-                repack_plane(w,bytes,width,count[i]);
-                x.full.q=static_cast<const plane_detail::Pair*>(w);
-                x.full.scales=plane_detail::scale_tail(x.full.q,count[i],width/8);
+            if (target->packed) {
+                x.full.packed=lex_detail::upload(stage.global,raw+size_t(first[i])*row,count[i]);
+            } else {
+                auto* w=stage.global.reserve(bytes);
+                HIP_OK(hipMemcpy(w,raw+size_t(first[i])*row,bytes,hipMemcpyHostToDevice));
+                if (bf16) x.full.bf16=static_cast<const uint16_t*>(w);
+                else {
+                    repack_plane(w,bytes,width,count[i]);
+                    x.full.q=static_cast<const plane_detail::Pair*>(w);
+                    x.full.scales=plane_detail::scale_tail(x.full.q,count[i],width/8);
+                }
             }
             x.scores=stage.global.alloc(count[i]);
             x.picks=static_cast<top_detail::Best*>(stage.global.reserve((count[i]/256+2)*sizeof(top_detail::Best)));
