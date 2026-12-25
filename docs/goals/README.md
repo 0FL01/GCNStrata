@@ -2,6 +2,8 @@
 
 ## Active research
 
+**D15 — Engram + Hyperloop Lite V1.** [Single-pass graph and pinned inputs](../INSTALL.md#compiled-hyperloop-lite-d15-single-pass-candidate) · [four-MI50 results and limitations](https://github.com/0FL01/strata-mi50-lain/tree/master/artifacts/nemo-d15-20261225) · [deployment status](../OPERATIONS.md#current-production). Keep H5MX1, ordered DSA and Engram `content-v3` together. The release graph predicts a rank-one correction at block 38, not a recurrent second pass. All Nemo graphs use `min_p=0.005` when omitted; record explicit overrides when comparing to D14.
+
 **D14 — Native Sparse Decode & Adaptive Speculation**, shipped Dec 25. [Four MI50s, MAX, exact target and draft replay](https://github.com/0FL01/strata-mi50-lain/blob/8ed3722403cfe02ba830e3014ebfd5dbcd5e0725/artifacts/nemo-d14-20261225/README.md). Forecast, normalized copy and masked restart overlap shipped on H5MX1 + Engram `content-v3`; sparse Down lost on latency or prefill and stays on research refs. Compare new candidates with the deployed Engram engine. T2 remains backlogged.
 
 [D13 — Native gfx906](2026-12-22-nemo-d13.md) · H5MX1 ordered OFF Fix + Engram L1 V3 shipped. Keep Engram fixed on both sides of any subsequent T2 comparison.
