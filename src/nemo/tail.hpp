@@ -1,5 +1,5 @@
 #pragma once
-#include "hyperloop.hpp"
+#include "lite.hpp"
 
 namespace nemo {
 // This object belongs to GPU3; the other stages never speculate into it.
@@ -13,6 +13,7 @@ struct Tail {
     const std::string mode;
     Hyperloop weights;
     float* entry;
+    float* lite=nullptr;
     uint64_t rows=0, bridges=0;
     // Lab-only capture on explicit diagnostic request, never at startup.
     std::ofstream pairs;
@@ -32,8 +33,20 @@ struct Tail {
     }
     explicit Tail(Layer& global,Blocks& blocks,const char* path,const char* kind)
       : mode(kind),weights(global,path),entry(global.alloc(tile_rows*wide)) {
-        if(mode!="dual" && mode!="serial" && mode!="scale" && mode!="direct" && mode!="dual-ns")
+        if(mode!="lite" && mode!="dual" && mode!="serial" && mode!="scale" && mode!="direct" && mode!="dual-ns")
             throw std::runtime_error("unknown Hyperloop mode");
+        if(mode=="lite") {
+            auto file=std::getenv("NEMO_LITE_PATH");
+            std::ifstream in(file?file:"",std::ios::binary);
+            std::array<float,2*wide+1> pack;
+            if(!in.read(reinterpret_cast<char*>(pack.data()),sizeof(pack)) || in.peek()!=EOF || in.bad() ||
+               !hyperloop::pinned(pack.data(),sizeof(pack),
+                  "\x04\x40\x92\xa3\xf0\x51\x3c\xc3\x27\x3f\x90\xf5\x9d\xbb\x3b\xfe"
+                  "\x09\x41\xda\xc7\x49\xd4\x78\x38\x42\xda\xd8\xa0\xdf\x8c\x1d\xb8"))
+                throw std::runtime_error("invalid lite pack");
+            lite=global.alloc(pack.size());
+            HIP_OK(hipMemcpy(lite,pack.data(),sizeof(pack),hipMemcpyHostToDevice));
+        }
         for (auto& b:blocks) if(b->idx>=first) {
             auto& l=b->l;
             if(dual()) {
@@ -64,7 +77,11 @@ struct Tail {
         for(int t=0;t<n;t+=stride) {
             float* row=r+t*wide;
             auto* side=stride==1?fork:nullptr;
-            if(mode!="scale") {
+            if(lite) {
+                hyperloop::amplitude<<<3*stride,256,0,s>>>(row,lite,entry);
+                hyperloop::inject<<<dim3(wide/256,stride),256,0,s>>>(row,lite,entry);
+                bridges+=stride;
+            } else if(mode!="scale") {
                 move_rows(entry,row,size_t(stride)*wide,hipMemcpyDeviceToDevice,s);
                 if(mode!="direct") {
                     Pending p;

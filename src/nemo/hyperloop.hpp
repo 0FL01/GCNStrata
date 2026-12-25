@@ -7,6 +7,17 @@ static_assert(width==3072 && wide==9216 && chunk==768);
 
 // The offsets below apply only to this exact safetensors image. Hash the
 // bytes we consume, not a second read of the path. No link-time dependency.
+inline bool pinned(const void* bytes,size_t n,const char* expected) {
+    using Hash=unsigned char* (*)(const unsigned char*,size_t,unsigned char*);
+    void* lib=dlopen("libcrypto.so.3",RTLD_LOCAL|RTLD_NOW);
+    if (!lib) throw std::runtime_error("Hyperloop requires libcrypto.so.3");
+    auto sha=reinterpret_cast<Hash>(dlsym(lib,"SHA256"));
+    unsigned char digest[32];
+    bool ok=sha && sha(static_cast<const unsigned char*>(bytes),n,digest);
+    dlclose(lib);
+    return ok && !std::memcmp(digest,expected,32);
+}
+
 inline std::vector<unsigned char> load(const char* path) {
     constexpr char header[]=
         R"({"gate":{"dtype":"F32","shape":[3,3072],"data_offsets":[0,36864]},)"
@@ -21,15 +32,8 @@ inline std::vector<unsigned char> load(const char* path) {
     if (!in.read(reinterpret_cast<char*>(file.data()),file.size()) || in.peek()!=EOF || in.bad() ||
         std::memcmp(file.data(),&len,8) || std::memcmp(file.data()+8,header,len))
         throw std::runtime_error("Hyperloop: missing or invalid bridge image");
-    using Hash=unsigned char* (*)(const unsigned char*,size_t,unsigned char*);
-    void* lib=dlopen("libcrypto.so.3",RTLD_LOCAL|RTLD_NOW);
-    if (!lib) throw std::runtime_error("Hyperloop requires libcrypto.so.3");
-    auto sha=reinterpret_cast<Hash>(dlsym(lib,"SHA256"));
-    unsigned char digest[32];
-    bool ok=sha && sha(file.data(),file.size(),digest);
-    dlclose(lib);
-    if (!ok || std::memcmp(digest,"\x68\xbb\x3a\xf1\x15\xf2\x67\xb5\xb5\x2b\x15\xa6\x57\x57\xab\xd4"
-                                   "\xde\x91\x80\x6c\x0d\x54\xa1\x35\x1b\x19\x2a\x0b\xe2\x65\xef\x12",32))
+    if (!pinned(file.data(),file.size(),"\x68\xbb\x3a\xf1\x15\xf2\x67\xb5\xb5\x2b\x15\xa6\x57\x57\xab\xd4"
+                                   "\xde\x91\x80\x6c\x0d\x54\xa1\x35\x1b\x19\x2a\x0b\xe2\x65\xef\x12"))
         throw std::runtime_error("Hyperloop: bridge SHA256 mismatch");
     return file;
 }
