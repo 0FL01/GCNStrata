@@ -181,9 +181,9 @@ struct Session : CommittedState, SpeculativeSlots {
     }
     // Derived exclusively from committed IDs. Never advance this cursor
     // for a candidate. An equal-length RAM replacement also calls discard.
-    engram::Suffix suffix{};
+    engram::Context suffix{};
     size_t suffix_prefix=0;
-    engram::Suffix committed_suffix() {
+    engram::Context committed_suffix() {
         while (suffix_prefix<tokens.size()) {
             stages[0]->graft->push(suffix,tokens[suffix_prefix]);
             ++suffix_prefix;

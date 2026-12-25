@@ -239,7 +239,7 @@ struct Stage {
     // Transfer only three 3072-wide vectors per edge. Pinned bounce buffers
     // avoid depending on P2P access across the host's two PCIe switches.
     int step(const int* tokens, int pos, int n, float* input, float* output, bool last, int thinking=0,
-             const unsigned char* rows=nullptr, engram::Suffix* single=nullptr) {
+             const unsigned char* rows=nullptr, engram::Context* single=nullptr) {
         auto s=stream;
         if (!device) {
             embed(tokens,n);

@@ -11,7 +11,7 @@ import sys
 from contextlib import closing
 
 from .chat import EngineError
-from .engine import DECODE_PLANS, Engine, H5_SHA256, STEERING_SHA256, verify_engram
+from .engine import DECODE_PLANS, Engine, H5_SHA256, STEERING_SHA256, ENGRAM_SCOPE, verify_engram
 from .progress import ProgressLog
 from .server import Server, unique_object
 from .tekken import Tekken
@@ -77,6 +77,8 @@ def production_config(path):
     if profile != 'off':
         optional['steering'] = cfg.pop('steering', None)
     if 'engram' in cfg:
+        if cfg.pop('engram_scope', None) != ENGRAM_SCOPE:
+            raise ValueError('explicit Engram scope required')
         optional['engram'] = cfg.pop('engram')
         verify_engram(optional['engram'], profile, decode_plan)
     if 'vision' in cfg:

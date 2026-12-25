@@ -33,12 +33,12 @@ inline void Session::decode(int id,bool ranked) {
     auto* host=ranked ? reinterpret_cast<top_detail::Best*>(cdf_host) : nullptr;
     int projected=-1;
     auto* graft=stages[0]->graft.get();
-    const auto prefix=graft?committed_suffix():engram::Suffix{};
+    const auto prefix=graft?committed_suffix():engram::Context{};
     auto run=[&](int d, int token, int position, bool spec, int second=-1, const unsigned char* staged=nullptr) {
         stages[d]->select();
         if (spec) stages[d]->speculate();
         else if (!stages[d]->clean()) throw std::runtime_error("verified token over speculative banks");
-        engram::Suffix path;
+        engram::Context path;
         if (!d && graft && !staged) {
             path=prefix;
             if (position>pos) graft->push(path,id);
@@ -130,6 +130,9 @@ inline void Session::decode(int id,bool ranked) {
     if (!speculate) return forward(&id,1);
     // Restart: id crosses every stage; B (fresh draft) follows it through
     // stages 0..2; C (chained) follows B into stage 0.
+    // With no disk lookups in the scratch segment, use the normal restart
+    // schedule. Each path still derives its own validity, even across a close.
+    const bool overlap_reads=graft && !prefix.thinking;
     std::mutex lock;
     std::condition_variable changed;
     int done=int(recover), b_done=0;
@@ -157,13 +160,13 @@ inline void Session::decode(int id,bool ranked) {
         try {
             // With Engram, overlap the restart projection with A's disk read.
             // Single-token MTP has private buffers; no batch workspace is used.
-            if (!graft && !wait([&]{return done>0;})) return;
+            if (!overlap_reads && !wait([&]{return done>0;})) return;
             // Restart picks run on GPUs 0 and 3, off the target token's path.
             draft_head->restart=true;
             const int g=draft->predict(previous,id,pos-1);
             mark([&]{ b_guess=g; drafted=true; });
             const unsigned char* rows=nullptr;
-            if (graft) {
+            if (overlap_reads) {
                 if (!wait([&]{return a_read;})) return;
                 rows=fetch(pos+1,g);
                 mark([&]{b_read=true;});
@@ -180,14 +183,14 @@ inline void Session::decode(int id,bool ranked) {
         try {
             // Keep the chain off A's critical path. For Engram, overlap it
             // with B's private single-row pass, then fetch C during B.
-            if (!wait([&]{return drafted && (graft ? done>0 : b_done>0);})) return -1;
+            if (!wait([&]{return drafted && (overlap_reads ? done>0 : b_done>0);})) return -1;
             draft->chain(b_guess,pos);
             draft_head->pair=need_gap;
             const int g=draft->pick(pos);
             draft_head->pair=false;
             do_check=need_gap && draft_head->gap<cutoff;
             const unsigned char* rows=nullptr;
-            if (graft) {
+            if (overlap_reads) {
                 if (!wait([&]{return b_read;})) return -1;
                 rows=fetch(pos+2,g);
                 if (!wait([&]{return b_done>0;})) return -1;
@@ -208,7 +211,7 @@ inline void Session::decode(int id,bool ranked) {
     try {
         for (int d=int(recover);d<4;++d) {
             if (d==2) stages[2]->range(pos,slot_edge(1,pos),slot_edge(2,pos),0,int(stages[2]->blocks.size()),false);
-            else if (!d && graft) {
+            else if (!d && overlap_reads) {
                 const auto* rows=fetch(pos,id);
                 mark([&]{a_read=true;});
                 run(0,id,pos,false,-1,rows);

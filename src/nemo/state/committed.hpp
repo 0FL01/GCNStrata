@@ -39,6 +39,7 @@ std::string state_digest(bool draft_only=false) {
         add(&pos,sizeof(pos));
         if (stages[0]->graft) {
             add(engram::manifest,sizeof(engram::manifest));
+            add(engram::scope,sizeof(engram::scope));
             const auto context=committed_suffix();
             add(&context,sizeof(context));
         }

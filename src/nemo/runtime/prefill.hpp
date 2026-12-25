@@ -30,7 +30,7 @@ inline void Session::forward(const int* ids, int count) {
             int thinking=parent;
             if (d<4) stages[d]->select();
             auto* graft=d==0?stages[0]->graft.get():nullptr;
-            auto suffix=graft?committed_suffix():engram::Suffix{};
+            auto suffix=graft?committed_suffix():engram::Context{};
             // Pipeline suffix hashing -> NVMe -> GPU0. Two slots per boundary:
             // read i+1 waits for read i, step i+2 waits for step i's fence.
             // Futures join in reverse order before destroying the suffix.

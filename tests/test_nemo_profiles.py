@@ -173,7 +173,7 @@ class EngramTests(HttpFixture):
     def test_trusted_config_only(self):
         cfg = dict(arch='nemo', exe='/qualified-strata', model_name='mistral-5-nano', model=str(self.model),
                    context=500000, bind='0.0.0.0', port=8080, profile='off', decode_plan='mi50',
-                   ram_cache_mib=32768, engram=self.root)
+                   ram_cache_mib=32768, engram=self.root, engram_scope='external-v3')
         path = self.model.with_suffix('.json')
 
         def load(**changes):
@@ -183,7 +183,7 @@ class EngramTests(HttpFixture):
         with patch.object(service, 'verify_file') as verify:
             self.assertEqual(load().engram, self.root)
             verify.assert_called_once_with(str(self.model), H5_SHA256)
-            for opts in (dict(engram=None), dict(engram='/other'), dict(decode_plan='stock'),
+            for opts in (dict(engram_scope='full'), dict(engram_scope=None), dict(engram=None), dict(engram='/other'), dict(decode_plan='stock'),
                          dict(profile='t1', steering='/vector')):
                 with self.subTest(opts=opts), self.assertRaises(ValueError):
                     load(**opts)
@@ -205,7 +205,7 @@ n = 10**18
 for line in sys.stdin:
     cmd = line.split()[0]
     if cmd == 'Q': break
-    if cmd == 'E': print(%r or ('E %s ' + ' '.join(map(str, (n, n, n, n*2, n)))), flush=True)
+    if cmd == 'E': print(%r or ('E %s external-v3 ' + ' '.join(map(str, (n, n, n, n*2, n, 0)))), flush=True)
     if cmd in ('P', 'N'): print('OK 0', flush=True)
     if cmd == 'S':
         n += 1
@@ -219,7 +219,7 @@ for line in sys.stdin:
 
     def test_bad_handshake(self):
         for reply in ('ERR', 'E off 0 0 0 0 0', 'E ' + '0'*64 + ' 0 0 0 0 0',
-                      f'E {self.digest} 0 -1 0 0 0', f'E {self.digest} 0 0 0 0'):
+                      f'E {self.digest} external-v3 0 -1 0 0 0 0', f'E {self.digest} full 1 1 1 2 1 0', f'E {self.digest} 0 0 0 0'):
             with self.subTest(reply=reply), self.assertRaises(service.EngineError):
                 self.start_engine(reply)
 
@@ -232,13 +232,15 @@ for line in sys.stdin:
         with patch.object(engine, '_round_trip', wraps=engine._round_trip) as ipc:
             with engine.lock:
                 for path in ('/health', '/v1/status'):
-                    self.assertEqual(json.load(self.request(path=path))['engram_sha256'], self.digest)
+                    status = json.load(self.request(path=path))
+                    self.assertEqual(status['engram_sha256'], self.digest)
+                    self.assertEqual(status['engram_scope'], 'external-v3')
                 self.assertEqual(json.load(self.request(path='/metrics'))['requests'], [])
                 ipc.assert_not_called()
             for _ in range(2):
                 self.assertEqual(self.request(chat(engram='off')).status, 200)
                 latest, = json.load(self.request(path='/metrics'))['requests']
-                self.assertEqual(latest['engram'], dict(evaluations=1, fired=1, reads=1, bytes=2, cache_hits=1))
+                self.assertEqual(latest['engram'], dict(evaluations=1, fired=1, reads=1, bytes=2, cache_hits=1, masked=0))
             self.assertEqual([c.args[0][:1] for c in ipc.call_args_list], [b'E', b'P', b'S', b'E'] * 2)
         with patch.object(engine, '_round_trip', return_value=f'E {self.digest} 0 0 0 0 0\n'):
             self.assertEqual(self.request(chat()).status, 502)

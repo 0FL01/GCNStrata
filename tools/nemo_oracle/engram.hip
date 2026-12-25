@@ -33,7 +33,25 @@ void run(const char* path,const char* output) {
     Stage s(model,0,32768);
     auto& lookup=*s.graft;
     auto& g=lookup.graft;
-    engram::Suffix suffix{};
+    // A speculative sibling that closes the segment must neither affect
+    // its parent's mask nor inherit bytes from the hidden branch.
+    engram::Context text{},thought{};
+    int word=1000+'a'; // Tekken byte fallback
+    uint32_t expected[24], actual[24];
+    lookup.push(text,word,expected);
+    require(expected[0]!=UINT32_MAX,"bad public byte token");
+    lookup.push(thought,word);
+    lookup.push(thought,model.think.open);
+    lookup.push(thought,word,actual);
+    require(thought.thinking && thought.text.len==0 &&
+            std::all_of(actual,actual+24,[](auto x){return x==UINT32_MAX;}),"hidden lookup");
+    for (int end : {model.think.close,model.think.tools,2}) {
+        auto branch=thought;
+        lookup.push(branch,end);
+        lookup.push(branch,word,actual);
+        require(!branch.thinking && thought.thinking && std::equal(expected,expected+24,actual),"stale mask");
+    }
+    engram::Context suffix{};
     float* replay=s.global.alloc(tile_rows*wide);
     float* replay_delta=s.global.alloc(tile_rows*width);
     float* replay_raw=s.global.alloc(tile_rows);

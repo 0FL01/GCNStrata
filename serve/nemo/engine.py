@@ -17,7 +17,8 @@ H5_SHA256 = 'c2fd1d7ac804df54ec06fb0dc3c4aa2d73ee53dd14fef1ab7f7447064fd6214d'
 STEERING_SHA256 = '37dd65586cabc3ec7a2d6c5d51fc6c65943be8c729ec8393b782c8e755fe161b'
 ENGRAM_ROOT = '/home/radneon/models-nvme/nemo-engram-l1-20261224'
 ENGRAM_SHA256 = '54b3559a5707dc7275b308f986b340caa843ac30bc17045e56b8f583d097641a'
-ENGRAM_FIELDS = ('evaluations', 'fired', 'reads', 'bytes', 'cache_hits')
+ENGRAM_SCOPE = 'external-v3'
+ENGRAM_FIELDS = ('evaluations', 'fired', 'reads', 'bytes', 'cache_hits', 'masked')
 DECODE_PLANS = ('stock', 'mi50')
 STARTUP_TIMEOUT_S = 600
 COMMAND_TIMEOUT_S = 300
@@ -124,6 +125,7 @@ class Engine:
             identity['model_sha256'] = H5_SHA256
         if self._engram_sha256:
             identity['engram_sha256'] = self._engram_sha256
+            identity['engram_scope'] = ENGRAM_SCOPE
         return identity
 
     def _reset_prompt(self):
@@ -170,7 +172,7 @@ class Engine:
             fd = self.proc.stdout.fileno()
             poller.register(fd, select.POLLIN)
             reply = bytearray()
-            # M has twelve 64-bit counters; E has a SHA256 and five counters.
+            # M has twelve 64-bit counters; E has a SHA256 and six counters.
             limit = 256 if command in (b'M\n', b'E\n') else 128
             while True:
                 wait()
@@ -249,7 +251,7 @@ class Engine:
             domain = f'nemo:{self.profile}:{H5_SHA256}:{STEERING_SHA256}'.encode('ascii')
             space = hashlib.sha256(domain + space).digest()
         elif self._engram_sha256:
-            domain = f'nemo:off:{H5_SHA256}:engram:{self._engram_sha256}'.encode('ascii')
+            domain = f'nemo:off:{H5_SHA256}:engram:{ENGRAM_SCOPE}:{self._engram_sha256}'.encode('ascii')
             space = hashlib.sha256(domain + space).digest()
         if self._space == space:
             return False
@@ -267,11 +269,12 @@ class Engine:
         if not self._engram_sha256:
             return {}
         fields = self._round_trip(b'E\n', COMMAND_TIMEOUT_S).split()
-        if (len(fields) != 2 + len(ENGRAM_FIELDS) or fields[:2] != ['E', self._engram_sha256] or
-                not all(v.isdigit() for v in fields[2:])):
+        if (len(fields) != 3 + len(ENGRAM_FIELDS) or
+                fields[:3] != ['E', self._engram_sha256, ENGRAM_SCOPE] or
+                not all(v.isdigit() for v in fields[3:])):
             self.proc.kill()
             raise EngineError()
-        stats = dict(zip(ENGRAM_FIELDS, map(int, fields[2:])))
+        stats = dict(zip(ENGRAM_FIELDS, map(int, fields[3:])))
         if any(not self._engram_stats.get(k, 0) <= v < 2**64 for k, v in stats.items()):
             self.proc.kill()
             raise EngineError()

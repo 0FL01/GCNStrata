@@ -78,7 +78,7 @@ void serve(Session& session) {
                 session.stages[0]->select();
                 const auto [eval,fired]=lookup->graft.stats();
                 const auto io=lookup->table.stats();
-                std::cout<<"E "<<engram::manifest<<' '<<eval<<' '<<fired<<' '<<io.reads<<' '<<io.bytes<<' '<<io.cache_hits<<std::endl;
+                std::cout<<"E "<<engram::manifest<<' '<<engram::scope<<' '<<eval<<' '<<fired<<' '<<io.reads<<' '<<io.bytes<<' '<<io.cache_hits<<' '<<io.zeros/24<<std::endl;
             } else std::cout<<"E off 0 0 0 0 0"<<std::endl;
             continue;
         }
