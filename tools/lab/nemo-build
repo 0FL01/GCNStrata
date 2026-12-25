@@ -1,5 +1,5 @@
 #!/bin/bash
-# nemo-build NAME [--replace] [--probes] < source.tar.gz
+# nemo-build NAME [--replace] [--probes] [--hyperloop-lite] < source.tar.gz
 #
 # Builds strata-nemo on amude from a complete source tree read from stdin
 # (as produced by tools/lab/push-build: tracked + untracked-not-ignored files
@@ -16,14 +16,15 @@
 set -euo pipefail
 umask 022
 R=${STRATA_RD:-$HOME/strata-rd}
-name=${1:?usage: nemo-build NAME [--replace] [--probes] < source.tar.gz}
+name=${1:?usage: nemo-build NAME [--replace] [--probes] [--hyperloop-lite] < source.tar.gz}
 shift
 [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "invalid build name" >&2; exit 2; }
-replace= probes=
+replace= probes= hyperloop=
 for arg in "$@"; do
   case $arg in
     --replace) replace=--replace;;
     --probes) probes=--probes;;
+    --hyperloop-lite) hyperloop=--hyperloop-lite;;
     *) echo "unexpected argument: $arg" >&2; exit 2;;
   esac
 done
@@ -42,7 +43,9 @@ export CCACHE_DIR=$R/cache/ccache
 t0=$(date +%s)
 oracle=OFF
 if [[ $probes ]]; then oracle=ON; fi
-cmake -S "$B/src" -B "$B/src/native" -DCMAKE_BUILD_TYPE=Release -DSTRATA_HIP_GFX906=ON \
+bridge=
+if [[ $hyperloop ]]; then bridge=$R/exp/nemo-d15/scratch/loop_bridge.safetensors; fi
+cmake -S "$B/src" -DSTRATA_NEMO_HYPERLOOP_LITE:FILEPATH="$bridge" -B "$B/src/native" -DCMAKE_BUILD_TYPE=Release -DSTRATA_HIP_GFX906=ON \
   -DCMAKE_HIP_ARCHITECTURES=gfx906 -DCMAKE_HIP_COMPILER=$ROCM_CLANG -DCMAKE_PREFIX_PATH=/opt/rocm \
   -DCMAKE_HIP_PLATFORM=amd -DSTRATA_NEMO_ONLY=ON -DSTRATA_BUILD_TESTS=OFF \
   -DSTRATA_NEMO_PIXTRAL=ON -DSTRATA_NEMO_PROBES=$oracle -DCMAKE_HIP_FLAGS=-fuse-cuid=none \
@@ -54,12 +57,23 @@ elf=$(sha256sum "$B/src/native/strata-nemo" | cut -c1-64)
 # Lab inputs are not part of the source tree; link the shared corpus where the
 # historical harnesses expect it (cwd-relative `book`).
 [[ -e $R/inputs/corpus/book.txt && ! -e $B/src/book ]] && ln -s "$R/inputs/corpus/book.txt" "$B/src/book"
-python3 - "$B/BUILD.json" <<PY
-import json,sys,os
-json.dump(dict(name="$name", built_utc=__import__('time').strftime('%Y-%m-%dT%H:%M:%SZ',__import__('time').gmtime()),
+python3 - "$B/BUILD.json" "$hyperloop" <<PY
+import hashlib,json,sys,os
+from pathlib import Path
+record = dict(name="$name", built_utc=__import__('time').strftime('%Y-%m-%dT%H:%M:%SZ',__import__('time').gmtime()),
   source_commit=os.environ.get('SOURCE_COMMIT'), source_dirty=os.environ.get('SOURCE_DIRTY'),
   source_diff_sha256=os.environ.get('SOURCE_DIFF_SHA256'), source_tree_sha256="$tree_sha",
   elf_sha256="$elf", pixtral_sha256="$pixtral", probes="$oracle", hip_flags="-fuse-cuid=none", seconds=$(( $(date +%s)-t0 )),
-  tool="nemo-build/2"), open(sys.argv[1],'w'), indent=1)
+  tool="nemo-build/2")
+if sys.argv[2]:
+    native = Path(sys.argv[1]).parent / 'src/native'
+    data = (native / 'hyperloop/loop_bridge.safetensors').read_bytes()
+    predictor = (native / 'hyperloop/lite1.f32').read_bytes()
+    license_bytes = (native / 'hyperloop/LICENSE.md').read_bytes()
+    if data + predictor + license_bytes not in (native / 'strata-nemo').read_bytes():
+        sys.exit('missing embedded Hyperloop bridge, predictor or license')
+    record.update(hyperloop='lite', bridge_sha256=hashlib.sha256(data).hexdigest(),
+                  predictor_sha256=hashlib.sha256(predictor).hexdigest())
+json.dump(record, open(sys.argv[1],'w'), indent=1)
 PY
 echo "$name $elf"

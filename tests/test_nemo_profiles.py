@@ -195,12 +195,12 @@ class EngramTests(HttpFixture):
         with patch('sys.stderr'), self.assertRaises(SystemExit):
             service.parse_args(['--engine', '/native', '--model', '/model', '--engram', self.root])
 
-    def start_engine(self, reply=None):
+    def start_engine(self, reply=None, suffix=""):
         mock = self.model.with_suffix('.py')
         mock.write_text('''#!/usr/bin/env python3
 import os, sys
 assert os.getenv('NEMO_ENGRAM') == %r
-print('READY mi50 h5mx1', flush=True)
+print('READY mi50 h5mx1' + %r, flush=True)
 n = 10**18
 for line in sys.stdin:
     cmd = line.split()[0]
@@ -210,12 +210,23 @@ for line in sys.stdin:
     if cmd == 'H':
         n += 1
         print('T 2', flush=True)
-''' % (self.root, reply, self.digest))
+''' % (self.root, suffix, reply, self.digest))
         mock.chmod(0o700)
         with patch.dict(os.environ, {'NEMO_ENGRAM': 'ambient'}, clear=True):
             engine = Engine(mock, self.model, 512, decode_plan='mi50', engram=self.root)
         self.addCleanup(engine.close)
         return engine
+
+    def test_hyperloop_identity(self):
+        from serve.nemo.engine import BRIDGE_SHA256, PREDICTOR_SHA256
+        pins = f' {BRIDGE_SHA256} {PREDICTOR_SHA256}'
+        active = self.start_engine(suffix=' lite' + pins)
+        self.assertEqual(active.identity, dict(self.start_engine().identity, hyperloop='lite',
+                                              bridge_sha256=BRIDGE_SHA256, predictor_sha256=PREDICTOR_SHA256))
+        for suffix in (' dual' + pins, ' lite ' + BRIDGE_SHA256, ' lite ' + '0'*64 + ' ' + PREDICTOR_SHA256,
+                       ' lite ' + BRIDGE_SHA256 + ' ' + '0'*64):
+            with self.subTest(suffix=suffix), self.assertRaises(service.EngineError):
+                self.start_engine(suffix=suffix)
 
     def test_bad_handshake(self):
         for reply in ('ERR', 'E off 0 0 0 0 0', 'E ' + '0'*64 + ' 0 0 0 0 0',

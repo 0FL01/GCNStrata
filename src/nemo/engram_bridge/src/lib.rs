@@ -16,6 +16,19 @@ unsafe extern "C" fn nemo_engram_adapter(data: *const u8, len: usize) -> bool {
     format!("{:x}", Sha256::digest(image)) == ADAPTER
 }
 
+#[unsafe(no_mangle)]
+unsafe extern "C" fn nemo_loop_adapter(data: *const u8, len: usize) -> bool {
+    const BRIDGE: &str = "68bb3af115f267b5b52b15a65757abd4de91806c0d54a1351b192a0be265ef12";
+    const PREDICTOR: &str = "044092a3f0513cc3273f90f59dbb3bfe0941dac749d4783842dad8a0df8c1db8";
+    // SAFETY: Hyperloop supplies its complete immutable image for this call.
+    let image = unsafe { slice::from_raw_parts(data, len) };
+    let Some((bridge, predictor)) = image.split_at_checked(9_492_944) else {
+        return false;
+    };
+    format!("{:x}", Sha256::digest(bridge)) == BRIDGE
+        && format!("{:x}", Sha256::digest(predictor)) == PREDICTOR
+}
+
 fn pinned(path: &Path, digest: &str) -> Option<Vec<u8>> {
     let bytes = fs::read(path).ok()?;
     (format!("{:x}", Sha256::digest(&bytes)) == digest).then_some(bytes)
