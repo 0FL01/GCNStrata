@@ -2,6 +2,8 @@
 
 ## Active research
 
+**D15 — Engram + Hyperloop = MADNESS.** Only baseline: D14 H5MX1 / corrected DSA / MI50 / Engram content-v3. Recur over MC 38–43 with the pinned rank-256 bridge, full routing and causal histories. Disentangle the second pass from residual scaling and single-pass controls. Measure full verified engineering deliveries/hour on Solo MAX, artifact quality and TTCR including failures. Do not select by brevity. Keep D14 unless the new graph wins and passes own-state, RAM, MTP, stop/resume and 500K qualification.
+
 **D14 — Native Sparse Decode & Adaptive Speculation**, shipped Dec 25. [Four MI50s, MAX, exact target and draft replay](https://github.com/0FL01/strata-mi50-lain/blob/8ed3722403cfe02ba830e3014ebfd5dbcd5e0725/artifacts/nemo-d14-20261225/README.md). Forecast, normalized copy and masked restart overlap shipped on H5MX1 + Engram `content-v3`; sparse Down lost on latency or prefill and stays on research refs. Compare new candidates with the deployed Engram engine. T2 remains backlogged.
 
 [D13 — Native gfx906](2026-12-22-nemo-d13.md) · H5MX1 ordered OFF Fix + Engram L1 V3 shipped. Keep Engram fixed on both sides of any subsequent T2 comparison.

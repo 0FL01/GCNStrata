@@ -77,6 +77,7 @@ class Engine:
         self._engram_stats = {}
         self._decode_plan = decode_plan
         self._profile = profile
+        self._loop = os.environ.get("NEMO_LOOP")
         self.ctx = ctx
         self._space = None
         self.visual = ()
@@ -102,6 +103,8 @@ class Engine:
             ready = 'READY' if profile == 'off' else f'READY {profile}'
             if decode_plan != 'stock':
                 ready += f' {decode_plan} h5mx1'
+            if self._loop:
+                ready += f' loop={self._loop}'
             if self._round_trip(b'', STARTUP_TIMEOUT_S) != ready + '\n':
                 raise EngineError()
             self.engram_stats()
@@ -126,6 +129,8 @@ class Engine:
         if self._engram_sha256:
             identity['engram_sha256'] = self._engram_sha256
             identity['engram_scope'] = ENGRAM_SCOPE
+        if self._loop:
+            identity['hyperloop'] = self._loop
         return identity
 
     def _reset_prompt(self):
@@ -252,6 +257,8 @@ class Engine:
             space = hashlib.sha256(domain + space).digest()
         elif self._engram_sha256:
             domain = f'nemo:off:{H5_SHA256}:engram:{ENGRAM_SCOPE}:{self._engram_sha256}'.encode('ascii')
+            if self._loop:
+                domain += f':hyperloop:{self._loop}'.encode('ascii')
             space = hashlib.sha256(domain + space).digest()
         if self._space == space:
             return False

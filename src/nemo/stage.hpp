@@ -32,7 +32,11 @@ struct VisualRows {
                                       width*sizeof(float),hipMemcpyHostToDevice,stream));
     }
 };
+} // namespace nemo
+#include "tail.hpp"
+namespace nemo {
 struct Stage {
+    std::unique_ptr<Tail> tail;
     VisualRows visual;
     int device;
     hipStream_t stream{};
@@ -112,6 +116,12 @@ struct Stage {
         }
         for (int i=cuts[d]; i<cuts[d+1]; ++i) blocks.push_back(std::make_unique<Block>(m,i,ctx,scratch,buf));
         if (d==3) {
+            const char *path=std::getenv("NEMO_LOOP_PATH"), *mode=std::getenv("NEMO_LOOP");
+            if(path || mode) {
+                if(!mode || !path || !std::getenv("NEMO_ENGRAM") || !mi50_plan() || trace)
+                    throw std::runtime_error("Hyperloop requires mode, bridge and MI50 Engram");
+                tail=std::make_unique<Tail>(global,blocks,path,mode);
+            }
             read=wide_read(global,"output_wide_read.weight"); gain=global.f32("output_norm.weight");
             hidden=global.alloc(tile_rows*width);
             if (!split_head) { head=global.get("output.weight"); logits=global.alloc(vocab); }
@@ -248,6 +258,11 @@ struct Stage {
         } else move_rows(r,input,size_t(n)*wide,hipMemcpyHostToDevice,s);
         if(direction) thinking=adapt(tokens,pos,n,thinking);
         else for (auto& b : blocks) {
+            if(tail && b->idx==Tail::first) {
+                flush(r,pending,s);
+                tail->run(blocks,r,pos,n,s,fork.get());
+                break;
+            }
             // Logical layer zero is GDP + standalone dense in the MC directory.
             if (graft && b->idx==2) {
                 flush(r,pending,s);

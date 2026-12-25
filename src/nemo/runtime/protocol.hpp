@@ -60,6 +60,8 @@ void serve(Session& session) {
     std::cout<<"READY";
     if(session.profile!=Profile::Off) std::cout<<' '<<std::getenv("NEMO_PROFILE");
     if(mi50_plan()) std::cout<<" mi50 h5mx1";
+    auto* loop=session.stages[3]->tail.get();
+    if(loop) std::cout<<" loop="<<loop->mode;
     std::cout<<std::endl;
     std::string line;
     Tokens pending;
@@ -73,6 +75,20 @@ void serve(Session& session) {
     while (input.line(line,[&]{ram.maintain();})) {
         std::istringstream in(line); std::string cmd; in>>cmd;
         if (cmd=="Q" && end(in)) break;
+        if (state_test && cmd=="L" && end(in)) {
+            std::cout<<"L "<<(loop?loop->mode:"base")<<' '<<(loop?loop->rows:0)<<' '<<(loop?loop->bridges:0)<<std::endl;
+            continue;
+        }
+        if (state_test && cmd=="LC" && prompt_ready && pending.empty()) {
+            int id[4];
+            for(int& t:id) if(!number(in,t) || t<0 || t>=vocab) throw std::runtime_error("invalid choice");
+            if(!end(in)) throw std::runtime_error("invalid choice count");
+            if(session.device_winner>=0) session.materialize();
+            std::cout<<"LC";
+            for(int t:id) std::cout<<' '<<session.scores[t];
+            std::cout<<std::endl;
+            continue;
+        }
         if (cmd=="E" && end(in)) {
             if (auto& lookup=session.stages[0]->graft) {
                 session.stages[0]->select();
