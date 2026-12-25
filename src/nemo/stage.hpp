@@ -57,14 +57,17 @@ struct Stage {
     // A target stage has a single writer. Stage::step fences before returning,
     // including before publishing done/b_done during a restart. Lookahead
     // shares only the immutable mmap; it owns a separate staging buffer.
-    static constexpr int row_blocks=width/32;
-    static constexpr size_t row_bytes=row_blocks*sizeof(QBlock);
+    size_t row_bytes=0;
+    bool bf_embed=false;
     const QBlock* table=nullptr;
     QBlock* device_tile=nullptr;
     struct FreeHost { void operator()(QBlock* p) const { (void)hipHostFree(p); } };
     std::unique_ptr<QBlock,FreeHost> tile;
     void load_embedding(Model& model) {
+        bf_embed=model.is_bf16("token_embd.weight");
+        row_bytes=model.bytes("token_embd.weight")/vocab;
         if (!mi50_plan()) {
+            if (bf_embed) throw std::runtime_error("BF16 embedding requires MI50");
             ids=static_cast<int*>(global.reserve(tile_rows*sizeof(int)));
             table=static_cast<const QBlock*>(global.get("token_embd.weight"));
             return;
@@ -86,14 +89,17 @@ struct Stage {
             if (n<1 || n>tile_rows) throw std::runtime_error("invalid embedding tile");
             for (int i=0;i<n;++i) {
                 if (unsigned(tokens[i])>=vocab) throw std::runtime_error("invalid embedding ID");
-                std::memcpy(tile.get()+i*row_blocks,table+size_t(tokens[i])*row_blocks,row_bytes);
+                std::memcpy(reinterpret_cast<unsigned char*>(tile.get())+i*row_bytes,
+                            reinterpret_cast<const unsigned char*>(table)+size_t(tokens[i])*row_bytes,row_bytes);
             }
             // Single-token path reads the coherent host tile like relay().
             // For a full tile batch the transfer rather than issuing PCIe
             // reads for every scale and code from the unpack kernel.
             const bool mapped=n==1;
             if (!mapped) HIP_OK(hipMemcpyAsync(device_tile,tile.get(),n*row_bytes,hipMemcpyHostToDevice,stream));
-            embedding<true><<<dim3(12,n),256,0,stream>>>(mapped?tile.get():device_tile,nullptr,r);
+            auto* src=mapped?tile.get():device_tile;
+            if (bf_embed) bf_embedding<true><<<dim3(12,n),256,0,stream>>>(src,r);
+            else embedding<true><<<dim3(12,n),256,0,stream>>>(src,nullptr,r);
         }
         HIP_OK(hipGetLastError());
     }

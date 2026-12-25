@@ -3,6 +3,8 @@
 #include "strata/artifact/gguf_reader.hpp"
 #include "architecture.hpp"
 #include <variant>
+#include <memory>
+#include <iostream>
 
 namespace nemo {
 
@@ -31,6 +33,7 @@ struct Model {
         metadata(h, ascii_, args_, inst_, tool_, think);
         directory(h, count);
         validate_shapes();
+        if (const char* path=std::getenv("NEMO_D17_OVERLAY")) overlay(path);
     }
 
     // Tokens whose GPT-2 byte-level string decodes to ASCII bytes only
@@ -41,7 +44,9 @@ struct Model {
     int tool_end() const { return tool_; }
     int args_token() const { return args_; }
     const void* data(const std::string& full_name) const {
-        return file_.base + start + lookup(full_name).offset;
+        const auto& t=lookup(full_name);
+        if (t.type==30) return native_->base + t.offset;
+        return file_.base + start + t.offset;
     }
     // Q8 block matrices have the same size after Q8i packing. Reserve one
     // contiguous extent so ROCr rounds up once per block, not per matrix.
@@ -53,6 +58,7 @@ struct Model {
         }
         return total;
     }
+    bool is_bf16(const std::string& name) const { return lookup(name).type == 30; }
     bool is_q8(const std::string& name) const { return lookup(name).type == 8; }
     const std::vector<uint64_t>& shape(const std::string& name) const { return lookup(name).shape; }
     size_t bytes(const std::string& full_name) const {
@@ -66,24 +72,58 @@ private:
 
     struct Mapping {
         const uint8_t* base;
-        explicit Mapping(const char* path) {
+        size_t length;
+        explicit Mapping(const char* path, size_t length=file_size): length(length) {
             static_assert(sizeof(size_t) >= 8, "Nemo requires a 64-bit address space");
             int fd = path ? ::open(path, O_RDONLY | O_CLOEXEC) : -1;
             if (fd < 0) throw std::runtime_error("Nemo: cannot open GGUF");
             struct stat st{};
-            if (::fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_size != file_size) {
+            if (::fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_size != off_t(length)) {
                 ::close(fd);
-                throw std::runtime_error("Nemo: expected 55168915904-byte MC Fidelity GGUF");
+                throw std::runtime_error("Nemo: wrong mapping size");
             }
-            void* p = ::mmap(nullptr, file_size, PROT_READ, MAP_PRIVATE, fd, 0);
+            void* p = ::mmap(nullptr, length, PROT_READ, MAP_PRIVATE, fd, 0);
             ::close(fd);
             if (p == MAP_FAILED) throw std::runtime_error("Nemo: mmap failed");
             base = static_cast<const uint8_t*>(p);
         }
-        ~Mapping() { ::munmap(const_cast<uint8_t*>(base), file_size); }
+        ~Mapping() { ::munmap(const_cast<uint8_t*>(base), length); }
         Mapping(const Mapping&) = delete;
         Mapping& operator=(const Mapping&) = delete;
     } file_;
+    std::unique_ptr<Mapping> native_;
+    static unsigned family(const std::string& name) {
+        if(name=="token_embd.weight") return 32;
+        if(name=="output.weight") return 64;
+        if(name.compare(0,4,"blk.")) return 0;
+        const auto key=name.substr(name.find('.',4)+1);
+        if(key=="gdp_beta.weight"||key=="gdp_decay.weight") return 1;
+        if(key=="idx_wq_b.weight"||key=="idx_wk.weight"||key=="idx_weights.weight") return 2;
+        if(key=="attn_k.weight"||key=="attn_v.weight") return 4;
+        if(key=="moe_down_proj.weight"||key=="moe_up_proj.weight") return 8;
+        if(key=="attn_q.weight"||key=="attn_output.weight") return 16;
+        return 0;
+    }
+    void overlay(const char* path) {
+        if(!std::getenv("NEMO_ENGRAM")) throw std::runtime_error("D17 needs Engram");
+        const char* text=std::getenv("NEMO_D17_MASK");
+        char* end=nullptr;
+        long mask=text ? std::strtol(text,&end,10) : 0;
+        if(!mask || mask<0 || mask>127 || (mask&31) || !end || *end) throw std::runtime_error("bad D17 selection");
+        constexpr size_t length=32+2ull*(371294208+2*805306368);
+        native_=std::make_unique<Mapping>(path,length);
+        constexpr unsigned char pin[]={51,236,206,95,165,13,54,119,63,148,60,101,67,30,93,176,232,170,185,31,109,2,56,23,206,116,30,70,79,215,235,75};
+        if(std::memcmp(native_->base,pin,32)) throw std::runtime_error("not an H5 overlay");
+        size_t pos=32; int total=0, replaced=0;
+        for(auto& [key,t]:tensors_) if(auto f=family(key)) {
+            if(t.shape.size()!=2 || t.type!=8) throw std::runtime_error("bad overlay target");
+            if(mask&f) { t.type=30; t.offset=pos; ++replaced; }
+            ++total;
+            pos+=t.shape[0]*t.shape[1]*2;
+        }
+        if(total!=178 || pos!=length) throw std::runtime_error("D17 wrong map");
+        std::cerr<<"d17 native mask="<<mask<<" BF16="<<replaced<<"\n";
+    }
 
     // Unlike the general reader, bound every variable-length field to the known
     // header before allocating, reject duplicate metadata and skip token copies.

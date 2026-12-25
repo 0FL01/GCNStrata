@@ -99,7 +99,7 @@ struct Session : CommittedState, SpeculativeSlots {
             for (auto& e:err) if (e) std::rethrow_exception(e);
         } else for (int d=0; d<4; ++d) stages[d]=std::make_unique<Stage>(m,d,ctx);
         if (stages[0]->tile && std::getenv("NEMO_CHAIN_TIMES"))
-            std::cerr<<"d13 embed=1 target_bytes="<<tile_rows*Stage::row_bytes<<"\n";
+            std::cerr<<"d13 embed=1 target_bytes="<<tile_rows*stages[0]->row_bytes<<"\n";
         if (split_head) split=std::make_unique<SplitHead>(m,stages);
         // The draft borrows immutable target planes; Q1 and Q2 also have restart replicas.
         if (split && use_mtp) draft_head=std::make_unique<DraftHead>(m,stages,split.get());
