@@ -2,11 +2,15 @@
 #include "../graph.hpp"
 #include "semantic_copy.hpp"
 #include <fstream>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 namespace nemo {
 #include "../pinned_alloc.hpp"
 using Tokens = std::vector<int>;
 #include "../state/checkpoint.hpp"
 #include "speculation.hpp"
+#include "../diagnostics/head_pairs.hpp"
 // Lab-only, in-process SHA-256 via Linux AF_ALG. No files or raw state IPC.
 const bool state_test=[] {
     const char* p=std::getenv("NEMO_STATE_TEST");
@@ -64,6 +68,7 @@ struct Session : CommittedState, SpeculativeSlots {
     double* cdf_host=nullptr;
     std::unique_ptr<SplitHead> split;
     std::unique_ptr<DraftHead> draft_head;
+    std::unique_ptr<HeadPairs> head_pairs;
     std::unique_ptr<Lookahead> draft;
     top_detail::Best* top_buffer=nullptr;
     // Tool-call arguments are where agent clients re-serialize the model's

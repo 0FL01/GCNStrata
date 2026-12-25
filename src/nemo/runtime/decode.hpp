@@ -52,6 +52,11 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
                         staged,!d && graft && !staged ? &path : nullptr);
         if (spec) stages[d]->settle();
     };
+    auto forecast=[&](int first,double hint,bool fresh,int parent_id) {
+        const int g=draft_head->forecast(first,hint,fresh);
+        if(head_pairs) head_pairs->offer(pos+(fresh?1:2),fresh?1:2,parent_id,g,hint,draft_head.get(),first);
+        return g;
+    };
     const bool speculate=pos+2<ctx;
     bool do_check=false;
     // The same stream pair is occupied by A during an unmasked Engram restart.
@@ -72,6 +77,7 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
             // Only the real pair at row pos-1 survives. The next cycle
             // writes row pos with the verified pair on either hit or miss.
             int g=ac_copy(id,next);
+            const bool ac=g>=0;
             if (g<0 && semantic && !check) {
                 g=semantic->offer(tokens,id,next);
                 if (g>=0) ++semantic->steady;
@@ -100,10 +106,11 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
                 }
                 draft_head->pair=need_gap || hint_c>=0;
                 draft->chain(next,pos,thinking);
-                g=draft_head->forecast(draft->pick(pos),hint_c,false);
+                g=forecast(draft->pick(pos),hint_c,false,next);
                 draft_head->pair=false;
                 do_check=need_gap && draft_head->gap<cutoff;
             } else {
+                if(head_pairs) head_pairs->offer(pos+2,ac?3:4,next,g,hint_c);
                 ++copies;
                 draft->append(previous,&id,pos-1,1); // also fences the stream
             }
@@ -173,7 +180,7 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
             // Restart picks run on GPUs 0 and 3, off the target token's path.
             draft_head->restart=true;
             draft_head->pair=hint_b>=0;
-            const int g=draft_head->forecast(draft->predict(previous,id,pos-1),hint_b,true);
+            const int g=forecast(draft->predict(previous,id,pos-1),hint_b,true,id);
             draft_head->pair=false;
             mark([&]{ b_guess=g; drafted=true; });
             const unsigned char* rows=nullptr;
@@ -198,11 +205,14 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
             // Fresh B already wrote the committed MTP row. Only the
             // speculative C projection can be elided on restart.
             int g=semantic ? semantic->offer(tokens,id,b_guess) : -1;
-            if (g>=0) ++semantic->restart;
+            if (g>=0) {
+                if(head_pairs) head_pairs->offer(pos+2,4,b_guess,g,hint_c);
+                ++semantic->restart;
+            }
             else {
                 draft->chain(b_guess,pos,thinking);
                 draft_head->pair=need_gap || hint_c>=0;
-                g=draft_head->forecast(draft->pick(pos),hint_c,false);
+                g=forecast(draft->pick(pos),hint_c,false,b_guess);
                 draft_head->pair=false;
                 do_check=need_gap && draft_head->gap<cutoff;
             }

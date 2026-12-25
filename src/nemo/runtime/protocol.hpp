@@ -74,6 +74,15 @@ void serve(Session& session) {
     CommandInput input(STDIN_FILENO);
     while (input.line(line,[&]{ram.maintain();})) {
         std::istringstream in(line); std::string cmd; in>>cmd;
+        if (session.head_pairs && cmd!="H") session.head_pairs.reset();
+        if (state_test && cmd=="HEAD" && prompt_ready && pending.empty() && session.pipe3 &&
+            session.stages[0]->graft && session.tentative<0) {
+            int index;
+            if(!number(in,index) || index<0 || !end(in)) throw std::runtime_error("head capture index");
+            session.head_pairs=std::make_unique<HeadPairs>(index);
+            std::cout<<"HEAD "<<index<<std::endl;
+            continue;
+        }
         if (cmd=="Q" && end(in)) break;
         if (state_test && cmd=="PAIR" && loop && loop->dual() && !loop->remaining && pending.empty()) {
             int index,count;
@@ -294,6 +303,12 @@ void serve(Session& session) {
                 // Reply before decoding: the client handles the token while
                 // the GPUs advance (every sampled token is decoded, as before;
                 // the next command is read once decode returns).
+                if(session.head_pairs) {
+                    int top=session.device_winner;
+                    if(top<0) top=int(std::max_element(session.scores.begin(),session.scores.end())-session.scores.begin());
+                    session.head_pairs->confirm(int(session.tokens.size()),session.ctx,session.tokens.back(),
+                                                session.tentative,id,top,sampling_detail::uniform(seed),session.previous);
+                }
                 session.observe(id);
                 std::cout<<"T "<<id;
                 if (report) std::cout<<" "<<(session.draft->attempts-attempts)<<" "<<(session.draft->accepted-accepted);
