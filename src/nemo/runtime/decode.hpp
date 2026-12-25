@@ -16,7 +16,7 @@ inline void Session::resolve(int pos, bool hit, bool recover) {
     reset_proposal();
 }
 
-inline void Session::decode(int id,bool ranked) {
+inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
     if (!pipe3) return forward(&id,1); // target oracle or unsplit tracer
     const int pos=int(tokens.size());
     // Only the verified ID and its direct child can enter stage 1 here.
@@ -51,6 +51,8 @@ inline void Session::decode(int id,bool ranked) {
     };
     const bool speculate=pos+2<ctx;
     bool do_check=false;
+    // The same stream pair is occupied by A during an unmasked Engram restart.
+    draft->exclusive=!hit && graft && prefix.masked;
     if (hit && speculate && next>=0) {
         // Steady: A = id finishes; B = next crosses stages 1..2; C is drafted
         // from hidden[pos-1], id and B, and enters stage 0.
@@ -67,6 +69,10 @@ inline void Session::decode(int id,bool ranked) {
             // Only the real pair at row pos-1 survives. The next cycle
             // writes row pos with the verified pair on either hit or miss.
             int g=ac_copy(id,next);
+            if (g<0 && semantic && !check) {
+                g=semantic->offer(tokens,id,next);
+                if (g>=0) ++semantic->steady;
+            }
             if (g<0) {
                 draft->step(previous,id,pos-1);
                 if(check){
@@ -89,9 +95,9 @@ inline void Session::decode(int id,bool ranked) {
                         return -1;
                     }
                 }
-                draft_head->pair=need_gap;
+                draft_head->pair=need_gap || hint_c>=0;
                 draft->chain(next,pos);
-                g=draft->pick(pos);
+                g=draft_head->forecast(draft->pick(pos),hint_c,false);
                 draft_head->pair=false;
                 do_check=need_gap && draft_head->gap<cutoff;
             } else {
@@ -163,7 +169,9 @@ inline void Session::decode(int id,bool ranked) {
             if (!overlap_reads && !wait([&]{return done>0;})) return;
             // Restart picks run on GPUs 0 and 3, off the target token's path.
             draft_head->restart=true;
-            const int g=draft->predict(previous,id,pos-1);
+            draft_head->pair=hint_b>=0;
+            const int g=draft_head->forecast(draft->predict(previous,id,pos-1),hint_b,true);
+            draft_head->pair=false;
             mark([&]{ b_guess=g; drafted=true; });
             const unsigned char* rows=nullptr;
             if (overlap_reads) {
@@ -184,11 +192,17 @@ inline void Session::decode(int id,bool ranked) {
             // Keep the chain off A's critical path. For Engram, overlap it
             // with B's private single-row pass, then fetch C during B.
             if (!wait([&]{return drafted && (overlap_reads ? done>0 : b_done>0);})) return -1;
-            draft->chain(b_guess,pos);
-            draft_head->pair=need_gap;
-            const int g=draft->pick(pos);
-            draft_head->pair=false;
-            do_check=need_gap && draft_head->gap<cutoff;
+            // Fresh B already wrote the committed MTP row. Only the
+            // speculative C projection can be elided on restart.
+            int g=semantic ? semantic->offer(tokens,id,b_guess) : -1;
+            if (g>=0) ++semantic->restart;
+            else {
+                draft->chain(b_guess,pos);
+                draft_head->pair=need_gap || hint_c>=0;
+                g=draft_head->forecast(draft->pick(pos),hint_c,false);
+                draft_head->pair=false;
+                do_check=need_gap && draft_head->gap<cutoff;
+            }
             const unsigned char* rows=nullptr;
             if (overlap_reads) {
                 if (!wait([&]{return b_read;})) return -1;

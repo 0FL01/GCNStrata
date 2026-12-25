@@ -11,7 +11,15 @@ int main(int argc,char** argv) try {
     nemo::Session session(model,ctx);
     session.warmup();
     nemo::serve(session);
+    if (session.time_chain && session.draft_head) {
+        auto& d=*session.draft_head;
+        std::cerr<<"forecast "<<d.switched[1]<<'/'<<d.forecasts[1]<<' '<<d.switched[0]<<'/'<<d.forecasts[0]<<'\n';
+    }
+    if (session.time_chain && session.semantic) std::cerr<<"semantic_copy steady="<<session.semantic->steady
+                                  <<" restart="<<session.semantic->restart<<'\n';
     if (session.time_chain) {
+        if (session.draft && session.draft->mtp.forked_runs)
+            std::cerr<<"mi50 draft_forks="<<session.draft->mtp.forked_runs<<'\n';
         size_t local=0,early=0;
         for (auto& stage:session.stages) for (auto& b:stage->blocks) {
             if (b->gdp) local+=b->gdp->local_runs;

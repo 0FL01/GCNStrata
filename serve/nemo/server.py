@@ -18,6 +18,15 @@ from .engine import Cancelled
 from .progress import Progress
 
 
+def forecast_draws(rng):
+    """The request owns its RNG. Draw i is unchanged even on a draft miss."""
+    a, b = rng.getrandbits(63), rng.getrandbits(63)
+    while True:
+        c = rng.getrandbits(63)
+        yield a, (b, c)
+        a, b = b, c
+
+
 KEEPALIVE_S = 10.0
 MAX_CONNECTIONS = 32
 MAX_PREPARING = 2
@@ -452,6 +461,9 @@ class Handler(BaseHTTPRequestHandler):
             thinking = False
             y_changes = y_draws = 0
             decode_s = 0.0
+            hints = None
+            if (temp, top_p, top_k, min_p) == (1, 1, 0, 0) and engine.identity.get('engram_scope') == 'content-v3':
+                hints = forecast_draws(rng)
             for count in range(1, limit + 1):
                 self.check()
                 started = time.monotonic()
@@ -462,7 +474,11 @@ class Handler(BaseHTTPRequestHandler):
                         thinking = wanted
                         y_changes += 1
                     y_draws += thinking
-                token = engine.sample(temp, top_p, top_k, rng.getrandbits(63), min_p)
+                if hints is None:
+                    token = engine.sample(temp, top_p, top_k, rng.getrandbits(63), min_p)
+                else:
+                    seed, future = next(hints)
+                    token = engine.sample(temp, top_p, top_k, seed, min_p, future)
                 now = time.monotonic()
                 decode_s += now - started
                 progress.sampled(count, decode_s, now, engine)
