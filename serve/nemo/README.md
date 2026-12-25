@@ -312,7 +312,9 @@ Use the [native V3 adapter](https://huggingface.co/nxtlvltech/NemoChonk-Nano-95B
 
 The `content-v3` experiment applies retrieval to user text, tool results, raw documents and visible answers, but not system instructions, tool schemas, model settings, THINK or tool-call syntax and arguments. It changes which positions are valid, **not** the V3 projection or threshold. Inside a thought the model still runs its normal unlimited-by-the-graft forward pass; the donor sees no bytes and zero rows. The tool-call boundary stays masked through arguments. User and result controls open clean suffixes. `masked` counts zero-row positions including controls; `evaluations` counts target positions considered, including masked positions skipped before projection. The native handshake, health, digest and RAM namespace identify the scope. This differs from the original all-text trial.
 
-### D14 speculative execution
+### D15 Lite and sampling defaults
+
+A [Lite build](../../docs/INSTALL.md#compiled-hyperloop-lite-d15-single-pass-candidate) requires Engram `content-v3`. `profile=off` disables steering, **not** Lite. Check `hyperloop=lite`, `bridge_sha256` and `predictor_sha256` in addition to the Engram manifest. These pins also separate the RAM cache namespace. The one-pass tail has no second KV or recurrent history.
 
 All Nemo profiles default to `temperature=1`, `top_p=1`, `top_k=0`, `min_p=0.005`,
 including direct `Engine.sample` when the cutoff is omitted. `/props` exposes the
@@ -320,6 +322,10 @@ HTTP defaults and `/metrics` records the effective sampler on completed requests
 For historical unit comparisons explicitly pass `min_p=0`. The private pipe
 sends the cutoff on every `S` call, including zero; the old four-field `S` is a
 legacy unfiltered operation, not a way to request the server default.
+
+The filtered path samples in descending logit order. `min_p=0` at unit temperature with `top_p=1, top_k=0` uses token-ID order, so the same seed does not isolate filtering alone. MTP remains active in both cases.
+
+### D14 speculative execution
 
 Deploy the matching adapter and engine together. With `content-v3` and the unfiltered unit sampler (`temperature=top_p=1`, `top_k=min_p=0`), the adapter sends `H current next following` internally. All three are successive 63-bit seeds from the request RNG. Only `current` samples the target. An accepted draft does not advance that RNG an extra step. Other settings keep `S`; an S-only native throughput test misses this optimization. No client, HTTP or config change is needed.
 
