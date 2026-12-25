@@ -273,7 +273,7 @@ void dispatch_tokens(const void* w, const float* x, float* y, int out, int n, hi
     // A wide CTA on short suffixes spills up to 412 bytes/lane on gfx906,
     // retaining ~49 MiB per queue. Same K loop and XOR tree, fewer rows/CTA.
     if constexpr ((K == 96 || K == 128) && W == 8) {
-        if (n > 2) return launch_panel<4, K, 4>(w, x, y, out, n, s);
+        if (n > 2) return launch_panel<4, K, K == 96 ? 8 : 4>(w, x, y, out, n, s);
     }
     constexpr int cap = 768 / K;
     if constexpr (cap >= 8) { if (n > 4) return launch_panel<8, K, W>(w, x, y, out, n, s); }

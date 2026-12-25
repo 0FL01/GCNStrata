@@ -60,11 +60,17 @@ struct SplitHead {
                 const auto& bank=banks[d];
                 constexpr size_t stride=bytes/rows;
                 const size_t total=bank.tokens.size()*stride;
-                std::vector<unsigned char> data(total);
-                for(size_t j=0;j<bank.tokens.size();++j)
-                    std::memcpy(data.data()+j*stride,raw+size_t(bank.tokens[j])*stride,stride);
+                // Reuse a small gather tile instead of clearing and touching a
+                // host copy of every quarter before the first DMA can start.
+                constexpr size_t batch=2048;
+                auto data=std::make_unique<unsigned char[]>(stride*batch);
                 p.w=pool.reserve(total);
-                HIP_OK(hipMemcpy(p.w,data.data(),total,hipMemcpyHostToDevice));
+                for(size_t i=0;i<bank.tokens.size();i+=batch) {
+                    size_t size=std::min(batch,bank.tokens.size()-i);
+                    for(size_t j=0;j<size;++j)
+                        std::memcpy(data.get()+j*stride,raw+size_t(bank.tokens[i+j])*stride,stride);
+                    HIP_OK(hipMemcpy(static_cast<unsigned char*>(p.w)+i*stride,data.get(),size*stride,hipMemcpyHostToDevice));
+                }
                 repack_plane(p.w,total,width,bank.tokens.size());
                 std::vector<uint16_t> dst(rows);
                 for(int j=0;j<rows;++j) dst[j]=uint16_t(bank.tokens[bank.spill+j]-d*rows);
