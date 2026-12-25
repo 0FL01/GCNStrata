@@ -94,7 +94,8 @@ struct Lookahead {
         HIP_OK(hipStreamSynchronize(stream));
         last.select();
         HIP_OK(hipMemcpyAsync(head_input,handoff.data(),width*4,hipMemcpyHostToDevice,projection));
-        q8_plane(last.head,head_input,logits,width,vocab,projection);
+        if(layer.model.is_bf16("output.weight")) bf16_head(last.head,head_input,logits,vocab,projection);
+        else q8_plane(last.head,head_input,logits,width,vocab,projection);
         HIP_OK(hipGetLastError());
         dump(pos+1,"mtp",-1,logits,vocab,projection);
         HIP_OK(hipMemcpyAsync(scores.data(),logits,vocab*4,hipMemcpyDeviceToHost,projection));

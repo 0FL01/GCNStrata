@@ -292,7 +292,8 @@ struct Stage {
                 if (!output) wide_input(r+t*wide,read,gain,row,s,1);
                 dump(pos+t,"norm",-1,row,width,s);
                 if (split_head) continue;
-                q8_plane(head,row,logits,width,vocab,s);
+                if(global.model.is_bf16("output.weight")) bf16_head(head,row,logits,vocab,s);
+                else q8_plane(head,row,logits,width,vocab,s);
                 dump(pos+t,"logits",-1,logits,vocab,s);
             }
         }
