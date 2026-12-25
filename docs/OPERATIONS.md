@@ -4,6 +4,12 @@ Installed control plane on amude: `/home/radneon/strata/stratactl`. Source main 
 
 ## Current production
 
+**amude snapshot — 2026-12-25 08:20 UTC: [D13 OFF Fix + Engram L1 V3](https://github.com/0FL01/strata-mi50-lain/blob/95b8d0566693d818f4571adb990e2e00c7143083/artifacts/nemo-d13-20261222/eg3-production.json)**. `d13-eg3.engram`, source `bffaa11b`, ELF `54edcf8fb828…`. H5MX1 ordered DSA, MI50, 500K, MTP, RAM 32768 MiB, Pixtral GPU. `profile=off` means no steering. Check the Engram manifest `54b3559a…` and `content-v3` separately in live status. Authenticated MAX, warm reuse, MTP, tools, GPU Vision and nonzero writes passed. Preserve the read-only H5 and the L1 package.
+
+The [guarded procedure](https://github.com/0FL01/strata-mi50-lain/blob/master/docs/RUNBOOK.md#h5mx1-переход-между-релизами) selected and verified `d13-eg3.off` first. To disable the graft after preflight, require that exact `previous_release` and use `./stratactl lab rollback d13-eg3.off`. Same ELF, different pinned config; no demonstration rollback.
+
+### Previous — D13 ordered OFF Fix
+
 **amude snapshot — 2026-12-25 02:55 UTC: [ordered OFF Fix](https://github.com/0FL01/strata-mi50-lain/blob/647f1e9/artifacts/nemo-d13-20261222/eg1-off-production.json)**. Verified selection `d13-eg1.off`, source `e4c833f2`, ELF `a95d203d754a…`, H5MX1 off/mi50, 500K, MTP, RAM 32768 MiB, Pixtral GPU. This is a no-graft LKG, not approval of the all-text experiment. Use the [guarded lifecycle](https://github.com/0FL01/strata-mi50-lain/blob/master/docs/RUNBOOK.md), not a direct Compose edit.
 
 ### Previous — D13 initial H5MX1

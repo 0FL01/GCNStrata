@@ -2,13 +2,13 @@
 
 ## Active research
 
-[D13 — Native gfx906](2026-12-22-nemo-d13.md) · H5MX1 ordered OFF Fix vs the same ELF with Engram L1 V3. Steering research paused.
+[D13 — Native gfx906](2026-12-22-nemo-d13.md) · H5MX1 ordered OFF Fix + Engram L1 V3 shipped. Keep Engram fixed on both sides of any subsequent T2 comparison.
 
 [D12](2026-12-21-nemo-d12.md) — [unsteered MI50 plan shipped](../OPERATIONS.md#previous--d12-mi50), steering transfer incomplete. Qualitative reference only, no donor distillation; after [D11 closure](https://github.com/0FL01/GCNStrata/commit/1dc816d3).
 
 ## Nemo baseline
 
-[D10 — NemoChonk Nano on four gfx906](2026-12-20-nemo-d10.md) is complete. D11 recurrence is a separate research branch, not a release. Consult the [ledger](ledger.md) before repeating experiments. [Production and rollback](../OPERATIONS.md) track deployments separately: the 2026-12-22 snapshot is D13 H5MX1 on unmodified H5 (`profile=off`, `decode_plan=mi50`), with D12 MI50 as rollback.
+[D10 — NemoChonk Nano on four gfx906](2026-12-20-nemo-d10.md) is complete. D11 recurrence is a separate research branch, not a release. Consult the [ledger](ledger.md) before repeating experiments. [Production and rollback](../OPERATIONS.md) track deployments separately: the 2026-12-25 snapshot is `d13-eg3.engram` on unmodified H5, with the matched `d13-eg3.off` as recovery.
 
 ## Nemo history
 
