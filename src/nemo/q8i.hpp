@@ -257,6 +257,11 @@ void launch_panel(const void* w, const float* x, float* y, int out, int n, hipSt
 
 template<int K, int W>
 void dispatch_tokens(const void* w, const float* x, float* y, int out, int n, hipStream_t s) {
+    // A wide CTA on short suffixes spills up to 412 bytes/lane on gfx906,
+    // retaining ~49 MiB per queue. Same K loop and XOR tree, fewer rows/CTA.
+    if constexpr ((K == 96 || K == 128) && W == 8) {
+        if (n > 2) return launch_panel<4, K, 4>(w, x, y, out, n, s);
+    }
     constexpr int cap = 768 / K;
     if constexpr (cap >= 8) { if (n > 4) return launch_panel<8, K, W>(w, x, y, out, n, s); }
     if constexpr (cap >= 4) { if (n > 2) return launch_panel<4, K, W>(w, x, y, out, n, s); }
