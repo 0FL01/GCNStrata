@@ -60,6 +60,10 @@ void serve(Session& session) {
     std::cout<<"READY";
     if(session.profile!=Profile::Off) std::cout<<' '<<std::getenv("NEMO_PROFILE");
     if(mi50_plan()) std::cout<<" mi50 h5mx1";
+#ifdef NEMO_HYPERLOOP
+    if (!session.stages[3]->tail || !session.stages[0]->graft) throw std::runtime_error("incomplete Hyperloop");
+    std::cout<<" dual 68bb3af115f267b5b52b15a65757abd4de91806c0d54a1351b192a0be265ef12";
+#endif
     std::cout<<std::endl;
     std::string line;
     Tokens pending;

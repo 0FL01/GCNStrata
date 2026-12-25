@@ -15,6 +15,7 @@ from .chat import EngineError
 
 H5_SHA256 = 'c2fd1d7ac804df54ec06fb0dc3c4aa2d73ee53dd14fef1ab7f7447064fd6214d'
 STEERING_SHA256 = '37dd65586cabc3ec7a2d6c5d51fc6c65943be8c729ec8393b782c8e755fe161b'
+BRIDGE_SHA256 = '68bb3af115f267b5b52b15a65757abd4de91806c0d54a1351b192a0be265ef12'
 ENGRAM_ROOT = '/home/radneon/models-nvme/nemo-engram-l1-20261224'
 ENGRAM_SHA256 = '54b3559a5707dc7275b308f986b340caa843ac30bc17045e56b8f583d097641a'
 ENGRAM_SCOPE = 'content-v3'
@@ -77,6 +78,7 @@ class Engine:
         self._engram_stats = {}
         self._decode_plan = decode_plan
         self._profile = profile
+        self._loop = False
         self.ctx = ctx
         self._space = None
         self.visual = ()
@@ -102,7 +104,10 @@ class Engine:
             ready = 'READY' if profile == 'off' else f'READY {profile}'
             if decode_plan != 'stock':
                 ready += f' {decode_plan} h5mx1'
-            if self._round_trip(b'', STARTUP_TIMEOUT_S) != ready + '\n':
+            actual = self._round_trip(b'', STARTUP_TIMEOUT_S)
+            if self._engram_sha256 and actual == f'{ready} dual {BRIDGE_SHA256}\n':
+                self._loop = True
+            elif actual != ready + '\n':
                 raise EngineError()
             self.engram_stats()
         except BaseException:
@@ -126,6 +131,8 @@ class Engine:
         if self._engram_sha256:
             identity['engram_sha256'] = self._engram_sha256
             identity['engram_scope'] = ENGRAM_SCOPE
+        if self._loop:
+            identity.update(hyperloop='dual', bridge_sha256=BRIDGE_SHA256)
         return identity
 
     def _reset_prompt(self):
@@ -252,6 +259,8 @@ class Engine:
             space = hashlib.sha256(domain + space).digest()
         elif self._engram_sha256:
             domain = f'nemo:off:{H5_SHA256}:engram:{ENGRAM_SCOPE}:{self._engram_sha256}'.encode('ascii')
+            if self._loop:
+                domain += f':dual:{BRIDGE_SHA256}'.encode('ascii')
             space = hashlib.sha256(domain + space).digest()
         if self._space == space:
             return False

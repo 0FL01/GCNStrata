@@ -1,19 +1,20 @@
 #!/bin/bash
-# push-build NAME [--replace] [--probes]   (run inside a GCNStrata checkout/worktree on NC Lab)
+# push-build NAME [--replace] [--probes] [--hyperloop]   (run inside a GCNStrata checkout/worktree on NC Lab)
 #
 # Sends the working tree exactly as it is (tracked files with local edits plus
 # untracked, not ignored files) to amude and builds it there with
 # ~/strata-rd/bin/nemo-build. Records the commit, whether the tree was dirty
 # and the sha256 of `git diff HEAD` in the build's BUILD.json.
 set -euo pipefail
-name=${1:?usage: push-build NAME [--replace] [--probes]}
+name=${1:?usage: push-build NAME [--replace] [--probes] [--hyperloop]}
 shift
 [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "invalid build name" >&2; exit 2; }
-replace= probes=
+replace= probes= hyperloop=
 for arg in "$@"; do
   case $arg in
     --replace) replace=--replace;;
     --probes) probes=--probes;;
+    --hyperloop) hyperloop=--hyperloop;;
     *) echo "unexpected argument: $arg" >&2; exit 2;;
   esac
 done
@@ -27,4 +28,4 @@ diff_sha=$( { git diff HEAD --binary; git ls-files --others --exclude-standard -
 # Give each build its own output so concurrent branches cannot race linking.
 rust='$HOME/strata-rd/cache/deps/rust193'
 git ls-files -co --exclude-standard -z | tar --null --ignore-failed-read -T - -czf - |
-  ssh -F "$ssh_conf" amude "env CARGO_HOME=$rust/home CARGO_NET_OFFLINE=true PATH=$rust/bin:/usr/local/bin:/usr/bin:/bin:/opt/rocm/bin SOURCE_COMMIT=$commit SOURCE_DIRTY=$dirty SOURCE_DIFF_SHA256=$diff_sha ~/strata-rd/bin/nemo-build $name $replace $probes"
+  ssh -F "$ssh_conf" amude "env CARGO_HOME=$rust/home CARGO_NET_OFFLINE=true PATH=$rust/bin:/usr/local/bin:/usr/bin:/bin:/opt/rocm/bin SOURCE_COMMIT=$commit SOURCE_DIRTY=$dirty SOURCE_DIFF_SHA256=$diff_sha ~/strata-rd/bin/nemo-build $name $replace $probes $hyperloop"
