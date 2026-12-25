@@ -18,7 +18,8 @@ inference success. The adapter never logs request or response bodies, headers, r
 or error details. See [progress](#operator-progress) for operational events.
 
 For weight verification install the system `b3sum` package in the serving environment.
-On Linux the guard can instead supply a fresh read-lease proof at guarded startup
+For the pinned amude image, staging includes a verified copy of the host package
+under `/src/serve/nemo/b3sum` for independent starts. On Linux the guard can supply a fresh read-lease proof at guarded startup
 through `/src/configs/.weight-proof.sock` on the read-only configs bind. This socket
 only returns pinned digests and file identities, never accepts control commands.
 Missing proof requires a full multicore BLAKE3 check of the open file. An invalid

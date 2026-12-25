@@ -4,11 +4,14 @@ import os
 import socket
 import stat
 import subprocess
+import sys
 
 H5_B3 = '33ecce5fa50d36773f943c65431e5db0e8aab91f6d023817ce741e464fd7eb4b'
 STEERING_B3 = 'b0a2512736e4aa9116c32afc72101f60f1ddb5dc984ad3cb35be59f1475740eb'
 VISION_B3 = '1a00cf52fc91cb5e2cef3af58df819c82acd385a380d104ccda2fd7e0b4ffdf5'
 CONFIGS = '/src/configs'
+# Versioned copy of the system package inside the guard-verified read-only frontend.
+RELEASE_B3 = '/src/serve/nemo/b3sum'
 
 
 def stamp(st):
@@ -37,11 +40,15 @@ def leased(expected, identity):
 def verify_open(file, expected):
     fd = file.fileno()
     before = stamp(os.fstat(fd))
-    if not leased(expected, before):
+    reused = leased(expected, before)
+    if not reused:
         # Regular fd, not stdin: the system CLI needs mmap for multicore.
-        cmd = ['b3sum', '--num-threads', str(len(os.sched_getaffinity(0))), '--raw', f'/proc/self/fd/{fd}']
+        tool = RELEASE_B3 if os.path.isfile(RELEASE_B3) else 'b3sum'
+        cmd = [tool, '--num-threads', str(len(os.sched_getaffinity(0))), '--raw', f'/proc/self/fd/{fd}']
         result = subprocess.run(cmd, pass_fds=(fd,), stdout=subprocess.PIPE, stdin=subprocess.DEVNULL)
         if result.returncode or result.stdout.hex() != expected:
             raise ValueError('unqualified profile input')
     if stamp(os.fstat(fd)) != before or stamp(os.stat(file.name)) != before:
         raise ValueError('profile input changed')
+    if os.path.isfile(RELEASE_B3):
+        print('Nemo weight admission', expected[:12], 'lease' if reused else 'blake3', file=sys.stderr, flush=True)

@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import shutil
 import tempfile
 import threading
 import unittest
@@ -34,6 +35,14 @@ class Weights(unittest.TestCase):
                 self.path.write_bytes(b'abc')
                 with self.assertRaises(ValueError):
                     weights.verify_open(f, self.pin)
+
+    def test_packaged_fallback_without_guard_or_path(self):
+        with patch.object(weights, 'RELEASE_B3', shutil.which('b3sum')), \
+                patch.dict(os.environ, PATH=''), patch('sys.stderr') as err, self.path.open('rb') as f:
+            weights.verify_open(f, self.pin)
+            self.assertIn('blake3', str(err.write.call_args_list))
+            with self.assertRaises(ValueError):
+                weights.verify_open(f, '0' * 64)
 
     def test_guard_does_not_authorize_another_inode(self):
         endpoint = self.root / '.weight-proof.sock'
