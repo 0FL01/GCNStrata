@@ -494,7 +494,8 @@ void project_pair(const MxBank& up, const MxBank& down, const int* ids, const fl
     HIP_OK(hipGetLastError());
     pack<hidden/32><<<n*picks*hidden/64, 64, 0, s>>>(h, p);
     HIP_OK(hipGetLastError());
-    if (down.raw) launch_planes<false>(down, ids, p, rows, n, s);
+    if (down.tiled) launch_down_tiled(down, ids, p, rows, n, s);
+    else if (down.raw) launch_planes<false>(down, ids, p, rows, n, s);
     else if (n == 1) {
         mx_single::project_rows<false><<<dim3(latent/mx_single::tile<false>, picks), mx_single::threads<false>, 0, s>>>(
             static_cast<const Words*>(down.data), ids, p, rows);
@@ -611,7 +612,9 @@ struct MoE {
         compress = l.get("moe_down_proj.weight");
         expand = l.get("moe_up_proj.weight");
         up = mi50_plan() ? load_planes<true>(l, "ffn_up_exps.weight") : MxBank(load_bank(l, "ffn_up_exps.weight"));
-        down = mi50_plan() ? load_planes<false>(l, "ffn_down_exps.weight") : MxBank(load_bank(l, "ffn_down_exps.weight"));
+        down = !mi50_plan() ? MxBank(load_bank(l, "ffn_down_exps.weight"))
+             : down_sparse_plan() ? load_down_tiled(l, "ffn_down_exps.weight")
+             : load_planes<false>(l, "ffn_down_exps.weight");
         shared_up = l.get("ffn_up_shexp.weight");
         shared_down = l.get("ffn_down_shexp.weight");
         logits = l.alloc(experts);

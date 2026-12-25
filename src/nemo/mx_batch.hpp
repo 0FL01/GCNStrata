@@ -238,6 +238,177 @@ void launch_ws_planes(const MxBank& w, BatchScratch& b, float* y, int glimit, hi
         b.group_tiles, b.group_counts, b.group_order, b.packed, y, w.bias);
 }
 
+// Weight-stationary prefill Down on the D14 tiled single-element layout.
+// Processes up to 8 picks per pass: skips physical element loads that are zero
+// across all picks in the pass, skips zero quartets per pick, reads activations
+// via wave-uniform scalar loads, and preserves the exact L0..L6 FP32 tree.
+__global__ void __launch_bounds__(512)
+mx_ws_down_tiled(const Words* __restrict__ bank, const unsigned char* __restrict__ raw,
+                 const unsigned* __restrict__ tiles, const int* __restrict__ counts,
+                 const int* __restrict__ order, const Packed* __restrict__ packed,
+                 float* __restrict__ y, unsigned bias) {
+    using D = mx_planes::DownTiled;
+    using Panel = ActivationRow<D::blocks>;
+    constexpr int Waves = 8, Pass = 8;
+    const unsigned tile = uniform_load(&tiles[blockIdx.y]);
+    if (tile == ~0u) return;
+    const int live = uniform_load(&counts[blockIdx.y]);
+    const int first = tile & ((1u << offset_bits) - 1);
+    const int expert = tile >> offset_bits;
+    const int rt = blockIdx.x;
+    const int wave = __builtin_amdgcn_readfirstlane(threadIdx.x >> 6);
+    const int lane = threadIdx.x & 63;
+    const unsigned char* tile_base = reinterpret_cast<const unsigned char*>(bank)
+                                   + D::byte_offset(expert, rt, 0, 0, 0);
+    const Panel* x = reinterpret_cast<const Panel*>(packed);
+    __shared__ float partial[Pass][Waves][2][D::lanes];
+
+#pragma unroll 1
+    for (int base_p = 0; base_p < live; base_p += Pass) {
+        const int np = min(Pass, live - base_p);
+        int slots[Pass];
+#pragma unroll
+        for (int p = 0; p < Pass; ++p)
+            slots[p] = p < np ? uniform_load(&order[first + base_p + p]) : 0;
+
+        float s0[Pass][2] = {}, s1[Pass][2] = {}, s2[Pass][2] = {};
+#pragma unroll 1
+        for (int step = 0; step < 8; ++step) {
+            const int l = wave + D::bitrev3_8(step);
+            unsigned or_w[2][8] = {};
+            unsigned any_side[2] = {};
+#pragma unroll
+            for (int side = 0; side < 2; ++side) {
+                const int b = l + side * D::block_pairs;
+#pragma unroll
+                for (int p = 0; p < Pass; ++p) {
+                    if (p >= np) break;
+                    const Panel& a = x[slots[p]];
+                    const Words h0 = uniform_load(&a.digit[0][b]);
+                    const Words h1 = uniform_load(&a.digit[1][b]);
+                    const Words l0 = uniform_load(&a.digit[2][b]);
+                    const Words l1 = uniform_load(&a.digit[3][b]);
+#pragma unroll
+                    for (int c = 0; c < 4; ++c) {
+                        or_w[side][c]     |= h0[c] | l0[c];
+                        or_w[side][c + 4] |= h1[c] | l1[c];
+                    }
+                }
+                unsigned any = 0;
+#pragma unroll
+                for (int q = 0; q < 8; ++q) any |= or_w[side][q];
+                any_side[side] = any;
+            }
+
+            float v_pair[Pass][2] = {};
+            if (any_side[0] | any_side[1]) {
+                const auto planes = wave_planes<false>(bank, D::scale_wave(expert, rt, l));
+                float scale[2][2];
+                bool scales_ready = false;
+#pragma unroll
+                for (int side = 0; side < 2; ++side) {
+                    if (!any_side[side]) continue;
+                    const int b = l + side * D::block_pairs;
+                    const unsigned char* block_base = tile_base + (size_t(b) << 11);
+                    unsigned q0[8] = {}, q1[8] = {};
+                    unsigned q_active = 0;
+#pragma unroll
+                    for (int q = 0; q < 8; ++q) {
+                        const unsigned m4 = mx_planes::nz_mask4(or_w[side][q]);
+                        if (m4) {
+                            q_active |= 1u << q;
+                            const unsigned e0 = unsigned(q) * 4u;
+                            const unsigned b0 = (m4 & 1u) ? (block_base + ((e0 + 0u) << 6))[lane] : 0u;
+                            const unsigned b1 = (m4 & 2u) ? (block_base + ((e0 + 1u) << 6))[lane] : 0u;
+                            const unsigned b2 = (m4 & 4u) ? (block_base + ((e0 + 2u) << 6))[lane] : 0u;
+                            const unsigned b3 = (m4 & 8u) ? (block_base + ((e0 + 3u) << 6))[lane] : 0u;
+                            const unsigned w = b0 | (b1 << 8) | (b2 << 16) | (b3 << 24);
+                            q0[q] = mx_single::unpack(w);
+                            q1[q] = mx_single::unpack(w >> 4);
+                        }
+                    }
+                    if (!scales_ready) {
+                        wave_scales<false>(planes, raw, lane, bias, scale);
+                        scales_ready = true;
+                    }
+#pragma unroll
+                    for (int p = 0; p < Pass; ++p) {
+                        if (p >= np) break;
+                        const Panel& a = x[slots[p]];
+                        const Words h0 = uniform_load(&a.digit[0][b]);
+                        const Words h1 = uniform_load(&a.digit[1][b]);
+                        const Words l0 = uniform_load(&a.digit[2][b]);
+                        const Words l1 = uniform_load(&a.digit[3][b]);
+                        const float factor = uniform_load(&a.scale[b]);
+                        int hi0 = 0, lo0 = 0, hi1 = 0, lo1 = 0;
+#pragma unroll
+                        for (int q = 0; q < 8; ++q) {
+                            if ((q_active >> q) & 1u) {
+                                const unsigned ah = (q < 4) ? h0[q] : h1[q - 4];
+                                const unsigned al = (q < 4) ? l0[q] : l1[q - 4];
+                                if (ah | al) {
+                                    hi0 = __builtin_amdgcn_sdot4(q0[q], ah, hi0, false);
+                                    lo0 = __builtin_amdgcn_sdot4(q0[q], al, lo0, false);
+                                    hi1 = __builtin_amdgcn_sdot4(q1[q], ah, hi1, false);
+                                    lo1 = __builtin_amdgcn_sdot4(q1[q], al, lo1, false);
+                                }
+                            }
+                        }
+                        const float dot0 = float(hi0 * 254 + lo0) * factor;
+                        const float dot1 = float(hi1 * 254 + lo1) * factor;
+                        v_pair[p][0] += scale[side][0] * (0.5f * dot0);
+                        v_pair[p][1] += scale[side][1] * (0.5f * dot1);
+                    }
+                }
+            }
+
+#pragma unroll
+            for (int p = 0; p < Pass; ++p) {
+                if (p >= np) break;
+#pragma unroll
+                for (int r = 0; r < 2; ++r) {
+                    if (step == 0) s0[p][r] = v_pair[p][r];
+                    else if (step == 1) s0[p][r] = s0[p][r] + v_pair[p][r];
+                    else if (step == 2) s1[p][r] = v_pair[p][r];
+                    else if (step == 3) s0[p][r] = s0[p][r] + (s1[p][r] + v_pair[p][r]);
+                    else if (step == 4) s1[p][r] = v_pair[p][r];
+                    else if (step == 5) s1[p][r] = s1[p][r] + v_pair[p][r];
+                    else if (step == 6) s2[p][r] = v_pair[p][r];
+                    else s0[p][r] = s0[p][r] + (s1[p][r] + (s2[p][r] + v_pair[p][r]));
+                }
+            }
+        }
+
+#pragma unroll
+        for (int p = 0; p < Pass; ++p) {
+            if (p >= np) break;
+#pragma unroll
+            for (int r = 0; r < 2; ++r) partial[p][wave][r][lane] = s0[p][r];
+        }
+        __syncthreads();
+        if (wave < np) {
+            const int out_slot = uniform_load(&order[first + base_p + wave]);
+            float out[2];
+#pragma unroll
+            for (int r = 0; r < 2; ++r) {
+                float l4[4];
+#pragma unroll
+                for (int i = 0; i < 4; ++i) l4[i] = partial[wave][i][r][lane] + partial[wave][i + 4][r][lane];
+                out[r] = (l4[0] + l4[2]) + (l4[1] + l4[3]);
+            }
+            reinterpret_cast<float2*>(y + out_slot * latent + rt * D::tile_rows)[lane] = make_float2(out[0], out[1]);
+        }
+        if (base_p + Pass < live) __syncthreads();
+    }
+}
+
+void launch_ws_down_tiled(const MxBank& w, BatchScratch& b, float* y, int glimit, hipStream_t s) {
+    using D = mx_planes::DownTiled;
+    mx_ws_down_tiled<<<dim3(D::row_tiles, glimit), 512, 0, s>>>(
+        static_cast<const Words*>(w.data), w.raw,
+        b.group_tiles, b.group_counts, b.group_order, b.packed, y, w.bias);
+}
+
 void mx_batch_pair(const MxBank& up, const MxBank& down, BatchScratch& b, int n, hipStream_t s) {
     const int count = n*picks;
     pack<latent/32><<<n*latent/64, 64, 0, s>>>(b.z, b.packed);
@@ -250,7 +421,8 @@ void mx_batch_pair(const MxBank& up, const MxBank& down, BatchScratch& b, int n,
     HIP_OK(hipGetLastError());
     pack<hidden/32><<<count*hidden/64, 64, 0, s>>>(b.h, b.packed);
     HIP_OK(hipGetLastError());
-    if (down.raw) launch_ws_planes<false>(down, b, b.rows, glimit, s);
+    if (down.tiled) launch_ws_down_tiled(down, b, b.rows, glimit, s);
+    else if (down.raw) launch_ws_planes<false>(down, b, b.rows, glimit, s);
     else mx_ws_down<<<dim3(latent/mx_down_rows, glimit), mx_down_threads, 0, s>>>(
         down.data, b.group_tiles, b.group_counts, b.group_order, b.packed, b.rows);
     HIP_OK(hipGetLastError());

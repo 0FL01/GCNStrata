@@ -50,6 +50,20 @@ inline bool mi50_plan() {
     }();
     return enabled;
 }
+inline bool down_sparse_plan() {
+    static const bool enabled=[] {
+        const char* p=std::getenv("NEMO_DOWN_SPARSE");
+        if (!p) return false;
+        const std::string_view v(p);
+        if (v=="0") return false;
+        if (v=="1") {
+            if (!mi50_plan()) throw std::runtime_error("NEMO_DOWN_SPARSE=1 requires NEMO_DECODE_PLAN=mi50");
+            return true;
+        }
+        throw std::runtime_error("invalid NEMO_DOWN_SPARSE");
+    }();
+    return enabled;
+}
 void check(hipError_t err, const char* op) {
     if (err != hipSuccess) throw std::runtime_error(std::string(op) + ": " + hipGetErrorString(err));
 }
