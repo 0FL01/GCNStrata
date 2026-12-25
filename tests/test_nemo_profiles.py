@@ -220,8 +220,19 @@ for line in sys.stdin:
     def test_hyperloop_identity(self):
         from serve.nemo.engine import BRIDGE_SHA256
         active = self.start_engine(suffix=' dual ' + BRIDGE_SHA256)
-        self.assertEqual(active.identity, dict(self.start_engine().identity,
+        baseline = self.start_engine()
+        self.assertEqual(active.identity, dict(baseline.identity,
                                               hyperloop='dual', bridge_sha256=BRIDGE_SHA256))
+        raw = bytes(range(32))
+        domain = f'nemo:off:{H5_SHA256}:engram:content-v3:{self.digest}'.encode('ascii')
+        for engine, suffix in ((baseline, b''), (active, f':dual:{BRIDGE_SHA256}'.encode('ascii'))):
+            with patch.object(engine, '_round_trip', wraps=engine._round_trip) as ipc:
+                self.assertTrue(engine.bind_space(raw))
+                self.assertFalse(engine.bind_space(raw))
+                expected = hashlib.sha256(domain + suffix + raw).hexdigest().encode('ascii')
+                ipc.assert_called_once()
+                self.assertEqual(ipc.call_args.args[0], b'N ' + expected + b'\n')
+        self.assertNotEqual(baseline._space, active._space)
         for suffix in (' dual', ' dual ' + '0'*64, ' serial ' + BRIDGE_SHA256):
             with self.subTest(suffix=suffix), self.assertRaises(service.EngineError):
                 self.start_engine(suffix=suffix)
