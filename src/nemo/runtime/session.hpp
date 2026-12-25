@@ -70,6 +70,7 @@ struct Session : CommittedState, SpeculativeSlots {
     // output (compact JSON). The first [ARGS] of a reply gets a checkpoint so
     // the next prompt restores past the reasoning instead of to the previous
     // prompt end.
+    double hint_b=-1,hint_c=-1;
     int args_id=-1,inst_end=-1,tool_end=-1;
     int early_anchor=0;
     PromptAnchors anchors;

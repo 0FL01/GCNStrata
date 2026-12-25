@@ -339,9 +339,13 @@ class Engine:
             self.proc.kill()
             raise EngineError()
 
-    def sample(self, temperature, top_p, top_k, seed, min_p=0.0):
+    def sample(self, temperature, top_p, top_k, seed, min_p=0.0, hints=None):
         command = f'S {temperature} {top_p} {top_k} {seed}'
-        if min_p:
+        if hints is not None:
+            if (temperature, top_p, top_k, min_p) != (1,1,0,0):
+                raise ValueError('unsupported draft hint')
+            command += f' 0 {hints[0]} {hints[1]}'
+        elif min_p:
             command += f' {min_p}'
         mirror, self._mirror = self._mirror, None
         kind, token = self._exchange(command)

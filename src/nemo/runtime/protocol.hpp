@@ -253,9 +253,11 @@ void serve(Session& session) {
             continue;
         }
         if (cmd=="S" && prompt_ready && !session.tokens.empty() && int(session.tokens.size())<session.ctx) {
-            double temp,p,min_p=0; int k; uint64_t seed;
+            double temp,p,min_p=0; int k; uint64_t seed,b,c;
+            bool hints=false;
             if (number(in,temp) && number(in,p) && number(in,k) && number(in,seed) &&
-                (end(in) || (number(in,min_p) && end(in))) &&
+                (end(in) || (number(in,min_p) && (end(in) ||
+                    (hints=number(in,b) && number(in,c) && end(in) && temp==1 && p==1 && !k && !min_p)))) &&
                 min_p>=0 && min_p<=1 && std::isfinite(temp) && temp>=0 && p>0 && p<=1 && k>=0 && k<=vocab) {
                 if (session.split) session.split->anticipate=temp==1 && p==1 && !k && !min_p;
                 int id=sharp.sample(session,temp,p,k,seed,min_p);
@@ -266,6 +268,8 @@ void serve(Session& session) {
                 std::cout<<"T "<<id;
                 if (report) std::cout<<" "<<(session.draft->attempts-attempts)<<" "<<(session.draft->accepted-accepted);
                 std::cout<<std::endl;
+                session.hint_b=hints ? sampling_detail::uniform(b) : -1;
+                session.hint_c=hints ? sampling_detail::uniform(c) : -1;
                 session.decode(id,topk_detail::supported(temp,p,k,min_p));
                 if (id==session.args_id && !std::exchange(args_saved,true)) session.save();
                 continue;

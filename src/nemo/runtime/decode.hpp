@@ -95,9 +95,9 @@ inline void Session::decode(int id,bool ranked) {
                         return -1;
                     }
                 }
-                draft_head->pair=need_gap;
+                draft_head->pair=need_gap || hint_c>=0;
                 draft->chain(next,pos);
-                g=draft->pick(pos);
+                g=draft_head->forecast(draft->pick(pos),hint_c,false);
                 draft_head->pair=false;
                 do_check=need_gap && draft_head->gap<cutoff;
             } else {
@@ -169,7 +169,9 @@ inline void Session::decode(int id,bool ranked) {
             if (!overlap_reads && !wait([&]{return done>0;})) return;
             // Restart picks run on GPUs 0 and 3, off the target token's path.
             draft_head->restart=true;
-            const int g=draft->predict(previous,id,pos-1);
+            draft_head->pair=hint_b>=0;
+            const int g=draft_head->forecast(draft->predict(previous,id,pos-1),hint_b,true);
+            draft_head->pair=false;
             mark([&]{ b_guess=g; drafted=true; });
             const unsigned char* rows=nullptr;
             if (overlap_reads) {
@@ -196,8 +198,8 @@ inline void Session::decode(int id,bool ranked) {
             if (g>=0) ++semantic->restart;
             else {
                 draft->chain(b_guess,pos);
-                draft_head->pair=need_gap;
-                g=draft->pick(pos);
+                draft_head->pair=need_gap || hint_c>=0;
+                g=draft_head->forecast(draft->pick(pos),hint_c,false);
                 draft_head->pair=false;
                 do_check=need_gap && draft_head->gap<cutoff;
             }
