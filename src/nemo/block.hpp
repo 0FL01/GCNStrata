@@ -41,10 +41,6 @@ __device__ __forceinline__ float blend_with(float x, float u, float keep, float 
 __device__ __forceinline__ float blend(float x, float u, float write, float retain) {
     return blend_with(x, u, fmaf(logistic(-retain), -0.1f, 1.f), logistic(write));
 }
-__device__ __forceinline__ float scaled_blend_with(float x, float u, float keep, float lw, float scale) {
-    const float y = blend_with(x, u, keep, lw);
-    return scale == 1.f ? y : fmaf(scale, y - x, x);
-}
 __global__ void update(float* r, const float* u, const float* write, const float* retain) {
     int i=blockIdx.x*256+threadIdx.x;
     r+=blockIdx.y*wide; u+=blockIdx.y*width;
@@ -133,7 +129,7 @@ struct Block {
     }
     // Single-token path with deferred residual updates: each update is folded
     // into the next norm of the same residual (possibly in the next block).
-    void step(float* r, int pos, hipStream_t s, Fork* fork, Pending& p, const float* scale=nullptr) {
+    void step(float* r, int pos, hipStream_t s, Fork* fork, Pending& p) {
         if (mixer) {
             pending_norm(r,p,mixer->read,mixer->gain,x,moe?sc_read:nullptr,moe?sc_gain:nullptr,shortcut,s);
             const bool early=front && pos>=dsa_detail::top;
@@ -155,8 +151,7 @@ struct Block {
             else if (early) dsa->run_front(x,y,pos,*front,s);
             else dsa->run(x,y,pos,s);
             HIP_OK(hipGetLastError());
-            p={y,nullptr,mixer->write,mixer->retain,scale};
-            if (scale) scale+=3;
+            p={y,nullptr,mixer->write,mixer->retain};
         }
         if (ffn) {
             pending_norm(r,p,ffn->read,ffn->gain,x,nullptr,nullptr,nullptr,s);
@@ -164,11 +159,11 @@ struct Block {
             if (dense) dense->run(x,y,s);
             else { moe->finish(x,y,s,fork->done,false); routed=moe->routed; }
             HIP_OK(hipGetLastError());
-            p={y,routed,ffn->write,ffn->retain,scale};
+            p={y,routed,ffn->write,ffn->retain};
         }
     }
     void run(float* r, int pos, int n, hipStream_t s, Fork* fork, Pending* p=nullptr, const float* scale=nullptr) {
-        if (p && n==1) return step(r,pos,s,fork,*p,scale);
+        if (p && n==1) return step(r,pos,s,fork,*p);
         const bool dual = bool(moe);
         if (dual) wide_norm<true><<<n,256,0,s>>>(r,mixer->read,mixer->gain,x,sc_read,sc_gain,shortcut);
         if (moe && fork) {

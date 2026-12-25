@@ -64,26 +64,21 @@ __global__ void wide_norm(const float* __restrict__ r, const float* __restrict__
 // routed expert row added exactly as add_route does), then the next wide
 // norm(s), in one CTA. Same per-element operations as update + wide_norm.
 struct Pending {
-    const float *u=nullptr, *routed=nullptr, *write=nullptr, *retain=nullptr, *scale=nullptr;
+    const float *u=nullptr, *routed=nullptr, *write=nullptr, *retain=nullptr;
     explicit operator bool() const { return u; }
 };
-template<bool Dual, bool Route, bool Scaled=false>
+template<bool Dual, bool Route>
 __global__ void update_norm(float* __restrict__ r, const float* __restrict__ u, const float* __restrict__ routed,
-                                   const float* __restrict__ write, const float* __restrict__ retain,
-                                   const float* __restrict__ scale,
-                                   const float* __restrict__ read, const float* __restrict__ gain, float* __restrict__ y,
-                                   const float* __restrict__ sc_read, const float* __restrict__ sc_gain,
-                                   float* __restrict__ shortcut) {
+                            const float* __restrict__ write, const float* __restrict__ retain,
+                            const float* __restrict__ read, const float* __restrict__ gain, float* __restrict__ y,
+                            const float* __restrict__ sc_read, const float* __restrict__ sc_gain,
+                            float* __restrict__ shortcut) {
     __shared__ float sums[4], sc_sums[4];
     int tid = threadIdx.x;
     float a[12], b[12], ss=0, sc=0;
-    float keep[3], lw[3], step[3];
+    float keep[3], lw[3];
 #pragma unroll
-    for (int k=0; k<3; ++k) {
-        keep[k]=fmaf(logistic(-retain[k]),-0.1f,1.f);
-        lw[k]=logistic(write[k]);
-        if constexpr(Scaled) step[k]=scale[k];
-    }
+    for (int k=0; k<3; ++k) { keep[k]=fmaf(logistic(-retain[k]),-0.1f,1.f); lw[k]=logistic(write[k]); }
     // Issue every load before the first store (one CTA is latency-bound).
     float lr[12][3], lu[12];
 #pragma unroll
@@ -98,9 +93,9 @@ __global__ void update_norm(float* __restrict__ r, const float* __restrict__ u, 
     for (int j=0; j<12; ++j) {
         int i = j*256+tid;
         float v = lu[j];
-        float x0=Scaled ? scaled_blend_with(lr[j][0],v,keep[0],lw[0],step[0]) : blend_with(lr[j][0],v,keep[0],lw[0]);
-        float x1=Scaled ? scaled_blend_with(lr[j][1],v,keep[1],lw[1],step[1]) : blend_with(lr[j][1],v,keep[1],lw[1]);
-        float x2=Scaled ? scaled_blend_with(lr[j][2],v,keep[2],lw[2],step[2]) : blend_with(lr[j][2],v,keep[2],lw[2]);
+        float x0=blend_with(lr[j][0],v,keep[0],lw[0]);
+        float x1=blend_with(lr[j][1],v,keep[1],lw[1]);
+        float x2=blend_with(lr[j][2],v,keep[2],lw[2]);
         r[i]=x0; r[i+width]=x1; r[i+2*width]=x2;
         a[j] = read[0]*x0+read[1]*x1+read[2]*x2;
         ss += a[j]*a[j];
@@ -134,25 +129,10 @@ __global__ void update_route(float* r, const float* u, const float* routed, cons
     float v=u[i]+routed[i];
     for (int k=0; k<3; ++k) r[k*width+i]=blend(r[k*width+i],v,write[k],retain[k]);
 }
-__global__ void scaled_update_route(float* r, const float* u, const float* routed,
-                                    const float* write, const float* retain, const float* scale) {
-    int i=blockIdx.x*256+threadIdx.x;
-    float v=u[i]+routed[i];
-    for (int k=0; k<3; ++k) {
-        float& x=r[k*width+i];
-        const float y=blend(x,v,write[k],retain[k]);
-        x=scale[k]==1.f ? y : fmaf(scale[k],y-x,x);
-    }
-}
 void flush(float* r, Pending& p, hipStream_t s) {
     if (!p) return;
-    if (p.scale) {
-        if (p.routed) scaled_update_route<<<12,256,0,s>>>(r,p.u,p.routed,p.write,p.retain,p.scale);
-        else scaled_update<<<dim3(12,1),256,0,s>>>(r,p.u,p.write,p.retain,p.scale);
-    } else {
-        if (p.routed) update_route<<<12,256,0,s>>>(r,p.u,p.routed,p.write,p.retain);
-        else update<<<dim3(12,1),256,0,s>>>(r,p.u,p.write,p.retain);
-    }
+    if (p.routed) update_route<<<12,256,0,s>>>(r,p.u,p.routed,p.write,p.retain);
+    else update<<<dim3(12,1),256,0,s>>>(r,p.u,p.write,p.retain);
     p=Pending{};
 }
 // Norm the residual for the next consumer, folding any pending update.
@@ -164,15 +144,9 @@ void pending_norm(float* r, Pending& p, const float* read, const float* gain, fl
         else wide_norm<false><<<1,256,0,s>>>(r,read,gain,y,nullptr,nullptr,nullptr);
         return;
     }
-    if (p.scale) {
-        auto k = dual ? (p.routed ? update_norm<true,true,true> : update_norm<true,false,true>)
-                      : (p.routed ? update_norm<false,true,true> : update_norm<false,false,true>);
-        k<<<1,256,0,s>>>(r,p.u,p.routed,p.write,p.retain,p.scale,read,gain,y,sc_read,sc_gain,shortcut);
-    } else {
-        auto k = dual ? (p.routed ? update_norm<true,true> : update_norm<true,false>)
-                      : (p.routed ? update_norm<false,true> : update_norm<false,false>);
-        k<<<1,256,0,s>>>(r,p.u,p.routed,p.write,p.retain,nullptr,read,gain,y,sc_read,sc_gain,shortcut);
-    }
+    auto k = dual ? (p.routed ? update_norm<true,true> : update_norm<true,false>)
+                  : (p.routed ? update_norm<false,true> : update_norm<false,false>);
+    k<<<1,256,0,s>>>(r,p.u,p.routed,p.write,p.retain,read,gain,y,sc_read,sc_gain,shortcut);
     p=Pending{};
 }
 
