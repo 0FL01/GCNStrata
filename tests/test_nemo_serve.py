@@ -498,6 +498,21 @@ class ServingTests(HttpFixture):
                     self.assertTrue(fields[4].isdigit())
                     self.assertEqual(fields[5:], suffix)
 
+    def test_lite_sampler_is_local_and_overridable(self):
+        def default():
+            return json.load(self.request(path='/props'))['default_generation_settings']['params']['min_p']
+        e = self.server.engine
+        self.assertEqual(default(), 0)
+        with patch.object(e, '_lite', True), patch.object(e, 'sample', return_value=2) as sample:
+            self.assertEqual(default(), .005)
+            for opts, expected in (({}, .005), ({'min_p': 0}, 0), ({'min_p': .02}, .02)):
+                sample.reset_mock()
+                self.assertEqual(self.request(chat(seed=42, **opts)).status, 200)
+                self.assertEqual(sample.call_args.args[4], expected)
+                latest = json.load(self.request(path='/metrics'))['requests'][0]
+                self.assertEqual(latest['sampler'], dict(temperature=1, top_p=1, top_k=0, min_p=expected, forecast=False))
+        self.assertEqual(default(), 0)
+
     def test_non_stream(self):
         body = json.load(self.request(chat(seed=42, tools=TOOLS)))
         self.assertEqual(body['usage']['prompt_tokens_details']['cached_tokens'], 1)

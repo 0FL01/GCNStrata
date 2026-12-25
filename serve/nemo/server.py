@@ -59,6 +59,13 @@ class Server(ThreadingHTTPServer):
         self.stopping = threading.Event()
         super().__init__(address, Handler)
 
+    @property
+    def sampling_defaults(self):
+        # Lite is a pinned native graph (READY), not a public model alias.
+        if self.engine.identity.get('hyperloop') == 'lite':
+            return dict(SAMPLING_DEFAULTS, min_p=0.005)
+        return SAMPLING_DEFAULTS
+
     def health(self):
         # Engine construction waits for READY before the listener is created.
         loaded = self.engine.proc.poll() is None and not self.stopping.is_set()
@@ -154,16 +161,16 @@ def finite_number(value):
     return number
 
 
-def options(req, ctx, size):
+def options(req, ctx, size, defaults=SAMPLING_DEFAULTS):
     require(not ('max_tokens' in req and 'max_completion_tokens' in req), 'conflicting token limits')
     limit = req.get('max_completion_tokens', req.get('max_tokens'))
     if limit is None:
         limit = ctx - size
     require(type(limit) is int and limit > 0, 'expected a positive token limit')
-    temp = SAMPLING_DEFAULTS['temperature'] if req.get('temperature') is None else req['temperature']
-    top_p = SAMPLING_DEFAULTS['top_p'] if req.get('top_p') is None else req['top_p']
-    top_k = req.get('top_k', SAMPLING_DEFAULTS['top_k'])
-    min_p = req.get('min_p', SAMPLING_DEFAULTS['min_p'])
+    temp = defaults['temperature'] if req.get('temperature') is None else req['temperature']
+    top_p = defaults['top_p'] if req.get('top_p') is None else req['top_p']
+    top_k = req.get('top_k', defaults['top_k'])
+    min_p = req.get('min_p', defaults['min_p'])
     seed = req.get('seed')
     require(type(temp) in (int, float) and 0 <= temp <= 2, 'invalid temperature')
     require(type(top_p) in (int, float) and 0 < top_p <= 1, 'invalid top_p')
@@ -262,7 +269,7 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 self.reply({'total_slots': 1, 'model_alias': self.server.model, 'modalities': {'vision': self.server.vision is not None},
                             'default_generation_settings': {'n_ctx': self.server.engine.ctx,
-                                                            'params': {**SAMPLING_DEFAULTS, 'n_predict': -1}}})
+                                                            'params': {**self.server.sampling_defaults, 'n_predict': -1}}})
             elif path == '/metrics':
                 self.reply(self.server.metrics())
             elif path in ('/models', '/v1/models'):
@@ -291,7 +298,7 @@ class Handler(BaseHTTPRequestHandler):
         require(request.get('model', self.server.model) == self.server.model, 'unknown model')
         self.images = [] if self.server.vision else None
         ids = render(self.server.tok, request, self.server.engine.ctx, self.images)
-        settings = options(request, self.server.engine.ctx, len(ids))
+        settings = options(request, self.server.engine.ctx, len(ids), self.server.sampling_defaults)
         self.job_id = 'chatcmpl-' + uuid.uuid4().hex
         self.cancel = threading.Event()
         self.peer = select.poll()
@@ -500,6 +507,9 @@ class Handler(BaseHTTPRequestHandler):
                                       'engine_generated': count, 'output_tokens': count,
                                       'drafts_offered': offered, 'drafts_accepted': accepted,
                                       'reasoning_tokens': output.reasoning_tokens, 'reasoning_recoveries': 0}
+                if engine.identity.get('hyperloop') == 'lite':
+                    self.server.latest['sampler'] = dict(temperature=temp, top_p=top_p, top_k=top_k,
+                                                         min_p=min_p, forecast=hints is not None)
                 if after:
                     self.server.latest['engram'] = {k: v - before[k] for k, v in after.items()}
                 if pulse:
