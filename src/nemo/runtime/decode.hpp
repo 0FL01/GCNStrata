@@ -23,6 +23,9 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
     // Even on a sibling win the rejected primary is not the child's parent.
     const int parent=think_phase();
     const int child=profile!=Profile::Off ? stages[1]->global.model.think.age(parent,id) : 0;
+    // Include the verified A, but never B or C. Engram masking also
+    // covers tools and system prompts, so it cannot identify THINK.
+    const bool thinking=draft->d8 && stages[1]->global.model.think.active(committed_phase()!=0,id);
     const bool hit=tentative>=0 && tentative==id;
     if (tentative>=0 && !std::exchange(observed,false)) draft->observe(hit);
     const int next=tentative2; // in flight at pos+1 (stage 0 done) when hit
@@ -96,7 +99,7 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
                     }
                 }
                 draft_head->pair=need_gap || hint_c>=0;
-                draft->chain(next,pos);
+                draft->chain(next,pos,thinking);
                 g=draft_head->forecast(draft->pick(pos),hint_c,false);
                 draft_head->pair=false;
                 do_check=need_gap && draft_head->gap<cutoff;
@@ -197,7 +200,7 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
             int g=semantic ? semantic->offer(tokens,id,b_guess) : -1;
             if (g>=0) ++semantic->restart;
             else {
-                draft->chain(b_guess,pos);
+                draft->chain(b_guess,pos,thinking);
                 draft_head->pair=need_gap || hint_c>=0;
                 g=draft_head->forecast(draft->pick(pos),hint_c,false);
                 draft_head->pair=false;

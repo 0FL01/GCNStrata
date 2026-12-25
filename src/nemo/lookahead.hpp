@@ -1,3 +1,4 @@
+#include "chain_d8.hpp"
 // The draft device owns the complete MTP layer and the append-only MTP KV.
 // DraftHead has its own streams and scores. Only the tracer hands a row to
 // the unsplit GPU 3 head and copies the full logits back to the host.
@@ -13,6 +14,7 @@ struct Lookahead {
     hipStream_t projection{};
     Layer layer;
     MTP mtp;
+    std::unique_ptr<chain_d8::Banks> d8;
     const QBlock* table;
     static constexpr int blocks=width/32;
     std::vector<QBlock> rows;
@@ -114,7 +116,7 @@ struct Lookahead {
         prepare(hidden,&id,1,s);
         mtp.step(h,e,pos,true,s,side());
     }
-    void chain(int id,int pos) {
+    void chain(int id,int pos,bool thinking) {
         const auto s=lead();
         owner.select();
         HIP_OK(hipMemcpyAsync(h,mtp.x,width*4,hipMemcpyDeviceToDevice,s));
@@ -125,7 +127,12 @@ struct Lookahead {
         std::copy_n(table+size_t(id)*blocks,blocks,second);
         HIP_OK(hipMemcpyAsync(encoded,second,blocks*sizeof(QBlock),hipMemcpyHostToDevice,s));
         unpack_rows<<<width/256,256,0,s>>>(encoded,e);
-        mtp.step(h,e,pos,true,s,side());
+        // After commit the prefix length is pos+1. StateLayout::Rows
+        // (shift=1) stops before pos, including J and RAM copies. On the
+        // next token step/predict/append rewrites pos with the real pair
+        // before DSA attends, even on a hit, copy, sibling or final token.
+        if (d8) (thinking ? d8->think : d8->answer).run(mtp,h,e,pos,s,side());
+        else mtp.step(h,e,pos,true,s,side());
     }
     int pick(int pos) {
         int winner=project(pos);

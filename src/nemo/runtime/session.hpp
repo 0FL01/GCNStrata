@@ -75,6 +75,10 @@ struct Session : CommittedState, SpeculativeSlots {
     PromptAnchors anchors;
     std::unique_ptr<SemanticCopy> semantic;
     explicit Session(Model& m, int cap): ctx(cap), args_id(m.args_token()),inst_end(m.inst_end()),tool_end(m.tool_end()) {
+        const char* d8=std::getenv("NEMO_CHAIN_D8");
+        if (d8 && (!*d8 || !pipe3 || trace || !mi50_plan() || !std::getenv("NEMO_ENGRAM") ||
+                   m.think.open<0 || m.think.close<0 || m.think.tools<0))
+            throw std::runtime_error("NEMO_CHAIN_D8 requires adapter directory, MI50 Engram Pipe3 and THINK controls");
         if (std::getenv("NEMO_ENGRAM") && profile!=Profile::Off)
             throw std::runtime_error("Engram V3 requires profile off");
         if (pipe3 && !m.pieces.empty())
@@ -111,6 +115,7 @@ struct Session : CommittedState, SpeculativeSlots {
             draft=std::make_unique<Lookahead>(m,ctx,owner,*stages[3],draft_head.get());
             // Unsplit Lookahead construction finishes on device 3.
             owner.select();
+            if (d8) draft->d8=std::make_unique<chain_d8::Banks>(draft->layer,d8);
             if (!trace) draft->mtp.work=draft->layer.alloc(tile_rows*3*width);
         }
         if (pipe3) for (int d=0;d<3;++d) stages[d]->ring_init();
@@ -138,6 +143,8 @@ struct Session : CommittedState, SpeculativeSlots {
         }
         std::cerr<<"GD checks="<<checks<<" dis="<<dis<<" wins="<<wins<<" kept="<<kept<<" alt_ms="<<alt_t/std::max(1,wins)<<"\n";
         if (pinned) (void)hipHostFree(pinned);
+        if (time_chain && draft && draft->d8)
+            std::cerr<<"pipe3 d8 answer="<<draft->d8->answer.calls<<" think="<<draft->d8->think.calls<<'\n';
         if (time_chain && rsn) std::cerr<<"pipe3 restart n="<<rsn<<" x: S0 "<<rs[0]/rsn<<" S1 "<<rs[1]/rsn<<" S2 "<<rs[2]/rsn<<" S3 "<<rs[3]/rsn<<" head "<<rs[4]/rsn<<" total "<<rs[5]/rsn<<'\n';
         if (time_chain && p3n) std::cerr<<"pipe3 steady n="<<p3n<<" A: S3 "<<p3[0]/p3n<<" head "<<p3[1]/p3n<<" | B: S1 "<<p3[2]/p3n<<" S2 "<<p3[3]/p3n<<" | C: draft "<<p3[4]/p3n<<" S0 "<<p3[5]/p3n<<" | total "<<p3[6]/p3n<<'\n';
     }
@@ -187,8 +194,8 @@ struct Session : CommittedState, SpeculativeSlots {
     // replace even an equal-length prefix with an interior donor endpoint.
     size_t phase_prefix=0;
     int phase=0;
-    int think_phase() {
-        if(profile==Profile::Off) return 0;
+    int think_phase() { return profile==Profile::Off ? 0 : committed_phase(); }
+    int committed_phase() {
         const auto& ids=stages[1]->global.model.think;
         while(phase_prefix<tokens.size()) phase=ids.age(phase,tokens[phase_prefix++]);
         return phase;

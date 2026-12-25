@@ -73,6 +73,11 @@ struct MTP {
         using namespace mtp_detail;
         pair_norm<<<2,256,0,s>>>(embed, hidden, eg, hg, cat);
         q8(proj, cat, r, 2*width, width, s);
+        finish(pos,predict,s,fork,moe,head_gain);
+    }
+
+    void finish(int pos,bool predict,hipStream_t s,Fork* fork,MoE& experts,const float* output_gain) {
+        using namespace mtp_detail;
         row_norm<<<1,256,0,s>>>(r, attn_gain, x, nullptr);
         if (!predict) return dsa.append(x, pos, s);
 
@@ -87,15 +92,15 @@ struct MTP {
             HIP_OK(hipGetLastError());
             HIP_OK(hipEventRecord(fork->ready, s));
             HIP_OK(hipStreamWaitEvent(fork->stream, fork->ready, 0));
-            moe.route(shortcut, fork->stream);
+            experts.route(shortcut, fork->stream);
             HIP_OK(hipGetLastError());
             HIP_OK(hipEventRecord(fork->done, fork->stream));
         }
         dsa.run(x, y, pos, s);
         row_norm<<<1,256,0,s>>>(y, ffn_gain, x, r);
-        if (fork) moe.finish(x, y, s, fork->done);
-        else moe.run(shortcut, x, y, s);
-        row_norm<<<1,256,0,s>>>(y, head_gain, x, r);
+        if (fork) experts.finish(x, y, s, fork->done);
+        else experts.run(shortcut, x, y, s);
+        row_norm<<<1,256,0,s>>>(y, output_gain, x, r);
     }
 
     void append_batch(const float* hidden, const float* embed, int pos, int n, hipStream_t s) {
