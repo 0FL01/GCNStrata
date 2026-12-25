@@ -2,6 +2,8 @@
 
 ## Active research
 
+**D14 — Native Sparse Decode & Adaptive Speculation**, Dec 25. Four MI50s, MAX, same ordered OFF Fix, H5MX1 and Engram `content-v3` as `d13-eg3.engram` (`54edcf8fb828`), 500K, RAM32, MTP and GPU Vision. T2 is backlogged. Improve useful wall time, not just proposal counts. Preserve generated IDs, target and committed draft digests, including restoration. Measure G32 post-quant routed sparsity and transactions, copy drafts net of MTP and corrected-token scheduling. Do not select on synthetic microprices alone; real Solo and the clean release gates precede deployment.
+
 [D13 — Native gfx906](2026-12-22-nemo-d13.md) · H5MX1 ordered OFF Fix + Engram L1 V3 shipped. Keep Engram fixed on both sides of any subsequent T2 comparison.
 
 [D12](2026-12-21-nemo-d12.md) — [unsteered MI50 plan shipped](../OPERATIONS.md#previous--d12-mi50), steering transfer incomplete. Qualitative reference only, no donor distillation; after [D11 closure](https://github.com/0FL01/GCNStrata/commit/1dc816d3).
