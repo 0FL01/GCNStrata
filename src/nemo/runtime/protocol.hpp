@@ -75,6 +75,17 @@ void serve(Session& session) {
     while (input.line(line,[&]{ram.maintain();})) {
         std::istringstream in(line); std::string cmd; in>>cmd;
         if (cmd=="Q" && end(in)) break;
+        if (state_test && cmd=="PAIR" && loop && loop->dual() && !loop->remaining && pending.empty()) {
+            int index,count;
+            const auto* dir=std::getenv("NEMO_PAIR_DIR");
+            if(!dir || !number(in,index) || index<0 || !number(in,count) || count<=0 || count>8192 || !end(in))
+                throw std::runtime_error("capture request");
+            loop->pairs.open(std::string(dir)+"/"+std::to_string(index)+".f32",std::ios::binary);
+            if(!loop->pairs) throw std::runtime_error("capture path");
+            loop->remaining=count;
+            std::cout<<"PAIR "<<count<<std::endl;
+            continue;
+        }
         if (state_test && cmd=="L" && end(in)) {
             std::cout<<"L "<<(loop?loop->mode:"base")<<' '<<(loop?loop->rows:0)<<' '<<(loop?loop->bridges:0)<<std::endl;
             continue;

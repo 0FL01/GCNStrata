@@ -14,6 +14,22 @@ struct Tail {
     Hyperloop weights;
     float* entry;
     uint64_t rows=0, bridges=0;
+    // Lab-only capture on explicit diagnostic request, never at startup.
+    std::ofstream pairs;
+    int remaining=0;
+    void record(float* row,int n,hipStream_t s) {
+        n=std::min(n,remaining);
+        std::vector<float> buf(2*n*wide);
+        const size_t bytes=size_t(n)*wide*sizeof(float);
+        HIP_OK(hipMemcpyAsync(buf.data(),entry,bytes,hipMemcpyDeviceToHost,s));
+        HIP_OK(hipMemcpyAsync(buf.data()+n*wide,row,bytes,hipMemcpyDeviceToHost,s));
+        HIP_OK(hipStreamSynchronize(s));
+        for(int i=0;i<n;++i) for(int j:{i,i+n})
+            pairs.write(reinterpret_cast<const char*>(buf.data()+j*wide),wide*sizeof(float));
+        remaining-=n;
+        if(!remaining) pairs.close();
+        if(!pairs) throw std::runtime_error("tail capture");
+    }
     explicit Tail(Layer& global,Blocks& blocks,const char* path,const char* kind)
       : mode(kind),weights(global,path),entry(global.alloc(tile_rows*wide)) {
         if(mode!="dual" && mode!="serial" && mode!="scale" && mode!="direct" && mode!="dual-ns")
@@ -58,6 +74,7 @@ struct Tail {
                     }
                     flush(row,p,s);
                 }
+                if(remaining) record(row,stride,s);
                 weights.bridge(entry,row,stride,s);
                 bridges+=stride;
             }
