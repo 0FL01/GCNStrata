@@ -264,3 +264,5 @@ void q8_plane(const void* w, const float* x, float* y, int in, int out, hipStrea
     }
     rows<<<(out+7)/8,256,0,s>>>(q,d,a,y,in/8,out);
 }
+
+#include "bf16_head.hpp"
