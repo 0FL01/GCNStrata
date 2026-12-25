@@ -101,8 +101,7 @@ struct Session : CommittedState, SpeculativeSlots {
         if (stages[0]->tile && std::getenv("NEMO_CHAIN_TIMES"))
             std::cerr<<"d13 embed=1 target_bytes="<<tile_rows*Stage::row_bytes<<"\n";
         if (split_head) split=std::make_unique<SplitHead>(m,stages);
-        // The draft projects over GPUs 0, 1 and 3; GPU 2 runs the target meanwhile.
-        if (split && use_mtp) draft_head=std::make_unique<DraftHead>(m,stages,split.get());
+        if (split && use_mtp) draft_head=std::make_unique<DraftHead>(stages,*split);
         if (use_mtp) {
             auto& owner=*stages[0];
             owner.select();
