@@ -9,6 +9,7 @@ struct MxBank {
     const void* data = nullptr;
     const unsigned char* raw = nullptr;
     unsigned bias = 0;
+    void *extra=nullptr;
     bool tiled = false;
     MxBank() = default;
     MxBank(const void* p) : data(p) {}
@@ -555,7 +556,7 @@ MxBank load_down_tiled(Layer& l, const char* name) {
     }
     if (sum[0] || sum[2] || sum[1] != unsigned(bank_blocks) || sum[3] != unsigned(bank_blocks))
         throw std::runtime_error("MX tiled Down roundtrip failed: " + key);
-    return bank;
+    auto out=bank; out.extra=l.reserve(1024*1024); return out;
 }
 
 __device__ __forceinline__ unsigned select_word(const Words& w, unsigned i) {

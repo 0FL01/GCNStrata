@@ -479,6 +479,7 @@ __global__ void project_rows(const Words* __restrict__ bank, const int* __restri
 } // namespace mx_single
 
 #include "mx_planes.hpp"
+#include "d14_wave.hpp"
 
 void project_pair(const MxBank& up, const MxBank& down, const int* ids, const float* z,
                   Packed* p, float* h, float* rows, int n, hipStream_t s) {
@@ -492,6 +493,15 @@ void project_pair(const MxBank& up, const MxBank& down, const int* ids, const fl
         project<true><<<dim3(hidden/16, picks, n), 128, 0, s>>>(up.data, ids, p, h);
     }
     HIP_OK(hipGetLastError());
+    if(n==1 && down.extra) {
+        auto *input=static_cast<Group*>(down.extra);
+        auto *partial=reinterpret_cast<float2*>(input+picks*128);
+        static_assert(sizeof(Group)*picks*128+sizeof(float2)*60*16*64<1024*1024);
+        squeeze<<<picks*hidden/64,64,0,s>>>(h,input);
+        projected<<<dim3(16,6,picks),256,0,s>>>(static_cast<const Words*>(down.data),down.raw,ids,input,partial,down.bias);
+        reduce_part<<<60,64,0,s>>>(partial,reinterpret_cast<float2*>(rows));
+        HIP_OK(hipGetLastError());return;
+    }
     pack<hidden/32><<<n*picks*hidden/64, 64, 0, s>>>(h, p);
     HIP_OK(hipGetLastError());
     if (down.tiled) launch_down_tiled(down, ids, p, rows, n, s);
