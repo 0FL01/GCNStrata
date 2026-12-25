@@ -5,15 +5,15 @@ using nemo::check;
 using namespace nemo::moe_detail;
 using Panel=ActivationRow<128>;
 
-// A wave issues 8 independent 32B transactions at each quartet. 8 waves
-// own 16 output rows, so transpose only final per-lane sums via LDS.
+// A wave issues 4 independent 64B requests at each quartet. 16 waves
+// own 32 output rows, so transpose only final per-lane sums via LDS.
 template<bool Skip>
 __global__ void column(const unsigned* __restrict__ bank,const unsigned* __restrict__ scale,
                        const Panel* __restrict__ rows,float* y) {
-    const int t=threadIdx.x, k=t/8,r=t%8;
+    const int t=threadIdx.x, k=t/16,r=t%16;
     int tile=blockIdx.x;
-    const Panel& x=rows[tile/48];
-    const unsigned e=scale[tile*512+t];
+    const Panel& x=rows[tile/24];
+    const unsigned e=scale[tile*1024+t];
     float a=0,b=0;
 #pragma unroll
     for(int j=0;j<2;j++) {
@@ -23,7 +23,7 @@ __global__ void column(const unsigned* __restrict__ bank,const unsigned* __restr
         for(int q=0;q<8;q++) {
             unsigned u=x.digit[q/4][col][q%4], v=x.digit[q/4+2][col][q%4];
             if(!Skip || (u|v)) {
-                unsigned w=bank[((tile*2+j)*8+q)*512+t];
+                unsigned w=bank[((tile*2+j)*8+q)*1024+t];
                 unsigned wa=mx_single::unpack(w),wb=mx_single::unpack(w>>4);
                 hi=__builtin_amdgcn_sdot4(wa,u,hi,false);
                 lo=__builtin_amdgcn_sdot4(wa,v,lo,false);
@@ -34,14 +34,14 @@ __global__ void column(const unsigned* __restrict__ bank,const unsigned* __restr
         a+=byte_scale((e>>(j*16))&255)*(0.5f*(float(hi*254+lo)*x.scale[col]));
         b+=byte_scale((e>>(j*16+8))&255)*(0.5f*(float(hi1*254+lo1)*x.scale[col]));
     }
-    __shared__ float2 sum[8][65];sum[r][k]={a,b};__syncthreads();
+    __shared__ float2 sum[16][65];sum[r][k]={a,b};__syncthreads();
     auto s=sum[t/64][t%64];a=mx_single::reduce<64>(s.x);b=mx_single::reduce<64>(s.y);
-    if(!(t%64)) {y[tile*16+t/32]=a;y[tile*16+t/32+1]=b;}
+    if(!(t%64)) {y[tile*32+t/32]=a;y[tile*32+t/32+1]=b;}
 }
 
 __global__ void convert(const Words* bank,unsigned* dst) {
     int i=blockDim.x*blockIdx.x+threadIdx.x;
-    int k=(i/8)%64,r=i%8,q=i/512%8,j=i/4096%2,row=i/8192*16+r*2;
+    int k=(i/16)%64,r=i%16,q=i/1024%8,j=i/8192%2,row=i/16384*32+r*2;
     auto get=[&](int row){return (bank[row*128+j*64+k][q%4]>>(q>=4 ? 4:0))&0x0f0f0f0fu;};
     dst[i]=get(row)|(get(row+1)<<4);
 }
@@ -65,8 +65,8 @@ int main() try {
     auto launch=[&](int mode,int i){
         int b=i*picks;
         if(!mode)launch_planes<false>(bank,ids+b,reinterpret_cast<Packed*>(x+b),y,1,0);
-        else if(mode==1)column<false><<<picks*48,512>>>(alt+b*latent*512,scales+b*latent*32,x+b,y);
-        else column<true><<<picks*48,512>>>(alt+b*latent*512,scales+b*latent*32,x+b,y);
+        else if(mode==1)column<false><<<picks*24,1024>>>(alt+b*latent*512,scales+b*latent*32,x+b,y);
+        else column<true><<<picks*24,1024>>>(alt+b*latent*512,scales+b*latent*32,x+b,y);
     };
     for(int density:{18,9}) {
         for(auto& f:act)f=int(rng()%100)<density?float(rng()%1000)/100.f:0;
