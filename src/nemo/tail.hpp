@@ -33,17 +33,22 @@ struct Tail {
     }
     explicit Tail(Layer& global,Blocks& blocks,const char* path,const char* kind)
       : mode(kind),weights(global,path),entry(global.alloc(tile_rows*wide)) {
-        if(mode!="lite" && mode!="dual" && mode!="serial" && mode!="scale" && mode!="direct" && mode!="dual-ns")
+        if(mode!="lite" && mode!="lite2" && mode!="mean" && mode!="dual" && mode!="serial" && mode!="scale" && mode!="direct" && mode!="dual-ns")
             throw std::runtime_error("unknown Hyperloop mode");
-        if(mode=="lite") {
+        if(mode=="lite" || mode=="lite2" || mode=="mean") {
             auto file=std::getenv("NEMO_LITE_PATH");
             std::ifstream in(file?file:"",std::ios::binary);
             std::array<float,2*wide+1> pack;
             if(!in.read(reinterpret_cast<char*>(pack.data()),sizeof(pack)) || in.peek()!=EOF || in.bad() ||
                !hyperloop::pinned(pack.data(),sizeof(pack),
+                  mode=="lite2" ?
+                  "\x4e\x4e\x17\x21\xc8\x23\xb8\xa4\x7c\xc4\xc9\xe6\xfc\x24\xfd\xb1"
+                  "\x44\x0f\xb9\x41\x75\xd2\x90\x40\xbc\xc7\x58\x96\xd5\x02\xe2\x2d" :
                   "\x04\x40\x92\xa3\xf0\x51\x3c\xc3\x27\x3f\x90\xf5\x9d\xbb\x3b\xfe"
                   "\x09\x41\xda\xc7\x49\xd4\x78\x38\x42\xda\xd8\xa0\xdf\x8c\x1d\xb8"))
                 throw std::runtime_error("invalid lite pack");
+            // Constant-amplitude ablation: preserve the first fit's mean and direction.
+            if(mode=="mean") std::fill_n(pack.data(),wide,0.f);
             lite=global.alloc(pack.size());
             HIP_OK(hipMemcpy(lite,pack.data(),sizeof(pack),hipMemcpyHostToDevice));
         }
