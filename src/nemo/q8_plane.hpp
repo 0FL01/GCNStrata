@@ -124,13 +124,15 @@ __device__ __forceinline__ Stripe fetch_stripe(const Pair* q, const uint32_t* d,
     return p;
 }
 
-template<int N>
+template<int N, bool Indexed=false>
 __device__ __forceinline__ void stream_four_rows(const Pair* __restrict__ q,
         const uint32_t* __restrict__ d, const Inputs* __restrict__ x,
-        float* __restrict__ y, int base) {
+        float* __restrict__ y, int base, const uint16_t* order=nullptr) {
     static_assert(N == 384 || N == 512);
     const int lane = threadIdx.x % 64;
     const int row = base + 4 * __builtin_amdgcn_readfirstlane(threadIdx.x / 64);
+    uint16_t dst[4];
+    if constexpr (Indexed) __builtin_memcpy(dst,order+row,sizeof(dst));
     q += (row/2)*N;
     d += (row/2)*(N/4);
     float acc[4] = {};
@@ -155,7 +157,14 @@ __device__ __forceinline__ void stream_four_rows(const Pair* __restrict__ q,
         if (k + 128 < N) __builtin_amdgcn_sched_barrier(0);
         if (k + 64 < N) current = next;
     }
-    store_tile(acc, y, row, lane);
+    if constexpr (Indexed) {
+#pragma unroll
+        for (int j=0;j<4;++j) acc[j]=reduce_first(acc[j]);
+        if (!lane) {
+#pragma unroll
+            for (int j=0;j<4;++j) y[dst[j]]=acc[j];
+        }
+    } else store_tile(acc, y, row, lane);
 }
 
 template<int N>
