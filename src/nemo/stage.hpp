@@ -107,7 +107,7 @@ struct Stage {
         q8i::workspace(stream); // allocate before any request
         fork=std::make_unique<Fork>();
         r=global.alloc(tile_rows*wide);
-        scratch=global.alloc(scratch_words);
+        global.scratch=scratch=global.alloc(scratch_words);
         auto* buf=global.alloc(tile_rows*wide);
         if (!d) {
             load_embedding(m);
@@ -136,6 +136,7 @@ struct Stage {
     ~Stage() {
         (void)hipSetDevice(device);
         if (tile) (void)hipStreamSynchronize(stream); // also drain failed steps before releasing staging
+        q8i::release_workspace(stream);
         (void)hipStreamDestroy(stream);
     }
     // Pipelined speculation over GDP bank rings (stages 0..2 only).

@@ -771,12 +771,18 @@ struct BasicDSA {
         iw = l.alloc(ih);
         cache = l.cache(row_slots<compressed>);
         index = l.cache(index_stride);
-        partial = l.alloc(heads * (top/tile) * stride);
-        keys = reinterpret_cast<unsigned*>(l.alloc(l.ctx));
-        hist = reinterpret_cast<unsigned*>(l.alloc(256*256));
+        work = l.workspace(work_slots);
+        // A target block consumes scores on its stage stream before the next
+        // block can start. The early side stream touches only Q/K/V and ik;
+        // MoE routing uses private arrays. The draft can overlap the target
+        // on GPU0, so its independent FP16 DSA needs its own decode region.
+        constexpr size_t parts = heads * (top/tile) * stride;
+        const size_t words = parts + l.ctx + 256*256;
+        partial = compressed ? l.workspace(words) : l.alloc(words);
+        keys = reinterpret_cast<unsigned*>(partial + parts);
+        hist = keys + l.ctx;
         state = reinterpret_cast<unsigned*>(l.alloc(2));
         selected = reinterpret_cast<int*>(l.alloc(top));
-        work = l.workspace(work_slots);
     }
 
     template<bool append_only>

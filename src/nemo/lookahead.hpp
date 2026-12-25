@@ -50,6 +50,7 @@ struct Lookahead {
         (void)hipSetDevice(last.device);
         if (projection) (void)hipStreamDestroy(projection);
         (void)hipSetDevice(owner.device);
+        q8i::release_workspace(stream);
         (void)hipStreamDestroy(stream);
         std::cerr<<"mtp_verified="<<attempts<<" accepted="<<accepted<<'\n';
     }

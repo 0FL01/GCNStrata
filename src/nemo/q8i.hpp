@@ -244,8 +244,21 @@ inline unsigned* workspace(hipStream_t s) {
     unsigned* p = nullptr;
     // tile_rows tokens x 12288 inputs: 32 code bytes + one scale per block.
     HIP_OK(hipMalloc(&p, size_t(tile_rows) * (12288 / 32) * 36));
-    workspaces.push_back({s, p});
+    try { workspaces.push_back({s, p}); }
+    catch (...) { (void)hipFree(p); throw; }
     return p;
+}
+
+// Called on the owning device before stream destruction. hipFree drains
+// outstanding work; never leave an entry for a recycled stream handle.
+inline void release_workspace(hipStream_t s) {
+    std::lock_guard<std::mutex> g(workspace_lock);
+    for (auto it=workspaces.begin(); it!=workspaces.end(); ++it) {
+        if (it->stream != s) continue;
+        (void)hipFree(it->ptr);
+        workspaces.erase(it);
+        return;
+    }
 }
 
 template<int T, int K, int W>
