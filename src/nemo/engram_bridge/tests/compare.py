@@ -45,6 +45,11 @@ def check(root, probe):
              [b'\xf7', b'A', b'B', b'C', b'\xf0\x80', b'\x80\x80', b'\xed\xa0\x80', b'\xc0!', b'\xff'],
              [rng.randbytes(rng.randrange(16)) for _ in range(500)],
              [token.content.encode() for token in store.donor_tok.get_added_tokens_decoder().values()]]
+    # Exercise cuts both inside running text and immediately next to
+    # punctuation, repeated whitespace, added tokens and partial UTF-8.
+    cases.append([rng.choice([b'a b c d ', b'++ ', b'  ', b'\r\n', b'\xff ', b'x\0 ',
+                              ' \u0301я'.encode(), ' 文'.encode(), b'0000 ', b'.x ', b'\t 123 ',
+                              '<｜begin▁of▁sentence｜> '.encode()]) for _ in range(1500)])
     commands, expected = [], []
     for case in cases:
         suffix.reset()

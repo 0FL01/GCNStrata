@@ -63,6 +63,21 @@ impl Lookup {
     }
 }
 
+// A boundary proof for the SHA-pinned tokenizer, not general BPE. No
+// normalizer or added token consumes an ASCII space; none of the split
+// expressions can span a graphic ASCII byte and a following space. The
+// separator belongs to the right piece (e.g. " word"). Each such piece
+// yields at least one ID, and the lookup sees only the final four IDs.
+fn lookup_tail(text: &str) -> &str {
+    text.as_bytes()
+        .windows(2)
+        .enumerate()
+        .rev()
+        .filter(|(_, w)| w[0].is_ascii_graphic() && w[1] == b' ')
+        .nth(3)
+        .map_or(text, |(i, _)| &text[i + 1..])
+}
+
 struct Donor {
     tokenizer: Tokenizer,
     lookup: Lookup,
@@ -182,7 +197,7 @@ unsafe extern "C" fn nemo_engram_step(
         };
         let text = next.advance(bytes)?;
         if !rows.is_null() {
-            let encoding = donor.tokenizer.encode_fast(text, false).ok()?;
+            let encoding = donor.tokenizer.encode_fast(lookup_tail(text), false).ok()?;
             // SAFETY: feed supplies 24 writable u32s disjoint from state and donor.
             unsafe { rows.write(donor.lookup.rows(encoding.get_ids())) };
         }
