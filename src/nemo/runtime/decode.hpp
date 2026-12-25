@@ -139,6 +139,10 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
     // With no disk lookups in a masked segment, use the normal restart
     // schedule. Each path still derives its own validity, even across a close.
     const bool overlap_reads=graft && !prefix.masked;
+    // Price the second full draft projection separately: in the masked
+    // path, C's larger head otherwise spills into A's last stage.
+    static const bool early_chain=std::getenv("NEMO_D17_EARLY");
+    const bool early=early_chain && graft && !overlap_reads;
     std::mutex lock;
     std::condition_variable changed;
     int done=int(recover), b_done=0;
@@ -191,7 +195,10 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
         try {
             // Keep the chain off A's critical path. For Engram, overlap it
             // with B's private single-row pass, then fetch C during B.
-            if (!wait([&]{return drafted && (overlap_reads ? done>0 : b_done>0);})) return -1;
+            if (!wait([&]{return drafted && ((overlap_reads || early) ? done>0 : b_done>0);})) return -1;
+            // B's predict() drained the owner stream before publishing
+            // drafted. C must now use the private MTP stream and scratch.
+            if(early) draft->exclusive=false;
             // Fresh B already wrote the committed MTP row. Only the
             // speculative C projection can be elided on restart.
             int g=semantic ? semantic->offer(tokens,id,b_guess) : -1;
@@ -209,6 +216,7 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
                 rows=fetch(pos+2,g);
                 if (!wait([&]{return b_done>0;})) return -1;
             }
+            if(early && !wait([&]{return b_done>0;})) return -1;
             run(0,g,pos+2,true,b_guess,rows);
             return g;
         } catch (...) { mark([&]{ failed=true; }); throw; }
