@@ -60,7 +60,7 @@ void check(hipError_t err, const char* op) {
 struct Span { float* ptr; size_t count; };
 void repack_plane(void*, size_t bytes, size_t in, size_t out);
 constexpr int tile_rows=256; // capacity, not the diagnostic micro-batch override
-constexpr size_t scratch_words = 32000000;
+constexpr size_t scratch_words = size_t(25) << 20; // 100 MiB (MXFP4 staging needs ~99.0 MiB)
 #include "q8i.hpp"
 struct Layer {
     Model& model;
