@@ -2,7 +2,7 @@
 
 ## Active research
 
-**D14 — Native Sparse Decode & Adaptive Speculation**, Dec 25. Four MI50s, MAX, same ordered OFF Fix, H5MX1 and Engram `content-v3` as `d13-eg3.engram` (`54edcf8fb828`), 500K, RAM32, MTP and GPU Vision. T2 is backlogged. Improve useful wall time, not just proposal counts. Preserve generated IDs, target and committed draft digests, including restoration. Measure G32 post-quant routed sparsity and transactions, copy drafts net of MTP and corrected-token scheduling. Do not select on synthetic microprices alone; real Solo and the clean release gates precede deployment.
+**D14 — Native Sparse Decode & Adaptive Speculation**, shipped Dec 25. [Four MI50s, MAX, exact target and draft replay](https://github.com/0FL01/strata-mi50-lain/blob/8ed3722403cfe02ba830e3014ebfd5dbcd5e0725/artifacts/nemo-d14-20261225/README.md). Forecast, normalized copy and masked restart overlap shipped on H5MX1 + Engram `content-v3`; sparse Down lost on latency or prefill and stays on research refs. Compare new candidates with the deployed Engram engine. T2 remains backlogged.
 
 [D13 — Native gfx906](2026-12-22-nemo-d13.md) · H5MX1 ordered OFF Fix + Engram L1 V3 shipped. Keep Engram fixed on both sides of any subsequent T2 comparison.
 
@@ -10,7 +10,7 @@
 
 ## Nemo baseline
 
-[D10 — NemoChonk Nano on four gfx906](2026-12-20-nemo-d10.md) is complete. D11 recurrence is a separate research branch, not a release. Consult the [ledger](ledger.md) before repeating experiments. [Production and rollback](../OPERATIONS.md) track deployments separately: the 2026-12-25 snapshot is `d13-eg3.engram` on unmodified H5, with the matched `d13-eg3.off` as recovery.
+[D10 — NemoChonk Nano on four gfx906](2026-12-20-nemo-d10.md) is complete. D11 recurrence is a separate research branch, not a release. Consult the [ledger](ledger.md) before repeating experiments. [Production and rollback](../OPERATIONS.md) track deployments separately: the 2026-12-25 snapshot is `d13-d14rc1.engram` on unmodified H5, with the matched `d13-d14rc1.off` as recovery.
 
 ## Nemo history
 

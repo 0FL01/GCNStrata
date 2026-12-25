@@ -4,9 +4,11 @@ GCNStrata runs **Mistral 5 NemoChonk Nano 95B-A7B** on four AMD Instinct MI50 GP
 
 Start with [Nemo architecture, gates and results](docs/goals/2026-12-17-nemo-gfx906.md), [HTTP API](serve/nemo/README.md), [D10 graph and qualification](docs/goals/2026-12-20-nemo-d10.md) and [decision ledger](docs/goals/ledger.md). [Swift Qwen4 35B-A3B Horizon61](docs/goals/2026-12-16-flow61.md) is the separate multimodal fallback. Check [deployment and rollback](docs/OPERATIONS.md) against the host; a source revision alone does not identify the running service.
 
-**amude snapshot, 2026-12-25 08:20 UTC:** [D13 H5MX1 + Engram L1 V3](docs/OPERATIONS.md#current-production), ordered DSA, `content-v3`, no steering (`profile=off`), `decode_plan=mi50`, 500K, MTP, 32768 MiB RAM cache and Pixtral GPU. [Live receipt](https://github.com/0FL01/strata-mi50-lain/blob/95b8d0566693d818f4571adb990e2e00c7143083/artifacts/nemo-d13-20261222/eg3-production.json).
+**amude snapshot, 2026-12-25 10:44 UTC:** [D14 H5MX1 + Engram L1 V3](docs/OPERATIONS.md#current-production), ordered DSA, `content-v3`, no steering (`profile=off`), `decode_plan=mi50`, 500K, MTP, 32768 MiB RAM cache and Pixtral GPU. [Live receipt](https://github.com/0FL01/strata-mi50-lain/blob/8ed3722403cfe02ba830e3014ebfd5dbcd5e0725/artifacts/nemo-d14-20261225/production.json).
 
 ## NemoChonk Nano H5 on 4× MI50
+
+[D13 → D14 adaptive speculation](https://github.com/0FL01/strata-mi50-lain/blob/8ed3722403cfe02ba830e3014ebfd5dbcd5e0725/artifacts/nemo-d14-20261225/README.md): both engines use Engram. Identical MAX responses at 4999 input and 1024 generated tokens: **171.63 → 175.94 IDs/s** on the deployed builds. The two free OpenCode Solo projects passed on both versions but total client time rose 7.2% on different histories. No general TTCR gain established.
 
 [D12 → D13 H5MX1](https://github.com/0FL01/strata-mi50-lain/blob/master/artifacts/nemo-d13-20261222/README.md): 2787 MiB less HBM across four cards with the same GGUF. On matched MAX continuations, 170.72 → 171.82 IDs/s at 8192 inputs and 145.35 → 145.52 at 90112. A trace of 14 short edits (+16…192 tokens) took 17.5% less time. These are native measurements, not end-to-end speedups.
 

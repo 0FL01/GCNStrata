@@ -4,9 +4,11 @@ Installed control plane on amude: `/home/radneon/strata/stratactl`. Source main 
 
 ## Current production
 
-**amude snapshot — 2026-12-25 08:20 UTC: [D13 OFF Fix + Engram L1 V3](https://github.com/0FL01/strata-mi50-lain/blob/95b8d0566693d818f4571adb990e2e00c7143083/artifacts/nemo-d13-20261222/eg3-production.json)**. `d13-eg3.engram`, source `bffaa11b`, ELF `54edcf8fb828…`. H5MX1 ordered DSA, MI50, 500K, MTP, RAM 32768 MiB, Pixtral GPU. `profile=off` means no steering. Check the Engram manifest `54b3559a…` and `content-v3` separately in live status. Authenticated MAX, warm reuse, MTP, tools, GPU Vision and nonzero writes passed. Preserve the read-only H5 and the L1 package.
+**amude snapshot — 2026-12-25 10:44 UTC: [D14 adaptive speculation + Engram L1 V3](https://github.com/0FL01/strata-mi50-lain/blob/8ed3722403cfe02ba830e3014ebfd5dbcd5e0725/artifacts/nemo-d14-20261225/production.json)**. `d13-d14rc1.engram`, source `19223760`, ELF `aba0f5311142…`. H5MX1 ordered DSA, MI50, 500K, MTP, RAM 32768 MiB, Pixtral GPU. `profile=off` means no steering. Check the Engram manifest `54b3559a…` and `content-v3` separately in live status. Authenticated MAX, warm reuse, MTP, tools, GPU Vision and nonzero writes passed. Preserve the read-only H5 and the L1 package.
 
-The [guarded procedure](https://github.com/0FL01/strata-mi50-lain/blob/master/docs/RUNBOOK.md#h5mx1-переход-между-релизами) selected and verified `d13-eg3.off` first. To disable the graft after preflight, require that exact `previous_release` and use `./stratactl lab rollback d13-eg3.off`. Same ELF, different pinned config; no demonstration rollback.
+The [guarded procedure](https://github.com/0FL01/strata-mi50-lain/blob/master/docs/RUNBOOK.md#h5mx1-переход-между-релизами) selected and verified `d13-d14rc1.off` first. To disable the graft after preflight, require that exact `previous_release` and use `./stratactl lab rollback d13-d14rc1.off`. Same ELF, different pinned config; no demonstration rollback.
+
+Keep the [serving adapter and engine](../serve/nemo/README.md#d14-speculative-execution) together. The catalog key retains the `d13-` H5MX1 family prefix. The [previous Engram release](https://github.com/0FL01/strata-mi50-lain/blob/95b8d0566693d818f4571adb990e2e00c7143083/artifacts/nemo-d13-20261222/eg3-production.json) was `d13-eg3.engram` (`bffaa11b`), not the guard's current rollback target.
 
 ### Previous — D13 ordered OFF Fix
 
