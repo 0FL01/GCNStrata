@@ -221,8 +221,19 @@ for line in sys.stdin:
         from serve.nemo.engine import BRIDGE_SHA256, PREDICTOR_SHA256
         pins = f' {BRIDGE_SHA256} {PREDICTOR_SHA256}'
         active = self.start_engine(suffix=' lite' + pins)
-        self.assertEqual(active.identity, dict(self.start_engine().identity, hyperloop='lite',
+        baseline = self.start_engine()
+        self.assertEqual(active.identity, dict(baseline.identity, hyperloop='lite',
                                               bridge_sha256=BRIDGE_SHA256, predictor_sha256=PREDICTOR_SHA256))
+        raw = bytes(range(32))
+        domain = f'nemo:off:{H5_SHA256}:engram:content-v3:{self.digest}'.encode('ascii')
+        for engine, suffix in ((baseline, b''), (active, f':lite:{BRIDGE_SHA256}:{PREDICTOR_SHA256}'.encode('ascii'))):
+            with patch.object(engine, '_round_trip', wraps=engine._round_trip) as ipc:
+                self.assertTrue(engine.bind_space(raw))
+                self.assertFalse(engine.bind_space(raw))
+                expected = hashlib.sha256(domain + suffix + raw).hexdigest().encode('ascii')
+                ipc.assert_called_once()
+                self.assertEqual(ipc.call_args.args[0], b'N ' + expected + b'\n')
+        self.assertNotEqual(baseline._space, active._space)
         for suffix in (' dual' + pins, ' lite ' + BRIDGE_SHA256, ' lite ' + '0'*64 + ' ' + PREDICTOR_SHA256,
                        ' lite ' + BRIDGE_SHA256 + ' ' + '0'*64):
             with self.subTest(suffix=suffix), self.assertRaises(service.EngineError):
