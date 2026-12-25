@@ -78,13 +78,15 @@ struct Tail {
                 weights.bridge(entry,row,stride,s);
                 bridges+=stride;
             }
+            Pending p;
             int sub=0;
             for(int i=first-cuts[3];i<int(blocks.size());++i) {
                 auto& b=*blocks[i]; bind(b,true);
                 const float* scale=mode=="dual-ns"?nullptr:weights.scales+3*sub;
-                b.run(row,pos+t,stride,s,side,nullptr,scale);
+                b.run(row,pos+t,stride,s,side,side?&p:nullptr,scale);
                 sub+=int(bool(b.mixer))+int(bool(b.ffn));
             }
+            flush(row,p,s);
             rows+=stride;
         }
         HIP_OK(hipGetLastError());
