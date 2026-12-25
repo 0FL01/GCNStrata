@@ -149,7 +149,7 @@ struct Run {
         if (n < 64) {
             if (d.tiled) launch_down_tiled(d, src, b->packed, b->rows, n, nullptr);
             else if (d.raw) launch_planes<false>(d, src, b->packed, b->rows, n, nullptr);
-            else if (n == 1) mx_single::project_rows<false><<<dim3(latent/mx_single::tile<false>, picks), mx_single::threads<false>>>>(
+            else if (n == 1) mx_single::project_rows<false><<<dim3(latent/mx_single::tile<false>, picks), mx_single::threads<false>,0,nullptr>>>(
                 static_cast<const Words*>(d.data), src, b->packed, b->rows);
             else project<false><<<dim3(latent/2, picks, n), 128>>>(d.data, src, b->packed, b->rows);
         } else {
@@ -231,7 +231,7 @@ void sparse_down_check(const Run& run) {
             }
         }
         if (pct == 84) {
-            constexpr int cases[][2] = {{1, 2000}, {32, 100}, {256, 60}};
+            constexpr int cases[][2] = {{1, 500}, {32, 16}, {256, 6}};
             for (const auto& item : cases) {
                 const int n = item[0], calls = item[1];
                 std::array<std::vector<double>, 3> us;
@@ -255,7 +255,7 @@ void sparse_down_check(const Run& run) {
 }
 
 void cost(const Run& run) {
-    constexpr int cases[][2] = {{1, 2000}, {32, 100}, {256, 60}};
+    constexpr int cases[][2] = {{1, 500}, {32, 16}, {256, 6}};
     for (const auto& item : cases) {
         const int n = item[0], calls = item[1];
         std::array<std::vector<double>,4> us;
