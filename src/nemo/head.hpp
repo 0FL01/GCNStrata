@@ -234,6 +234,11 @@ template<int Size> __global__ void finish_pair(const float* raw,const Best* part
 }
 }
 struct DraftHead {
+#ifdef NEMO_FORECAST_PROBE
+    struct Pair { int first, second; float gap; };
+    std::vector<Pair> forecast;
+    bool observe_pair=false;
+#endif
     float gap=0;
     bool pair=false;
     static constexpr int lexical=131072; // steady proposals score this many IDs
@@ -334,6 +339,9 @@ struct DraftHead {
     int project(const float* hidden, hipStream_t source) {
         HIP_OK(hipMemcpyAsync(pinned,hidden,width*4,hipMemcpyDeviceToHost,source));
         HIP_OK(hipStreamSynchronize(source));
+#ifdef NEMO_FORECAST_PROBE
+        if (observe_pair) pair=true;
+#endif
         const bool full=restart || foreign>0;
         const int n=full ? count[0] : small;
         constexpr int order[parts]={0,3,1,2}; // host parts load their input first
@@ -381,6 +389,16 @@ struct DraftHead {
             int k=2*winner+1;
             for(int j=0;j<parts;++j) if(j!=winner && (best[2*j].score>best[k].score || (best[2*j].score==best[k].score && 2*j<k))) k=2*j;
             gap=best[2*winner].score-best[k].score;
+#ifdef NEMO_FORECAST_PROBE
+            if (observe_pair) {
+                auto id=[&](int slot) {
+                    const int index=slot/2*n+best[slot].id;
+                    return full ? index : lex.at(index);
+                };
+                forecast.push_back({id(2*winner),id(k),gap});
+                pair=false;
+            }
+#endif
         }
         if (!full) return lex[size_t(winner)*small+best[2*winner].id];
         return first[winner]+best[2*winner].id;
