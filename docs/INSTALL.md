@@ -89,3 +89,11 @@ Use meaningful [host and runtime checks](TEST_REQUESTS.md). `STRATA_BUILD_TESTS=
 For `expert_parity` / `pool_test`, generate deterministic fixtures with `tools/make_cpu_expert_fixture.py` in a temporary directory, pass the explicit file, and remove it after the check. Do not assume model-weight fixtures exist in a clean checkout.
 
 The [evidence catalog](EVIDENCE.md) records the cleanup build and test evidence. The [goal](goals/2026-12-09-qwen4-decode-frontier-gfx906.md) separately records completed and pending release gates.
+
+### Compiled Hyperloop (D15 dual candidate)
+
+Default builds do **not** enable recurrence. For this different numerical target use the [aiueo52 checkpoint at `5b5cb14d`](https://huggingface.co/aiueo52/Mistral-5-Nano-hyperburst/tree/5b5cb14daeae3b65f268b19b687066044660c0d8), `hyperloop/loop_bridge.safetensors` (SHA-256 `68bb3af115f267b5b52b15a65757abd4de91806c0d54a1351b192a0be265ef12`) and its top-level `LICENSE.md` in one directory. The [Mistral 5 Ecosystem Open-Weight License](https://huggingface.co/aiueo52/Mistral-5-Nano-hyperburst/blob/5b5cb14daeae3b65f268b19b687066044660c0d8/LICENSE.md) applies to the model. The release executable contains adapter bytes and attribution; it is not a weights-free build. Do not commit the files or executable.
+
+Add `-DSTRATA_NEMO_HYPERLOOP:FILEPATH=/absolute/path/loop_bridge.safetensors` to the standalone Linux HIP configure command. On amude the matching builder takes `tools/lab/push-build NAME --hyperloop` and reads the two files from `~/strata-rd/exp/nemo-d15/scratch/`. Rebuilds require those files; the service does not. This build requires the H5MX1 `off` profile, `mi50` plan and Engram content-v3; no environment switch changes depth. Require `hyperloop=dual`, `bridge_sha256` and the normal Engram identity in readiness and health. A single-pass fallback is a different release, not a server-side override.
+
+The last eight sublayers (MC 38–43) execute twice on GPU3. Histories are independent, including during chunked prefill and RAM restore. This differs from a decoder that overwrites first-pass state with second-pass state for each token. Rebuild caches on changing the target. [Measurements and limitations](https://github.com/0FL01/strata-mi50-lain/tree/667364b/artifacts/nemo-d15-20261225).
