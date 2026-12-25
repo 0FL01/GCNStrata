@@ -75,6 +75,31 @@ void serve(Session& session) {
     while (input.line(line,[&]{ram.maintain();})) {
         std::istringstream in(line); std::string cmd; in>>cmd;
         if (session.head_pairs && cmd!="H") session.head_pairs.reset();
+        // Re-score a proposed hidden on the actual device head, including
+        // lexical ordering and runner-up ties. Only on reset, never in-session.
+        if (state_test && cmd=="HEVAL" && session.draft_head && !prompt_ready &&
+            !session.tokens.size() && pending.empty() && session.stages[0]->graft && std::getenv("NEMO_HEAD_DIR")) {
+            int full;
+            std::string hex;
+            auto& head=*session.draft_head;
+            if(!number(in,full) || (full!=0 && full!=1) || !(in>>hex) || !end(in) ||
+               hex.size()!=width*8 || head.restart || head.pair) throw std::runtime_error("invalid head replay");
+            auto nibble=[](char c) {
+                if(c>='0' && c<='9') return c-'0';
+                if(c>='a' && c<='f') return c-'a'+10;
+                throw std::runtime_error("bad head hex");
+            };
+            auto* p=reinterpret_cast<unsigned char*>(head.pinned);
+            for(int i=0;i<width*4;++i) p[i]=16*nibble(hex[2*i])+nibble(hex[2*i+1]);
+            for(int i=0;i<width;++i) if(!std::isfinite(head.pinned[i])) throw std::runtime_error("bad head input");
+            head.pair=true;
+            int first=head.project_pinned(full);
+            head.pair=false;
+            uint32_t bits;
+            std::memcpy(&bits,&head.gap,sizeof(bits));
+            std::cout<<"HEAD "<<first<<' '<<head.runner<<' '<<bits<<std::endl;
+            continue;
+        }
         if (state_test && cmd=="HEAD" && prompt_ready && pending.empty() && session.pipe3 &&
             session.stages[0]->graft && session.tentative<0) {
             int index;
