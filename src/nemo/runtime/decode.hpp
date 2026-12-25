@@ -27,8 +27,9 @@ inline void Session::decode(int id,bool ranked) {
     if (tentative>=0 && !std::exchange(observed,false)) draft->observe(hit);
     const int next=tentative2; // in flight at pos+1 (stage 0 done) when hit
     const bool recover=sibling>=0 && sibling==id && pos+2<ctx;
-    const bool check=check_next && pos>=long_gate;
-    const bool need_gap=pos+1>=long_gate;
+    static const bool early=std::getenv("D14_EARLY")!=nullptr;
+    const bool check=check_next && (early || pos>=long_gate);
+    const bool need_gap=early || pos+1>=long_gate;
     resolve(pos,hit,recover);
     auto* host=ranked ? reinterpret_cast<top_detail::Best*>(cdf_host) : nullptr;
     int projected=-1;
@@ -51,7 +52,7 @@ inline void Session::decode(int id,bool ranked) {
     };
     const bool speculate=pos+2<ctx;
     bool do_check=false;
-    draft->exclusive=(hit && speculate && next>=0) || !graft || prefix.masked;
+    draft->exclusive=!hit && (!graft || prefix.masked);
     if (hit && speculate && next>=0) {
         // Steady: A = id finishes; B = next crosses stages 1..2; C is drafted
         // from hidden[pos-1], id and B, and enters stage 0.
@@ -68,6 +69,10 @@ inline void Session::decode(int id,bool ranked) {
             // Only the real pair at row pos-1 survives. The next cycle
             // writes row pos with the verified pair on either hit or miss.
             int g=ac_copy(id,next);
+            if (g<0 && semantic && !check) {
+                g=semantic->offer(tokens,id,next);
+                if (g>=0) ++semantic->steady;
+            }
             if (g<0) {
                 draft->step(previous,id,pos-1);
                 if(check){
@@ -185,11 +190,17 @@ inline void Session::decode(int id,bool ranked) {
             // Keep the chain off A's critical path. For Engram, overlap it
             // with B's private single-row pass, then fetch C during B.
             if (!wait([&]{return drafted && (overlap_reads ? done>0 : b_done>0);})) return -1;
-            draft->chain(b_guess,pos);
-            draft_head->pair=need_gap;
-            const int g=draft->pick(pos);
-            draft_head->pair=false;
-            do_check=need_gap && draft_head->gap<cutoff;
+            // Fresh B already wrote the committed MTP row. Only the
+            // speculative C projection can be elided on restart.
+            int g=semantic ? semantic->offer(tokens,id,b_guess) : -1;
+            if (g>=0) ++semantic->restart;
+            else {
+                draft->chain(b_guess,pos);
+                draft_head->pair=need_gap;
+                g=draft->pick(pos);
+                draft_head->pair=false;
+                do_check=need_gap && draft_head->gap<cutoff;
+            }
             const unsigned char* rows=nullptr;
             if (overlap_reads) {
                 if (!wait([&]{return b_read;})) return -1;

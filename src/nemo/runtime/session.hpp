@@ -1,5 +1,6 @@
 #pragma once
 #include "../graph.hpp"
+#include "semantic_copy.hpp"
 #include <fstream>
 namespace nemo {
 #include "../pinned_alloc.hpp"
@@ -72,9 +73,14 @@ struct Session : CommittedState, SpeculativeSlots {
     int args_id=-1,inst_end=-1,tool_end=-1;
     int early_anchor=0;
     PromptAnchors anchors;
+    std::unique_ptr<SemanticCopy> semantic;
     explicit Session(Model& m, int cap): ctx(cap), args_id(m.args_token()),inst_end(m.inst_end()),tool_end(m.tool_end()) {
         if (std::getenv("NEMO_ENGRAM") && profile!=Profile::Off)
             throw std::runtime_error("Engram V3 requires profile off");
+        if (auto* flag=std::getenv("NEMO_SEMANTIC_COPY")) {
+            if (std::string_view(flag)!="1") throw std::runtime_error("expected NEMO_SEMANTIC_COPY=1");
+            if (pipe3) semantic=std::make_unique<SemanticCopy>(m.pieces,inst_end,tool_end,args_id);
+        }
         if (std::getenv("NEMO_CHUNK")) chunk=std::stoi(std::getenv("NEMO_CHUNK"));
         if (chunk<1 || chunk>16384) throw std::runtime_error("invalid NEMO_CHUNK");
         if (std::getenv("NEMO_MICRO")) micro=std::stoi(std::getenv("NEMO_MICRO"));
@@ -199,6 +205,7 @@ struct Session : CommittedState, SpeculativeSlots {
         return suffix;
     }
     void discard() {
+        if (semantic) semantic->discard();
         suffix={}; suffix_prefix=0;
         phase_prefix=0;
         phase=0;
@@ -279,6 +286,7 @@ struct Session : CommittedState, SpeculativeSlots {
             if (tokens.size()%16384==0 || (anchor!=anchors.end() && *anchor==pos+n)) save();
         }
         if (tokens.size()<ids.size()) return false;
+        if (semantic) semantic->sync(tokens);
         if (pipe3 && tokens.size()>=long_gate) (void)ac_copy(-1,-1);
         save();
         return true;
