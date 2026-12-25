@@ -89,3 +89,11 @@ Use meaningful [host and runtime checks](TEST_REQUESTS.md). `STRATA_BUILD_TESTS=
 For `expert_parity` / `pool_test`, generate deterministic fixtures with `tools/make_cpu_expert_fixture.py` in a temporary directory, pass the explicit file, and remove it after the check. Do not assume model-weight fixtures exist in a clean checkout.
 
 The [evidence catalog](EVIDENCE.md) records the cleanup build and test evidence. The [goal](goals/2026-12-09-qwen4-decode-frontier-gfx906.md) separately records completed and pending release gates.
+
+### Compiled Hyperloop Lite (D15 single-pass candidate)
+
+Lite predicts a correction to the input of MC block 38 from the three normalized entry streams. It does **not** execute the tail twice. It uses the original 24 residual scales on sublayers 64–71, D14 placement and ordinary single-pass state. Default builds do not enable this target.
+
+Use the [pinned aiueo52 revision](https://huggingface.co/aiueo52/Mistral-5-Nano-hyperburst/tree/5b5cb14daeae3b65f268b19b687066044660c0d8) `hyperloop/loop_bridge.safetensors` (SHA-256 `68bb3af115f267b5b52b15a65757abd4de91806c0d54a1351b192a0be265ef12`), its top-level `LICENSE.md`, and the separately fitted `lite1.f32` (`044092a3f0513cc3273f90f59dbb3bfe0941dac749d4783842dad8a0df8c1db8`) in one directory. See the [fit recipe and four-MI50 measurements](https://github.com/0FL01/strata-mi50-lain/tree/667364b/artifacts/nemo-d15-20261225). The model is subject to the [Mistral 5 Ecosystem Open-Weight License](https://huggingface.co/aiueo52/Mistral-5-Nano-hyperburst/blob/5b5cb14daeae3b65f268b19b687066044660c0d8/LICENSE.md); the binary includes weights and the attribution. Never commit model files or built executables.
+
+Add `-DSTRATA_NEMO_HYPERLOOP_LITE:FILEPATH=/absolute/path/loop_bridge.safetensors` to the standalone Linux HIP configure command. On amude use `tools/lab/push-build NAME --hyperloop-lite` with the matching builder and the three files under `~/strata-rd/exp/nemo-d15/scratch/`. Rebuilds require those files; service does not. This artifact requires the H5MX1 `off` profile, `mi50` plan and Engram content-v3. Confirm `hyperloop=lite`, `bridge_sha256`, `predictor_sha256` and the Engram identity on the live service. Do not mix histories across graphs or enable via lab environment variables.
