@@ -51,6 +51,7 @@ inline void Session::decode(int id,bool ranked) {
     };
     const bool speculate=pos+2<ctx;
     bool do_check=false;
+    draft->exclusive=(hit && speculate && next>=0) || !graft || prefix.masked;
     if (hit && speculate && next>=0) {
         // Steady: A = id finishes; B = next crosses stages 1..2; C is drafted
         // from hidden[pos-1], id and B, and enters stage 0.

@@ -62,7 +62,6 @@ struct Residual {
 #include "gdp.hpp"
 #include "dsa.hpp"
 #include "moe.hpp"
-#include "mtp.hpp"
 
 #include "diagnostics/trace.hpp"
 // The shortcut has no dependency on the current mixer. Its source
@@ -83,6 +82,8 @@ struct Fork {
         (void)hipEventDestroy(done);
     }
 };
+
+#include "mtp.hpp"
 
 struct Block {
     int idx;
