@@ -4,6 +4,10 @@ Installed control plane on amude: `/home/radneon/strata/stratactl`. Source main 
 
 ## Current production
 
+**amude snapshot — 2026-12-25 02:55 UTC: [ordered OFF Fix](https://github.com/0FL01/strata-mi50-lain/blob/647f1e9/artifacts/nemo-d13-20261222/eg1-off-production.json)**. Verified selection `d13-eg1.off`, source `e4c833f2`, ELF `a95d203d754a…`, H5MX1 off/mi50, 500K, MTP, RAM 32768 MiB, Pixtral GPU. This is a no-graft LKG, not approval of the all-text experiment. Use the [guarded lifecycle](https://github.com/0FL01/strata-mi50-lain/blob/master/docs/RUNBOOK.md), not a direct Compose edit.
+
+### Previous — D13 initial H5MX1
+
 **amude snapshot — 2026-12-22 18:00 UTC: [D13 H5MX1](goals/2026-12-22-nemo-d13.md)**. [Deployment](https://github.com/0FL01/strata-mi50-lain/blob/master/artifacts/nemo-d13-20261222/mi50-production.json) · [public runtime](https://huggingface.co/MECHUK/NemoChonk-Nano-95B-A7B-Heretic-MC-GGUF/tree/ee438d1bf0be277be08d2c920dcf6c5fb1811798/d13) · [matched evidence](https://github.com/0FL01/strata-mi50-lain/blob/master/artifacts/nemo-d13-20261222/README.md).
 
 - `nemo-mc-heretic-h5-fff9c2559117-566fbe1a0cb1-d13-off`, source `566fbe1a`, ELF `fff9c25591179df80a5d94b6f1b153b63bfa5980ce9d89cef7a690e9bc7bd23a`. Unchanged H5 GGUF, 500K, MTP, RAM 32768 MiB, Pixtral GPU. `profile=off`, `decode_plan=mi50`; require `weight_layout=h5mx1` in health and LKG. The JSON digest alone does not distinguish D12 and D13. Never carry snapshots over.
