@@ -173,6 +173,18 @@ void serve(Session& session) {
             std::cout<<"OK 0"<<std::endl;
             continue;
         }
+        // Teacher-forced lab readout, only at the saved tip of a completed P.
+        // Unlike a sampled continuation this already has materialized scores.
+        if (state_test && cmd=="TLOG" && end(in) && prompt_ready && pending.empty() &&
+            !session.tokens.empty() && ram.completed==int(session.tokens.size()) &&
+            session.device_winner==-1 && session.profile==Profile::Off) {
+            static_assert(sizeof(float)==4 && vocab==262144);
+            std::cout.write("D13LOG01",8);
+            std::cout.write(reinterpret_cast<const char*>(session.scores.data()),vocab*4);
+            std::cout.flush();
+            if (!std::cout) throw std::runtime_error("D13 logits frame");
+            continue;
+        }
         if (state_test && cmd=="D" && end(in) && pending.empty() && !session.tokens.empty()) {
             std::cout<<session.state_digest()<<std::endl;
             continue;
@@ -260,15 +272,18 @@ void serve(Session& session) {
         // H is the unit sampler plus two proposal-only lookahead seeds. They
         // are request-local, never restored or consumed by the target sampler.
         const bool hints=cmd=="H" && session.stages[0]->graft;
-        if ((cmd=="S" || hints) && prompt_ready && !session.tokens.empty() && int(session.tokens.size())<session.ctx) {
+        const bool forced=state_test && cmd=="TS";
+        if ((cmd=="S" || hints || forced) && prompt_ready && !session.tokens.empty() && int(session.tokens.size())<session.ctx) {
             double temp=1,p=1,min_p=0; int k=0; uint64_t seed,b,c;
-            const bool valid=hints ? number(in,seed) && number(in,b) && number(in,c) && end(in)
+            int replay=-1;
+            const bool valid=forced ? number(in,replay) && replay>=0 && replay<vocab && number(in,seed) && number(in,min_p) && min_p==.005 && end(in) : hints ? number(in,seed) && number(in,b) && number(in,c) && end(in)
                 : number(in,temp) && number(in,p) && number(in,k) && number(in,seed) &&
                   (end(in) || (number(in,min_p) && end(in))) && min_p>=0 && min_p<=1 &&
                   std::isfinite(temp) && temp>=0 && p>0 && p<=1 && k>=0 && k<=vocab;
             if (valid) {
                 if (session.split) session.split->anticipate=temp==1 && p==1 && !k && !min_p;
                 int id=sharp.sample(session,temp,p,k,seed,min_p);
+                if(forced) id=replay;
                 // Reply before decoding: the client handles the token while
                 // the GPUs advance (every sampled token is decoded, as before;
                 // the next command is read once decode returns).
