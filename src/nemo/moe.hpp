@@ -479,6 +479,7 @@ __global__ void project_rows(const Words* __restrict__ bank, const int* __restri
 } // namespace mx_single
 
 #include "mx_planes.hpp"
+#include "d14_probe.hpp"
 
 void project_pair(const MxBank& up, const MxBank& down, const int* ids, const float* z,
                   Packed* p, float* h, float* rows, int n, hipStream_t s) {
@@ -596,6 +597,7 @@ struct MoE {
     const float *gate, *bias, *norm;
     const void *compress, *expand, *shared_up, *shared_down;
     moe_detail::MxBank up, down;
+    moe_detail::DownProbe probe;
     float *logits, *weights, *z, *h, *rows, *routed, *shared_h;
     int* ids;
     unsigned* counter;
@@ -605,6 +607,7 @@ struct MoE {
     explicit MoE(Layer& l) {
         using namespace moe_detail;
         scratch = reinterpret_cast<BatchScratch*>(l.workspace(sizeof(BatchScratch)/sizeof(float)));
+        probe.init(l);
         gate = load_gate(l, gate_bf16);
         bias = static_cast<const float*>(l.get("ffn_exp_probs_b"));
         norm = static_cast<const float*>(l.get("moe_up_norm.weight"));
@@ -672,6 +675,7 @@ struct MoE {
         HIP_OK(hipGetLastError());
         q8(compress, normalized_shortcut, z, embed, latent, s);
         project_pair(up, down, ids, z, packed, h, rows, 1, s);
+        probe.save(packed,ids,s);
         mix_norm<<<1, 256, 0, s>>>(rows, weights, norm, z);
         HIP_OK(hipGetLastError());
         q8(expand, z, routed, latent, embed, s);

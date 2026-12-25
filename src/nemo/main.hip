@@ -11,6 +11,10 @@ int main(int argc,char** argv) try {
     nemo::Session session(model,ctx);
     session.warmup();
     nemo::serve(session);
+    if (std::getenv("D14_PROBE")) {
+        for(auto& stage:session.stages) {stage->select();for(auto& b:stage->blocks) if(b->moe) b->moe->probe.report(b->idx,b->moe->down,b->moe->rows);}
+        session.stages[0]->select();auto& m=session.draft->mtp.moe;m.probe.report(-1,m.down,m.rows);
+    }
     if (session.time_chain) {
         size_t local=0,early=0;
         for (auto& stage:session.stages) for (auto& b:stage->blocks) {
