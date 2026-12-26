@@ -80,7 +80,7 @@ __global__ void __launch_bounds__(256) project_packed(Packed w,
         __builtin_amdgcn_sched_barrier(0);
         Words decoded[4];
 #pragma unroll
-        for(int r=0;r<2;++r) current.pair[r].decode<Quad>(w.exceptions,lane,decoded+2*r);
+        for(int r=0;r<2;++r) current.pair[r].template decode<Quad>(w.exceptions,lane,decoded+2*r);
 #pragma unroll
         for(int j=0;j<4;++j) {
 #pragma unroll
