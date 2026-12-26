@@ -37,9 +37,23 @@ struct CompressedStripe {
     Input a;
     Encoded pair[2];
 };
+inline bool stripe() {static const bool flag=std::getenv("NEMO_D17_STRIPE")!=nullptr;return flag;}
+template<bool Quad>
 __device__ __forceinline__ CompressedStripe fetch(Packed w,const Input* x,int row,int g,int lane) {
     CompressedStripe s;
     s.a=x[g*64+lane];
+    if constexpr(Quad) {
+        // Two pairs of four adjacent rows, coalesced within a 64-lane stripe.
+        using Vec = uint32_t __attribute__((ext_vector_type(4)));
+        const int group=row/4*groups+g;
+        const int k=group*64+lane;
+        Vec low=reinterpret_cast<const Vec*>(w.low)[k];
+        Vec base=reinterpret_cast<const Vec*>(w.descriptor)[group];
+        Words code=reinterpret_cast<const Words*>(w.code)[k];
+        s.pair[0]={{low[0],low[1]},{base[0],base[1]},code[0]};
+        s.pair[1]={{low[2],low[3]},{base[2],base[3]},code[1]};
+        return s;
+    }
 #pragma unroll
     for(int r=0;r<2;++r) {
         const int group=(row/2+r)*groups+g;
@@ -49,7 +63,7 @@ __device__ __forceinline__ CompressedStripe fetch(Packed w,const Input* x,int ro
     }
     return s;
 }
-template<bool Indexed>
+template<bool Indexed,bool Quad=false>
 __global__ void __launch_bounds__(256) project_packed(Packed w,
         const Input* __restrict__ x,float* __restrict__ y,const uint16_t* order) {
     const int lane=threadIdx.x%64;
@@ -57,11 +71,11 @@ __global__ void __launch_bounds__(256) project_packed(Packed w,
     uint16_t dst[4];
     if constexpr(Indexed) __builtin_memcpy(dst,order+row,sizeof(dst));
     float acc[4]={};
-    auto current=fetch(w,x,row,0,lane);
+    auto current=fetch<Quad>(w,x,row,0,lane);
 #pragma unroll 2
     for(int g=0;g<groups;++g) {
         decltype(current) next;
-        if(g+1<groups) next=fetch(w,x,row,g+1,lane);
+        if(g+1<groups) next=fetch<Quad>(w,x,row,g+1,lane);
         __builtin_amdgcn_sched_barrier(0);
         Words decoded[4];
 #pragma unroll
@@ -90,7 +104,10 @@ __global__ void __launch_bounds__(256) project_packed(Packed w,
 inline void run(Packed weights,const float* x,float* y,int n,hipStream_t stream,
                       const uint16_t* order=nullptr) {
     auto* a=reinterpret_cast<const Input*>(x);
-    if(order) project_packed<true><<<n/16,256,0,stream>>>(weights,a,y,order);
+    if(stripe()) {
+        if(order || n!=65536) throw std::runtime_error("quad only for raw target shards");
+        project_packed<false,true><<<n/16,256,0,stream>>>(weights,a,y,nullptr);
+    } else if(order) project_packed<true><<<n/16,256,0,stream>>>(weights,a,y,order);
     else project_packed<false><<<n/16,256,0,stream>>>(weights,a,y,nullptr);
 }
 

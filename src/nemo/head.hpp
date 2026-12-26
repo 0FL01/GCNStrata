@@ -108,9 +108,14 @@ inline bf16_detail::Packed upload(Layer& pool,const unsigned char* raw,size_t n,
         size_t id=ids ? ids[i] : i;
         return reinterpret_cast<const uint16_t*>(raw)+id*width;
     };
+    const bool stripe=bf16_detail::stripe();
+    if(stripe && (ids || n!=65536)) throw std::runtime_error("expected four direct quarters");
     for(size_t i=0;i<n;i+=2) {
         const auto *a=row(i), *b=row(i+1);
-        for(int g=0;g<groups;++g) bank.encode(i/2*groups+g,a+g*256,b+g*256);
+        for(int g=0;g<groups;++g) {
+            size_t pair=stripe ? (i/4*groups+g)*2+(i/2)%2 : i/2*groups+g;
+            bank.encode(pair,a+g*256,b+g*256,stripe);
+        }
     }
     size_t bytes=0;
     auto copy=[&](const auto& plane) {

@@ -7,7 +7,7 @@
 int main() {
     // Every payload in both rows and both formats; then range 7 vs 8
     // (high exponent bits), with either or both rows escaping.
-    head_pack::Bank bank(1024);
+    head_pack::Bank bank(1024),quad(1024);
     uint16_t w[2][256];
     size_t escaped=0;
     for(int g=0;g<1024;++g) {
@@ -21,6 +21,7 @@ int main() {
         }
         size_t pair=g;
         bank.encode(pair,w[0],w[1]);
+        quad.encode(pair,w[0],w[1],true);
         auto a=bank.descriptor[2*pair], b=bank.descriptor[2*pair+1];
         bool wide=mode==2 || mode==3 || mode>=5;
         assert((a==head_pack::Bank::escape)==wide);
@@ -41,4 +42,10 @@ int main() {
         }
     }
     assert(bank.exceptions.size()==escaped*64);
+    assert(bank.descriptor==quad.descriptor && bank.exceptions==quad.exceptions);
+    for(int p=0;p<1024;++p) for(int lane=0;lane<64;++lane) {
+        int a=p*64+lane,b=(p/2*64+lane)*2+p%2;
+        assert(bank.code[a]==quad.code[b]);
+        for(int j=0;j<2;++j) assert(bank.low[2*a+j]==quad.low[2*b+j]);
+    }
 }

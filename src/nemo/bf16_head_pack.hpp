@@ -19,7 +19,7 @@ struct Bank {
         }
         return hi-lo<=7 ? lo*0x01010101u : escape;
     }
-    void encode(size_t pair,const uint16_t* a,const uint16_t* b) {
+    void encode(size_t pair,const uint16_t* a,const uint16_t* b,bool stripe=false) {
         const uint32_t base0=range(a),base1=range(b);
         const bool wide=base0==escape || base1==escape;
         const size_t offset=exceptions.size();
@@ -37,7 +37,7 @@ struct Bank {
                 h0|=(x>>8)<<(8*j);
                 h1|=(y>>8)<<(8*j);
             }
-            const size_t k=pair*64+lane;
+            const size_t k=stripe ? (pair/2*64+lane)*2+(pair%2) : pair*64+lane;
             low[k*2]=l0;
             low[k*2+1]=l1;
             if(wide) {

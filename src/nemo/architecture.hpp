@@ -9,7 +9,7 @@ namespace nemo::architecture {
 inline constexpr std::string_view pattern =
     "M-M-M*EMEMEM*EMEMEMEM*EMEMEMEM*EMEMEMEM*EMEMEMEM*EMEMEMEM*EMEMEM*EMEM-M-";
 inline constexpr std::array<int,5> cuts{0,12,22,32,44};
-inline constexpr int pipe_tail=5, split2=cuts[3]-cuts[2]-pipe_tail;
+inline constexpr int pipe_tail=4, split2=cuts[3]-cuts[2]-pipe_tail;
 static_assert(split2>0 && pipe_tail>0);
 enum class Mixer { Dense, GDP, DSA };
 struct BlockSpec { Mixer mixer; bool moe; int device; };
