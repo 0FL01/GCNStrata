@@ -1,6 +1,8 @@
 #pragma once
 
 // Included inside namespace nemo. Fixed Nano MC-MXFP4-Q8_0 GGUF layout.
+enum class RouteFactor { Full, Weight, Member, Auto };
+
 namespace moe_detail {
 constexpr int embed = 3072, dense = 12288, latent = 768, hidden = 4096;
 constexpr int experts = 512, picks = 10, batch_capacity = tile_rows;
@@ -137,7 +139,7 @@ __device__ __forceinline__ float read_logit(const float* p) {
     else return *p;
 }
 template<bool Coherent>
-__device__ __forceinline__ void select_row(const float* logits, const float* bias, int* ids, float* weights, int lane) {
+__device__ __forceinline__ int ranked_id(const float* logits, const float* bias, int lane) {
     // Contiguous ownership makes the first winning lane the lowest ID
     // group. Keep IDs out of the cross-lane max reduction entirely.
     static_assert(experts == 64 * 8);
@@ -174,6 +176,11 @@ __device__ __forceinline__ void select_row(const float* logits, const float* bia
             if (id == 8*lane+i) score[i] = -__builtin_inff();
         if (lane == k) selected = id;
     }
+    return selected;
+}
+
+template<bool Coherent>
+__device__ __forceinline__ void weight_row(const float* logits, int selected, int* ids, float* weights, int lane) {
     // One coalesced ID store and one logit gather for all ten winners.
     float logw = 0.f;
     if (lane < picks) { ids[lane] = selected; logw = read_logit<Coherent>(logits + selected); }
@@ -185,6 +192,26 @@ __device__ __forceinline__ void select_row(const float* logits, const float* bia
     float w = lane < picks ? expf(logw - mx) : 0.f;
     float total = sum_wave(w);
     if (lane < picks) weights[lane] = 3.16f * w / total;
+}
+
+template<bool Coherent>
+__device__ __forceinline__ void select_row(const float* logits, const float* bias, int* ids, float* weights, int lane) {
+    weight_row<Coherent>(logits, ranked_id<Coherent>(logits, bias, lane), ids, weights, lane);
+}
+
+__global__ void select_factored(const float* base, const float* changed, const float* bias,
+                                int* ids, float* weights, RouteFactor factor) {
+    const int lane = threadIdx.x, row = blockIdx.x;
+    base += row * experts;
+    changed += row * experts;
+    const bool member = factor == RouteFactor::Member;
+    int id = ranked_id<false>(member ? changed : base, bias, lane);
+    if (factor == RouteFactor::Auto) {
+        const int next = ranked_id<false>(changed, bias, lane);
+        // Lane zero holds the first biased winner, before any expert grouping.
+        if (__builtin_amdgcn_readlane(id, 0) != __builtin_amdgcn_readlane(next, 0)) id = next;
+    }
+    weight_row<false>(member ? base : changed, id, ids + row*picks, weights + row*picks, lane);
 }
 
 __global__ void select_experts(const float* logits, const float* bias, int* ids, float* weights) {
@@ -647,21 +674,39 @@ struct MoE {
         else q8_batch(expand, in, out, moe_detail::latent, moe_detail::embed, n, s);
     }
 
-    void batch_route(const float* normalized_shortcut, int n, hipStream_t s,
-                     const float* router_shortcut = nullptr) {
+    void gate_rows(const float* gate_in, float* out, int n, hipStream_t s) {
         using namespace moe_detail;
-        auto& b = *scratch;
-        const float* gate_in = router_shortcut ? router_shortcut : normalized_shortcut;
         if (n >= gate_side) {
             int groups = (n+gate_side-1)/gate_side;
             dim3 grid(gate_stripe, groups, experts/(gate_stripe*gate_side));
-            (gate_bf16 ? gate_logits_tile<true> : gate_logits_tile<false>)<<<grid, 256, 0, s>>>(gate, gate_in, b.logits, n);
+            (gate_bf16 ? gate_logits_tile<true> : gate_logits_tile<false>)<<<grid, 256, 0, s>>>(gate, gate_in, out, n);
         } else {
-            (gate_bf16 ? gate_logits<true> : gate_logits<false>)<<<dim3(experts, n), 64, 0, s>>>(gate, gate_in, b.logits);
+            (gate_bf16 ? gate_logits<true> : gate_logits<false>)<<<dim3(experts, n), 64, 0, s>>>(gate, gate_in, out);
         }
         HIP_OK(hipGetLastError());
-        select_experts<<<n, 64, 0, s>>>(b.logits, bias, b.ids, b.weights);
+    }
+
+    // Reuse latent scratch for the original logits until compress_route.
+    void choose(const float* base, const float* changed, float* original, float* updated,
+                int* chosen, float* scores, int n, hipStream_t s, RouteFactor factor) {
+        using namespace moe_detail;
+        static_assert(latent >= experts);
+        gate_rows(changed, updated, n, s);
+        if (factor == RouteFactor::Full) {
+            select_experts<<<n, 64, 0, s>>>(updated, bias, chosen, scores);
+        } else {
+            gate_rows(base, original, n, s);
+            select_factored<<<n, 64, 0, s>>>(original, updated, bias, chosen, scores, factor);
+        }
         HIP_OK(hipGetLastError());
+    }
+
+    void batch_route(const float* normalized_shortcut, int n, hipStream_t s,
+                     const float* router_shortcut = nullptr, RouteFactor factor = RouteFactor::Full) {
+        using namespace moe_detail;
+        auto& b = *scratch;
+        const float* gate_in = router_shortcut ? router_shortcut : normalized_shortcut;
+        choose(normalized_shortcut, gate_in, b.z, b.logits, b.ids, b.weights, n, s, factor);
         compress_route(normalized_shortcut, b.z, n, s);
         if (n >= 64) mx_batch_pair(up, down, b, n, s);
         else project_pair(up, down, b.ids, b.z, b.packed, b.h, b.rows, n, s);
@@ -673,9 +718,9 @@ struct MoE {
     }
 
     void batch(const float* normalized_shortcut, const float* normalized_ffn, float* y,
-               int n, hipStream_t s, const float* router_shortcut = nullptr) {
+               int n, hipStream_t s, const float* router_shortcut = nullptr, RouteFactor factor = RouteFactor::Full) {
         using namespace moe_detail;
-        batch_route(normalized_shortcut,n,s,router_shortcut);
+        batch_route(normalized_shortcut,n,s,router_shortcut,factor);
         auto& b = *scratch;
         // Keep the route in the first n*embed elements until the add.
         static_assert(embed + hidden <= picks * hidden);
@@ -689,12 +734,16 @@ struct MoE {
     }
 
     void route(const float* normalized_shortcut, hipStream_t s,
-               const float* router_shortcut = nullptr) {
+               const float* router_shortcut = nullptr, RouteFactor factor = RouteFactor::Full) {
         using namespace moe_detail;
         const float* gate_in = router_shortcut ? router_shortcut : normalized_shortcut;
-        // Router and expert selection in one launch.
-        (gate_bf16 ? route_raw<true> : route_raw<false>)<<<experts/4, 256, 0, s>>>(gate, gate_in, logits, bias, ids, weights, counter);
-        HIP_OK(hipGetLastError());
+        if (factor == RouteFactor::Full) {
+            // Router and expert selection in one launch.
+            (gate_bf16 ? route_raw<true> : route_raw<false>)<<<experts/4, 256, 0, s>>>(gate, gate_in, logits, bias, ids, weights, counter);
+            HIP_OK(hipGetLastError());
+        } else {
+            choose(normalized_shortcut, gate_in, z, logits, ids, weights, 1, s, factor);
+        }
         compress_route(normalized_shortcut, z, 1, s);
         project_pair(up, down, ids, z, packed, h, rows, 1, s);
         mix_norm<<<1, 256, 0, s>>>(rows, weights, norm, z);

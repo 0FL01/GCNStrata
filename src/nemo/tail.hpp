@@ -64,6 +64,8 @@ struct Tail {
 
     using Blocks=std::vector<std::unique_ptr<Block>>;
     std::string mode;
+    RouteFactor factor=RouteFactor::Full;
+    bool router() const { return mode=="route" || factor!=RouteFactor::Full; }
     bool learned=false;
     unsigned long long* fired=nullptr;
     // Keep the original learned amplitude on its native data domain, but
@@ -120,13 +122,16 @@ struct Tail {
         if (!std::getenv("NEMO_STATE_TEST") || !std::getenv("NEMO_D17_TAIL"))
             throw std::runtime_error("tail diagnostic only");
         mode=std::getenv("NEMO_D17_TAIL");
+        if(mode=="weight") factor=RouteFactor::Weight;
+        if(mode=="member") factor=RouteFactor::Member;
+        if(mode=="auto") factor=RouteFactor::Auto;
         learned=mode=="policy" || mode=="witness";
         if(mode=="witness") {
             fired=static_cast<unsigned long long*>(global.reserve(sizeof(*fired)));
             HIP_OK(hipMemset(fired,0,sizeof(*fired)));
         }
         if(mode!="base" && mode!="scale" && mode!="lite" && mode!="inject" && mode!="dual" && mode!="student" &&
-           mode!="route" && mode!="content" && mode!="constant" && mode!="centered" &&
+           !router() && mode!="content" && mode!="constant" && mode!="centered" &&
            mode!="reads" && mode!="carry" && !crossover() && !evidence())
             throw std::runtime_error("wrong tail mode");
         if(thoughts()) {
@@ -150,7 +155,7 @@ struct Tail {
         if(!nemo_loop_adapter(nemo_loop_data,bridge+count*sizeof(float)))
             throw std::runtime_error("Hyperloop Lite: adapter SHA256 mismatch");
         entry=global.alloc(tile_rows*wide);
-        if(mode=="route" || mode=="content" || mode=="reads") gate_shortcut=global.alloc(tile_rows*width);
+        if(router() || mode=="content" || mode=="reads") gate_shortcut=global.alloc(tile_rows*width);
         if(mode=="dual") {
             dual=std::make_unique<Hyperloop>(global);
             for(auto& b:blocks) if(b->idx>=first) {
@@ -186,7 +191,7 @@ struct Tail {
             }
             const float* gr=b.idx==first?gate_r:nullptr;
             b.run(r,pos,n,s,n==1?fork:nullptr,pending,scale?scales+3*sub:nullptr,gr,gr?gate_shortcut:nullptr,
-                  b.idx==first?read_r:nullptr);
+                  b.idx==first?read_r:nullptr,b.idx==first?factor:RouteFactor::Full);
             sub+=int(bool(b.mixer))+int(bool(b.ffn));
         }
         flush(r,tmp,s);
@@ -214,13 +219,13 @@ struct Tail {
             // All four content cells have the original first gate. The MoE
             // shortcut for compression and the DSA projection read together;
             // only r survives to mixer->add, shared FFN and subsequent blocks.
-            const bool retain_base=mode=="route" || mode=="reads";
+            const bool retain_base=router() || mode=="reads";
             const float g=mode=="constant" ? 0.f : (mode=="centered" ? 0.5f : 1.f);
             if(mode=="content" || mode=="carry") HIP_OK(hipMemcpyAsync(entry,r,size_t(n)*wide*4,hipMemcpyDeviceToDevice,s));
             if(g!=0.f) hyperloop::amplitude<<<3*n,256,0,s>>>(r,predictor,scores);
             hyperloop::inject<<<dim3(wide/256,n),256,0,s>>>(r,retain_base?entry:r,predictor,g!=0.f?scores:nullptr,mu,g);
             HIP_OK(hipGetLastError());
-            if(mode=="route" || mode=="content") gate_r=entry;
+            if(router() || mode=="content") gate_r=entry;
             if(mode=="reads") { gate_r=r; read_r=entry; }
             if(mode=="carry") read_r=entry; // gate and compression both read X
         }

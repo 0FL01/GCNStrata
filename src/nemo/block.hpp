@@ -132,7 +132,7 @@ struct Block {
     }
     // On the last stage scaled writes must stay explicit. Index attention
     // is still independent of the routed part once input norms are complete.
-    bool launch_route(int pos,hipStream_t s,Fork& fork,const float* gate) {
+    bool launch_route(int pos,hipStream_t s,Fork& fork,const float* gate,RouteFactor factor) {
         const bool early=front && pos>=dsa_detail::top;
         HIP_OK(hipGetLastError());
         HIP_OK(hipEventRecord(fork.ready,s));
@@ -143,14 +143,14 @@ struct Block {
             HIP_OK(hipGetLastError());
             HIP_OK(hipEventRecord(front->cached,fork.stream));
         }
-        moe->route(shortcut,fork.stream,gate);
+        moe->route(shortcut,fork.stream,gate,factor);
         HIP_OK(hipGetLastError());
         HIP_OK(hipEventRecord(fork.done,fork.stream));
         return early;
     }
     // Single-token path with deferred residual updates: each update is folded
     // into the next norm of the same residual (possibly in the next block).
-    void step(float* r, int pos, hipStream_t s, Fork* fork, Pending& p, const float* gate_r, float* gate_shortcut, const float* read_r) {
+    void step(float* r, int pos, hipStream_t s, Fork* fork, Pending& p, const float* gate_r, float* gate_shortcut, const float* read_r, RouteFactor factor) {
         if (mixer) {
             if (gate_r) {
                 wide_norm<true><<<1,256,0,s>>>(gate_r,mixer->read,mixer->gain,x,sc_read,sc_gain,gate_shortcut);
@@ -158,7 +158,7 @@ struct Block {
             }
             if (read_r) wide_norm<true><<<1,256,0,s>>>(read_r,mixer->read,mixer->gain,x,sc_read,sc_gain,shortcut);
             else pending_norm(r,p,mixer->read,mixer->gain,x,moe?sc_read:nullptr,moe?sc_gain:nullptr,shortcut,s);
-            const bool early=moe && launch_route(pos,s,*fork,gate_r?gate_shortcut:nullptr);
+            const bool early=moe && launch_route(pos,s,*fork,gate_r?gate_shortcut:nullptr,factor);
             if (gdp) gdp->run(x,y,pos,s);
             else if (early) dsa->run_front(x,y,pos,*front,s);
             else dsa->run(x,y,pos,s);
@@ -175,10 +175,13 @@ struct Block {
         }
     }
     void run(float* r, int pos, int n, hipStream_t s, Fork* fork, Pending* p=nullptr, const float* scale=nullptr,
-             const float* gate_r=nullptr, float* gate_shortcut=nullptr, const float* read_r=nullptr) {
+             const float* gate_r=nullptr, float* gate_shortcut=nullptr, const float* read_r=nullptr,
+             RouteFactor factor=RouteFactor::Full) {
+        if (factor!=RouteFactor::Full && (idx!=38 || !gate_r || read_r || scale))
+            throw std::runtime_error("invalid B38 route factor");
         const bool dual = bool(moe);
         if ((gate_r || read_r) && (!dual || (gate_r && !gate_shortcut) || (p && *p))) throw std::runtime_error("invalid route override");
-        if (p && n==1) return step(r,pos,s,fork,*p,gate_r,gate_shortcut,read_r);
+        if (p && n==1) return step(r,pos,s,fork,*p,gate_r,gate_shortcut,read_r,factor);
         if (dual) {
             if (gate_r) {
                 wide_norm<true><<<n,256,0,s>>>(gate_r,mixer->read,mixer->gain,x,sc_read,sc_gain,gate_shortcut);
@@ -188,7 +191,7 @@ struct Block {
             wide_norm<true><<<n,256,0,s>>>(read_r ? read_r : r,mixer->read,mixer->gain,x,sc_read,sc_gain,shortcut);
         }
         const float* route_gate = gate_r ? gate_shortcut : nullptr;
-        const bool early=n==1 && moe && fork && launch_route(pos,s,*fork,route_gate);
+        const bool early=n==1 && moe && fork && launch_route(pos,s,*fork,route_gate,factor);
         if (mixer) {
             if (!dual) mixer->input(r,x,s,n);
             if (n==1) {
@@ -208,7 +211,7 @@ struct Block {
                 if (dense) dense->run(x,y,s);
                 else moe->finish(x,y,s,fork->done);
             } else if (dense) dense->batch(x,y,n,s);
-            else moe->batch(shortcut,x,y,n,s,route_gate);
+            else moe->batch(shortcut,x,y,n,s,route_gate,factor);
             HIP_OK(hipGetLastError());
             ffn->add(r,y,s,n,scale);
         }
