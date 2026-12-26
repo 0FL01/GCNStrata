@@ -168,11 +168,20 @@ struct Block {
     void run(float* r, int pos, int n, hipStream_t s, Fork* fork, Pending* p=nullptr, const float* scale=nullptr) {
         if (p && n==1) return step(r,pos,s,fork,*p);
         const bool dual = bool(moe);
+        // Retain explicit residual rounding even when the indexer is
+        // overlapped. Only the single-row scaled tail takes this path.
+        const bool early=scale && n==1 && fork && front && pos>=dsa_detail::top;
         if (dual) wide_norm<true><<<n,256,0,s>>>(r,mixer->read,mixer->gain,x,sc_read,sc_gain,shortcut);
         if (moe && fork) {
             HIP_OK(hipGetLastError());
             HIP_OK(hipEventRecord(fork->ready,s));
             HIP_OK(hipStreamWaitEvent(fork->stream,fork->ready,0));
+            if (early) {
+                ++early_runs;
+                dsa->branch(x,pos,fork->stream);
+                HIP_OK(hipGetLastError());
+                HIP_OK(hipEventRecord(front->cached,fork->stream));
+            }
             moe->route(shortcut,fork->stream);
             HIP_OK(hipGetLastError());
             HIP_OK(hipEventRecord(fork->done,fork->stream));
@@ -181,6 +190,7 @@ struct Block {
             if (!dual) mixer->input(r,x,s,n);
             if (n==1) {
                 if (gdp) gdp->run(x,y,pos,s);
+                else if (early) dsa->run_front(x,y,pos,*front,s);
                 else dsa->run(x,y,pos,s);
             } else if (gdp) gdp->batch(x,y,pos,n,s);
             else dsa->batch(x,y,pos,n,s);

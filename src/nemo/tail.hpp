@@ -97,6 +97,9 @@ struct Tail {
         } else HIP_OK(hipMemcpy(predictor,nemo_loop_data+bridge,count*sizeof(float),hipMemcpyHostToDevice));
     }
     void pass(Blocks& blocks,float* r,int pos,int n,hipStream_t s,Fork* fork,bool second,bool scale) {
+        // Unscaled one-row passes can reuse the ordinary D16 pending
+        // contract. Never leave a deferred row across a bridge or capture.
+        Pending pending;
         int sub=0;
         for(int i=first-architecture::cuts[3];i<int(blocks.size());++i) {
             auto& b=*blocks[i];
@@ -105,9 +108,10 @@ struct Tail {
                 if(b.gdp) {b.gdp->history=b.l.states[k].ptr; b.gdp->matrix=b.l.states[k+1].ptr;}
                 if(b.dsa) {b.dsa->cache=b.l.caches[k].ptr; b.dsa->index=b.l.caches[k+1].ptr;}
             }
-            b.run(r,pos,n,s,n==1?fork:nullptr,nullptr,scale?scales+3*sub:nullptr);
+            b.run(r,pos,n,s,n==1?fork:nullptr,n==1 && !scale?&pending:nullptr,scale?scales+3*sub:nullptr);
             sub+=int(bool(b.mixer))+int(bool(b.ffn));
         }
+        flush(r,pending,s);
         HIP_OK(hipGetLastError());
     }
     void run(Blocks& blocks,float* r,int pos,int n,hipStream_t s,Fork* fork) {
