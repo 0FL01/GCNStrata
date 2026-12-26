@@ -95,15 +95,20 @@ The [evidence catalog](EVIDENCE.md) records the cleanup build and test evidence.
 
 ### Compiled Hyperloop Lite (D15 single-pass candidate)
 
-For the D17 injection-only candidate, Lite predicts a correction at the
-input of MC block 38 using the unchanged D15 V1 read. It does **not**
+For the D17 carry candidate, Lite predicts a correction at the
+input of MC block 38 using the unchanged D15 V1 read. It is added only after the
+DSA input and routed shortcut have been read, before the first residual update.
+The B38 attention and router thus use the original entry. Later layers evolve
+from the changed residual. It does **not**
 execute the tail twice or scale the eight residual updates. Use the same
 original upstream file as input. The assembler recipe first validates that
 source, then sets exactly the 24 `step_scale` coefficients to 1 **only in
 the build snapshot**. The resulting bridge (BLAKE3 `34d19e42a56b18b1e43ec00916293767db15d6ed90225bc48b9a4b321ad6ed30`)
 has runtime identity `b0e183c3c9480b02a8d37a42e0703e567ed8767796b18d5b3250250191373cf2`,
 not `68bb3af1…` as in D16 and D17 RC1. The frontend and cache namespace
-must match the linked image. No runtime override. Do not edit the donor.
+must match the linked image. The raw READY tag and RAM namespace are
+`lite-carry38`, not the pre-read prototype's `lite`, even for identical adapter
+bytes. The external adapter family remains `lite`. No runtime override. Do not edit the donor.
 Default builds do not enable this target.
 
 Use the [pinned aiueo52 revision](https://huggingface.co/aiueo52/Mistral-5-Nano-hyperburst/tree/5b5cb14daeae3b65f268b19b687066044660c0d8) `hyperloop/loop_bridge.safetensors` (SHA-256 `68bb3af115f267b5b52b15a65757abd4de91806c0d54a1351b192a0be265ef12`), its top-level `LICENSE.md`, and the separately fitted `lite1.f32` (`044092a3f0513cc3273f90f59dbb3bfe0941dac749d4783842dad8a0df8c1db8`) in one directory. See the [fit recipe and four-MI50 measurements](https://github.com/0FL01/strata-mi50-lain/tree/667364b/artifacts/nemo-d15-20261225). The model is subject to the [Mistral 5 Ecosystem Open-Weight License](https://huggingface.co/aiueo52/Mistral-5-Nano-hyperburst/blob/5b5cb14daeae3b65f268b19b687066044660c0d8/LICENSE.md); the binary includes weights and the attribution. Never commit model files or built executables.

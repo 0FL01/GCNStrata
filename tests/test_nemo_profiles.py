@@ -224,13 +224,13 @@ for line in sys.stdin:
     def test_hyperloop_identity(self):
         from serve.nemo.engine import BRIDGE_SHA256, PREDICTOR_SHA256
         pins = f' {BRIDGE_SHA256} {PREDICTOR_SHA256}'
-        active = self.start_engine(suffix=' lite' + pins)
+        active = self.start_engine(suffix=' lite-carry38' + pins)
         baseline = self.start_engine()
         self.assertEqual(active.identity, dict(baseline.identity, hyperloop='lite',
                                               bridge_sha256=BRIDGE_SHA256, predictor_sha256=PREDICTOR_SHA256))
         raw = bytes(range(32))
         domain = f'nemo:off:{H5_SHA256}:engram:content-v3:{self.digest}'.encode('ascii')
-        for engine, suffix in ((baseline, b''), (active, f':lite:{BRIDGE_SHA256}:{PREDICTOR_SHA256}'.encode('ascii'))):
+        for engine, suffix in ((baseline, b''), (active, f':lite-carry38:{BRIDGE_SHA256}:{PREDICTOR_SHA256}'.encode('ascii'))):
             with patch.object(engine, '_round_trip', wraps=engine._round_trip) as ipc:
                 self.assertTrue(engine.bind_space(raw))
                 self.assertFalse(engine.bind_space(raw))
@@ -241,9 +241,13 @@ for line in sys.stdin:
         scaled = '68bb3af115f267b5b52b15a65757abd4de91806c0d54a1351b192a0be265ef12'
         self.assertNotEqual(active._space, hashlib.sha256(
             domain + f':lite:{scaled}:{PREDICTOR_SHA256}'.encode('ascii') + raw).digest())
-        for suffix in (' lite ' + scaled + ' ' + PREDICTOR_SHA256,
-                       ' dual' + pins, ' lite ' + BRIDGE_SHA256, ' lite ' + '0'*64 + ' ' + PREDICTOR_SHA256,
-                       ' lite ' + BRIDGE_SHA256 + ' ' + '0'*64):
+        self.assertNotEqual(active._space, hashlib.sha256(
+            domain + b':lite:' + BRIDGE_SHA256.encode() + b':' + PREDICTOR_SHA256.encode() + raw).digest())
+        for suffix in (' lite' + pins, ' lite ' + scaled + ' ' + PREDICTOR_SHA256,
+                       ' lite-carry38 ' + scaled + ' ' + PREDICTOR_SHA256,
+                       ' dual' + pins, ' lite-carry38 ' + BRIDGE_SHA256,
+                       ' lite-carry38 ' + '0'*64 + ' ' + PREDICTOR_SHA256,
+                       ' lite-carry38 ' + BRIDGE_SHA256 + ' ' + '0'*64):
             with self.subTest(suffix=suffix), self.assertRaises(service.EngineError):
                 self.start_engine(suffix=suffix)
 

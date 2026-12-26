@@ -2,9 +2,6 @@
 #include "block.hpp"
 #include "depth.hpp"
 #include "engram.hpp"
-#ifdef NEMO_HYPERLOOP_LITE
-#include "tail.hpp"
-#endif
 
 namespace nemo {
 const bool use_mtp = std::getenv("NEMO_MTP") != nullptr;
@@ -107,6 +104,10 @@ struct Stage {
             if(!std::getenv("NEMO_ENGRAM") || !mi50_plan() || trace)
                 throw std::runtime_error("Hyperloop requires MI50 Engram");
             tail=std::make_unique<Tail>(global);
+            auto& first=*blocks.at(Tail::first-cuts[3]);
+            if (!first.moe || !first.dsa || first.idx!=Tail::first)
+                throw std::runtime_error("unexpected tail boundary");
+            first.carry=tail.get();
 #endif
             read=wide_read(global,"output_wide_read.weight"); gain=global.f32("output_norm.weight");
             hidden=global.alloc(tile_rows*width);
@@ -243,13 +244,6 @@ struct Stage {
         } else move_rows(r,input,size_t(n)*wide,hipMemcpyHostToDevice,s);
         if(direction) thinking=adapt(tokens,pos,n,thinking);
         else for (auto& b : blocks) {
-#ifdef NEMO_HYPERLOOP_LITE
-            if(tail && b->idx==Tail::first) {
-                flush(r,pending,s);
-                tail->run(blocks,r,pos,n,s,fork.get());
-                break;
-            }
-#endif
             // Logical layer zero is GDP + standalone dense in the MC directory.
             if (graft && b->idx==2) {
                 flush(r,pending,s);

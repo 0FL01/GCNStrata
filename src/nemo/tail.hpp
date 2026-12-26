@@ -1,5 +1,5 @@
 #pragma once
-#include "block.hpp"
+#include "memory.hpp"
 
 extern "C" const unsigned char nemo_loop_data[];
 extern "C" bool nemo_loop_adapter(const unsigned char*,size_t);
@@ -49,13 +49,11 @@ struct Tail {
         scores=global.alloc(3*tile_rows);
         HIP_OK(hipMemcpy(predictor,nemo_loop_data+bridge,count*sizeof(float),hipMemcpyHostToDevice));
     }
-    void run(std::vector<std::unique_ptr<Block>>& blocks,float* r,int pos,int n,hipStream_t s,Fork* fork) {
+    // D17 Carry: both normalized B38 inputs already exist. Change only
+    // the retained streams, before the attention write is blended into r.
+    void correct(float* r, int n, hipStream_t s) const {
         hyperloop::amplitude<<<3*n,256,0,s>>>(r,predictor,scores);
         hyperloop::inject<<<dim3(wide/256,n),256,0,s>>>(r,predictor,scores);
-        for(int i=first-architecture::cuts[3];i<int(blocks.size());++i) {
-            auto& b=*blocks[i];
-            b.run(r,pos,n,s,n==1?fork:nullptr);
-        }
         HIP_OK(hipGetLastError());
     }
 };

@@ -2,6 +2,10 @@
 #include "memory.hpp"
 #include "mx_codec.hpp"
 
+#ifdef NEMO_HYPERLOOP_LITE
+#include "tail.hpp"
+#endif
+
 namespace nemo {
 // BF16 embedding is a gather, not a dot product. Widen by appending
 // sixteen zero bits. Target replicates into three streams; MTP uses one.
@@ -102,6 +106,14 @@ struct Block {
     float *x, *y, *shortcut;
     std::unique_ptr<dsa_detail::Front> front;
     size_t early_runs=0;
+#ifdef NEMO_HYPERLOOP_LITE
+    const Tail* carry=nullptr;
+#endif
+    void post_read(float* r, int n, hipStream_t s) {
+#ifdef NEMO_HYPERLOOP_LITE
+        if (carry) carry->correct(r,n,s);
+#endif
+    }
     Block(Model& m, int i, int ctx, float* scratch, float* buf): idx(i), l(m,"blk."+std::to_string(i)+".",ctx,scratch) {
         x=buf; y=x+tile_rows*width; shortcut=y+tile_rows*width;
         const auto spec=architecture::graph.blocks[i];
@@ -138,6 +150,7 @@ struct Block {
                 HIP_OK(hipGetLastError());
                 HIP_OK(hipEventRecord(fork->done,fork->stream));
             }
+            post_read(r,1,s);
             if (gdp) gdp->run(x,y,pos,s);
             else if (early) dsa->run_front(x,y,pos,*front,s);
             else dsa->run(x,y,pos,s);
@@ -167,6 +180,7 @@ struct Block {
         }
         if (mixer) {
             if (!dual) mixer->input(r,x,s,n);
+            post_read(r,n,s);
             if (n==1) {
                 if (gdp) gdp->run(x,y,pos,s);
                 else dsa->run(x,y,pos,s);

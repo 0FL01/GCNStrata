@@ -112,7 +112,7 @@ class Engine:
             if decode_plan != 'stock':
                 ready += f' {decode_plan} h5mx1'
             actual = self._round_trip(b'', STARTUP_TIMEOUT_S)
-            if self._engram_sha256 and actual == f'{ready} lite {BRIDGE_SHA256} {PREDICTOR_SHA256}\n':
+            if self._engram_sha256 and actual == f'{ready} lite-carry38 {BRIDGE_SHA256} {PREDICTOR_SHA256}\n':
                 self._lite = True
             elif actual != ready + '\n':
                 raise EngineError()
@@ -267,7 +267,7 @@ class Engine:
         elif self._engram_sha256:
             domain = f'nemo:off:{H5_SHA256}:engram:{ENGRAM_SCOPE}:{self._engram_sha256}'.encode('ascii')
             if self._lite:
-                domain += f':lite:{BRIDGE_SHA256}:{PREDICTOR_SHA256}'.encode('ascii')
+                domain += f':lite-carry38:{BRIDGE_SHA256}:{PREDICTOR_SHA256}'.encode('ascii')
             space = hashlib.sha256(domain + space).digest()
         if self._space == space:
             return False
