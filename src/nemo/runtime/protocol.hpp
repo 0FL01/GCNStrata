@@ -82,9 +82,12 @@ void serve(Session& session) {
         if (cmd=="Q" && end(in)) break;
 #ifdef NEMO_HYPERLOOP_LITE
         if(state_test && cmd=="TFIRE" && tail.fired && end(in)) {
+            int device;
+            HIP_OK(hipGetDevice(&device));
             session.stages[3]->select();
             unsigned long long count;
             HIP_OK(hipMemcpy(&count,tail.fired,sizeof(count),hipMemcpyDeviceToHost));
+            HIP_OK(hipSetDevice(device));
             std::cout<<"TFIRE "<<count<<std::endl;
             continue;
         }
