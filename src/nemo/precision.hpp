@@ -219,13 +219,123 @@ __device__ __forceinline__ void activation_scale(float m, float& scale_x, float&
     }
 }
 
+// DSA decode only. One complete 16-row tile per CTA, one independent row
+// per half-wave. Keep two four-cell stripes in flight rather than assigning
+// multiple long row chains to each lane. No stream workspace: early Q runs
+// concurrently with the index front. The caller supplies the CTA's LDS.
+template<int In>
+__device__ __forceinline__ void vector_tile(Matrix m, const float* __restrict__ x,
+        float* __restrict__ y, int base, Words* act, float* wmax) {
+    static_assert(In == 3072 || In == 4096);
+    constexpr int cells = In / 8, steps = cells / 32, stripe = 4;
+    const int t = threadIdx.x, lane = t % 32, row = base + t / 32;
+    const Words* w = m.weights + row * cells + lane;
+    const auto* xf = reinterpret_cast<const F*>(x);
+    F lo = {}, hi = {};
+    if (t < cells) {
+        lo = xf[2 * t];
+        hi = xf[2 * t + 1];
+    }
+    const float inv_w = m.scales[row];
+    Words current[stripe];
+#pragma unroll
+    for (int i = 0; i < stripe; ++i) current[i] = w[i * 32];
+    __builtin_amdgcn_sched_barrier(0);
+    float mx = wave_max(fmaxf(maxabs4(lo), maxabs4(hi)));
+    if (!(t & 63)) wmax[t >> 6] = mx;
+    __syncthreads();
+    mx = wmax[t & 7];
+#pragma unroll
+    for (int d = 4; d; d >>= 1) mx = fmaxf(mx, __shfl_xor(mx, d, 64));
+    float scale_x, inv_x;
+    activation_scale(mx, scale_x, inv_x);
+    if (t < cells) act[t] = pack_cell(lo, hi, scale_x);
+    __syncthreads();
+
+    float z = 0.f;
+#pragma unroll
+    for (int j = 0; j < steps; j += stripe) {
+        Words next[stripe];
+        if (j + stripe < steps) {
+#pragma unroll
+            for (int i = 0; i < stripe; ++i) next[i] = w[(j + stripe + i) * 32];
+        }
+        // Scheduler fences only: no VMEM drain between prefetch and DOT2.
+        __builtin_amdgcn_sched_barrier(0);
+#pragma unroll
+        for (int i = 0; i < stripe; ++i)
+            z = dot_cell(current[i], act[(j + i) * 32 + lane], z);
+        if (j + stripe < steps) {
+            __builtin_amdgcn_sched_barrier(0);
+#pragma unroll
+            for (int i = 0; i < stripe; ++i) current[i] = next[i];
+        }
+    }
+    // Same XOR butterfly. Only the low half of each group feeds lane 0.
+    z += __int_as_float(__builtin_amdgcn_ds_swizzle(__float_as_int(z), (16 << 10) | 31));
+    z += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(z), 0x128, 15, 15, false));
+    z += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(z), 0x104, 15, 15, false));
+    z += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(z), 0x4e, 15, 15, false));
+    z += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(z), 0xb1, 15, 15, false));
+    if (!lane) y[row] = (z * inv_w) * inv_x;
+}
+
+__global__ void __launch_bounds__(512)
+vector_output(Matrix m, const float* x, float* y) {
+    __shared__ Words act[512];
+    __shared__ float wmax[8];
+    vector_tile<4096>(m, x, y, blockIdx.x * 16, act, wmax);
+}
+
 // Fused 512-thread CTA (16 rows/CTA, in = 3072): matches q8i::fused geometry
 // so Q8 and FP16 CTAs coexist in GDP and DSA single-token fused launches.
+template<bool VectorQ = false>
+__device__ __forceinline__ void low_register(Matrix m, const float* __restrict__ x,
+                                           float* __restrict__ y, int count, int base) {
+    constexpr int cells = 384, lanes = 32, steps = cells / lanes;
+    __shared__ Words act[cells];
+    __shared__ float wmax[8];
+    if constexpr (VectorQ) {
+        if (count == 4096) return vector_tile<3072>(m, x, y, base, act, wmax);
+    }
+    const int t = threadIdx.x, lane = t % lanes, row = base + t / lanes;
+    const auto* xf = reinterpret_cast<const F*>(x);
+    F lo = {}, hi = {};
+    if (t < cells) {
+        lo = xf[2 * t];
+        hi = xf[2 * t + 1];
+    }
+
+    const float inv_w = row < count ? m.scales[row] : 0.f;
+    float mx = t < cells ? fmaxf(maxabs4(lo), maxabs4(hi)) : 0.f;
+    mx = wave_max(mx);
+    if (!(t & 63)) wmax[t >> 6] = mx;
+    __syncthreads();
+    mx = wmax[t & 7];
+#pragma unroll
+    for (int d = 4; d; d >>= 1) mx = fmaxf(mx, __shfl_xor(mx, d, 64));
+    float scale_x, inv_x;
+    activation_scale(mx, scale_x, inv_x);
+    if (t < cells) act[t] = pack_cell(lo, hi, scale_x);
+    __syncthreads();
+    if (row >= count) return;
+    float z = 0.f;
+#pragma unroll 2
+    for (int j = 0; j < steps; ++j)
+        z = dot_cell(m.weights[row * cells + j * lanes + lane], act[j * lanes + lane], z);
+#pragma unroll
+    for (int d = 16; d; d >>= 1) z += __shfl_xor(z, d, 64);
+    if (!lane) y[row] = (z * inv_w) * inv_x;
+}
+
 __device__ __forceinline__ void fused_3072(Matrix m, const float* __restrict__ x,
                                            float* __restrict__ y, int count, int base) {
     constexpr int cells = 384, lanes = 32, steps = cells / lanes, P = 4;
     __shared__ Words act[cells];
     __shared__ float wmax[8];
+    if constexpr (VectorQ) {
+        if (count == 4096) return vector_tile<3072>(m, x, y, base, act, wmax);
+    }
     const int t = threadIdx.x, lane = t % lanes, row = base + t / lanes;
     const auto* xf = reinterpret_cast<const F*>(x);
     F lo = {}, hi = {};

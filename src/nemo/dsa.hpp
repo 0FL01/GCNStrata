@@ -739,6 +739,15 @@ __global__ void merge(const float* partial, int max_tiles, float* out, int count
 // Fused single-token DSA projections when Q/K/V and/or indexer matrices are
 // upgraded to scaled FP16 (leaving dsa_projection.hpp untouched for pure Q8).
 constexpr int kvq_rows = 2 * dim + heads * dim;
+static_assert(heads * dim == 4096 && q8i::fused_rows == 16);
+
+inline bool vector_decode() {
+    static const bool enabled = [] {
+        const char* value = std::getenv("NEMO_D17_VECTOR");
+        return value && std::strcmp(value, "1") == 0;
+    }();
+    return enabled;
+}
 
 __global__ void __launch_bounds__(512)
 project_fp16(precision::Matrix fk, precision::Matrix fv, precision::Matrix fik,
@@ -767,6 +776,7 @@ project_fp16(precision::Matrix fk, precision::Matrix fv, precision::Matrix fik,
     precision::fused_3072(m, x, y, count, base);
 }
 
+template<bool VectorQ = false>
 __global__ void __launch_bounds__(512)
 project_mixed(const void* wk, precision::Matrix fk,
               const void* wv, precision::Matrix fv,
@@ -796,7 +806,7 @@ project_mixed(const void* wk, precision::Matrix fk,
     } else {
         w = wiw; m = fiw; y = iw; count = ih; base -= dense_rows + ih * idim;
     }
-    if (m) precision::fused_3072(m, x, y, count, base);
+    if (m) precision::fused_3072<VectorQ>(m, x, y, count, base);
     else q8i::fused(w, x, y, count, base);
 }
 
@@ -829,6 +839,7 @@ project_kvq(const void* wk, precision::Matrix fk,
     }
 }
 
+template<bool VectorQ = false>
 __global__ void __launch_bounds__(512)
 project_kvq_mixed(const void* wk, precision::Matrix fk,
                   const void* wv, precision::Matrix fv,
@@ -843,7 +854,7 @@ project_kvq_mixed(const void* wk, precision::Matrix fk,
     if (base < dim) { w = wk; m = fk; y = kv; count = dim; }
     else if (base < 2 * dim) { w = wv; m = fv; y = kv + dim; count = dim; base -= dim; }
     else { w = wq; m = fq; y = q; count = heads * dim; base -= 2 * dim; }
-    if (m) precision::fused_3072(m, x, y, count, base);
+    if (m) precision::fused_3072<VectorQ>(m, x, y, count, base);
     else q8i::fused(w, x, y, count, base);
 }
 
@@ -931,6 +942,10 @@ struct BasicDSA {
             if (!any_fp16) {
                 project<false><<<(count+15)/16,512,0,s>>>(
                     wk, wv, wik, wq, wiq, wiw, x, qin, kv, ik, q, iq, iw);
+            } else if (fq && vector_decode()) {
+                project_mixed<true><<<(count+15)/16,512,0,s>>>(
+                    wk, fk, wv, fv, wik, fik, wq, fq, wiq, fiq, wiw, fiw,
+                    x, qin, kv, ik, q, iq, iw);
             } else if (all_fp16) {
                 project_fp16<<<(count+15)/16,512,0,s>>>(
                     fk, fv, fik, fq, fiq, fiw, x, qin, kv, ik, q, iq, iw);
@@ -963,6 +978,8 @@ struct BasicDSA {
         if (!fk && !fv && !fq && !fik) {
             project<false><<<dense_rows/16,512,0,side>>>(
                 wk, wv, wik, wq, wiq, wiw, x, qin, kv, ik, q, iq, iw);
+        } else if (fq && vector_decode()) {
+            project_kvq_mixed<true><<<kvq_rows/16,512,0,side>>>(wk, fk, wv, fv, wq, fq, x, kv, q);
         } else if (fk && fv && fq) {
             project_kvq<true><<<kvq_rows/16,512,0,side>>>(wk, fk, wv, fv, wq, fq, x, kv, q);
         } else if (!fk && !fv && !fq) {
@@ -1003,7 +1020,10 @@ struct BasicDSA {
             attend<false,compressed><<<dim3(tiles,heads),64,0,s>>>(q, cache, count, partial, o);
             if (tiles > 1) merge<<<heads,256,0,s>>>(partial, tiles, o, count);
         }
-        if (fo) precision::project(fo, o, y, heads*dim, 3072, 1, s);
+        if (fo && vector_decode()) {
+            precision::vector_output<<<3072/16,512,0,s>>>(fo, o, y);
+            HIP_OK(hipGetLastError());
+        } else if (fo) precision::project(fo, o, y, heads*dim, 3072, 1, s);
         else q8(wo, o, y, heads*dim, 3072, s);
     }
 

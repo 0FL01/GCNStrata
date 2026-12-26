@@ -147,3 +147,40 @@ __global__ void __launch_bounds__(256) coded_projection(
     float z=q8i::scatter<32,R>(sums,lane);
     if(!(lane%(32/R)))y[base+lane/(32/R)]=z;
 }
+__global__ void __launch_bounds__(512)
+project_low(const void* wq, const void* wk, const void* wv,
+              const void* wd, precision::Matrix fd,
+              const void* wb, precision::Matrix fb,
+              const void* wg, const float* __restrict__ x,
+              float* qkv, float* decay, float* beta, float* gate) {
+    int base = blockIdx.x * q8i::fused_rows;
+    {
+        if (base >= channels && base < channels + decay_span) {
+            precision::low_register(fd, x, decay, heads, base - channels);
+            return;
+        }
+    }
+    {
+        if (base >= channels + decay_span && base < channels + decay_span + beta_span) {
+            precision::low_register(fb, x, beta, steps * heads, base - channels - decay_span);
+            return;
+        }
+    }
+    const void* w;
+    float* y;
+    int count;
+    if (base < nq) {
+        w = wq; y = qkv; count = nq;
+    } else if (base < nq + nk) {
+        w = wk; y = qkv + nq; count = nk; base -= nq;
+    } else if (base < channels) {
+        w = wv; y = qkv + nq + nk; count = steps * nv; base -= nq + nk;
+    } else if (base < channels + decay_span) {
+        w = wd; y = decay; count = heads; base -= channels;
+    } else if (base < channels + decay_span + beta_span) {
+        w = wb; y = beta; count = steps * heads; base -= channels + decay_span;
+    } else {
+        w = wg; y = gate; count = nv; base -= channels + decay_span + beta_span;
+    }
+    q8i::fused(w, x, y, count, base);
+}
