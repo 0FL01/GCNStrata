@@ -52,7 +52,10 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
     const bool speculate=pos+2<ctx;
     bool do_check=false;
     // The same stream pair is occupied by A during an unmasked Engram restart.
-    draft->exclusive=!hit && graft && prefix.masked;
+    // With BF16 restart heads GPU0 is no longer cheap to share. Let
+    // the accepted token clear stage zero before starting its draft.
+    static const bool delayed=std::getenv("NEMO_D17_DELAY");
+    draft->exclusive=!hit && graft && (prefix.masked || delayed);
     if (hit && speculate && next>=0) {
         // Steady: A = id finishes; B = next crosses stages 1..2; C is drafted
         // from hidden[pos-1], id and B, and enters stage 0.
@@ -138,7 +141,7 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
     // stages 0..2; C (chained) follows B into stage 0.
     // With no disk lookups in a masked segment, use the normal restart
     // schedule. Each path still derives its own validity, even across a close.
-    const bool overlap_reads=graft && !prefix.masked;
+    const bool overlap_reads=graft && !prefix.masked && !delayed;
     std::mutex lock;
     std::condition_variable changed;
     int done=int(recover), b_done=0;
