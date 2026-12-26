@@ -328,6 +328,7 @@ __device__ __forceinline__ void low_register(Matrix m, const float* __restrict__
     if (!lane) y[row] = (z * inv_w) * inv_x;
 }
 
+template<bool VectorQ = false>
 __device__ __forceinline__ void fused_3072(Matrix m, const float* __restrict__ x,
                                            float* __restrict__ y, int count, int base) {
     constexpr int cells = 384, lanes = 32, steps = cells / lanes, P = 4;
