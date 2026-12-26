@@ -40,10 +40,16 @@ __global__ void inject(const float* in,float* out,const float* w,const float* a,
 // Contrast learned on matched deployments. The offline fit supplies the
 // centre, standardisation and signed half-shift. Never write into tool names,
 // arguments, prompt payload, THINK delimiters or the final answer directly.
-__global__ void policy(float* r,const float* w,const float* scores) {
+__global__ void policy(float* r,const float* w,const float* scores,unsigned long long* fired) {
     const int j=blockIdx.x*256+threadIdx.x, i=blockIdx.y*wide+j;
     scores+=blockIdx.y*3;
     const float z=w[2*wide]+scores[0]+scores[1]+scores[2];
+    // A witness is positive evidence only. Leave unrelated activations
+    // untouched instead of teaching a global negative/submit bias.
+    if(fired) {
+        if(!(z>0.f)) return;
+        if(!j) atomicAdd(fired,1ull);
+    }
     r[i]=fmaf(tanhf(z),w[wide+j],r[i]);
 }
 } // namespace nemo::hyperloop
@@ -59,6 +65,7 @@ struct Tail {
     using Blocks=std::vector<std::unique_ptr<Block>>;
     std::string mode;
     bool learned=false;
+    unsigned long long* fired=nullptr;
     bool evidence() const { return mode=="ground" || mode=="work" || learned; }
     std::array<int,1000> source{};
     int advance(int current,int id) const { return unsigned(id)<source.size() ? source[id] : current; }
@@ -76,7 +83,7 @@ struct Tail {
                 int rows=i-start;
                 float* x=r+start*wide;
                 hyperloop::amplitude<<<3*rows,256,0,stream>>>(x,predictor,scores);
-                if(learned) hyperloop::policy<<<dim3(wide/256,rows),256,0,stream>>>(x,predictor,scores);
+                if(learned) hyperloop::policy<<<dim3(wide/256,rows),256,0,stream>>>(x,predictor,scores,fired);
                 else hyperloop::inject<<<dim3(wide/256,rows),256,0,stream>>>(x,x,predictor,scores,mu,1.f);
                 HIP_OK(hipGetLastError());
                 modified+=rows;
@@ -110,7 +117,11 @@ struct Tail {
         if (!std::getenv("NEMO_STATE_TEST") || !std::getenv("NEMO_D17_TAIL"))
             throw std::runtime_error("tail diagnostic only");
         mode=std::getenv("NEMO_D17_TAIL");
-        learned=mode=="policy";
+        learned=mode=="policy" || mode=="witness";
+        if(mode=="witness") {
+            fired=static_cast<unsigned long long*>(global.reserve(sizeof(*fired)));
+            HIP_OK(hipMemset(fired,0,sizeof(*fired)));
+        }
         if(mode!="base" && mode!="scale" && mode!="lite" && mode!="inject" && mode!="dual" && mode!="student" &&
            mode!="route" && mode!="content" && mode!="constant" && mode!="centered" &&
            mode!="reads" && mode!="carry" && !crossover() && !evidence())

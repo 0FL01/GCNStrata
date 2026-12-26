@@ -81,6 +81,13 @@ void serve(Session& session) {
         std::istringstream in(line); std::string cmd; in>>cmd;
         if (cmd=="Q" && end(in)) break;
 #ifdef NEMO_HYPERLOOP_LITE
+        if(state_test && cmd=="TFIRE" && tail.fired && end(in)) {
+            session.stages[3]->select();
+            unsigned long long count;
+            HIP_OK(hipMemcpy(&count,tail.fired,sizeof(count),hipMemcpyDeviceToHost));
+            std::cout<<"TFIRE "<<count<<std::endl;
+            continue;
+        }
         if(state_test && cmd=="TSCOPE" && tail.evidence() && end(in)) {
             std::cout<<"TSCOPE "<<tail.modified<<' '<<tail.observed<<std::endl;
             continue;
