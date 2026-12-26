@@ -106,6 +106,8 @@ struct Tail {
     }
     void pass(Blocks& blocks,float* r,int pos,int n,hipStream_t s,Fork* fork,bool second,bool scale,
               const float* gate_r=nullptr,const float* read_r=nullptr) {
+        Pending tmp;
+        auto* pending=n==1 && !scale && !dual ? &tmp : nullptr;
         int sub=0;
         for(int i=first-architecture::cuts[3];i<int(blocks.size());++i) {
             auto& b=*blocks[i];
@@ -115,10 +117,11 @@ struct Tail {
                 if(b.dsa) {b.dsa->cache=b.l.caches[k].ptr; b.dsa->index=b.l.caches[k+1].ptr;}
             }
             const float* gr=b.idx==first?gate_r:nullptr;
-            b.run(r,pos,n,s,n==1?fork:nullptr,nullptr,scale?scales+3*sub:nullptr,gr,gr?gate_shortcut:nullptr,
+            b.run(r,pos,n,s,n==1?fork:nullptr,pending,scale?scales+3*sub:nullptr,gr,gr?gate_shortcut:nullptr,
                   b.idx==first?read_r:nullptr);
             sub+=int(bool(b.mixer))+int(bool(b.ffn));
         }
+        flush(r,tmp,s);
         HIP_OK(hipGetLastError());
     }
     void run(Blocks& blocks,float* r,int pos,int n,hipStream_t s,Fork* fork) {
