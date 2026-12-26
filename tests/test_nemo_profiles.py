@@ -198,7 +198,7 @@ class EngramTests(HttpFixture):
         with patch('sys.stderr'), self.assertRaises(SystemExit):
             service.parse_args(['--engine', '/native', '--model', '/model', '--engram', self.root])
 
-    def start_engine(self, reply=None, suffix=""):
+    def start_engine(self, reply=None, suffix="", **diagnostic):
         mock = self.model.with_suffix('.py')
         mock.write_text('''#!/usr/bin/env python3
 import os, sys
@@ -216,7 +216,7 @@ for line in sys.stdin:
         print('T 2', flush=True)
 ''' % (self.root, suffix, reply, self.digest))
         mock.chmod(0o700)
-        with patch.dict(os.environ, {'NEMO_ENGRAM': 'ambient'}, clear=True):
+        with patch.dict(os.environ, {'NEMO_ENGRAM': 'ambient', **diagnostic}, clear=True):
             engine = Engine(mock, self.model, 512, decode_plan='mi50', engram=self.root)
         self.addCleanup(engine.close)
         return engine
@@ -224,13 +224,13 @@ for line in sys.stdin:
     def test_hyperloop_identity(self):
         from serve.nemo.engine import BRIDGE_SHA256, PREDICTOR_SHA256
         pins = f' {BRIDGE_SHA256} {PREDICTOR_SHA256}'
-        active = self.start_engine(suffix=' lite' + pins)
+        active = self.start_engine(suffix=' t17 lite' + pins, NEMO_D17_TAIL='lite')
         baseline = self.start_engine()
         self.assertEqual(active.identity, dict(baseline.identity, hyperloop='lite',
                                               bridge_sha256=BRIDGE_SHA256, predictor_sha256=PREDICTOR_SHA256))
         raw = bytes(range(32))
         domain = f'nemo:off:{H5_SHA256}:engram:content-v3:{self.digest}'.encode('ascii')
-        for engine, suffix in ((baseline, b''), (active, f':lite:{BRIDGE_SHA256}:{PREDICTOR_SHA256}'.encode('ascii'))):
+        for engine, suffix in ((baseline, b''), (active, f':d17:lite:{BRIDGE_SHA256}:{PREDICTOR_SHA256}'.encode('ascii'))):
             with patch.object(engine, '_round_trip', wraps=engine._round_trip) as ipc:
                 self.assertTrue(engine.bind_space(raw))
                 self.assertFalse(engine.bind_space(raw))
@@ -238,7 +238,22 @@ for line in sys.stdin:
                 ipc.assert_called_once()
                 self.assertEqual(ipc.call_args.args[0], b'N ' + expected + b'\n')
         self.assertNotEqual(baseline._space, active._space)
-        for suffix in (' dual' + pins, ' lite ' + BRIDGE_SHA256, ' lite ' + '0'*64 + ' ' + PREDICTOR_SHA256,
+        states=set()
+        for data in ('a'*64, 'b'*64):
+            policy = self.start_engine(suffix=' t17 policy'+pins, NEMO_D17_TAIL='policy', NEMO_D17_PIN=data)
+            self.assertEqual(policy.identity['predictor_blake3'], data)
+            self.assertIsNone(policy.identity['predictor_sha256'])
+            self.assertTrue(policy.bind_space(raw))
+            states.add(policy._space)
+        self.assertEqual(len(states | {active._space,baseline._space}),4)
+        for data in ('', '0'*63, 'x'*64):
+            with self.assertRaises(service.EngineError):
+                self.start_engine(suffix=' t17 policy'+pins, NEMO_D17_TAIL='policy', NEMO_D17_PIN=data)
+        for suffix in (' t17 dual'+pins, ' t17 lite '+BRIDGE_SHA256, ' t17 lite '+'0'*64+' '+PREDICTOR_SHA256,
+                       ' t17 lite '+BRIDGE_SHA256+' '+'0'*64):
+            with self.assertRaises(service.EngineError):
+                self.start_engine(suffix=suffix, NEMO_D17_TAIL='lite')
+        for suffix in (' lite'+pins,' dual' + pins, ' lite ' + BRIDGE_SHA256, ' lite ' + '0'*64 + ' ' + PREDICTOR_SHA256,
                        ' lite ' + BRIDGE_SHA256 + ' ' + '0'*64):
             with self.subTest(suffix=suffix), self.assertRaises(service.EngineError):
                 self.start_engine(suffix=suffix)

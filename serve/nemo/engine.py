@@ -113,8 +113,8 @@ class Engine:
                 ready += f' {decode_plan} h5mx1'
             actual = self._round_trip(b'', STARTUP_TIMEOUT_S)
             self._tail = env.get("NEMO_D17_TAIL")
-            self._student = env.get('NEMO_D17_PIN') if self._tail=='student' else None
-            if self._tail=='student' and (not self._student or len(self._student)!=64 or
+            self._student = env.get('NEMO_D17_PIN') if self._tail in ('student','policy') else None
+            if self._tail in ('student','policy') and (not self._student or len(self._student)!=64 or
                                          any(c not in '0123456789abcdef' for c in self._student)):
                 raise EngineError()
             if self._engram_sha256 and self._tail and actual == f'{ready} t17 {self._tail} {BRIDGE_SHA256} {PREDICTOR_SHA256}\n':

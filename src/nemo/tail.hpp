@@ -37,6 +37,15 @@ __global__ void inject(const float* in,float* out,const float* w,const float* a,
     }
     out[i]=fmaf(score,w[wide+j],in[i]);
 }
+// Contrast learned on matched deployments. The offline fit supplies the
+// centre, standardisation and signed half-shift. Never write into tool names,
+// arguments, prompt payload, THINK delimiters or the final answer directly.
+__global__ void policy(float* r,const float* w,const float* scores) {
+    const int j=blockIdx.x*256+threadIdx.x, i=blockIdx.y*wide+j;
+    scores+=blockIdx.y*3;
+    const float z=w[2*wide]+scores[0]+scores[1]+scores[2];
+    r[i]=fmaf(tanhf(z),w[wide+j],r[i]);
+}
 } // namespace nemo::hyperloop
 
 namespace nemo {
@@ -49,7 +58,8 @@ struct Tail {
 
     using Blocks=std::vector<std::unique_ptr<Block>>;
     std::string mode;
-    bool evidence() const { return mode=="ground" || mode=="work"; }
+    bool learned=false;
+    bool evidence() const { return mode=="ground" || mode=="work" || learned; }
     std::array<int,1000> source{};
     int advance(int current,int id) const { return unsigned(id)<source.size() ? source[id] : current; }
     size_t modified=0, observed=0;
@@ -60,13 +70,14 @@ struct Tail {
         int start=-1;
         for(int i=0;i<=n;++i) {
             if(i<n) state=advance(state,ids[i]);
-            bool enabled=i<n && ((state!=0)==(mode=="ground"));
+            bool enabled=i<n && (learned ? state && ids[i]>=1000 : (state!=0)==(mode=="ground"));
             if(enabled && start<0) start=i;
             if(!enabled && start>=0) {
                 int rows=i-start;
                 float* x=r+start*wide;
                 hyperloop::amplitude<<<3*rows,256,0,stream>>>(x,predictor,scores);
-                hyperloop::inject<<<dim3(wide/256,rows),256,0,stream>>>(x,x,predictor,scores,mu,1.f);
+                if(learned) hyperloop::policy<<<dim3(wide/256,rows),256,0,stream>>>(x,predictor,scores);
+                else hyperloop::inject<<<dim3(wide/256,rows),256,0,stream>>>(x,x,predictor,scores,mu,1.f);
                 HIP_OK(hipGetLastError());
                 modified+=rows;
                 start=-1;
@@ -99,11 +110,18 @@ struct Tail {
         if (!std::getenv("NEMO_STATE_TEST") || !std::getenv("NEMO_D17_TAIL"))
             throw std::runtime_error("tail diagnostic only");
         mode=std::getenv("NEMO_D17_TAIL");
+        learned=mode=="policy";
         if(mode!="base" && mode!="scale" && mode!="lite" && mode!="inject" && mode!="dual" && mode!="student" &&
            mode!="route" && mode!="content" && mode!="constant" && mode!="centered" &&
            mode!="reads" && mode!="carry" && !crossover() && !evidence())
             throw std::runtime_error("wrong tail mode");
-        if(evidence()) {
+        if(learned) {
+            const int open=global.model.think.open;
+            if(unsigned(open)>=source.size()) throw std::runtime_error("missing THINK");
+            // All controls terminate payload spans; no history beyond the
+            // committed ID stream. Rewind invalidates the Session phase.
+            source[open]=1;
+        } else if(evidence()) {
             const auto& pieces=global.model.pieces;
             if(pieces.size()<source.size()) throw std::runtime_error("missing scope IDs");
             int found=0;
@@ -131,7 +149,7 @@ struct Tail {
         predictor=global.alloc(count);
         scores=global.alloc(3*tile_rows);
         HIP_OK(hipMemcpy(scales,nemo_loop_data+368+wide*sizeof(float),8*3*sizeof(float),hipMemcpyHostToDevice));
-        if(mode=="student") {
+        if(learned || mode=="student") {
             std::vector<float> w(count);
             auto file=std::getenv("NEMO_D17_STUDENT");
             std::ifstream in(file?file:"",std::ios::binary);
