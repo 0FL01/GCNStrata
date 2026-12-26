@@ -108,7 +108,7 @@ struct Layer {
         }
         void* p = reserve(n);
         HIP_OK(hipMemcpy(p, model.data(key), n, hipMemcpyHostToDevice));
-        if (key == "output.weight") {
+        if (key == "output.weight" && model.is_q8(key)) {
             const auto& shape = model.shape(key);
             if (shape.size() != 2) throw std::runtime_error("expected Q8 matrix: " + key);
             repack_plane(p, n, shape[0], shape[1]);
@@ -135,6 +135,7 @@ struct QBlock { __half d; signed char q[32]; };
 static_assert(sizeof(QBlock) == 34);
 #include "q8_plane.hpp"
 #include "q8_batch.hpp"
+#include "precision.hpp"
 void q8(const void* w, const float* x, float* y, int in, int out, hipStream_t s) {
     q8i::project(w,x,y,in,out,1,s);
 }

@@ -1,10 +1,6 @@
 // The draft device owns the complete MTP layer and the append-only MTP KV.
 // DraftHead has its own streams and scores. Only the tracer hands a row to
 // the unsplit GPU 3 head and copies the full logits back to the host.
-__global__ void unpack_rows(const QBlock* packed, float* x) {
-    int i=blockIdx.x*256+threadIdx.x;
-    x[i]=__half2float(packed[i/32].d)*packed[i/32].q[i%32];
-}
 struct Lookahead {
     Stage &owner, &last;
     DraftHead* draft_head;
@@ -13,10 +9,10 @@ struct Lookahead {
     hipStream_t projection{};
     Layer layer;
     MTP mtp;
-    const QBlock* table;
-    static constexpr int blocks=width/32;
-    std::vector<QBlock> rows;
-    QBlock* encoded;
+    const unsigned char* table;
+    const size_t stride;
+    std::vector<unsigned char> rows;
+    void* encoded;
     float *h,*e,*logits;
     std::vector<float> scores;
     q8i::BatchStream batch_stream;
@@ -26,14 +22,14 @@ struct Lookahead {
     Lookahead(Model& model,int ctx,Stage& stage,Stage& tail,DraftHead* head):
         owner(stage),last(tail),draft_head(head),layer(model,"mtp.",ctx,stage.scratch),
         mtp(layer),
-        table(static_cast<const QBlock*>(model.data("token_embd.weight"))),
-        rows(tile_rows*blocks) {
+        table(static_cast<const unsigned char*>(model.data("token_embd.weight"))),
+        stride(owner.row_bytes),rows(tile_rows*stride) {
         // The MI50 target and draft gather into distinct buffers from
         // the same read-only GGUF mapping. Lock only this tensor; the
         // Model mapping outlives all streams and munmap releases the lock.
         if (std::getenv("NEMO_LOCK_EMBED") && ::mlock(table,model.bytes("token_embd.weight")))
             throw std::runtime_error("Nemo: cannot lock MTP embedding table");
-        encoded=static_cast<QBlock*>(layer.reserve(rows.size()*sizeof(QBlock)));
+        encoded=layer.reserve(rows.size());
         h=layer.alloc(tile_rows*width); e=layer.alloc(tile_rows*width);
         stream=batch_stream.open();
         size_t free,total;
@@ -67,12 +63,20 @@ struct Lookahead {
     bool paired() const { return exclusive && !trace && draft_head && owner.fork && mi50_plan(); }
     hipStream_t lead() const { return paired() ? owner.stream : stream; }
     Fork* side() const { return paired() ? owner.fork.get() : nullptr; }
+    void gather(int id, unsigned char* dst) const {
+        if (unsigned(id)>=vocab) throw std::runtime_error("invalid MTP embedding ID");
+        std::memcpy(dst,table+size_t(id)*stride,stride);
+    }
+    void unpack(int n,hipStream_t s) {
+        bf_embedding<false><<<dim3(12,n),256,0,s>>>(encoded,e);
+    }
     void prepare(const float* hidden,const int* ids,int n,hipStream_t s) {
         owner.select();
-        for (int i=0;i<n;++i) std::copy_n(table+size_t(ids[i])*blocks,blocks,rows.data()+i*blocks);
-        HIP_OK(hipMemcpyAsync(encoded,rows.data(),n*blocks*sizeof(QBlock),hipMemcpyHostToDevice,s));
+        if(n<1 || n>tile_rows) throw std::runtime_error("invalid MTP tile");
+        for (int i=0;i<n;++i) gather(ids[i],rows.data()+i*stride);
+        HIP_OK(hipMemcpyAsync(encoded,rows.data(),n*stride,hipMemcpyHostToDevice,s));
         HIP_OK(hipMemcpyAsync(h,hidden,n*width*4,hipMemcpyHostToDevice,s));
-        unpack_rows<<<n*width/256,256,0,s>>>(encoded,e);
+        unpack(n,s);
     }
     int project(int pos) {
         HIP_OK(hipGetLastError());
@@ -85,7 +89,8 @@ struct Lookahead {
         HIP_OK(hipStreamSynchronize(stream));
         last.select();
         HIP_OK(hipMemcpyAsync(head_input,handoff.data(),width*4,hipMemcpyHostToDevice,projection));
-        q8_plane(last.head,head_input,logits,width,vocab,projection);
+        if(layer.model.is_bf16("output.weight")) bf16_head(last.head,head_input,logits,vocab,projection);
+        else q8_plane(last.head,head_input,logits,width,vocab,projection);
         HIP_OK(hipGetLastError());
         dump(pos+1,"mtp",-1,logits,vocab,projection);
         HIP_OK(hipMemcpyAsync(scores.data(),logits,vocab*4,hipMemcpyDeviceToHost,projection));
@@ -120,10 +125,10 @@ struct Lookahead {
         // A step can feed chain without an intervening host fence. Keep
         // its source row intact until the final pick drains both launches.
         static_assert(tile_rows >= 2);
-        auto* second=rows.data()+blocks;
-        std::copy_n(table+size_t(id)*blocks,blocks,second);
-        HIP_OK(hipMemcpyAsync(encoded,second,blocks*sizeof(QBlock),hipMemcpyHostToDevice,s));
-        unpack_rows<<<width/256,256,0,s>>>(encoded,e);
+        auto* second=rows.data()+stride;
+        gather(id,second);
+        HIP_OK(hipMemcpyAsync(encoded,second,stride,hipMemcpyHostToDevice,s));
+        unpack(1,s);
         mtp.step(h,e,pos,true,s,side());
     }
     int pick(int pos) {

@@ -53,48 +53,33 @@ struct Stage {
     Pending* fused() { return fuse ? &pending : nullptr; }
     float *r, *hidden=nullptr, *logits=nullptr;
     float *scratch=nullptr;
-    int* ids=nullptr;
     // A target stage has a single writer. Stage::step fences before returning,
     // including before publishing done/b_done during a restart. Lookahead
     // shares only the immutable mmap; it owns a separate staging buffer.
-    static constexpr int row_blocks=width/32;
-    static constexpr size_t row_bytes=row_blocks*sizeof(QBlock);
-    const QBlock* table=nullptr;
-    QBlock* device_tile=nullptr;
-    struct FreeHost { void operator()(QBlock* p) const { (void)hipHostFree(p); } };
-    std::unique_ptr<QBlock,FreeHost> tile;
+    static constexpr size_t row_bytes=width*sizeof(uint16_t);
+    const unsigned char* table=nullptr;
+    void* device_tile=nullptr;
+    struct FreeHost { void operator()(unsigned char* p) const { (void)hipHostFree(p); } };
+    std::unique_ptr<unsigned char,FreeHost> tile;
     void load_embedding(Model& model) {
-        if (!mi50_plan()) {
-            ids=static_cast<int*>(global.reserve(tile_rows*sizeof(int)));
-            table=static_cast<const QBlock*>(global.get("token_embd.weight"));
-            return;
-        }
-        table=static_cast<const QBlock*>(model.data("token_embd.weight"));
+        table=static_cast<const unsigned char*>(model.data("token_embd.weight"));
         // Lookahead already locks this range for MTP. Also cover target-only.
         if (!use_mtp && std::getenv("NEMO_LOCK_EMBED") && ::mlock(table,model.bytes("token_embd.weight")))
             throw std::runtime_error("Nemo: cannot lock target embedding table");
         void* host=nullptr;
         HIP_OK(hipHostMalloc(&host,tile_rows*row_bytes,hipHostMallocPortable|hipHostMallocCoherent));
-        tile.reset(static_cast<QBlock*>(host));
-        device_tile=static_cast<QBlock*>(global.reserve(tile_rows*row_bytes));
+        tile.reset(static_cast<unsigned char*>(host));
+        device_tile=global.reserve(tile_rows*row_bytes);
     }
     void embed(const int* tokens,int n) {
-        if (!tile) {
-            HIP_OK(hipMemcpyAsync(ids,tokens,n*sizeof(int),hipMemcpyHostToDevice,stream));
-            embedding<false><<<dim3(12,n),256,0,stream>>>(table,ids,r);
-        } else {
-            if (n<1 || n>tile_rows) throw std::runtime_error("invalid embedding tile");
-            for (int i=0;i<n;++i) {
-                if (unsigned(tokens[i])>=vocab) throw std::runtime_error("invalid embedding ID");
-                std::memcpy(tile.get()+i*row_blocks,table+size_t(tokens[i])*row_blocks,row_bytes);
-            }
-            // Single-token path reads the coherent host tile like relay().
-            // For a full tile batch the transfer rather than issuing PCIe
-            // reads for every scale and code from the unpack kernel.
-            const bool mapped=n==1;
-            if (!mapped) HIP_OK(hipMemcpyAsync(device_tile,tile.get(),n*row_bytes,hipMemcpyHostToDevice,stream));
-            embedding<true><<<dim3(12,n),256,0,stream>>>(mapped?tile.get():device_tile,nullptr,r);
+        if (n<1 || n>tile_rows) throw std::runtime_error("invalid embedding tile");
+        for (int i=0;i<n;++i) {
+            if (unsigned(tokens[i])>=vocab) throw std::runtime_error("invalid embedding ID");
+            std::memcpy(tile.get()+i*row_bytes,table+size_t(tokens[i])*row_bytes,row_bytes);
         }
+        // Coherent singleton, batched DMA. Both buffers are fenced by step().
+        if (n>1) HIP_OK(hipMemcpyAsync(device_tile,tile.get(),n*row_bytes,hipMemcpyHostToDevice,stream));
+        bf_embedding<true><<<dim3(12,n),256,0,stream>>>(n==1?tile.get():device_tile,r);
         HIP_OK(hipGetLastError());
     }
     const float *read=nullptr, *gain=nullptr;
@@ -286,7 +271,8 @@ struct Stage {
                 if (!output) wide_input(r+t*wide,read,gain,row,s,1);
                 dump(pos+t,"norm",-1,row,width,s);
                 if (split_head) continue;
-                q8_plane(head,row,logits,width,vocab,s);
+                if(global.model.is_bf16("output.weight")) bf16_head(head,row,logits,vocab,s);
+                else q8_plane(head,row,logits,width,vocab,s);
                 dump(pos+t,"logits",-1,logits,vocab,s);
             }
         }

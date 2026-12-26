@@ -53,6 +53,7 @@ struct Model {
         }
         return total;
     }
+    bool is_bf16(const std::string& name) const { return lookup(name).type == 30; }
     bool is_q8(const std::string& name) const { return lookup(name).type == 8; }
     const std::vector<uint64_t>& shape(const std::string& name) const { return lookup(name).shape; }
     size_t bytes(const std::string& full_name) const {
@@ -61,7 +62,7 @@ struct Model {
 
 private:
     static constexpr size_t start = 5644320;
-    static constexpr size_t file_size = 55168915904ULL;
+    static constexpr size_t file_size = 56829362624ULL;
     static constexpr auto pattern = architecture::pattern;
 
     struct Mapping {
@@ -139,7 +140,7 @@ private:
         using Value = std::variant<uint32_t, float, std::string_view, Strings>;
         std::map<std::string_view, Value> expected = {
             {"general.architecture", "mistral5"},
-            {"general.name", "NemoChonk-Nano-95B-A7B-Preview-MC-MXFP4-Q8_0"},
+            {"general.name", "NemoChonk-Nano-95B-A7B-H5-D17-MXFP4-Q8_0BF16"},
             {"mistral5.variant", "nano"},
             {"mistral5.hybrid_layer_pattern", pattern},
             {"mistral5.block_count", 44u},
@@ -182,7 +183,7 @@ private:
             {"general.quantized_by", "MonteCarlo"},
             {"general.license.name", "Mistral 5 Ecosystem Open-Weight License"},
             {"general.source.url", "https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview/tree/9cd610c3f4de49ebdaed5ca745acee74757713d6"},
-            {"general.description", "Native MXFP4 experts and Q8_0 dense weights with Monte Carlo block scale search. Requires ds4 Mistral 5 support."},
+            {"general.description", "Heretic H5MX1: native MXFP4 experts, MC Q8_0 and unmodified BF16. Requires GCNStrata D17 Mistral 5 Nano support."},
         };
         const auto count = h.read<uint64_t>();
         if (count != expected.size()) throw std::runtime_error("Nemo: wrong metadata count");
@@ -264,7 +265,7 @@ private:
     }
 
     void validate_shapes() const {
-        constexpr uint32_t f32 = 0, q8 = 8, mx = 39;
+        constexpr uint32_t f32 = 0, q8 = 8, bf16 = 30, mx = 39;
         size_t checked = 0;
         auto require = [&](const std::string& name, uint32_t type, std::vector<uint64_t> shape) {
             const auto& t = lookup(name);
@@ -272,30 +273,30 @@ private:
                 throw std::runtime_error("Nemo: wrong type or shape for " + name);
             ++checked;
         };
-        require("token_embd.weight", q8, {3072, 262144});
+        require("token_embd.weight", bf16, {3072, 262144});
         require("output_wide_read.weight", f32, {3});
         require("output_norm.weight", f32, {3072});
-        require("output.weight", q8, {3072, 262144});
-        auto attention = [&](const std::string& p) {
+        require("output.weight", bf16, {3072, 262144});
+        auto attention = [&](const std::string& p, uint32_t proj) {
             require(p + "attn_q.weight", q8, {3072, 4096});
-            require(p + "attn_k.weight", q8, {3072, 256});
-            require(p + "attn_v.weight", q8, {3072, 256});
+            require(p + "attn_k.weight", proj, {3072, 256});
+            require(p + "attn_v.weight", proj, {3072, 256});
             require(p + "attn_output.weight", q8, {4096, 3072});
             require(p + "idx_q_norm.weight", f32, {3072});
             require(p + "idx_q_norm.bias", f32, {3072});
-            require(p + "idx_wq_b.weight", q8, {3072, 512});
-            require(p + "idx_wk.weight", q8, {3072, 128});
+            require(p + "idx_wq_b.weight", proj, {3072, 512});
+            require(p + "idx_wk.weight", proj, {3072, 128});
             require(p + "idx_k_norm.weight", f32, {128});
             require(p + "idx_k_norm.bias", f32, {128});
-            require(p + "idx_weights.weight", q8, {3072, 4});
+            require(p + "idx_weights.weight", proj, {3072, 4});
         };
-        auto experts = [&](const std::string& p) {
+        auto experts = [&](const std::string& p, uint32_t proj) {
             require(p + "moe_sc_norm.weight", f32, {3072});
             require(p + "ffn_gate_inp.weight", f32, {3072, 512});
             require(p + "ffn_exp_probs_b", f32, {512});
-            require(p + "moe_down_proj.weight", q8, {3072, 768});
+            require(p + "moe_down_proj.weight", proj, {3072, 768});
             require(p + "moe_up_norm.weight", f32, {768});
-            require(p + "moe_up_proj.weight", q8, {768, 3072});
+            require(p + "moe_up_proj.weight", proj, {768, 3072});
             require(p + "ffn_up_shexp.weight", q8, {3072, 4096});
             require(p + "ffn_down_shexp.weight", q8, {4096, 3072});
             require(p + "ffn_up_exps.weight", mx, {768, 4096, 512});
@@ -313,7 +314,7 @@ private:
                 require(p + "attn_retain.weight", f32, {3});
                 require(p + "attn_norm.weight", f32, {3072});
                 if (kind == '*') {
-                    attention(p);
+                    attention(p, bf16);
                 } else {
                     require(p + "gdp_q.weight", q8, {3072, 3072});
                     require(p + "gdp_k.weight", q8, {3072, 9216});
@@ -339,7 +340,7 @@ private:
             if (moe) {
                 ++i;
                 require(p + "moe_sc_read.weight", f32, {3});
-                experts(p);
+                experts(p, bf16);
             } else {
                 require(p + "ffn_up.weight", q8, {3072, 12288});
                 require(p + "ffn_down.weight", q8, {12288, 3072});
@@ -352,8 +353,8 @@ private:
         require("mtp.shared_head_norm.weight", f32, {3072});
         require("mtp.attn_norm.weight", f32, {3072});
         require("mtp.ffn_norm.weight", f32, {3072});
-        attention("mtp.");
-        experts("mtp.");
+        attention("mtp.", q8);
+        experts("mtp.", q8);
         if (block != 44 || checked != tensors_.size())
             throw std::runtime_error("Nemo: unexpected tensor inventory");
     }

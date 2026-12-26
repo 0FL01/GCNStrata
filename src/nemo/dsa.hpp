@@ -736,11 +736,53 @@ __global__ void merge(const float* partial, int max_tiles, float* out, int count
 #include "dsa_projection.hpp"
 #include "dsa_front.hpp"
 
+// Target CTAs use scaled FP16 except for attention Q. The grid stops at
+// cache_rows for append, dense_rows for dense decode, or after index weights.
+static_assert(q8i::fused_rows == 16 && dim % 16 == 0 && idim % 16 == 0);
+__global__ void __launch_bounds__(512)
+project_target(precision::Matrix wk, precision::Matrix wv, precision::Matrix wik,
+               const void* wq, precision::Matrix wiq, precision::Matrix wiw,
+               const float* x, const float* qin, float* kv, float* ik,
+               float* q, float* iq, float* iw) {
+    int base = blockIdx.x * q8i::fused_rows;
+    precision::Matrix m;
+    float* y;
+    int count;
+    if (base < dim) {
+        m = wk; y = kv; count = dim;
+    } else if (base < 2*dim) {
+        m = wv; y = kv + dim; count = dim; base -= dim;
+    } else if (base < cache_rows) {
+        m = wik; y = ik; count = idim; base -= 2*dim;
+    } else if (base < dense_rows) {
+        return q8i::fused(wq, x, q, heads*dim, base - cache_rows);
+    } else if (base < dense_rows + ih*idim) {
+        m = wiq; y = iq; count = ih*idim; base -= dense_rows;
+        x = qin;
+    } else {
+        m = wiw; y = iw; count = ih; base -= dense_rows + ih*idim;
+    }
+    precision::fused_3072(m, x, y, count, base);
+}
+
+// The concurrent front owns all three index projections.
+constexpr int kvq_rows = 2*dim + heads*dim;
+__global__ void __launch_bounds__(512)
+project_kvq(precision::Matrix wk, precision::Matrix wv, const void* wq,
+            const float* x, float* kv, float* q) {
+    const int base = blockIdx.x * q8i::fused_rows;
+    if (base >= 2*dim) return q8i::fused(wq, x, q, heads*dim, base - 2*dim);
+    const bool key = base < dim;
+    precision::fused_3072(key ? wk : wv, x, key ? kv : kv + dim, dim, key ? base : base - dim);
+}
+
 } // namespace dsa_detail
 
 template<bool compressed>
 struct BasicDSA {
-    const void *wq, *wk, *wv, *wo, *wiq, *wik, *wiw;
+    using Projection = std::conditional_t<compressed, precision::Matrix, const void*>;
+    const void *wq, *wo;
+    Projection wk, wv, wiq, wik, wiw;
     const float *qn, *qb, *kn, *kb;
     float *q, *kv, *o, *qin, *iq, *ik, *iw, *cache, *index, *partial;
     unsigned *keys, *hist, *state;
@@ -752,12 +794,22 @@ struct BasicDSA {
     explicit BasicDSA(Layer& l) {
         using namespace dsa_detail;
         wq = l.get("attn_q.weight");
-        wk = l.get("attn_k.weight");
-        wv = l.get("attn_v.weight");
         wo = l.get("attn_output.weight");
-        wiq = l.get("idx_wq_b.weight");
-        wik = l.get("idx_wk.weight");
-        wiw = l.get("idx_weights.weight");
+        if constexpr (compressed) {
+            precision::load_group(l, {
+                {"attn_k.weight", 3072, dim, &wk},
+                {"attn_v.weight", 3072, dim, &wv},
+                {"idx_wq_b.weight", 3072, ih*idim, &wiq},
+                {"idx_wk.weight", 3072, idim, &wik},
+                {"idx_weights.weight", 3072, ih, &wiw},
+            });
+        } else {
+            wk = l.get("attn_k.weight");
+            wv = l.get("attn_v.weight");
+            wiq = l.get("idx_wq_b.weight");
+            wik = l.get("idx_wk.weight");
+            wiw = l.get("idx_weights.weight");
+        }
         qn = static_cast<const float*>(l.get("idx_q_norm.weight"));
         qb = static_cast<const float*>(l.get("idx_q_norm.bias"));
         kn = static_cast<const float*>(l.get("idx_k_norm.weight"));
@@ -773,7 +825,7 @@ struct BasicDSA {
         index = l.cache(index_stride);
         work = l.workspace(work_slots);
         // A target block consumes scores on its stage stream before the next
-        // block can start. The early side stream touches only Q/K/V and ik;
+        // block can start. The early side stream touches only Q/K/V;
         // MoE routing uses private arrays. The draft can overlap the target
         // on GPU0, so its independent FP16 DSA needs its own decode region.
         constexpr size_t parts = heads * (top/tile) * stride;
@@ -791,8 +843,13 @@ struct BasicDSA {
         const bool sparse = !append_only && pos >= top;
         if (sparse) norm_query<<<1,256,0,s>>>(x, qn, qb, qin);
         const int count = append_only ? cache_rows : dense_rows + (sparse ? ih*idim + ih : 0);
-        project<append_only><<<(count+15)/16,512,0,s>>>(
-            wk, wv, wik, wq, wiq, wiw, x, qin, kv, ik, q, iq, iw);
+        if constexpr (compressed) {
+            project_target<<<(count+15)/16,512,0,s>>>(
+                wk, wv, wik, wq, wiq, wiw, x, qin, kv, ik, q, iq, iw);
+        } else {
+            project<append_only><<<(count+15)/16,512,0,s>>>(
+                wk, wv, wik, wq, wiq, wiw, x, qin, kv, ik, q, iq, iw);
+        }
         store<compressed><<<5,64,0,s>>>(kv, kv+dim, ik, kn, kb, cache + pos*row_slots<compressed>, index + pos*index_stride);
     }
 
@@ -808,20 +865,27 @@ struct BasicDSA {
         attention(y, n, s);
     }
 
-    // MI50 decode plan, pos >= top only. The stock dense grid projects K, V
-    // and Q (its spare index K lands in ik, unused here), and the stock store
-    // writes its four K/V groups without the index one.
+    // MI50 sparse decode: store just the four K/V groups on the side stream.
     void branch(const float* x, int pos, hipStream_t side) {
         using namespace dsa_detail;
-        project<false><<<dense_rows/16,512,0,side>>>(
-            wk, wv, wik, wq, wiq, wiw, x, qin, kv, ik, q, iq, iw);
+        if constexpr (compressed) {
+            project_kvq<<<kvq_rows/16,512,0,side>>>(wk, wv, wq, x, kv, q);
+        } else {
+            project<false><<<dense_rows/16,512,0,side>>>(
+                wk, wv, wik, wq, wiq, wiw, x, qin, kv, ik, q, iq, iw);
+        }
         store<compressed><<<4,64,0,side>>>(kv, kv+dim, nullptr, nullptr, nullptr, cache + pos*row_slots<compressed>, nullptr);
     }
     // qin is free on this path: the normalized query never leaves the kernel.
     void run_front(const float* x, float* y, int pos, dsa_detail::Front& f, hipStream_t s) {
         using namespace dsa_detail;
-        index_front<<<front_blocks,512,0,s>>>(wik, wiq, wiw, x, qn, qb, kn, kb,
-                                              qin, iq, iw, index + pos*index_stride, f.counter);
+        if constexpr (compressed) {
+            index_front_fp16<<<front_blocks,512,0,s>>>(wik, wiq, wiw, x, qn, qb, kn, kb,
+                                                       qin, iq, iw, index + pos*index_stride, f.counter);
+        } else {
+            index_front<<<front_blocks,512,0,s>>>(wik, wiq, wiw, x, qn, qb, kn, kb,
+                                                  qin, iq, iw, index + pos*index_stride, f.counter);
+        }
         select_rows(index, iq, iw, keys, hist, state, selected, pos+1, 1, s);
         HIP_OK(hipGetLastError());
         HIP_OK(hipStreamWaitEvent(s,f.cached,0));
@@ -926,9 +990,19 @@ struct BasicDSA {
         float* bk = work + plan.bk;
         float* bv = work + plan.bv;
         float* bik = work + plan.bik;
-        q8_batch(wk, x, bk, 3072, dim, n, s);
-        q8_batch(wv, x, bv, 3072, dim, n, s);
-        q8_batch(wik, x, bik, 3072, idim, n, s);
+        if constexpr (compressed) {
+            // Share one encoding per tile across all three cache projections.
+            for (int at = 0; at < n; at += tile_rows) {
+                const auto enc = precision::encode(x + size_t(at)*3072, 3072, std::min(tile_rows, n-at), s);
+                precision::project_encoded(wk, enc, bk + size_t(at)*dim, dim, s);
+                precision::project_encoded(wv, enc, bv + size_t(at)*dim, dim, s);
+                precision::project_encoded(wik, enc, bik + size_t(at)*idim, idim, s);
+            }
+        } else {
+            q8_batch(wk, x, bk, 3072, dim, n, s);
+            q8_batch(wv, x, bv, 3072, dim, n, s);
+            q8_batch(wik, x, bik, 3072, idim, n, s);
+        }
         store<compressed><<<dim3(5,n),64,0,s>>>(bk, bv, bik, kn, kb,
             cache + size_t(pos)*row_slots<compressed>, index + size_t(pos)*index_stride);
 
@@ -942,8 +1016,13 @@ struct BasicDSA {
             float* sel = work + plan.sel;
             // norm_query stages normalized inputs at sel; wiq consumes them, then sel is free.
             norm_query<<<plan.sparse,256,0,s>>>(suffix, qn, qb, sel);
-            q8_batch(wiq, sel, biq, 3072, ih*idim, plan.sparse, s);
-            q8_batch(wiw, suffix, biw, 3072, ih, plan.sparse, s);
+            if constexpr (compressed) {
+                precision::project(wiq, sel, biq, 3072, ih*idim, plan.sparse, s);
+                precision::project(wiw, suffix, biw, 3072, ih, plan.sparse, s);
+            } else {
+                q8_batch(wiq, sel, biq, 3072, ih*idim, plan.sparse, s);
+                q8_batch(wiw, suffix, biw, 3072, ih, plan.sparse, s);
+            }
 
             const int first = pos + plan.dense + 1;
             const int groups = plan_select_groups(first, plan.sparse, plan.sel_avail);

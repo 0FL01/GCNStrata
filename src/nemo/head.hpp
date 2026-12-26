@@ -3,21 +3,57 @@
 namespace lex_detail {
 // Optional overlapping target and lexical matrices. Score writes, not
 // probabilities, are permuted back to canonical order before reduction.
-using namespace plane_detail;
-__global__ void __launch_bounds__(256) indexed(const Pair* q, const uint32_t* d,
-        const Inputs* x, float* y, const uint16_t* order) {
-    stream_four_rows<width/8,true>(q,d,x,y,blockIdx.x*16,order);
-}
 struct View {
-    const Pair* q=nullptr;
-    const uint32_t* scales=nullptr;
+    bf16_detail::Packed packed{};
     const uint16_t* order=nullptr;
     void run(const float* x,float* y,int n,hipStream_t stream) const {
-        auto* a=reinterpret_cast<const Inputs*>(x);
-        if(order) indexed<<<n/16,256,0,stream>>>(q,scales,a,y,order);
-        else streamed<width/8><<<n/16,256,0,stream>>>(q,scales,a,y);
+        bf16_detail::run(packed,x,y,n,stream,order);
     }
 };
+
+// Encode in physical order on the host. Only the final planes live in HBM;
+// the full view advances past the spill without rebasing exception indices.
+inline bf16_detail::Packed upload(Layer& pool,const unsigned char* raw,size_t n,
+                                  const int* ids=nullptr) {
+    constexpr int groups=bf16_detail::groups;
+    if(n%2) throw std::runtime_error("unpaired BF16 rows");
+    head_pack::Bank bank(n/2*groups);
+    auto row=[&](size_t i) {
+        size_t id=ids ? ids[i] : i;
+        return reinterpret_cast<const uint16_t*>(raw)+id*width;
+    };
+    for(size_t i=0;i<n;i+=2) {
+        const auto *a=row(i), *b=row(i+1);
+        for(int g=0;g<groups;++g) bank.encode(i/2*groups+g,a+g*256,b+g*256);
+    }
+    size_t bytes=0;
+    auto copy=[&](const auto& plane) {
+        size_t size=plane.size()*sizeof(plane[0]);
+        bytes+=size;
+        auto* dst=size ? pool.reserve(size) : nullptr;
+        if(size) HIP_OK(hipMemcpy(dst,plane.data(),size,hipMemcpyHostToDevice));
+        return static_cast<decltype(plane.data())>(dst);
+    };
+    bf16_detail::Packed result{copy(bank.low),copy(bank.descriptor),copy(bank.exceptions),copy(bank.code)};
+    if(std::getenv("NEMO_CHAIN_TIMES")) std::cerr<<"g256 rows="<<n<<" escaped_pairs="<<bank.exceptions.size()/64<<" bytes="<<bytes<<"\n";
+    return result;
+}
+
+// One physical replica serves both lexical and full projections. Canonical
+// score order is restored before finding the runner or sampling the target.
+inline void views(Layer& pool, const unsigned char* raw, const lexical::Bank& bank,
+                  int idx, View& hot, View& full) {
+    constexpr int rows=vocab/4;
+    if(bank.spill%2 || bank.tokens.size()!=size_t(rows+bank.spill))
+        throw std::runtime_error("invalid head bank");
+    hot.packed=upload(pool,raw,bank.tokens.size(),bank.tokens.data());
+    full.packed=hot.packed.offset(bank.spill);
+    std::vector<uint16_t> dst(rows);
+    for(int j=0;j<rows;++j) dst[j]=uint16_t(bank.tokens[bank.spill+j]-idx*rows);
+    auto* order=static_cast<uint16_t*>(pool.reserve(rows*sizeof(uint16_t)));
+    HIP_OK(hipMemcpy(order,dst.data(),rows*sizeof(uint16_t),hipMemcpyHostToDevice));
+    full.order=order;
+}
 } // namespace lex_detail
 
 // One read-only quarter of output.weight per GPU. Only 12 KiB of input and
@@ -29,7 +65,6 @@ struct SplitHead {
     static_assert(vocab % 4 == 0 && rows % 1024 == 0 && width % 32 == 0);
     struct Part {
         hipStream_t stream{};
-        void* w=nullptr;
         float *input=nullptr,*scores=nullptr;
         top_detail::Best* picks=nullptr;
         lex_detail::View full, hot;
@@ -43,7 +78,8 @@ struct SplitHead {
     bool anticipate=false, current=false;
     long direct=0, fallback=0;
     SplitHead(Model& model, std::array<std::unique_ptr<Stage>,4>& stages) {
-        constexpr size_t bytes=size_t(rows)*width/32*sizeof(QBlock);
+        constexpr size_t stride=width*sizeof(uint16_t);
+        const size_t bytes=rows*stride;
         if (model.bytes("output.weight")!=4*bytes) throw std::runtime_error("invalid head");
         auto* raw=static_cast<const unsigned char*>(model.data("output.weight"));
         std::array<lexical::Bank,4> banks;
@@ -58,35 +94,9 @@ struct SplitHead {
             if (use_mtp) {
                 static_assert(rows==65536 && width==3072);
                 const auto& bank=banks[d];
-                constexpr size_t stride=bytes/rows;
-                const size_t total=bank.tokens.size()*stride;
-                // Reuse a small gather tile instead of clearing and touching a
-                // host copy of every quarter before the first DMA can start.
-                constexpr size_t batch=2048;
-                auto data=std::make_unique<unsigned char[]>(stride*batch);
-                p.w=pool.reserve(total);
-                for(size_t i=0;i<bank.tokens.size();i+=batch) {
-                    size_t size=std::min(batch,bank.tokens.size()-i);
-                    for(size_t j=0;j<size;++j)
-                        std::memcpy(data.get()+j*stride,raw+size_t(bank.tokens[i+j])*stride,stride);
-                    HIP_OK(hipMemcpy(static_cast<unsigned char*>(p.w)+i*stride,data.get(),size*stride,hipMemcpyHostToDevice));
-                }
-                repack_plane(p.w,total,width,bank.tokens.size());
-                std::vector<uint16_t> dst(rows);
-                for(int j=0;j<rows;++j) dst[j]=uint16_t(bank.tokens[bank.spill+j]-d*rows);
-                auto* order=static_cast<uint16_t*>(pool.reserve(rows*sizeof(uint16_t)));
-                HIP_OK(hipMemcpy(order,dst.data(),rows*sizeof(uint16_t),hipMemcpyHostToDevice));
-                auto* q=static_cast<const plane_detail::Pair*>(p.w);
-                auto* scales=plane_detail::scale_tail(q,bank.tokens.size(),width/8);
-                p.hot={q,scales,nullptr};
-                p.full={q+bank.spill*(width/16),scales+bank.spill*(width/64),order};
+                lex_detail::views(pool,raw,bank,d,p.hot,p.full);
                 draft_order.insert(draft_order.end(),bank.tokens.begin(),bank.tokens.begin()+rows/2);
-                if (std::getenv("NEMO_CHAIN_TIMES")) std::cerr<<"d16 lexical gpu="<<d<<" spill="<<bank.spill<<" bytes="<<total+2*rows<<"\n";
-            } else {
-                p.w=pool.reserve(bytes);
-                HIP_OK(hipMemcpy(p.w,raw+d*bytes,bytes,hipMemcpyHostToDevice));
-                repack_plane(p.w,bytes,width,rows);
-            }
+            } else p.full.packed=lex_detail::upload(pool,raw+d*bytes,rows);
             p.input=pool.alloc(width);
             p.scores=pool.alloc(rows);
             p.picks=static_cast<top_detail::Best*>(pool.reserve(topk_detail::scratch_bytes(rows)));
@@ -196,8 +206,7 @@ struct SplitHead {
             HIP_OK(hipSetDevice(d));
             auto& p=part[d];
             HIP_OK(hipMemcpyAsync(p.input,hidden,width*4,hipMemcpyHostToDevice,p.stream));
-            if (p.full.q) p.full.run(p.input,p.scores,rows,p.stream);
-            else q8_plane(p.w,p.input,p.scores,width,rows,p.stream);
+            p.full.run(p.input,p.scores,rows,p.stream);
             HIP_OK(hipGetLastError());
         }
         current=false;
@@ -322,15 +331,11 @@ struct DraftHead {
     // Restart layout: quarters 0-1 on GPU 0 and 2-3 on GPU 3, which are idle
     // while a restarting target token crosses stages 1 and 2. Extra copies of
     // quarter 1 (GPU 0) and quarter 2 (GPU 3) use the host parts' inputs.
-    struct Extra { void* w=nullptr; float* scores=nullptr; top_detail::Best* picks=nullptr; } extra[parts];
+    struct Extra { lex_detail::View full, hot; float* scores=nullptr; top_detail::Best* picks=nullptr; } extra[parts];
     static constexpr int host_of[parts]={0,0,3,3};
     bool restart=false; // set by the session around picks made during a restart
-    // Steady (chained) proposals score a lexical half of the vocabulary: every
-    // ASCII token first, then the others by ID (priority i vs 8i), 131072 IDs
-    // in ascending order within each GPU shard. Restarts keep the full vocabulary;
-    // verification and the target are untouched. Any committed token outside
-    // the half (other scripts: Cyrillic, CJK, ...) switches steady proposals
-    // back to the full vocabulary for the next `window` tokens.
+    // Hot drafts, including restart, use a balanced ASCII-priority subset.
+    // Foreign text and restart forecasts keep the full vocabulary.
     static constexpr int small=lexical/4, window=64;
     std::vector<int> lex;
     std::vector<unsigned char> inlex;
@@ -341,12 +346,10 @@ struct DraftHead {
             else if (foreign) --foreign;
         }
     }
-    // `target` (the SplitHead) already holds every full quarter on its own GPU
-    // with the identical repack; share those immutable weights (separate
-    // streams, inputs, scores and picks) instead of a second 204 MiB copy.
+    // SplitHead owns both views. Restart replicas use the same physical format.
     DraftHead(Model& model, std::array<std::unique_ptr<Stage>,4>& stages, const SplitHead* target) {
         if (!target) throw std::runtime_error("missing split head");
-        constexpr size_t row=width/32*sizeof(QBlock);
+        constexpr size_t row=width*sizeof(uint16_t);
         if (model.bytes("output.weight")!=size_t(vocab)*row) throw std::runtime_error("invalid head");
         auto* raw=static_cast<const unsigned char*>(model.data("output.weight"));
         lex=target->draft_order;
@@ -364,14 +367,12 @@ struct DraftHead {
             p.picks=static_cast<top_detail::Best*>(stage.global.reserve((count[i]/256+2)*sizeof(top_detail::Best)));
             HIP_OK(hipStreamCreateWithFlags(&p.stream,hipStreamNonBlocking));
         }
+        const auto banks=lexical::plan(vocab,lexical::shortlist(model.ascii_tokens()));
         for (int i:{1,2}) {
             auto& stage=*stages[host_of[i]];
             stage.select();
             auto& x=extra[i];
-            const size_t bytes=size_t(count[i])*row;
-            x.w=stage.global.reserve(bytes);
-            HIP_OK(hipMemcpy(x.w,raw+size_t(first[i])*row,bytes,hipMemcpyHostToDevice));
-            repack_plane(x.w,bytes,width,count[i]);
+            lex_detail::views(stage.global,raw,banks[i],i,x.hot,x.full);
             x.scores=stage.global.alloc(count[i]);
             x.picks=static_cast<top_detail::Best*>(stage.global.reserve((count[i]/256+2)*sizeof(top_detail::Best)));
         }
@@ -388,7 +389,7 @@ struct DraftHead {
     int project(const float* hidden, hipStream_t source) {
         HIP_OK(hipMemcpyAsync(pinned,hidden,width*4,hipMemcpyDeviceToHost,source));
         HIP_OK(hipStreamSynchronize(source));
-        const bool full=restart || foreign>0;
+        const bool full=(restart && pair) || foreign>0;
         const int n=full ? count[0] : small;
         constexpr int order[parts]={0,3,1,2}; // host parts load their input first
         for (int i:order) {
@@ -398,7 +399,7 @@ struct DraftHead {
             HIP_OK(hipSetDevice(device[at]));
             float* scores=moved ? extra[i].scores : part[i].scores;
             if (!moved) HIP_OK(hipMemcpyAsync(p.input,pinned,width*4,hipMemcpyHostToDevice,p.stream));
-            if (moved) q8_plane(extra[i].w,p.input,scores,width,n,p.stream);
+            if (moved) (full ? extra[i].full : extra[i].hot).run(p.input,scores,n,p.stream);
             else (full ? p.full : p.hot).run(p.input,scores,n,p.stream);
         }
         // Match SplitHead: issue every shard's weight read before queuing
