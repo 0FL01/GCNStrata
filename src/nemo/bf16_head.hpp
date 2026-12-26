@@ -8,44 +8,45 @@ using Input = float __attribute__((ext_vector_type(4)));
 constexpr int groups=width/256;
 static_assert(width==3072);
 struct Packed {
-    const uint32_t *fraction=nullptr,*descriptor=nullptr,*exceptions=nullptr;
-    const uint16_t* delta=nullptr;
+    const uint32_t *low=nullptr,*descriptor=nullptr,*exceptions=nullptr,*code=nullptr;
     Packed offset(int rows) const {
-        return {fraction+rows*(width/4),descriptor+rows*groups,exceptions,delta+rows*(width/4)};
+        return {low+rows*(width/4),descriptor+rows*groups,exceptions,code+rows*(width/8)};
     }
 };
-// Interleave [sign | mantissa << 1] and exponent bytes, then independently
-// rotate each 16-bit word right once. No FP operations until the FMA.
-__device__ __forceinline__ uint32_t rotate(uint32_t x) {
-    return ((x>>1)&0x7fff7fffu)|((x<<15)&0x80008000u);
-}
+// One dwordx2 and one dword per lane per pair. The two replicated bases
+// are wave-uniform. Only an escaped pair needs a dependent VMEM read.
 struct Encoded {
-    uint32_t m,d,base;
-    __device__ __forceinline__ Words decode(Packed w,int lane) const {
-        uint32_t e;
-        if(base<256) {
-            uint32_t n=__builtin_amdgcn_perm(d>>4,d,0x05010400u)&0x0f0f0f0fu;
-            e=n+base*0x01010101u;
-        } else e=w.exceptions[(base-256)*64+lane];
-        return Words{rotate(__builtin_amdgcn_perm(e,m,0x05010400u)),
-                     rotate(__builtin_amdgcn_perm(e,m,0x07030602u))};
+    Words low,base;
+    uint32_t code;
+    __device__ __forceinline__ void decode(const uint32_t* exceptions,int lane,Words* out) const {
+        uint32_t hi0,hi1;
+        if(__builtin_expect(base[0]!=head_pack::Bank::escape,1)) {
+            hi0=(code&0x87878787u)+base[0];
+            hi1=(((code>>4)|(code<<28))&0x87878787u)+base[1];
+        } else {
+            hi0=code;
+            hi1=exceptions[base[1]+lane];
+        }
+        out[0]=Words{__builtin_amdgcn_perm(hi0,low[0],0x05010400u),
+                     __builtin_amdgcn_perm(hi0,low[0],0x07030602u)};
+        out[1]=Words{__builtin_amdgcn_perm(hi1,low[1],0x05010400u),
+                     __builtin_amdgcn_perm(hi1,low[1],0x07030602u)};
     }
 };
-__device__ __forceinline__ Encoded load(Packed w,int group,int lane) {
-    uint32_t base=w.descriptor[group];
-    uint32_t m=w.fraction[group*64+lane];
-    uint32_t d=w.delta[group*64+lane];
-    return {m,d,base};
-}
 struct CompressedStripe {
     Input a;
-    Encoded w[4];
+    Encoded pair[2];
 };
 __device__ __forceinline__ CompressedStripe fetch(Packed w,const Input* x,int row,int g,int lane) {
     CompressedStripe s;
     s.a=x[g*64+lane];
 #pragma unroll
-    for(int r=0;r<4;++r) s.w[r]=load(w,(row+r)*groups+g,lane);
+    for(int r=0;r<2;++r) {
+        const int group=(row/2+r)*groups+g;
+        const int k=group*64+lane;
+        s.pair[r]={reinterpret_cast<const Words*>(w.low)[k],
+                   reinterpret_cast<const Words*>(w.descriptor)[group],w.code[k]};
+    }
     return s;
 }
 template<bool Indexed>
@@ -57,14 +58,14 @@ __global__ void __launch_bounds__(256) project_packed(Packed w,
     if constexpr(Indexed) __builtin_memcpy(dst,order+row,sizeof(dst));
     float acc[4]={};
     auto current=fetch(w,x,row,0,lane);
-#pragma unroll 1
+#pragma unroll 2
     for(int g=0;g<groups;++g) {
         decltype(current) next;
         if(g+1<groups) next=fetch(w,x,row,g+1,lane);
         __builtin_amdgcn_sched_barrier(0);
         Words decoded[4];
 #pragma unroll
-        for(int r=0;r<4;++r) decoded[r]=current.w[r].decode(w,lane);
+        for(int r=0;r<2;++r) current.pair[r].decode(w.exceptions,lane,decoded+2*r);
 #pragma unroll
         for(int j=0;j<4;++j) {
 #pragma unroll
