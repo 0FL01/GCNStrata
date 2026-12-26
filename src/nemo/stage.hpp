@@ -246,6 +246,7 @@ struct Stage {
 #ifdef NEMO_HYPERLOOP_LITE
             if(tail && b->idx==Tail::first) {
                 flush(r,pending,s);
+                if(tail->evidence()) thinking=tail->condition(r,tokens,n,thinking,s);
                 tail->run(blocks,r,pos,n,s,fork.get());
                 break;
             }

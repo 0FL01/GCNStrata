@@ -186,6 +186,12 @@ struct Session : CommittedState, SpeculativeSlots {
     size_t phase_prefix=0;
     int phase=0;
     int think_phase() {
+#ifdef NEMO_HYPERLOOP_LITE
+        if(auto& t=stages[3]->tail; t && t->evidence()) {
+            while(phase_prefix<tokens.size()) phase=t->advance(phase,tokens[phase_prefix++]);
+            return phase;
+        }
+#endif
         if(profile==Profile::Off) return 0;
         const auto& ids=stages[1]->global.model.think;
         while(phase_prefix<tokens.size()) phase=ids.age(phase,tokens[phase_prefix++]);

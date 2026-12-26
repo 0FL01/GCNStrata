@@ -81,6 +81,10 @@ void serve(Session& session) {
         std::istringstream in(line); std::string cmd; in>>cmd;
         if (cmd=="Q" && end(in)) break;
 #ifdef NEMO_HYPERLOOP_LITE
+        if(state_test && cmd=="TSCOPE" && tail.evidence() && end(in)) {
+            std::cout<<"TSCOPE "<<tail.modified<<' '<<tail.observed<<std::endl;
+            continue;
+        }
         if(state_test && cmd=="TCUT" && tail.crossover() && tail.cut<0 && !prompt_ready &&
            pending.empty() && session.tokens.empty() && !ram.completed) {
             int k;

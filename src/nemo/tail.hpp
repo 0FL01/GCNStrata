@@ -49,6 +49,31 @@ struct Tail {
 
     using Blocks=std::vector<std::unique_ptr<Block>>;
     std::string mode;
+    bool evidence() const { return mode=="ground" || mode=="work"; }
+    std::array<int,1000> source{};
+    int advance(int current,int id) const { return unsigned(id)<source.size() ? source[id] : current; }
+    size_t modified=0, observed=0;
+    // Modify only selected contiguous runs in-place. The mixer still sees
+    // the whole original tile, not a series of independently advanced calls.
+    int condition(float* r,const int* ids,int n,int state,hipStream_t stream) {
+        observed+=n;
+        int start=-1;
+        for(int i=0;i<=n;++i) {
+            if(i<n) state=advance(state,ids[i]);
+            bool enabled=i<n && ((state!=0)==(mode=="ground"));
+            if(enabled && start<0) start=i;
+            if(!enabled && start>=0) {
+                int rows=i-start;
+                float* x=r+start*wide;
+                hyperloop::amplitude<<<3*rows,256,0,stream>>>(x,predictor,scores);
+                hyperloop::inject<<<dim3(wide/256,rows),256,0,stream>>>(x,x,predictor,scores,mu,1.f);
+                HIP_OK(hipGetLastError());
+                modified+=rows;
+                start=-1;
+            }
+        }
+        return state;
+    }
     int cut=-2; // teacher-forced only, armed on empty state after R
     bool crossover() const { return mode=="past" || mode=="tip"; }
     std::unique_ptr<Hyperloop> dual;
@@ -76,8 +101,17 @@ struct Tail {
         mode=std::getenv("NEMO_D17_TAIL");
         if(mode!="base" && mode!="scale" && mode!="lite" && mode!="inject" && mode!="dual" && mode!="student" &&
            mode!="route" && mode!="content" && mode!="constant" && mode!="centered" &&
-           mode!="reads" && mode!="carry" && !crossover())
+           mode!="reads" && mode!="carry" && !crossover() && !evidence())
             throw std::runtime_error("wrong tail mode");
+        if(evidence()) {
+            const auto& pieces=global.model.pieces;
+            if(pieces.size()<source.size()) throw std::runtime_error("missing scope IDs");
+            int found=0;
+            for(int i=0;i<int(source.size());++i) if(pieces[i]=="[INST]" || pieces[i]=="[TOOL_RESULTS]") {
+                source[i]=1; ++found;
+            }
+            if(found!=2) throw std::runtime_error("missing source boundaries");
+        }
         // The pinned safetensors image precedes the raw [projection, direction, bias].
         // Only step_scale[8,3] is needed from the bridge (header + gate precede it).
         constexpr size_t bridge=9492944, count=2*wide+1;
@@ -138,7 +172,7 @@ struct Tail {
                 return;
             }
         }
-        if(dual || mode=="base") {
+        if(dual || mode=="base" || evidence()) {
             if(dual || remaining) HIP_OK(hipMemcpyAsync(entry,r,size_t(n)*wide*4,hipMemcpyDeviceToDevice,s));
             pass(blocks,r,pos,n,s,fork,false,false);
             capture(r,pos,n,s);
