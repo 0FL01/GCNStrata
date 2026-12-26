@@ -18,7 +18,7 @@ struct Packed {
 struct Encoded {
     Words low,base;
     uint32_t code;
-    __device__ __forceinline__ void decode(const uint32_t* exceptions,int lane,Words* out) const {
+    template<bool Quad> __device__ __forceinline__ void decode(const uint32_t* exceptions,int lane,Words* out) const {
         uint32_t hi0,hi1;
         if(__builtin_expect(base[0]!=head_pack::Bank::escape,1)) {
             hi0=(code&0x87878787u)+base[0];
@@ -27,6 +27,7 @@ struct Encoded {
             hi0=code;
             hi1=exceptions[base[1]+lane];
         }
+        if constexpr(Quad) {out[0]={low[0],hi0};out[1]={low[1],hi1};return;}
         out[0]=Words{__builtin_amdgcn_perm(hi0,low[0],0x05010400u),
                      __builtin_amdgcn_perm(hi0,low[0],0x07030602u)};
         out[1]=Words{__builtin_amdgcn_perm(hi1,low[1],0x05010400u),
@@ -79,13 +80,16 @@ __global__ void __launch_bounds__(256) project_packed(Packed w,
         __builtin_amdgcn_sched_barrier(0);
         Words decoded[4];
 #pragma unroll
-        for(int r=0;r<2;++r) current.pair[r].decode(w.exceptions,lane,decoded+2*r);
+        for(int r=0;r<2;++r) current.pair[r].decode<Quad>(w.exceptions,lane,decoded+2*r);
 #pragma unroll
         for(int j=0;j<4;++j) {
 #pragma unroll
             for(int r=0;r<4;++r) {
                 const uint32_t pair=decoded[r][j/2];
-                const uint32_t bits=j%2 ? pair&0xffff0000u : pair<<16;
+                // On gfx906 0x0c selects a zero byte, then copy BF16 into bits 16:31.
+                const uint32_t bits=Quad ? __builtin_amdgcn_perm(decoded[r][1],decoded[r][0],
+                                                                  0x04000c0cu+j*0x01010000u)
+                                         : j%2 ? pair&0xffff0000u : pair<<16;
                 acc[r]=fmaf(__int_as_float(bits),current.a[j],acc[r]);
             }
         }
