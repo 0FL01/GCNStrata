@@ -184,3 +184,70 @@ project_low(const void* wq, const void* wk, const void* wv,
     }
     q8i::fused(w, x, y, count, base);
 }
+
+// Rate matrices are small: convert scaled halves to float in registers,
+// keeping the full float activation and avoiding any CTA-level resource.
+__device__ __forceinline__ void rate_fma(precision::Matrix m,const float* x,float* y,int count,int base) {
+    const int row=base+threadIdx.x/32,lane=threadIdx.x%32;
+    if(row>=count) return;
+    const auto* src=reinterpret_cast<const q8i::F*>(x);
+    float z=0.f;
+#pragma unroll 1
+    for(int i=lane;i<384;i+=32) {
+        const auto w=m.weights[row*384+i];
+        const auto a=src[2*i], b=src[2*i+1];
+#pragma unroll
+        for(int j=0;j<4;++j) {
+            float2 v=__half22float2(precision::halves(w[j]));
+            const auto t=j<2?a:b;
+            z=fmaf(v.x,t[2*(j%2)],z);
+            z=fmaf(v.y,t[2*(j%2)+1],z);
+        }
+    }
+#pragma unroll
+    for(int d=16;d;d>>=1)z+=__shfl_xor(z,d,64);
+    if(!lane)y[row]=z*m.scales[row];
+}
+__global__ void __launch_bounds__(512) wide_rates(precision::Matrix d,precision::Matrix b,const float* x,float* decay,float* beta) {
+    const int base=blockIdx.x*16;
+    bool first=base<decay_span;
+    rate_fma(first?d:b,x+blockIdx.y*3072,first?decay+blockIdx.y*heads:beta+blockIdx.y*steps*heads,
+             first?heads:steps*heads,first?base:base-decay_span);
+}
+__global__ void __launch_bounds__(512)
+project_wide(const void* wq, const void* wk, const void* wv,
+              const void* wd, precision::Matrix fd,
+              const void* wb, precision::Matrix fb,
+              const void* wg, const float* __restrict__ x,
+              float* qkv, float* decay, float* beta, float* gate) {
+    int base = blockIdx.x * q8i::fused_rows;
+    {
+        if (base >= channels && base < channels + decay_span) {
+            rate_fma(fd, x, decay, heads, base - channels);
+            return;
+        }
+    }
+    {
+        if (base >= channels + decay_span && base < channels + decay_span + beta_span) {
+            rate_fma(fb, x, beta, steps * heads, base - channels - decay_span);
+            return;
+        }
+    }
+    const void* w;
+    float* y;
+    int count;
+    if (base < nq) {
+        w = wq; y = qkv; count = nq;
+    } else if (base < nq + nk) {
+        w = wk; y = qkv + nq; count = nk; base -= nq;
+    } else if (base < channels) {
+        w = wv; y = qkv + nq + nk; count = steps * nv; base -= nq + nk;
+    } else if (base < channels + decay_span) {
+        w = wd; y = decay; count = heads; base -= channels;
+    } else if (base < channels + decay_span + beta_span) {
+        w = wb; y = beta; count = steps * heads; base -= channels + decay_span;
+    } else {
+        w = wg; y = gate; count = nv; base -= channels + decay_span + beta_span;
+    }
+    q8i::fused(w, x, y, count, base);
+}
