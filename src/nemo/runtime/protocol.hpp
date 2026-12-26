@@ -41,6 +41,51 @@ bool number(std::istringstream& in, T& value) {
 #include "../ram_cache.hpp"
 #include "../command_input.hpp"
 #include "sharpen.hpp"
+#ifdef NEMO_HYPERLOOP_LITE
+// Diagnostic only. Read the actual projected Q and packed K after a single
+// target append. Match the MQA 16-lane dot, not the four-head index score.
+__global__ void audit_qk(const float* q,const float* cache,float* scores,int n) {
+    using namespace dsa_detail;
+    int i=blockIdx.x*16+(threadIdx.x>>4), h=blockIdx.y;
+    if(i>=n) return;
+    int d=(threadIdx.x&15)*4;
+    float a=0;
+#pragma unroll
+    for(int j=0;j<4;++j) {
+        auto k=read_kv<true>(cache,i,d+64*j);
+#pragma unroll
+        for(int z=0;z<4;++z) a+=q[h*dim+d+64*j+z]*k[z];
+    }
+    float s=sum<16>(a)*0.0625f;
+    if(!d) scores[h*n+i]=s;
+}
+inline void audit_selection(Session& session,int n) {
+    using namespace dsa_detail;
+    static_assert(sizeof(int)==4 && sizeof(float)==4);
+    if(n<=top || size_t(n)*heads>scratch_words) throw std::runtime_error("invalid audit length");
+    int device;
+    HIP_OK(hipGetDevice(&device));
+    std::vector<float> z(size_t(heads)*n);
+    std::vector<int> idx(top);
+    std::cout.write("QK17READ",8);
+    for(auto& stage:session.stages) {
+        stage->select();
+        for(auto& b:stage->blocks) if(b->dsa) {
+            auto& a=*b->dsa;
+            audit_qk<<<dim3((n+15)/16,heads),256,0,stage->stream>>>(a.q,a.cache,a.work,n);
+            HIP_OK(hipGetLastError());
+            HIP_OK(hipStreamSynchronize(stage->stream));
+            HIP_OK(hipMemcpy(z.data(),a.work,z.size()*4,hipMemcpyDeviceToHost));
+            HIP_OK(hipMemcpy(idx.data(),a.selected,top*4,hipMemcpyDeviceToHost));
+            std::cout.write(reinterpret_cast<const char*>(idx.data()),top*4);
+            std::cout.write(reinterpret_cast<const char*>(z.data()),z.size()*4);
+        }
+    }
+    HIP_OK(hipSetDevice(device));
+    std::cout.flush();
+    if(!std::cout) throw std::runtime_error("QK frame");
+}
+#endif
 void serve(Session& session) {
     RamCache ram(session);
     d12::Sharpen sharp;
@@ -102,6 +147,12 @@ void serve(Session& session) {
                 throw std::runtime_error("invalid decision frontier");
             tail.cut=k;
             std::cout<<"TCUT "<<k<<std::endl;
+            continue;
+        }
+        if (state_test && cmd=="TQK" && end(in) && prompt_ready && pending.empty() &&
+            ram.completed==int(session.tokens.size()) && reused>0 && reused+1==ram.completed &&
+            session.device_winner==-1 && session.profile==Profile::Off && tail.mode=="base") {
+            audit_selection(session,ram.completed);
             continue;
         }
         // A one-row P append leaves each block's own, non-batched router
