@@ -29,7 +29,7 @@ template<int Size>
 __global__ void finish(const Best* parts,Best* result) {
     Best winner=parts[threadIdx.x];
 #pragma unroll
-    for (int i=64;i<Size/256;i+=64) winner=better(winner,parts[i+threadIdx.x]);
+    for (int i=64;i+threadIdx.x<Size/256;i+=64) winner=better(winner,parts[i+threadIdx.x]);
     winner=fold(winner);
     if (!threadIdx.x) *result=winner;
 }

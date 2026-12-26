@@ -13,7 +13,7 @@ inline std::vector<int> shortlist(const std::vector<uint8_t>& ascii) {
     std::iota(ids.begin(),ids.end(),0);
     auto key=[&](int i){ return ascii[i] ? int64_t(i) : int64_t(i)*8; };
     std::stable_sort(ids.begin(),ids.end(),[&](int a,int b){ return key(a)<key(b); });
-    ids.resize(ids.size()/4);
+    ids.resize(ids.size()*3/8);
     std::sort(ids.begin(),ids.end());
     return ids;
 }
@@ -27,10 +27,10 @@ struct Bank {
     int spill=0;
 };
 inline std::array<Bank,4> plan(int n,const std::vector<int>& ids) {
-    if (n<=0 || n%16 || int(ids.size())!=n/4 || !std::is_sorted(ids.begin(),ids.end()) ||
+    if (n<=0 || n%16 || int(ids.size())!=n*3/8 || !std::is_sorted(ids.begin(),ids.end()) ||
         ids.front()<0 || ids.back()>=n || std::adjacent_find(ids.begin(),ids.end())!=ids.end())
         throw std::runtime_error("invalid lexical half");
-    const int rows=n/4, small=rows/4;
+    const int rows=n/4, small=rows*3/8;
     std::array<Bank,4> result;
     std::vector<int> spare;
     auto it=ids.begin();
