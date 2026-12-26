@@ -251,3 +251,48 @@ project_wide(const void* wq, const void* wk, const void* wv,
     }
     q8i::fused(w, x, y, count, base);
 }
+
+// Launch the long chains FIRST, one wave per scalar. Every lane reads
+// consecutive aligned octets; no LDS, activation rounding or branch tail.
+__device__ __forceinline__ void wave_rate(precision::Matrix d,precision::Matrix b,const float* x,float* decay,float* beta) {
+    const int idx=blockIdx.x*8+threadIdx.x/64,lane=threadIdx.x%64;
+    const bool first=idx<heads;
+    const auto m=first ? d : b;
+    const int row=first?idx:idx-heads;
+    const auto* src=reinterpret_cast<const q8i::F*>(x+blockIdx.y*3072);
+    const float inv=m.scales[row];
+    float a=0.f,c=0.f;
+#pragma unroll 2
+    for(int i=lane;i<384;i+=64) {
+        const auto w=m.weights[row*384+i];
+        const auto lo=src[2*i], hi=src[2*i+1];
+#pragma unroll
+        for(int j=0;j<4;++j) {
+            float2 v=__half22float2(precision::halves(w[j]));
+            const auto t=j<2?lo:hi;
+            a=fmaf(v.x,t[2*(j%2)],a);
+            c=fmaf(v.y,t[2*(j%2)+1],c);
+        }
+    }
+    const float z=sum64(a+c);
+    if(!lane) (first?decay+blockIdx.y*heads:beta+blockIdx.y*steps*heads)[row]=z*inv;
+}
+__global__ void __launch_bounds__(512) wave_rates(precision::Matrix d,precision::Matrix b,const float* x,float* decay,float* beta) {
+    wave_rate(d,b,x,decay,beta);
+}
+
+__global__ void __launch_bounds__(512) project_rates(precision::Matrix d,precision::Matrix b,float* decay,float* beta,
+        const void* wq,const void* wk,const void* wv,const void* wg,
+        const float* x,float* qkv,float* gate) {
+    constexpr int n=(steps+1)*heads/8;
+    if(blockIdx.x<n) return wave_rate(d,b,x,decay,beta);
+    int base=(blockIdx.x-n)*16;
+    const void* w;
+    float* y;
+    int count;
+    if(base<nq) { w=wq;y=qkv;count=nq; }
+    else if(base<nq+nk) { w=wk;y=qkv+nq;count=nk;base-=nq; }
+    else if(base<channels) { w=wv;y=qkv+nq+nk;count=steps*nv;base-=nq+nk; }
+    else { w=wg;y=gate;count=nv;base-=channels; }
+    q8i::fused(w,x,y,count,base);
+}

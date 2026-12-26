@@ -227,7 +227,9 @@ struct GDP {
     void run(const float* x, float* y, int /*pos*/, hipStream_t s) {
         using namespace gdp_detail;
         static const int split=std::getenv("NEMO_D17_SPLIT") ? std::atoi(std::getenv("NEMO_D17_SPLIT")) : 0;
-        if (split==6 && fd && fb) {
+        if (split==7 && fd && fb) {
+            project_rates<<<(channels+nv)/16+12,512,0,s>>>(fd,fb,decay,beta,wq,wk,wv,wg,x,qkv,gate);
+        } else if (split==6 && fd && fb) {
             project_wide<<<integer_rows / q8i::fused_rows,512,0,s>>>(wq,wk,wv,wd,fd,wb,fb,wg,x,qkv,decay,beta,gate);
         } else if (split==5 && fd && fb) {
             project_low<<<integer_rows / q8i::fused_rows,512,0,s>>>(wq,wk,wv,wd,fd,wb,fb,wg,x,qkv,decay,beta,gate);
@@ -288,7 +290,9 @@ struct GDP {
         q8_batch(wq, x, raw, 3072, nq, n, s);
         q8_batch(wk, x, raw + n * nq, 3072, nk, n, s);
         q8_batch(wv, x, raw + n * (nq + nk), 3072, steps * nv, n, s);
-        if (fd && fb && std::getenv("NEMO_D17_SPLIT") && *std::getenv("NEMO_D17_SPLIT")=='6') {
+        if (fd && fb && std::getenv("NEMO_D17_SPLIT") && *std::getenv("NEMO_D17_SPLIT")=='7') {
+            wave_rates<<<dim3(12,n),512,0,s>>>(fd,fb,x,d,b);
+        } else if (fd && fb && std::getenv("NEMO_D17_SPLIT") && *std::getenv("NEMO_D17_SPLIT")=='6') {
             wide_rates<<<dim3((decay_span+beta_span)/16,n),512,0,s>>>(fd,fb,x,d,b);
         } else if (fd && fb && n > 1 && n <= tile_rows) {
             const auto enc = precision::encode(x, 3072, n, s);
