@@ -565,6 +565,76 @@ batch_tiled(const Words* __restrict__ weights, const float* __restrict__ scales,
     }
 }
 
+// Full panels only. One activation cell per thread; ping-pong in LDS so
+// the next publish barrier also retires readers of the preceding panel.
+template<int R, int T>
+__global__ void __launch_bounds__(32 * T)
+batch_stream(const Words* __restrict__ weights, const float* __restrict__ scales,
+             const Words* __restrict__ act, const float* __restrict__ inv_x,
+             float* __restrict__ y, int cells, int out) {
+    static_assert(R * T == 32 && T % 4 == 0);
+    constexpr int H = 32 * T, Th = T / 2;
+    __shared__ Words xx[2][H];
+    const int id = threadIdx.x, lane = id % 32, group = id / 32;
+    const int row = blockIdx.x * 32 + group * R, ft = blockIdx.y * T;
+    const Words* a = act + size_t(ft + group) * cells + lane;
+    const Words* w = weights + size_t(row) * cells + lane;
+    Words x = a[0], u[R];
+#pragma unroll
+    for (int r = 0; r < R; ++r) u[r] = w[r * cells];
+    float lo[16] = {}, hi[16] = {};
+#pragma unroll 1
+    for (int j = 0; j < cells; j += 32) {
+        Words* panel = xx[(j >> 5) & 1];
+        panel[id] = x;
+        __syncthreads();
+        Words nx{}, nu[R] = {};
+        if (j + 32 < cells) {
+            nx = a[j + 32];
+#pragma unroll
+            for (int r = 0; r < R; ++r) nu[r] = w[r * cells + j + 32];
+        }
+        __builtin_amdgcn_sched_barrier(0);
+        // Stage a pair ahead: independent LDS reads can overlap the current
+        // 16/32 DOT2s without keeping an entire activation panel in VGPRs.
+        Words v0 = panel[lane], v1 = panel[lane + 32];
+#pragma unroll
+        for (int t = 0; t < T; t += 2) {
+            Words p0{}, p1{};
+            if (t + 2 < T) {
+                p0 = panel[(t + 2) * 32 + lane];
+                p1 = panel[(t + 3) * 32 + lane];
+            }
+            __builtin_amdgcn_sched_barrier(0);
+#pragma unroll
+            for (int r = 0; r < R; ++r) {
+                const int i = (t % Th) * R + r;
+                if (t < Th) {
+                    lo[i] = dot_cell(u[r], v0, lo[i]);
+                    lo[i + R] = dot_cell(u[r], v1, lo[i + R]);
+                } else {
+                    hi[i] = dot_cell(u[r], v0, hi[i]);
+                    hi[i + R] = dot_cell(u[r], v1, hi[i + R]);
+                }
+            }
+            v0 = p0;
+            v1 = p1;
+        }
+        __builtin_amdgcn_sched_barrier(0);
+        x = nx;
+#pragma unroll
+        for (int r = 0; r < R; ++r) u[r] = nu[r];
+    }
+    const int dst = row + (lane / 2) % R, tok = ft + (lane / 2) / R;
+    const float z0 = q8i::scatter<32, 16>(lo, lane);
+    const float z1 = q8i::scatter<32, 16>(hi, lane);
+    if (!(lane & 1)) {
+        const float sw = scales[dst];
+        y[size_t(tok) * out + dst] = (z0 * sw) * inv_x[tok];
+        y[size_t(tok + Th) * out + dst] = (z1 * sw) * inv_x[tok + Th];
+    }
+}
+
 struct Encoded {
     const Words* act;
     const float* inv_x;
@@ -607,6 +677,20 @@ inline void project_encoded(Matrix m, const Encoded& e, float* y, int out, hipSt
         if (e.n >= 16) launch_batch<2, 16, 2>(m, e, y, out, s);
         else launch_batch<2, 8, 2>(m, e, y, out, s);
     } else if (e.n >= 32 && out >= 512) {
+        static const int tile = [] {
+            const char* value = std::getenv("NEMO_D17_TILE");
+            return value ? std::atoi(value) : 0;
+        }();
+        if ((tile == 1 || tile == 2) && out % 32 == 0 && e.n % 16 == 0) {
+            if (tile == 1)
+                batch_stream<2, 16><<<dim3(out / 32, e.n / 16), 512, 0, s>>>(
+                    m.weights, m.scales, e.act, e.inv_x, y, e.cells, out);
+            else
+                batch_stream<4, 8><<<dim3(out / 32, e.n / 8), 256, 0, s>>>(
+                    m.weights, m.scales, e.act, e.inv_x, y, e.cells, out);
+            HIP_OK(hipGetLastError());
+            return;
+        }
         launch_batch<2, 16, 8>(m, e, y, out, s);
     } else if (e.n >= 16) {
         launch_batch<2, 16, 4>(m, e, y, out, s);
