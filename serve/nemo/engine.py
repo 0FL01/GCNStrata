@@ -144,7 +144,7 @@ class Engine:
             identity['engram_sha256'] = self._engram_sha256
             identity['engram_scope'] = ENGRAM_SCOPE
         if self._lite:
-            identity.update(hyperloop=self._tail, bridge_sha256=BRIDGE_SHA256, predictor_sha256=PREDICTOR_SHA256 if self._tail in ('lite','inject','route','content','constant','centered','reads','carry') else None)
+            identity.update(hyperloop=self._tail, bridge_sha256=BRIDGE_SHA256, predictor_sha256=PREDICTOR_SHA256 if self._tail in ('lite','inject','route','content','constant','centered','reads','carry','tip','past') else None)
             if self._student:
                 identity['predictor_blake3'] = self._student
         return identity

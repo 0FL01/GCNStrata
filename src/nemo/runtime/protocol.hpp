@@ -63,6 +63,7 @@ void serve(Session& session) {
 #ifdef NEMO_HYPERLOOP_LITE
     if (!session.stages[3]->tail || !session.stages[0]->graft) throw std::runtime_error("incomplete Hyperloop");
     auto& tail=*session.stages[3]->tail;
+    tail.cut=-1;
     std::cout<<" t17 "<<tail.mode<<" 68bb3af115f267b5b52b15a65757abd4de91806c0d54a1351b192a0be265ef12"
              <<" 044092a3f0513cc3273f90f59dbb3bfe0941dac749d4783842dad8a0df8c1db8";
 #endif
@@ -80,6 +81,15 @@ void serve(Session& session) {
         std::istringstream in(line); std::string cmd; in>>cmd;
         if (cmd=="Q" && end(in)) break;
 #ifdef NEMO_HYPERLOOP_LITE
+        if(state_test && cmd=="TCUT" && tail.crossover() && tail.cut<0 && !prompt_ready &&
+           pending.empty() && session.tokens.empty() && !ram.completed) {
+            int k;
+            if(!number(in,k) || !end(in) || k<=0 || k>=session.ctx)
+                throw std::runtime_error("invalid decision frontier");
+            tail.cut=k;
+            std::cout<<"TCUT "<<k<<std::endl;
+            continue;
+        }
         // A one-row P append leaves each block's own, non-batched router
         // output live. Dual overwrites pass 1 with pass 2. Never inspect a
         // tile's shared scratch, a tentative token or a restored-only tip.
@@ -199,6 +209,9 @@ void serve(Session& session) {
             continue;
         }
         if (cmd=="R" && end(in)) {
+#ifdef NEMO_HYPERLOOP_LITE
+            tail.cut=-1;
+#endif
             ram.clear(); ram.completed=0;
             pending.clear();
             prompt_ready=false;

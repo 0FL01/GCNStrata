@@ -49,6 +49,8 @@ struct Tail {
 
     using Blocks=std::vector<std::unique_ptr<Block>>;
     std::string mode;
+    int cut=-2; // teacher-forced only, armed on empty state after R
+    bool crossover() const { return mode=="past" || mode=="tip"; }
     std::unique_ptr<Hyperloop> dual;
     float *entry, *gate_shortcut=nullptr;
     int start=0, remaining=0;
@@ -74,7 +76,7 @@ struct Tail {
         mode=std::getenv("NEMO_D17_TAIL");
         if(mode!="base" && mode!="scale" && mode!="lite" && mode!="inject" && mode!="dual" && mode!="student" &&
            mode!="route" && mode!="content" && mode!="constant" && mode!="centered" &&
-           mode!="reads" && mode!="carry")
+           mode!="reads" && mode!="carry" && !crossover())
             throw std::runtime_error("wrong tail mode");
         // The pinned safetensors image precedes the raw [projection, direction, bias].
         // Only step_scale[8,3] is needed from the bridge (header + gate precede it).
@@ -126,6 +128,16 @@ struct Tail {
     }
     void run(Blocks& blocks,float* r,int pos,int n,hipStream_t s,Fork* fork) {
         const float *gate_r=nullptr, *read_r=nullptr;
+        // The crossover may not depend on batch size; the probe explicitly
+        // supplies the final decision position and appends exactly one row.
+        if(crossover() && cut!=-2) { // -2 only during native warmup
+            if(cut<0 || (pos<cut ? pos+n>cut : (pos!=cut || n!=1)))
+                throw std::runtime_error("invalid counterfactual partition");
+            if((pos<cut)==(mode=="tip")) {
+                pass(blocks,r,pos,n,s,fork,false,false);
+                return;
+            }
+        }
         if(dual || mode=="base") {
             if(dual || remaining) HIP_OK(hipMemcpyAsync(entry,r,size_t(n)*wide*4,hipMemcpyDeviceToDevice,s));
             pass(blocks,r,pos,n,s,fork,false,false);
