@@ -135,6 +135,7 @@ struct QBlock { __half d; signed char q[32]; };
 static_assert(sizeof(QBlock) == 34);
 #include "q8_plane.hpp"
 #include "q8_batch.hpp"
+#include "precision.hpp"
 void q8(const void* w, const float* x, float* y, int in, int out, hipStream_t s) {
     q8i::project(w,x,y,in,out,1,s);
 }

@@ -161,7 +161,8 @@ __global__ void gate_norm(float* output, const float* gate, const float* weight)
 struct GDP {
     const bool local=mi50_plan();
     size_t local_runs=0;
-    const void *wq, *wk, *wv, *wd, *wb, *wg, *wo;
+    const void *wq, *wk, *wv, *wd = nullptr, *wb = nullptr, *wg, *wo;
+    precision::Matrix fd, fb;
     const float *cq, *ck, *cv, *a_log, *dt_bias, *norm;
     float *qkv, *decay, *beta, *gate, *output, *history, *matrix;
 
@@ -199,8 +200,12 @@ struct GDP {
         wq = l.get("gdp_q.weight");
         wk = l.get("gdp_k.weight");
         wv = l.get("gdp_v.weight");
-        wd = l.get("gdp_decay.weight");
-        wb = l.get("gdp_beta.weight");
+        precision::load_group(l, {
+            {"gdp_decay.weight", 3072, heads, &fd},
+            {"gdp_beta.weight", 3072, steps * heads, &fb},
+        });
+        if (!fd) wd = l.get("gdp_decay.weight");
+        if (!fb) wb = l.get("gdp_beta.weight");
         wg = l.get("gdp_gate.weight");
         wo = l.get("gdp_out.weight");
         cq = static_cast<const float*>(l.get("gdp_q_conv.weight"));
@@ -221,9 +226,23 @@ struct GDP {
 
     void run(const float* x, float* y, int /*pos*/, hipStream_t s) {
         using namespace gdp_detail;
-        project<<<integer_rows / q8i::fused_rows, 512, 0, s>>>(
-            wq, wk, wv, wd, wb, wg, x,
-            qkv, decay, beta, gate);
+        if (!fd && !fb) {
+            project<<<integer_rows / q8i::fused_rows, 512, 0, s>>>(
+                wq, wk, wv, wd, wb, wg, x,
+                qkv, decay, beta, gate);
+        } else if (fd && fb) {
+            project_mixed<true, true><<<integer_rows / q8i::fused_rows, 512, 0, s>>>(
+                wq, wk, wv, wd, fd, wb, fb, wg, x,
+                qkv, decay, beta, gate);
+        } else if (fd) {
+            project_mixed<true, false><<<integer_rows / q8i::fused_rows, 512, 0, s>>>(
+                wq, wk, wv, wd, fd, wb, fb, wg, x,
+                qkv, decay, beta, gate);
+        } else {
+            project_mixed<false, true><<<integer_rows / q8i::fused_rows, 512, 0, s>>>(
+                wq, wk, wv, wd, fd, wb, fb, wg, x,
+                qkv, decay, beta, gate);
+        }
         if (speculative) {
             prepare<false, true><<<conv_waves + 2, 64, 0, s>>>(
                 qkv, read_history, cq, ck, cv, decay, beta, a_log, dt_bias, nullptr, next_history);
@@ -255,8 +274,16 @@ struct GDP {
         q8_batch(wq, x, raw, 3072, nq, n, s);
         q8_batch(wk, x, raw + n * nq, 3072, nk, n, s);
         q8_batch(wv, x, raw + n * (nq + nk), 3072, steps * nv, n, s);
-        q8_batch(wd, x, d, 3072, heads, n, s);
-        q8_batch(wb, x, b, 3072, steps * heads, n, s);
+        if (fd && fb && n > 1 && n <= tile_rows) {
+            const auto enc = precision::encode(x, 3072, n, s);
+            precision::project_encoded(fd, enc, d, heads, s);
+            precision::project_encoded(fb, enc, b, steps * heads, s);
+        } else {
+            if (fd) precision::project(fd, x, d, 3072, heads, n, s);
+            else q8_batch(wd, x, d, 3072, heads, n, s);
+            if (fb) precision::project(fb, x, b, 3072, steps * heads, n, s);
+            else q8_batch(wb, x, b, 3072, steps * heads, n, s);
+        }
         q8_batch(wg, x, g, 3072, nv, n, s);
         prepare<true><<<dim3(conv_waves + 2, n), 64, 0, s>>>(
             prepared, history, cq, ck, cv, d, b, a_log, dt_bias, raw, nullptr);
