@@ -350,6 +350,7 @@ template<int Size> __global__ void finish_pair(const float* raw,const Best* part
 struct DraftHead {
     // Only the proposal changes; target sampling still consumes the original
     // seed once. The B uniform is for pos+1, the C uniform for pos+2.
+    bool forecast_rank=false;
     int runner=-1;
     int switched[2]={}, forecasts[2]={};
     int forecast(int first,double u,bool fresh) {
@@ -357,7 +358,7 @@ struct DraftHead {
         ++forecasts[fresh];
         double tail=fresh ? (gap<1 ? .4 : gap<2 ? .2 : gap<3 ? .05 : gap<4 ? .025 : 0.)
                           : (gap<.5f ? .4 : gap<1.5f ? .2 : gap<2 ? .1 : gap<3 ? .025 : 0.);
-        if((runner<first ? u : 1-u)<tail) {++switched[fresh];return runner;}
+        if((!forecast_rank && runner<first ? u : 1-u)<tail) {++switched[fresh];return runner;}
         return first;
     }
     float gap=0;

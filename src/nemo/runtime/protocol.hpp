@@ -271,7 +271,8 @@ void serve(Session& session) {
         }
         // H is the unit sampler plus two proposal-only lookahead seeds. They
         // are request-local, never restored or consumed by the target sampler.
-        const bool hints=cmd=="H" && session.stages[0]->graft;
+        const bool rank_hint=cmd=="HR" && state_test && session.draft_head;
+        const bool hints=(cmd=="H" || rank_hint) && session.stages[0]->graft;
         const bool forced=state_test && cmd=="TS";
         if ((cmd=="S" || hints || forced) && prompt_ready && !session.tokens.empty() && int(session.tokens.size())<session.ctx) {
             double temp=1,p=1,min_p=0; int k=0; uint64_t seed,b,c;
@@ -281,6 +282,8 @@ void serve(Session& session) {
                   (end(in) || (number(in,min_p) && end(in))) && min_p>=0 && min_p<=1 &&
                   std::isfinite(temp) && temp>=0 && p>0 && p<=1 && k>=0 && k<=vocab;
             if (valid) {
+                if(rank_hint) min_p=.005;
+                if(session.draft_head) session.draft_head->forecast_rank=rank_hint;
                 if (session.split) session.split->anticipate=temp==1 && p==1 && !k && !min_p;
                 int id=sharp.sample(session,temp,p,k,seed,min_p);
                 if(forced) id=replay;
