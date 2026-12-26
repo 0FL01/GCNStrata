@@ -241,6 +241,11 @@ struct SplitHead {
         return project_host(pinned);
     }
     int project_host(const float* hidden, top_detail::Best* host=nullptr) {
+        if(precision::trace_root) {
+            static int count=0;
+            if (++count<=256 && !std::ofstream(std::string(precision::trace_root)+"/hidden.f32",std::ios::binary|std::ios::app).write(reinterpret_cast<const char*>(hidden),width*4))
+                throw std::runtime_error("hidden trace write");
+        }
         ranked=false;
         margin=-1;
         // Start all four long reads before queuing any reductions or receipts.
