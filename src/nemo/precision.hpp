@@ -376,8 +376,7 @@ __device__ __forceinline__ void fused_3072(Matrix m, const float* __restrict__ x
 // Standalone single-token GEMV: overlaps initial P cells of HBM weights with
 // activation scaling and LDS staging. Identical FP order to fused_3072 and batch.
 template<int In, int W, int R, int P>
-__global__ void __launch_bounds__(64 * W)
-gemv(const Words* __restrict__ weights, const float* __restrict__ scales,
+__device__ __forceinline__ void gemv_rows(int base, const Words* __restrict__ weights, const float* __restrict__ scales,
      const F* __restrict__ x, float* __restrict__ y, int out) {
     constexpr int cells = In / 8, lanes = 32, steps = cells / lanes;
     constexpr int threads = 64 * W, loads = (cells + threads - 1) / threads;
@@ -386,7 +385,7 @@ gemv(const Words* __restrict__ weights, const float* __restrict__ scales,
     __shared__ Words act[cells];
     __shared__ float wmax[W];
     const int t = threadIdx.x, lane = t % lanes;
-    const int base_row = (blockIdx.x * (2 * W) + t / lanes) * R;
+    const int base_row = (base * (2 * W) + t / lanes) * R;
     F lo[loads], hi[loads];
 #pragma unroll
     for (int i = 0; i < loads; ++i) {
@@ -450,6 +449,13 @@ gemv(const Words* __restrict__ weights, const float* __restrict__ scales,
     }
     const float z = q8i::scatter<lanes, R>(acc, lane);
     if (lane % share == 0 && out_row < out) y[out_row] = (z * inv_w) * inv_x;
+}
+
+template<int In, int W, int R, int P>
+__global__ void __launch_bounds__(64 * W)
+gemv(const Words* __restrict__ weights, const float* __restrict__ scales,
+     const F* __restrict__ x, float* __restrict__ y, int out) {
+    gemv_rows<In,W,R,P>(blockIdx.x,weights,scales,x,y,out);
 }
 
 // Per-token activation encoder into q8i::workspace(s): one 256-thread CTA per

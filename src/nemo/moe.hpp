@@ -226,6 +226,42 @@ route_raw(const float* __restrict__ gate, const float* __restrict__ x, float* lo
     if (!t) *counter = 0;
 }
 
+template<bool Bf16>
+__global__ void __launch_bounds__(256)
+route_latent(precision::Matrix compress,float* out,const float* __restrict__ gate, const float* __restrict__ x, float* logits,
+          const float* __restrict__ bias, int* ids, float* weights, unsigned* counter) {
+    constexpr int groups=experts/4;
+    if (blockIdx.x>=groups)
+        return precision::gemv_rows<3072,4,1,3>(blockIdx.x-groups,compress.weights,compress.scales,
+                                               reinterpret_cast<const precision::F*>(x),out,latent);
+    using gate_detail::Quad;
+    __shared__ bool last;
+    const int t = threadIdx.x, lane = t & 63, expert = blockIdx.x * 4 + (t >> 6);
+    const float* w = gate + (Bf16 ? expert * embed / 2 : expert * embed);
+    const auto* v = reinterpret_cast<const Quad*>(x);
+    Quad a = {}, b = {};
+#pragma unroll
+    for (int j = 0; j < embed / 512; ++j) {
+        int i = j * 128 + lane;
+        Quad wa = gate_quad<Bf16>(w, i), wb = gate_quad<Bf16>(w, i+64), xa = v[i], xb = v[i+64];
+#pragma unroll
+        for (int c = 0; c < 4; ++c) {
+            a[c] = fmaf(wa[c], xa[c], a[c]);
+            b[c] = fmaf(wb[c], xb[c], b[c]);
+        }
+    }
+    float result = gate_detail::reduce_quads(a + b);
+    if (!lane) logits[expert] = result;
+    __threadfence();
+    __syncthreads();
+    if (!t) last = atomicAdd(counter, 1u) == groups - 1;
+    __syncthreads();
+    if (!last) return;
+    __threadfence();
+    if (t < 64) select_row<true>(logits, bias, ids, weights, t);
+    if (!t) *counter = 0;
+}
+
 // Each byte indexes the magnitude table with bits 0..2; bit 3 selects
 // two's-complement negative. GGUF E2M1 * 2 = {0,1,2,3,4,6,8,12}.
 __device__ __forceinline__ unsigned decode4(unsigned q) {
@@ -685,9 +721,15 @@ struct MoE {
     void route(const float* normalized_shortcut, hipStream_t s) {
         using namespace moe_detail;
         // Router and expert selection in one launch.
+        static const bool fuse=std::getenv("NEMO_D17_PAIR");
+        if (fuse && fcompress && gate_bf16) {
+            route_latent<true><<<experts/4+latent/8,256,0,s>>>(fcompress,z,gate,normalized_shortcut,logits,bias,ids,weights,counter);
+            HIP_OK(hipGetLastError());
+        } else {
         (gate_bf16 ? route_raw<true> : route_raw<false>)<<<experts/4, 256, 0, s>>>(gate, normalized_shortcut, logits, bias, ids, weights, counter);
         HIP_OK(hipGetLastError());
         compress_route(normalized_shortcut, z, 1, s);
+        }
         project_pair(up, down, ids, z, packed, h, rows, 1, s);
         mix_norm<<<1, 256, 0, s>>>(rows, weights, norm, z);
         HIP_OK(hipGetLastError());
