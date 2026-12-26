@@ -210,7 +210,7 @@ struct SplitHead {
                     p.hot={q,scales,nullptr};
                     p.full={q+bank.spill*(width/16),scales+bank.spill*(width/64),order};
                 }
-                draft_order.insert(draft_order.end(),bank.tokens.begin(),bank.tokens.begin()+rows*3/8);
+                draft_order.insert(draft_order.end(),bank.tokens.begin(),bank.tokens.begin()+rows/2);
                 if (!packed && std::getenv("NEMO_CHAIN_TIMES")) std::cerr<<"d16 lexical gpu="<<d<<" spill="<<bank.spill<<" bytes="<<total+2*rows<<"\n";
             } else if (packed) {
                 p.full.packed=lex_detail::upload(pool,raw+d*bytes,rows);
@@ -413,7 +413,7 @@ namespace top_detail {
 template<int Size> __global__ void finish_pair(const float* raw,const Best* parts,Best* result){
     int t=threadIdx.x;
     Best first=parts[t];
-    for(int i=64;i+t<Size/256;i+=64) first=better(first,parts[i+t]);
+    for(int i=64;i<Size/256;i+=64) first=better(first,parts[i+t]);
     first=fold(first);
     Best next{-__builtin_inff(),vocab};
     for(int i=t;i<Size/256;i+=64) if(parts[i].id!=first.id) next=better(next,parts[i]);
@@ -439,7 +439,7 @@ struct DraftHead {
     }
     float gap=0;
     bool pair=false;
-    static constexpr int lexical=98304; // steady proposals score this many IDs
+    static constexpr int lexical=131072; // steady proposals score this many IDs
     static constexpr int parts=4;
     static constexpr int device[parts]={0,1,2,3};
     static constexpr int first[parts]={0,65536,131072,196608};
@@ -488,8 +488,6 @@ struct DraftHead {
         if (int(lex.size())!=lexical) throw std::runtime_error("bad draft head");
         inlex.assign(vocab,0);
         for (int id:lex) inlex[id]=1;
-        // Distinguish words outside the predicted slice from script changes.
-        for(int i=0;i<vocab;++i) if(model.ascii_tokens()[i]) inlex[i]=1;
         for (int i=0;i<parts;++i) {
             auto& stage=*stages[device[i]];
             stage.select();
@@ -564,7 +562,7 @@ struct DraftHead {
     int project(const float* hidden, hipStream_t source) {
         HIP_OK(hipMemcpyAsync(pinned,hidden,width*4,hipMemcpyDeviceToHost,source));
         HIP_OK(hipStreamSynchronize(source));
-        const bool full=(restart && (!hot_restart || pair)) || foreign>0;
+        const bool full=(restart && !hot_restart) || foreign>0;
         const int n=full ? count[0] : small;
         constexpr int order[parts]={0,3,1,2}; // host parts load their input first
         for (int i:order) {
