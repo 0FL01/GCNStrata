@@ -226,7 +226,13 @@ struct GDP {
 
     void run(const float* x, float* y, int /*pos*/, hipStream_t s) {
         using namespace gdp_detail;
-        if (!fd && !fb) {
+        static const int split=std::getenv("NEMO_D17_SPLIT") ? std::atoi(std::getenv("NEMO_D17_SPLIT")) : 0;
+        if (split>=3 && fd && fb) {
+            auto* codes=reinterpret_cast<unsigned*>(scratch);
+            rates_encode<<<(decay_span+beta_span)/16+2,512,0,s>>>(fd,fb,x,decay,beta,codes);
+            if(split==3) coded_projection<1><<<(channels+nv)/8,256,0,s>>>(wq,wk,wv,wg,codes,qkv,gate);
+            else coded_projection<2><<<(channels+nv)/16,256,0,s>>>(wq,wk,wv,wg,codes,qkv,gate);
+        } else if (!fd && !fb) {
             project<<<integer_rows / q8i::fused_rows, 512, 0, s>>>(
                 wq, wk, wv, wd, wb, wg, x,
                 qkv, decay, beta, gate);

@@ -97,3 +97,53 @@ __global__ void __launch_bounds__(512) rates(
     const bool first=base<decay_span;
     precision::fused_3072(first?d:b,x,first?decay:beta,first?heads:steps*heads,first?base:base-decay_span);
 }
+// Pipeline the small rate matrices alongside ONE canonical encoding of x.
+__global__ void __launch_bounds__(512) rates_encode(
+        precision::Matrix d,precision::Matrix b,const float* x,float* decay,float* beta,unsigned* codes) {
+    constexpr int groups=(decay_span+beta_span)/16;
+    if(blockIdx.x>=groups){
+        int i=(blockIdx.x-groups)*512+threadIdx.x;
+        if(i<768){
+            unsigned h;float scale;
+            q8i::digits(reinterpret_cast<const q8i::F*>(x)[i],h,scale);
+            codes[i]=h;
+            if(i%8==0) reinterpret_cast<float*>(codes+768)[i/8]=scale;
+        }
+        return;
+    }
+    const int base=blockIdx.x*16;
+    const bool first=base<decay_span;
+    precision::fused_3072(first?d:b,x,first?decay:beta,first?heads:steps*heads,first?base:base-decay_span);
+}
+template<int R>
+__global__ void __launch_bounds__(256) coded_projection(
+        const void* wq,const void* wk,const void* wv,const void* wg,
+        const unsigned* codes,float* qkv,float* gate) {
+    using q8i::I;
+    int base=(blockIdx.x*8+threadIdx.x/32)*R;
+    const void* w;
+    float* y;
+    int count;
+    if(base<nq) { w=wq;y=qkv;count=nq; }
+    else if(base<nq+nk) { w=wk;y=qkv+nq;count=nk;base-=nq; }
+    else if(base<channels) { w=wv;y=qkv+nq+nk;count=steps*nv;base-=nq+nk; }
+    else { w=wg;y=gate;count=nv;base-=channels; }
+    int lane=threadIdx.x%32;
+    auto* a=reinterpret_cast<const I*>(codes);
+    auto* m=static_cast<const I*>(w);
+    const int S=96*count;
+    float sums[R]={};
+#pragma unroll
+    for(int k=lane;k<96;k+=32){
+        I lo=a[2*k],hi=a[2*k+1];
+        const float sc=reinterpret_cast<const float*>(codes+768)[k];
+#pragma unroll
+        for(int r=0;r<R;++r){
+            const int j=(base+r)*96+k;
+            float sw=__half2float(reinterpret_cast<const __half*>(m+2*S)[j]);
+            sums[r]=q8i::update(m[j],m[j+S],sw,lo,hi,sc,sums[r]);
+        }
+    }
+    float z=q8i::scatter<32,R>(sums,lane);
+    if(!(lane%(32/R)))y[base+lane/(32/R)]=z;
+}
