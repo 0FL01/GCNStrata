@@ -109,7 +109,7 @@ private:
         const char* text=std::getenv("NEMO_D17_MASK");
         char* end=nullptr;
         long mask=text ? std::strtol(text,&end,10) : 0;
-        if(!mask || mask<0 || mask>127 || (mask&31) || !end || *end) throw std::runtime_error("bad D17 selection");
+        if(!mask || mask<0 || mask>127 || !end || *end) throw std::runtime_error("bad D17 selection");
         constexpr size_t length=32+2ull*(371294208+2*805306368);
         native_=std::make_unique<Mapping>(path,length);
         constexpr unsigned char pin[]={51,236,206,95,165,13,54,119,63,148,60,101,67,30,93,176,232,170,185,31,109,2,56,23,206,116,30,70,79,215,235,75};
