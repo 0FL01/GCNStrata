@@ -27,17 +27,22 @@ __global__ void amplitude(const float* x,const float* w,float* out) {
     __syncthreads();
     if(!t) out[blockIdx.x]=(b[0]+b[1]+b[2]+b[3])*rsqrtf((a[0]+a[1]+a[2]+a[3])/width+1e-5f);
 }
-__global__ void inject(float* x,const float* w,const float* a) {
+__global__ void inject(const float* in,float* out,const float* w,const float* a,float mu,float g) {
     const int j=blockIdx.x*256+threadIdx.x, i=blockIdx.y*wide+j;
-    a+=3*blockIdx.y;
-    const float score=w[2*wide]+a[0]+a[1]+a[2];
-    x[i]=fmaf(score,w[wide+j],x[i]);
+    float score=mu;
+    if(g!=0.f) {
+        a+=3*blockIdx.y;
+        score=w[2*wide]+a[0]+a[1]+a[2];
+        if(g!=1.f) score=fmaf(g,score-mu,mu);
+    }
+    out[i]=fmaf(score,w[wide+j],in[i]);
 }
 } // namespace nemo::hyperloop
 
 namespace nemo {
 struct Tail {
     static constexpr int first=38;
+    static constexpr float mu=40.61172036f; // Equal mass for the 18 TRAIN windows, not dev.
     static_assert(architecture::pattern.substr(64)=="*EMEM-M-" && architecture::cuts[3]<=first);
     static_assert(width==3072 && wide==9216);
     float *scales, *predictor, *scores;
@@ -45,7 +50,7 @@ struct Tail {
     using Blocks=std::vector<std::unique_ptr<Block>>;
     std::string mode;
     std::unique_ptr<Hyperloop> dual;
-    float* entry;
+    float *entry, *gate_shortcut=nullptr;
     int start=0, remaining=0;
     std::ofstream pairs;
     void capture(const float* out,int pos,int n,hipStream_t stream) {
@@ -67,7 +72,8 @@ struct Tail {
         if (!std::getenv("NEMO_STATE_TEST") || !std::getenv("NEMO_D17_TAIL"))
             throw std::runtime_error("tail diagnostic only");
         mode=std::getenv("NEMO_D17_TAIL");
-        if(mode!="base" && mode!="scale" && mode!="lite" && mode!="inject" && mode!="dual" && mode!="student")
+        if(mode!="base" && mode!="scale" && mode!="lite" && mode!="inject" && mode!="dual" && mode!="student" &&
+           mode!="route" && mode!="content" && mode!="constant" && mode!="centered")
             throw std::runtime_error("wrong tail mode");
         // The pinned safetensors image precedes the raw [projection, direction, bias].
         // Only step_scale[8,3] is needed from the bridge (header + gate precede it).
@@ -75,6 +81,7 @@ struct Tail {
         if(!nemo_loop_adapter(nemo_loop_data,bridge+count*sizeof(float)))
             throw std::runtime_error("Hyperloop Lite: adapter SHA256 mismatch");
         entry=global.alloc(tile_rows*wide);
+        if(mode=="route" || mode=="content") gate_shortcut=global.alloc(tile_rows*width);
         if(mode=="dual") {
             dual=std::make_unique<Hyperloop>(global);
             for(auto& b:blocks) if(b->idx>=first) {
@@ -96,7 +103,8 @@ struct Tail {
             HIP_OK(hipMemcpy(predictor,w.data(),count*4,hipMemcpyHostToDevice));
         } else HIP_OK(hipMemcpy(predictor,nemo_loop_data+bridge,count*sizeof(float),hipMemcpyHostToDevice));
     }
-    void pass(Blocks& blocks,float* r,int pos,int n,hipStream_t s,Fork* fork,bool second,bool scale) {
+    void pass(Blocks& blocks,float* r,int pos,int n,hipStream_t s,Fork* fork,bool second,bool scale,
+              const float* gate_r=nullptr) {
         int sub=0;
         for(int i=first-architecture::cuts[3];i<int(blocks.size());++i) {
             auto& b=*blocks[i];
@@ -105,23 +113,31 @@ struct Tail {
                 if(b.gdp) {b.gdp->history=b.l.states[k].ptr; b.gdp->matrix=b.l.states[k+1].ptr;}
                 if(b.dsa) {b.dsa->cache=b.l.caches[k].ptr; b.dsa->index=b.l.caches[k+1].ptr;}
             }
-            b.run(r,pos,n,s,n==1?fork:nullptr,nullptr,scale?scales+3*sub:nullptr);
+            const float* gr=b.idx==first?gate_r:nullptr;
+            b.run(r,pos,n,s,n==1?fork:nullptr,nullptr,scale?scales+3*sub:nullptr,gr,gr?gate_shortcut:nullptr);
             sub+=int(bool(b.mixer))+int(bool(b.ffn));
         }
         HIP_OK(hipGetLastError());
     }
     void run(Blocks& blocks,float* r,int pos,int n,hipStream_t s,Fork* fork) {
+        const float* gate_r=nullptr;
         if(dual || mode=="base") {
-            if(dual || remaining) HIP_OK(hipMemcpyAsync(entry,r,n*wide*4,hipMemcpyDeviceToDevice,s));
+            if(dual || remaining) HIP_OK(hipMemcpyAsync(entry,r,size_t(n)*wide*4,hipMemcpyDeviceToDevice,s));
             pass(blocks,r,pos,n,s,fork,false,false);
             capture(r,pos,n,s);
             if(!dual) return;
             dual->bridge(entry,r,n,s);
         } else if(mode!="scale") {
-            hyperloop::amplitude<<<3*n,256,0,s>>>(r,predictor,scores);
-            hyperloop::inject<<<dim3(wide/256,n),256,0,s>>>(r,predictor,scores);
+            const bool split=mode=="route" || mode=="content";
+            const float g=mode=="constant" ? 0.f : (mode=="centered" ? 0.5f : 1.f);
+            if(mode=="content") HIP_OK(hipMemcpyAsync(entry,r,size_t(n)*wide*4,hipMemcpyDeviceToDevice,s));
+            if(g!=0.f) hyperloop::amplitude<<<3*n,256,0,s>>>(r,predictor,scores);
+            hyperloop::inject<<<dim3(wide/256,n),256,0,s>>>(r,mode=="route"?entry:r,predictor,g!=0.f?scores:nullptr,mu,g);
+            HIP_OK(hipGetLastError());
+            if(split) gate_r=entry;
         }
-        pass(blocks,r,pos,n,s,fork,true,mode!="inject");
+        const bool use_scale=mode=="scale" || mode=="lite" || mode=="dual" || mode=="student";
+        pass(blocks,r,pos,n,s,fork,true,use_scale,gate_r);
     }
 };
 } // namespace nemo

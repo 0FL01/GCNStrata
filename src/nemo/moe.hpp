@@ -647,15 +647,17 @@ struct MoE {
         else q8_batch(expand, in, out, moe_detail::latent, moe_detail::embed, n, s);
     }
 
-    void batch_route(const float* normalized_shortcut, int n, hipStream_t s) {
+    void batch_route(const float* normalized_shortcut, int n, hipStream_t s,
+                     const float* router_shortcut = nullptr) {
         using namespace moe_detail;
         auto& b = *scratch;
+        const float* gate_in = router_shortcut ? router_shortcut : normalized_shortcut;
         if (n >= gate_side) {
             int groups = (n+gate_side-1)/gate_side;
             dim3 grid(gate_stripe, groups, experts/(gate_stripe*gate_side));
-            (gate_bf16 ? gate_logits_tile<true> : gate_logits_tile<false>)<<<grid, 256, 0, s>>>(gate, normalized_shortcut, b.logits, n);
+            (gate_bf16 ? gate_logits_tile<true> : gate_logits_tile<false>)<<<grid, 256, 0, s>>>(gate, gate_in, b.logits, n);
         } else {
-            (gate_bf16 ? gate_logits<true> : gate_logits<false>)<<<dim3(experts, n), 64, 0, s>>>(gate, normalized_shortcut, b.logits);
+            (gate_bf16 ? gate_logits<true> : gate_logits<false>)<<<dim3(experts, n), 64, 0, s>>>(gate, gate_in, b.logits);
         }
         HIP_OK(hipGetLastError());
         select_experts<<<n, 64, 0, s>>>(b.logits, bias, b.ids, b.weights);
@@ -671,9 +673,9 @@ struct MoE {
     }
 
     void batch(const float* normalized_shortcut, const float* normalized_ffn, float* y,
-               int n, hipStream_t s) {
+               int n, hipStream_t s, const float* router_shortcut = nullptr) {
         using namespace moe_detail;
-        batch_route(normalized_shortcut,n,s);
+        batch_route(normalized_shortcut,n,s,router_shortcut);
         auto& b = *scratch;
         // Keep the route in the first n*embed elements until the add.
         static_assert(embed + hidden <= picks * hidden);
@@ -686,10 +688,12 @@ struct MoE {
         HIP_OK(hipGetLastError());
     }
 
-    void route(const float* normalized_shortcut, hipStream_t s) {
+    void route(const float* normalized_shortcut, hipStream_t s,
+               const float* router_shortcut = nullptr) {
         using namespace moe_detail;
+        const float* gate_in = router_shortcut ? router_shortcut : normalized_shortcut;
         // Router and expert selection in one launch.
-        (gate_bf16 ? route_raw<true> : route_raw<false>)<<<experts/4, 256, 0, s>>>(gate, normalized_shortcut, logits, bias, ids, weights, counter);
+        (gate_bf16 ? route_raw<true> : route_raw<false>)<<<experts/4, 256, 0, s>>>(gate, gate_in, logits, bias, ids, weights, counter);
         HIP_OK(hipGetLastError());
         compress_route(normalized_shortcut, z, 1, s);
         project_pair(up, down, ids, z, packed, h, rows, 1, s);

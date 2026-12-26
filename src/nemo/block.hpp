@@ -165,15 +165,24 @@ struct Block {
             p={y,routed,ffn->write,ffn->retain};
         }
     }
-    void run(float* r, int pos, int n, hipStream_t s, Fork* fork, Pending* p=nullptr, const float* scale=nullptr) {
-        if (p && n==1) return step(r,pos,s,fork,*p);
+    void run(float* r, int pos, int n, hipStream_t s, Fork* fork, Pending* p=nullptr, const float* scale=nullptr,
+             const float* gate_r=nullptr, float* gate_shortcut=nullptr) {
         const bool dual = bool(moe);
-        if (dual) wide_norm<true><<<n,256,0,s>>>(r,mixer->read,mixer->gain,x,sc_read,sc_gain,shortcut);
+        if (gate_r && (!dual || !gate_shortcut || p)) throw std::runtime_error("invalid route override");
+        if (p && n==1) return step(r,pos,s,fork,*p);
+        if (dual) {
+            if (gate_r) {
+                wide_norm<true><<<n,256,0,s>>>(gate_r,mixer->read,mixer->gain,x,sc_read,sc_gain,gate_shortcut);
+                HIP_OK(hipGetLastError());
+            }
+            wide_norm<true><<<n,256,0,s>>>(r,mixer->read,mixer->gain,x,sc_read,sc_gain,shortcut);
+        }
+        const float* route_gate = gate_r ? gate_shortcut : nullptr;
         if (moe && fork) {
             HIP_OK(hipGetLastError());
             HIP_OK(hipEventRecord(fork->ready,s));
             HIP_OK(hipStreamWaitEvent(fork->stream,fork->ready,0));
-            moe->route(shortcut,fork->stream);
+            moe->route(shortcut,fork->stream,route_gate);
             HIP_OK(hipGetLastError());
             HIP_OK(hipEventRecord(fork->done,fork->stream));
         }
@@ -195,7 +204,7 @@ struct Block {
                 if (dense) dense->run(x,y,s);
                 else moe->finish(x,y,s,fork->done);
             } else if (dense) dense->batch(x,y,n,s);
-            else moe->batch(shortcut,x,y,n,s);
+            else moe->batch(shortcut,x,y,n,s,route_gate);
             HIP_OK(hipGetLastError());
             ffn->add(r,y,s,n,scale);
         }

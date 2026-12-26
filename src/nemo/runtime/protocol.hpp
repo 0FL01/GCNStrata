@@ -83,7 +83,7 @@ void serve(Session& session) {
         // A one-row P append leaves each block's own, non-batched router
         // output live. Dual overwrites pass 1 with pass 2. Never inspect a
         // tile's shared scratch, a tentative token or a restored-only tip.
-        if (state_test && cmd=="TROUTE" && end(in) && prompt_ready && pending.empty() &&
+        if (state_test && (cmd=="TROUTE" || cmd=="TCHOICE") && end(in) && prompt_ready && pending.empty() &&
             ram.completed==int(session.tokens.size()) && reused>0 && reused+1==ram.completed &&
             session.device_winner==-1 && session.profile==Profile::Off) {
             int device;
@@ -95,9 +95,14 @@ void serve(Session& session) {
                 int ids[moe_detail::picks];
                 HIP_OK(hipMemcpy(ids,b->moe->ids,sizeof(ids),hipMemcpyDeviceToHost));
                 for (int id:ids) result<<' '<<id;
+                if (cmd=="TCHOICE") {
+                    uint32_t gate[moe_detail::picks];
+                    HIP_OK(hipMemcpy(gate,b->moe->weights,sizeof(gate),hipMemcpyDeviceToHost));
+                    for (auto v:gate) result<<' '<<v;
+                }
             }
             HIP_OK(hipSetDevice(device));
-            std::cout<<"TROUTE"<<result.str()<<std::endl;
+            std::cout<<cmd<<result.str()<<std::endl;
             continue;
         }
         if (state_test && cmd=="PAIR" && !tail.remaining && pending.empty()) {
