@@ -62,7 +62,7 @@ void serve(Session& session) {
     if(mi50_plan()) std::cout<<" mi50 h5mx1";
 #ifdef NEMO_HYPERLOOP_LITE
     if (!session.stages[3]->tail || !session.stages[0]->graft) throw std::runtime_error("incomplete Hyperloop");
-    std::cout<<" lite 68bb3af115f267b5b52b15a65757abd4de91806c0d54a1351b192a0be265ef12"
+    std::cout<<" lite b0e183c3c9480b02a8d37a42e0703e567ed8767796b18d5b3250250191373cf2"
              <<" 044092a3f0513cc3273f90f59dbb3bfe0941dac749d4783842dad8a0df8c1db8";
 #endif
     std::cout<<std::endl;

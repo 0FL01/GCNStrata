@@ -238,7 +238,11 @@ for line in sys.stdin:
                 ipc.assert_called_once()
                 self.assertEqual(ipc.call_args.args[0], b'N ' + expected + b'\n')
         self.assertNotEqual(baseline._space, active._space)
-        for suffix in (' dual' + pins, ' lite ' + BRIDGE_SHA256, ' lite ' + '0'*64 + ' ' + PREDICTOR_SHA256,
+        scaled = '68bb3af115f267b5b52b15a65757abd4de91806c0d54a1351b192a0be265ef12'
+        self.assertNotEqual(active._space, hashlib.sha256(
+            domain + f':lite:{scaled}:{PREDICTOR_SHA256}'.encode('ascii') + raw).digest())
+        for suffix in (' lite ' + scaled + ' ' + PREDICTOR_SHA256,
+                       ' dual' + pins, ' lite ' + BRIDGE_SHA256, ' lite ' + '0'*64 + ' ' + PREDICTOR_SHA256,
                        ' lite ' + BRIDGE_SHA256 + ' ' + '0'*64):
             with self.subTest(suffix=suffix), self.assertRaises(service.EngineError):
                 self.start_engine(suffix=suffix)

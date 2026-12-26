@@ -18,7 +18,7 @@ unsafe extern "C" fn nemo_engram_adapter(data: *const u8, len: usize) -> bool {
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn nemo_loop_adapter(data: *const u8, len: usize) -> bool {
-    const BRIDGE: &str = "68bb3af115f267b5b52b15a65757abd4de91806c0d54a1351b192a0be265ef12";
+    const BRIDGE: &str = "b0e183c3c9480b02a8d37a42e0703e567ed8767796b18d5b3250250191373cf2";
     const PREDICTOR: &str = "044092a3f0513cc3273f90f59dbb3bfe0941dac749d4783842dad8a0df8c1db8";
     // SAFETY: Hyperloop supplies its complete immutable image for this call.
     let image = unsafe { slice::from_raw_parts(data, len) };

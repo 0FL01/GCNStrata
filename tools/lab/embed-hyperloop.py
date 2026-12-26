@@ -2,6 +2,7 @@
 import hashlib
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -21,6 +22,18 @@ for source, name, digest in (
     if hashlib.sha256(dest.read_bytes()).hexdigest() != digest:
         dest.unlink()
         sys.exit(f'error: Hyperloop SHA256 mismatch: {source}')
+    if name == 'loop_bridge.safetensors':
+        # D17 injection-only recipe. Keep the input immutable and verify it
+        # above. The existing READY and cache keys identify the materialized
+        # bridge, so its [8,3] step table must describe the executed graph.
+        image = bytearray(dest.read_bytes())
+        struct.pack_into('<24f', image, 368 + 9216 * 4, *([1.] * 24))
+        dest.chmod(0o600)
+        dest.write_bytes(image)
+        dest.chmod(0o444)
+        actual = subprocess.check_output(['b3sum', '--num-threads', '0', '--no-names', dest], text=True)
+        if actual.strip() != '34d19e42a56b18b1e43ec00916293767db15d6ed90225bc48b9a4b321ad6ed30':
+            sys.exit('error: incorrect D17 identity-scale bridge')
     dest.replace(snapshot / name)
 
 # Keep the attribution in the same section, outside the adapter symbol extent.

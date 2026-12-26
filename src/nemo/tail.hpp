@@ -37,29 +37,24 @@ struct Tail {
     static constexpr int first=38;
     static_assert(architecture::pattern.substr(64)=="*EMEM-M-" && architecture::cuts[3]<=first);
     static_assert(width==3072 && wide==9216);
-    float *scales, *predictor, *scores;
+    float *predictor, *scores;
 
     explicit Tail(Layer& global) {
         // The pinned safetensors image precedes the raw [projection, direction, bias].
-        // Only step_scale[8,3] is needed from the bridge (header + gate precede it).
+        // All 24 steps are identity; only the prediction is applied.
         constexpr size_t bridge=9492944, count=2*wide+1;
         if(!nemo_loop_adapter(nemo_loop_data,bridge+count*sizeof(float)))
             throw std::runtime_error("Hyperloop Lite: adapter SHA256 mismatch");
-        scales=global.alloc(8*3);
         predictor=global.alloc(count);
         scores=global.alloc(3*tile_rows);
-        HIP_OK(hipMemcpy(scales,nemo_loop_data+368+wide*sizeof(float),8*3*sizeof(float),hipMemcpyHostToDevice));
         HIP_OK(hipMemcpy(predictor,nemo_loop_data+bridge,count*sizeof(float),hipMemcpyHostToDevice));
     }
     void run(std::vector<std::unique_ptr<Block>>& blocks,float* r,int pos,int n,hipStream_t s,Fork* fork) {
         hyperloop::amplitude<<<3*n,256,0,s>>>(r,predictor,scores);
         hyperloop::inject<<<dim3(wide/256,n),256,0,s>>>(r,predictor,scores);
-        // Explicit scaled residual before each subsequent norm, even on single rows.
-        int sub=0;
         for(int i=first-architecture::cuts[3];i<int(blocks.size());++i) {
             auto& b=*blocks[i];
-            b.run(r,pos,n,s,n==1?fork:nullptr,nullptr,scales+3*sub);
-            sub+=int(bool(b.mixer))+int(bool(b.ffn));
+            b.run(r,pos,n,s,n==1?fork:nullptr);
         }
         HIP_OK(hipGetLastError());
     }

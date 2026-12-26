@@ -52,17 +52,6 @@ __global__ void update(float* r, const float* u, const float* write, const float
         x = blend(x,u[i],write[k],retain[k]);
     }
 }
-// Keep the first update (including its rounding) identical to D14.
-__global__ void scaled_update(float* r,const float* u,const float* write,const float* retain,const float* scale) {
-    const int i=blockIdx.x*256+threadIdx.x;
-    r+=blockIdx.y*wide;
-    const float v=u[blockIdx.y*width+i];
-    for(int k=0;k<3;++k) {
-        float& x=r[k*width+i];
-        const float y=blend(x,v,write[k],retain[k]);
-        x=scale[k]==1.f ? y : fmaf(scale[k],y-x,x);
-    }
-}
 #include "wide.hpp"
 struct Residual {
     const float *read, *gain, *write, *retain;
@@ -70,9 +59,8 @@ struct Residual {
         read(wide_read(l,stem+"_read.weight")), gain(l.f32(stem+"_norm.weight")),
         write(l.f32(stem+"_write.weight")), retain(l.f32(stem+"_retain.weight")) {}
     void input(const float* r, float* x, hipStream_t s, int n) { wide_input(r,read,gain,x,s,n); }
-    void add(float* r, const float* y, hipStream_t s, int n, const float* scale=nullptr) {
-        if(scale) scaled_update<<<dim3(12,n),256,0,s>>>(r,y,write,retain,scale);
-        else update<<<dim3(12,n),256,0,s>>>(r,y,write,retain);
+    void add(float* r, const float* y, hipStream_t s, int n) {
+        update<<<dim3(12,n),256,0,s>>>(r,y,write,retain);
     }
 };
 
@@ -165,7 +153,7 @@ struct Block {
             p={y,routed,ffn->write,ffn->retain};
         }
     }
-    void run(float* r, int pos, int n, hipStream_t s, Fork* fork, Pending* p=nullptr, const float* scale=nullptr) {
+    void run(float* r, int pos, int n, hipStream_t s, Fork* fork, Pending* p=nullptr) {
         if (p && n==1) return step(r,pos,s,fork,*p);
         const bool dual = bool(moe);
         if (dual) wide_norm<true><<<n,256,0,s>>>(r,mixer->read,mixer->gain,x,sc_read,sc_gain,shortcut);
@@ -185,8 +173,7 @@ struct Block {
             } else if (gdp) gdp->batch(x,y,pos,n,s);
             else dsa->batch(x,y,pos,n,s);
             HIP_OK(hipGetLastError());
-            mixer->add(r,y,s,n,scale);
-            if(scale) scale+=3;
+            mixer->add(r,y,s,n);
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"mix",idx,r+t*wide,wide,s);
         }
         if (ffn) {
@@ -197,7 +184,7 @@ struct Block {
             } else if (dense) dense->batch(x,y,n,s);
             else moe->batch(shortcut,x,y,n,s);
             HIP_OK(hipGetLastError());
-            ffn->add(r,y,s,n,scale);
+            ffn->add(r,y,s,n);
         }
         if (trace) for (int t=0;t<n;++t) dump(pos+t,"b",idx,r+t*wide,wide,s);
     }
