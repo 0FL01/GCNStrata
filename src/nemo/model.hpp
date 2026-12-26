@@ -101,6 +101,7 @@ private:
         if(key=="idx_wq_b.weight"||key=="idx_wk.weight"||key=="idx_weights.weight") return 2;
         if(key=="attn_k.weight"||key=="attn_v.weight") return 4;
         if(key=="moe_down_proj.weight"||key=="moe_up_proj.weight") return 8;
+        if(name=="blk.19.attn_output.weight" || name=="blk.24.attn_output.weight" || name=="blk.29.attn_output.weight") return 16|128;
         if(key=="attn_q.weight"||key=="attn_output.weight") return 16;
         return 0;
     }
@@ -109,7 +110,7 @@ private:
         const char* text=std::getenv("NEMO_D17_MASK");
         char* end=nullptr;
         long mask=text ? std::strtol(text,&end,10) : 0;
-        if(!mask || mask<0 || mask>127 || !end || *end) throw std::runtime_error("bad D17 selection");
+        if(!mask || mask<0 || mask>255 || !end || *end) throw std::runtime_error("bad D17 selection");
         constexpr size_t length=32+2ull*(371294208+2*805306368);
         native_=std::make_unique<Mapping>(path,length);
         constexpr unsigned char pin[]={51,236,206,95,165,13,54,119,63,148,60,101,67,30,93,176,232,170,185,31,109,2,56,23,206,116,30,70,79,215,235,75};
