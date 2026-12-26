@@ -80,6 +80,26 @@ void serve(Session& session) {
         std::istringstream in(line); std::string cmd; in>>cmd;
         if (cmd=="Q" && end(in)) break;
 #ifdef NEMO_HYPERLOOP_LITE
+        // A one-row P append leaves each block's own, non-batched router
+        // output live. Dual overwrites pass 1 with pass 2. Never inspect a
+        // tile's shared scratch, a tentative token or a restored-only tip.
+        if (state_test && cmd=="TROUTE" && end(in) && prompt_ready && pending.empty() &&
+            ram.completed==int(session.tokens.size()) && reused>0 && reused+1==ram.completed &&
+            session.device_winner==-1 && session.profile==Profile::Off) {
+            int device;
+            HIP_OK(hipGetDevice(&device));
+            auto& stage=*session.stages[3];
+            stage.select();
+            std::ostringstream result;
+            for (auto& b:stage.blocks) if (b->idx==38 || b->idx==39) {
+                int ids[moe_detail::picks];
+                HIP_OK(hipMemcpy(ids,b->moe->ids,sizeof(ids),hipMemcpyDeviceToHost));
+                for (int id:ids) result<<' '<<id;
+            }
+            HIP_OK(hipSetDevice(device));
+            std::cout<<"TROUTE"<<result.str()<<std::endl;
+            continue;
+        }
         if (state_test && cmd=="PAIR" && !tail.remaining && pending.empty()) {
             std::string key;
             int start,n;
