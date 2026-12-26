@@ -62,7 +62,8 @@ void serve(Session& session) {
     if(mi50_plan()) std::cout<<" mi50 h5mx1";
 #ifdef NEMO_HYPERLOOP_LITE
     if (!session.stages[3]->tail || !session.stages[0]->graft) throw std::runtime_error("incomplete Hyperloop");
-    std::cout<<" lite 68bb3af115f267b5b52b15a65757abd4de91806c0d54a1351b192a0be265ef12"
+    auto& tail=*session.stages[3]->tail;
+    std::cout<<" t17 "<<tail.mode<<" 68bb3af115f267b5b52b15a65757abd4de91806c0d54a1351b192a0be265ef12"
              <<" 044092a3f0513cc3273f90f59dbb3bfe0941dac749d4783842dad8a0df8c1db8";
 #endif
     std::cout<<std::endl;
@@ -78,6 +79,22 @@ void serve(Session& session) {
     while (input.line(line,[&]{ram.maintain();})) {
         std::istringstream in(line); std::string cmd; in>>cmd;
         if (cmd=="Q" && end(in)) break;
+#ifdef NEMO_HYPERLOOP_LITE
+        if (state_test && cmd=="PAIR" && !tail.remaining && pending.empty()) {
+            std::string key;
+            int start,n;
+            auto dir=std::getenv("NEMO_PAIR_DIR");
+            if (!dir || (tail.mode!="base" && tail.mode!="dual") || !(in>>key) || key.size()>72 ||
+                key.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-")!=std::string::npos ||
+                !number(in,start) || start<0 || !number(in,n) || n<1 || n>2048 || !end(in))
+                throw std::runtime_error("bad PAIR");
+            tail.pairs.open(std::string(dir)+"/"+key+".f32",std::ios::binary);
+            if (!tail.pairs) throw std::runtime_error("bad PAIR path");
+            tail.start=start;tail.remaining=n;
+            std::cout<<"PAIR "<<n<<std::endl;
+            continue;
+        }
+#endif
         if (cmd=="E" && end(in)) {
             if (auto& lookup=session.stages[0]->graft) {
                 session.stages[0]->select();
@@ -171,6 +188,18 @@ void serve(Session& session) {
             prompt_ready=args_saved=false;
             pending.clear();
             std::cout<<"OK 0"<<std::endl;
+            continue;
+        }
+        // Teacher-forced lab readout, only at the saved tip of a completed P.
+        // Unlike a sampled continuation this already has materialized scores.
+        if (state_test && cmd=="TLOG" && end(in) && prompt_ready && pending.empty() &&
+            !session.tokens.empty() && ram.completed==int(session.tokens.size()) &&
+            session.device_winner==-1 && session.profile==Profile::Off) {
+            static_assert(sizeof(float)==4 && vocab==262144);
+            std::cout.write("D13LOG01",8);
+            std::cout.write(reinterpret_cast<const char*>(session.scores.data()),vocab*4);
+            std::cout.flush();
+            if (!std::cout) throw std::runtime_error("D13 logits frame");
             continue;
         }
         if (state_test && cmd=="D" && end(in) && pending.empty() && !session.tokens.empty()) {

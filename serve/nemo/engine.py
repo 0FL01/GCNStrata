@@ -112,7 +112,8 @@ class Engine:
             if decode_plan != 'stock':
                 ready += f' {decode_plan} h5mx1'
             actual = self._round_trip(b'', STARTUP_TIMEOUT_S)
-            if self._engram_sha256 and actual == f'{ready} lite {BRIDGE_SHA256} {PREDICTOR_SHA256}\n':
+            self._tail = env.get("NEMO_D17_TAIL")
+            if self._engram_sha256 and self._tail and actual == f'{ready} t17 {self._tail} {BRIDGE_SHA256} {PREDICTOR_SHA256}\n':
                 self._lite = True
             elif actual != ready + '\n':
                 raise EngineError()
@@ -139,7 +140,7 @@ class Engine:
             identity['engram_sha256'] = self._engram_sha256
             identity['engram_scope'] = ENGRAM_SCOPE
         if self._lite:
-            identity.update(hyperloop='lite', bridge_sha256=BRIDGE_SHA256, predictor_sha256=PREDICTOR_SHA256)
+            identity.update(hyperloop=self._tail, bridge_sha256=BRIDGE_SHA256, predictor_sha256=PREDICTOR_SHA256 if self._tail in ('lite','inject') else None)
         return identity
 
     def _reset_prompt(self):
