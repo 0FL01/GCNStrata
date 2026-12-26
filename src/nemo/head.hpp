@@ -1,31 +1,92 @@
 #pragma once
 
 namespace lex_detail {
-// Optional overlapping target and lexical matrices. Score writes, not
-// probabilities, are permuted back to canonical order before reduction.
+// Keep Q8 exclusively for proposing tokens, not scoring them. The hot
+// lexical slice overlaps the full draft quarter, including on restart.
+using namespace plane_detail;
+__global__ void __launch_bounds__(256) indexed(const Pair* q, const uint32_t* d,
+        const Inputs* x, float* y, const uint16_t* order) {
+    stream_four_rows<width/8,true>(q,d,x,y,blockIdx.x*16,order);
+}
 struct View {
-    bf16_detail::Packed packed{};
+    const Pair* q=nullptr;
+    const uint32_t* scales=nullptr;
     const uint16_t* order=nullptr;
     void run(const float* x,float* y,int n,hipStream_t stream) const {
-        bf16_detail::run(packed,x,y,n,stream,order);
+        auto* a=reinterpret_cast<const Inputs*>(x);
+        if(order) indexed<<<n/16,256,0,stream>>>(q,scales,a,y,order);
+        else streamed<width/8><<<n/16,256,0,stream>>>(q,scales,a,y);
     }
 };
 
+// Draft only. Symmetric Q8_0 blocks: FP32 amax/127, half storage,
+// nearest integer (ties away from zero). Reject special BF16 inputs by
+// their bits even in fast-math builds. A zero half scale yields a zero block.
+inline _Float16 draft_block(const uint16_t* w,signed char* q) {
+    unsigned peak=0;
+    for(int j=0;j<32;++j) peak=std::max(peak,unsigned(w[j]&0x7fff));
+    if(peak>=0x7f80) throw std::runtime_error("nonfinite BF16 draft weight");
+    float amax=__builtin_bit_cast(float,peak<<16);
+    float d=amax/127.0f;
+    if(d>65504.0f) throw std::runtime_error("BF16 draft scale overflow");
+    _Float16 scale=static_cast<_Float16>(d);
+    if(!__builtin_bit_cast(uint16_t,scale)) {
+        std::memset(q,0,32);
+        return scale;
+    }
+    float inv=1.0f/d;
+    for(int j=0;j<32;++j) {
+        unsigned bits=unsigned(w[j])<<16;
+        float x=__builtin_bit_cast(float,bits)*inv;
+        int v=int(x+((bits>>31) ? -0.5f : 0.5f));
+        q[j]=static_cast<signed char>(std::clamp(v,-127,127));
+    }
+    return scale;
+}
+// Write the final D16 paired layout on CPU, not an intermediate HBM
+// matrix. Full and lexical views share these same octets and scale tail.
+inline View upload_draft(Layer& pool,const unsigned char* raw,size_t n,const int* ids=nullptr) {
+    if(!n || n%2) throw std::runtime_error("unpaired Q8 draft rows");
+    constexpr int blocks=width/32;
+    const size_t bytes=n*blocks*sizeof(QBlock);
+    std::unique_ptr<signed char[]> data(new signed char[bytes]);
+    auto* src=reinterpret_cast<const uint16_t*>(raw);
+    constexpr int workers=8;
+    auto encode=[&](int worker) {
+        for(size_t i=n/2*worker/workers;i<n/2*(worker+1)/workers;++i) {
+            size_t a=ids ? ids[2*i] : 2*i;
+            size_t b=ids ? ids[2*i+1] : 2*i+1;
+            for(int k=0;k<blocks;++k) {
+                size_t block=i*blocks+k;
+                signed char lo[32],hi[32];
+                const _Float16 scale[2]={draft_block(src+a*width+32*k,lo),
+                                         draft_block(src+b*width+32*k,hi)};
+                auto* dst=data.get()+block*64;
+                for(int j=0;j<4;++j) {
+                    std::memcpy(dst+j*16,lo+j*8,8);
+                    std::memcpy(dst+j*16+8,hi+j*8,8);
+                }
+                std::memcpy(data.get()+n*width+block*4,scale,4);
+            }
+        }
+    };
+    std::array<std::future<void>,workers-1> tasks;
+    for(int t=1;t<workers;++t) tasks[t-1]=std::async(std::launch::async,encode,t);
+    encode(0);
+    for(auto& task:tasks) task.get();
+    auto* q=static_cast<Pair*>(pool.reserve(bytes));
+    HIP_OK(hipMemcpy(q,data.get(),bytes,hipMemcpyHostToDevice));
+    if(std::getenv("NEMO_CHAIN_TIMES")) std::cerr<<"d17 draft q8 rows="<<n<<" bytes="<<bytes<<"\n";
+    return {q,scale_tail(q,int(n),width/8),nullptr};
+}
+
 // Encode in physical order on the host. Only the final planes live in HBM;
-// the full view advances past the spill without rebasing exception indices.
-inline bf16_detail::Packed upload(Layer& pool,const unsigned char* raw,size_t n,
-                                  const int* ids=nullptr) {
+// no spill or intermediate FP16 rounding in the target projection.
+inline bf16_detail::Packed upload(Layer& pool,const unsigned char* raw,size_t n) {
     constexpr int groups=bf16_detail::groups;
     if(n%2) throw std::runtime_error("unpaired BF16 rows");
     head_pack::Bank bank(n/2*groups);
-    auto row=[&](size_t i) {
-        size_t id=ids ? ids[i] : i;
-        return reinterpret_cast<const uint16_t*>(raw)+id*width;
-    };
-    for(size_t i=0;i<n;i+=2) {
-        const auto *a=row(i), *b=row(i+1);
-        for(int g=0;g<groups;++g) bank.encode(i/2*groups+g,a+g*256,b+g*256);
-    }
+    bank.encode_rows(reinterpret_cast<const uint16_t*>(raw),n,nullptr,n);
     size_t bytes=0;
     auto copy=[&](const auto& plane) {
         size_t size=plane.size()*sizeof(plane[0]);
@@ -46,8 +107,9 @@ inline void views(Layer& pool, const unsigned char* raw, const lexical::Bank& ba
     constexpr int rows=vocab/4;
     if(bank.spill%2 || bank.tokens.size()!=size_t(rows+bank.spill))
         throw std::runtime_error("invalid head bank");
-    hot.packed=upload(pool,raw,bank.tokens.size(),bank.tokens.data());
-    full.packed=hot.packed.offset(bank.spill);
+    hot=upload_draft(pool,raw,bank.tokens.size(),bank.tokens.data());
+    full.q=hot.q+bank.spill*(width/16);
+    full.scales=hot.scales+bank.spill*(width/64);
     std::vector<uint16_t> dst(rows);
     for(int j=0;j<rows;++j) dst[j]=uint16_t(bank.tokens[bank.spill+j]-idx*rows);
     auto* order=static_cast<uint16_t*>(pool.reserve(rows*sizeof(uint16_t)));
@@ -67,6 +129,7 @@ struct SplitHead {
         hipStream_t stream{};
         float *input=nullptr,*scores=nullptr;
         top_detail::Best* picks=nullptr;
+        bf16_detail::Packed target;
         lex_detail::View full, hot;
     } part[4];
     std::vector<int> draft_order;
@@ -96,7 +159,8 @@ struct SplitHead {
                 const auto& bank=banks[d];
                 lex_detail::views(pool,raw,bank,d,p.hot,p.full);
                 draft_order.insert(draft_order.end(),bank.tokens.begin(),bank.tokens.begin()+rows/2);
-            } else p.full.packed=lex_detail::upload(pool,raw+d*bytes,rows);
+            }
+            p.target=lex_detail::upload(pool,raw+d*bytes,rows);
             p.input=pool.alloc(width);
             p.scores=pool.alloc(rows);
             p.picks=static_cast<top_detail::Best*>(pool.reserve(topk_detail::scratch_bytes(rows)));
@@ -206,7 +270,7 @@ struct SplitHead {
             HIP_OK(hipSetDevice(d));
             auto& p=part[d];
             HIP_OK(hipMemcpyAsync(p.input,hidden,width*4,hipMemcpyHostToDevice,p.stream));
-            p.full.run(p.input,p.scores,rows,p.stream);
+            bf16_detail::run(p.target,p.input,p.scores,rows,p.stream);
             HIP_OK(hipGetLastError());
         }
         current=false;
@@ -282,7 +346,7 @@ struct SplitHead {
     }
 };
 
-// Draft-only greedy projection shares immutable target quarters, not scores.
+// The draft shares neither storage nor scores with the BF16 target.
 // Exact runner-up: each wave produced one winner. Only that winning
 // wave could hide a better runner-up than the other waves' maxima.
 namespace top_detail {
@@ -335,7 +399,7 @@ struct DraftHead {
     static constexpr int host_of[parts]={0,0,3,3};
     bool restart=false; // set by the session around picks made during a restart
     // Hot drafts, including restart, use a balanced ASCII-priority subset.
-    // Foreign text and restart forecasts keep the full vocabulary.
+    // Foreign text keeps full coverage, as for steady projections.
     static constexpr int small=lexical/4, window=64;
     std::vector<int> lex;
     std::vector<unsigned char> inlex;
@@ -346,7 +410,7 @@ struct DraftHead {
             else if (foreign) --foreign;
         }
     }
-    // SplitHead owns both views. Restart replicas use the same physical format.
+    // SplitHead owns both Q8 draft views. The BF16 target is separate.
     DraftHead(Model& model, std::array<std::unique_ptr<Stage>,4>& stages, const SplitHead* target) {
         if (!target) throw std::runtime_error("missing split head");
         constexpr size_t row=width*sizeof(uint16_t);
@@ -389,7 +453,7 @@ struct DraftHead {
     int project(const float* hidden, hipStream_t source) {
         HIP_OK(hipMemcpyAsync(pinned,hidden,width*4,hipMemcpyDeviceToHost,source));
         HIP_OK(hipStreamSynchronize(source));
-        const bool full=(restart && pair) || foreign>0;
+        const bool full=foreign>0;
         const int n=full ? count[0] : small;
         constexpr int order[parts]={0,3,1,2}; // host parts load their input first
         for (int i:order) {

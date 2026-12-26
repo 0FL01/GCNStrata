@@ -6,7 +6,7 @@ import stat
 import subprocess
 import sys
 
-H5_B3 = '33ecce5fa50d36773f943c65431e5db0e8aab91f6d023817ce741e464fd7eb4b'
+H5_B3 = '6eccc311a78e87ad7e3600631dd59a931a4ef98776aff58593badec4e3b27e49'
 STEERING_B3 = 'b0a2512736e4aa9116c32afc72101f60f1ddb5dc984ad3cb35be59f1475740eb'
 VISION_B3 = '1a00cf52fc91cb5e2cef3af58df819c82acd385a380d104ccda2fd7e0b4ffdf5'
 CONFIGS = '/src/configs'
@@ -44,7 +44,7 @@ def verify_open(file, expected):
     if not reused:
         # Regular fd, not stdin: the system CLI needs mmap for multicore.
         tool = RELEASE_B3 if os.path.isfile(RELEASE_B3) else 'b3sum'
-        cmd = [tool, '--num-threads', str(len(os.sched_getaffinity(0))), '--raw', f'/proc/self/fd/{fd}']
+        cmd = [tool, '--num-threads', '0', '--raw', f'/proc/self/fd/{fd}']
         result = subprocess.run(cmd, pass_fds=(fd,), stdout=subprocess.PIPE, stdin=subprocess.DEVNULL)
         if result.returncode or result.stdout.hex() != expected:
             raise ValueError('unqualified profile input')

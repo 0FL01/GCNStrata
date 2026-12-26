@@ -4,7 +4,7 @@
 _tree=${1:?usage: . env.sh TREE}
 _mc=/home/radneon/models-nvme/nemochonk-nano-95b-a7b-mc/NemoChonk-Nano-95B-A7B-Preview-MC-MXFP4-Q8_0.gguf
 p=${STRATA_MODEL-$_mc}
-[[ $p == /* && -f $p && $(stat -Lc %s "$p") == 55168915904 ]] || { echo "env.sh: unexpected model at $p" >&2; return 1; }
+[[ $p == /* && -f $p ]] || { echo "env.sh: unexpected model at $p" >&2; return 1; }
 _policy=$(python3 - "$_tree/serve/nemo/__main__.py" "$p" "$_mc" "${STRATA_WEIGHTS_RECEIPT:-}" <<'PY'
 import ast, json, os, sys
 from pathlib import Path
@@ -13,10 +13,17 @@ source, model, mc, receipt = sys.argv[1:]
 sha = 'dd96f7cb789fe9096604dbefa5b8efb31926c3746e04facdc7b254f126d34fd0'
 if model != mc:
     sha = 'c2fd1d7ac804df54ec06fb0dc3c4aa2d73ee53dd14fef1ab7f7447064fd6214d'
+st = os.stat(model)
+native = st.st_size == 56829362624 and model != mc
+if native:
+    sha = '97ba44d101dc98e6460f0b99aae3d8c300ab2f69984beac4764c6e752b6dd70c'
+elif st.st_size != 55168915904:
+    sys.exit('env.sh: wrong model extent')
 if receipt or model != mc:
-    st = os.stat(model)
-    expected = [st.st_dev, st.st_ino, st.st_size, st.st_ctime_ns]
-    if not receipt or json.loads(Path(receipt).read_text()) != dict(identity=expected, sha=sha):
+    expected = dict(identity=[st.st_dev, st.st_ino, st.st_size, st.st_ctime_ns], sha=sha)
+    if native:
+        expected['blake3'] = '6eccc311a78e87ad7e3600631dd59a931a4ef98776aff58593badec4e3b27e49'
+    if not receipt or json.loads(Path(receipt).read_text()) != expected:
         sys.exit('env.sh: missing or mismatched weights receipt')
 
 module = ast.parse(Path(source).read_text())
