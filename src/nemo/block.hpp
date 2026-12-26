@@ -166,16 +166,17 @@ struct Block {
         }
     }
     void run(float* r, int pos, int n, hipStream_t s, Fork* fork, Pending* p=nullptr, const float* scale=nullptr,
-             const float* gate_r=nullptr, float* gate_shortcut=nullptr) {
+             const float* gate_r=nullptr, float* gate_shortcut=nullptr, const float* read_r=nullptr) {
         const bool dual = bool(moe);
-        if (gate_r && (!dual || !gate_shortcut || p)) throw std::runtime_error("invalid route override");
+        if ((gate_r || read_r) && (!dual || (gate_r && !gate_shortcut) || p)) throw std::runtime_error("invalid route override");
         if (p && n==1) return step(r,pos,s,fork,*p);
         if (dual) {
             if (gate_r) {
                 wide_norm<true><<<n,256,0,s>>>(gate_r,mixer->read,mixer->gain,x,sc_read,sc_gain,gate_shortcut);
                 HIP_OK(hipGetLastError());
             }
-            wide_norm<true><<<n,256,0,s>>>(r,mixer->read,mixer->gain,x,sc_read,sc_gain,shortcut);
+            // Alter the two normalized reads, never the pointer receiving the residual update.
+            wide_norm<true><<<n,256,0,s>>>(read_r ? read_r : r,mixer->read,mixer->gain,x,sc_read,sc_gain,shortcut);
         }
         const float* route_gate = gate_r ? gate_shortcut : nullptr;
         if (moe && fork) {

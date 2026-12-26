@@ -73,7 +73,8 @@ struct Tail {
             throw std::runtime_error("tail diagnostic only");
         mode=std::getenv("NEMO_D17_TAIL");
         if(mode!="base" && mode!="scale" && mode!="lite" && mode!="inject" && mode!="dual" && mode!="student" &&
-           mode!="route" && mode!="content" && mode!="constant" && mode!="centered")
+           mode!="route" && mode!="content" && mode!="constant" && mode!="centered" &&
+           mode!="reads" && mode!="carry")
             throw std::runtime_error("wrong tail mode");
         // The pinned safetensors image precedes the raw [projection, direction, bias].
         // Only step_scale[8,3] is needed from the bridge (header + gate precede it).
@@ -81,7 +82,7 @@ struct Tail {
         if(!nemo_loop_adapter(nemo_loop_data,bridge+count*sizeof(float)))
             throw std::runtime_error("Hyperloop Lite: adapter SHA256 mismatch");
         entry=global.alloc(tile_rows*wide);
-        if(mode=="route" || mode=="content") gate_shortcut=global.alloc(tile_rows*width);
+        if(mode=="route" || mode=="content" || mode=="reads") gate_shortcut=global.alloc(tile_rows*width);
         if(mode=="dual") {
             dual=std::make_unique<Hyperloop>(global);
             for(auto& b:blocks) if(b->idx>=first) {
@@ -104,7 +105,7 @@ struct Tail {
         } else HIP_OK(hipMemcpy(predictor,nemo_loop_data+bridge,count*sizeof(float),hipMemcpyHostToDevice));
     }
     void pass(Blocks& blocks,float* r,int pos,int n,hipStream_t s,Fork* fork,bool second,bool scale,
-              const float* gate_r=nullptr) {
+              const float* gate_r=nullptr,const float* read_r=nullptr) {
         int sub=0;
         for(int i=first-architecture::cuts[3];i<int(blocks.size());++i) {
             auto& b=*blocks[i];
@@ -114,13 +115,14 @@ struct Tail {
                 if(b.dsa) {b.dsa->cache=b.l.caches[k].ptr; b.dsa->index=b.l.caches[k+1].ptr;}
             }
             const float* gr=b.idx==first?gate_r:nullptr;
-            b.run(r,pos,n,s,n==1?fork:nullptr,nullptr,scale?scales+3*sub:nullptr,gr,gr?gate_shortcut:nullptr);
+            b.run(r,pos,n,s,n==1?fork:nullptr,nullptr,scale?scales+3*sub:nullptr,gr,gr?gate_shortcut:nullptr,
+                  b.idx==first?read_r:nullptr);
             sub+=int(bool(b.mixer))+int(bool(b.ffn));
         }
         HIP_OK(hipGetLastError());
     }
     void run(Blocks& blocks,float* r,int pos,int n,hipStream_t s,Fork* fork) {
-        const float* gate_r=nullptr;
+        const float *gate_r=nullptr, *read_r=nullptr;
         if(dual || mode=="base") {
             if(dual || remaining) HIP_OK(hipMemcpyAsync(entry,r,size_t(n)*wide*4,hipMemcpyDeviceToDevice,s));
             pass(blocks,r,pos,n,s,fork,false,false);
@@ -128,16 +130,21 @@ struct Tail {
             if(!dual) return;
             dual->bridge(entry,r,n,s);
         } else if(mode!="scale") {
-            const bool split=mode=="route" || mode=="content";
+            // All four content cells have the original first gate. The MoE
+            // shortcut for compression and the DSA projection read together;
+            // only r survives to mixer->add, shared FFN and subsequent blocks.
+            const bool retain_base=mode=="route" || mode=="reads";
             const float g=mode=="constant" ? 0.f : (mode=="centered" ? 0.5f : 1.f);
-            if(mode=="content") HIP_OK(hipMemcpyAsync(entry,r,size_t(n)*wide*4,hipMemcpyDeviceToDevice,s));
+            if(mode=="content" || mode=="carry") HIP_OK(hipMemcpyAsync(entry,r,size_t(n)*wide*4,hipMemcpyDeviceToDevice,s));
             if(g!=0.f) hyperloop::amplitude<<<3*n,256,0,s>>>(r,predictor,scores);
-            hyperloop::inject<<<dim3(wide/256,n),256,0,s>>>(r,mode=="route"?entry:r,predictor,g!=0.f?scores:nullptr,mu,g);
+            hyperloop::inject<<<dim3(wide/256,n),256,0,s>>>(r,retain_base?entry:r,predictor,g!=0.f?scores:nullptr,mu,g);
             HIP_OK(hipGetLastError());
-            if(split) gate_r=entry;
+            if(mode=="route" || mode=="content") gate_r=entry;
+            if(mode=="reads") { gate_r=r; read_r=entry; }
+            if(mode=="carry") read_r=entry; // gate and compression both read X
         }
         const bool use_scale=mode=="scale" || mode=="lite" || mode=="dual" || mode=="student";
-        pass(blocks,r,pos,n,s,fork,true,use_scale,gate_r);
+        pass(blocks,r,pos,n,s,fork,true,use_scale,gate_r,read_r);
     }
 };
 } // namespace nemo
