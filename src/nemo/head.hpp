@@ -15,7 +15,7 @@ struct View {
     const uint16_t* bf16=nullptr;
     bf16_detail::Packed packed{};
     void run(const float* x,float* y,int n,hipStream_t stream) const {
-        if(packed.fraction) return bf16_detail::run(packed,x,y,n,stream,order);
+        if(packed.low) return bf16_detail::run(packed,x,y,n,stream,order);
         if(bf16) return bf16_head(bf16,x,y,n,stream,order);
         auto* a=reinterpret_cast<const Inputs*>(x);
         if(order) indexed<<<n/16,256,0,stream>>>(q,scales,a,y,order);
@@ -34,11 +34,15 @@ inline bool pack_bf16() {
 inline bf16_detail::Packed upload(Layer& pool,const unsigned char* raw,size_t n,
                                   const int* ids=nullptr) {
     constexpr int groups=bf16_detail::groups;
-    head_pack::Bank bank(n*groups);
-    for(size_t i=0;i<n;++i) {
+    if(n%2) throw std::runtime_error("unpaired BF16 rows");
+    head_pack::Bank bank(n/2*groups);
+    auto row=[&](size_t i) {
         size_t id=ids ? ids[i] : i;
-        auto* row=reinterpret_cast<const uint16_t*>(raw)+id*width;
-        for(int g=0;g<groups;++g) bank.encode(i*groups+g,row+g*256);
+        return reinterpret_cast<const uint16_t*>(raw)+id*width;
+    };
+    for(size_t i=0;i<n;i+=2) {
+        const auto *a=row(i), *b=row(i+1);
+        for(int g=0;g<groups;++g) bank.encode(i/2*groups+g,a+g*256,b+g*256);
     }
     size_t bytes=0;
     auto copy=[&](const auto& plane) {
@@ -48,8 +52,8 @@ inline bf16_detail::Packed upload(Layer& pool,const unsigned char* raw,size_t n,
         if(size) HIP_OK(hipMemcpy(dst,plane.data(),size,hipMemcpyHostToDevice));
         return static_cast<decltype(plane.data())>(dst);
     };
-    bf16_detail::Packed result{copy(bank.fraction),copy(bank.descriptor),copy(bank.exceptions),copy(bank.delta)};
-    if(std::getenv("NEMO_CHAIN_TIMES")) std::cerr<<"g256 rows="<<n<<" exceptions="<<bank.exceptions.size()/64<<" bytes="<<bytes<<"\n";
+    bf16_detail::Packed result{copy(bank.low),copy(bank.descriptor),copy(bank.exceptions),copy(bank.code)};
+    if(std::getenv("NEMO_CHAIN_TIMES")) std::cerr<<"g256 rows="<<n<<" escaped_pairs="<<bank.exceptions.size()/64<<" bytes="<<bytes<<"\n";
     return result;
 }
 } // namespace lex_detail
@@ -98,6 +102,7 @@ struct SplitHead {
                 const auto& bank=banks[d];
                 const size_t total=bank.tokens.size()*stride;
                 if (packed) {
+                    if (bank.spill%2) throw std::runtime_error("unpaired BF16 spill");
                     p.hot.packed=lex_detail::upload(pool,raw,bank.tokens.size(),bank.tokens.data());
                     p.full.packed=p.hot.packed.offset(bank.spill);
                 } else {
