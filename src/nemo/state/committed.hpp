@@ -4,7 +4,7 @@ using Layout=StateLayout<Session>;
 Layout committed() {return {*this};}
 template<class F> void history(F fn) {committed().history(fn);}
 
-std::string state_digest(bool draft_only=false) {
+std::string state_digest(bool draft_only=false,bool history_only=false) {
     struct FD { int fd; ~FD() { if (fd>=0) ::close(fd); } };
     sockaddr_alg addr{AF_ALG,"hash",0,0,"sha256"};
     FD alg{::socket(AF_ALG,SOCK_SEQPACKET|SOCK_CLOEXEC,0)};
@@ -53,12 +53,14 @@ std::string state_digest(bool draft_only=false) {
             stage->select();
             for (auto& b:stage->blocks) Layout::target(b->l,cache);
         }
-        auto h=layout.hidden(), out=layout.scores();
-        add(h.ptr,h.count*sizeof(float));
-        size_t bytes=out.count*sizeof(float);
-        if (!Layout::device_scores(device_winner)) add(out.ptr,bytes);
-        else if (split) { split->gather(buf.data()); add(buf.data(),bytes); }
-        else device(stages[3]->logits,bytes);
+        if(!history_only) {
+            auto h=layout.hidden(), out=layout.scores();
+            add(h.ptr,h.count*sizeof(float));
+            size_t bytes=out.count*sizeof(float);
+            if (!Layout::device_scores(device_winner)) add(out.ptr,bytes);
+            else if (split) { split->gather(buf.data()); add(buf.data(),bytes); }
+            else device(stages[3]->logits,bytes);
+        }
     }
     unsigned char digest[32];
     if (::read(op.fd,digest,sizeof(digest))!=sizeof(digest))

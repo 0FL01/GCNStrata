@@ -98,6 +98,12 @@ struct Tail {
         return state;
     }
     int cut=-2; // teacher-forced only, armed on empty state after R
+    // A cold-only suffix intervention. History depth and current readout
+    // depth are independent choices. Before cut, just build the history.
+    bool behind() const { return mode=="ll" || mode=="ld" || mode=="dl" || mode=="dd"; }
+    float *shadow=nullptr;
+    struct Backup { Span live; float* copy; };
+    std::vector<Backup> backups;
     bool crossover() const { return mode=="past" || mode=="tip"; }
     std::unique_ptr<Hyperloop> dual;
     float *entry, *gate_shortcut=nullptr;
@@ -132,7 +138,7 @@ struct Tail {
         }
         if(mode!="base" && mode!="scale" && mode!="lite" && mode!="inject" && mode!="dual" && mode!="student" &&
            !router() && mode!="content" && mode!="constant" && mode!="centered" &&
-           mode!="reads" && mode!="carry" && !crossover() && !evidence())
+           mode!="reads" && mode!="carry" && !crossover() && !behind() && !evidence())
             throw std::runtime_error("wrong tail mode");
         if(thoughts()) {
             const int open=global.model.think.open;
@@ -156,11 +162,16 @@ struct Tail {
             throw std::runtime_error("Hyperloop Lite: adapter SHA256 mismatch");
         entry=global.alloc(tile_rows*wide);
         if(router() || mode=="content" || mode=="reads") gate_shortcut=global.alloc(tile_rows*width);
-        if(mode=="dual") {
+        if(mode=="dual" || behind()) {
             dual=std::make_unique<Hyperloop>(global);
+            if(behind()) shadow=global.alloc(wide);
             for(auto& b:blocks) if(b->idx>=first) {
                 auto& l=b->l;
                 if(b->gdp) {l.state(l.states.at(0).count); l.state(l.states.at(1).count);}
+                if(behind() && b->gdp) for(int j:{2,3}) {
+                    auto h=l.states.at(j);
+                    backups.push_back({h,global.alloc(h.count)});
+                }
                 if(b->dsa) {l.cache(l.caches.at(0).count); l.cache(l.caches.at(1).count);}
             }
         }
@@ -197,7 +208,49 @@ struct Tail {
         flush(r,tmp,s);
         HIP_OK(hipGetLastError());
     }
+    void behind_rows(Blocks& blocks,float* r,int pos,int n,hipStream_t s,Fork* fork) {
+        if(cut==-1) throw std::runtime_error("missing history/readout frontier");
+        const bool deep_history=mode[0]=='d';
+        // Both graphs need a causal, *uncorrected* first history. Never use
+        // the scaled Lite state for bridge inference. Pass 2 owns bank 2/3.
+        int prefix=cut==-2?n:std::clamp(cut-pos,0,n);
+        if(prefix) {
+            HIP_OK(hipMemcpyAsync(entry,r,size_t(prefix)*wide*4,hipMemcpyDeviceToDevice,s));
+            pass(blocks,r,pos,prefix,s,fork,false,false);
+            if(deep_history) dual->bridge(entry,r,prefix,s);
+            else {
+                hyperloop::amplitude<<<3*prefix,256,0,s>>>(entry,predictor,scores);
+                hyperloop::inject<<<dim3(wide/256,prefix),256,0,s>>>(entry,r,predictor,scores,mu,1.f);
+            }
+            pass(blocks,r,pos,prefix,s,fork,true,true);
+        }
+        // Measured positions are serial, including a forced multirow replay.
+        // Readout writes its own K/V at t, attending to exactly H[0:t]. To
+        // publish the other depth, roll back GDP only and overwrite slot t
+        // (never read a future slot). Keep the first readout for logits/MTP.
+        for(int i=prefix;i<n;++i) {
+            auto* row=r+i*wide;
+            HIP_OK(hipMemcpyAsync(entry,row,wide*4,hipMemcpyDeviceToDevice,s));
+            pass(blocks,row,pos+i,1,s,fork,false,false);
+            const bool cross=mode[0]!=mode[1];
+            if(mode[1]=='d' || cross) dual->bridge(entry,row,1,s);
+            if(mode[1]=='l' || cross) {
+                hyperloop::amplitude<<<3,256,0,s>>>(entry,predictor,scores);
+                hyperloop::inject<<<wide/256,256,0,s>>>(entry,cross?shadow:row,predictor,scores,mu,1.f);
+            }
+            if(cross) for(auto& h:backups)
+                HIP_OK(hipMemcpyAsync(h.copy,h.live.ptr,h.live.count*4,hipMemcpyDeviceToDevice,s));
+            float* visible=cross && deep_history ? shadow : row;
+            pass(blocks,visible,pos+i,1,s,fork,true,true);
+            if(!cross) continue;
+            for(auto& h:backups)
+                HIP_OK(hipMemcpyAsync(h.live.ptr,h.copy,h.live.count*4,hipMemcpyDeviceToDevice,s));
+            pass(blocks,deep_history?row:shadow,pos+i,1,s,fork,true,true);
+            if(visible!=row) HIP_OK(hipMemcpyAsync(row,visible,wide*4,hipMemcpyDeviceToDevice,s));
+        }
+    }
     void run(Blocks& blocks,float* r,int pos,int n,hipStream_t s,Fork* fork) {
+        if(behind()) return behind_rows(blocks,r,pos,n,s,fork);
         const float *gate_r=nullptr, *read_r=nullptr;
         // The crossover may not depend on batch size; the probe explicitly
         // supplies the final decision position and appends exactly one row.

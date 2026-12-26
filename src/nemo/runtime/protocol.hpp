@@ -140,13 +140,18 @@ void serve(Session& session) {
             std::cout<<"TSCOPE "<<tail.modified<<' '<<tail.observed<<std::endl;
             continue;
         }
-        if(state_test && cmd=="TCUT" && tail.crossover() && tail.cut<0 && !prompt_ready &&
+        if(state_test && cmd=="TCUT" && (tail.crossover() || tail.behind()) && tail.cut<0 && !prompt_ready &&
            pending.empty() && session.tokens.empty() && !ram.completed) {
             int k;
             if(!number(in,k) || !end(in) || k<=0 || k>=session.ctx)
                 throw std::runtime_error("invalid decision frontier");
             tail.cut=k;
             std::cout<<"TCUT "<<k<<std::endl;
+            continue;
+        }
+        if(state_test && cmd=="THIST" && tail.behind() && prompt_ready && pending.empty() &&
+           !session.tokens.empty() && end(in)) {
+            std::cout<<session.state_digest(false,true)<<std::endl;
             continue;
         }
         if (state_test && cmd=="TQK" && end(in) && prompt_ready && pending.empty() &&
