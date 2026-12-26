@@ -113,6 +113,10 @@ class Engine:
                 ready += f' {decode_plan} h5mx1'
             actual = self._round_trip(b'', STARTUP_TIMEOUT_S)
             self._tail = env.get("NEMO_D17_TAIL")
+            self._student = env.get('NEMO_D17_PIN') if self._tail=='student' else None
+            if self._tail=='student' and (not self._student or len(self._student)!=64 or
+                                         any(c not in '0123456789abcdef' for c in self._student)):
+                raise EngineError()
             if self._engram_sha256 and self._tail and actual == f'{ready} t17 {self._tail} {BRIDGE_SHA256} {PREDICTOR_SHA256}\n':
                 self._lite = True
             elif actual != ready + '\n':
@@ -141,6 +145,8 @@ class Engine:
             identity['engram_scope'] = ENGRAM_SCOPE
         if self._lite:
             identity.update(hyperloop=self._tail, bridge_sha256=BRIDGE_SHA256, predictor_sha256=PREDICTOR_SHA256 if self._tail in ('lite','inject') else None)
+            if self._student:
+                identity['predictor_blake3'] = self._student
         return identity
 
     def _reset_prompt(self):
@@ -268,7 +274,7 @@ class Engine:
         elif self._engram_sha256:
             domain = f'nemo:off:{H5_SHA256}:engram:{ENGRAM_SCOPE}:{self._engram_sha256}'.encode('ascii')
             if self._lite:
-                domain += f':lite:{BRIDGE_SHA256}:{PREDICTOR_SHA256}'.encode('ascii')
+                domain += f':d17:{self._tail}:{BRIDGE_SHA256}:{self._student or PREDICTOR_SHA256}'.encode('ascii')
             space = hashlib.sha256(domain + space).digest()
         if self._space == space:
             return False
