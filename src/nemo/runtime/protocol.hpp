@@ -142,11 +142,14 @@ void serve(Session& session) {
         }
         if(state_test && cmd=="TCUT" && (tail.crossover() || tail.behind()) && tail.cut<0 && !prompt_ready &&
            pending.empty() && session.tokens.empty() && !ram.completed) {
-            int k;
-            if(!number(in,k) || !end(in) || k<=0 || k>=session.ctx)
+            int k, mask=0;
+            if(!number(in,k) || (tail.mode=="splice" && !number(in,mask)) || !end(in) ||
+               k<=0 || k>=session.ctx || mask<0 || mask>7)
                 throw std::runtime_error("invalid decision frontier");
-            tail.cut=k;
-            std::cout<<"TCUT "<<k<<std::endl;
+            tail.cut=k; tail.splice_mask=mask;
+            std::cout<<"TCUT "<<k;
+            if(tail.mode=="splice") std::cout<<' '<<mask;
+            std::cout<<std::endl;
             continue;
         }
         if(state_test && cmd=="THIST" && tail.behind() && prompt_ready && pending.empty() &&

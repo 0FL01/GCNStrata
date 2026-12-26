@@ -100,9 +100,10 @@ struct Tail {
     int cut=-2; // teacher-forced only, armed on empty state after R
     // A cold-only suffix intervention. History depth and current readout
     // depth are independent choices. Before cut, just build the history.
-    bool behind() const { return mode=="ll" || mode=="ld" || mode=="dl" || mode=="dd"; }
+    int splice_mask=0; // deep history components: matrix 1, conv 2, DSA KV+index 4
+    bool behind() const { return mode=="splice" || mode=="ll" || mode=="ld" || mode=="dl" || mode=="dd"; }
     float *shadow=nullptr;
-    struct Backup { Span live; float* copy; };
+    struct Backup { Span live; float* copy; float* lite; int bit; };
     std::vector<Backup> backups;
     bool crossover() const { return mode=="past" || mode=="tip"; }
     std::unique_ptr<Hyperloop> dual;
@@ -168,11 +169,16 @@ struct Tail {
             for(auto& b:blocks) if(b->idx>=first) {
                 auto& l=b->l;
                 if(b->gdp) {l.state(l.states.at(0).count); l.state(l.states.at(1).count);}
+                if(b->dsa) {l.cache(l.caches.at(0).count); l.cache(l.caches.at(1).count);}
+                if(mode=="splice") {
+                    if(b->gdp) {l.state(l.states.at(0).count); l.state(l.states.at(1).count);}
+                    if(b->dsa) {l.cache(l.caches.at(0).count); l.cache(l.caches.at(1).count);}
+                }
                 if(behind() && b->gdp) for(int j:{2,3}) {
                     auto h=l.states.at(j);
-                    backups.push_back({h,global.alloc(h.count)});
+                    auto* lite=mode=="splice"?l.states.at(j+2).ptr:nullptr;
+                    backups.push_back({h,global.alloc(h.count),lite,j==2?2:1});
                 }
-                if(b->dsa) {l.cache(l.caches.at(0).count); l.cache(l.caches.at(1).count);}
             }
         }
         scales=global.alloc(8*3);
@@ -189,16 +195,16 @@ struct Tail {
         } else HIP_OK(hipMemcpy(predictor,nemo_loop_data+bridge,count*sizeof(float),hipMemcpyHostToDevice));
     }
     void pass(Blocks& blocks,float* r,int pos,int n,hipStream_t s,Fork* fork,bool second,bool scale,
-              const float* gate_r=nullptr,const float* read_r=nullptr) {
+              const float* gate_r=nullptr,const float* read_r=nullptr,int deep=7) {
         Pending tmp;
         auto* pending=n==1 && !scale && !dual ? &tmp : nullptr;
         int sub=0;
         for(int i=first-architecture::cuts[3];i<int(blocks.size());++i) {
             auto& b=*blocks[i];
             if(dual) {
-                int k=second?2:0;
-                if(b.gdp) {b.gdp->history=b.l.states[k].ptr; b.gdp->matrix=b.l.states[k+1].ptr;}
-                if(b.dsa) {b.dsa->cache=b.l.caches[k].ptr; b.dsa->index=b.l.caches[k+1].ptr;}
+                auto bank=[&](int bit){return !second?0:((deep&bit)?2:4);};
+                if(b.gdp) {b.gdp->history=b.l.states[bank(2)].ptr; b.gdp->matrix=b.l.states[bank(1)+1].ptr;}
+                if(b.dsa) {b.dsa->cache=b.l.caches[bank(4)].ptr; b.dsa->index=b.l.caches[bank(4)+1].ptr;}
             }
             const float* gr=b.idx==first?gate_r:nullptr;
             b.run(r,pos,n,s,n==1?fork:nullptr,pending,scale?scales+3*sub:nullptr,gr,gr?gate_shortcut:nullptr,
@@ -208,8 +214,40 @@ struct Tail {
         flush(r,tmp,s);
         HIP_OK(hipGetLastError());
     }
+    // Diagnostic only. Advance three *pure* histories on the same tokens:
+    // unscaled pass one (0), scaled Dual (2), scaled Lite (4). A mixed read
+    // must not contaminate either successor, not even on later output IDs.
+    void splice(Blocks& blocks,float* r,int pos,int n,hipStream_t s,Fork* fork) {
+        for(int i=0;i<n;) {
+            int t=pos+i;
+            const bool read=cut>=0 && t>=cut;
+            int m=read?1:(cut<0?n:std::min(n-i,cut-t));
+            float* row=r+i*wide;
+            HIP_OK(hipMemcpyAsync(entry,row,size_t(m)*wide*4,hipMemcpyDeviceToDevice,s));
+            pass(blocks,row,t,m,s,fork,false,false);
+            dual->bridge(entry,row,m,s);
+            hyperloop::amplitude<<<3*m,256,0,s>>>(entry,predictor,scores);
+            hyperloop::inject<<<dim3(wide/256,m),256,0,s>>>(entry,entry,predictor,scores,mu,1.f);
+            if(read) {
+                HIP_OK(hipMemcpyAsync(shadow,entry,wide*4,hipMemcpyDeviceToDevice,s));
+                auto source=[&](const Backup& h){return (splice_mask&h.bit)?h.live.ptr:h.lite;};
+                for(auto& h:backups)
+                    HIP_OK(hipMemcpyAsync(h.copy,source(h),h.live.count*4,hipMemcpyDeviceToDevice,s));
+                pass(blocks,shadow,t,1,s,fork,true,true,nullptr,nullptr,splice_mask);
+                for(auto& h:backups)
+                    HIP_OK(hipMemcpyAsync(source(h),h.copy,h.live.count*4,hipMemcpyDeviceToDevice,s));
+            }
+            // Each owner independently replaces KV/index at t before reading it.
+            pass(blocks,row,t,m,s,fork,true,true);
+            pass(blocks,entry,t,m,s,fork,true,true,nullptr,nullptr,0);
+            // Keep prompt-visible hidden Lite for every mask (same MTP prefix).
+            HIP_OK(hipMemcpyAsync(row,read?shadow:entry,size_t(m)*wide*4,hipMemcpyDeviceToDevice,s));
+            i+=m;
+        }
+    }
     void behind_rows(Blocks& blocks,float* r,int pos,int n,hipStream_t s,Fork* fork) {
         if(cut==-1) throw std::runtime_error("missing history/readout frontier");
+        if(mode=="splice") return splice(blocks,r,pos,n,s,fork);
         const bool deep_history=mode[0]=='d';
         // Both graphs need a causal, *uncorrected* first history. Never use
         // the scaled Lite state for bridge inference. Pass 2 owns bank 2/3.
