@@ -230,6 +230,10 @@ struct GDP {
             project<<<integer_rows / q8i::fused_rows, 512, 0, s>>>(
                 wq, wk, wv, wd, wb, wg, x,
                 qkv, decay, beta, gate);
+        } else if (fd && fb && std::getenv("NEMO_D17_SPLIT")) {
+            static const bool pf=*std::getenv("NEMO_D17_SPLIT")=='2';
+            (pf ? main_projection<true> : main_projection<false>)<<<(channels+nv)/16,512,0,s>>>(wq,wk,wv,wg,x,qkv,gate);
+            rates<<<(decay_span+beta_span)/16,512,0,s>>>(fd,fb,x,decay,beta);
         } else if (fd && fb) {
             project_mixed<true, true><<<integer_rows / q8i::fused_rows, 512, 0, s>>>(
                 wq, wk, wv, wd, fd, wb, fb, wg, x,

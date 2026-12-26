@@ -129,9 +129,6 @@ struct Spec {
 
 // Pack all upgraded BF16 matrices of a block component (weights + FP32 inverse
 // scales) into one contiguous HBM slab so ROCr rounds up once per component.
-inline std::mutex trace_lock;
-inline std::map<const Words*,std::pair<std::string,int>> trace_keys;
-inline const char* trace_root=std::getenv("NEMO_D17_CAPTURE");
 inline void load_group(Layer& l, std::initializer_list<Spec> specs) {
     size_t total = 0;
     for (const auto& sp : specs) {
@@ -162,7 +159,6 @@ inline void load_group(Layer& l, std::initializer_list<Spec> specs) {
         HIP_OK(hipMemcpy(wp, conv.fp16.data(), wbytes, hipMemcpyHostToDevice));
         HIP_OK(hipMemcpy(sp_ptr, conv.inv_scales.data(), sbytes, hipMemcpyHostToDevice));
         *sp.dst = {reinterpret_cast<const Words*>(wp), reinterpret_cast<const float*>(sp_ptr)};
-        if(trace_root){std::lock_guard<std::mutex> lock(trace_lock);trace_keys[sp.dst->weights]={key,0};}
     }
 }
 
@@ -463,7 +459,6 @@ struct Encoded {
     const float* inv_x;
     int cells;
     int n;
-    const float* source;
 };
 
 // Encode n <= tile_rows tokens (in <= 4096) once into the stream's q8i workspace.
@@ -480,7 +475,7 @@ inline Encoded encode(const float* x, int in, int n, hipStream_t s) {
     else
         encode_tokens<2><<<n, 256, 0, s>>>(reinterpret_cast<const F*>(x), act, inv_x, cells);
     HIP_OK(hipGetLastError());
-    return {act, inv_x, cells, n, x};
+    return {act, inv_x, cells, n};
 }
 
 template<int R, int T, int W>
@@ -495,21 +490,6 @@ inline void launch_batch(Matrix m, const Encoded& e, float* y, int out, hipStrea
 }
 
 inline void project_encoded(Matrix m, const Encoded& e, float* y, int out, hipStream_t s) {
-    if (trace_root && e.n==256) {
-        std::string key;
-        {
-            std::lock_guard<std::mutex> lock(trace_lock);
-            auto& item=trace_keys.at(m.weights);
-            if (++item.second==3) key=item.first;
-        }
-        if (!key.empty()) {
-            std::vector<float> v(size_t(e.n)*e.cells*8);
-            HIP_OK(hipMemcpyAsync(v.data(),e.source,v.size()*4,hipMemcpyDeviceToHost,s));
-            HIP_OK(hipStreamSynchronize(s));
-            if (!std::ofstream(std::string(trace_root)+"/"+key+".f32",std::ios::binary).write(reinterpret_cast<const char*>(v.data()),v.size()*4))
-                throw std::runtime_error("activation trace write");
-        }
-    }
     if (out <= 24) {
         launch_batch<2, 8, 2>(m, e, y, out, s);
     } else if (out < 256) {

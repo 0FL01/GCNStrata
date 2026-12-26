@@ -73,3 +73,27 @@ project_mixed(const void* wq, const void* wk, const void* wv,
     }
     q8i::fused(w, x, y, count, base);
 }
+
+// Do not make the 18K-row input grid pay the register cost of two
+// unrelated matrix formats. Keep a single contiguous qkv/gate launch.
+template<bool Prefetch>
+__global__ void __launch_bounds__(512) main_projection(
+        const void* wq,const void* wk,const void* wv,const void* wg,
+        const float* x,float* qkv,float* gate) {
+    int base=blockIdx.x*16;
+    const void* w;
+    float* y;
+    int count;
+    if(base<nq) { w=wq;y=qkv;count=nq; }
+    else if(base<nq+nk) { w=wk;y=qkv+nq;count=nk;base-=nq; }
+    else if(base<channels) { w=wv;y=qkv+nq+nk;count=steps*nv;base-=nq+nk; }
+    else { w=wg;y=gate;count=nv;base-=channels; }
+    if constexpr(Prefetch) q8i::prefetched_3072(w,x,y,count,base);
+    else q8i::fused(w,x,y,count,base);
+}
+__global__ void __launch_bounds__(512) rates(
+        precision::Matrix d,precision::Matrix b,const float* x,float* decay,float* beta) {
+    const int base=blockIdx.x*16;
+    const bool first=base<decay_span;
+    precision::fused_3072(first?d:b,x,first?decay:beta,first?heads:steps*heads,first?base:base-decay_span);
+}

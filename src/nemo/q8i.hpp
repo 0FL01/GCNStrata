@@ -149,6 +149,51 @@ void launch_prefetch(const void* w, const float* x, float* y, int out, hipStream
     prefetch<K, W, P, Op><<<out / (2 * W), 64 * W, 0, s>>>(static_cast<const I*>(w), reinterpret_cast<const F*>(x), y, out);
 }
 
+__device__ __forceinline__ void prefetched_3072(const void* weights, const float* input, float* y, int M, int base) {
+    constexpr int K=96,W=8,P=3;
+    const I* w=static_cast<const I*>(weights);
+    const F* x=reinterpret_cast<const F*>(input);
+    constexpr int N = 64 * W, H = (8 * K + N - 1) / N;
+    __shared__ I a[2 * K];
+    __shared__ float sc[K];
+    const int id = threadIdx.x, l = id % 32, row = base + id / 32, S = M * K;
+    F v[H];
+    I lo[P + 1], hi[P + 1];
+    __half ds[P + 1];
+#pragma unroll
+    for (int h = 0; h < H; ++h) { const int i = id + h * N; if (i < 8 * K) v[h] = x[i]; }
+#pragma unroll
+    for (int p = 0; p < P; ++p) {
+        const int j = row * K + l + p * 32;
+        if (l + p * 32 < K) { lo[p] = w[j]; hi[p] = w[S + j]; ds[p] = reinterpret_cast<const __half*>(w + 2 * S)[j]; }
+    }
+#pragma unroll
+    for (int h = 0; h < H; ++h) {
+        const int i = id + h * N;
+        if (i < 8 * K) {
+            unsigned q; float sv;
+            digits(v[h], q, sv);
+            reinterpret_cast<unsigned*>(a)[i] = q;
+            if (!(i % 8)) sc[i / 8] = sv;
+        }
+    }
+    __syncthreads();
+    float z = 0;
+#pragma unroll
+    for (int p = 0; p < (K + 31) / 32; ++p) {
+        const int k = l + 32 * p;
+        if (k < K) {
+            const int j = row * K + k;
+            const I u = p < P ? lo[p] : w[j], b = p < P ? hi[p] : w[S + j];
+            const float dw = __half2float(p < P ? ds[p] : reinterpret_cast<const __half*>(w + 2 * S)[j]);
+            z = update(u, b, dw, a[2 * k], a[2 * k + 1], sc[k], z);
+        }
+    }
+#pragma unroll
+    for (int d = 16; d; d /= 2) z += __shfl_xor(z, d, 64);
+    if (!l) y[row] = z;
+}
+
 // Matrix selection is CTA-uniform. All lanes must participate in LDS packing,
 // including those in the last CTA that will not write a row.
 constexpr int fused_rows = 16;
