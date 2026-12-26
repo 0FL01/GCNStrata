@@ -66,7 +66,10 @@ struct Tail {
     std::string mode;
     bool learned=false;
     unsigned long long* fired=nullptr;
-    bool evidence() const { return mode=="ground" || mode=="work" || learned; }
+    // Keep the original learned amplitude on its native data domain, but
+    // do not edit the observation, the turn decision marker or the patch.
+    bool thoughts() const { return learned || mode=="reason"; }
+    bool evidence() const { return mode=="ground" || mode=="work" || thoughts(); }
     std::array<int,1000> source{};
     int advance(int current,int id) const { return unsigned(id)<source.size() ? source[id] : current; }
     size_t modified=0, observed=0;
@@ -77,7 +80,7 @@ struct Tail {
         int start=-1;
         for(int i=0;i<=n;++i) {
             if(i<n) state=advance(state,ids[i]);
-            bool enabled=i<n && (learned ? state && ids[i]>=1000 : (state!=0)==(mode=="ground"));
+            bool enabled=i<n && (thoughts() ? state && ids[i]>=1000 : (state!=0)==(mode=="ground"));
             if(enabled && start<0) start=i;
             if(!enabled && start>=0) {
                 int rows=i-start;
@@ -126,7 +129,7 @@ struct Tail {
            mode!="route" && mode!="content" && mode!="constant" && mode!="centered" &&
            mode!="reads" && mode!="carry" && !crossover() && !evidence())
             throw std::runtime_error("wrong tail mode");
-        if(learned) {
+        if(thoughts()) {
             const int open=global.model.think.open;
             if(unsigned(open)>=source.size()) throw std::runtime_error("missing THINK");
             // All controls terminate payload spans; no history beyond the
