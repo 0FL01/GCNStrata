@@ -736,11 +736,124 @@ __global__ void merge(const float* partial, int max_tiles, float* out, int count
 #include "dsa_projection.hpp"
 #include "dsa_front.hpp"
 
+// Fused single-token DSA projections when Q/K/V and/or indexer matrices are
+// upgraded to scaled FP16 (leaving dsa_projection.hpp untouched for pure Q8).
+constexpr int kvq_rows = 2 * dim + heads * dim;
+
+__global__ void __launch_bounds__(512)
+project_fp16(precision::Matrix fk, precision::Matrix fv, precision::Matrix fik,
+             precision::Matrix fq, precision::Matrix fiq, precision::Matrix fiw,
+             const float* x, const float* qin, float* kv, float* ik,
+             float* q, float* iq, float* iw) {
+    constexpr int block = q8i::fused_rows;
+    int base = blockIdx.x * block;
+    precision::Matrix m;
+    float* y;
+    int count;
+    if (base < dim) {
+        m = fk; y = kv; count = dim;
+    } else if (base < 2 * dim) {
+        m = fv; y = kv + dim; count = dim; base -= dim;
+    } else if (base < cache_rows) {
+        m = fik; y = ik; count = idim; base -= 2 * dim;
+    } else if (base < dense_rows) {
+        m = fq; y = q; count = heads * dim; base -= cache_rows;
+    } else if (base < dense_rows + ih * idim) {
+        m = fiq; y = iq; count = ih * idim; base -= dense_rows;
+        x = qin;
+    } else {
+        m = fiw; y = iw; count = ih; base -= dense_rows + ih * idim;
+    }
+    precision::fused_3072(m, x, y, count, base);
+}
+
+__global__ void __launch_bounds__(512)
+project_mixed(const void* wk, precision::Matrix fk,
+              const void* wv, precision::Matrix fv,
+              const void* wik, precision::Matrix fik,
+              const void* wq, precision::Matrix fq,
+              const void* wiq, precision::Matrix fiq,
+              const void* wiw, precision::Matrix fiw,
+              const float* x, const float* qin, float* kv, float* ik,
+              float* q, float* iq, float* iw) {
+    constexpr int block = q8i::fused_rows;
+    int base = blockIdx.x * block;
+    const void* w;
+    precision::Matrix m;
+    float* y;
+    int count;
+    if (base < dim) {
+        w = wk; m = fk; y = kv; count = dim;
+    } else if (base < 2 * dim) {
+        w = wv; m = fv; y = kv + dim; count = dim; base -= dim;
+    } else if (base < cache_rows) {
+        w = wik; m = fik; y = ik; count = idim; base -= 2 * dim;
+    } else if (base < dense_rows) {
+        w = wq; m = fq; y = q; count = heads * dim; base -= cache_rows;
+    } else if (base < dense_rows + ih * idim) {
+        w = wiq; m = fiq; y = iq; count = ih * idim; base -= dense_rows;
+        x = qin;
+    } else {
+        w = wiw; m = fiw; y = iw; count = ih; base -= dense_rows + ih * idim;
+    }
+    if (m) precision::fused_3072(m, x, y, count, base);
+    else q8i::fused(w, x, y, count, base);
+}
+
+// MI50 branch() only consumes K, V and Q (index_front owns ik/iq/iw).
+// Never touches wik so upgraded wik cannot collide with Q8 branch paths.
+template<bool Fp16>
+__global__ void __launch_bounds__(512)
+project_kvq(const void* wk, precision::Matrix fk,
+            const void* wv, precision::Matrix fv,
+            const void* wq, precision::Matrix fq,
+            const float* x, float* kv, float* q) {
+    constexpr int block = q8i::fused_rows;
+    int base = blockIdx.x * block;
+    if constexpr (Fp16) {
+        precision::Matrix m;
+        float* y;
+        int count;
+        if (base < dim) { m = fk; y = kv; count = dim; }
+        else if (base < 2 * dim) { m = fv; y = kv + dim; count = dim; base -= dim; }
+        else { m = fq; y = q; count = heads * dim; base -= 2 * dim; }
+        precision::fused_3072(m, x, y, count, base);
+    } else {
+        const void* w;
+        float* y;
+        int count;
+        if (base < dim) { w = wk; y = kv; count = dim; }
+        else if (base < 2 * dim) { w = wv; y = kv + dim; count = dim; base -= dim; }
+        else { w = wq; y = q; count = heads * dim; base -= 2 * dim; }
+        q8i::fused(w, x, y, count, base);
+    }
+}
+
+__global__ void __launch_bounds__(512)
+project_kvq_mixed(const void* wk, precision::Matrix fk,
+                  const void* wv, precision::Matrix fv,
+                  const void* wq, precision::Matrix fq,
+                  const float* x, float* kv, float* q) {
+    constexpr int block = q8i::fused_rows;
+    int base = blockIdx.x * block;
+    const void* w;
+    precision::Matrix m;
+    float* y;
+    int count;
+    if (base < dim) { w = wk; m = fk; y = kv; count = dim; }
+    else if (base < 2 * dim) { w = wv; m = fv; y = kv + dim; count = dim; base -= dim; }
+    else { w = wq; m = fq; y = q; count = heads * dim; base -= 2 * dim; }
+    if (m) precision::fused_3072(m, x, y, count, base);
+    else q8i::fused(w, x, y, count, base);
+}
+
 } // namespace dsa_detail
 
 template<bool compressed>
 struct BasicDSA {
-    const void *wq, *wk, *wv, *wo, *wiq, *wik, *wiw;
+    const void *wq = nullptr, *wk = nullptr, *wv = nullptr, *wo = nullptr;
+    const void *wiq = nullptr, *wik = nullptr, *wiw = nullptr;
+    precision::Matrix fq, fk, fv, fo, fiq, fik, fiw;
     const float *qn, *qb, *kn, *kb;
     float *q, *kv, *o, *qin, *iq, *ik, *iw, *cache, *index, *partial;
     unsigned *keys, *hist, *state;
@@ -751,13 +864,31 @@ struct BasicDSA {
 
     explicit BasicDSA(Layer& l) {
         using namespace dsa_detail;
-        wq = l.get("attn_q.weight");
-        wk = l.get("attn_k.weight");
-        wv = l.get("attn_v.weight");
-        wo = l.get("attn_output.weight");
-        wiq = l.get("idx_wq_b.weight");
-        wik = l.get("idx_wk.weight");
-        wiw = l.get("idx_weights.weight");
+        if constexpr (compressed) {
+            precision::load_group(l, {
+                {"attn_q.weight", 3072, heads * dim, &fq},
+                {"attn_k.weight", 3072, dim, &fk},
+                {"attn_v.weight", 3072, dim, &fv},
+                {"attn_output.weight", heads * dim, 3072, &fo},
+                {"idx_wq_b.weight", 3072, ih * idim, &fiq},
+                {"idx_wk.weight", 3072, idim, &fik},
+                {"idx_weights.weight", 3072, ih, &fiw},
+            });
+        } else {
+            // MTP DSA is never upgraded; fail loudly if misconfigured.
+            for (const char* s : {"attn_q.weight", "attn_k.weight", "attn_v.weight", "attn_output.weight",
+                                  "idx_wq_b.weight", "idx_wk.weight", "idx_weights.weight"}) {
+                if (l.model.is_bf16(l.prefix + s))
+                    throw std::runtime_error("BF16 upgrade forbidden on MTP: " + l.prefix + s);
+            }
+        }
+        if (!fq) wq = l.get("attn_q.weight");
+        if (!fk) wk = l.get("attn_k.weight");
+        if (!fv) wv = l.get("attn_v.weight");
+        if (!fo) wo = l.get("attn_output.weight");
+        if (!fiq) wiq = l.get("idx_wq_b.weight");
+        if (!fik) wik = l.get("idx_wk.weight");
+        if (!fiw) wiw = l.get("idx_weights.weight");
         qn = static_cast<const float*>(l.get("idx_q_norm.weight"));
         qb = static_cast<const float*>(l.get("idx_q_norm.bias"));
         kn = static_cast<const float*>(l.get("idx_k_norm.weight"));
@@ -791,8 +922,24 @@ struct BasicDSA {
         const bool sparse = !append_only && pos >= top;
         if (sparse) norm_query<<<1,256,0,s>>>(x, qn, qb, qin);
         const int count = append_only ? cache_rows : dense_rows + (sparse ? ih*idim + ih : 0);
-        project<append_only><<<(count+15)/16,512,0,s>>>(
-            wk, wv, wik, wq, wiq, wiw, x, qin, kv, ik, q, iq, iw);
+        if constexpr (append_only || !compressed) {
+            project<append_only><<<(count+15)/16,512,0,s>>>(
+                wk, wv, wik, wq, wiq, wiw, x, qin, kv, ik, q, iq, iw);
+        } else {
+            const bool any_fp16 = fk || fv || fik || fq || (sparse && (fiq || fiw));
+            const bool all_fp16 = fk && fv && fik && fq && (!sparse || (fiq && fiw));
+            if (!any_fp16) {
+                project<false><<<(count+15)/16,512,0,s>>>(
+                    wk, wv, wik, wq, wiq, wiw, x, qin, kv, ik, q, iq, iw);
+            } else if (all_fp16) {
+                project_fp16<<<(count+15)/16,512,0,s>>>(
+                    fk, fv, fik, fq, fiq, fiw, x, qin, kv, ik, q, iq, iw);
+            } else {
+                project_mixed<<<(count+15)/16,512,0,s>>>(
+                    wk, fk, wv, fv, wik, fik, wq, fq, wiq, fiq, wiw, fiw,
+                    x, qin, kv, ik, q, iq, iw);
+            }
+        }
         store<compressed><<<5,64,0,s>>>(kv, kv+dim, ik, kn, kb, cache + pos*row_slots<compressed>, index + pos*index_stride);
     }
 
@@ -813,15 +960,31 @@ struct BasicDSA {
     // writes its four K/V groups without the index one.
     void branch(const float* x, int pos, hipStream_t side) {
         using namespace dsa_detail;
-        project<false><<<dense_rows/16,512,0,side>>>(
-            wk, wv, wik, wq, wiq, wiw, x, qin, kv, ik, q, iq, iw);
+        if (!fk && !fv && !fq && !fik) {
+            project<false><<<dense_rows/16,512,0,side>>>(
+                wk, wv, wik, wq, wiq, wiw, x, qin, kv, ik, q, iq, iw);
+        } else if (fk && fv && fq) {
+            project_kvq<true><<<kvq_rows/16,512,0,side>>>(wk, fk, wv, fv, wq, fq, x, kv, q);
+        } else if (!fk && !fv && !fq) {
+            project_kvq<false><<<kvq_rows/16,512,0,side>>>(wk, fk, wv, fv, wq, fq, x, kv, q);
+        } else {
+            project_kvq_mixed<<<kvq_rows/16,512,0,side>>>(wk, fk, wv, fv, wq, fq, x, kv, q);
+        }
         store<compressed><<<4,64,0,side>>>(kv, kv+dim, nullptr, nullptr, nullptr, cache + pos*row_slots<compressed>, nullptr);
     }
     // qin is free on this path: the normalized query never leaves the kernel.
     void run_front(const float* x, float* y, int pos, dsa_detail::Front& f, hipStream_t s) {
         using namespace dsa_detail;
-        index_front<<<front_blocks,512,0,s>>>(wik, wiq, wiw, x, qn, qb, kn, kb,
-                                              qin, iq, iw, index + pos*index_stride, f.counter);
+        if (!fik && !fiq && !fiw) {
+            index_front<<<front_blocks,512,0,s>>>(wik, wiq, wiw, x, qn, qb, kn, kb,
+                                                  qin, iq, iw, index + pos*index_stride, f.counter);
+        } else if (fik && fiq && fiw) {
+            index_front_fp16<<<front_blocks,512,0,s>>>(fik, fiq, fiw, x, qn, qb, kn, kb,
+                                                       qin, iq, iw, index + pos*index_stride, f.counter);
+        } else {
+            index_front_mixed<<<front_blocks,512,0,s>>>(wik, fik, wiq, fiq, wiw, fiw, x, qn, qb, kn, kb,
+                                                        qin, iq, iw, index + pos*index_stride, f.counter);
+        }
         select_rows(index, iq, iw, keys, hist, state, selected, pos+1, 1, s);
         HIP_OK(hipGetLastError());
         HIP_OK(hipStreamWaitEvent(s,f.cached,0));
@@ -840,7 +1003,8 @@ struct BasicDSA {
             attend<false,compressed><<<dim3(tiles,heads),64,0,s>>>(q, cache, count, partial, o);
             if (tiles > 1) merge<<<heads,256,0,s>>>(partial, tiles, o, count);
         }
-        q8(wo, o, y, heads*dim, 3072, s);
+        if (fo) precision::project(fo, o, y, heads*dim, 3072, 1, s);
+        else q8(wo, o, y, heads*dim, 3072, s);
     }
 
     // One radix/compaction launch sequence for the entire sparse suffix.
@@ -926,9 +1090,23 @@ struct BasicDSA {
         float* bk = work + plan.bk;
         float* bv = work + plan.bv;
         float* bik = work + plan.bik;
-        q8_batch(wk, x, bk, 3072, dim, n, s);
-        q8_batch(wv, x, bv, 3072, dim, n, s);
-        q8_batch(wik, x, bik, 3072, idim, n, s);
+        // Run Q8 Phase-0 projections before sharing one FP16 encode of x in q8i::workspace(s).
+        if (!fk) q8_batch(wk, x, bk, 3072, dim, n, s);
+        if (!fv) q8_batch(wv, x, bv, 3072, dim, n, s);
+        if (!fik) q8_batch(wik, x, bik, 3072, idim, n, s);
+        if (fk || fv || fik) {
+            const int fp16_p0 = int(bool(fk)) + int(bool(fv)) + int(bool(fik));
+            if (fp16_p0 > 1 && n > 1 && n <= tile_rows) {
+                const auto enc = precision::encode(x, 3072, n, s);
+                if (fk) precision::project_encoded(fk, enc, bk, dim, s);
+                if (fv) precision::project_encoded(fv, enc, bv, dim, s);
+                if (fik) precision::project_encoded(fik, enc, bik, idim, s);
+            } else {
+                if (fk) precision::project(fk, x, bk, 3072, dim, n, s);
+                if (fv) precision::project(fv, x, bv, 3072, dim, n, s);
+                if (fik) precision::project(fik, x, bik, 3072, idim, n, s);
+            }
+        }
         store<compressed><<<dim3(5,n),64,0,s>>>(bk, bv, bik, kn, kb,
             cache + size_t(pos)*row_slots<compressed>, index + size_t(pos)*index_stride);
 
@@ -942,8 +1120,10 @@ struct BasicDSA {
             float* sel = work + plan.sel;
             // norm_query stages normalized inputs at sel; wiq consumes them, then sel is free.
             norm_query<<<plan.sparse,256,0,s>>>(suffix, qn, qb, sel);
-            q8_batch(wiq, sel, biq, 3072, ih*idim, plan.sparse, s);
-            q8_batch(wiw, suffix, biw, 3072, ih, plan.sparse, s);
+            if (fiq) precision::project(fiq, sel, biq, 3072, ih*idim, plan.sparse, s);
+            else q8_batch(wiq, sel, biq, 3072, ih*idim, plan.sparse, s);
+            if (fiw) precision::project(fiw, suffix, biw, 3072, ih, plan.sparse, s);
+            else q8_batch(wiw, suffix, biw, 3072, ih, plan.sparse, s);
 
             const int first = pos + plan.dense + 1;
             const int groups = plan_select_groups(first, plan.sparse, plan.sel_avail);
@@ -966,14 +1146,16 @@ struct BasicDSA {
         float* bq = work + plan.bq;
         float* bo = work + plan.bo;
         float* parts = work + plan.parts;
-        q8_batch(wq, x, bq, 3072, heads*dim, n, s);
+        if (fq) precision::project(fq, x, bq, 3072, heads*dim, n, s);
+        else q8_batch(wq, x, bq, 3072, heads*dim, n, s);
         if (plan.dense)
             attend_rows(bq, cache, nullptr, bo, pos+1, plan.dense, parts, int(plan.attn_avail), s);
         if (plan.sparse)
             attend_rows(bq + size_t(plan.dense)*heads*dim, cache, ids,
                         bo + size_t(plan.dense)*heads*dim, pos+plan.dense+1,
                         plan.sparse, parts, int(plan.attn_avail), s);
-        q8_batch(wo, bo, y, heads*dim, 3072, n, s);
+        if (fo) precision::project(fo, bo, y, heads*dim, 3072, n, s);
+        else q8_batch(wo, bo, y, heads*dim, 3072, n, s);
     }
 };
 
