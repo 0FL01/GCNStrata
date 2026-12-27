@@ -3,6 +3,7 @@
 #include "stage.hpp"
 #include "sampling.hpp"
 #include "lexical.hpp"
+#include "cold_draw.hpp"
 namespace nemo {
 #include "top1.hpp"
 #include "cdf.hpp"
@@ -10,6 +11,7 @@ namespace nemo {
 #include "unit_draw.hpp"
 #include "baton.hpp"
 #include "head.hpp"
+#include "cold_head.hpp"
 #include "lookahead.hpp"
 
 } // namespace nemo

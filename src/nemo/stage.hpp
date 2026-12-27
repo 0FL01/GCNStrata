@@ -138,17 +138,19 @@ struct Stage {
         if (tile) (void)hipStreamSynchronize(stream); // also drain failed steps before releasing staging
     }
     // Pipelined speculation over GDP bank rings (stages 0..2 only).
-    void ring_init() {
+    static constexpr const char* bad_state="unexpected GDP state";
+    static constexpr const char* bad_banks="verified token over speculative banks";
+    void ring_init(int banks=3) {
         select();
         for (auto& b:blocks) if (b->gdp) {
             auto& g=*b->gdp;
             g.bank_history[0]=g.history; g.bank_matrix[0]=g.matrix;
             if (b->l.states.size()!=2 || b->l.states[0].ptr!=g.history || b->l.states[1].ptr!=g.matrix)
-                throw std::runtime_error("unexpected GDP state");
-            g.bank_history[1]=global.alloc(b->l.states[0].count);
-            g.bank_matrix[1]=global.alloc(b->l.states[1].count);
-            g.bank_history[2]=global.alloc(b->l.states[0].count);
-            g.bank_matrix[2]=global.alloc(b->l.states[1].count);
+                throw std::runtime_error(bad_state);
+            for (int i=1;i<banks;++i) {
+                g.bank_history[i]=global.alloc(b->l.states[0].count);
+                g.bank_matrix[i]=global.alloc(b->l.states[1].count);
+            }
             g.committed=0;
         }
         slots=global.alloc(3*size_t(wide));
@@ -216,17 +218,21 @@ struct Stage {
     std::mutex busy;
     float* slots=nullptr;
     // With landed, only queue the pass and record its completion there.
-    void range(int pos, const float* input, float* output, int first, int last, bool spec, hipEvent_t landed=nullptr) {
+    // attempt: a verified pass on a provisional ID, kept out of the committed
+    // banks until adopt().
+    void range(int pos, const float* input, float* output, int first, int last, bool spec, hipEvent_t landed=nullptr,
+               bool attempt=false) {
         std::lock_guard<std::mutex> guard(busy);
         select();
         float* rb=slots+size_t(pos%3)*wide;
         if (!first) move_rows(rb,input,wide,hipMemcpyHostToDevice,stream);
         for (int i=first;i<last;++i) {
             auto& b=blocks[i];
-            if (spec && b->gdp) b->gdp->ring_speculate();
-            else if (b->gdp && !b->gdp->spec.empty()) throw std::runtime_error("verified token over speculative banks");
+            if (b->gdp && spec) b->gdp->ring_speculate();
+            else if (b->gdp && !b->gdp->spec.empty()) throw std::runtime_error(bad_banks);
+            else if (b->gdp && attempt) b->gdp->ring_try();
             b->run(rb,pos,1,stream,fork.get(),fused());
-            if (spec && b->gdp) b->gdp->speculative=false;
+            if ((spec || attempt) && b->gdp) b->gdp->speculative=false;
         }
         flush(rb,pending,stream);
         if (last==int(blocks.size())) move_rows(output,rb,wide,hipMemcpyDeviceToHost,stream);
@@ -234,14 +240,24 @@ struct Stage {
         HIP_OK(landed ? hipEventRecord(landed,stream) : hipStreamSynchronize(stream));
     }
     void settle() { for (auto& b:blocks) if (b->gdp) b->gdp->speculative=false; }
-    void commit_oldest() {
+    // Checkpoints and digests read the state through these views.
+    static void publish(Block& b) {
+        b.l.states[0].ptr=b.gdp->history;
+        b.l.states[1].ptr=b.gdp->matrix;
+    }
+    void commit_oldest(bool hold=false) {
         for (auto& b:blocks) if (b->gdp && !b->gdp->spec.empty()) {
-            auto& g=*b->gdp;
-            g.ring_commit();
-            b->l.states[0].ptr=g.history;
-            b->l.states[1].ptr=g.matrix;
+            b->gdp->ring_commit(hold);
+            publish(*b);
         }
     }
+    void attempt() { for (auto& b:blocks) if (b->gdp) b->gdp->ring_try(); }
+    // The certificate named the provisional ID: its banks become committed.
+    void adopt() { for (auto& b:blocks) if (b->gdp) { b->gdp->ring_adopt(); publish(*b); } }
+    // It named another ID. Undo a held commit and drop everything in flight.
+    void revert() { for (auto& b:blocks) if (b->gdp) { b->gdp->ring_revert(); publish(*b); } }
+    void release() { for (auto& b:blocks) if (b->gdp) b->gdp->held=-1; }
+    void abandon() { for (auto& b:blocks) if (b->gdp) b->gdp->trial=-1; }
     void flush_spec() { for (auto& b:blocks) if (b->gdp) b->gdp->ring_flush(); }
     bool clean() const {
         for (auto& b:blocks) if (b->gdp && !b->gdp->spec.empty()) return false;

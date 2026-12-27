@@ -57,7 +57,7 @@ std::string state_digest(bool draft_only=false) {
         add(h.ptr,h.count*sizeof(float));
         size_t bytes=out.count*sizeof(float);
         if (!Layout::device_scores(device_winner)) add(out.ptr,bytes);
-        else if (split) { split->gather(buf.data()); add(buf.data(),bytes); }
+        else if (split) { whole(); split->gather(buf.data()); add(buf.data(),bytes); }
         else device(stages[3]->logits,bytes);
     }
     unsigned char digest[32];

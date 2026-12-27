@@ -146,6 +146,7 @@ struct SplitHead {
     // Cache the scalar, never the scratch: sampling can reuse it immediately.
     top_detail::Best* margin_host=nullptr;
     double margin=-1;
+    bool partial=false; // only the hot half is scored, in lexical order (ColdHead)
     template<int K> int measure(top_detail::Best* host) {
         static_assert(K>=2 && K<=topk_detail::keep);
         constexpr int tiles=rows/topk_detail::tile, stride=tiles*(K+1);
@@ -193,6 +194,7 @@ struct SplitHead {
     int project_host(const float* hidden, top_detail::Best* host=nullptr, const Baton* baton=nullptr) {
         ranked=false;
         margin=-1;
+        partial=false;
         auto start=[&](int d) {
             HIP_OK(hipSetDevice(d));
             auto& p=part[d];

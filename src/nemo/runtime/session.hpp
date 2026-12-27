@@ -1,5 +1,6 @@
 #pragma once
 #include <atomic>
+#include <functional>
 #include "../graph.hpp"
 #include "semantic_copy.hpp"
 #include <fstream>
@@ -67,6 +68,24 @@ struct Session : CommittedState, SpeculativeSlots {
     std::unique_ptr<DraftHead> draft_head;
     std::unique_ptr<Lookahead> draft;
     Baton baton; // queues of the verified token, opened after every stream exists
+    // Lab: split the filtered target head in time. Off unless requested.
+    static constexpr std::string_view defer_on="1";
+    static constexpr const char* defer_key="NEMO_HEAD_DEFER";
+    static constexpr const char* defer_error="NEMO_HEAD_DEFER requires the mi50 plan with MTP";
+    static bool deferred_head() {
+        const char* p=std::getenv(defer_key);
+        return p && p==defer_on;
+    }
+    std::unique_ptr<ColdHead> cold; // borrows split
+    bool defer=false;               // the current command uses the deferred policy
+    bool defers(double temp,double p,int k,double min_p) const {
+        // The sharpened profile needs the full projection's margin.
+        return cold && !split->margin_host && temp==1 && p==1 && !k && min_p==ColdHead::min_p;
+    }
+    void whole();
+    int guess(double temp,double p,int k,uint64_t seed,double min_p);
+    template<class Reply> int decode_open(int id,uint64_t seed,Reply reply);
+    void restore_primary(int id);
     top_detail::Best* top_buffer=nullptr;
     // Tool-call arguments are where agent clients re-serialize the model's
     // output (compact JSON). The first [ARGS] of a reply gets a checkpoint so
@@ -113,12 +132,17 @@ struct Session : CommittedState, SpeculativeSlots {
             owner.select();
             if (!trace) draft->mtp.work=draft->layer.alloc(tile_rows*3*width);
         }
-        if (pipe3) for (int d=0;d<3;++d) stages[d]->ring_init();
+        // A provisional restart needs a spare stage-0 bank beside B and C.
+        if (pipe3) for (int d=0;d<3;++d) stages[d]->ring_init(!d && deferred_head() ? 4 : 3);
         if (pipe3 && mi50_plan()) {
             std::array<Baton::Streams,4> streams;
             for (int d=0;d<4;++d)
                 streams[d]={stages[d]->stream,stages[d]->fork->stream,split->part[d].stream,draft_head->part[d].stream};
             baton.open(streams);
+        }
+        if (deferred_head()) {
+            if (!baton.on) throw std::runtime_error(defer_error);
+            cold=std::make_unique<ColdHead>(m,*stages[ColdHead::owner],*split);
         }
         if(profile!=Profile::Off) configure_depth(m.think);
         if (!split) {
@@ -147,6 +171,7 @@ struct Session : CommittedState, SpeculativeSlots {
         if (time_chain && rsn) std::cerr<<"pipe3 restart n="<<rsn<<" x: S0 "<<rs[0]/rsn<<" S1 "<<rs[1]/rsn<<" S2 "<<rs[2]/rsn<<" S3 "<<rs[3]/rsn<<" head "<<rs[4]/rsn<<" total "<<rs[5]/rsn<<'\n';
         if (time_chain && p3n) std::cerr<<"pipe3 steady n="<<p3n<<" A: S3 "<<p3[0]/p3n<<" head "<<p3[1]/p3n<<" | B: S1 "<<p3[2]/p3n<<" S2 "<<p3[3]/p3n<<" | C: draft "<<p3[4]/p3n<<" S0 "<<p3[5]/p3n<<" | total "<<p3[6]/p3n<<'\n';
         if (time_chain && baton.on) std::cerr<<"baton steady_S3=queued restart_S3=head_receipt stages="<<baton.early<<" late="<<baton.late<<" heads="<<baton.heads<<" late="<<baton.head_late<<'\n';
+        if (time_chain && cold) cold->report();
     }
     // Copy drafts at long context: the most recent continuation of the last
     // 12 tokens (context + id + B's draft) replaces the steady chained MTP
@@ -219,11 +244,12 @@ struct Session : CommittedState, SpeculativeSlots {
         if (pipe3) for (int d=0;d<3;++d) stages[d]->flush_spec();
         reset_proposal();
     }
-    void resolve(int pos, bool hit, bool recover);
-    void decode(int id,bool ranked,double hint_b=-1,double hint_c=-1);
+    void resolve(int pos, bool hit, bool recover, bool hold=false);
+    bool decode(int id,bool ranked,double hint_b=-1,double hint_c=-1,const std::function<bool()>* confirm=nullptr);
     void forward(const int* ids,int count);
 #include "../state/committed.hpp"
     void materialize() {
+        whole();
         stages[3]->select();
         if (split) split->gather(scores.data());
         else HIP_OK(hipMemcpy(scores.data(),stages[3]->logits,vocab*4,hipMemcpyDeviceToHost));
@@ -256,6 +282,23 @@ struct Session : CommittedState, SpeculativeSlots {
             decode(id,topk_detail::supported(0.6,0.95,32,0.02));
         }
         Tokens short_ids(ids.begin(),ids.begin()+42);
+        if (cold) {
+            // First use of the deferred kernels. Warm-up text is mostly
+            // foreign: open the lexical window by hand, then restore it.
+            const int window=draft_head->foreign;
+            defer=true;
+            for (int i=0;i<8;++i) {
+                draft_head->foreign=0;
+                const uint64_t seed=4321+i;
+                const int id=guess(1,1,0,seed,ColdHead::min_p);
+                if (id>=0) (void)decode_open(id,seed,[](int){});
+                else decode(sample(1,1,0,seed,ColdHead::min_p),true);
+            }
+            defer=false;
+            draft_head->foreign=window;
+            cold->drawn=cold->clear=cold->merged=cold->dense=cold->rejected=cold->repaired=0;
+            cold->wait_ms=0;
+        }
         begin_prompt(short_ids);
         while (!advance(short_ids)) {}
         for (int i=0;i<4;++i) decode(sample(0,1,0,7,0),false);
@@ -300,6 +343,7 @@ struct Session : CommittedState, SpeculativeSlots {
     }
     int sample(double temp, double p, int k, uint64_t seed, double min_p) {
         if (device_winner>=0) {
+            whole();
             const bool ready=split && std::exchange(split->ranked,false);
             if (!temp || k==1) return device_winner;
             // Restored checkpoints have host scores only. Never read a stale
