@@ -2,7 +2,8 @@
 #include "chain.hpp"
 // Resolve the in-flight GDP banks and stage-0 DSA row before launching
 // anything new. On miss, restart at stage 1 only if the sibling won.
-inline void Session::resolve(int pos, bool hit, bool recover) {
+// hold keeps the replaced banks until a provisional hit is certified.
+inline void Session::resolve(int pos, bool hit, bool recover, bool hold) {
     if (sibling>=0 && hit) {backup_primary(pos,false);++kept;}
     if (recover) {
         ++wins;
@@ -11,26 +12,32 @@ inline void Session::resolve(int pos, bool hit, bool recover) {
         stages[0]->commit_oldest();
     }
     for (int d=0;d<3;++d) {
-        if (hit) stages[d]->commit_oldest();
+        if (hit) stages[d]->commit_oldest(hold);
         else stages[d]->flush_spec();
     }
     reset_proposal();
 }
 
-inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
-    if (!pipe3) return forward(&id,1); // target oracle or unsplit tracer
+// With confirm, id comes from the hot half of the target head and may still
+// change. Start only work that can be undone, ask, and go on. When it says no,
+// return false with the previous prefix and proposals in place (stage 0's KV
+// row of the primary excepted, see decode_open). Never publish before it.
+inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const std::function<bool()>* confirm) {
+    if (!pipe3) { forward(&id,1); return true; } // target oracle or unsplit tracer
     const int pos=int(tokens.size());
     // Only the verified ID and its direct child can enter stage 1 here.
     // Even on a sibling win the rejected primary is not the child's parent.
     const int parent=think_phase();
     const int child=profile!=Profile::Off ? stages[1]->global.model.think.age(parent,id) : 0;
     const bool hit=tentative>=0 && tentative==id;
-    if (tentative>=0 && !std::exchange(observed,false)) draft->observe(hit);
+    if (tentative>=0 && !confirm && !std::exchange(observed,false)) draft->observe(hit);
     const int next=tentative2; // in flight at pos+1 (stage 0 done) when hit
     const bool recover=sibling>=0 && sibling==id && pos+2<ctx;
     const bool check=check_next && pos>=long_gate;
     const bool need_gap=pos+1>=long_gate;
-    resolve(pos,hit,recover);
+    // A provisional miss keeps every proposal until its certificate.
+    const bool fresh=confirm && !hit;
+    if (!fresh) resolve(pos,hit,recover,confirm!=nullptr);
     auto* host=ranked ? reinterpret_cast<top_detail::Best*>(cdf_host) : nullptr;
     int projected=-1;
     auto* graft=stages[0]->graft.get();
@@ -57,12 +64,15 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
         const bool sibling_edge=d==1 && recover;
         float* input=!d ? nullptr : sibling_edge ? slot_edge(0,pos) : baton.edge(d-1);
         engram::Context path=prefix;
-        if (!stage.clean()) throw std::runtime_error("verified token over speculative banks");
+        const bool attempt=fresh && !d;
+        if (!attempt && !stage.clean()) throw std::runtime_error(Stage::bad_banks);
         stage.select();
+        if (attempt) stage.attempt();
         if (d && !sibling_edge) baton.follow(d-1,stage.stream);
         if (d==2) stage.range(pos,input,baton.edge(2),0,int(stage.blocks.size()),false,baton.landed[2]);
         else stage.step(&id,pos,1,input,baton.edge(d),true,parent,staged,
                         !d && graft && !staged ? &path : nullptr,baton.landed[d]);
+        if (attempt) stage.settle();
         if (time_chain && d && !sibling_edge && baton.gate[d]) { ++baton.early; baton.late+=baton.reached(d-1); }
     };
     // The head's last receipt implies that S3 landed. Only then publish its
@@ -70,7 +80,18 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
     auto finish=[&](auto drafted) {
         baton.quiet(drafted);
         if (time_chain) { ++baton.heads; baton.head_late+=baton.reached(3); }
-        const int winner=split->project_host(baton.edge(3),host,&baton);
+        // A visible Engram miss has no reversible read; an alternate S0
+        // occupies both speculative rows. Neither can hide a cold verdict.
+        // Check the *new* prefix (a close tag can end a masked region).
+        bool split_time=cold && defer && host && !draft_head->foreign && draft_head->inlex[id]
+                        && pos+3<ctx && !(hit && check);
+        if (split_time && graft) {
+            auto path=prefix;
+            if (id<1000) graft->push(path,id);
+            split_time=path.masked;
+        }
+        const int winner=split_time ? cold->project(baton.edge(3),host,baton)
+                                    : split->project_host(baton.edge(3),host,&baton);
         baton.settle(3);
         std::copy_n(baton.edge(3),width,previous+width);
         return winner;
@@ -87,27 +108,42 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
         auto since=[&]{ return std::chrono::duration<double,std::milli>(Clock::now()-t0).count(); };
         double tb1=0,tb2=0,tc1=0,tc2=0,ta1=0,ta2=0;
         std::atomic<bool> picked{false}; // C is off the head shards, also when it fails
-        auto b_task=std::async(std::launch::async,[&] {
+        // B may cross stage 1 and C may be drafted on a provisional id: both
+        // touch only free banks and rows the next cycle rewrites. Everything
+        // after that waits for the verdict, which normally precedes them.
+        std::promise<bool> verdict;
+        const std::shared_future<bool> allowed=verdict.get_future().share();
+        bool told=false, accepted=true;
+        auto tell=[&](bool ok) {
+            if (!std::exchange(told,true)) verdict.set_value(ok);
+        };
+        if (!confirm) tell(true);
+        auto b_task=std::async(std::launch::async,[&,allowed] {
             run(1,next,pos+1,true); tb1=since();
+            if (!allowed.get()) return;
             stages[2]->range(pos+1,slot_edge(1,pos+1),nullptr,0,split2(),true);
             tb2=since();
         });
-        auto c_task=std::async(std::launch::async,[&] {
+        // If C cannot be spawned, release B before its future joins it.
+        std::future<int> c_task;
+        bool copied=false, normalized=false, checked=false, disagreed=false;
+        auto draft_c=[&,allowed] {
             struct Guard { std::atomic<bool>& flag; ~Guard() { flag=true; } } guard{picked};
             // Only the real pair at row pos-1 survives. The next cycle
             // writes row pos with the verified pair on either hit or miss.
             int g=ac_copy(id,next);
             if (g<0 && semantic && !check) {
                 g=semantic->offer(tokens,id,next);
-                if (g>=0) ++semantic->steady;
+                normalized=g>=0;
             }
             if (g<0) {
                 draft->step(previous,id,pos-1);
                 if(check){
-                    ++checks;
+                    checked=true;
                     const int alt=draft->pick(pos-1);
                     if(alt!=next){
-                        ++dis;
+                        disagreed=true;
+                        if (!allowed.get()) return -1;
                         backup_primary(pos+1,true);
                         for(auto& b:stages[0]->blocks) if(b->gdp){
                             auto& u=*b->gdp;
@@ -130,35 +166,56 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
                 draft_head->pair=false;
                 do_check=need_gap && draft_head->gap<cutoff;
             } else {
-                ++copies;
+                copied=true;
                 draft->append(previous,&id,pos-1,1); // also fences the stream
             }
             tc1=since();
             picked=true;
+            if (!allowed.get()) return -1;
             run(0,g,pos+2,true,next); tc2=since();
             return g;
-        });
+        };
+        try { c_task=std::async(std::launch::async,draft_c); }
+        catch (...) { tell(false); throw; }
         std::exception_ptr failure;
         try {
             if (baton.on) {
-                stages[2]->range(pos,nullptr,baton.edge(2),split2(),int(stages[2]->blocks.size()),false,baton.landed[2]);
-                if (!baton.gate[3]) baton.settle(2);
-                pass(3); ta1=since(); // completely queued, not finished
-                projected=finish([&]{return picked.load();}); ta2=since();
+                stages[2]->range(pos,nullptr,baton.edge(2),split2(),int(stages[2]->blocks.size()),false,baton.landed[2],
+                                 confirm!=nullptr);
+                if (confirm) {
+                    // Stage 3 updates its state in place: ask before queuing it.
+                    accepted=(*confirm)();
+                    if (accepted) stages[2]->adopt();
+                    tell(accepted);
+                }
+                if (accepted) {
+                    if (!baton.gate[3]) baton.settle(2);
+                    pass(3); ta1=since(); // completely queued, not finished
+                    projected=finish([&]{return picked.load();}); ta2=since();
+                } else baton.settle(2);
             } else {
                 stages[2]->range(pos,nullptr,slot_edge(2,pos),split2(),int(stages[2]->blocks.size()),false);
                 run(3,id,pos,false); ta1=since();
                 projected=split->project_host(previous+width,host); ta2=since();
             }
         } catch (...) { failure=std::current_exception(); }
+        tell(false); // no effect unless the launch or the certificate threw
         try { b_task.get(); } catch (...) { if (!failure) failure=std::current_exception(); }
         int g=-1;
         try { g=c_task.get(); } catch (...) { if (!failure) failure=std::current_exception(); }
         if (failure) { discard(); std::rethrow_exception(failure); }
+        if (!accepted) {
+            for (int d=0;d<3;++d) stages[d]->revert();
+            tentative=id; // the primary itself was the wrong guess
+            return false;
+        }
+        if (confirm) for (int d=0;d<3;++d) stages[d]->release();
+        if (normalized) ++semantic->steady;
+        checks+=checked; dis+=disagreed; copies+=copied;
         tentative=next; tentative2=g;check_next=do_check;
         commit(&id,1,projected);
         if (time_chain) { ++p3n; p3[0]+=ta1; p3[1]+=ta2; p3[2]+=tb1; p3[3]+=tb2; p3[4]+=tc1; p3[5]+=tc2; p3[6]+=since(); }
-        return;
+        return true;
     }
     if (hit) {
         // Drafting paused: finish id (stages 0..2 done) and drop the one behind.
@@ -168,9 +225,9 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
         stages[2]->range(pos,nullptr,slot_edge(2,pos),split2(),int(stages[2]->blocks.size()),false);
         run(3,id,pos,false);
         commit(&id,1);
-        return;
+        return true;
     }
-    if (!speculate) return forward(&id,1);
+    if (!speculate) { forward(&id,1); return true; }
     // Restart: id crosses every stage; B (fresh draft) follows it through
     // stages 0..2; C (chained) follows B into stage 0.
     // With no disk lookups in a masked segment, use the normal restart
@@ -183,6 +240,22 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
     const bool ahead=baton.on && !recover && !overlap_reads;
     if (ahead) {
         try { pass(0); } catch (...) { discard(); throw; }
+    }
+    if (fresh) {
+        // Stage 0 takes about 2 ms, its certificate a third of that. Its GDP
+        // writes went to spare banks; stages 1..3 and all drafts come later.
+        bool accepted=false;
+        try {
+            if (!ahead) throw std::logic_error(Stage::bad_banks);
+            accepted=(*confirm)();
+            if (!accepted) baton.settle(0);
+        } catch (...) { discard(); throw; }
+        if (!accepted) {
+            stages[0]->abandon();
+            return false;
+        }
+        stages[0]->adopt();
+        resolve(pos,false,false);
     }
     bool picked=false;
     // A paired draft borrows stage 0's stream: once A is queued there, the
@@ -313,4 +386,6 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
     tentative=b_guess; tentative2=g;check_next=do_check;
     commit(&id,1,projected);
     if (time_chain) { rt[5]=rms(); ++rsn; for (int i=0;i<6;++i) rs[i]+=rt[i]; }
+    return true;
 }
+#include "open_draw.hpp"

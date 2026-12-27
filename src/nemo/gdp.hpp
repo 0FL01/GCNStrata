@@ -172,26 +172,58 @@ struct GDP {
     // matrix), spec lists the banks written by in-flight unverified tokens in
     // position order. A speculative token reads the newest bank and writes a
     // free one; commit promotes the oldest; flush drops them all.
-    float *bank_history[3] = {}, *bank_matrix[3] = {};
-    int committed = 0;
+    // ColdHead adds a fourth bank on stage 0 and two single-bank roles:
+    // trial holds a verified-token pass whose ID awaits its certificate, held
+    // is the bank a provisional commit replaced. Neither is ever overwritten.
+    static constexpr const char* ring_error = "GDP bank ring exhausted";
+    float *bank_history[4] = {}, *bank_matrix[4] = {};
+    int committed = 0, trial = -1, held = -1;
     std::deque<int> spec;
     float *read_history = nullptr, *read_matrix = nullptr;
-    void ring_speculate() {
-        const int r = spec.empty() ? committed : spec.back();
+    int ring_free() const {
         int w = 0;
-        while (w == committed || std::find(spec.begin(), spec.end(), w) != spec.end()) ++w;
-        if (w >= 3 || !bank_history[w]) throw std::runtime_error("GDP bank ring exhausted");
+        while (w == committed || w == held || w == trial || std::find(spec.begin(), spec.end(), w) != spec.end()) ++w;
+        if (w >= 4 || !bank_history[w]) throw std::runtime_error(ring_error);
+        return w;
+    }
+    void ring_open(int r, int w) {
         read_history = bank_history[r]; read_matrix = bank_matrix[r];
         next_history = bank_history[w]; next_matrix = bank_matrix[w];
-        spec.push_back(w);
         speculative = true;
     }
-    void ring_commit() {
-        if (spec.empty()) throw std::runtime_error("no speculative GDP bank to commit");
-        committed = spec.front(); spec.pop_front();
-        history = bank_history[committed]; matrix = bank_matrix[committed];
+    void ring_speculate() {
+        const int r = spec.empty() ? committed : spec.back(), w = ring_free();
+        ring_open(r, w);
+        spec.push_back(w);
     }
-    void ring_flush() { spec.clear(); speculative = false; }
+    void ring_select(int c) {
+        committed = c;
+        history = bank_history[c]; matrix = bank_matrix[c];
+    }
+    void ring_commit(bool hold = false) {
+        if (spec.empty()) throw std::runtime_error(ring_error);
+        if (hold) held = committed;
+        ring_select(spec.front());
+        spec.pop_front();
+    }
+    void ring_try() {
+        const int w = ring_free();
+        ring_open(committed, w);
+        trial = w;
+    }
+    void ring_adopt() {
+        if (trial >= 0) ring_select(trial);
+        trial = -1;
+    }
+    void ring_revert() {
+        if (held >= 0) ring_select(held);
+        ring_flush();
+    }
+    void ring_flush() {
+        spec.clear();
+        speculative = false;
+        trial = held = -1;
+    }
     float* scratch;
 
     explicit GDP(Layer& l) {

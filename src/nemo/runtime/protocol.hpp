@@ -268,17 +268,26 @@ void serve(Session& session) {
                   std::isfinite(temp) && temp>=0 && p>0 && p<=1 && k>=0 && k<=vocab;
             if (valid) {
                 if (session.split) session.split->anticipate=temp==1 && p==1 && !k && !min_p;
-                int id=sharp.sample(session,temp,p,k,seed,min_p);
-                // Reply before decoding: the client handles the token while
-                // the GPUs advance (every sampled token is decoded, as before;
-                // the next command is read once decode returns).
-                session.observe(id);
-                std::cout<<"T "<<id;
-                if (report) std::cout<<" "<<(session.draft->attempts-attempts)<<" "<<(session.draft->accepted-accepted);
-                std::cout<<std::endl;
-                session.decode(id,topk_detail::supported(temp,p,k,min_p),
-                               hints ? sampling_detail::uniform(b) : -1,
-                               hints ? sampling_detail::uniform(c) : -1);
+                // Reply only after exact sampling. A split draw can already
+                // have reversible GPU work in flight when it becomes final.
+                // Decode fences before the next command as usual.
+                auto reply=[&](int token) {
+                    std::cout<<"T "<<token;
+                    if (report) std::cout<<" "<<(session.draft->attempts-attempts)<<" "<<(session.draft->accepted-accepted);
+                    std::cout<<std::endl;
+                };
+                session.defer=session.defers(temp,p,k,min_p);
+                int id=session.guess(temp,p,k,seed,min_p);
+                if (id>=0) id=session.decode_open(id,seed,reply);
+                else {
+                    session.whole();
+                    id=sharp.sample(session,temp,p,k,seed,min_p);
+                    session.observe(id);
+                    reply(id);
+                    session.decode(id,topk_detail::supported(temp,p,k,min_p),
+                                   hints ? sampling_detail::uniform(b) : -1,
+                                   hints ? sampling_detail::uniform(c) : -1);
+                }
                 if (id==session.args_id && !std::exchange(args_saved,true)) session.save();
                 continue;
             }

@@ -18,13 +18,13 @@ size_t scratch_bytes(int rows) {
 
 // One wave per tile. Also used instead of the target top-1 pass, so
 // signal nonfinite values as well as subnormals (even on FTZ builds).
-template<int K, bool measure>
+template<int K, bool measure, int block=tile>
 __global__ void shortlist(const float* scores, Best* out, int base) {
     int wave=blockIdx.x*4+threadIdx.x/64, lane=threadIdx.x%64;
-    Best items[tile/64];
+    Best items[block/64];
     bool special=false;
 #pragma unroll
-    for (int j=0;j<tile/64;++j) {
+    for (int j=0;j<block/64;++j) {
         // Spread nearby token IDs over tiles while keeping each wave
         // load contiguous. A crowded tile alone can force a dense retry.
         int i=(j*gridDim.x*4+wave)*64+lane;
@@ -40,7 +40,7 @@ __global__ void shortlist(const float* scores, Best* out, int base) {
     for (int r=0;r<K;++r) {
         Best best=items[0];
 #pragma unroll
-        for (int j=1;j<tile/64;++j) best=top_detail::better(best,items[j]);
+        for (int j=1;j<block/64;++j) best=top_detail::better(best,items[j]);
         best=top_detail::fold(best);
         if (!lane) out[wave*K+r]=best;
         if constexpr (measure) {
@@ -49,14 +49,14 @@ __global__ void shortlist(const float* scores, Best* out, int base) {
             if (!r) {
                 double sum=0;
 #pragma unroll
-                for (int j=0;j<tile/64;++j) sum+=exp(double(items[j].score)-best.score);
+                for (int j=0;j<block/64;++j) sum+=exp(double(items[j].score)-best.score);
 #pragma unroll
                 for (int d=32;d;d>>=1) sum+=__shfl_down(sum,d,64);
                 if (!lane) reinterpret_cast<double*>(out+gridDim.x*4*K)[wave]=sum;
             }
         }
 #pragma unroll
-        for (int j=0;j<tile/64;++j)
+        for (int j=0;j<block/64;++j)
             if (items[j].id==best.id) items[j].score=-__builtin_inff();
     }
 }
@@ -166,12 +166,9 @@ int nucleus(const std::array<cdf_detail::Shard,N>& shards, Best* scratch,
 // into a sparse vocab mirror. A passing fourth item invalidates only its
 // own shard: replace that shard with an inclusive, exact floor selection.
 template<size_t N>
-int ranked_draw(const std::array<cdf_detail::Shard,N>& shards, Best* host,
-                float peak, double floor, uint64_t seed) {
-    constexpr int rows=vocab/N, stride=candidates/N;
-    // A compacted shard reserves slot zero for its count (2047 IDs).
-    // The merged list has no header, so exactly 2048 IDs fit across shards.
-    Best items[capacity];
+int survivors(const std::array<cdf_detail::Shard,N>& shards, Best* host,
+              float peak,double floor,Best* items,int rows) {
+    constexpr int stride=candidates/N;
     int n=0;
     bool retry[N]={};
     Best* scratch=host+candidates;
@@ -199,7 +196,7 @@ int ranked_draw(const std::array<cdf_detail::Shard,N>& shards, Best* host,
     for (int d=0;d<int(N);++d) if (retry[d]) {
         const auto& s=shards[d];
         HIP_OK(hipSetDevice(s.device));
-        Best* out=s.picks+rows/256+1+stride;
+        Best* out=s.picks+(vocab/N)/256+1+stride;
         HIP_OK(hipMemsetAsync(out,0,sizeof(Best),s.stream));
         compact<true><<<rows/256,256,0,s.stream>>>(s.scores,out,peak,d*rows,floor);
         HIP_OK(hipGetLastError());
@@ -219,17 +216,15 @@ int ranked_draw(const std::array<cdf_detail::Shard,N>& shards, Best* host,
             items[n++]=buf[i];
         }
     }
-    if (!n) return -1;
-    if (n==1) return items[0].id;
-    std::sort(items,items+n,[](Best a,Best b){
-        return a.score!=b.score ? a.score>b.score : a.id<b.id;
-    });
-    // Same serial double CDF as sample_cpu. Each weight is at least
-    // ~.005, so the prefix strictly increases and p=1 includes all n.
-    double cdf[capacity], mass=0;
-    for (int i=0;i<n;++i) cdf[i]=mass+=std::exp(double(items[i].score)-items[0].score);
-    double target=sampling_detail::uniform(seed)*mass;
-    return items[std::min(n-1,int(std::upper_bound(cdf,cdf+n,target)-cdf))].id;
+    return n;
+}
+
+template<size_t N>
+int ranked_draw(const std::array<cdf_detail::Shard,N>& shards, Best* host,
+                float peak, double floor, uint64_t seed) {
+    Best items[capacity];
+    const int n=survivors(shards,host,peak,floor,items,vocab/N);
+    return cold_draw::draw(items,n,seed);
 }
 
 // The scratch also serves unfiltered sampling. Consume a previously

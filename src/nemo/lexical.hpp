@@ -58,6 +58,22 @@ inline std::array<Bank,4> plan(int n,const std::vector<int>& ids) {
     }
     return result;
 }
+// GPU 3: [draft | Q3 cold | Q0/Q1 cold | Q2 cold | Q2 hot]. The cold
+// projection and the restart replica both read contiguous row intervals.
+// Extend the bank from plan() without changing the existing target view.
+inline std::vector<int> place_cold(int n,const std::vector<int>& ids,Bank& bank) {
+    const int rows=n/4;
+    auto& v=bank.tokens;
+    std::vector<bool> hot(n);
+    for (int id:ids) hot[id]=true;
+    for (int id=0;id<3*rows;++id) if (!hot[id]) v.push_back(id);
+    std::vector<int> cold(v.begin()+rows/2,v.end());
+    if (int(cold.size())!=n/2) throw std::runtime_error("unexpected lexical Q3 tail");
+    for (int id=2*rows;id<3*rows;++id) if (hot[id]) v.push_back(id);
+    // Rotate one row if needed to align the Q8 restart view to a pair.
+    if (v.size()%2) v.push_back(v[v.size()-rows]);
+    return cold;
+}
 // Each sorted shard returns its local winner and optionally runner-up.
 // A spill can move low IDs to later cards: resolve BOTH ties by global ID.
 template<class Best>

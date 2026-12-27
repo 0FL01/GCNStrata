@@ -10,6 +10,23 @@ int main() {
         ++d;
     }
     auto packs=plan(n,ids);
+    // Check full coverage, shared Q3 and Q2 restart in physical row order,
+    // including the odd split rotation (move a Q2 row to Q1).
+    for (bool odd:{false,true}) {
+        auto x=ids;
+        if (odd) *std::lower_bound(x.begin(),x.end(),2*rows)=2*rows-1;
+        auto b=plan(n,x).back();
+        auto c=place_cold(n,x,b);
+        auto& v=b.tokens;
+        assert(v.size()%2==0 && std::equal(c.begin(),c.end(),v.begin()+rows/2));
+        if (!odd) assert(v.size()==size_t(rows*2+b.spill+48032));
+        std::vector<int> q(v.end()-rows,v.end());
+        std::sort(q.begin(),q.end());
+        for(int i=0;i<rows;++i) assert(q[i]==2*rows+i);
+        c.insert(c.end(),x.begin(),x.end());
+        std::sort(c.begin(),c.end());
+        for (int i=0;i<n;++i) assert(c[i]==i);
+    }
     std::vector<int> got;
     int spills=0;
     for(int i=0;i<4;++i) {
