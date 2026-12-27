@@ -227,6 +227,8 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
         auto since=[&]{ return std::chrono::duration<double,std::milli>(Clock::now()-t0).count(); };
         double tb1=0,tb2=0,tc1=0,tc2=0,ta1=0,ta2=0;
         std::atomic<bool> picked{false}; // C is off the head shards, also when it fails
+        const bool boost=branch && mini && draft_head->boost && draft->paired() &&
+                         (compact_check || lexical::competes(draft_head->mini_ids,next));
         // B may cross stage 1 and C may be drafted on a provisional id: both
         // touch only free banks and rows the next cycle rewrites. Everything
         // after that waits for the verdict, which normally precedes them.
@@ -241,7 +243,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
         auto b_task=std::async(std::launch::async,[&,allowed] {
             run(1,next,pos+1,true); tb1=since();
             if (!allowed.get()) return;
-            if (branch && recheck) {
+            if (branch && (recheck || boost)) {
                 // The exact receipt released A's rollback bank. Publish
                 // this lane to C only after B's S1 fence and the verdict.
                 if (confirm) stages[1]->release();
@@ -264,25 +266,42 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
             }
             if (g<0) {
                 draft->step(previous,id,pos-1);
-                if(recheck){
+                int other=-1;
+                if (boost) {
+                    // chain copies the exact fresh input into h before
+                    // overwriting mtp.x. Only pos-1 is committed; even a
+                    // fork may leave the speculative pos row behind.
+                    draft->chain(next,pos);
+                    const auto votes=draft_head->boost_pick(draft->h,draft->mtp.x,draft->lead());
                     checked=true;
-                    const int alt=draft->pick(pos-1,compact_check ? lexical::Pick::compact : lexical::Pick::steady);
-                    if(alt!=next){
-                        disagreed=true;
-                        if (!allowed.get()) return -1;
-                        tc1=since();
-                        picked=true;
-                        fork_zero(alt);
-                        if (branch && vacant.load()) lead_one(true);
-                        tc2=since();sibling=alt;
-                        return -1;
+                    g=votes.child;
+                    do_check=votes.child_gap<threshold;
+                    if (votes.fork(next,recheck)) {
+                        other=votes.fresh;
+                        ++draft_head->boost_forks;
+                        do_check=false;
                     }
+                } else if (recheck) {
+                    checked=true;
+                    other=draft->pick(pos-1,compact_check ? lexical::Pick::compact : lexical::Pick::steady);
                 }
-                draft_head->pair=need_gap || hint_c>=0;
-                draft->chain(next,pos);
-                g=draft_head->forecast(draft->pick(pos,mini ? lexical::Pick::compact : lexical::Pick::steady),hint_c,false);
-                draft_head->pair=false;
-                do_check=need_gap && draft_head->gap<threshold;
+                if (other>=0 && other!=next) {
+                    disagreed=true;
+                    if (!allowed.get()) return -1;
+                    tc1=since();
+                    picked=true;
+                    fork_zero(other);
+                    if (branch && vacant.load()) lead_one(true);
+                    tc2=since();sibling=other;
+                    return -1;
+                }
+                if (!boost) {
+                    draft_head->pair=need_gap || hint_c>=0;
+                    draft->chain(next,pos);
+                    g=draft_head->forecast(draft->pick(pos,mini ? lexical::Pick::compact : lexical::Pick::steady),hint_c,false);
+                    draft_head->pair=false;
+                    do_check=need_gap && draft_head->gap<threshold;
+                }
             } else {
                 copied=true;
                 draft->append(previous,&id,pos-1,1); // also fences the stream

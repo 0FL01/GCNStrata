@@ -95,6 +95,19 @@ int main() {
     }
     assert(spills==17504);
     struct Best { float score; int id; };
+    // Two independently sorted MINI shards; tie winners can cross hosts.
+    const int mini_ids[]={4,9,2,7};
+    Best dual[]={{5,0},{4,1},{6,1},{4,0},{5,0},{1,1},{4,0},{3,1}};
+    auto votes=ballots(dual,2,mini_ids);
+    assert(votes.fresh==2 && votes.child==9 && votes.fresh_gap==0 && votes.child_gap==2);
+    assert(!votes.fork(4,false) && votes.fork(4,true) && !votes.fork(2,true));
+    dual[4].score=6;
+    assert(ballots(dual,2,mini_ids).fork(4,false));
+    dual[4].score=5; dual[6].score=6.5f;
+    votes=ballots(dual,2,mini_ids);
+    assert(votes.child==2 && votes.child_gap==.5f && votes.fork(4,false));
+    dual[6].id=-1;
+    try { ballots(dual,2,mini_ids); return 1; } catch(const std::runtime_error&) {}
     Best best[8]={{1,0},{0,1},{5,0},{5,1},{5,0},{5,1},{5,0},{5,1}};
     int runner=-1;
     float gap=-1;

@@ -161,4 +161,27 @@ inline int merge(const Best* best,int n,const int* lex,bool pair,int& runner,flo
     }
     return token(winner);
 }
+// Each host returns [fresh pair, child pair]. B is the proposed parent
+// of C; a strong C only matters if that B survives the target draw.
+struct Ballots {
+    int fresh, child;
+    float fresh_gap, child_gap;
+    bool fork(int parent,bool recheck) const {
+        // Retain AMBER's disputed checks. Outside that gate don't spend
+        // a confident continuation on a weak fresh disagreement.
+        return fresh!=parent && (recheck || fresh_gap>=1.f || child_gap<1.f);
+    }
+};
+template<class Best>
+inline Ballots ballots(const Best* hosts,int n,const int* ids) {
+    Ballots result;
+    auto pick=[&](int offset,float& gap) {
+        const Best shards[]={hosts[offset],hosts[offset+1],hosts[offset+4],hosts[offset+5]};
+        int runner;
+        return merge<2>(shards,n,ids,true,runner,gap);
+    };
+    result.fresh=pick(0,result.fresh_gap);
+    result.child=pick(2,result.child_gap);
+    return result;
+}
 } // namespace nemo::lexical

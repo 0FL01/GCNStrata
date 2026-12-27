@@ -30,6 +30,49 @@ __global__ void __launch_bounds__(256) joined(View left,View right,const Inputs*
     if constexpr (!Indexed) if (second) y+=half_rows;
     stream_four_rows<width/8,Indexed>(v.q,v.scales,x,y,row%half_rows,v.order);
 }
+// Two MINI ballots from a single stream of weight stripes. The MTP
+// chain already leaves the fresh and chained inputs in distinct buffers.
+// Keep the same octet FMAs and wave tree as stream_four_rows for both.
+__global__ void __launch_bounds__(256) boost_rows(View v,const Inputs* fresh,const Inputs* child,
+                                               float* first,float* second) {
+    constexpr int n=width/8;
+    const int lane=threadIdx.x%64, row=blockIdx.x*16+(threadIdx.x/64)*4;
+    const auto* q=v.q+(row/2)*n;
+    const auto* d=v.scales+(row/2)*(n/4);
+    float a[4]={}, b[4]={};
+    Stripe current=fetch_stripe<n>(q,d,fresh,lane);
+    Inputs other=child[lane];
+#pragma unroll
+    for (int k=0;k<n;k+=64) {
+        Stripe next;
+        Inputs following;
+        if (k+64<n) {
+            next=fetch_stripe<n>(q,d,fresh,lane+k+64);
+            following=child[lane+k+64];
+        }
+        __builtin_amdgcn_sched_barrier(0);
+        float x[4]={}, y[4]={};
+#pragma unroll
+        for (int j=0;j<8;++j) {
+#pragma unroll
+            for (int r=0;r<4;++r) {
+                const float w=float(current.v[r][j]);
+                x[r]=fmaf(w,current.a[j],x[r]);
+                y[r]=fmaf(w,other[j],y[r]);
+            }
+        }
+#pragma unroll
+        for (int r=0;r<4;++r) {
+            const float scale=__half2float(current.scale[r]);
+            a[r]=fmaf(scale,x[r],a[r]);
+            b[r]=fmaf(scale,y[r],b[r]);
+        }
+        if (k+128<n) __builtin_amdgcn_sched_barrier(0);
+        if (k+64<n) { current=next; other=following; }
+    }
+    store_tile(a,first,row,lane);
+    store_tile(b,second,row,lane);
+}
 } // namespace lex_detail
 
 // One read-only quarter of output.weight per GPU. Only 12 KiB of input and
@@ -354,7 +397,11 @@ template<int Size> __global__ void finish_pair(const float* raw,const Best* part
 struct DraftHead {
     std::vector<int> mini_ids;
     lex_detail::View mini[2];
-    size_t mini_calls=0;
+    size_t mini_calls=0, boost_calls=0, boost_forks=0;
+    const bool boost=[] {
+        const char* value=std::getenv("NEMO_D19_BOOST");
+        return value && value[0]=='1' && !value[1];
+    }();
 
     // Only the proposal changes; target sampling still consumes the original
     // seed once. The B uniform is for pos+1, the C uniform for pos+2.
@@ -432,9 +479,9 @@ struct DraftHead {
             auto& p=part[i];
             p.hot=target->part[i].hot;
             p.full=target->part[i].full;
-            p.input=stage.global.alloc(width);
+            p.input=stage.global.alloc(boost && i==3 ? 2*width : width);
             p.scores=stage.global.alloc(count[i]);
-            p.picks=static_cast<top_detail::Best*>(stage.global.reserve((count[i]/256+2)*sizeof(top_detail::Best)));
+            p.picks=static_cast<top_detail::Best*>(stage.global.reserve((count[i]/256+(boost ? 4 : 2))*sizeof(top_detail::Best)));
             HIP_OK(hipStreamCreateWithFlags(&p.stream,hipStreamNonBlocking));
         }
         for (int i:{1,2}) {
@@ -481,10 +528,14 @@ struct DraftHead {
                 mini[h]={q,plane_detail::scale_tail(q,small,width/8),nullptr};
             }
         }
-        HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),width*4+2*parts*sizeof(*best),hipHostMallocPortable));
-        best=reinterpret_cast<top_detail::Best*>(pinned+width);
+        const int words=boost ? 2*width : width;
+        HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),words*4+2*parts*sizeof(*best),
+                             hipHostMallocPortable|(boost ? hipHostMallocCoherent : 0)));
+        best=reinterpret_cast<top_detail::Best*>(pinned+words);
     }
     ~DraftHead() {
+        if (boost && std::getenv("NEMO_CHAIN_TIMES"))
+            std::cerr<<"d19 boost_pairs="<<boost_calls<<" boost_forks="<<boost_forks<<"\n";
         if (mini_calls && std::getenv("NEMO_CHAIN_TIMES")) std::cerr<<"d19 minicalls="<<mini_calls<<"\n";
         for (int i=0;i<parts;++i) {
             (void)hipSetDevice(device[i]);
@@ -510,6 +561,35 @@ struct DraftHead {
             }
             HIP_OK(hipGetLastError());
         }
+    }
+    // Called on the paired MTP stream on GPU 0. No intervening fence or
+    // projection between the two MTP steps. Only GPU 3 needs host staging.
+    lexical::Ballots boost_pick(const float* fresh,const float* child,hipStream_t source) {
+        using plane_detail::Inputs;
+        static_assert(2*small==count[0] && 2*small==count[3] && parts==4);
+        move_rows(pinned,fresh,width,hipMemcpyDeviceToHost,source);
+        move_rows(pinned+width,child,width,hipMemcpyDeviceToHost,source);
+        HIP_OK(hipStreamSynchronize(source));
+        for (int h:{1,0}) {
+            HIP_OK(hipSetDevice(3*h));
+            auto& p=part[3*h];
+            if (h) move_rows(p.input,pinned,2*width,hipMemcpyHostToDevice,p.stream);
+            lex_detail::boost_rows<<<small/16,256,0,p.stream>>>(mini[h],
+                reinterpret_cast<const Inputs*>(h?p.input:fresh),
+                reinterpret_cast<const Inputs*>(h?p.input+width:child),p.scores,p.scores+small);
+            auto* out=p.picks+2*small/256;
+            for (int t:{0,1}) {
+                auto* scores=p.scores+t*small;
+                auto* picks=p.picks+t*(small/256);
+                top_detail::reduce<<<small/1024,256,0,p.stream>>>(scores,picks);
+                top_detail::finish_pair<small><<<1,64,0,p.stream>>>(scores,picks,out+2*t);
+            }
+            HIP_OK(hipGetLastError());
+            HIP_OK(hipMemcpyAsync(best+4*h,out,4*sizeof(*best),hipMemcpyDeviceToHost,p.stream));
+        }
+        for (int d:{3,0}) { HIP_OK(hipSetDevice(d)); HIP_OK(hipStreamSynchronize(part[d].stream)); }
+        ++boost_calls;
+        return lexical::ballots(best,small,mini_ids.data());
     }
     int project(const float* hidden, hipStream_t source, nemo::lexical::Pick pick) {
         HIP_OK(hipMemcpyAsync(pinned,hidden,width*4,hipMemcpyDeviceToHost,source));
