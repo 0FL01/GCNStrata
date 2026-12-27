@@ -255,6 +255,119 @@ __global__ __launch_bounds__(256) void score_tiled(const float* __restrict__ ind
     }
 }
 
+// D19 lab controls. The oracle can override each arm in the same process.
+struct ScorePlan { bool tiled, ready; };
+inline bool score_flag(const char* name) {
+    const char* value = std::getenv(name);
+    return value && value[0] == '1' && !value[1];
+}
+inline const ScorePlan score_plan{score_flag("NEMO_D19_TILED"), score_flag("NEMO_D19_SCORE")};
+
+// Same 4x64 CTA as score_tiled, but scatter both keys and all four
+// queries across the octet instead of retaining eight scores per leader.
+__global__ __launch_bounds__(256) void score_scatter(const float* __restrict__ index,
+        const float* __restrict__ q, const float* __restrict__ weights,
+        unsigned* __restrict__ keys, int first, int rows, int pitch) {
+    using Q4 = float __attribute__((ext_vector_type(4)));
+    constexpr int vectors = idim/4, stripes = vectors/8;
+    __shared__ Q4 panel[4][ih][vectors];
+    const int t = threadIdx.x, lane = t & 7, query = 4*blockIdx.x;
+    const int end = query+4 < rows ? query+4 : rows;
+    const int last = first + end - 2; // inclusive; don't read invalid cache capacity
+    const int base = 64*blockIdx.y + 16*(t >> 6) + ((t >> 3) & 7);
+
+    // Issue contiguous Q reads first, then independent K reads before
+    // publishing Q. Even a partial query group fills the whole panel.
+    Q4 x[2];
+#pragma unroll
+    for (int i = 0; i < 2; ++i) {
+        const int a = query + (t >> 7) + 2*i;
+        const int src = a < end ? a : end-1;
+        __builtin_memcpy(&x[i], q + src*ih*idim + (t & 127)*4, sizeof(Q4));
+    }
+    // Physical lane ^7 maps to logical lane ^4; ^2 and ^1 remain unchanged.
+    const int sw = lane ^ ((lane & 4) ? 3 : 0);
+    const int own = query + (lane & 3), row = base + 8*(lane >> 2);
+    const int src = own < end ? own : end-1;
+    Q4 w;
+    __builtin_memcpy(&w, weights + src*ih, sizeof(w));
+    H4 packed[stripes][2];
+#pragma unroll
+    for (int r = 0; r < 2; ++r) {
+        const int row = base + 8*r;
+        const unsigned ofs = unsigned(row < last ? row : last)*index_stride*4 + unsigned(sw)*8;
+        const auto* k = reinterpret_cast<const unsigned char*>(index)+ofs;
+        // Same aligned 64-byte segments; map channels to logical lanes.
+#pragma unroll
+        for (int i = 0; i < stripes; ++i)
+            __builtin_memcpy(&packed[i][r],k+8*i*sizeof(H4),sizeof(H4));
+    }
+#pragma unroll
+    for (int i = 0; i < 2; ++i)
+        panel[(t >> 7) + 2*i][(t >> 5) & 3][t & 31] = x[i];
+    __syncthreads();
+
+    Q4 k[stripes][2];
+#pragma unroll
+    for (int i = 0; i < stripes; ++i)
+#pragma unroll
+        for (int r = 0; r < 2; ++r)
+            k[i][r] = __builtin_convertvector(((lane&4) ? packed[i][1-r] : packed[i][r]), Q4);
+
+    // A lane owns one score after the three reduction/scatter stages.
+    // All DPP inputs are in the same octet (no disabled lanes before the store).
+    float value = 0;
+#pragma unroll 1
+    for (int h = 0; h < ih; ++h) {
+        float dot[4][2] = {};
+#pragma unroll
+        for (int i = 0; i < stripes; ++i) {
+            // Eight octets broadcast the same eight float4s from LDS.
+            Q4 v[4];
+#pragma unroll
+            for (int a = 0; a < 4; ++a) v[a] = panel[a][h][8*i+sw];
+            if (i) {
+                // Bound issue against first components, not all vectors.
+                float dep = v[1][0];
+                asm("" : "+v"(dep) : "v"(v[2][0]),"v"(v[3][0]));
+                v[1][0] = dep;
+            }
+#pragma unroll
+            for (int j = 0; j < 4; ++j) {
+#pragma unroll
+                for (int a = 0; a < 4; ++a) {
+#pragma unroll
+                    for (int r = 0; r < 2; ++r) dot[a][r] += v[a][j] * k[i][r][j];
+                }
+            }
+        }
+
+        // Halve the live scores at each step. The reversed K pair in
+        // lanes 4..7 leaves each half with its own key after half_mirror.
+        float c[4];
+#pragma unroll
+        for (int i = 0; i < 4; ++i) {
+            const float other = dot[i][1];
+            c[i] = dot[i][0] + __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(other), 0x141, 15, 15, true));
+        }
+        const bool hi = lane & 2;
+        float c0 = c[0], c1 = c[1], c2 = c[2], c3 = c[3];
+        asm("" : "+v"(c0), "+v"(c1), "+v"(c2), "+v"(c3));
+        float x0 = hi ? c2 : c0, y0 = hi ? c0 : c2;
+        float x1 = hi ? c3 : c1, y1 = hi ? c1 : c3;
+        float b0 = x0 + __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(y0), 0x4e, 15, 15, true));
+        float b1 = x1 + __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(y1), 0x4e, 15, 15, true));
+        float mine = (lane & 1) ? b1 : b0, other = (lane & 1) ? b0 : b1;
+        float d = mine + __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(other), 0xb1, 15, 15, true));
+        value += fmaxf(d, 0.f) * (w[h] * 0.04419417382415922f);
+    }
+    if (own < end && row < first + own) {
+        unsigned u = __float_as_uint(value);
+        if ((u << 1) == 0) u = 0;
+        keys[own*pitch + row] = u ^ ((u >> 31) ? ~0u : 0x80000000u);
+    }
+}
+
 // Four most-significant-byte passes find the exact kth score. No inter-block
 // ordering assumptions: each block owns a histogram, then one CTA selects.
 // Stripe hot bytes over LDS banks, then reduce locally before choose.
@@ -829,12 +942,13 @@ struct BasicDSA {
     static void select_rows(const float* index, const float* iq, const float* iw,
                             unsigned* keys, unsigned* hist, unsigned* state, int* selected,
                             int first, int rows, hipStream_t s,
-                            bool decode = true) {
+                            bool decode = true, dsa_detail::ScorePlan plan = dsa_detail::score_plan) {
         using namespace dsa_detail;
         const int last = first + rows - 1;
         const int pitch = score_pitch(last);
         if (decode && rows == 1 && last > 16384) {
-            stream_select::score_long<false><<<(last+15)/16,128,0,s>>>(index,iq,iw,keys,nullptr,hist,last);
+            (plan.ready ? stream_select::score_ready<false> : stream_select::score_long<false>)
+                <<<(last+15)/16,128,0,s>>>(index,iq,iw,keys,nullptr,hist,last);
             if (last <= 131072) select_long<2>(keys,last,hist,state,selected,s);
             else if (last <= 262144) select_long<4>(keys,last,hist,state,selected,s);
             // scatter_long scans at most 4*64 preceding CTA counts. Each
@@ -844,7 +958,8 @@ struct BasicDSA {
             return;
         }
         if (rows > 1)
-            score_tiled<<<dim3((rows+3)/4,(pitch+63)/64),256,0,s>>>(index, iq, iw, keys, first, rows, pitch);
+            (plan.tiled ? score_scatter : score_tiled)
+                <<<dim3((rows+3)/4,(pitch+63)/64),256,0,s>>>(index, iq, iw, keys, first, rows, pitch);
         else
             score<<<dim3(rows,pitch/32),256,0,s>>>(index, iq, iw, keys, first);
         if (rows == 1 && last <= 16384) {
