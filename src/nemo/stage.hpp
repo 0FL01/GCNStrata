@@ -135,7 +135,7 @@ struct Stage {
         HIP_OK(hipGetDeviceProperties(&prop,d));
         if (std::string(prop.gcnArchName).substr(0,6)!="gfx906") throw std::runtime_error("expected gfx906");
         stream=batch_stream.open();
-        fork=std::make_unique<Fork>();
+        fork=std::make_unique<Fork>(global);
         r=global.alloc(tile_rows*wide);
         global.scratch=scratch=global.alloc(scratch_words);
         auto* buf=global.alloc(tile_rows*wide);
@@ -166,7 +166,12 @@ struct Stage {
     void select() { HIP_OK(hipSetDevice(device)); }
     ~Stage() {
         (void)hipSetDevice(device);
-        if (tile) (void)hipStreamSynchronize(stream); // also drain failed steps before releasing staging
+        if (fork && fork->separate) {
+            // A launch failure can bypass the join. Drain both consumers
+            // before destroying any block weights or the stage buffers.
+            (void)hipStreamSynchronize(fork->stream);
+            (void)hipStreamSynchronize(stream);
+        } else if (tile) (void)hipStreamSynchronize(stream); // also drain failed steps before releasing staging
     }
     // Pipelined speculation over GDP bank rings (stages 0..2 only).
     static constexpr const char* bad_state="unexpected GDP state";
@@ -231,7 +236,7 @@ struct Stage {
             }
             // Block::step records fork.ready on this stream after the probe
             // copy. finish joins the primary route before flush consumes it.
-            b.run(row,pos+t,count,stream,count==1?fork.get():nullptr,count==1?fused():nullptr);
+            b.run(row,pos+t,count,stream,fork.get(),count==1?fused():nullptr);
             if(n>1 || (late && entry)) flush(row,pending,stream);
             if(late && entry) {
                 route_response<<<count*width/256,256,0,stream>>>(row,route,first_out,b.ffn->write,0.5f);
@@ -240,7 +245,7 @@ struct Stage {
             t=end;
         }
         for(size_t i=1;i<blocks.size();++i)
-            blocks[i]->run(r,pos,n,stream,n==1?fork.get():nullptr,n==1?fused():nullptr);
+            blocks[i]->run(r,pos,n,stream,fork.get(),n==1?fused():nullptr);
         return age;
     }
     void speculate() { for (auto& b:blocks) if (b->gdp) b->gdp->ring_speculate(); }
@@ -346,7 +351,7 @@ struct Stage {
                 if (single) graft->decode(r,*single,*tokens,s);
                 else graft->apply(r,rows,n,s);
             }
-            b->run(r,pos,n,s,n==1 ? fork.get() : nullptr,n==1 ? fused() : nullptr);
+            b->run(r,pos,n,s,fork.get(),n==1 ? fused() : nullptr);
         }
         flush(r,pending,s);
         if (device!=3) move_rows(output,r,size_t(n)*wide,hipMemcpyDeviceToHost,s);
