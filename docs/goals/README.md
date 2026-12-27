@@ -2,6 +2,8 @@
 
 ## Active research
 
+**D17 Pareto — [precision vs Lite](ledger.md#h-nemo-d17-pareto--precision-vs-lite), research only.** `5589376d` is the 97-tensor GGUF runtime (Q8 head), not the separate published 98-tensor D17 RC1. The no-loop controls compile out the entire tail hook with Engram still active. Production selection and rollback remain separate from this branch.
+
 **D16 — HBM2 reclamation on D15 Lite, shipped Dec 25.** [Measurements, rejected variants and lifetime constraints](ledger.md#h-nemo-d16-hbm--preserve-the-d15-graph-and-overlap-change-ownership). Require identical D/J, IDs, draft verdicts, `.005` and explicit unit forecast on all four MI50s. No change to weights, graph, context limit or cache budget.
 
 **D15 — Engram + Hyperloop Lite V1.** [Single-pass graph and pinned inputs](../INSTALL.md#compiled-hyperloop-lite-d15-single-pass-candidate) · [four-MI50 results and limitations](https://github.com/0FL01/strata-mi50-lain/tree/master/artifacts/nemo-d15-20261225) · [deployment status](../OPERATIONS.md#current-production). Keep H5MX1, ordered DSA and Engram `content-v3` together. The release graph predicts a rank-one correction at block 38, not a recurrent second pass. All Nemo graphs use `min_p=0.005` when omitted; record explicit overrides when comparing to D14.
