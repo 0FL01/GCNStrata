@@ -63,20 +63,21 @@ void exchange(Link<N,C>* e,int rank,float* x,hipStream_t s) {
     HIP_OK(hipGetLastError());
 }
 
-// Even/odd G32 from 10355419: each physical lane owns logical 2*l+rank.
-// Preserve all four ascending FMAs and XOR 16,8,4,2. Only XOR1 crosses PCIe.
-constexpr int K=hidden/64;
-__global__ void half_down(const q8i::I* __restrict__ w,const q8i::F* __restrict__ x,float* y) {
-    constexpr int S=width*K;
+// Low-bit G32 from 10355419: each physical lane owns Ways*l+rank.
+// Preserve all four ascending FMAs; only the final log2(Ways) XORs cross PCIe.
+template<int Ways>
+__global__ void striped_down(const q8i::I* __restrict__ w,const q8i::F* __restrict__ x,float* y) {
+    constexpr int K=hidden/(32*Ways), lanes=32/Ways, S=width*K;
+    static_assert(K==4*lanes);
     __shared__ q8i::I a[2*K];
     __shared__ float sc[K];
-    const int i=threadIdx.x,l=i%16,row=blockIdx.x*32+i/16;
+    const int i=threadIdx.x,l=i%lanes,row=blockIdx.x*32+i/lanes;
     q8i::F v=x[i];
     q8i::I lo[4],hi[4];
     __half ds[4];
 #pragma unroll
     for(int p=0;p<4;++p) {
-        const int j=row*K+l+p*16;
+        const int j=row*K+l+p*lanes;
         lo[p]=w[j]; hi[p]=w[S+j]; ds[p]=reinterpret_cast<const __half*>(w+2*S)[j];
     }
     unsigned q; float scale;
@@ -87,22 +88,24 @@ __global__ void half_down(const q8i::I* __restrict__ w,const q8i::F* __restrict_
     float z=0;
 #pragma unroll
     for(int p=0;p<4;++p) {
-        const int j=l+p*16;
+        const int j=l+p*lanes;
         z=q8i::update(lo[p],hi[p],__half2float(ds[p]),a[2*j],a[2*j+1],sc[j],z);
     }
 #pragma unroll
-    for(int d=8;d;d>>=1) z+=__shfl_xor(z,d,64);
+    for(int d=lanes/2;d;d>>=1) z+=__shfl_xor(z,d,64);
     if(!l) y[row]=z;
 }
+template<int Ways>
 const q8i::I* stripe(Layer& l,int rank,bool up) {
     const auto key=l.prefix+(up?"ffn_up_shexp.weight":"ffn_down_shexp.weight");
-    const size_t bytes=size_t(width)*K*sizeof(QBlock);
-    if(!l.model.is_q8(key) || l.model.bytes(key)!=2*bytes) throw std::runtime_error("shared extent");
+    constexpr int local=hidden/Ways;
+    const size_t bytes=size_t(width)*(local/32)*sizeof(QBlock);
+    if(!l.model.is_q8(key) || l.model.bytes(key)!=Ways*bytes) throw std::runtime_error("shared extent");
     auto* src=static_cast<const unsigned char*>(l.model.data(key));
     std::vector<unsigned char> plain(bytes);
     const size_t stride=sizeof(QBlock)*(up?width:1);
-    for(size_t j=0;j<bytes;j+=stride) std::memcpy(plain.data()+j,src+2*j+rank*stride,stride);
-    auto buf=q8i::convert(plain.data(),bytes,up?width:hidden/2,up?hidden/2:width);
+    for(size_t j=0;j<bytes;j+=stride) std::memcpy(plain.data()+j,src+Ways*j+rank*stride,stride);
+    auto buf=q8i::convert(plain.data(),bytes,up?width:local,up?local:width);
     auto* p=static_cast<q8i::I*>(l.reserve(bytes));
     HIP_OK(hipMemcpy(p,buf.data(),bytes,hipMemcpyHostToDevice));
     return p;
@@ -138,7 +141,7 @@ struct Shard {
     const q8i::I *up=nullptr,*down=nullptr;
     void load(Block& b,int rank) {
         w=span_probe::slice(b.l,rank*H,H);
-        if(b.moe) { up=stripe(b.l,rank,true); down=stripe(b.l,rank,false); }
+        if(b.moe) { up=stripe<2>(b.l,rank,true); down=stripe<2>(b.l,rank,false); }
     }
     void step(Block& b,int rank,float* r,Pending& p,Fork& f,hipStream_t s,Edge* e) {
         auto& g=*b.gdp;
@@ -159,28 +162,28 @@ struct Shard {
         pending_norm(r,p,b.ffn->read,b.ffn->gain,b.x,nullptr,nullptr,nullptr,s);
         auto* h=b.moe->shared_h;
         q8i::launch_prefetch<96,4,3,mx::Activated>(up,b.x,h,hidden/2,s);
-        half_down<<<width/32,512,0,s>>>(down,reinterpret_cast<const q8i::F*>(h),b.y);
+        striped_down<2><<<width/32,512,0,s>>>(down,reinterpret_cast<const q8i::F*>(h),b.y);
         exchange<true>(&e->shared,rank,b.y,s);
         HIP_OK(hipStreamWaitEvent(s,f.done,0));
         p={b.y,b.moe->routed,b.ffn->write,b.ffn->retain};
     }
 };
 
-struct Rank {
+template<class EdgeType,class ShardType> struct SpanRank {
     int device;
     hipStream_t stream;
     Fork fork;
     Layer pool;
     float* r;
-    Edge* mail;
+    EdgeType* mail;
     std::array<std::unique_ptr<Block>,layers> blocks;
-    Shard shards[layers];
+    ShardType shards[layers];
     // Caller selects the device before Fork construction.
-    Rank(Model& model,int d,int rank,Edge* host):device(d),pool(model,"",1) {
+    SpanRank(Model& model,int d,int rank,EdgeType* host):device(d),pool(model,"",1) {
         HIP_OK(hipStreamCreateWithFlags(&stream,hipStreamNonBlocking));
         void* mapped=nullptr;
         HIP_OK(hipHostGetDevicePointer(&mapped,host,0));
-        mail=static_cast<Edge*>(mapped);
+        mail=static_cast<EdgeType*>(mapped);
         r=pool.alloc(frames*wide);
         auto* scratch=pool.alloc(scratch_words);
         auto* buf=pool.alloc(3*tile_rows*width);
@@ -190,7 +193,7 @@ struct Rank {
         }
         HIP_OK(hipDeviceSynchronize());
     }
-    ~Rank() { (void)hipSetDevice(device); (void)hipStreamDestroy(stream); }
+    ~SpanRank() { (void)hipSetDevice(device); (void)hipStreamDestroy(stream); }
     void prepare(const std::vector<float>& input) {
         HIP_OK(hipSetDevice(device));
         for(auto& b:blocks) span_probe::reset(b->l);
@@ -198,6 +201,7 @@ struct Rank {
         HIP_OK(hipDeviceSynchronize());
     }
 };
+using Rank=SpanRank<Edge,Shard>;
 using Image=span_probe::Words;
 // Final hidden of ALL frames and the last gated/route intermediates on
 // BOTH replicas. This also catches a damaged exchange masked by later Q8.
