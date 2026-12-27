@@ -60,7 +60,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
     const bool branch=line && defer && baton.on && graft && prefix.masked && !draft_head->foreign &&
                       draft_head->inlex[id] && id>=1000 && pos+3<ctx && pos+1<long_gate;
     const bool recheck=check_next && (pos>=long_gate || branch);
-    const bool need_gap=pos+1>=long_gate || branch;
+    const bool need_gap=pos+1>=long_gate || (branch && line!=3);
     const float threshold=branch ? 1.f : cutoff;
     // A provisional miss keeps every proposal until its certificate.
     const bool fresh=confirm && !hit;
@@ -394,7 +394,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
             // Single-token MTP has private buffers; no batch workspace is used.
             if (!overlap_reads && !behind && !wait([&]{return done>0;})) return;
             // Restart picks run on GPUs 0 and 3, off the target token's path.
-            const bool duel=branch && restart_pick()==lexical::Pick::masked;
+            const bool duel=branch && line!=2 && restart_pick()==lexical::Pick::masked;
             draft_head->pair=hint_b>=0 || duel;
             const int g=draft_head->forecast(draft->predict(previous,id,pos-1,restart_pick()),hint_b,true);
             draft_head->pair=false;

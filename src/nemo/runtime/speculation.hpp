@@ -20,10 +20,13 @@ struct SpeculativeSlots : DraftProposal {
                   architecture::graph.blocks[cuts[1]+1].mixer==architecture::Mixer::GDP);
     static constexpr int long_gate=80000;
     static constexpr float cutoff=1.5f;
-    const bool line=[] {
-        const char* v=std::getenv("NEMO_D19_LINE");
-        return v && v[0]=='1' && !v[1];
-    }();
+    static int line_mode() {
+        const char* p=std::getenv("NEMO_D19_LINE");
+        if (!p) return 0;
+        if (p[0]<'0' || p[0]>'3' || p[1]) throw std::runtime_error("invalid LINE mode");
+        return p[0]-'0';
+    }
+    const int line=line_mode(); // 1 both, 2 chained-refresh only, 3 fresh runner only
     long forks=0, fork_hits=0, fork_kept=0, leads=0, resumed=0, seeds=0, seed_hits=0;
     const bool pipe3=split_head && use_mtp;
     const bool time_chain=std::getenv("NEMO_CHAIN_TIMES")!=nullptr;
