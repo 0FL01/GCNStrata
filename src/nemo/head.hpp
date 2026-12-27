@@ -8,16 +8,36 @@ __global__ void __launch_bounds__(256) indexed(const Pair* q, const uint32_t* d,
         const Inputs* x, float* y, const uint16_t* order) {
     stream_four_rows<width/8,true>(q,d,x,y,blockIdx.x*16,order);
 }
+#include "vocab.hpp"
 struct View {
     const Pair* q=nullptr;
     const uint32_t* scales=nullptr;
     const uint16_t* order=nullptr;
-    void run(const float* x,float* y,int n,hipStream_t stream) const {
+    void run(const float* x,float* y,int n,hipStream_t stream,int mode=0) const {
         auto* a=reinterpret_cast<const Inputs*>(x);
-        if(order) indexed<<<n/16,256,0,stream>>>(q,scales,a,y,order);
+        if (mode && n%128==0) {
+            if (mode==1) {
+                if (order) resident<false,true><<<n/64,256,0,stream>>>(q,scales,a,y,order);
+                else resident<false,false><<<n/64,256,0,stream>>>(q,scales,a,y,nullptr);
+            } else {
+                if (order) resident<true,true><<<n/128,512,0,stream>>>(q,scales,a,y,order);
+                else resident<true,false><<<n/128,512,0,stream>>>(q,scales,a,y,nullptr);
+            }
+        } else if(order) indexed<<<n/16,256,0,stream>>>(q,scales,a,y,order);
         else streamed<width/8><<<n/16,256,0,stream>>>(q,scales,a,y);
     }
 };
+inline View direct(const void* w,int n) {
+    const auto* q=static_cast<const Pair*>(w);
+    return {q,scale_tail(q,n,width/8),nullptr};
+}
+inline int mode(const char* name) {
+    const char* value=std::getenv(name);
+    if (!value || !std::strcmp(value,"0")) return 0;
+    if (!std::strcmp(value,"1")) return 1;
+    if (!std::strcmp(value,"2")) return 2;
+    throw std::runtime_error(std::string(name)+" must be 0, 1 or 2");
+}
 } // namespace lex_detail
 
 // One read-only quarter of output.weight per GPU. Only 12 KiB of input and
@@ -25,6 +45,7 @@ struct View {
 // stays local: neither the arithmetic nor the finite/tie policy changes.
 // Do not start a new target projection until the current scores are consumed.
 struct SplitHead {
+    const int projection=lex_detail::mode("NEMO_D18_VOCAB");
     static constexpr int rows=vocab/4;
     static_assert(vocab % 4 == 0 && rows % 1024 == 0 && width % 32 == 0);
     struct Part {
@@ -86,6 +107,7 @@ struct SplitHead {
                 p.w=pool.reserve(bytes);
                 HIP_OK(hipMemcpy(p.w,raw+d*bytes,bytes,hipMemcpyHostToDevice));
                 repack_plane(p.w,bytes,width,rows);
+                if (projection) p.full=lex_detail::direct(p.w,rows);
             }
             p.input=pool.alloc(width);
             p.scores=pool.alloc(rows);
@@ -196,7 +218,7 @@ struct SplitHead {
             HIP_OK(hipSetDevice(d));
             auto& p=part[d];
             HIP_OK(hipMemcpyAsync(p.input,hidden,width*4,hipMemcpyHostToDevice,p.stream));
-            if (p.full.q) p.full.run(p.input,p.scores,rows,p.stream);
+            if (p.full.q) p.full.run(p.input,p.scores,rows,p.stream,projection);
             else q8_plane(p.w,p.input,p.scores,width,rows,p.stream);
             HIP_OK(hipGetLastError());
         }
@@ -291,6 +313,7 @@ template<int Size> __global__ void finish_pair(const float* raw,const Best* part
 }
 }
 struct DraftHead {
+    const int projection=lex_detail::mode("NEMO_D18_DRAFT_VOCAB");
     // Only the proposal changes; target sampling still consumes the original
     // seed once. The B uniform is for pos+1, the C uniform for pos+2.
     int runner=-1;
@@ -399,8 +422,9 @@ struct DraftHead {
             HIP_OK(hipSetDevice(device[at]));
             float* scores=moved ? extra[i].scores : part[i].scores;
             if (!moved) HIP_OK(hipMemcpyAsync(p.input,pinned,width*4,hipMemcpyHostToDevice,p.stream));
-            if (moved) q8_plane(extra[i].w,p.input,scores,width,n,p.stream);
-            else (full ? p.full : p.hot).run(p.input,scores,n,p.stream);
+            if (moved && projection) lex_detail::direct(extra[i].w,n).run(p.input,scores,n,p.stream,projection);
+            else if (moved) q8_plane(extra[i].w,p.input,scores,width,n,p.stream);
+            else (full ? p.full : p.hot).run(p.input,scores,n,p.stream,projection);
         }
         // Match SplitHead: issue every shard's weight read before queuing
         // reductions and host receipts. Moved quarters share a host stream.
