@@ -192,15 +192,10 @@ __global__ void select_experts(const float* logits, const float* bias, int* ids,
                       weights + blockIdx.x * picks, threadIdx.x);
 }
 
-// Single-token router: one wave per expert exactly as gate_logits,
-// four experts per CTA; the last CTA to finish selects the experts.
 template<bool Bf16>
-__global__ void __launch_bounds__(256)
-route_raw(const float* __restrict__ gate, const float* __restrict__ x, float* logits,
-          const float* __restrict__ bias, int* ids, float* weights, unsigned* counter) {
+__device__ __forceinline__ void gate_four(const float* gate, const float* x, float* logits, int base) {
     using gate_detail::Quad;
-    __shared__ bool last;
-    const int t = threadIdx.x, lane = t & 63, expert = blockIdx.x * 4 + (t >> 6);
+    const int t = threadIdx.x, lane = t & 63, expert = base + (t >> 6);
     const float* w = gate + (Bf16 ? expert * embed / 2 : expert * embed);
     const auto* v = reinterpret_cast<const Quad*>(x);
     Quad a = {}, b = {};
@@ -216,6 +211,30 @@ route_raw(const float* __restrict__ gate, const float* __restrict__ x, float* lo
     }
     float result = gate_detail::reduce_quads(a + b);
     if (!lane) logits[expert] = result;
+}
+
+// Four gate CTAs and three compression CTAs per strip. Neither result
+// depends on the other. The dispatch boundary publishes both, so there is
+// no last-CTA counter, agent fence or coherent gather in the packet path.
+constexpr int route_strips = experts / 16;
+static_assert(route_strips*16 == experts && route_strips*24 == latent);
+__global__ void __launch_bounds__(256)
+route_panels(const float* gate, const float* x, float* logits, const void* compress, float* z) {
+    const int strip = blockIdx.x / 7, part = blockIdx.x % 7;
+    if (part < 4) gate_four<true>(gate, x, logits, strip*16 + part*4);
+    else q8i::panel_rows<1,embed/32,4,true>(static_cast<const q8i::I*>(compress),
+        reinterpret_cast<const q8i::F*>(x), z, latent, 1, strip*24 + (part-4)*8);
+}
+
+// Single-token router: one wave per expert exactly as gate_logits,
+// four experts per CTA; the last CTA to finish selects the experts.
+template<bool Bf16>
+__global__ void __launch_bounds__(256)
+route_raw(const float* __restrict__ gate, const float* __restrict__ x, float* logits,
+          const float* __restrict__ bias, int* ids, float* weights, unsigned* counter) {
+    __shared__ bool last;
+    const int t = threadIdx.x;
+    gate_four<Bf16>(gate, x, logits, blockIdx.x*4);
     __threadfence();
     __syncthreads();
     if (!t) last = atomicAdd(counter, 1u) == gridDim.x - 1;
@@ -285,8 +304,7 @@ template<int Blocks> struct ActivationRow {
 };
 
 template<int Blocks>
-__global__ void pack(const float* x, Packed* dst) {
-    int i = blockIdx.x * 64 + threadIdx.x;
+__device__ __forceinline__ void pack_at(const float* x, Packed* dst, int i) {
     float v = x[i], m = fabsf(v);
 #pragma unroll
     for (int d = 16; d; d >>= 1) m = fmaxf(m, __shfl_xor(m, d, 64));
@@ -311,6 +329,27 @@ __global__ void pack(const float* x, Packed* dst) {
         reinterpret_cast<unsigned*>(&row.digit[half+2][col])[word] = b;
     }
     if (!(i & 31)) row.scale[col] = m / (127.f * 254.f);
+}
+
+template<int Blocks>
+__global__ void pack(const float* x, Packed* dst) {
+    pack_at<Blocks>(x, dst, blockIdx.x * 64 + threadIdx.x);
+}
+
+// Start the longer selection wave first. All other waves retain the
+// original two G32 groups, and write disjoint packed columns.
+__global__ void route_select_pack(const float* logits, const float* bias, int* ids, float* weights,
+                                  const float* z, Packed* packed) {
+    if (!blockIdx.x) select_row<false>(logits, bias, ids, weights, threadIdx.x);
+    else pack_at<latent/32>(z, packed, (blockIdx.x-1)*64 + threadIdx.x);
+}
+
+void route_packet(const float* gate, const float* x, float* logits, const void* compress, float* z,
+                  const float* bias, int* ids, float* weights, Packed* packed, hipStream_t s) {
+    route_panels<<<route_strips*7,256,0,s>>>(gate, x, logits, compress, z);
+    HIP_OK(hipGetLastError());
+    route_select_pack<<<1+latent/64,64,0,s>>>(logits, bias, ids, weights, z, packed);
+    HIP_OK(hipGetLastError());
 }
 
 template<int Blocks>
@@ -480,10 +519,8 @@ __global__ void project_rows(const Words* __restrict__ bank, const int* __restri
 
 #include "mx_planes.hpp"
 
-void project_pair(const MxBank& up, const MxBank& down, const int* ids, const float* z,
-                  Packed* p, float* h, float* rows, int n, hipStream_t s) {
-    pack<latent/32><<<n*latent/64, 64, 0, s>>>(z, p);
-    HIP_OK(hipGetLastError());
+void project_packed(const MxBank& up, const MxBank& down, const int* ids,
+                    Packed* p, float* h, float* rows, int n, hipStream_t s) {
     if (up.raw) launch_planes<true>(up, ids, p, h, n, s);
     else if (n == 1) {
         mx_single::project_rows<true><<<dim3(hidden/mx_single::tile<true>, picks), mx_single::threads<true>, 0, s>>>(
@@ -502,6 +539,13 @@ void project_pair(const MxBank& up, const MxBank& down, const int* ids, const fl
         project<false><<<dim3(latent/2, picks, n), 128, 0, s>>>(down.data, ids, p, rows);
     }
     HIP_OK(hipGetLastError());
+}
+
+void project_pair(const MxBank& up, const MxBank& down, const int* ids, const float* z,
+                  Packed* p, float* h, float* rows, int n, hipStream_t s) {
+    pack<latent/32><<<n*latent/64, 64, 0, s>>>(z, p);
+    HIP_OK(hipGetLastError());
+    project_packed(up, down, ids, p, h, rows, n, s);
 }
 
 __global__ void mix_norm(const float* rows, const float* weights, const float* norm, float* out) {
@@ -576,7 +620,7 @@ struct Dense {
 };
 
 struct MoE {
-    bool gate_bf16 = false;
+    bool gate_bf16 = false, packet = false;
     // Raw router rows as BF16 high halves when every low half is zero.
     static const float* load_gate(Layer& l, bool& bf16) {
         const auto key = l.prefix + "ffn_gate_inp.weight";
@@ -606,6 +650,8 @@ struct MoE {
         using namespace moe_detail;
         scratch = reinterpret_cast<BatchScratch*>(l.workspace(sizeof(BatchScratch)/sizeof(float)));
         gate = load_gate(l, gate_bf16);
+        const char* fuse = std::getenv("NEMO_D19_FUSE");
+        packet = mi50_plan() && gate_bf16 && fuse && std::string_view(fuse) == "1";
         bias = static_cast<const float*>(l.get("ffn_exp_probs_b"));
         norm = static_cast<const float*>(l.get("moe_up_norm.weight"));
         compress = l.get("moe_down_proj.weight");
@@ -667,11 +713,16 @@ struct MoE {
 
     void route(const float* normalized_shortcut, hipStream_t s, hipEvent_t done=nullptr) {
         using namespace moe_detail;
-        // Router and expert selection in one launch.
-        (gate_bf16 ? route_raw<true> : route_raw<false>)<<<experts/4, 256, 0, s>>>(gate, normalized_shortcut, logits, bias, ids, weights, counter);
-        HIP_OK(hipGetLastError());
-        q8(compress, normalized_shortcut, z, embed, latent, s);
-        project_pair(up, down, ids, z, packed, h, rows, 1, s);
+        if (done && packet) {
+            route_packet(gate, normalized_shortcut, logits, compress, z, bias, ids, weights, packed, s);
+            project_packed(up, down, ids, packed, h, rows, 1, s);
+        } else {
+            // Router and expert selection in one launch.
+            (gate_bf16 ? route_raw<true> : route_raw<false>)<<<experts/4, 256, 0, s>>>(gate, normalized_shortcut, logits, bias, ids, weights, counter);
+            HIP_OK(hipGetLastError());
+            q8(compress, normalized_shortcut, z, embed, latent, s);
+            project_pair(up, down, ids, z, packed, h, rows, 1, s);
+        }
         mix_norm<<<1, 256, 0, s>>>(rows, weights, norm, z);
         HIP_OK(hipGetLastError());
         if (done) {

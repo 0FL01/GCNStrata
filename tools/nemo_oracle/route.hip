@@ -190,6 +190,15 @@ void probe() {
     Result a, b;
     std::mt19937 rng(906);
     auto sample = [&] { return (int(rng() >> 8)-8388608)/3700001.f; };
+    std::vector<nemo::QBlock> raw(latent*embed/32);
+    std::mt19937 qrand(17);
+    for (auto& block : raw) {
+        block.d = __float2half((qrand()%32)/4096.f);
+        for (auto& v : block.q) v = int(qrand()%255)-127;
+    }
+    auto panels = nemo::q8i::convert(raw.data(), raw.size()*sizeof(raw[0]), embed, latent);
+    auto compress = device<Byte>(panels.size());
+    HIP_OK(hipMemcpy(compress.get(), panels.data(), panels.size(), hipMemcpyHostToDevice));
     for (int test = 0; test < 10; ++test) {
         auto& in = *host;
         for (auto& v : in.gate) v = test < 2 ? 0.f : sample()/64;
@@ -241,6 +250,21 @@ void probe() {
         same("fused ids", a.ids, fused.ids);
         same("fused weights", a.weights, fused.weights);
         packed_equal<latent/32,1>(a.packed, b.packed);
+        HIP_OK(hipMemset(g, 0xfe, sizeof(Result)));
+        nemo::q8(compress.get(), d->x, r->mixed, embed, latent, nullptr);
+        pack<latent/32><<<latent/64,64>>>(r->mixed, r->packed);
+        HIP_OK(hipGetLastError());
+        route_packet(reinterpret_cast<const float*>(d->compact), d->x, g->logits, compress.get(),
+                     g->mixed, d->bias, g->ids, g->weights, g->packed, nullptr);
+        HIP_OK(hipMemcpy(&a, r, sizeof(a), hipMemcpyDeviceToHost));
+        HIP_OK(hipMemcpy(&b, g, sizeof(b), hipMemcpyDeviceToHost));
+        same("packet logits", fused.logits, b.logits);
+        same("packet ids", fused.ids, b.ids);
+        same("packet weights", fused.weights, b.weights);
+        same("packet latent", a.mixed, b.mixed);
+        if (std::memcmp(a.packed, b.packed, latent/32*sizeof(Packed)))
+            throw std::runtime_error("packet latent pack mismatch");
+        prior::pack_raw<<<1,latent/32>>>(d->z, r->packed);
         prior::project_raw<true><<<dim3(hidden/16,picks),128>>>(up.raw.get(), r->ids, r->packed, r->h);
         prior::pack_raw<<<picks,hidden/32>>>(r->h, r->packed);
         prior::project_raw<false><<<dim3(latent/2,picks),128>>>(down.raw.get(), r->ids, r->packed, r->rows);
