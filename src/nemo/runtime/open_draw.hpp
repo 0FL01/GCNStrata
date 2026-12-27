@@ -18,6 +18,7 @@ inline int Session::guess(double temp,double p,int k,uint64_t seed,double min_p)
 // once, on the exact ID, after its draft verdict has been counted.
 template<class Reply>
 int Session::decode_open(int id,uint64_t seed,Reply reply) {
+    if (helix_ready(id)) return helix_open(id,seed,reply);
     const int tentative_before=tentative;
     const bool offered=tentative>=0, hit=offered && tentative==id;
     int exact=-1;
@@ -74,4 +75,73 @@ inline void Session::restore_primary(int id) {
     auto path=stage.graft ? committed_suffix() : engram::Context{};
     stage.step(&id,int(tokens.size()),1,nullptr,baton.edge(0),true,0,nullptr,stage.graft ? &path : nullptr);
     stage.settle();
+}
+
+// Helix takes masked text drawn under the deferred .005 policy. Its lanes
+// never read Engram rows, and its drafts always use the lexical half.
+inline bool Session::helix_ready(int id) {
+    if (!helix || !defer || id<Helix::first_text || draft_head->foreign || !draft_head->inlex[id]) return false;
+    const int pos=int(tokens.size());
+    if (pos<2 || pos+4>=std::min(ctx,int(long_gate))) return false;
+    return committed_suffix().masked;
+}
+
+// decode_open for the Helix pipeline. The provisional ID is one more
+// speculative lane; the certificate renames its banks or drops them all.
+template<class Reply>
+int Session::helix_open(int id,uint64_t seed,Reply reply) {
+    auto& h=*helix;
+    const auto start=Helix::Clock::now();
+    const int pos=int(tokens.size());
+    const auto prefix=committed_suffix();
+    const int proposed=tentative;
+    const bool entering=!h.live;
+    if (entering) {
+        resolve(pos,false,false); // ordinary Pipe3 lanes end here
+        h.begin(pos);
+    }
+    const auto choice=h.choose(id,pos,prefix,previous);
+    auto surface=[&] { if (h.failed) helix_land(); }; // throws the first worker error
+    surface();
+    const bool offered=entering ? proposed>=0 : choice.offered;
+    const bool hit=entering ? proposed==id : choice.hit;
+    int exact=cold->certify(id,seed);
+    if (exact<0) exact=sample(1,1,0,seed,ColdHead::min_p); // projects the full vocabulary
+    if (exact!=id) {
+        ++cold->rejected;
+        ++h.rejected;
+        helix_land();
+        if (offered) draft->observe(!hit && proposed==exact);
+        reply(exact);
+        decode(exact,true);
+        return exact;
+    }
+    h.certify();
+    if (offered) draft->observe(hit);
+    reply(id);
+    if (!h.approach(choice.hit)) surface();
+    // Queue the head on this lane instead of the single Pipe3 row. The baton
+    // belongs to this thread, and no other lane uses the slot of current.
+    const int slot=h.current->slot;
+    const float* hidden=h.edge(slot,3);
+    int winner=-1;
+    {
+        struct Lend {
+            hipEvent_t &a,&b;
+            Lend(hipEvent_t& x,hipEvent_t& y): a(x),b(y) { std::swap(a,b); }
+            ~Lend() { std::swap(a,b); }
+        } lend(baton.landed[3],h.landed[slot][3]);
+        winner=cold->project(hidden,reinterpret_cast<top_detail::Best*>(cdf_host),baton);
+        baton.settle(3);
+    }
+    if (winner<0) winner=split->project_host(hidden); // special value: S3 has landed
+    std::copy_n(hidden,width,previous+width);
+    commit(&id,1,winner);
+    surface();
+    tentative=h.proposal(); // cold->draw guards a primary outside the fast rows
+    observed=false;
+    const int kind=choice.hit ? 0 : choice.side ? 1 : 2;
+    ++h.count[kind];
+    h.price[kind]+=std::chrono::duration<double,std::milli>(Helix::Clock::now()-start).count();
+    return id;
 }

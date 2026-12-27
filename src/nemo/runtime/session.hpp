@@ -1,6 +1,7 @@
 #pragma once
 #include <atomic>
 #include <functional>
+#include <sys/prctl.h>
 #include "../graph.hpp"
 #include "semantic_copy.hpp"
 #include <fstream>
@@ -9,6 +10,7 @@ namespace nemo {
 using Tokens = std::vector<int>;
 #include "../state/checkpoint.hpp"
 #include "speculation.hpp"
+#include "helix.hpp"
 // Lab-only, in-process SHA-256 via Linux AF_ALG. No files or raw state IPC.
 const bool state_test=[] {
     const char* p=std::getenv("NEMO_STATE_TEST");
@@ -78,6 +80,16 @@ struct Session : CommittedState, SpeculativeSlots {
     int guess(double temp,double p,int k,uint64_t seed,double min_p);
     template<class Reply> int decode_open(int id,uint64_t seed,Reply reply);
     void restore_primary(int id);
+    // NEMO_D19_HELIX=1: masked .005 draws below long_gate run on their own
+    // pipeline. Everything else lands it first and sees ordinary Pipe3 state.
+    std::unique_ptr<Helix> helix; // borrows stages, split, draft and baton
+    bool helix_ready(int id);
+    template<class Reply> int helix_open(int id,uint64_t seed,Reply reply);
+    void helix_land() {
+        if (!helix || !helix->live) return;
+        reset_proposal();
+        helix->stop(int(tokens.size())); // rethrows a failed worker
+    }
     top_detail::Best* top_buffer=nullptr;
     // Tool-call arguments are where agent clients re-serialize the model's
     // output (compact JSON). The first [ARGS] of a reply gets a checkpoint so
@@ -127,8 +139,11 @@ struct Session : CommittedState, SpeculativeSlots {
             owner.select();
             if (!trace) draft->mtp.work=draft->layer.alloc(tile_rows*3*width);
         }
+        const bool spiral=Helix::wanted();
+        if (spiral && !(overlap && split && draft_head && profile==Profile::Off)) throw std::runtime_error(helix_bad_path);
         // A provisional restart needs a spare stage-0 bank beside B and C.
-        if (pipe3) for (int d=0;d<3;++d) stages[d]->ring_init(!d && overlap ? 4 : 3);
+        if (pipe3) for (int d=0;d<3+int(spiral);++d)
+            stages[d]->ring_init(spiral ? Helix::banks(d) : !d && overlap ? 4 : 3);
         if (pipe3 && mi50_plan()) {
             std::array<Baton::Streams,4> streams;
             for (int d=0;d<4;++d)
@@ -136,6 +151,12 @@ struct Session : CommittedState, SpeculativeSlots {
             baton.open(streams);
         }
         if (overlap) cold=std::make_unique<ColdHead>(*stages[ColdHead::owner],*split);
+        if (spiral) {
+            if (!baton.on) throw std::runtime_error(helix_bad_path);
+            // Only positions below long_gate: the second MTP KV stays small.
+            helix=std::make_unique<Helix>(m,std::min(ctx,int(long_gate)+128),stages,*split,*draft_head,*draft,baton);
+            stages[0]->rotate=true;
+        }
         if(profile!=Profile::Off) configure_depth(m.think);
         if (!split) {
             stages[3]->select();
@@ -150,6 +171,8 @@ struct Session : CommittedState, SpeculativeSlots {
         if (draft || state_test) previous=pinned+3*batch*wide;
     }
     ~Session() {
+        if (helix && time_chain) helix->report();
+        helix.reset(); // joins its threads while every stream still exists
         // An engine error can unwind with copies and kernels still queued.
         // Paired drafts borrow stage 0's streams, so destroying Lookahead's own
         // stream does not drain them. Fence every GPU before the pinned edges
@@ -244,6 +267,8 @@ struct Session : CommittedState, SpeculativeSlots {
     size_t lead_issues=0, lead_used=0, lead_drop=0;
     std::array<int,3*tile_rows> predicted;
     void discard() {
+        helix_land();
+        if (helix) helix->forget(); // GPU 0 MTP rows may be replaced next
         if (lead) { lead=0; ++lead_drop; }
         if (semantic) semantic->discard();
         suffix={}; suffix_prefix=0;
@@ -308,6 +333,8 @@ struct Session : CommittedState, SpeculativeSlots {
                 if (id>=0) (void)decode_open(id,seed,[](int){});
                 else decode(sample(1,1,0,seed,ColdHead::min_p),true);
             }
+            helix_land(); // drafts read the lexical window restored below
+            if (helix) helix->reset_counts();
             defer=false;
             // Observed before the counter reset, not a feature flag. Never
             // log IDs or application traffic, even in a diagnostic build.

@@ -363,7 +363,7 @@ struct DraftHead {
     std::vector<int> mini_ids;
     lex_detail::View mini[2];
     size_t mini_calls=0;
-    bool compact=false, team=false;
+    bool compact=false, team=false, helix_pick=false;
 
     // Only the proposal changes; target sampling still consumes the original
     // seed once. The B uniform is for pos+1, the C uniform for pos+2.
@@ -526,7 +526,9 @@ struct DraftHead {
         HIP_OK(hipStreamSynchronize(source));
         const bool restart=pick!=nemo::lexical::Pick::steady;
         const bool joined=pick==nemo::lexical::Pick::masked;
-        const bool full=restart || foreign>0;
+        // A compact draft issued by Helix always has a lexical parent.
+        // Never consult the live window while its owner commits that row.
+        const bool full=restart || (!helix_pick && foreign>0);
         if (compact) {
             if (full || mini_ids.empty()) throw std::runtime_error("mini eligibility");
             for (int h:{1,0}) {

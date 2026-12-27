@@ -1,6 +1,7 @@
 #pragma once
 // ids contains count + following rows. Only the first count may be published.
 inline void Session::forward(const int* ids, int count, int following) {
+    helix_land();
     static const bool stage_stats=std::getenv("NEMO_STAGE_STATS");
     const int step=tile_step(count);
     int extend=0;

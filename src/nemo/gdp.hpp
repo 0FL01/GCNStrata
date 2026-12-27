@@ -242,14 +242,15 @@ struct GDPRecurrence {
     // trial holds a verified-token pass whose ID awaits its certificate, held
     // is the bank a provisional commit replaced. Neither is ever overwritten.
     static constexpr const char* ring_error = "GDP bank ring exhausted";
-    float *bank_history[4] = {}, *bank_matrix[4] = {};
+    static constexpr int max_banks = 6; // Helix; ring_init allocates only what a stage uses
+    float *bank_history[max_banks] = {}, *bank_matrix[max_banks] = {};
     int committed = 0, trial = -1, held = -1;
     std::deque<int> spec;
     float *read_history = nullptr, *read_matrix = nullptr;
     int ring_free() const {
         int w = 0;
         while (w == committed || w == held || w == trial || std::find(spec.begin(), spec.end(), w) != spec.end()) ++w;
-        if (w >= 4 || !bank_history[w]) throw std::runtime_error(ring_error);
+        if (w >= max_banks || !bank_history[w]) throw std::runtime_error(ring_error);
         return w;
     }
     void ring_open(int r, int w) {

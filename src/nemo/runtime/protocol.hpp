@@ -77,6 +77,8 @@ void serve(Session& session) {
     CommandInput input(STDIN_FILENO);
     while (input.line(line,[&]{ram.maintain();})) {
         std::istringstream in(line); std::string cmd; in>>cmd;
+        // Only a draw may find lanes of the previous one still in flight.
+        if (cmd!="S") session.helix_land();
         if (cmd=="Q" && end(in)) break;
         if (cmd=="E" && end(in)) {
             if (auto& lookup=session.stages[0]->graft) {
