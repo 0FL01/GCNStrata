@@ -153,6 +153,8 @@ struct Stage {
             if(!std::getenv("NEMO_ENGRAM") || !mi50_plan() || trace)
                 throw std::runtime_error("Hyperloop requires MI50 Engram");
             tail=std::make_unique<Tail>(global);
+            for (auto& b:blocks) if (b->idx>=Tail::first && b->dense)
+                b->dense->end.init(b->l,b->dense->down);
 #endif
             read=wide_read(global,"output_wide_read.weight"); gain=global.f32("output_norm.weight");
             hidden=global.alloc(tile_rows*width);

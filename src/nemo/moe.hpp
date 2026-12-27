@@ -553,7 +553,10 @@ static_assert(sizeof(BatchScratch) <= scratch_words * sizeof(float));
 #include "mx_batch.hpp"
 } // namespace moe_detail
 
+#include "end_down.hpp"
+
 struct Dense {
+    end_down::Replica end;
     const void *up, *down;
     float *h, *batch_h;
     explicit Dense(Layer& l) : up(l.get("ffn_up.weight")), down(l.get("ffn_down.weight")),
@@ -571,7 +574,8 @@ struct Dense {
     void run(const float* normalized_ffn, float* y, hipStream_t s) {
         using namespace moe_detail;
         activated_up(up, normalized_ffn, h, embed, dense, s);
-        q8(down, h, y, dense, embed, s);
+        if (end.weights) end.run(h,y,s);
+        else q8(down, h, y, dense, embed, s);
     }
 };
 
