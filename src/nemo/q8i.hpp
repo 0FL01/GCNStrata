@@ -319,10 +319,11 @@ batch(const I* __restrict__ w, const I* __restrict__ a, float* __restrict__ y, i
     batch_tile<Full, Blocked>(w, a, y, B, M, n, (stripe + blockIdx.x) * tile_outputs);
 }
 
-inline bool fused_prefill(int n) {
+template<bool GDP>
+inline bool bulk_prefill(int n) {
     if (n < 64 || n > tile_rows || n % batch_tokens) return false;
     static const bool enabled = [] {
-        const char* p = std::getenv("NEMO_D19_FUSED");
+        const char* p = std::getenv(GDP ? "NEMO_D19_FUSED" : "NEMO_D19_STRIPES");
         return p && p[0] == '1' && !p[1];
     }();
     return enabled;
@@ -403,7 +404,7 @@ bool project_out(const void* w, const float* x, float* y, int in, int out, hipSt
     return false;
 }
 
-void project(const void* w, const float* x, float* y, int in, int out, int n, hipStream_t s) {
+void project(const void* w, const float* x, float* y, int in, int out, int n, hipStream_t s, bool allow_stripes = false) {
     const int B = in / 32;
     if (n == 1) {
         if (B == 96 && out == 4096) return launch_prefetch<96, 4, 3>(w, x, y, out, s);
@@ -440,7 +441,7 @@ void project(const void* w, const float* x, float* y, int in, int out, int n, hi
         // advancing in z. At B=96 a stripe is 816 KiB of weights and
         // the complete 256-token input is 864 KiB. Keep the 16x16 CTA.
         const int rows = B <= 192 ? 256 : 128;
-        if (B % 32 == 0 && out % rows == 0 && fused_prefill(n)) {
+        if (allow_stripes && B % 32 == 0 && out % rows == 0 && bulk_prefill<false>(n)) {
             batch<true, true><<<dim3(rows / tile_outputs, n / batch_tokens, out / rows), batch_threads, 0, s>>>(
                 static_cast<const I*>(w), reinterpret_cast<const I*>(a), y, B, out, n);
             return;

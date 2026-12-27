@@ -369,22 +369,24 @@ struct GDP : GDPRecurrence {
         float* d = prepared + n * channels;
         float* b = d + n * heads;
         float* g = b + n * steps * heads;
-        if (q8i::fused_prefill(n)) {
+        if (q8i::bulk_prefill<true>(n)) {
+            constexpr int blocks = 3072 / 32;
             unsigned* a = q8i::workspace(s);
-            q8i::encode<<<n * 96 / 16, 128, 0, s>>>(reinterpret_cast<const q8i::F*>(x), a, n * 96);
+            q8i::encode<<<n * blocks / 16, 128, 0, s>>>(reinterpret_cast<const q8i::F*>(x), a, n * blocks);
             const dim3 grid(stripe_rows / q8i::tile_outputs, n / q8i::batch_tokens,
                             (integer_rows + stripe_rows - 1) / stripe_rows);
             project_batch<<<grid, q8i::batch_threads, 0, s>>>(wq, wk, wv, wd, wb, wg,
-                reinterpret_cast<const q8i::I*>(a), raw, d, b, g, n);
+                reinterpret_cast<const q8i::I*>(a), raw, d, b, g, n, blocks);
         } else {
-            q8_batch(wq, x, raw, 3072, nq, n, s);
-            q8_batch(wk, x, raw + n * nq, 3072, nk, n, s);
-            q8_batch(wv, x, raw + n * (nq + nk), 3072, steps * nv, n, s);
-            q8_batch(wd, x, d, 3072, heads, n, s);
-            q8_batch(wb, x, b, 3072, steps * heads, n, s);
-            q8_batch(wg, x, g, 3072, nv, n, s);
+            // Keep the GDP control independent of the non-GDP stripe experiment.
+            q8i::project(wq, x, raw, 3072, nq, n, s);
+            q8i::project(wk, x, raw + n * nq, 3072, nk, n, s);
+            q8i::project(wv, x, raw + n * (nq + nk), 3072, steps * nv, n, s);
+            q8i::project(wd, x, d, 3072, heads, n, s);
+            q8i::project(wb, x, b, 3072, steps * heads, n, s);
+            q8i::project(wg, x, g, 3072, nv, n, s);
         }
         advance_batch(raw, prepared, d, b, g, n, s);
-        q8_batch(wo, raw, y, nv, 3072, n, s);
+        q8i::project(wo, raw, y, nv, 3072, n, s);
     }
 };

@@ -38,9 +38,12 @@ __global__ void project(const void* wq, const void* wk, const void* wv,
 constexpr int stripe_rows = 256;
 static_assert(q8i::tile_outputs == 16 && heads % q8i::batch_rows == 0);
 static_assert(nq % stripe_rows == 0 && nk % stripe_rows == 0 && nv % stripe_rows == 0);
-__global__ void __launch_bounds__(q8i::batch_threads)
+// Like the blocked batch kernel, take B at runtime: exposing the three
+// strips at compile time risks overlapping their register lifetimes.
+// 18 KiB LDS per four-wave CTA permits three CTAs/CU (three waves/SIMD).
+__global__ void __launch_bounds__(q8i::batch_threads, 3)
 project_batch(const void* wq, const void* wk, const void* wv, const void* wd, const void* wb, const void* wg,
-              const q8i::I* a, float* raw, float* d, float* b, float* g, int n) {
+              const q8i::I* a, float* raw, float* d, float* b, float* g, int n, int B) {
     int base = blockIdx.z * stripe_rows + blockIdx.x * q8i::tile_outputs;
     if (base >= integer_rows) return;
     const void* w;
@@ -62,5 +65,5 @@ project_batch(const void* wq, const void* wk, const void* wv, const void* wd, co
     // Slide the last rate tile back eight rows for valid weight reads by
     // every lane at both barriers. Only publish pairs owned by this tile.
     const int start = min(base, count - q8i::tile_outputs);
-    q8i::batch_tile<true, true, true>(static_cast<const q8i::I*>(w), a, y, 96, count, n, start, base);
+    q8i::batch_tile<true, true, true>(static_cast<const q8i::I*>(w), a, y, B, count, n, start, base);
 }
