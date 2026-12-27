@@ -9,6 +9,11 @@
 namespace nemo {
 const bool use_mtp = std::getenv("NEMO_MTP") != nullptr;
 using architecture::cuts;
+const bool d19_path=[] {
+    const char* p=std::getenv("NEMO_D19_PATH");
+    if (!p || !std::strcmp(p,"0")) return false;
+    return !std::strcmp(p,"1") && mi50_plan();
+}();
 const bool split_head=!trace;
 // Single-token handoffs through pinned host memory with a kernel instead
 // of a copy-engine transfer (SDMA start latency dominates 36 KiB).
@@ -22,6 +27,14 @@ inline void move_rows(float* dst, const float* src, size_t floats, hipMemcpyKind
         relay<<<(count+255)/256,256,0,s>>>(reinterpret_cast<float4*>(dst),reinterpret_cast<const float4*>(src),count);
         HIP_OK(hipGetLastError());
     } else HIP_OK(hipMemcpyAsync(dst,src,floats*4,kind,s));
+}
+// Only a completed stage can discard its local residual. On a baton edge
+// write update_route's result straight to the coherent row; the original
+// system-scope event still publishes all three lanes to the next card.
+__global__ void send_residual(const float* r, Pending p, float* dst) {
+    const int i=blockIdx.x*256+threadIdx.x;
+    const float v=p.u[i]+p.routed[i];
+    for (int k=0;k<3;++k) dst[k*width+i]=blend(r[k*width+i],v,p.write[k],p.retain[k]);
 }
 // Absolute prompt positions only. V replaces the entire binding after a
 // canonical rewind, so no snapshot can cross image identities.
@@ -212,6 +225,15 @@ struct Stage {
             blocks[i]->run(r,pos,n,stream,n==1?fork.get():nullptr,n==1?fused():nullptr);
         return age;
     }
+    void send(float* src,float* output,int n,hipEvent_t landed) {
+        if (d19_path && landed && n==1 && pending.routed) {
+            send_residual<<<width/256,256,0,stream>>>(src,pending,output);
+            pending={};
+        } else {
+            flush(src,pending,stream);
+            move_rows(output,src,size_t(n)*wide,hipMemcpyDeviceToHost,stream);
+        }
+    }
     void speculate() { for (auto& b:blocks) if (b->gdp) b->gdp->ring_speculate(); }
     // Blocks [first,last) of one single-token pass on a slot residual; the
     // split stage is shared by two in-flight tokens, so passes serialize.
@@ -234,8 +256,8 @@ struct Stage {
             b->run(rb,pos,1,stream,fork.get(),fused());
             if ((spec || attempt) && b->gdp) b->gdp->speculative=false;
         }
-        flush(rb,pending,stream);
-        if (last==int(blocks.size())) move_rows(output,rb,wide,hipMemcpyDeviceToHost,stream);
+        if (last==int(blocks.size())) send(rb,output,1,landed);
+        else flush(rb,pending,stream);
         HIP_OK(hipGetLastError());
         HIP_OK(landed ? hipEventRecord(landed,stream) : hipStreamSynchronize(stream));
     }
@@ -291,9 +313,9 @@ struct Stage {
             }
             b->run(r,pos,n,s,n==1 ? fork.get() : nullptr,n==1 ? fused() : nullptr);
         }
-        flush(r,pending,s);
-        if (device!=3) move_rows(output,r,size_t(n)*wide,hipMemcpyDeviceToHost,s);
+        if (device!=3) send(r,output,n,landed);
         else {
+            flush(r,pending,s);
             if (output) {
                 wide_input(r,read,gain,hidden,s,n);
                 move_rows(output,hidden,size_t(n)*width,hipMemcpyDeviceToHost,s);
