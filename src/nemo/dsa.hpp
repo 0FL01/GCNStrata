@@ -883,6 +883,11 @@ struct BasicDSA {
             const float* query = q + size_t(r)*heads*dim;
             const int* selected = ids ? ids + size_t(r)*top : nullptr;
             float* dst = out + size_t(r)*heads*dim;
+            if (compressed && selected && rows > 1) {
+                single_attend::rows(query, cache, selected, parts, dst, size, s);
+                r += size;
+                continue;
+            }
             if (selected)
                 attend_mqa<compressed><<<dim3(heads/4,tiles,size),64,0,s>>>(query, cache, selected, parts);
             else
