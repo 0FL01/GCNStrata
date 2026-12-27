@@ -74,7 +74,7 @@ __device__ __forceinline__ float rounded_product(float a, float b) {
 // roles: lane/16 is the row residue mod 4, lane%16 the channel quad in 64.
 //   K: wave w owns rounds w and w+4, all four 64-channel blocks.
 //   V: wave w owns 64-channel block w, all eight rounds.
-template<bool compressed>
+template<bool compressed, bool Panel, bool Share>
 __global__ __launch_bounds__(256) void gather(const float* __restrict__ q, const float* __restrict__ cache,
                                               const int* __restrict__ ids, float* __restrict__ out) {
     __shared__ Q4 panel[group*dim/4], score[tile], prob[tile];
@@ -92,22 +92,41 @@ __global__ __launch_bounds__(256) void gather(const float* __restrict__ q, const
     for (int r=0; r<rounds; ++r) vrow[r] = ids[4*r+g];
     Raw<compressed> kraw[2][4], vraw[rounds];
     float kscale[2][2], vscale[rounds];
+    // K owners already fetch the first two consecutive scales. Read all four
+    // and share V scales between waves through the existing query barrier.
+    __shared__ float shared_v[Share ? 2*tile : 1];
+    Q4 all[2];
 #pragma unroll
     for (int i=0; i<2; ++i) {
         const float* row = cache+krow[i]*row_slots<compressed>;
 #pragma unroll
         for (int j=0; j<4; ++j) kraw[i][j].load(row, 4*quad+64*j);
+        if constexpr (Share) {
+            static_assert(compressed && row_slots<true> == 132);
+            __builtin_memcpy(&all[i],row+128,sizeof(Q4));
+            kscale[i][0]=all[i][0]; kscale[i][1]=all[i][1];
+        } else {
 #pragma unroll
-        for (int j=0; j<2; ++j) kscale[i][j] = row_scale<compressed>(row, 128*j);
+            for (int j=0; j<2; ++j) kscale[i][j] = row_scale<compressed>(row, 128*j);
+        }
     }
 #pragma unroll
     for (int r=0; r<rounds; ++r) {
         const float* row = cache+vrow[r]*row_slots<compressed>;
         const int channel = dim+64*wave+4*quad;
         vraw[r].load(row, channel);
-        vscale[r] = row_scale<compressed>(row, channel);
+        if constexpr (!Share) vscale[r] = row_scale<compressed>(row, channel);
     }
     __builtin_amdgcn_sched_barrier(0);
+    if constexpr (Share) {
+        if (!quad) {
+#pragma unroll
+            for (int i=0;i<2;++i) {
+                int p=4*(wave+4*i)+g;
+                shared_v[p]=all[i][2]; shared_v[tile+p]=all[i][3];
+            }
+        }
+    }
     panel[t] = mine;
     __syncthreads();
 
@@ -115,9 +134,15 @@ __global__ __launch_bounds__(256) void gather(const float* __restrict__ q, const
     float dot[2][group] = {};
 #pragma unroll
     for (int j=0; j<4; ++j) {
+        // Prevent all four 16-register query panels from being live at once.
+        int column=quad;
+        if constexpr (Panel) {
+            if (j) asm("" : "+v"(column) : "v"(dot[0][0]), "v"(dot[0][1]), "v"(dot[0][2]), "v"(dot[0][3]),
+                                            "v"(dot[1][0]), "v"(dot[1][1]), "v"(dot[1][2]), "v"(dot[1][3]));
+        }
         Q4 a[group];
 #pragma unroll
-        for (int h=0; h<group; ++h) a[h] = panel[h*(dim/4)+16*j+quad];
+        for (int h=0; h<group; ++h) a[h] = panel[h*(dim/4)+16*j+column];
 #pragma unroll
         for (int i=0; i<2; ++i) {
             const KV4 k = kraw[i][j].widen(kscale[i][j/2]);
@@ -164,6 +189,7 @@ __global__ __launch_bounds__(256) void gather(const float* __restrict__ q, const
 #pragma unroll
     for (int r=0; r<rounds; ++r) {
         const Q4 p = prob[4*r+g];
+        if constexpr (Share) vscale[r]=shared_v[(wave>>1)*tile+4*r+g];
         const KV4 v = vraw[r].widen(vscale[r]);
 #pragma unroll
         for (int z=0; z<4; ++z) {
@@ -221,11 +247,55 @@ __global__ __launch_bounds__(256) void fold(const float* __restrict__ in, float*
     out[h*dim+t] = a/denom;
 }
 
+__global__ __launch_bounds__(64) void fold_wave(const float* __restrict__ in, float* __restrict__ out) {
+    const int t = threadIdx.x, h = blockIdx.x >> 2, col = 64*(blockIdx.x & 3)+t;
+    const Head mine = reinterpret_cast<const Head*>(in+data)[h*parts+t];
+    const float* src = in+h*parts*dim+col;
+    float v[parts];
+#pragma unroll
+    for (int i=0; i<parts; ++i) v[i] = src[i*dim];
+    __builtin_amdgcn_sched_barrier(0);
+    float peak = mine.peak;
+#pragma unroll
+    for (int d=32; d; d>>=1) peak = fmaxf(peak, __shfl_xor(peak,d,64));
+    const float p = expf(mine.peak-peak);
+    const float mass = sum<64>(rounded_product(p, mine.mass));
+    const float denom = __int_as_float(__builtin_amdgcn_readfirstlane(__float_as_int(mass)));
+    float a = 0;
+#pragma unroll
+    for (int i=0; i<parts; ++i) {
+        const float pi = __int_as_float(__builtin_amdgcn_readlane(__float_as_int(p),i));
+        a += pi*v[i];
+    }
+    out[h*dim+col] = a/denom;
+}
+
+inline bool enabled(const char* name) {
+    const char* p=std::getenv(name);
+    if(p && std::string(p)!="0" && std::string(p)!="1") throw std::runtime_error("D19 flag");
+    return p && *p=='1';
+}
+inline void finish(const float* in,float* out,hipStream_t s) {
+    static const bool wave=enabled("NEMO_D19_FOLD");
+    if(wave) fold_wave<<<heads*4,64,0,s>>>(in,out);
+    else fold<<<heads,256,0,s>>>(in,out);
+}
 template<bool compressed>
 inline void launch(const float* q, const float* cache, const int* ids, float* partial, float* out, hipStream_t s) {
-    gather<compressed><<<dim3(heads/group,parts),256,0,s>>>(q, cache, ids, partial);
+    static const bool panel=enabled("NEMO_D19_PANEL"), share=enabled("NEMO_D19_SCALE");
+    const dim3 grid(heads/group,parts);
+    if constexpr (compressed) {
+        if(share) {
+            if(panel) gather<true,true,true><<<grid,256,0,s>>>(q,cache,ids,partial);
+            else gather<true,false,true><<<grid,256,0,s>>>(q,cache,ids,partial);
+        } else if(panel) gather<true,true,false><<<grid,256,0,s>>>(q,cache,ids,partial);
+        else gather<true,false,false><<<grid,256,0,s>>>(q,cache,ids,partial);
+    } else {
+        if(panel) gather<false,true,false><<<grid,256,0,s>>>(q,cache,ids,partial);
+        else gather<false,false,false><<<grid,256,0,s>>>(q,cache,ids,partial);
+    }
     HIP_OK(hipGetLastError());
-    fold<<<heads,256,0,s>>>(partial, out);
+    finish(partial,out,s);
     HIP_OK(hipGetLastError());
 }
 

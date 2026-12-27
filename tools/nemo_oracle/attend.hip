@@ -78,7 +78,7 @@ void probe(int kind, bool timing) {
         if (arm==0) nemo::BasicDSA<compressed>::attend_rows(query, cache, selected, out[0], rows, 1, parts, words, work.s);
         else if (arm==1) single_attend::launch<compressed>(query, cache, selected, parts, out[1], work.s);
         else if (arm==2) merge<<<dim3(heads,1),256,0,work.s>>>(parts, top/tile, out[0], top);
-        else single_attend::fold<<<heads,256,0,work.s>>>(parts, out[1]);
+        else single_attend::finish(parts, out[1],work.s);
         HIP_OK(hipGetLastError());
     };
     std::vector<float> got[2];
