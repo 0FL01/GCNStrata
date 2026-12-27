@@ -259,6 +259,7 @@ struct Session : CommittedState, SpeculativeSlots {
         device_winner=-1;
     }
     void commit(const int* ids, int count, int projected=-1, int step=1) {
+        for (auto& stage:stages) stage->check_waits();
         stages[3]->select();
         if (draft) std::copy_n(previous+count*width,width,previous);
         else if (state_test) HIP_OK(hipMemcpy(previous,stages[3]->hidden+((count-1)%step)*width,

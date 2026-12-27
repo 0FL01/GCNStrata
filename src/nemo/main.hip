@@ -25,12 +25,14 @@ int main(int argc,char** argv) try {
             std::cerr<<"GDP token hits="<<memo->hits<<" fills="<<memo->fills<<'\n';
         if (session.draft && session.draft->mtp.forked_runs)
             std::cerr<<"mi50 draft_forks="<<session.draft->mtp.forked_runs<<'\n';
-        size_t local=0,early=0;
+        size_t local=0,early=0,chained=0;
         for (auto& stage:session.stages) for (auto& b:stage->blocks) {
             if (b->gdp) local+=b->gdp->local_runs;
             early+=b->early_runs;
+            if (b->monad) chained+=b->monad->runs;
         }
         std::cerr<<"local step="<<local<<" front="<<early<<"\n";
+        if (nemo::monad_plan()) std::cerr<<"d19 monad="<<chained<<"\n";
     }
     // Q answered: release ~15 GiB per GPU and the model mapping through process
     // exit (KFD reclaims them) instead of seconds of explicit frees. Lab timing

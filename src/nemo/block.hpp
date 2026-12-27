@@ -88,6 +88,7 @@ struct Residual {
 #include "gdp.hpp"
 #include "dsa.hpp"
 #include "moe.hpp"
+#include "monad.hpp"
 
 #include "diagnostics/trace.hpp"
 // The shortcut has no dependency on the current mixer. Its source
@@ -132,6 +133,7 @@ struct Block {
     const float *sc_read=nullptr, *sc_gain=nullptr;
     float *x, *y, *shortcut;
     std::unique_ptr<dsa_detail::Front> front;
+    std::unique_ptr<Monad> monad; // GDP out, FFN norm and shared expert in one launch
     size_t early_runs=0;
     Block(Model& m, int i, int ctx, float* scratch, float* buf): idx(i), l(m,"blk."+std::to_string(i)+".",ctx,scratch) {
         x=buf; y=x+tile_rows*width; shortcut=y+tile_rows*width;
@@ -148,6 +150,7 @@ struct Block {
         }
         if (dsa && moe && mi50_plan()) front=std::make_unique<dsa_detail::Front>(l);
         if (dense || moe) ffn=std::make_unique<Residual>(l,"ffn");
+        if (moe && monad_plan()) monad=std::make_unique<Monad>(l);
     }
     // Single-token path with deferred residual updates: each update is folded
     // into the next norm of the same residual (possibly in the next block).
@@ -165,10 +168,15 @@ struct Block {
                 }
                 fork->route(*moe,shortcut);
             }
-            if (gdp) gdp->run(x,y,pos,s);
+            if (gdp) gdp->run(x,y,pos,s,!monad);
             else if (early) dsa->run_front(x,y,pos,*front,s);
             else dsa->run(x,y,pos,s);
             HIP_OK(hipGetLastError());
+            if (monad) {
+                monad->run(gdp.get(),*mixer,*ffn,*moe,r,x,y,s,fork->done);
+                p={y,moe->routed,ffn->write,ffn->retain};
+                return;
+            }
             p={y,nullptr,mixer->write,mixer->retain};
         }
         if (ffn) {
