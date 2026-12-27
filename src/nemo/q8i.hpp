@@ -302,6 +302,110 @@ batch(const I* __restrict__ w, const I* __restrict__ a, float* __restrict__ y, i
     if (Full || t < n) y[t * M + row + l % R] = z;
 }
 
+// A full 16-token x 32-block strip, in the existing 36 bytes/block.
+// Split the two int4 planes so each wave copies consecutive 16-byte words,
+// not alternate words of the interleaved activation format. Permute tokens
+// once here, not once per output tile: slot t in lane l holds t XOR (l/2).
+struct TileStrip {
+    static constexpr int count = batch_tokens * 32;
+    I lo[count], hi[count];
+    float scale[count];
+};
+static_assert(sizeof(TileStrip) == 36 * TileStrip::count);
+
+__global__ void __launch_bounds__(batch_threads)
+encode_tile(const F* __restrict__ x, TileStrip* __restrict__ a, int strips) {
+    const int id = threadIdx.x, l = id / 8, token = blockIdx.y;
+    const int strip = blockIdx.x;
+    unsigned h; float s;
+    digits(x[(token * strips + strip) * batch_threads + id], h, s);
+    TileStrip& dst = a[(token / batch_tokens) * strips + strip];
+    const int i = ((token % batch_tokens) ^ (l / 2)) * 32 + l;
+    I* plane = id & 4 ? dst.hi : dst.lo;
+    reinterpret_cast<unsigned*>(plane)[4 * i + id % 4] = h;
+    if (!(id % 8)) dst.scale[i] = s;
+}
+
+// Register i represents output i XOR (l & ~1). At distance D>=2,
+// register i+D in lane l XOR D therefore represents exactly our output i.
+// The two rows stay in normal order until the final adjacent-lane exchange.
+template<int D>
+__device__ __forceinline__ float tile_reduce(float* v, int l) {
+    if constexpr (D == 1) {
+        const float even = v[0], odd = v[1];
+        return (l & 1 ? odd : even) + dpp<0xb1>(l & 1 ? even : odd);
+    } else {
+#pragma unroll
+        for (int i = 0; i < D; ++i) {
+            const float send = v[i + D];
+            if constexpr (D == 8) v[i] += dpp<0x128>(send);
+            else if constexpr (D == 2) v[i] += dpp<0x4e>(send);
+            else v[i] += __int_as_float(__builtin_amdgcn_ds_swizzle(__float_as_int(send), (D << 10) | 31));
+        }
+        return tile_reduce<D / 2>(v, l);
+    }
+}
+
+// Two G32 weights plus one thread's share of the activation strip. Issue
+// the next strip after the publish barrier: clang emits a VMEM wait
+// before s_barrier here. The unrolled dots then cover the reads.
+struct TileLoad {
+    I u0, v0, u1, v1, lo0, hi0, lo1, hi1;
+    float sc0, sc1;
+    __half d0, d1;
+};
+
+__device__ __forceinline__ TileLoad tile_load(const I* w, const TileStrip& src, int base, unsigned off, int B, int S) {
+    const auto* scales = reinterpret_cast<const __half*>(w + 2 * S);
+    const unsigned i = threadIdx.x, k = i + batch_threads;
+    // Two row pairs per wave. Keep the four 64-bit bases uniform and use
+    // one small vector offset (at most 2*384 + 31) across both planes.
+    off &= 1023;
+    w += base;
+    scales += base;
+    return {w[off], (w + S)[off], (w + B)[off], (w + B + S)[off], src.lo[i], src.hi[i], src.lo[k], src.hi[k],
+            src.scale[i], src.scale[k], scales[off], (scales + B)[off]};
+}
+
+__global__ void __launch_bounds__(batch_threads)
+batch_tile(const I* __restrict__ w, const TileStrip* __restrict__ a, float* __restrict__ y, int B, int M) {
+    static_assert(batch_rows == 2 && batch_tokens == 16 && batch_threads == 256);
+    __shared__ TileStrip panel;
+    const unsigned id = threadIdx.x, l = id % 32, k = id + batch_threads;
+    const int row = blockIdx.x * 16 + (id / 32) * 2;
+    const int S = M * B, strips = B / 32;
+    const int base = __builtin_amdgcn_readfirstlane(row) * B;
+    const unsigned off = (id / 32 % 2) * 2 * B + l;
+    a += blockIdx.y * strips;
+    float sum[32] = {};
+    TileLoad next = tile_load(w, a[0], base, off, B, S);
+    for (int b = 0; b < strips; ++b) {
+        const I u0 = next.u0, v0 = next.v0, u1 = next.u1, v1 = next.v1;
+        const float d0 = __half2float(next.d0), d1 = __half2float(next.d1);
+        panel.lo[id] = next.lo0;
+        panel.hi[id] = next.hi0;
+        panel.scale[id] = next.sc0;
+        panel.lo[k] = next.lo1;
+        panel.hi[k] = next.hi1;
+        panel.scale[k] = next.sc1;
+        __syncthreads();
+        if (b + 1 < strips) next = tile_load(w, a[b + 1], base + (b + 1) * 32, off, B, S);
+#pragma unroll
+        for (int t = 0; t < batch_tokens; ++t) {
+            // Bound LDS read-ahead while the entire next strip is live.
+            if (!(t % 2)) __builtin_amdgcn_sched_barrier(0);
+            const int i = t * 32 + l;
+            const I lo = panel.lo[i], hi = panel.hi[i];
+            const float da = panel.scale[i];
+            sum[2 * t] = update(u0, v0, d0, lo, hi, da, sum[2 * t]);
+            sum[2 * t + 1] = update(u1, v1, d1, lo, hi, da, sum[2 * t + 1]);
+        }
+        __syncthreads();
+    }
+    const float z = tile_reduce<16>(sum, l);
+    y[(blockIdx.y * batch_tokens + l / 2) * M + row + l % 2] = z;
+}
+
 struct Workspace { hipStream_t stream; unsigned* ptr; };
 inline std::mutex workspace_lock;
 inline std::vector<Workspace> workspaces;
@@ -409,6 +513,19 @@ void project(const void* w, const float* x, float* y, int in, int out, int n, hi
     }
     if (n >= 16 && out % (batch_rows * batch_threads / 32) == 0 && n <= tile_rows && in <= 12288) {
         unsigned* a = workspace(s);
+        if (n >= 64 && n % batch_tokens == 0 && B >= 32 && B % 32 == 0) {
+            static const bool tile = [] {
+                const char* p = std::getenv("NEMO_D19_TILE");
+                return p && p[0] == '1' && !p[1];
+            }();
+            if (tile) {
+                auto* strips = reinterpret_cast<TileStrip*>(a);
+                encode_tile<<<dim3(B / 32, n), batch_threads, 0, s>>>(reinterpret_cast<const F*>(x), strips, B / 32);
+                batch_tile<<<dim3(out / 16, n / batch_tokens), batch_threads, 0, s>>>(
+                    static_cast<const I*>(w), strips, y, B, out);
+                return;
+            }
+        }
         encode<<<(n * B + 15) / 16, 128, 0, s>>>(reinterpret_cast<const F*>(x), a, n * B);
         (B % 32 == 0 && n % batch_tokens == 0 ? batch<true> : batch<false>)<<<dim3(out / (batch_rows * batch_threads / 32), (n + batch_tokens - 1) / batch_tokens), batch_threads, 0, s>>>(
             static_cast<const I*>(w), reinterpret_cast<const I*>(a), y, B, out, n);
