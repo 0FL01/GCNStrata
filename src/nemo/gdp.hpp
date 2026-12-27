@@ -319,6 +319,7 @@ struct GDPRecurrence {
 struct GDP : GDPRecurrence {
     const bool local=mi50_plan();
     size_t local_runs=0;
+    bool mid=false;
     const void *wq, *wk, *wv, *wd, *wb, *wg, *wo;
     float *slot, *scratch;
 
@@ -350,7 +351,8 @@ struct GDP : GDPRecurrence {
 
     void token(const float* x, float* y, hipStream_t s, float* raw, bool hit) {
         using namespace gdp_detail;
-        if (!hit) project<<<integer_rows / q8i::fused_rows, 512, 0, s>>>(
+        if (!hit && mid) project_mid<<<token_words/mid_rows, mid_threads, 0, s>>>(wq,wk,wv,wd,wb,wg,x,raw);
+        else if (!hit) project<<<integer_rows / q8i::fused_rows, 512, 0, s>>>(
             wq, wk, wv, wd, wb, wg, x, raw, raw + channels, raw + channels + heads, raw + token_words - nv);
         advance(raw, s);
         if (local) {

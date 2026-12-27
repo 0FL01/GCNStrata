@@ -42,6 +42,21 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
     int projected=-1;
     auto* graft=stages[0]->graft.get();
     const auto prefix=graft?committed_suffix():engram::Context{};
+    // Restrict the paired projection to masked MAX decode. Workers join
+    // before the scope ends, including on cancellation and cold rejection.
+    static const bool mid_enabled=[] {
+        const char* v=std::getenv("NEMO_D19_MID");
+        return v && v[0]=='1' && !v[1];
+    }();
+    struct MidScope {
+        Session* session;
+        void set(bool on) {
+            if (session) for (auto& stage:session->stages)
+                for (auto& b:stage->blocks) if (b->gdp) b->gdp->mid=on;
+        }
+        explicit MidScope(Session* s):session(s) { set(true); }
+        ~MidScope() { set(false); }
+    } mid_scope(mid_enabled && defer && graft && prefix.masked && pos+2<ctx ? this : nullptr);
     auto run=[&](int d, int token, int position, bool spec, int second=-1, const unsigned char* staged=nullptr) {
         stages[d]->select();
         if (spec) stages[d]->speculate();

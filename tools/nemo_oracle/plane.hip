@@ -253,10 +253,10 @@ __global__ void raw_g32(const QBlock* w, const float* x, float* y, int blocks, i
     if (!lane) y[row] = acc;
 }
 
-enum class Path { Regular, Head, GDP, GDPOutput };
+enum class Path { Regular, Head, GDP, Mid, GDPOutput };
 void probe(int in, int out, int limit = 256, Path path = Path::Regular) {
     using namespace nemo::gdp_detail;
-    const bool gdp=path==Path::GDP, head=path==Path::Head;
+    const bool gdp=path==Path::GDP || path==Path::Mid, head=path==Path::Head;
     std::mt19937 rng(906);
     std::vector<QBlock> weights(size_t(out)*(in/32));
     for (auto& b : weights) {
@@ -304,7 +304,15 @@ void probe(int in, int out, int limit = 256, Path path = Path::Regular) {
         std::vector<float> got((n+8)*out);
         const size_t size = got.size()*sizeof(float);
         HIP_OK(hipMemset(y.get(), 0xff, size));
-        if (gdp) {
+        if (path==Path::Mid) {
+            hipFuncAttributes attr{};
+            HIP_OK(hipFuncGetAttributes(&attr,reinterpret_cast<const void*>(project_mid)));
+            std::printf("GDP mid: registers=%d LDS=%zu private=%zu\n",
+                        attr.numRegs,size_t(attr.sharedSizeBytes),size_t(attr.localSizeBytes));
+            if (attr.localSizeBytes) throw std::runtime_error("GDP mid uses private memory");
+            project_mid<<<token_words/mid_rows,mid_threads>>>(banks[0],banks[1],banks[2],banks[3],banks[4],banks[5],
+                x.get(),y.get());
+        } else if (gdp) {
             project<<<integer_rows/nemo::q8i::fused_rows,512>>>(banks[0],banks[1],banks[2],banks[3],banks[4],banks[5],
                 x.get(),y.get(),y.get()+channels,y.get()+channels+heads,y.get()+channels+(1+steps)*heads);
         } else if (path==Path::GDPOutput) {
@@ -334,6 +342,7 @@ int main() try {
     probe_recurrence();
     using namespace nemo::gdp_detail;
     probe(3072, channels+(1+steps)*heads+nv, 1, Path::GDP);
+    probe(3072, token_words, 1, Path::Mid);
     probe(nv, 3072, 1, Path::GDPOutput);
     probe(1536, 3072, 1);
     for (int out : {4,24,72,768,3072,4096}) probe(3072, out);
