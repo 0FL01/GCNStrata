@@ -3,13 +3,16 @@
 #include "mx_codec.hpp"
 
 namespace nemo {
-template<bool gathered>
-__global__ void embedding(const QBlock* table, const int* ids, float* r) {
-    const QBlock* row=table+size_t(gathered ? blockIdx.y : ids[blockIdx.y])*(width/32);
-    r+=blockIdx.y*wide;
-    int i = blockIdx.x * 256 + threadIdx.x;
-    float v = __half2float(row[i/32].d) * row[i/32].q[i%32];
-    r[i] = r[i+width] = r[i+2*width] = v;
+// BF16 embedding is a gather, not a dot product. Widen by appending
+// sixteen zero bits. Target replicates into three streams; MTP uses one.
+template<bool target>
+__global__ void bf_embedding(const void* packed, float* dst) {
+    const int col=blockIdx.x*256+threadIdx.x;
+    const uint32_t bits=static_cast<const uint16_t*>(packed)[blockIdx.y*width+col];
+    const float v=__uint_as_float(bits<<16);
+    dst+=blockIdx.y*(target?wide:width)+col;
+    dst[0]=v;
+    if constexpr(target) dst[width]=dst[2*width]=v;
 }
 
 // Read and normalize in one CTA. Null read is a plain RMSNorm (MTP).

@@ -49,6 +49,8 @@ void serve(Session& session) {
     if(mi50_plan() && (!session.split || !session.split->unit))
         throw std::runtime_error("mi50 plan requires the split head");
     if (mi50_plan()) {
+        // Engram is required in both Pareto builds, independently of Lite.
+        if (!session.stages[0]->graft) throw std::runtime_error("D17 Pareto requires MI50 Engram");
         // Attest the loaded banks, not just the requested decode plan.
         int pairs=0;
         for (const auto& stage:session.stages) for (const auto& b:stage->blocks)

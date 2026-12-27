@@ -594,7 +594,9 @@ struct MoE {
         return out;
     }
     const float *gate, *bias, *norm;
-    const void *compress, *expand, *shared_up, *shared_down;
+    const bool draft;
+    const void *compress = nullptr, *expand = nullptr, *shared_up, *shared_down;
+    precision::Matrix fcompress, fexpand;
     moe_detail::MxBank up, down;
     float *logits, *weights, *z, *h, *rows, *routed, *shared_h;
     int* ids;
@@ -602,14 +604,21 @@ struct MoE {
     moe_detail::Packed* packed = nullptr;
     moe_detail::BatchScratch* scratch;
 
-    explicit MoE(Layer& l) {
+    explicit MoE(Layer& l) : draft(l.prefix == "mtp.") {
         using namespace moe_detail;
         scratch = reinterpret_cast<BatchScratch*>(l.workspace(sizeof(BatchScratch)/sizeof(float)));
         gate = load_gate(l, gate_bf16);
         bias = static_cast<const float*>(l.get("ffn_exp_probs_b"));
         norm = static_cast<const float*>(l.get("moe_up_norm.weight"));
-        compress = l.get("moe_down_proj.weight");
-        expand = l.get("moe_up_proj.weight");
+        if (draft) {
+            compress = l.get("moe_down_proj.weight");
+            expand = l.get("moe_up_proj.weight");
+        } else {
+            precision::load_group(l, {
+                {"moe_down_proj.weight", embed, latent, &fcompress},
+                {"moe_up_proj.weight", latent, embed, &fexpand},
+            });
+        }
         up = mi50_plan() ? load_planes<true>(l, "ffn_up_exps.weight") : MxBank(load_bank(l, "ffn_up_exps.weight"));
         down = mi50_plan() ? load_planes<false>(l, "ffn_down_exps.weight") : MxBank(load_bank(l, "ffn_down_exps.weight"));
         shared_up = l.get("ffn_up_shexp.weight");
@@ -626,6 +635,18 @@ struct MoE {
         packed = reinterpret_cast<Packed*>(l.alloc(picks*hidden/32 * sizeof(Packed)/sizeof(float)));
     }
 
+    void compress_route(const float* in, float* out, int n, hipStream_t s) {
+        if (!draft) precision::project(fcompress, in, out, moe_detail::embed, moe_detail::latent, n, s);
+        else if (n == 1) q8(compress, in, out, moe_detail::embed, moe_detail::latent, s);
+        else q8_batch(compress, in, out, moe_detail::embed, moe_detail::latent, n, s);
+    }
+
+    void expand_route(const float* in, float* out, int n, hipStream_t s) {
+        if (!draft) precision::project(fexpand, in, out, moe_detail::latent, moe_detail::embed, n, s);
+        else if (n == 1) q8(expand, in, out, moe_detail::latent, moe_detail::embed, s);
+        else q8_batch(expand, in, out, moe_detail::latent, moe_detail::embed, n, s);
+    }
+
     void batch_route(const float* normalized_shortcut, int n, hipStream_t s) {
         using namespace moe_detail;
         auto& b = *scratch;
@@ -639,14 +660,14 @@ struct MoE {
         HIP_OK(hipGetLastError());
         select_experts<<<n, 64, 0, s>>>(b.logits, bias, b.ids, b.weights);
         HIP_OK(hipGetLastError());
-        q8_batch(compress, normalized_shortcut, b.z, embed, latent, n, s);
+        compress_route(normalized_shortcut, b.z, n, s);
         if (n >= 64) mx_batch_pair(up, down, b, n, s);
         else project_pair(up, down, b.ids, b.z, b.packed, b.h, b.rows, n, s);
         mix_norm<<<n, 256, 0, s>>>(b.rows, b.weights, norm, b.z);
         HIP_OK(hipGetLastError());
 
         // The expert hidden rows are dead; publish the expanded route here.
-        q8_batch(expand, b.z, b.h, latent, embed, n, s);
+        expand_route(b.z, b.h, n, s);
     }
 
     void batch(const float* normalized_shortcut, const float* normalized_ffn, float* y,
@@ -670,11 +691,11 @@ struct MoE {
         // Router and expert selection in one launch.
         (gate_bf16 ? route_raw<true> : route_raw<false>)<<<experts/4, 256, 0, s>>>(gate, normalized_shortcut, logits, bias, ids, weights, counter);
         HIP_OK(hipGetLastError());
-        q8(compress, normalized_shortcut, z, embed, latent, s);
+        compress_route(normalized_shortcut, z, 1, s);
         project_pair(up, down, ids, z, packed, h, rows, 1, s);
         mix_norm<<<1, 256, 0, s>>>(rows, weights, norm, z);
         HIP_OK(hipGetLastError());
-        q8(expand, z, routed, latent, embed, s);
+        expand_route(z, routed, 1, s);
     }
 
     // A concurrent route is consumed only by add_route.
