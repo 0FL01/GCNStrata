@@ -13,6 +13,7 @@
 // of attend_mqa + merge. The partial layout is private to this pair.
 namespace single_attend {
 constexpr int group = 4, rounds = tile/4, parts = top/tile;
+constexpr int pitch=parts*heads*stride;
 constexpr int data = heads*parts*dim; // floats ahead of the (peak, mass) pairs
 static_assert(dim==256 && tile==32 && heads%group==0 && top%tile==0 && parts==64);
 static_assert(data+2*heads*parts <= heads*parts*stride);
@@ -74,12 +75,17 @@ __device__ __forceinline__ float rounded_product(float a, float b) {
 // roles: lane/16 is the row residue mod 4, lane%16 the channel quad in 64.
 //   K: wave w owns rounds w and w+4, all four 64-channel blocks.
 //   V: wave w owns 64-channel block w, all eight rounds.
-template<bool compressed, bool Panel, bool Share>
+template<bool compressed, bool Panel, bool Share, bool Rows=false>
 __global__ __launch_bounds__(256) void gather(const float* __restrict__ q, const float* __restrict__ cache,
                                               const int* __restrict__ ids, float* __restrict__ out) {
     __shared__ Q4 panel[group*dim/4], score[tile], prob[tile];
     const int t = threadIdx.x, wave = t>>6, lane = t&63, g = lane>>4, quad = lane&15;
     const int h0 = blockIdx.x*group, part = blockIdx.y;
+    if constexpr (Rows) {
+        ids += blockIdx.z*top;
+        q += blockIdx.z*heads*dim;
+        out += blockIdx.z*pitch;
+    }
     ids += part*tile;
 
     // Every global operand is requested before any payload is consumed.
@@ -216,7 +222,12 @@ __global__ __launch_bounds__(256) void gather(const float* __restrict__ q, const
 
 // One CTA per head, one lane per channel: the ordered fold of merge, with a
 // single round trip for all 64 partials (16 CTAs, so registers are cheap).
+template<bool Rows=false>
 __global__ __launch_bounds__(256) void fold(const float* __restrict__ in, float* __restrict__ out) {
+    if constexpr (Rows) {
+        in += blockIdx.y*pitch;
+        out += blockIdx.y*heads*dim;
+    }
     __shared__ Q4 scale[parts/4];
     __shared__ float denom;
     const int t = threadIdx.x, h = blockIdx.x;
@@ -278,7 +289,7 @@ inline bool enabled(const char* name) {
 inline void finish(const float* in,float* out,hipStream_t s) {
     static const bool wave=enabled("NEMO_D19_FOLD");
     if(wave) fold_wave<<<heads*4,64,0,s>>>(in,out);
-    else fold<<<heads,256,0,s>>>(in,out);
+    else fold<false><<<heads,256,0,s>>>(in,out);
 }
 template<bool compressed>
 inline void launch(const float* q, const float* cache, const int* ids, float* partial, float* out, hipStream_t s) {
@@ -299,4 +310,13 @@ inline void launch(const float* q, const float* cache, const int* ids, float* pa
     HIP_OK(hipGetLastError());
 }
 
+// Full sparse batches reuse the low-occupancy-pressure gather. The row pitch
+// is unchanged: one partial buffer contains all queries in this group.
+inline void rows(const float* q, const float* cache, const int* ids, float* partial,
+                 float* out, int n, hipStream_t s) {
+    gather<true,true,true,true><<<dim3(heads/group,parts,n),256,0,s>>>(q,cache,ids,partial);
+    HIP_OK(hipGetLastError());
+    fold<true><<<dim3(heads,n),256,0,s>>>(partial,out);
+    HIP_OK(hipGetLastError());
+}
 } // namespace single_attend

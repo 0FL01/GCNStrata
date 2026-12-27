@@ -138,9 +138,65 @@ void probe(int kind, bool timing) {
     HIP_OK(hipEventDestroy(start));
     HIP_OK(hipEventDestroy(stop));
 }
+// Direct dense multirow workload in a sparse scratch allocation. Change
+// both the row projection and the gather positions on every row.
+void batch_probe(int n) {
+    Device d;
+    Stream st;
+    auto s=st.s;
+    constexpr int L=90112;
+    std::mt19937 gen(83291);
+    std::normal_distribution<float> normal;
+    std::vector<float> q(n*heads*dim), k(L*dim), v(L*dim);
+    for(auto* a:{&q,&k,&v}) for(auto& val:*a) val=normal(gen);
+    auto* cache=d.alloc(L*row_slots<true>);
+    store<true><<<dim3(4,L),64,0,s>>>(d.upload(k),d.upload(v),nullptr,nullptr,nullptr,cache,nullptr);
+    HIP_OK(hipGetLastError());
+    std::vector<int> list(L), selected;
+    std::iota(list.begin(),list.end(),0);
+    for(int r=0;r<n;++r){
+        std::shuffle(list.begin(),list.end(),gen);
+        std::sort(list.begin(),list.begin()+top-5);
+        std::sort(list.begin()+top-5,list.begin()+top);
+        selected.insert(selected.end(),list.begin(),list.begin()+top);
+    }
+    auto* idx=d.upload(selected); auto* x=d.upload(q);
+    auto* tmp=d.alloc(n*words+guard);auto* out=d.alloc(q.size());
+    std::vector<float> base(q.size()),cmp(q.size());
+    std::vector<unsigned> tail(guard);
+    auto work=[&](bool alt){
+        if(alt)single_attend::rows(x,cache,idx,tmp,out,n,s);
+        else{
+            attend_mqa<true><<<dim3(heads/4,top/tile,n),64,0,s>>>(x,cache,idx,tmp);
+            merge<<<dim3(heads,n),256,0,s>>>(tmp,top/tile,out,top);
+        }
+        HIP_OK(hipGetLastError());
+    };
+    for(int a=0;a<2;++a){
+        HIP_OK(hipMemsetAsync(tmp,0xff,(n*words+guard)*4,s));
+        HIP_OK(hipMemsetAsync(out,0xff,q.size()*4,s));
+        work(a);HIP_OK(hipStreamSynchronize(s));
+        auto& got=a?cmp:base;
+        HIP_OK(hipMemcpy(got.data(),out,q.size()*4,hipMemcpyDeviceToHost));
+        HIP_OK(hipMemcpy(tail.data(),tmp+n*words,guard*4,hipMemcpyDeviceToHost));
+        for(unsigned v:tail)if(v!=~0u)throw std::runtime_error(guard_error);
+        for(float v:got)if(!std::isfinite(v))throw std::runtime_error(finite_error);
+    }
+    if(std::memcmp(cmp.data(),base.data(),q.size()*4))throw std::runtime_error(diff_error);
+    hipEvent_t start,stop;HIP_OK(hipEventCreate(&start));HIP_OK(hipEventCreate(&stop));
+    for(int j:{0,1,1,0}) {
+        HIP_OK(hipEventRecord(start,s));
+        for(int it=0;it<32;++it)work(j);
+        HIP_OK(hipEventRecord(stop,s));HIP_OK(hipEventSynchronize(stop));
+        float ms;HIP_OK(hipEventElapsedTime(&ms,start,stop));
+        std::printf("batch n=%d alt=%d us/row=%.4f exact=%zu\n",n,j,1000*ms/(32*n),q.size());
+    }
+    HIP_OK(hipEventDestroy(start));HIP_OK(hipEventDestroy(stop));
+}
 } // namespace
 
 int main(int argc, char**) try {
+    if(single_attend::enabled("NEMO_D19_BATCH4")) {for(int n:{2,16,64,86})batch_probe(n);return 0;}
     for (int kind=0; kind<5; ++kind) {
         probe<true>(kind, argc>1);
         probe<false>(kind, argc>1);
