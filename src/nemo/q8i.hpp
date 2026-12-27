@@ -51,20 +51,11 @@ __device__ __forceinline__ float dpp(float v) {
     return __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v),Move,15,15,false));
 }
 
-// Four float inputs per lane, eight lanes per group. Mirror the two
-// already reduced quads to broadcast max to all lanes without LDS traffic.
-__device__ __forceinline__ void byte_digits(F a,unsigned& h,float& scale) {
-    float m=fmaxf(fmaxf(fabsf(a[0]),fabsf(a[1])),fmaxf(fabsf(a[2]),fabsf(a[3])));
-    m=fmaxf(m,dpp<0xb1>(m));
-    m=fmaxf(m,dpp<0x4e>(m));
-    m=fmaxf(m,dpp<0x141>(m));
-    const float inv=m>0.f ? 127.f/m : 0.f;
-    scale=m/127.f;
+__device__ __forceinline__ unsigned pack_bytes(F a,float inv) {
     // Tiny all-normal groups can overflow 127/m even with FTZ. In that
     // case retain the original conversion rather than extracting Inf bytes.
     if (!isfinite(inv)) {
-        h = rne_bytes(a, inv);
-        return;
+        return rne_bytes(a, inv);
     }
     unsigned q[4];
 #pragma unroll
@@ -78,7 +69,19 @@ __device__ __forceinline__ void byte_digits(F a,unsigned& h,float& scale) {
     }
     const unsigned lo=__builtin_amdgcn_perm(q[1],q[0],0x0400u);
     const unsigned hi=__builtin_amdgcn_perm(q[3],q[2],0x0400u);
-    h=__builtin_amdgcn_perm(hi,lo,0x05040100u);
+    return __builtin_amdgcn_perm(hi,lo,0x05040100u);
+}
+
+// Four float inputs per lane, eight lanes per group. Mirror the two
+// already reduced quads to broadcast max to all lanes without LDS traffic.
+__device__ __forceinline__ void byte_digits(F a,unsigned& h,float& scale) {
+    float m=fmaxf(fmaxf(fabsf(a[0]),fabsf(a[1])),fmaxf(fabsf(a[2]),fabsf(a[3])));
+    m=fmaxf(m,dpp<0xb1>(m));
+    m=fmaxf(m,dpp<0x4e>(m));
+    m=fmaxf(m,dpp<0x141>(m));
+    const float inv=m>0.f ? 127.f/m : 0.f;
+    scale=m/127.f;
+    h=pack_bytes(a,inv);
 }
 
 // Only the two half-wave leaders publish. At the two middle stages only

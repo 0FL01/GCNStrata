@@ -156,7 +156,7 @@ struct Block {
         if (ffn) {
             pending_norm(r,p,ffn->read,ffn->gain,x,nullptr,nullptr,nullptr,s);
             const float* routed=nullptr;
-            if (dense) dense->run(x,y,s);
+            if (dense) dense->run(x,y,s,true);
             else { moe->finish(x,y,s,fork->done,false); routed=moe->routed; }
             HIP_OK(hipGetLastError());
             p={y,routed,ffn->write,ffn->retain};

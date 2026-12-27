@@ -79,6 +79,44 @@ void probe_encoding() {
     }
 }
 
+// Synthetic target FFN pair. Compare both the activated row and the output
+// against the stock single-row kernels, including exact-zero input groups.
+template<int H>
+void probe_quad() {
+    using namespace nemo::moe_detail;
+    std::mt19937 rng(906);
+    std::vector<QBlock> weights(size_t(H)*embed/32);
+    for (auto& b : weights) {
+        b.d=__float2half((int(rng()%2049)-1024)/3100000.f);
+        for (auto& q : b.q) q=int(rng()>>24)-128;
+    }
+    auto w=device<QBlock>(weights.size());
+    const auto packed=nemo::q8i::convert(weights.data(),weights.size()*sizeof(QBlock),embed,H);
+    HIP_OK(hipMemcpy(w.get(),packed.data(),packed.size(),hipMemcpyHostToDevice));
+    auto x=device<float>(embed);
+    auto buf=device<float>(H+embed+32);
+    auto* h=buf.get();
+    auto* y=h+H;
+    std::vector<float> input(embed), ref(H+embed+32), got(ref.size());
+    const size_t bytes=ref.size()*sizeof(float);
+    for (int pass=0;pass<3;++pass) {
+        if (pass) for (auto& v : input) v=(int(rng()>>8)-8388608)/3700001.f;
+        if (pass==2) for (int i=0;i<embed;i+=64) std::fill_n(input.begin()+i,32,0.f);
+        HIP_OK(hipMemcpy(x.get(),input.data(),embed*sizeof(float),hipMemcpyHostToDevice));
+        HIP_OK(hipMemset(h,0xff,bytes));
+        activated_up(w.get(),x.get(),h,embed,H,nullptr);
+        nemo::q8(w.get(),h,y,H,embed,nullptr);
+        HIP_OK(hipMemcpy(ref.data(),h,bytes,hipMemcpyDeviceToHost));
+        HIP_OK(hipMemset(h,0xff,bytes));
+        quad_pair<H>(w.get(),w.get(),x.get(),h,y,nullptr);
+        HIP_OK(hipMemcpy(got.data(),h,bytes,hipMemcpyDeviceToHost));
+        for (size_t i=0;i<ref.size();++i) if (std::memcmp(&got[i],&ref[i],sizeof(float))) {
+            std::fprintf(stderr,"quad H=%d pass=%d index=%zu stock=%a got=%a\n",H,pass,i,ref[i],got[i]);
+            throw std::runtime_error("FFN quad mismatch");
+        }
+    }
+}
+
 // D9 raw GGUF head reference, independent of plane repacking.
 __global__ void raw_head(const QBlock* __restrict__ w, const float* __restrict__ x,
                         float* __restrict__ out, int blocks, int rows) {
@@ -194,6 +232,8 @@ void probe(int in, int out, int limit = 256, Path path = Path::Regular) {
 
 int main() try {
     probe_encoding();
+    probe_quad<nemo::moe_detail::hidden>();
+    probe_quad<nemo::moe_detail::dense>();
     using namespace nemo::gdp_detail;
     probe(3072, channels+(1+steps)*heads+nv, 1, Path::GDP);
     probe(nv, 3072, 1, Path::GDPOutput);
