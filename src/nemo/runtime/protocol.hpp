@@ -283,6 +283,7 @@ void serve(Session& session) {
                 int id=session.guess(temp,p,k,seed,min_p);
                 if (id>=0) id=session.decode_open(id,seed,reply);
                 else {
+                    session.whole();
                     id=sharp.sample(session,temp,p,k,seed,min_p);
                     session.observe(id);
                     reply(id);

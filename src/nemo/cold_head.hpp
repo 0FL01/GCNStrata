@@ -32,7 +32,7 @@ struct ColdHead {
     hipEvent_t received=nullptr; // GPU 3 delivered its hot shortlist
     Best items[topk_detail::capacity];
     int n=0;
-    long drawn=0, clear=0, merged=0, dense=0, rejected=0, waits=0;
+    long drawn=0, clear=0, merged=0, dense=0, rejected=0, repaired=0, waits=0;
     double wait_ms=0;
 
     ColdHead(Model& model, Stage& stage, SplitHead& target): split(target) {
@@ -69,7 +69,7 @@ struct ColdHead {
     }
     void report() const {
         std::cerr<<"head_defer drawn="<<drawn<<" clear="<<clear<<" merged="<<merged<<" dense="<<dense
-                 <<" rejected="<<rejected<<" wait_ms="<<wait_ms/std::max(1l,waits)<<'\n';
+                 <<" rejected="<<rejected<<" repaired="<<repaired<<" wait_ms="<<wait_ms/std::max(1l,waits)<<'\n';
     }
     // Same contract as SplitHead::project_host with a baton: hidden is its
     // coherent row and S3 may still be running. Leaves split.partial set.

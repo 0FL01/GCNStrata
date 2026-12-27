@@ -208,6 +208,10 @@ bool transfer(Session& s,bool load,const std::string& key,const std::string& ids
         }
         s.snapshots.swap(prepared);s.tokens.swap(incoming);
         state.restore_policy(h.hits);
+        if (s.split) {
+            s.split->partial=s.split->ranked=s.split->current=false;
+            s.split->margin=-1;
+        }
         s.device_winner=h.winner;s.tentative=h.first;s.tentative2=h.second;s.sibling=h.sibling;
         s.check_next=h.check;args=h.args;s.draft_head->foreign=h.foreign;
         state.reset_copy_index();

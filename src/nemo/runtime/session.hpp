@@ -287,7 +287,7 @@ struct Session : CommittedState, SpeculativeSlots {
             // foreign: open the lexical window by hand, then restore it.
             const int window=draft_head->foreign;
             defer=true;
-            for (int i=0;i<8;++i) {
+            for (int i=0;i<8 && int(tokens.size())<ctx;++i) {
                 draft_head->foreign=0;
                 const uint64_t seed=4321+i;
                 const int id=guess(1,1,0,seed,ColdHead::min_p);
@@ -297,7 +297,7 @@ struct Session : CommittedState, SpeculativeSlots {
             defer=false;
             draft_head->foreign=window;
             cold->drawn=cold->clear=cold->merged=cold->dense=cold->rejected=cold->repaired=0;
-            cold->wait_ms=0;
+            cold->wait_ms=0; cold->waits=0;
         }
         begin_prompt(short_ids);
         while (!advance(short_ids)) {}
