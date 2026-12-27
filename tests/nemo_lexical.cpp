@@ -3,6 +3,17 @@
 using namespace nemo::lexical;
 int main() {
     constexpr int n=262144, rows=n/4;
+    std::vector<unsigned char> inlex(n,1);
+    inlex[1500]=0;
+    std::array<int8_t,1000> controls{};
+    controls[31]=-1; controls[32]=1;
+    assert(masked_restart(inlex,controls,31,-1));
+    assert(masked_restart(inlex,controls,1000,n-1));
+    for (int stop:{32,1500}) {
+        assert(!masked_restart(inlex,controls,stop,-1));
+        assert(!masked_restart(inlex,controls,stop,31));
+        assert(!masked_restart(inlex,controls,1000,stop));
+    }
     std::vector<int> ids;
     int d=0;
     for (int count:{48891,34149,32574,15458}) {

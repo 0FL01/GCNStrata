@@ -357,12 +357,17 @@ struct DraftHead {
     // Restart layout: quarters 0-1 on GPU 0 and 2-3 on GPU 3, which are idle
     // while a restarting target token crosses stages 1 and 2. Extra copies of
     // quarter 1 (GPU 0) and quarter 2 (GPU 3) use the host parts' inputs.
-    struct Extra { lex_detail::View full; float* scores=nullptr; top_detail::Best* picks=nullptr; } extra[parts];
+    struct Extra { lex_detail::View full, hot; float* scores=nullptr; top_detail::Best* picks=nullptr; } extra[parts];
     static constexpr int host_of[parts]={0,0,3,3};
+    const bool d19=[] {
+        const char* p=std::getenv("NEMO_D19_DRAFT");
+        return p && p[0]=='1' && !p[1];
+    }();
+    bool masked_pick=false;
     bool restart=false; // set by the session around picks made during a restart
     // Steady (chained) proposals score a lexical half of the vocabulary: every
     // ASCII token first, then the others by ID (priority i vs 8i), 131072 IDs
-    // in ascending order within each GPU shard. Restarts keep the full vocabulary;
+    // in ascending order within each GPU shard. Only opted-in masked restarts join them;
     // verification and the target are untouched. Any committed token outside
     // the half (other scripts: Cyrillic, CJK, ...) switches steady proposals
     // back to the full vocabulary for the next `window` tokens.
@@ -412,6 +417,24 @@ struct DraftHead {
                 auto* q=static_cast<const plane_detail::Pair*>(w);
                 x.full={q,plane_detail::scale_tail(q,count[i],width/8),nullptr};
             }
+            if (d19) {
+                // Keep both full views (especially the Q2 alias of ColdHead).
+                // Copy in exactly the steady shard order, including Q2 spill.
+                // Neither S1 nor S2 can lend a card during a masked restart.
+                constexpr size_t bytes=size_t(small)*row;
+                auto* w=stage.global.reserve(bytes);
+                constexpr int batch=2048;
+                static_assert(small%batch==0);
+                auto data=std::make_unique<unsigned char[]>(batch*row);
+                for (int j=0;j<small;j+=batch) {
+                    for (int k=0;k<batch;++k)
+                        std::memcpy(data.get()+k*row,raw+size_t(lex[i*small+j+k])*row,row);
+                    HIP_OK(hipMemcpy(static_cast<unsigned char*>(w)+j*row,data.get(),batch*row,hipMemcpyHostToDevice));
+                }
+                repack_plane(w,bytes,width,small);
+                auto* q=static_cast<const plane_detail::Pair*>(w);
+                x.hot={q,plane_detail::scale_tail(q,small,width/8),nullptr};
+            }
             x.scores=stage.global.alloc(count[i]);
             x.picks=static_cast<top_detail::Best*>(stage.global.reserve((count[i]/256+2)*sizeof(top_detail::Best)));
         }
@@ -428,7 +451,7 @@ struct DraftHead {
     int project(const float* hidden, hipStream_t source) {
         HIP_OK(hipMemcpyAsync(pinned,hidden,width*4,hipMemcpyDeviceToHost,source));
         HIP_OK(hipStreamSynchronize(source));
-        const bool full=restart || foreign>0;
+        const bool full=foreign>0 || (restart && !masked_pick);
         const int n=full ? count[0] : small;
         constexpr int order[parts]={0,3,1,2}; // host parts load their input first
         for (int i:order) {
@@ -438,7 +461,8 @@ struct DraftHead {
             HIP_OK(hipSetDevice(device[at]));
             float* scores=moved ? extra[i].scores : part[i].scores;
             if (!moved) HIP_OK(hipMemcpyAsync(p.input,pinned,width*4,hipMemcpyHostToDevice,p.stream));
-            (moved ? extra[i].full : full ? p.full : p.hot).run(p.input,scores,n,p.stream);
+            const auto& view=moved ? (full ? extra[i].full : extra[i].hot) : (full ? p.full : p.hot);
+            view.run(p.input,scores,n,p.stream);
         }
         // Match SplitHead: issue every shard's weight read before queuing
         // reductions and host receipts. Moved quarters share a host stream.
