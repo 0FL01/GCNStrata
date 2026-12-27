@@ -145,7 +145,9 @@ struct Session : CommittedState, SpeculativeSlots {
         const size_t words=3*batch*wide+(draft?(batch+1)*width:(state_test?width:0));
         constexpr size_t extra=topk_detail::host_bytes;
         static_assert(topk_detail::host_bytes>=cdf_detail::host_bytes);
-        HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),words*4+extra,hipHostMallocPortable));
+        const bool post=cold && split->part[0].arrivals;
+        HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),words*4+extra,
+                             hipHostMallocPortable|(post ? hipHostMallocCoherent : 0)));
         cdf_host=reinterpret_cast<double*>(pinned+words);
         if (draft || state_test) previous=pinned+3*batch*wide;
     }

@@ -18,16 +18,16 @@ size_t scratch_bytes(int rows) {
 
 // One wave per tile. Also used instead of the target top-1 pass, so
 // signal nonfinite values as well as subnormals (even on FTZ builds).
-template<int K, bool measure, int block=tile>
-__global__ void shortlist(const float* scores, Best* out, int base) {
-    int wave=blockIdx.x*4+threadIdx.x/64, lane=threadIdx.x%64;
+template<int K, bool measure, int block, bool post=false>
+__device__ __forceinline__ void shortlist_wave(const float* scores, Best* out, int base, int wave, int waves) {
+    int lane=threadIdx.x%64;
     Best items[block/64];
     bool special=false;
 #pragma unroll
     for (int j=0;j<block/64;++j) {
         // Spread nearby token IDs over tiles while keeping each wave
         // load contiguous. A crowded tile alone can force a dense retry.
-        int i=(j*gridDim.x*4+wave)*64+lane;
+        int i=(j*waves+wave)*64+lane;
         items[j]={scores[i],base+i};
         unsigned bits=__float_as_uint(items[j].score)&0x7fffffffu;
         special|=bits>=0x7f800000u || (bits && bits<0x00800000u);
@@ -36,13 +36,17 @@ __global__ void shortlist(const float* scores, Best* out, int base) {
         if (!lane) out[wave*K].id=-1;
         return;
     }
+    Best posted{};
 #pragma unroll
     for (int r=0;r<K;++r) {
         Best best=items[0];
 #pragma unroll
         for (int j=1;j<block/64;++j) best=top_detail::better(best,items[j]);
         best=top_detail::fold(best);
-        if (!lane) out[wave*K+r]=best;
+        if constexpr (post) {
+            // fold broadcasts: send the four winners in one wave store.
+            if (lane==r) posted=best;
+        } else if (!lane) out[wave*K+r]=best;
         if constexpr (measure) {
             // fold broadcasts the tile winner. Sum before masking ANY ID;
             // the global peak is not known until all four receipts arrive.
@@ -52,13 +56,19 @@ __global__ void shortlist(const float* scores, Best* out, int base) {
                 for (int j=0;j<block/64;++j) sum+=exp(double(items[j].score)-best.score);
 #pragma unroll
                 for (int d=32;d;d>>=1) sum+=__shfl_down(sum,d,64);
-                if (!lane) reinterpret_cast<double*>(out+gridDim.x*4*K)[wave]=sum;
+                if (!lane) reinterpret_cast<double*>(out+waves*K)[wave]=sum;
             }
         }
 #pragma unroll
         for (int j=0;j<block/64;++j)
             if (items[j].id==best.id) items[j].score=-__builtin_inff();
     }
+    if constexpr (post) if (lane<K) out[wave*K+lane]=posted;
+}
+
+template<int K, bool measure, int block=tile>
+__global__ void shortlist(const float* scores, Best* out, int base) {
+    shortlist_wave<K,measure,block>(scores,out,base,blockIdx.x*4+threadIdx.x/64,gridDim.x*4);
 }
 
 template<int K=keep, bool measure=false, size_t N>

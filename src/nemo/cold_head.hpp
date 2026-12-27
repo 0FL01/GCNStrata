@@ -1,6 +1,28 @@
 #pragma once
 // Included inside namespace nemo, after SplitHead.
 //
+// Schedule the 16 producers of one striped shortlist tile together, so
+// completed tiles can leave for the host while later weights are in flight.
+// Only the arrival counters are atomic, in local HBM. Each stream adds 16
+// per tile per invocation, preserving the low-bit phase even at wraparound.
+__global__ void __launch_bounds__(256) post_hot(lex_detail::View view, const plane_detail::Inputs* x,
+        float* scores, unsigned* arrivals, top_detail::Best* host, int base) {
+    constexpr int tile=topk_detail::tile/2, tiles=(SplitHead::rows/2)/tile;
+    static_assert(tile==256);
+    const int t=blockIdx.x/16, part=blockIdx.x%16;
+    const int row=((part/4)*tiles+t)*64+(part%4)*16;
+    plane_detail::stream_four_rows<width/8>(view.q,view.scales,x,scores,row);
+    // Publish all four waves before release; distribute the final acquire
+    // before wave zero rereads scores. No CTA waits for another to run.
+    __shared__ unsigned ticket;
+    __syncthreads();
+    if (!threadIdx.x)
+        ticket=__hip_atomic_fetch_add(arrivals+t,1u,__ATOMIC_ACQ_REL,__HIP_MEMORY_SCOPE_AGENT);
+    __syncthreads();
+    if (threadIdx.x<64 && (ticket&15)==15)
+        topk_detail::shortlist_wave<topk_detail::keep,false,tile,true>(scores,host,base,t,tiles);
+}
+
 // The target head reads 200 MB per GPU at the end of every cycle, hit or miss,
 // while three of the four GPUs still have speculative work in flight. Half of
 // those rows (the ones outside the draft's lexical half) almost never reach
@@ -65,7 +87,10 @@ struct ColdHead {
             auto& p=split.part[d];
             baton.follow(3,p.stream);
             move_rows(p.input,hidden,width,hipMemcpyHostToDevice,p.stream);
-            p.hot.run(p.input,p.scores,hot,p.stream);
+            if (p.arrivals) {
+                post_hot<<<hot/16,256,0,p.stream>>>(p.hot,reinterpret_cast<const plane_detail::Inputs*>(p.input),
+                                                   p.scores,p.arrivals,host+d*count,d*hot);
+            } else p.hot.run(p.input,p.scores,hot,p.stream);
             HIP_OK(hipGetLastError());
         };
         bool all=true;
@@ -77,7 +102,8 @@ struct ColdHead {
             baton.settle(3);
             for (int d=0;d<4;++d) if (!baton.shard[d]) start(d);
         }
-        for (int d=0;d<4;++d) {
+        if (split.part[0].arrivals) HIP_OK(hipSetDevice(owner));
+        else for (int d=0;d<4;++d) {
             HIP_OK(hipSetDevice(d));
             auto& p=split.part[d];
             Best* out=p.picks+SplitHead::rows/256+1;

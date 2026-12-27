@@ -44,6 +44,7 @@ struct SplitHead {
         float *input=nullptr,*scores=nullptr;
         top_detail::Best* picks=nullptr;
         lex_detail::View full, hot;
+        unsigned* arrivals=nullptr;
     } part[4];
     std::vector<int> draft_order, cold_order;
     lex_detail::View cold, restart2; // optional overlapping GPU 3 views
@@ -70,6 +71,8 @@ struct SplitHead {
                 joined_order=lexical::fold_restart(vocab,banks);
             }
         }
+        const char* mode=std::getenv("NEMO_D19_POST");
+        const bool post=overlap && mode && mode[0]=='1' && !mode[1];
         // Load the Q1 restart replica on GPU 0 through the same packing
         // and canonical score map as Q1 itself. No additional hot plane.
         auto load=[&](int d,int device,Part& p) {
@@ -130,6 +133,11 @@ struct SplitHead {
             p.scores=pool.alloc(rows);
             p.picks=static_cast<top_detail::Best*>(pool.reserve(topk_detail::scratch_bytes(rows)));
             HIP_OK(hipStreamCreateWithFlags(&p.stream,hipStreamNonBlocking));
+            if (post) {
+                constexpr size_t bytes=rows/topk_detail::tile*sizeof(unsigned);
+                p.arrivals=static_cast<unsigned*>(pool.reserve(bytes));
+                HIP_OK(hipMemsetAsync(p.arrivals,0,bytes,p.stream));
+            }
         };
         for (int d=0;d<4;++d) load(d,d,part[d]);
         if (overlap) {
