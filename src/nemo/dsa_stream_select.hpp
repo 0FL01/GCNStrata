@@ -102,6 +102,10 @@ __global__ __launch_bounds__(128) void pulse(const float* __restrict__ index,
 #pragma unroll
                 for(int h=0;h<ih;++h) dot[r][h]+=a[h][j]*v[j];
         }
+        // A scheduling barrier alone still allows LLVM to sink every
+        // use by the second stream, keeping all 64 query words live.
+        asm("" : "+v"(dot[0][0]), "+v"(dot[0][1]), "+v"(dot[0][2]), "+v"(dot[0][3]),
+                 "+v"(dot[1][0]), "+v"(dot[1][1]), "+v"(dot[1][2]), "+v"(dot[1][3]));
         __builtin_amdgcn_sched_barrier(0);
     }
 #pragma unroll
