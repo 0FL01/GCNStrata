@@ -317,6 +317,7 @@ struct Session : CommittedState, SpeculativeSlots {
             draft_head->used_joined=false;
             draft_head->foreign=window;
             cold->drawn=cold->clear=cold->merged=cold->dense=cold->rejected=cold->repaired=0;
+            cold->guarded=cold->changed=0;
             cold->wait_ms=0; cold->waits=0;
         }
         begin_prompt(short_ids);

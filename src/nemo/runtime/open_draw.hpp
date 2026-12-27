@@ -1,6 +1,6 @@
 #pragma once
 // Included inside namespace nemo, after Session::decode. A draw is open while
-// only the hot half of the target head has been seen (ColdHead).
+// only a prefix of the target head has been seen (ColdHead).
 
 // Every reader of target scores other than an open draw needs all of them.
 // previous still holds the head input of the last committed token.
@@ -11,7 +11,7 @@ inline void Session::whole() {
 // The provisional ID, or -1 when the ordinary sampler has to run.
 inline int Session::guess(double temp,double p,int k,uint64_t seed,double min_p) {
     if (!cold || device_winner<0 || !split->partial || !defers(temp,p,k,min_p)) return -1;
-    return cold->draw(reinterpret_cast<top_detail::Best*>(cdf_host),seed);
+    return cold->draw(reinterpret_cast<top_detail::Best*>(cdf_host),seed,tentative);
 }
 
 // Decode a provisional ID and return the exact one. reply(id) runs exactly
