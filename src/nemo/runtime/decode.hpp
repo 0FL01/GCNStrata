@@ -31,6 +31,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
     const int child=profile!=Profile::Off ? stages[1]->global.model.think.age(parent,id) : 0;
     const bool hit=tentative>=0 && tentative==id;
     if (tentative>=0 && !confirm && !std::exchange(observed,false)) draft->observe(hit);
+    const int resume=split2()+int(primed);
     const int next=tentative2; // in flight at pos+1 (stage 0 done) when hit
     const bool recover=sibling>=0 && sibling==id && pos+2<ctx;
     const bool check=check_next && pos>=long_gate;
@@ -184,7 +185,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
         std::exception_ptr failure;
         try {
             if (baton.on) {
-                stages[2]->range(pos,nullptr,baton.edge(2),split2(),int(stages[2]->blocks.size()),false,baton.landed[2],
+                stages[2]->range(pos,nullptr,baton.edge(2),resume,int(stages[2]->blocks.size()),false,baton.landed[2],
                                  confirm!=nullptr);
                 if (confirm) {
                     // Stage 3 updates its state in place: ask before queuing it.
@@ -198,7 +199,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
                     projected=finish([&]{return picked.load();}); ta2=since();
                 } else baton.settle(2);
             } else {
-                stages[2]->range(pos,nullptr,slot_edge(2,pos),split2(),int(stages[2]->blocks.size()),false);
+                stages[2]->range(pos,nullptr,slot_edge(2,pos),resume,int(stages[2]->blocks.size()),false);
                 run(3,id,pos,false); ta1=since();
                 projected=split->project_host(previous+width,host); ta2=since();
             }
@@ -218,6 +219,10 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
         checks+=checked; dis+=disagreed; copies+=copied;
         tentative=next; tentative2=g;check_next=do_check;
         commit(&id,1,projected);
+        if (time_chain && resume>split2()) {
+            ++used;
+            prime_price+=since(); prime_a+=ta2; prime_b+=tb2; prime_c+=tc2;
+        }
         if (time_chain) { ++p3n; p3[0]+=ta1; p3[1]+=ta2; p3[2]+=tb1; p3[3]+=tb2; p3[4]+=tc1; p3[5]+=tc2; p3[6]+=since(); }
         return true;
     }
@@ -226,7 +231,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
         // MTP row pos-1 still holds the chained estimate: write the real pair.
         stages[0]->flush_spec();
         draft->append(previous,&id,pos-1,1);
-        stages[2]->range(pos,nullptr,slot_edge(2,pos),split2(),int(stages[2]->blocks.size()),false);
+        stages[2]->range(pos,nullptr,slot_edge(2,pos),resume,int(stages[2]->blocks.size()),false);
         run(3,id,pos,false);
         commit(&id,1);
         return true;
@@ -294,6 +299,13 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
         { std::lock_guard<std::mutex> g(lock); fn(); }
         changed.notify_all();
     };
+    // Spend restart headroom on one real GDP+MoE just once. On a hit,
+    // S2 begins at the short tail, B uses its ordinary prefix again.
+    // DSA/KV is untouched by block 27. The GDP bank remains private
+    // and is published or rolled back with other proposals in resolve().
+    static_assert(architecture::cuts[2]+split2()==27 &&
+                  architecture::graph.blocks[27].mixer==architecture::Mixer::GDP);
+    const bool push=iris && defer && ahead && !need_gap && !draft_head->foreign && draft_head->inlex[id];
     auto b_task=std::async(std::launch::async,[&] {
         try {
             // With Engram, overlap the restart projection with A's disk read.
@@ -312,7 +324,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
             }
             for (int d=0;d<3;++d) {
                 if (!wait([&]{return done>d;})) return;
-                if (d==2) stages[2]->range(pos+1,slot_edge(1,pos+1),nullptr,0,split2(),true);
+                if (d==2) stages[2]->range(pos+1,slot_edge(1,pos+1),nullptr,0,split2()+int(push),true);
                 else run(d,g,pos+1,true,-1,d?nullptr:rows);
                 mark([&]{ b_done=d+1; });
             }
@@ -391,6 +403,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
     try { g=c_task.get(); } catch (...) { if (!failure) failure=std::current_exception(); }
     if (failure || failed) { discard(); if (failure) std::rethrow_exception(failure); throw std::runtime_error("pipelined draft failed"); }
     if(recover)alt_t+=rms();
+    primed=push; pushed+=push;
     tentative=b_guess; tentative2=g;check_next=do_check;
     commit(&id,1,projected);
     if (time_chain) { rt[5]=rms(); ++rsn; for (int i=0;i<6;++i) rs[i]+=rt[i]; }
