@@ -390,6 +390,9 @@ batch_tiled(const Words* __restrict__ weights, const float* __restrict__ scales,
     constexpr int halves_n = U > 16 ? 2 : 1, Uh = U / halves_n, Th = T / halves_n;
     constexpr int share = lanes / Uh;
     static_assert(U <= lanes && lanes % Uh == 0 && (halves_n == 1 || T % 2 == 0));
+    // On full 32x16 tiles, schedule two LDS reads and four independent dot
+    // chains together. Bound the window to two Words per lane, not all T.
+    constexpr int group = Full && W == 8 && R == 2 && T == 16 ? 2 : 1;
     __shared__ Words xx[H];
     const int id = threadIdx.x, lane = id % lanes;
     const int base_row = (blockIdx.x * (2 * W) + id / lanes) * R;
@@ -421,7 +424,7 @@ batch_tiled(const Words* __restrict__ weights, const float* __restrict__ scales,
 #pragma unroll
             for (int r = 0; r < R; ++r)
                 sum0[t * R + r] = dot_cell(u[r], v, sum0[t * R + r]);
-            __builtin_amdgcn_sched_barrier(0);
+            if ((t + 1) % group == 0) __builtin_amdgcn_sched_barrier(0);
         }
         if constexpr (halves_n == 2) {
 #pragma unroll
@@ -430,7 +433,7 @@ batch_tiled(const Words* __restrict__ weights, const float* __restrict__ scales,
 #pragma unroll
                 for (int r = 0; r < R; ++r)
                     sum1[t * R + r] = dot_cell(u[r], v, sum1[t * R + r]);
-                __builtin_amdgcn_sched_barrier(0);
+                if ((t + 1) % group == 0) __builtin_amdgcn_sched_barrier(0);
             }
         }
         __syncthreads();
