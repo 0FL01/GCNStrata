@@ -13,8 +13,8 @@ namespace d = nemo::dsa_detail;
 namespace m = nemo::moe_detail;
 constexpr int channels=d::heads*d::dim;
 static_assert(channels==4096 && m::hidden==4096 && m::embed==width);
-enum Mode { stock, owner, symmetric };
-const char* names[]={"stock","owner","symmetric"};
+enum Mode { stock, owner, symmetric, fan, courier };
+const char* names[]={"stock","owner","symmetric","fan","courier"};
 
 // Rank-local output rows in the original full 96-block Q8 planes. Keep the
 // full row count for addressing the upper half and the scale tail.
@@ -29,7 +29,24 @@ __global__ void local_qkv(const void* wk,const void* wv,const void* wq,const flo
 
 // One contiguous publication per rank: whole heads followed by whole expert
 // results in pick order. No partial floating-point sums cross the fabric.
-constexpr int packet=channels+m::picks*m::latent;
+constexpr int packet=channels+std::max(m::picks*m::latent,3*width);
+// Courier consumers never project the shared FFN. Apply the two FP32
+// blends in order; no need to form an unused intermediate norm or sum.
+__global__ void send_pair(float4* mail,const float4* wo,const float4* down) {
+    int i=blockIdx.x*256+threadIdx.x;
+    if (i<width/4) mail[i]=wo[i];
+    else mail[i+width/4]=down[i-width/4]; // skip rank one's route
+}
+__global__ void finish_pair(float* r,const float* mail,const float* route,
+                            const float* mw,const float* mr,const float* fw,const float* fr) {
+    int i=blockIdx.x*256+threadIdx.x;
+    float u=mail[i], v=mail[2*width+i]+route[i];
+    for (int k=0;k<3;++k) {
+        float& x=r[k*width+i];
+        x=blend(blend(x,u,mw[k],mr[k]),v,fw[k],fr[k]);
+    }
+}
+
 struct Slice {
     int q,nq,k,nk;
     __host__ __device__ Slice(int i,int n):q(i*(channels/n)),nq(channels/n),
@@ -75,9 +92,29 @@ template<class T> void compare(const char* label,const std::vector<T>& ref,const
         throw std::runtime_error(std::string(label)+" mismatch at "+std::to_string(i));
 }
 struct Result {
-    std::vector<float> r,cache,index,o,routed;
+    std::vector<float> r,cache,index,o,routed,q,down;
     std::vector<int> selected,picks;
     std::vector<unsigned> cut;
+    std::vector<float> wo;
+};
+
+struct Markers {
+    std::vector<hipEvent_t> events;
+    int stride;
+    Markers(int count,Mode mode):events(count*(mode>=fan?8:4)),stride(mode>=fan?8:4) {
+        for (auto& e:events) HIP_OK(hipEventCreate(&e));
+    }
+    ~Markers() { for (auto e:events) (void)hipEventDestroy(e); }
+    void mark(int t,int i,hipStream_t s) { if (!events.empty()) HIP_OK(hipEventRecord(events[stride*t+i],s)); }
+    std::array<double,7> means() {
+        std::array<double,7> out{};
+        for (size_t i=0;i<events.size();i+=stride) for (int j=0;j<stride-1;++j) {
+            float ms;
+            HIP_OK(hipEventElapsedTime(&ms,events[i+j],events[i+j+1]));
+            out[j]+=stride*1000.*ms/events.size();
+        }
+        return out;
+    }
 };
 
 struct Rank {
@@ -89,7 +126,7 @@ struct Rank {
     Block b;
     TargetDSA& a;
     MoE& moe;
-    float *r,*box,*attention,*routes;
+    float *r,*box,*attention,*routes,*queries,*down_rows;
     int *ids,*picks;
     unsigned* cuts;
     std::vector<hipEvent_t> sent;
@@ -99,7 +136,8 @@ struct Rank {
         pool(model,"",prefix+count),
         b(model,layer,prefix+count,pool.alloc(scratch_words),pool.alloc(3*tile_rows*width)),
         a(*b.dsa),moe(*b.moe),r(pool.alloc(size_t(count)*wide)),box(mail),
-        attention(pool.alloc(count*channels)),routes(pool.alloc(count*width)),
+        attention(pool.alloc(count*channels)),routes(pool.alloc(count*width)),queries(pool.alloc(count*channels)),
+        down_rows(pool.alloc(count*width)),
         ids(static_cast<int*>(pool.reserve(count*d::top*sizeof(int)))),
         picks(static_cast<int*>(pool.reserve(count*m::picks*sizeof(int)))),
         cuts(static_cast<unsigned*>(pool.reserve(count*2*sizeof(unsigned)))),sent(count) {
@@ -129,6 +167,8 @@ struct Rank {
         HIP_OK(hipSetDevice(id));
         issued=0;
         tape<<<steps*wide/256,256,0,s>>>(r,first,steps);
+        HIP_OK(hipMemsetAsync(down_rows,0xff,steps*width*sizeof(float),s));
+        HIP_OK(hipMemsetAsync(queries,0xff,steps*channels*sizeof(float),s));
         HIP_OK(hipMemsetAsync(attention,0xff,steps*channels*sizeof(float),s));
         HIP_OK(hipMemsetAsync(routes,0xff,steps*width*sizeof(float),s));
         HIP_OK(hipMemsetAsync(ids,0xff,steps*d::top*sizeof(int),s));
@@ -140,6 +180,7 @@ struct Rank {
         HIP_OK(hipStreamSynchronize(s));
     }
     void use(int t) {
+        a.q=queries+t*channels;
         a.o=attention+t*channels;
         moe.routed=routes+t*width;
         a.selected=ids+t*d::top;
@@ -148,9 +189,12 @@ struct Rank {
     }
     void reference(int t) {
         use(t);
+        float* saved=b.y;
+        b.y=down_rows+t*width;
         Pending p;
         b.step(r+t*wide,first+t,s,&fork,p);
         flush(r+t*wide,p,s);
+        b.y=saved;
     }
     // QKV is first on the side queue. While selection runs on s, project
     // only this rank's chosen slots. Delay the original ordered mix_norm
@@ -242,12 +286,124 @@ struct Rank {
         }
         HIP_OK(hipGetLastError());
     }
+    // One resident copy per block of KV/index, Q, Wo and the full expert
+    // bank. Rotate roles across blocks. Fan replicates shared Q8 matrices
+    // (25.5 MiB/pair); courier only replicates small wide parameters. The
+    // control arms still require full allocations on every GPU here.
+    // Mail: Wo | expanded route | optional Down | optional Q. Each has exactly one writer.
+    void pipeline(Mode mode,int t,Rank** ranks,Markers& marks) {
+        static_assert(3*width+channels<=packet && width%1024==0);
+        use(t);
+        auto wait=[&](int peer,hipStream_t queue) {
+            while (ranks[peer]->issued.load(std::memory_order_acquire)<=t) std::this_thread::yield();
+            HIP_OK(hipStreamWaitEvent(queue,ranks[peer]->sent[t],0));
+        };
+        auto post=[&](float* dst,const float* src,int size,hipStream_t queue) {
+            publish_kernel(relay,size/1024,256,queue,sent[t],reinterpret_cast<float4*>(dst),
+                           reinterpret_cast<const float4*>(src),size/4);
+            issued.store(t+1,std::memory_order_release);
+        };
+        auto mark=[&](int i){ marks.mark(t,i,s); };
+        float* mail=box+t*packet;
+        float* row=r+t*wide;
+        const int pos=first+t;
+        Pending p;
+        mark(0);
+        if (!id) {
+            // No shortcut read, router, or redundant index K on this GPU.
+            publish_kernel(wide_norm<false>,1,256,s,fork.ready,row,b.mixer->read,b.mixer->gain,b.x,
+                           nullptr,nullptr,nullptr);
+            fork.start();
+            auto side=fork.stream;
+            local_qkv<<<2*d::dim/16,512,0,side>>>(a.wk,a.wv,a.wq,b.x,a.kv,a.q,0);
+            d::store<true><<<4,64,0,side>>>(a.kv,a.kv+d::dim,nullptr,nullptr,nullptr,
+                                           a.cache+pos*d::row_slots<true>,nullptr);
+            d::index_front<<<d::front_blocks,512,0,s>>>(a.wik,a.wiq,a.wiw,b.x,a.qn,a.qb,a.kn,a.kb,
+                a.qin,a.iq,a.iw,a.index+pos*d::index_stride,b.front->counter);
+            a.select_decode(pos+1,s);
+            // Submit the entire selector before even the host ticket wait.
+            // Only the side queue waits for Q; never serialize it with score.
+            if (mode==courier) {
+                wait(2,side);
+                relay<<<channels/1024,256,0,side>>>(reinterpret_cast<float4*>(a.q),
+                    reinterpret_cast<const float4*>(mail+3*width),channels/4);
+            } else q8(a.wq,b.x,a.q,width,channels,side);
+            HIP_OK(hipEventRecord(fork.done,side));
+            mark(1);
+            HIP_OK(hipStreamWaitEvent(s,fork.done,0));
+            mark(2);
+            d::single_attend::launch<true>(a.q,a.cache,a.selected,a.partial,a.o,s);
+            mark(3);
+            // Same 128-block singleton as q8(), with a stop event.
+            if (mode==fan) {
+                publish_kernel(q8i::prefetch<128,4,4>,width/8,256,s,fork.ready,
+                               static_cast<const q8i::I*>(a.wo),reinterpret_cast<const q8i::F*>(a.o),b.y,width);
+                // Copy Wo concurrently with the local FFN. b.y must stay live
+                // until the relay finishes, so Down has a separate destination.
+                fork.start();
+                post(mail,b.y,width,side);
+            } else q8(a.wo,a.o,b.y,channels,width,s);
+        } else {
+            if (id==1) {
+                wide_norm<false><<<1,256,0,s>>>(row,b.sc_read,b.sc_gain,b.shortcut,nullptr,nullptr,nullptr);
+                moe.route(b.shortcut,s);
+                post(mail+width,moe.routed,width,s);
+            } else if (mode==courier && id==2) {
+                wide_norm<false><<<1,256,0,s>>>(row,b.mixer->read,b.mixer->gain,b.x,nullptr,nullptr,nullptr);
+                q8(a.wq,b.x,a.q,width,channels,s);
+                post(mail+3*width,a.q,channels,s);
+            }
+            mark(1);
+            // Courier: a single final publication replaces Wo + replicated
+            // norm/Up/Down. Post Q before waiting for either producer.
+            if (mode==courier && id!=1) wait(1,s);
+            wait(0,s);
+            mark(2);
+            mark(3);
+        }
+        mark(4);
+        if (mode==courier && id) {
+            mark(5);
+            mark(6);
+            finish_pair<<<width/256,256,0,s>>>(row,mail,id==1?moe.routed:mail+width,
+                b.mixer->write,b.mixer->retain,b.ffn->write,b.ffn->retain);
+            mark(7);
+            HIP_OK(hipGetLastError());
+            return;
+        }
+        p={id?mail:b.y,nullptr,b.mixer->write,b.mixer->retain};
+        pending_norm(row,p,b.ffn->read,b.ffn->gain,b.x,nullptr,nullptr,nullptr,s);
+        m::activated_up(moe.shared_up,b.x,moe.shared_h,width,m::hidden,s);
+        float* down=down_rows+t*width;
+        q8(moe.shared_down,moe.shared_h,down,m::hidden,width,s);
+        mark(5);
+        if (mode==courier) {
+            publish_kernel(send_pair,2*width/1024,256,s,sent[t],reinterpret_cast<float4*>(mail),
+                           reinterpret_cast<const float4*>(b.y),reinterpret_cast<const float4*>(down));
+            issued.store(t+1,std::memory_order_release);
+        }
+        if (id!=1) wait(1,s);
+        if (!id && mode==fan) HIP_OK(hipStreamWaitEvent(s,sent[t],0));
+        mark(6);
+        p={down,id==1?moe.routed:mail+width,b.ffn->write,b.ffn->retain};
+        flush(row,p,s);
+        mark(7);
+        HIP_OK(hipGetLastError());
+    }
     Result snapshot() {
         HIP_OK(hipSetDevice(id));
         Result ref{host(r,steps*wide),host(a.cache+first*d::row_slots<true>,steps*d::row_slots<true>),
-            host(a.index+first*d::index_stride,steps*d::index_stride),host(attention,steps*channels),host(routes,steps*width),
-            host(ids,steps*d::top),host(picks,steps*m::picks),host(cuts,steps*2)};
+            host(a.index+first*d::index_stride,steps*d::index_stride),host(attention,steps*channels),host(routes,steps*width),host(queries,steps*channels),host(down_rows,steps*width),
+            host(ids,steps*d::top),host(picks,steps*m::picks),host(cuts,steps*2),{}};
+        // Stock reuses the mixer's destination for Down. Replay Wo alone
+        // outside timing from the saved stock attention, not candidate data.
+        float* replay=pool.alloc(steps*width);
+        for (int t=0;t<steps;++t) q8(a.wo,attention+t*channels,replay+t*width,channels,width,s);
+        HIP_OK(hipStreamSynchronize(s));
+        ref.wo=host(replay,steps*width);
         for (auto v:ref.r) require(std::isfinite(v),"nonfinite stock residual");
+        for (auto v:ref.q) require(std::isfinite(v),"nonfinite stock Q");
+        for (auto v:ref.down) require(std::isfinite(v),"nonfinite stock Down");
         for (int i:ref.picks) require(i>=0 && i<m::experts,"invalid expert");
         for (int t=0;t<steps;++t) {
             unsigned quota=ref.cut[2*t+1];
@@ -273,17 +429,22 @@ struct Rank {
     }
     void verify(Mode mode,const Result& ref) {
         HIP_OK(hipSetDevice(id));
-        if (mode!=owner || !id) {
+        if (mode==stock || mode==symmetric || !id) {
+            require(!host(b.front->counter,1)[0],"index producer counter not reset");
+            for (auto bin:host(a.stream_bins,d::stream_select::bins)) require(!bin,"selector bin not reset");
             compare("cut/quota",ref.cut,cuts);
             compare("selected",ref.selected,ids);
             compare("cache",ref.cache,a.cache+first*d::row_slots<true>);
             compare("index",ref.index,a.index+first*d::index_stride);
             compare("attention",ref.o,attention);
         }
-        if (mode!=owner || id) {
+        if (mode!=symmetric && (!id || (mode==courier && id==2))) compare("Q",ref.q,queries);
+        if (mode==stock || mode==symmetric || id==1) {
+            require(!host(moe.counter,1)[0],"router counter not reset");
             compare("picks",ref.picks,picks);
             compare("route",ref.routed,routes);
         }
+        if (mode==stock || mode==fan || (mode==courier && !id)) compare("shared Down",ref.down,down_rows);
         compare("residual",ref.r,r);
     }
 };
@@ -294,24 +455,6 @@ struct Destroy {
     void operator()(Rank* r) const { (void)hipSetDevice(r->id); delete r; }
 };
 using Clock=std::chrono::steady_clock;
-struct Markers {
-    std::vector<hipEvent_t> events;
-    explicit Markers(int count):events(count*4) {
-        for (auto& e:events) HIP_OK(hipEventCreate(&e));
-    }
-    ~Markers() { for (auto e:events) (void)hipEventDestroy(e); }
-    void mark(int t,int i,hipStream_t s) { if (!events.empty()) HIP_OK(hipEventRecord(events[4*t+i],s)); }
-    std::array<double,3> means() {
-        std::array<double,3> out{};
-        for (size_t i=0;i<events.size();i+=4) for (int j=0;j<3;++j) {
-            float ms;
-            HIP_OK(hipEventElapsedTime(&ms,events[i+j],events[i+j+1]));
-            out[j]+=4000.*ms/events.size();
-        }
-        return out;
-    }
-};
-
 // Precreate one submitter per device. The host rendezvous is after the
 // producer's dispatch, NOT its completion. A unique event and mailbox per
 // step remove overwrite races even when a submitter runs far ahead.
@@ -323,17 +466,18 @@ void run(Rank** ranks,Mode mode,int pass,Result& ref) {
     std::atomic<int> ready{0};
     std::atomic<bool> go{false};
     Clock::time_point end[4];
-    std::array<double,3> phase[4];
+    std::array<double,7> phase[4];
     std::vector<std::thread> workers;
     for (int i=0;i<count;++i) workers.emplace_back([&,i]{
         try {
             Rank& r=*ranks[i];
             r.reset();
-            Markers marks(profile?steps:0);
+            Markers marks(profile?steps:0,mode);
             ++ready;
             while (!go.load()) std::this_thread::yield();
             for (int t=0;t<steps;++t) {
                 if (mode==stock) r.reference(t);
+                else if (mode>=fan) r.pipeline(mode,t,ranks,marks);
                 else {
                     marks.mark(t,0,r.s);
                     r.send(mode,t);
@@ -360,7 +504,30 @@ void run(Rank** ranks,Mode mode,int pass,Result& ref) {
     double us=std::chrono::duration<double,std::micro>(*std::max_element(end,end+count)-start).count()/steps;
     if (ref.r.empty()) ref=ranks[0]->snapshot();
     for (int i=0;i<count;++i) ranks[i]->verify(mode,ref);
-    if (profile) {
+    if (mode>=fan) {
+        const float* mail=ranks[0]->box;
+        for (int t=0;t<steps;++t,mail+=packet) {
+            require(!std::memcmp(mail,ref.wo.data()+t*width,width*sizeof(float)),"Wo packet");
+            require(!std::memcmp(mail+width,ref.routed.data()+t*width,width*sizeof(float)),"route packet");
+            if (mode==courier) {
+                require(!std::memcmp(mail+2*width,ref.down.data()+t*width,width*sizeof(float)),"Down packet");
+                require(!std::memcmp(mail+3*width,ref.q.data()+t*channels,channels*sizeof(float)),"Q packet");
+            }
+        }
+        std::printf("{\"checked_mode\":\"%s\",\"pass\":%d,\"kv_index_rows\":%d,\"cut_quota_pairs\":%d,"
+                    "\"selected_ids\":%d,\"expert_ids\":%d,\"q_rows\":%d,\"attention_rows\":%d,"
+                    "\"wo_rows\":%d,\"route_rows\":%d,\"down_rows\":%d,\"residual_words\":%d,\"counters_clear\":true}\n",
+                    names[mode],pass,steps,steps,steps*d::top,steps*m::picks,steps*(1+(mode==courier)),
+                    steps,steps,steps,steps*(mode==courier?1:count),steps*count*wide);
+    }
+    if (profile && mode>=fan) {
+        for (int i=0;i<count;++i) {
+            const auto& v=phase[i];
+            std::printf("{\"mode\":\"%s\",\"rank\":%d,\"select_or_send_us\":%.3f,\"q_or_inbox_wait_us\":%.3f,"
+                        "\"attend_us\":%.3f,\"wo_us\":%.3f,\"norm_shared_us\":%.3f,\"join_us\":%.3f,\"flush_us\":%.3f}\n",
+                        names[mode],i,v[0],v[1],v[2],v[3],v[4],v[5],v[6]);
+        }
+    } else if (profile) {
         for (int i=0;i<count;++i)
             std::printf("{\"mode\":\"%s\",\"rank\":%d,\"through_publish_us\":%.3f,\"wait_us\":%.3f,\"tail_us\":%.3f}\n",
                         names[mode],i,phase[i][0],phase[i][1],phase[i][2]);
@@ -394,9 +561,10 @@ int main(int argc,char** argv) try {
     }
     std::printf("{\"block\":%d,\"prefix\":%d,\"steps\":%d,\"tp\":%d,\"synthetic_residuals\":true}\n",layer,prefix,steps,n);
     Result ref;
-    for (auto mode:{stock,owner,symmetric}) run(ranks,mode,0,ref); // warmup
+    const int arms=n==4?5:3;
+    for (int i=0;i<arms;++i) run(ranks,Mode(i),0,ref); // warmup
     for (int pass=1;pass<=4;++pass)
-        for (int i=0;i<3;++i) run(ranks,Mode(pass%2?i:2-i),pass,ref);
-    for (auto mode:{owner,symmetric}) run(ranks,mode,-1,ref);
+        for (int i=0;i<arms;++i) run(ranks,Mode(pass%2?i:arms-1-i),pass,ref);
+    for (int i=1;i<arms;++i) run(ranks,Mode(i),-1,ref);
     return 0;
 } catch (const std::exception& e) { std::fprintf(stderr,"theta-dsa: %s\n",e.what()); return 1; }
