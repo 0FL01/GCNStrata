@@ -2,7 +2,7 @@
 // Included in nemo::dsa_detail. Three launches, no inter-CTA waits. Each
 // DSA owns its counters; the edge list borrows its as-yet unused partials.
 namespace stream_select {
-constexpr int bins = 1024, min_n = 8192, max_n = 131072;
+constexpr int stripes=8, bins = stripes*1024, radix=32768, min_n = 8192, max_n = 131072;
 constexpr int groups = 256, span = 512;
 static_assert(min_n >= 4*256 && max_n < (1<<20)); // clear all counters, no packed sum overflow
 static_assert(max_n<=groups*span && 2*max_n<=heads*(top/tile)*stride);
@@ -32,6 +32,7 @@ __global__ __launch_bounds__(128) void score_long(const float* __restrict__ inde
     const int t = threadIdx.x, lane = t & 7, row = blockIdx.x * 16 + t/8;
     __builtin_memcpy(panel+t, q+t*4, sizeof(Q4));
     if (blockIdx.x<(count ? 3 : 8)) hist[blockIdx.x*128+t] = 0;
+    if constexpr (count) if (blockIdx.x<8) hist[radix+blockIdx.x*128+t]=0;
     H4 packed[4];
     const float* k = index + (row < n ? row : n-1)*index_stride;
 #pragma unroll
@@ -59,7 +60,7 @@ __global__ __launch_bounds__(128) void score_long(const float* __restrict__ inde
         keys[row] = u;
         if constexpr (count) {
             const unsigned b = bucket(u);
-            atomicAdd(counters+slot(b==480 ? b+(row&63) : b),1u);
+            atomicAdd(counters+slot(b==480 ? b+(row&63) : b)*stripes+((row^(row>>5))&(stripes-1)),1u);
         }
     }
 }
@@ -82,14 +83,16 @@ __device__ __forceinline__ unsigned fine(unsigned key, unsigned b) {
 template<int items>
 __global__ __launch_bounds__(256) void gather(const unsigned* keys, int n, const unsigned* counters,
                                               unsigned* hist, Pair* edge) {
-    __shared__ unsigned tmp[4], bin, need, zero_need;
+    __shared__ unsigned tmp[4], bin, need, zero_need, width;
     const int t = threadIdx.x, b = blockIdx.x, start = b*items*256+t;
     unsigned v[items], h[4], total = 0;
 #pragma unroll
     for (int j=0; j<items; ++j) v[j] = start+j*256<n ? keys[start+j*256] : 0;
 #pragma unroll
     for (int j=0; j<4; ++j) {
-        h[j] = counters[slot(1023-4*t-j)];
+        h[j] = 0;
+#pragma unroll
+        for(int p=0;p<stripes;++p) h[j] += counters[slot(1023-4*t-j)*stripes+p];
         total += h[j];
     }
     unsigned before = scan(total,tmp)-total;
@@ -97,6 +100,7 @@ __global__ __launch_bounds__(256) void gather(const unsigned* keys, int n, const
 #pragma unroll
     for (int j=0; j<4; ++j) {
         if (before<top && top<=before+h[j]) {
+            width = h[j];
             bin = 1023-4*t-j;
             need = top-before;
         }
@@ -104,6 +108,9 @@ __global__ __launch_bounds__(256) void gather(const unsigned* keys, int n, const
     }
     __syncthreads();
     const bool zero = bin>=480 && bin<544;
+    const bool crowded = !zero && width>1024;
+    if (!b && !t) hist[radix+1600]=crowded;
+    if (crowded) return refine_bin<24,items>(keys,n,hist+radix,nullptr);
     const unsigned c = zero ? 480 : bin;
     if (!b && !t) {
         hist[257] = c;
@@ -196,36 +203,6 @@ __device__ __forceinline__ unsigned overflow(const Pair* edge, unsigned size, un
     return prefix;
 }
 
-// A concentrated nonzero edge may contain every row. Do not have all
-// 256 CTAs rescan it. Each of 16 CTAs then owns a contiguous interval,
-// counting positions before it once and carrying both offsets forward.
-constexpr int large_edge = 4096, readers = 16;
-static_assert(min_n >= readers*512);
-__device__ __forceinline__ void crowded(const unsigned* keys, int n, unsigned cut,
-                                         unsigned quota, int* selected, unsigned* tmp) {
-    const int t = threadIdx.x;
-    const int chunk = ((n+readers*256-1)/(readers*256))*256;
-    const int begin = blockIdx.x*chunk, end = min(n,begin+chunk);
-    if (begin>=end) return;
-    unsigned prior = 0;
-    for (int i=t; i<begin; i+=256)
-        prior += unsigned(keys[i]>cut) + (unsigned(keys[i]==cut)<<12);
-    const unsigned prefix = scan(prior,tmp);
-    __shared__ unsigned base;
-    if (t==255) base = prefix;
-    __syncthreads();
-    for (int i=begin; i<end; i+=256) {
-        const unsigned k = i+t<n ? keys[i+t] : 0;
-        const unsigned self = unsigned(k>cut) + (unsigned(i+t<n && k==cut)<<12);
-        const unsigned upto = base+scan(self,tmp);
-        const unsigned before = upto-self;
-        const unsigned pos = k>cut ? before&4095 : top-quota+(before>>12);
-        if (self && pos<top) selected[pos] = i+t;
-        __syncthreads();
-        if (t==255) base = upto;
-        __syncthreads();
-    }
-}
 // Resolve the same threshold in every CTA, correct the coarse prefix
 // with earlier positions from the edge and scatter directly. The common
 // case needs only one pair per thread. No full-row count/prefix launch.
@@ -243,8 +220,8 @@ __global__ __launch_bounds__(256) void emit(const unsigned* keys, int n, unsigne
 #pragma unroll
     for (int j=0; j<items; ++j) v[j] = base+j*64<n ? keys[base+j*64] : 0;
     // score_long no longer owns these words; leave zero for next token.
-    if (b<4) counters[256*b+t] = 0;
-    if (size>large_edge && b>=readers) return;
+    if (b<bins/256) counters[256*b+t] = 0;
+    if (hist[radix+1600]) return refine_bin<16,items>(keys,n,hist+radix,state);
     unsigned cut = 0x80000000u, quota = rank;
     if (c!=480) {
         const unsigned end = scan(h,tmp);
@@ -259,10 +236,6 @@ __global__ __launch_bounds__(256) void emit(const unsigned* keys, int n, unsigne
             quota = need;
             cut = resolve(k,count,quota);
         } else cut = overflow(edge,size,quota);
-        if (size>large_edge) {
-            if (!b && !t) { state[0]=cut; state[1]=quota; hist[259]=count; }
-            return crowded(keys,n,cut,quota,selected,tmp);
-        }
         if (unsigned(t) < size && first_pair.row < unsigned(first))
             before += unsigned(first_pair.key>cut) + (unsigned(first_pair.key==cut)<<12);
         for (unsigned j=t+256; j<size; j+=256) {
@@ -313,6 +286,10 @@ inline void finish(const unsigned* keys, int n, unsigned* counters, unsigned* hi
     const int blocks = (n+items*256-1)/(items*256);
     gather<items><<<blocks,256,0,s>>>(keys,n,counters,hist,edge);
     emit<items><<<blocks,256,0,s>>>(keys,n,counters,hist,edge,state,selected);
+    refine<8,items,true><<<blocks,256,0,s>>>(keys,n,hist+radix,state);
+    refine<0,items,true><<<blocks,256,0,s>>>(keys,n,hist+radix,state);
+    refine<-8,items,true><<<blocks,256,0,s>>>(keys,n,hist+radix,state);
+    scatter_long<items,true><<<blocks,64,0,s>>>(keys,n,hist+radix,state,selected);
 }
 
 inline void run(const float* index, const float* iq, const float* iw, unsigned* keys, int n,

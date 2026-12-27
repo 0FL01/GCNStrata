@@ -299,13 +299,12 @@ __device__ __forceinline__ unsigned scan(unsigned x, unsigned* tmp) {
     return x;
 }
 
-#include "dsa_stream_select.hpp"
 
 // The previous pass left a single global histogram. Every CTA independently
 // resolves its digit, avoiding both a separate reduction launch and any
 // assumptions about simultaneous residency. Each pass owns disjoint bins.
 template<int shift, int items>
-__global__ __launch_bounds__(256) void refine(const unsigned* keys, int n,
+__device__ __forceinline__ void refine_bin(const unsigned* keys, int n,
         unsigned* hist, unsigned* state) {
     constexpr int stripes = 8, pass = (24-shift)/8;
     __shared__ unsigned bins[257*stripes], tmp[4], cut, need;
@@ -364,12 +363,20 @@ __global__ __launch_bounds__(256) void refine(const unsigned* keys, int n,
     }
 }
 
+template<int shift, int items, bool guard=false>
+__global__ __launch_bounds__(256) void refine(const unsigned* keys, int n,
+        unsigned* hist, unsigned* state) {
+    if constexpr (guard) if (!hist[1600]) return;
+    refine_bin<shift,items>(keys,n,hist,state);
+}
+
 // Each wave emits one contiguous chunk. Scan preceding CTA counts locally;
 // equal counts may exceed 16 bits across CTAs, so unpack before adding.
-template<int items>
+template<int items, bool guard=false>
 __global__ __launch_bounds__(64) void scatter_long(const unsigned* keys, int n,
         const unsigned* hist, const unsigned* state, int* selected) {
     const int lane = threadIdx.x, b = blockIdx.x;
+    if constexpr (guard) if (!hist[1600]) return;
     const unsigned cut = state[0];
     unsigned a = 0, e = 0;
 #pragma unroll
@@ -412,6 +419,8 @@ inline void select_long(const unsigned* keys, int n, unsigned* hist, unsigned* s
     refine<-8,items><<<blocks,256,0,s>>>(keys,n,hist,state);
     scatter_long<items><<<blocks,64,0,s>>>(keys,n,hist,state,selected);
 }
+
+#include "dsa_stream_select.hpp"
 
 __global__ void choose(const unsigned* hist, int blocks, unsigned* state, int shift) {
     __shared__ unsigned tmp[4];
