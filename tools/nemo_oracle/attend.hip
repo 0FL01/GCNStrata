@@ -80,6 +80,12 @@ void probe(int kind, bool timing, int n = 1) {
     float* parts = dev.alloc(words+guard);
     float* out[2] = {dev.alloc(q.size()), dev.alloc(q.size())};
     auto run = [&](int arm) {
+        if (arm==4) {
+            single_attend::gather<true><<<dim3(heads/4,top/tile),256,0,work.s>>>(query,cache,selected,parts);
+            single_attend::fold<false><<<heads,256,0,work.s>>>(parts,out[0]);
+            HIP_OK(hipGetLastError());
+            return;
+        }
         // Never dispatch the reference through the implementation under test.
         if (arm==0) {
             attend_mqa<compressed><<<dim3(heads/4,top/tile,n),64,0,work.s>>>(query, cache, selected, parts);
@@ -118,6 +124,19 @@ void probe(int kind, bool timing, int n = 1) {
         }
         if (failed) throw std::runtime_error(diff_error);
     }
+    if (compressed && n==1 && stream_select::exchange_enabled()) {
+        // Check every partial, not just channels surviving the final fold.
+        // Also compare against the real D19 singleton in the timed pair.
+        std::vector<unsigned> a(words), b(words);
+        HIP_OK(hipMemcpy(a.data(),parts,words*4,hipMemcpyDeviceToHost));
+        HIP_OK(hipMemsetAsync(parts,0,words*4,work.s));
+        single_attend::gather<true><<<dim3(heads/4,top/tile),256,0,work.s>>>(query,cache,selected,parts);
+        HIP_OK(hipGetLastError());
+        HIP_OK(hipStreamSynchronize(work.s));
+        HIP_OK(hipMemcpy(b.data(),parts,words*4,hipMemcpyDeviceToHost));
+        if (a!=b) throw std::runtime_error("D19 exchange partials differ");
+        std::printf("exchange kind=%d partials=exact\n",kind);
+    }
     if (n>1) {
         std::printf("batch n=%d bitwise=exact\n", n);
         if (!timing) return;
@@ -140,6 +159,8 @@ void probe(int kind, bool timing, int n = 1) {
     std::printf(exact_text, compressed, kind);
     if (!timing || kind) return;
 
+    const bool compare_single = compressed && stream_select::exchange_enabled();
+    if (compare_single) std::puts("attention timing: stock_us=D19 singleton single_us=exchange");
     constexpr int reps = 64, hogs = 500;
     const void* weights = dev.upload(std::vector<unsigned>(size_t(12288)*96*34/4));
     const float* x = dev.upload(std::vector<float>(3072, 1.f));
@@ -151,10 +172,11 @@ void probe(int kind, bool timing, int n = 1) {
         float us[4];
         for (int j=0; j<4; ++j) {
             const int arm = pass&1 ? 3-j : j;
+            const int timed = compare_single && !arm ? 4 : arm;
             run(arm&1); // merge and fold need partials in their own layout
             if (loaded) for (int i=0; i<hogs; ++i) nemo::q8(weights, x, sink, 3072, 12288, side.s);
             HIP_OK(hipEventRecord(start, work.s));
-            for (int i=0; i<reps; ++i) run(arm);
+            for (int i=0; i<reps; ++i) run(timed);
             HIP_OK(hipEventRecord(stop, work.s));
             HIP_OK(hipEventSynchronize(stop));
             float ms;

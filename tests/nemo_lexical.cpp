@@ -21,6 +21,12 @@ int main() {
         assert(restart(true,true,0,inlex,&controls,stop,31)==Pick::full);
         assert(restart(true,true,0,inlex,&controls,1000,stop)==Pick::full);
     }
+    // The primary can come from the wider restart vocabulary. Neither
+    // shard is allowed to hide it, even where their ID ranges overlap.
+    const std::vector<int> mini{0,7,10,3,6,9};
+    for (int id=-1;id<=11;++id)
+        assert(competes(mini,id)==(std::find(mini.begin(),mini.end(),id)!=mini.end()));
+    assert(!competes({},0));
     std::vector<int> ids;
     int d=0;
     for (int count:{48891,34149,32574,15458}) {

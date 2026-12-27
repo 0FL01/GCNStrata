@@ -260,9 +260,13 @@ __global__ __launch_bounds__(256) void fold(const float* __restrict__ in, float*
     out[h*dim+t] = a/denom;
 }
 
+#include "dsa_exchange.hpp"
+
 template<bool compressed>
 inline void launch(const float* q, const float* cache, const int* ids, float* partial, float* out, hipStream_t s) {
-    gather<compressed><<<dim3(heads/group,parts),256,0,s>>>(q, cache, ids, partial);
+    if (compressed && stream_select::exchange_enabled())
+        exchange<<<dim3(heads/8,parts),512,0,s>>>(q, cache, ids, partial);
+    else gather<compressed><<<dim3(heads/group,parts),256,0,s>>>(q, cache, ids, partial);
     HIP_OK(hipGetLastError());
     fold<false><<<heads,256,0,s>>>(partial, out);
     HIP_OK(hipGetLastError());

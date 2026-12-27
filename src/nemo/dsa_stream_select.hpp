@@ -2,6 +2,8 @@
 // Included in nemo::dsa_detail. Three launches, no inter-CTA waits. Each
 // DSA owns its counters; the edge list borrows its as-yet unused partials.
 namespace stream_select {
+constexpr bool exchange_enabled() { return true; }
+
 constexpr int bins = 1024, min_n = 8192, max_n = 131072;
 constexpr int groups = 256, span = 512;
 static_assert(min_n >= 4*256 && max_n < (1<<20)); // clear all counters, no packed sum overflow
@@ -23,19 +25,32 @@ __device__ __forceinline__ unsigned slot(unsigned b) { return ((b&3)<<8) | (b>>2
 
 // Shared with the large-context path. Same DPP leader and FP32 order;
 // when requested, count the coarse bins during the score write itself.
-template<bool count>
-__global__ __launch_bounds__(128) void score_long(const float* __restrict__ index,
+// Exchange arm: 64 rows per query panel instead of 16. Request the index
+// stripes beside the single query component per lane, before the LDS write.
+// Zero is the only key whose count can be reconstructed without refinement:
+// leave all 64 zero stripes empty and recover n - nonzeros in gather.
+template<bool count, bool exchange = false>
+__global__ __launch_bounds__(exchange ? 512 : 128) void score_long(const float* __restrict__ index,
         const float* __restrict__ q, const float* __restrict__ weights,
         unsigned* __restrict__ keys, unsigned* counters, unsigned* hist, int n) {
     using Q4 = float __attribute__((ext_vector_type(4)));
     __shared__ Q4 panel[128];
-    const int t = threadIdx.x, lane = t & 7, row = blockIdx.x * 16 + t/8;
-    __builtin_memcpy(panel+t, q+t*4, sizeof(Q4));
-    if (blockIdx.x<(count ? 3 : 8)) hist[blockIdx.x*128+t] = 0;
+    const int t = threadIdx.x, lane = t & 7, row = blockIdx.x * (exchange ? 64 : 16) + t/8;
+    float component = 0;
+    if constexpr (exchange) component = q[t];
+    else {
+        __builtin_memcpy(panel+t, q+t*4, sizeof(Q4));
+        if (blockIdx.x<(count ? 3 : 8)) hist[blockIdx.x*128+t] = 0;
+    }
     H4 packed[4];
     const float* k = index + (row < n ? row : n-1)*index_stride;
 #pragma unroll
     for (int i=0; i<4; ++i) packed[i] = load4(k + (lane+8*i)*2*pair_slots);
+    if constexpr (exchange) {
+        __builtin_amdgcn_sched_barrier(0);
+        reinterpret_cast<float*>(panel)[t] = component;
+        if (!blockIdx.x) hist[t] = 0;
+    }
     __syncthreads();
     float dot[ih] = {};
 #pragma unroll
@@ -63,7 +78,9 @@ __global__ __launch_bounds__(128) void score_long(const float* __restrict__ inde
             // on a partial last wave. Keep the zero vote striped by wave.
             const unsigned first = __builtin_amdgcn_readfirstlane(b);
             const unsigned votes = __popcll(__ballot(b==first));
-            if (!(t&63) || b!=first)
+            // Suppress zeros *after* voting: the first octet must remain
+            // active even when its own key is zero.
+            if ((!exchange || b!=480) && (!(t&63) || b!=first))
                 atomicAdd(counters+slot(b==480 ? b+((row>>3)&63) : b), (t&63) ? 1u : votes);
         }
     }
@@ -88,7 +105,7 @@ __device__ __forceinline__ unsigned fine(unsigned key, unsigned b) {
 
 // Four counters per lane. Groups at 544 and 480 align to a lane, so the
 // count before the first zero stripe gives the exact quota for ALL zeros.
-template<int items>
+template<int items, bool implicit_zero = false>
 __global__ __launch_bounds__(256) void gather(const unsigned* keys, int n, const unsigned* counters,
                                               unsigned* hist, Pair* edge) {
     __shared__ unsigned tmp[4], bin, need, zero_need, extent, peak, runner, fine_counts[4], second[4];
@@ -102,6 +119,13 @@ __global__ __launch_bounds__(256) void gather(const unsigned* keys, int n, const
         total += h[j];
     }
     unsigned before = scan(total,tmp)-total;
+    if constexpr (implicit_zero) {
+        // scan leaves the four wave totals in tmp, visible after its last
+        // barrier. Restore a single zero bin at the head of the empty gap.
+        const unsigned zeros = n-(tmp[0]+tmp[1]+tmp[2]+tmp[3]);
+        if (t==120) h[0] = zeros;
+        if (t>120) before += zeros;
+    }
     if (t==120) zero_need = top-before;
 #pragma unroll
     for (int j=0; j<4; ++j) {
@@ -432,17 +456,24 @@ __global__ __launch_bounds__(256) void emit(const unsigned* keys, int n, unsigne
     }
 }
 
-template<int items>
+template<int items, bool exchange = false>
 inline void finish(const unsigned* keys, int n, unsigned* counters, unsigned* hist,
                    Pair* edge, unsigned* state, int* selected, hipStream_t s) {
     const int blocks = (n+items*256-1)/(items*256);
-    gather<items><<<blocks,256,0,s>>>(keys,n,counters,hist,edge);
+    gather<items,exchange><<<blocks,256,0,s>>>(keys,n,counters,hist,edge);
     emit<items><<<blocks,256,0,s>>>(keys,n,counters,hist,edge,state,selected);
 }
 
 inline void run(const float* index, const float* iq, const float* iw, unsigned* keys, int n,
                 unsigned* counters, unsigned* hist, float* partial, unsigned* state,
-                int* selected, hipStream_t s) {
+                int* selected, hipStream_t s, bool exchange = exchange_enabled()) {
+    if (exchange) {
+        score_long<true,true><<<(n+63)/64,512,0,s>>>(index,iq,iw,keys,counters,hist,n);
+        auto* edge = reinterpret_cast<Pair*>(partial);
+        if (n<=65536) finish<1,true>(keys,n,counters,hist,edge,state,selected,s);
+        else finish<2,true>(keys,n,counters,hist,edge,state,selected,s);
+        return;
+    }
     score_long<true><<<(n+15)/16,128,0,s>>>(index,iq,iw,keys,counters,hist,n);
     auto* edge = reinterpret_cast<Pair*>(partial);
     if (n<=65536) finish<1>(keys,n,counters,hist,edge,state,selected,s);
