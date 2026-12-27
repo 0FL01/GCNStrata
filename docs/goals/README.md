@@ -2,6 +2,8 @@
 
 ## Active research
 
+**D18 — MAX time to correct result, Dec 27.** [Measurements and mechanism limits](ledger.md#h-nemo-d18-critical--pay-for-the-last-lane). Only reference: D16 Engram/Lite. Preserve target IDs, D/J, RNG and for these exact paths even the MTP verdict tape. Time real single-stream OpenCode separately from matched natural draws. Require the exact final ELF, 500K reconstruction, RAM return, STOP, SSE, tools and GPU Vision before promotion. D17 precision/loop work stays on research refs.
+
 **D16 — HBM2 reclamation on D15 Lite, shipped Dec 25.** [Measurements, rejected variants and lifetime constraints](ledger.md#h-nemo-d16-hbm--preserve-the-d15-graph-and-overlap-change-ownership). Require identical D/J, IDs, draft verdicts, `.005` and explicit unit forecast on all four MI50s. No change to weights, graph, context limit or cache budget.
 
 **D15 — Engram + Hyperloop Lite V1.** [Single-pass graph and pinned inputs](../INSTALL.md#compiled-hyperloop-lite-d15-single-pass-candidate) · [four-MI50 results and limitations](https://github.com/0FL01/strata-mi50-lain/tree/master/artifacts/nemo-d15-20261225) · [deployment status](../OPERATIONS.md#current-production). Keep H5MX1, ordered DSA and Engram `content-v3` together. The release graph predicts a rank-one correction at block 38, not a recurrent second pass. All Nemo graphs use `min_p=0.005` when omitted; record explicit overrides when comparing to D14.
