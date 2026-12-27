@@ -87,12 +87,12 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
         auto since=[&]{ return std::chrono::duration<double,std::milli>(Clock::now()-t0).count(); };
         double tb1=0,tb2=0,tc1=0,tc2=0,ta1=0,ta2=0;
         std::atomic<bool> picked{false}; // C is off the head shards, also when it fails
-        auto b_task=std::async(std::launch::async,[&] {
+        auto cross=[&] {
             run(1,next,pos+1,true); tb1=since();
             stages[2]->range(pos+1,slot_edge(1,pos+1),nullptr,0,split2(),true);
             tb2=since();
-        });
-        auto c_task=std::async(std::launch::async,[&] {
+        };
+        auto propose=[&] {
             struct Guard { std::atomic<bool>& flag; ~Guard() { flag=true; } } guard{picked};
             // Only the real pair at row pos-1 survives. The next cycle
             // writes row pos with the verified pair on either hit or miss.
@@ -137,24 +137,27 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
             picked=true;
             run(0,g,pos+2,true,next); tc2=since();
             return g;
-        });
-        std::exception_ptr failure;
-        try {
-            if (baton.on) {
-                stages[2]->range(pos,nullptr,baton.edge(2),split2(),int(stages[2]->blocks.size()),false,baton.landed[2]);
-                if (!baton.gate[3]) baton.settle(2);
-                pass(3); ta1=since(); // completely queued, not finished
-                projected=finish([&]{return picked.load();}); ta2=since();
-            } else {
-                stages[2]->range(pos,nullptr,slot_edge(2,pos),split2(),int(stages[2]->blocks.size()),false);
-                run(3,id,pos,false); ta1=since();
-                projected=split->project_host(previous+width,host); ta2=since();
-            }
-        } catch (...) { failure=std::current_exception(); }
-        try { b_task.get(); } catch (...) { if (!failure) failure=std::current_exception(); }
+        };
+        auto queue_s2b=[&] {
+            stages[2]->range(pos,nullptr,baton.edge(2),split2(),int(stages[2]->blocks.size()),false,baton.landed[2]);
+        };
         int g=-1;
-        try { g=c_task.get(); } catch (...) { if (!failure) failure=std::current_exception(); }
-        if (failure) { discard(); std::rethrow_exception(failure); }
+        try {
+            const bool ahead=baton.on && steady_first;
+            if (ahead) queue_s2b();
+            g=run_steady(steady.get(),cross,propose,[&] {
+                if (baton.on) {
+                    if (!ahead) queue_s2b();
+                    if (!baton.gate[3]) baton.settle(2);
+                    pass(3); ta1=since(); // completely queued, not finished
+                    projected=finish([&]{return picked.load();}); ta2=since();
+                } else {
+                    stages[2]->range(pos,nullptr,slot_edge(2,pos),split2(),int(stages[2]->blocks.size()),false);
+                    run(3,id,pos,false); ta1=since();
+                    projected=split->project_host(previous+width,host); ta2=since();
+                }
+            });
+        } catch (...) { discard(); throw; }
         tentative=next; tentative2=g;check_next=do_check;
         commit(&id,1,projected);
         if (time_chain) { ++p3n; p3[0]+=ta1; p3[1]+=ta2; p3[2]+=tb1; p3[3]+=tb2; p3[4]+=tc1; p3[5]+=tc2; p3[6]+=since(); }

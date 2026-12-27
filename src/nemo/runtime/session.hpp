@@ -2,6 +2,7 @@
 #include <atomic>
 #include "../graph.hpp"
 #include "semantic_copy.hpp"
+#include "steady.hpp"
 #include <fstream>
 namespace nemo {
 #include "../pinned_alloc.hpp"
@@ -67,6 +68,8 @@ struct Session : CommittedState, SpeculativeSlots {
     std::unique_ptr<DraftHead> draft_head;
     std::unique_ptr<Lookahead> draft;
     Baton baton; // queues of the verified token, opened after every stream exists
+    std::unique_ptr<SteadyLanes> steady;
+    bool steady_first=false;
     top_detail::Best* top_buffer=nullptr;
     // Tool-call arguments are where agent clients re-serialize the model's
     // output (compact JSON). The first [ARGS] of a reply gets a checkpoint so
@@ -79,6 +82,14 @@ struct Session : CommittedState, SpeculativeSlots {
     explicit Session(Model& m, int cap): ctx(cap), args_id(m.args_token()),inst_end(m.inst_end()),tool_end(m.tool_end()) {
         if (std::getenv("NEMO_ENGRAM") && profile!=Profile::Off)
             throw std::runtime_error("Engram V3 requires profile off");
+        if (pipe3) {
+            auto enabled=[](const char* key) {
+                const char* p=std::getenv(key);
+                return p && p[0]=='1' && !p[1];
+            };
+            if (enabled("NEMO_D18_AWAKE")) steady=std::make_unique<SteadyLanes>();
+            steady_first=enabled("NEMO_D18_A_FIRST");
+        }
         if (pipe3 && !m.pieces.empty())
             semantic=std::make_unique<SemanticCopy>(m.pieces,inst_end,tool_end,args_id);
         if (std::getenv("NEMO_CHUNK")) chunk=std::stoi(std::getenv("NEMO_CHUNK"));
@@ -134,6 +145,7 @@ struct Session : CommittedState, SpeculativeSlots {
         if (draft || state_test) previous=pinned+3*batch*wide;
     }
     ~Session() {
+        steady.reset();
         // An engine error can unwind with copies and kernels still queued.
         // Paired drafts borrow stage 0's streams, so destroying Lookahead's own
         // stream does not drain them. Fence every GPU before the pinned edges
