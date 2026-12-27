@@ -80,7 +80,7 @@ __device__ __forceinline__ float valve_sum(float v) {
 }
 
 template<bool Dual, bool Route, bool Valve=false>
-__global__ void update_norm(float* __restrict__ r, const float* __restrict__ u, const float* __restrict__ routed,
+__global__ __launch_bounds__((Valve ? 256 : 1024)) void update_norm(float* __restrict__ r, const float* __restrict__ u, const float* __restrict__ routed,
                             const float* __restrict__ write, const float* __restrict__ retain,
                             const float* __restrict__ read, const float* __restrict__ gain, float* __restrict__ y,
                             const float* __restrict__ sc_read, const float* __restrict__ sc_gain,
