@@ -99,7 +99,12 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
     const bool speculate=pos+2<ctx;
     bool do_check=false;
     // The same stream pair is occupied by A during an unmasked Engram restart.
-    draft->exclusive=!hit && graft && prefix.masked;
+    // In a steady cycle the fresh MTP step and chain both own S0 until
+    // their last pick. Use its otherwise idle stream pair to release the
+    // full weight transfer before A arrives on GPU3, avoiding GPU1/2.
+    static const char* const team=std::getenv("NEMO_D19_TEAM");
+    const bool paired=team && defer && prefix.masked && !check && !draft_head->foreign;
+    draft->exclusive=hit ? paired : (graft && prefix.masked);
     if (hit && speculate && next>=0) {
         // Steady: A = id finishes; B = next crosses stages 1..2; C is drafted
         // from hidden[pos-1], id and B, and enters stage 0.
@@ -162,7 +167,8 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
                 }
                 draft_head->pair=need_gap || hint_c>=0;
                 draft->chain(next,pos);
-                g=draft_head->forecast(draft->pick(pos),hint_c,false);
+                const auto mode=paired && team[0]=='2' ? lexical::Pick::masked : lexical::Pick::steady;
+                g=draft_head->forecast(draft->pick(pos,mode),hint_c,false);
                 draft_head->pair=false;
                 do_check=need_gap && draft_head->gap<cutoff;
             } else {
