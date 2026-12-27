@@ -100,13 +100,19 @@ __device__ __forceinline__ int bulk_slot(const int (&slot)[N], int i) {
 
 // Thread t moves 16-byte word t of each activation row: one coalesced read per
 // pick and wave where direct reads return every word to eight lanes.
+// Copy through a temporary, not &next[i]. Taking the address of a bundle
+// element makes the gfx906 compiler lower it to 80 bytes of private scratch
+// and scalar byte copies on subsequent trips around the pick loop.
 template<int N, class Panel>
 __device__ __forceinline__ void bulk_fetch(const Panel* x, const int (&slot)[N], int left, int t, Words (&next)[N]) {
     if (t < int(sizeof(Panel)/sizeof(Words))) {
 #pragma unroll
         for (int i = 0; i < N; ++i)
-            if (i < left)
-                __builtin_memcpy(&next[i], reinterpret_cast<const char*>(x + slot[i]/picks) + t*sizeof(Words), sizeof(Words));
+            if (i < left) {
+                Words w;
+                __builtin_memcpy(&w, reinterpret_cast<const char*>(x + slot[i]/picks) + t*sizeof(Words), sizeof(Words));
+                next[i] = w;
+            }
     }
 }
 template<int N, class Panel>
@@ -114,8 +120,10 @@ __device__ __forceinline__ void bulk_stage(const Words (&next)[N], int left, int
     if (t < int(sizeof(Panel)/sizeof(Words))) {
 #pragma unroll
         for (int i = 0; i < N; ++i)
-            if (i < left)
-                __builtin_memcpy(reinterpret_cast<char*>(panel + i) + t*sizeof(Words), &next[i], sizeof(Words));
+            if (i < left) {
+                Words w = next[i];
+                __builtin_memcpy(reinterpret_cast<char*>(panel + i) + t*sizeof(Words), &w, sizeof(Words));
+            }
     }
 }
 
