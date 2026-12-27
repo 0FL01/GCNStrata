@@ -302,6 +302,109 @@ batch(const I* __restrict__ w, const I* __restrict__ a, float* __restrict__ y, i
     if (Full || t < n) y[t * M + row + l % R] = z;
 }
 
+// Ribbon: 32 rows x 8 tokens per CTA. Keep two activation strips in the
+// original 18 KiB LDS budget. Each lane publishes one complete G32 block
+// into the *other* buffer before doing its 4 x 8 outer product. The next
+// publish barrier also retires all readers of the old buffer.
+struct Ribbon {
+    I lo[256], hi[256];
+    float scale[256];
+};
+static_assert(sizeof(Ribbon) == 256 * 36);
+
+// Pad the last K strip only (24 and 48 blocks both fit the existing
+// 384-block workspace). XOR token ownership makes the first three scatter
+// stages fixed register pairs, independent of lane. No weight repacking.
+__global__ void __launch_bounds__(256)
+encode_ribbon(const F* __restrict__ x, Ribbon* __restrict__ a, int B) {
+    const int id = threadIdx.x, l = id / 8, t = blockIdx.y, b = blockIdx.x * 32 + l;
+    F v = {};
+    if (b < B) v = x[(t * B + b) * 8 + id % 8];
+    unsigned h; float s;
+    digits(v, h, s);
+    Ribbon& dst = a[(t / 8) * gridDim.x + blockIdx.x];
+    const int i = ((t % 8) ^ (l / 4)) * 32 + l;
+    I* plane = id & 4 ? dst.hi : dst.lo;
+    reinterpret_cast<unsigned*>(plane)[4 * i + id % 4] = h;
+    if (!(id % 8)) dst.scale[i] = s;
+}
+
+// At distance D >= 4, slot i + D in lane l ^ D holds slot i's token
+// and row. The last two exchanges select the row in ordinary scatter order.
+template<int D>
+__device__ __forceinline__ float ribbon_sum(float* v, int l) {
+    if constexpr (D <= 2) {
+        // Select values, never a lane-dependent accumulator address.
+#pragma unroll
+        for (int i = 0; i < D; ++i) {
+            const float lo = v[i], hi = v[i + D];
+            const float send = l & D ? lo : hi;
+            v[i] = (l & D ? hi : lo) + __int_as_float(__builtin_amdgcn_ds_swizzle(__float_as_int(send), (D << 10) | 31));
+        }
+        if constexpr (D == 1) return v[0];
+        else return ribbon_sum<1>(v, l);
+    } else {
+#pragma unroll
+        for (int i = 0; i < D; ++i)
+            v[i] += __int_as_float(__builtin_amdgcn_ds_swizzle(__float_as_int(v[i + D]), (D << 10) | 31));
+        return ribbon_sum<D / 2>(v, l);
+    }
+}
+
+template<bool Full>
+__global__ void __launch_bounds__(256)
+batch_ribbon(const I* __restrict__ w, const Ribbon* __restrict__ a, float* __restrict__ y, int B, int M) {
+    __shared__ Ribbon panel[2];
+    const int id = threadIdx.x, l = id % 32, strips = (B + 31) / 32, S = M * B;
+    // Pair neighbouring token tiles on one weight stripe. Unlike sweeping
+    // all tokens first, the working set of activations stays at 16 tokens.
+    const int row = blockIdx.x / 2 * 32 + id / 32 * 4;
+    const int tile = blockIdx.y * 2 + blockIdx.x % 2;
+    a += tile * strips;
+    const auto* scales = reinterpret_cast<const __half*>(w + 2 * S);
+    float sum[32] = {};
+    const int base = __builtin_amdgcn_readfirstlane(row) * B;
+    // Two 4-row groups per wave; bound the per-lane byte offset so the
+    // row/plane bases stay scalar. 4 * 384 + 383 < 2048.
+    const unsigned group = (id / 32 % 2) * 4 * B;
+    panel[0].lo[id] = a->lo[id];
+    panel[0].hi[id] = a->hi[id];
+    panel[0].scale[id] = a->scale[id];
+    for (int b = 0; b < strips; ++b) {
+        __syncthreads();
+        const Ribbon& src = panel[b & 1];
+        I u[4], v[4]; float dw[4];
+        const int k = b * 32 + l;
+        const bool valid = Full || k < B;
+#pragma unroll
+        for (int r = 0; r < 4; ++r) {
+            const int j = base + r * B;
+            const unsigned off = (group + (valid ? k : 0)) & 2047;
+            u[r] = (w + j)[off];
+            v[r] = (w + j + S)[off];
+            dw[r] = __half2float((scales + j)[off]);
+        }
+        if (b + 1 < strips) {
+            Ribbon& dst = panel[(b + 1) & 1];
+            dst.lo[id] = a[b + 1].lo[id];
+            dst.hi[id] = a[b + 1].hi[id];
+            dst.scale[id] = a[b + 1].scale[id];
+        }
+        if (valid) {
+#pragma unroll
+            for (int t = 0; t < 8; ++t) {
+                const int i = t * 32 + l;
+                const I lo = src.lo[i], hi = src.hi[i];
+                const float da = src.scale[i];
+#pragma unroll
+                for (int r = 0; r < 4; ++r)
+                    sum[t * 4 + r] = update(u[r], v[r], dw[r], lo, hi, da, sum[t * 4 + r]);
+            }
+        }
+    }
+    y[(tile * 8 + l / 4) * M + row + l % 4] = ribbon_sum<16>(sum, l);
+}
+
 struct Workspace { hipStream_t stream; unsigned* ptr; };
 inline std::mutex workspace_lock;
 inline std::vector<Workspace> workspaces;
@@ -409,6 +512,17 @@ void project(const void* w, const float* x, float* y, int in, int out, int n, hi
     }
     if (n >= 16 && out % (batch_rows * batch_threads / 32) == 0 && n <= tile_rows && in <= 12288) {
         unsigned* a = workspace(s);
+        static const bool ribbon = [] {
+            const char* p = std::getenv("NEMO_D19_RIBBON");
+            return p && p[0] == '1' && !p[1];
+        }();
+        if (ribbon && n % 16 == 0 && out % 32 == 0) {
+            auto* strips = reinterpret_cast<Ribbon*>(a);
+            encode_ribbon<<<dim3((B + 31) / 32, n), 256, 0, s>>>(reinterpret_cast<const F*>(x), strips, B);
+            (B % 32 == 0 ? batch_ribbon<true> : batch_ribbon<false>)<<<dim3(out / 16, n / 16), 256, 0, s>>>(
+                static_cast<const I*>(w), strips, y, B, out);
+            return;
+        }
         encode<<<(n * B + 15) / 16, 128, 0, s>>>(reinterpret_cast<const F*>(x), a, n * B);
         (B % 32 == 0 && n % batch_tokens == 0 ? batch<true> : batch<false>)<<<dim3(out / (batch_rows * batch_threads / 32), (n + batch_tokens - 1) / batch_tokens), batch_threads, 0, s>>>(
             static_cast<const I*>(w), reinterpret_cast<const I*>(a), y, B, out, n);

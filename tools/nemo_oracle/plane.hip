@@ -298,7 +298,7 @@ void probe(int in, int out, int limit = 256, Path path = Path::Regular) {
         HIP_OK(hipMemcpy(w.get(), converted.data(), bytes, hipMemcpyHostToDevice));
     }
 
-    for (int n : {1,2,7,8,9,127,128,129,256}) {
+    for (int n : {1,2,7,8,9,16,17,32,127,128,129,256}) {
         if (n > limit) break;
         // Poison live output and a spare token tile to catch missed and excess stores.
         std::vector<float> got((n+8)*out);
@@ -335,12 +335,13 @@ int main() try {
     using namespace nemo::gdp_detail;
     probe(3072, channels+(1+steps)*heads+nv, 1, Path::GDP);
     probe(nv, 3072, 1, Path::GDPOutput);
-    probe(1536, 3072, 1);
+    probe(1536, 3072, 32);
     for (int out : {4,24,72,768,3072,4096}) probe(3072, out);
     probe(768, 3072);
     probe(4096, 3072);
-    probe(3072, 12288, 9);
-    probe(12288, 3072, 9);
+    probe(3072, 12288, 32);
+    probe(12288, 3072, 32);
+    probe(6144, 64, 32);
     probe(3072, 65536, 9, Path::Head); // one independently packed vocabulary shard
     std::puts("G32 and paired head match raw Q8 bitwise");
     return 0;
