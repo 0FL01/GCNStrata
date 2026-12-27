@@ -79,9 +79,11 @@ static_assert(samples+cap*256<=65536);
 struct Pair { unsigned key, row; };
 static_assert(sizeof(Pair)==2*sizeof(unsigned));
 
+__device__ __forceinline__ bool tail(unsigned b) {
+    return b==0 || b==479 || b==544 || b==1023;
+}
 __device__ __forceinline__ unsigned fine(unsigned key, unsigned b) {
-    const bool tail = b==0 || b==479 || b==544 || b==1023;
-    return (key>>(tail ? 23 : 10))&255u;
+    return (key>>(tail(b) ? 23 : 10))&255u;
 }
 
 // Four counters per lane. Groups at 544 and 480 align to a lane, so the
@@ -223,31 +225,47 @@ __device__ __forceinline__ unsigned resolve(unsigned key, unsigned size, unsigne
     }
 }
 
-// Four exact radix passes: coarse rank on the compact list, or global
-// rank on the original keys when a large edge was not materialized.
+// Keep the compact list's byte radix. For a large central bin the high
+// 14 bits are known: two 9-bit passes suffice in the same LDS budget.
+// Saturated bins instead start at the full key and global rank.
+template<int bits>
 __device__ __forceinline__ unsigned overflow(const Pair* edge, const unsigned* keys,
-                                              unsigned size, unsigned& rank) {
-    __shared__ unsigned counts[8*257], tmp[4], next, left;
+        unsigned size, unsigned& rank, unsigned* counts, unsigned* tmp,
+        int shift = 24, unsigned prefix = 0) {
+    constexpr int width = 1<<bits, stripes = 2048/width;
+    static_assert(bits==8 || bits==9);
+    __shared__ unsigned next, left;
     const unsigned t = threadIdx.x;
-    unsigned prefix = 0;
 #pragma unroll 1
-    for (int shift=24; shift>=0; shift-=8) {
+    for (; shift>=0; shift-=bits) {
 #pragma unroll
-        for (int j=0; j<8; ++j) counts[257*j+t] = 0;
-        __syncthreads();
-        for (unsigned j=t; j<size; j+=256) {
-            const unsigned k = edge ? edge[j].key : keys[j];
-            if ((k & (0xffffff00u<<shift))==prefix)
-                atomicAdd(counts+257*(t&7)+((k>>shift)&255),1u);
+        for (int j=0; j<stripes; ++j) {
+            counts[(width+1)*j+t] = 0;
+            if constexpr (bits==9) counts[(width+1)*j+256+t] = 0;
         }
         __syncthreads();
-        unsigned count = 0;
+        const unsigned mask = shift+bits>=32 ? 0 : ~0u<<(shift+bits);
+#pragma unroll 4
+        for (unsigned j=t; j<size; j+=256) {
+            const unsigned k = bits==8 ? edge[j].key : keys[j];
+            if ((k & mask)==prefix)
+                atomicAdd(counts+(width+1)*(t%stripes)+((k>>shift)&(width-1)),1u);
+        }
+        __syncthreads();
+        const unsigned digit = width-1-(width/256)*t;
+        unsigned count = 0, high = 0;
 #pragma unroll
-        for (int j=0; j<8; ++j) count += counts[257*j+255-t];
+        for (int j=0; j<stripes; ++j) {
+            high += counts[(width+1)*j+digit];
+            if constexpr (bits==9) count += counts[(width+1)*j+digit-1];
+        }
+        count += high;
         const unsigned end = scan(count,tmp);
         if (end-count<rank && rank<=end) {
-            next = prefix | ((255-t)<<shift);
-            left = rank-(end-count);
+            const unsigned offset = rank-(end-count);
+            const unsigned low = offset>high;
+            next = prefix | ((digit-low)<<shift);
+            left = offset-(low ? high : 0);
         }
         __syncthreads();
         prefix = next;
@@ -292,7 +310,7 @@ __device__ __forceinline__ void crowded(const unsigned* keys, int n, unsigned cu
 template<int items>
 __global__ __launch_bounds__(256) void emit(const unsigned* keys, int n, unsigned* counters,
         unsigned* hist, const Pair* edge, unsigned* state, int* selected) {
-    __shared__ unsigned tmp[4], digit, need, count, prior[4], local[4];
+    __shared__ unsigned counts[8*257], tmp[4], digit, need, count, prior[4], local[4];
     const int t = threadIdx.x, b = blockIdx.x, lane = t&63, wave = t>>6;
     const int first = b*items*256, base = first+wave*items*64+lane;
     const unsigned size = hist[256], c = hist[257], rank = hist[258];
@@ -337,8 +355,9 @@ __global__ __launch_bounds__(256) void emit(const unsigned* keys, int n, unsigne
         }
         if (need<quota) {
             if (b>=readers) return;
-            quota = top;
-            cut = overflow(nullptr,keys,n,quota);
+            quota = tail(c) ? top : rank;
+            cut = overflow<9>(nullptr,keys,n,quota,counts,tmp,tail(c) ? 27 : 9,
+                              tail(c) ? 0 : peak & ~0x3ffffu);
             if (!b && !t) { state[0]=cut; state[1]=quota; }
             // Count the actual final digit, not the maximum's digit.
             if (!b) {
@@ -368,7 +387,7 @@ __global__ __launch_bounds__(256) void emit(const unsigned* keys, int n, unsigne
             const unsigned k = lane<count ? hist[samples+digit*cap+lane] : 0;
             quota = need;
             cut = resolve(k,count,quota);
-        } else cut = overflow(edge,nullptr,size,quota);
+        } else cut = overflow<8>(edge,nullptr,size,quota,counts,tmp);
         if (unsigned(t) < size && first_pair.row < unsigned(first))
             before += unsigned(first_pair.key>cut) + (unsigned(first_pair.key==cut)<<12);
         for (unsigned j=t+256; j<size; j+=256) {
