@@ -3,6 +3,24 @@
 using namespace nemo::lexical;
 int main() {
     constexpr int n=262144, rows=n/4;
+    std::vector<unsigned char> inlex(n,1);
+    inlex[1500]=0;
+    std::array<int8_t,1000> controls{};
+    controls[31]=-1; controls[32]=1;
+    // Only deferred Engram/MI50 picks on an already masked prefix.
+    // Explicit zero (including Forecast) and all other policies stay full.
+    for (bool defer:{false,true}) for (bool masked:{false,true})
+        for (bool graft:{false,true}) for (int foreign:{0,1,64}) {
+            auto mode=defer && masked && graft && !foreign ? Pick::masked : Pick::full;
+            auto* tags=graft ? &controls : nullptr;
+            assert(restart(defer,masked,foreign,inlex,tags,31)==mode);
+            assert(restart(defer,masked,foreign,inlex,tags,1000,n-1)==mode);
+        }
+    for (int stop:{32,1500}) {
+        assert(restart(true,true,0,inlex,&controls,stop)==Pick::full);
+        assert(restart(true,true,0,inlex,&controls,stop,31)==Pick::full);
+        assert(restart(true,true,0,inlex,&controls,1000,stop)==Pick::full);
+    }
     std::vector<int> ids;
     int d=0;
     for (int count:{48891,34149,32574,15458}) {
@@ -15,7 +33,8 @@ int main() {
     for (bool odd:{false,true}) {
         auto x=ids;
         if (odd) *std::lower_bound(x.begin(),x.end(),2*rows)=2*rows-1;
-        auto b=plan(n,x).back();
+        auto layout=plan(n,x);
+        auto& b=layout.back();
         auto c=place_cold(n,x,b);
         auto& v=b.tokens;
         assert(v.size()%2==0 && std::equal(c.begin(),c.end(),v.begin()+rows/2));
@@ -23,6 +42,35 @@ int main() {
         std::vector<int> q(v.end()-rows,v.end());
         std::sort(q.begin(),q.end());
         for(int i=0;i<rows;++i) assert(q[i]==2*rows+i);
+        auto& q2=layout[2];
+        const auto size=v.size();
+        auto order=fold_restart(n,layout);
+        assert(v.size()==size+q2.spill && v.size()%2==0);
+        assert(std::equal(c.begin(),c.end(),v.begin()+rows/2));
+        // Every target and both full replicas must scatter to exactly the
+        // same slots as the unpermuted four-quarter graph, even on ties.
+        auto canonical=[&](const Bank& bank,int offset,int quarter) {
+            auto map=quarter_map(bank,offset,quarter,rows);
+            std::vector<int> slots(rows,-1);
+            for (int j=0;j<rows;++j) slots[map[j]]=bank.tokens[offset+j];
+            for (int j=0;j<rows;++j) assert(slots[j]==quarter*rows+j);
+        };
+        for (int i=0;i<4;++i) canonical(layout[i],layout[i].spill,i);
+        canonical(layout[1],0,1);
+        canonical(b,int(v.size())-rows-q2.spill,2);
+        std::vector<int> joined(n/2,-1), reference;
+        for (auto& bank:layout)
+            reference.insert(reference.end(),bank.tokens.begin(),bank.tokens.begin()+rows/2);
+        std::copy_n(layout[0].tokens.begin(),rows/2,joined.begin());
+        std::copy_n(layout[1].tokens.begin(),rows/2,joined.begin()+rows/2);
+        for (int j=0;j<rows;++j) {
+            int id=j<rows/2 ? v[j] : v[v.size()-rows+j];
+            joined[rows+order[j]]=id;
+        }
+        std::sort(reference.begin()+rows,reference.end());
+        assert(joined==reference && std::is_sorted(joined.begin(),joined.begin()+rows));
+        std::sort(joined.begin(),joined.end());
+        assert(joined==x);
         c.insert(c.end(),x.begin(),x.end());
         std::sort(c.begin(),c.end());
         for (int i=0;i<n;++i) assert(c[i]==i);
@@ -48,6 +96,14 @@ int main() {
     // Both top scores on card 2 precede card 1 in global ID order.
     assert(merge(best,small,got.data(),true,runner,gap)==got[2*small]);
     assert(runner==got[2*small+1] && gap==0);
+    auto joined=got;
+    std::sort(joined.begin()+rows,joined.end());
+    Best hosts[4]={{5,small},{5,small+1},{5,0},{5,1}};
+    assert(merge<2>(hosts,rows,joined.data(),true,runner,gap)==got[2*small]);
+    assert(runner==got[2*small+1] && gap==0);
+    hosts[0].score=7;
+    assert(merge<2>(hosts,rows,joined.data(),true,runner,gap)==got[small]);
+    assert(runner==got[2*small] && gap==2);
     best[2].score=7;
     assert(merge(best,small,got.data(),true,runner,gap)==got[small]);
     assert(runner==got[2*small] && gap==2);

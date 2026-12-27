@@ -74,10 +74,10 @@ struct Lookahead {
         HIP_OK(hipMemcpyAsync(h,hidden,n*width*4,hipMemcpyHostToDevice,s));
         unpack_rows<<<n*width/256,256,0,s>>>(encoded,e);
     }
-    int project(int pos) {
+    int project(int pos,lexical::Pick mode=lexical::Pick::steady) {
         HIP_OK(hipGetLastError());
         if (draft_head) {
-            int winner=draft_head->project(mtp.x,lead());
+            int winner=draft_head->project(mtp.x,lead(),mode);
             owner.select();
             return winner;
         }
@@ -126,14 +126,14 @@ struct Lookahead {
         unpack_rows<<<width/256,256,0,s>>>(encoded,e);
         mtp.step(h,e,pos,true,s,side());
     }
-    int pick(int pos) {
-        int winner=project(pos);
+    int pick(int pos,lexical::Pick mode=lexical::Pick::steady) {
+        int winner=project(pos,mode);
         if (draft_head) return winner;
         for (float f:scores) if (!std::isfinite(f)) throw std::runtime_error("nonfinite draft logits");
         return int(std::max_element(scores.begin(),scores.end())-scores.begin());
     }
-    int predict(const float* hidden,int id,int pos) {
+    int predict(const float* hidden,int id,int pos,lexical::Pick mode) {
         step(hidden,id,pos);
-        return pick(pos);
+        return pick(pos,mode);
     }
 };

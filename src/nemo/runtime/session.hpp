@@ -163,7 +163,10 @@ struct Session : CommittedState, SpeculativeSlots {
         if (time_chain && rsn) std::cerr<<"pipe3 restart n="<<rsn<<" x: S0 "<<rs[0]/rsn<<" S1 "<<rs[1]/rsn<<" S2 "<<rs[2]/rsn<<" S3 "<<rs[3]/rsn<<" head "<<rs[4]/rsn<<" total "<<rs[5]/rsn<<'\n';
         if (time_chain && p3n) std::cerr<<"pipe3 steady n="<<p3n<<" A: S3 "<<p3[0]/p3n<<" head "<<p3[1]/p3n<<" | B: S1 "<<p3[2]/p3n<<" S2 "<<p3[3]/p3n<<" | C: draft "<<p3[4]/p3n<<" S0 "<<p3[5]/p3n<<" | total "<<p3[6]/p3n<<'\n';
         if (time_chain && baton.on) std::cerr<<"baton steady_S3=queued restart_S3=head_receipt stages="<<baton.early<<" late="<<baton.late<<" heads="<<baton.heads<<" late="<<baton.head_late<<'\n';
-        if (time_chain && cold) cold->report();
+        if (time_chain && cold) {
+            cold->report();
+            std::cerr<<"pipe3 masked_restart="<<int(draft_head->used_joined)<<'\n';
+        }
     }
     // Copy drafts at long context: the most recent continuation of the last
     // 12 tokens (context + id + B's draft) replaces the steady chained MTP
@@ -293,6 +296,7 @@ struct Session : CommittedState, SpeculativeSlots {
                 else decode(sample(1,1,0,seed,ColdHead::min_p),true);
             }
             defer=false;
+            draft_head->used_joined=false;
             draft_head->foreign=window;
             cold->drawn=cold->clear=cold->merged=cold->dense=cold->rejected=cold->repaired=0;
             cold->wait_ms=0; cold->waits=0;

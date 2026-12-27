@@ -257,6 +257,12 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
         stages[0]->adopt();
         resolve(pos,false,false);
     }
+    // Only the certified path matters, including on sibling recovery. Pass
+    // the mode by value; no provisional or steady pick inherits a restart.
+    auto restart_pick=[&](int b=-1) {
+        return lexical::restart(defer,prefix.masked,draft_head->foreign,draft_head->inlex,
+                                graft ? &graft->controls : nullptr,id,b);
+    };
     bool picked=false;
     // A paired draft borrows stage 0's stream: once A is queued there, the
     // stream itself orders the draft behind it.
@@ -290,9 +296,8 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
             // Single-token MTP has private buffers; no batch workspace is used.
             if (!overlap_reads && !behind && !wait([&]{return done>0;})) return;
             // Restart picks run on GPUs 0 and 3, off the target token's path.
-            draft_head->restart=true;
             draft_head->pair=hint_b>=0;
-            const int g=draft_head->forecast(draft->predict(previous,id,pos-1),hint_b,true);
+            const int g=draft_head->forecast(draft->predict(previous,id,pos-1,restart_pick()),hint_b,true);
             draft_head->pair=false;
             mark([&]{ b_guess=g; drafted=true; });
             const unsigned char* rows=nullptr;
@@ -321,7 +326,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
             else {
                 draft->chain(b_guess,pos);
                 draft_head->pair=need_gap || hint_c>=0;
-                g=draft_head->forecast(draft->pick(pos),hint_c,false);
+                g=draft_head->forecast(draft->pick(pos,restart_pick(b_guess)),hint_c,false);
                 draft_head->pair=false;
                 do_check=need_gap && draft_head->gap<cutoff;
             }
@@ -380,7 +385,6 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
     try { b_task.get(); } catch (...) { if (!failure) failure=std::current_exception(); }
     int g=-1;
     try { g=c_task.get(); } catch (...) { if (!failure) failure=std::current_exception(); }
-    draft_head->restart=false;
     if (failure || failed) { discard(); if (failure) std::rethrow_exception(failure); throw std::runtime_error("pipelined draft failed"); }
     if(recover)alt_t+=rms();
     tentative=b_guess; tentative2=g;check_next=do_check;
