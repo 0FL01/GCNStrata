@@ -224,14 +224,16 @@ void stream_probe(int n) {
     auto* idx = reinterpret_cast<float*>(dev.upload(k));
     auto* iq = dev.upload(q);
     auto* iw = dev.alloc<float>(ih);
-    auto run = [&](bool fused) {
-        if (fused) stream_select::run(idx,iq,iw,keys,n,counters,hist,partial,state,ids,nullptr);
+    const bool exchange = stream_select::exchange_enabled();
+    auto run = [&](bool fused, bool timing = false) {
+        if (fused || (timing && exchange))
+            stream_select::run(idx,iq,iw,keys,n,counters,hist,partial,state,ids,nullptr,fused && exchange);
         else nemo::TargetDSA::select_rows(idx,iq,iw,keys,hist,state,ids,n,1,nullptr);
     };
     std::vector<unsigned> stock(n), got(n+64), reset(stream_select::bins);
     std::vector<int> expected(top), actual(top);
     unsigned threshold[2]{};
-    for (int kind=0; kind<17; ++kind) {
+    for (int kind=0; kind<18; ++kind) {
         weights = {0.73f,-1.34f,0.27f,-0.019f};
         if (kind==1) std::fill(weights.begin(),weights.end(),0.f);
         if (kind>=2) {
@@ -247,7 +249,12 @@ void stream_probe(int n) {
                 weights[0]=-1.f;
                 for (int i=0; i<n; ++i) {
                     const int j=(i*127)%n;
-                    if (kind==9) {
+                    if (kind==17) {
+                        // The first wave starts with zero. Most waves have
+                        // another leader in the same bin as their first;
+                        // recover the negative quota after all omitted zeros.
+                        k[i*idim] = i%113==0 ? 0.f : float(1+i%3);
+                    } else if (kind==9) {
                         // Packed nonzero coarse bin with too few highest ties:
                         // the maximum shortcut must yield to the exact radix.
                         q[1]=0.005f;
@@ -301,7 +308,7 @@ void stream_probe(int n) {
                 if (observed[0]!=threshold[0] || observed[1]!=threshold[1])
                     throw std::runtime_error("score cutoff or tie quota mismatch");
                 HIP_OK(hipMemcpy(info,hist+256,sizeof(info),hipMemcpyDeviceToHost));
-                if (kind>=15 && info[0]!=unsigned(4096+kind-15))
+                if ((kind==15 || kind==16) && info[0]!=unsigned(4096+kind-15))
                     throw std::runtime_error("missed compact boundary");
                 if (kind>=11 && kind<15 && info[0]!=unsigned(n))
                     throw std::runtime_error("missed saturated radix");
@@ -315,7 +322,7 @@ void stream_probe(int n) {
                 " kind="+std::to_string(kind)+" rep="+std::to_string(rep));
         }
         std::printf("n=%d kind=%d exact edge=%u bucket=%u need=%u fine=%u\n",n,kind,info[0],info[1],info[2],info[3]);
-        if (kind ? (n!=131072 || (kind!=3 && kind!=8 && kind!=9 && kind!=11)) : (n!=9215 && n!=24576 && n!=81920 && n!=90112)) continue;
+        if (kind ? (n!=131072 || (kind!=3 && kind!=8 && kind!=9 && kind!=11)) : (n!=9215 && n!=24576 && n!=36997 && n!=81920 && n!=90112)) continue;
         const int repeats = kind ? 8 : 128;
         hipEvent_t start,stop;
         HIP_OK(hipEventCreate(&start));
@@ -324,9 +331,9 @@ void stream_probe(int n) {
             float us[2];
             for (int j=0; j<2; ++j) {
                 const int arm = (j+pass)&1;
-                for (int i=0; i<4; ++i) run(arm);
+                for (int i=0; i<4; ++i) run(arm,true);
                 HIP_OK(hipEventRecord(start,nullptr));
-                for (int i=0; i<repeats; ++i) run(arm);
+                for (int i=0; i<repeats; ++i) run(arm,true);
                 HIP_OK(hipEventRecord(stop,nullptr));
                 HIP_OK(hipGetLastError());
                 HIP_OK(hipEventSynchronize(stop));
@@ -462,7 +469,8 @@ template<int rows, int last> void benchmark() {
 
 int main(int argc, char** argv) try {
     if (argc==2 && std::string(argv[1])=="--stream") {
-        for (int n : {8192,9215,16384,16385,24576,65536,65537,81920,90112,131071,131072}) stream_probe(n);
+        std::puts(stream_select::exchange_enabled() ? "stream timing: D19 stock vs exchange" : "stream timing: radix vs D19 stock");
+        for (int n : {8192,9215,16384,16385,24576,36997,65536,65537,81920,90112,131071,131072}) stream_probe(n);
         return 0;
     }
     index_query_parity();
