@@ -69,6 +69,11 @@ struct Session : CommittedState, SpeculativeSlots {
     std::unique_ptr<Lookahead> draft;
     Baton baton; // queues of the verified token, opened after every stream exists
     std::unique_ptr<ColdHead> cold; // borrows split
+    const bool active_lane=[] {
+        const char* mode=std::getenv("NEMO_D19_LANE");
+        return mode && mode[0]=='1' && !mode[1];
+    }();
+    long lane_trials=0, lane_rejected=0;
     bool defer=false;               // the current command uses the deferred policy
     bool defers(double temp,double p,int k,double min_p) const {
         // The sharpened profile needs the full projection's margin.
@@ -114,7 +119,7 @@ struct Session : CommittedState, SpeculativeSlots {
         if (stages[0]->tile && std::getenv("NEMO_CHAIN_TIMES"))
             std::cerr<<"d13 embed=1 target_bytes="<<tile_rows*Stage::row_bytes<<"\n";
         // Filtered English generation can overlap the exact cold projection
-        // only with reversible steps on a masked Engram path.
+        // only with reversible steps, never with an Engram read.
         const bool overlap=pipe3 && mi50_plan() && stages[0]->graft;
         if (split_head) split=std::make_unique<SplitHead>(m,stages,overlap);
         // The draft borrows immutable target planes; Q1 and Q2 also have restart replicas.
@@ -165,6 +170,7 @@ struct Session : CommittedState, SpeculativeSlots {
         if (time_chain && baton.on) std::cerr<<"baton steady_S3=queued restart_S3=head_receipt stages="<<baton.early<<" late="<<baton.late<<" heads="<<baton.heads<<" late="<<baton.head_late<<'\n';
         if (time_chain && cold) {
             cold->report();
+            if (active_lane) std::cerr<<"pipe3 active_prefired="<<lane_trials<<" rejected="<<lane_rejected<<'\n';
             std::cerr<<"pipe3 masked_restart="<<int(draft_head->used_joined)<<'\n';
         }
     }

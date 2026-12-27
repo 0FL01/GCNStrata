@@ -120,7 +120,9 @@ inline std::vector<uint16_t> fold_restart(int n,std::array<Bank,4>& banks) {
 }
 // A restart can only narrow from a certified, already masked prefix.
 // A positive Engram control exits the mask. Never re-open it within B/C.
-enum class Pick { steady, full, masked };
+// prefired: same full vocabulary as full, but Q0 was issued with MTP and
+// the other three quarters run in place while the target enters stage 0.
+enum class Pick { steady, full, masked, prefired };
 inline Pick restart(bool defer,bool masked,int foreign,const std::vector<unsigned char>& inlex,
                     const std::array<int8_t,1000>* controls,int id,int b=-1) {
     auto eligible=[&](int token) {

@@ -477,16 +477,25 @@ struct DraftHead {
             HIP_OK(hipGetLastError());
         }
     }
+    // A provisional visible miss cannot start its Engram read. GPU 0 can
+    // still finish the MTP row and its own quarter on the private stream.
+    // project(prefired) fences that stream before reducing these scores.
+    void prefire(const float* hidden,hipStream_t source) {
+        part[0].full.run(hidden,part[0].scores,count[0],source);
+        HIP_OK(hipGetLastError());
+    }
     int project(const float* hidden, hipStream_t source, nemo::lexical::Pick pick) {
         HIP_OK(hipMemcpyAsync(pinned,hidden,width*4,hipMemcpyDeviceToHost,source));
         HIP_OK(hipStreamSynchronize(source));
-        const bool restart=pick!=nemo::lexical::Pick::steady;
+        const bool prefired=pick==nemo::lexical::Pick::prefired;
+        const bool restart=!prefired && pick!=nemo::lexical::Pick::steady;
         const bool joined=pick==nemo::lexical::Pick::masked;
-        const bool full=restart || foreign>0;
+        const bool full=prefired || restart || foreign>0;
         const int n=full ? count[0] : small;
         constexpr int order[parts]={0,3,1,2}; // host parts load their input first
         if (joined) project_joined(hidden);
         else for (int i:order) {
+            if (prefired && !i) continue;
             const bool moved=restart && host_of[i]!=device[i];
             const int at=moved ? host_of[i] : i;
             auto& p=part[at];

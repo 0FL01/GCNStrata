@@ -26,10 +26,11 @@ int Session::decode_open(int id,uint64_t seed,Reply reply) {
         cold->rejected+=exact!=id;
         return exact==id;
     };
-    // Provisional work must be reversible. A sibling owns extra stage-0 rows,
-    // and an unmasked Engram restart orders disk reads behind the token.
+    // A visible restart writes only the next uncommitted MTP row, never
+    // the primary KV. The exact path replaces that row on rejection.
+    const bool visible=!hit && stages[0]->graft && !committed_suffix().masked;
     const bool ready=baton.on && sibling<0 && int(tokens.size())+2<ctx &&
-        (hit ? tentative2>=0 : !stages[0]->graft || committed_suffix().masked);
+        (hit ? tentative2>=0 : !visible || active_lane);
     if (ready) {
         const std::function<bool()> confirm=[&] {
             if (!certify()) return false;
@@ -40,7 +41,7 @@ int Session::decode_open(int id,uint64_t seed,Reply reply) {
         if (decode(id,true,-1,-1,&confirm)) return id;
         // The wrong token's stage 0 replaced the primary's KV rows at this
         // position. Only a primary that turns out right still needs them.
-        if (offered && tentative==exact) restore_primary(exact);
+        if (!visible && offered && tentative==exact) restore_primary(exact);
     } else (void)certify();
     observe(exact);
     reply(exact);

@@ -42,6 +42,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
     int projected=-1;
     auto* graft=stages[0]->graft.get();
     const auto prefix=graft?committed_suffix():engram::Context{};
+    const bool prefired=fresh && graft && !prefix.masked;
     auto run=[&](int d, int token, int position, bool spec, int second=-1, const unsigned char* staged=nullptr) {
         stages[d]->select();
         if (spec) stages[d]->speculate();
@@ -64,7 +65,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
         const bool sibling_edge=d==1 && recover;
         float* input=!d ? nullptr : sibling_edge ? slot_edge(0,pos) : baton.edge(d-1);
         engram::Context path=prefix;
-        const bool attempt=fresh && !d;
+        const bool attempt=fresh && !prefired && !d;
         if (!attempt && !stage.clean()) throw std::runtime_error(Stage::bad_banks);
         stage.select();
         if (attempt) stage.attempt();
@@ -80,12 +81,12 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
     auto finish=[&](auto drafted) {
         baton.quiet(drafted);
         if (time_chain) { ++baton.heads; baton.head_late+=baton.reached(3); }
-        // A visible Engram miss has no reversible read; an alternate S0
-        // occupies both speculative rows. Neither can hide a cold verdict.
+        // The active lane can hide a verdict behind MTP, not storage I/O.
+        // An alternate S0 still occupies both speculative rows.
         // Check the *new* prefix (a close tag can end a masked region).
         bool split_time=cold && defer && host && !draft_head->foreign && draft_head->inlex[id]
                         && pos+3<ctx && !(hit && check);
-        if (split_time && graft) {
+        if (split_time && graft && !active_lane) {
             auto path=prefix;
             if (id<1000) graft->push(path,id);
             split_time=path.masked;
@@ -241,7 +242,22 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
     if (ahead) {
         try { pass(0); } catch (...) { discard(); throw; }
     }
-    if (fresh) {
+    if (prefired) {
+        // No target or lookup work yet. Only row pos-1 (beyond the
+        // committed MTP prefix) and private scratch can change. On a cold
+        // correction drain the stream before reusing its host staging.
+        if (!active_lane || !baton.on || recover) throw std::logic_error(Stage::bad_banks);
+        draft->step(previous,id,pos-1);
+        draft_head->prefire(draft->mtp.x,draft->stream);
+        ++lane_trials;
+        if (!(*confirm)()) {
+            ++lane_rejected;
+            stages[0]->select();
+            HIP_OK(hipStreamSynchronize(draft->stream));
+            return false;
+        }
+        resolve(pos,false,false);
+    } else if (fresh) {
         // Stage 0 takes about 2 ms, its certificate a third of that. Its GDP
         // writes went to spare banks; stages 1..3 and all drafts come later.
         bool accepted=false;
@@ -295,9 +311,13 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
             // With Engram, overlap the restart projection with A's disk read.
             // Single-token MTP has private buffers; no batch workspace is used.
             if (!overlap_reads && !behind && !wait([&]{return done>0;})) return;
-            // Restart picks run on GPUs 0 and 3, off the target token's path.
+            // A prefired pick finishes on 1,2,3 while A owns GPU 0.
+            // Its usual Q1 replica would compete with A on GPU 0.
             draft_head->pair=hint_b>=0;
-            const int g=draft_head->forecast(draft->predict(previous,id,pos-1,restart_pick()),hint_b,true);
+            if (prefired) stages[0]->select();
+            const int first=prefired ? draft->pick(pos-1,lexical::Pick::prefired)
+                                     : draft->predict(previous,id,pos-1,restart_pick());
+            const int g=draft_head->forecast(first,hint_b,true);
             draft_head->pair=false;
             mark([&]{ b_guess=g; drafted=true; });
             const unsigned char* rows=nullptr;
@@ -353,11 +373,14 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
             const int first=int(recover);
             if (!ahead) {
                 const unsigned char* rows=nullptr;
-                if (!first) {
+                if (!first && !prefired) {
                     rows=fetch(pos,id);
                     mark([&]{a_read=true;});
                 }
+                // After certification, overlap A's read with blocks 0/1.
+                // Publish table access to B only after step returned.
                 pass(first,rows);
+                if (prefired) mark([&]{a_read=true;});
             }
             // Followers still see a stage only after its GPU finished it.
             relay_stages(first,4,[&](int d){return baton.gate[d];},[&](int d){pass(d);},[&](int d) {
