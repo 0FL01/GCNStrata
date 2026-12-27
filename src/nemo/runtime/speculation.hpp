@@ -5,6 +5,7 @@
 struct DraftProposal {
     int tentative=-1, tentative2=-1, sibling=-1;
     bool check_next=false, observed=false;
+    int primary_end=architecture::split2; // first unprocessed S2 block, relative to cuts[2]
     void reset_proposal() noexcept { *this={}; }
 };
 
@@ -16,6 +17,7 @@ struct SpeculativeSlots : DraftProposal {
     const bool pipe3=split_head && use_mtp;
     const bool time_chain=std::getenv("NEMO_CHAIN_TIMES")!=nullptr;
     double alt_t=0; int checks=0, dis=0, wins=0, kept=0;
+    long extended=0, reused=0;
     long copies=0, p3n=0; double p3[7]={}; long rsn=0; double rs[6]={};
     int batch=0;
     float* pinned=nullptr;

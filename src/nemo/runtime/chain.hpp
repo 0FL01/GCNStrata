@@ -13,3 +13,11 @@ void relay_stages(int first,int count,Gate gate,Issue issue,Settle settle) {
         if (!early) issue(d+1);
     }
 }
+
+// A restart leaves B under the entire last stage + projection, unlike a
+// steady B racing A's suffix. Spend one more block only when B reaches S2
+// within 45% of a stage of A. Use A's just-fenced S2 as the local clock;
+// a bad estimate may cost time but never cancels or skips a launched block.
+inline bool restart_room(double start,double end,double arrival) {
+    return end>start && arrival-end<=0.45*(end-start);
+}
