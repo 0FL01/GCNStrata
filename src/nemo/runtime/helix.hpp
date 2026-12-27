@@ -202,6 +202,7 @@ struct Helix {
     // after the alternate still descend from the primary, so its rows are
     // back in the cache before any other pass; Take installs the others.
     std::vector<float*> shadows;
+    long retired_take=0;
     int saved=-1; // position of a complete alternate; stage-0 thread, or while idle
 
     std::mutex lock;
@@ -317,12 +318,12 @@ struct Helix {
         std::cerr<<helix_depth;
         for (int i=0;i<4;++i) std::cerr<<depths[i]<<helix_colon<<depth_price[i]/std::max(1l,depths[i])<<helix_space;
         std::cerr<<std::endl<<helix_drafts<<fresh_ms/std::max(1l,fresh_drafts)<<helix_starved<<starved_ms/std::max(1l,count[0])
-                 <<helix_seeds<<children<<helix_seeded<<taken<<helix_resumed<<entries<<std::endl;
+                 <<helix_seeds<<children<<helix_seeded<<taken<<helix_resumed<<entries<<" retired_take="<<retired_take<<std::endl;
     }
     void reset_counts() {
         count.fill(0); price.fill(0); depths.fill(0); depth_price.fill(0);
         cuts=0; rejected=0; depth=0;
-        fresh_drafts=children=taken=entries=0;
+        fresh_drafts=children=taken=entries=retired_take=0;
         fresh_ms=starved_ms=0;
     }
     void account(const Choice& choice,double ms) {
@@ -412,7 +413,17 @@ struct Helix {
             saved=-1;
             break;
         case Act::Take: // the alternate won: its bank is now the oldest lane
-            if (saved<0) throw std::logic_error(helix_no_side);
+            // The provisional choice can be rejected *while* S0 is
+            // preparing the alternate. Its paced Spare then cuts early or
+            // never starts. The failure path queued Flush for this very
+            // lane and killed all its descendants, so nobody can use it.
+            if (job.lane->dead) {
+                ++retired_take;
+                stage.flush_spec();
+                saved=-1;
+                break;
+            }
+            if (saved!=job.lane->pos) throw std::logic_error(helix_no_side);
             for (auto& b:stage.blocks) if (b->gdp) {
                 auto& g=*b->gdp;
                 if (g.trial<0) throw std::logic_error(helix_no_side);
@@ -726,7 +737,7 @@ struct Helix {
                 if (spare && spare->id==id && spare->pos==pos) side.swap(spare); // out of reach of kill()
                 kill();
                 c.side=bool(side);
-                push(0,side ? Act::Take : Act::Flush);
+                push(0,side ? Act::Take : Act::Flush,side);
                 for (int d=1;d<4;++d) push(d,Act::Flush);
                 if (side) {
                     current=side;
