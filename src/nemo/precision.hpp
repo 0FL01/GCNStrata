@@ -345,12 +345,9 @@ gemv(const Words* __restrict__ weights, const float* __restrict__ scales,
 // Per-token activation encoder into q8i::workspace(s): one 256-thread CTA per
 // token, single global read of x for in <= 4096.
 template<int MaxLoads>
-__global__ void __launch_bounds__(256)
-encode_tokens(const F* __restrict__ x, Words* __restrict__ act, float* __restrict__ inv_scales, int cells) {
+__device__ __forceinline__ void encode_row(const F* row, Words* dst, float* inverse, int cells) {
     __shared__ float wmax[4];
-    const int t = threadIdx.x, tok = blockIdx.x;
-    const F* row = x + size_t(tok) * size_t(cells) * 2;
-    Words* dst = act + size_t(tok) * size_t(cells);
+    const int t = threadIdx.x;
     F lo[MaxLoads], hi[MaxLoads];
     float mx = 0.f;
 #pragma unroll
@@ -375,7 +372,14 @@ encode_tokens(const F* __restrict__ x, Words* __restrict__ act, float* __restric
         const int c = t + i * 256;
         if (c < cells) dst[c] = pack_cell(lo[i], hi[i], scale_x);
     }
-    if (!t) inv_scales[tok] = inv_x;
+    if (!t) *inverse = inv_x;
+}
+
+template<int MaxLoads>
+__global__ void __launch_bounds__(256)
+encode_tokens(const F* __restrict__ x, Words* __restrict__ act, float* __restrict__ inv_scales, int cells) {
+    const size_t offset = size_t(blockIdx.x) * cells;
+    encode_row<MaxLoads>(x + 2 * offset, act + offset, inv_scales + blockIdx.x, cells);
 }
 
 // Tiled prefill/batch GEMM over pre-encoded FP16 activations.

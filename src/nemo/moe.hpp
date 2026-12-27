@@ -197,7 +197,15 @@ __global__ void select_experts(const float* logits, const float* bias, int* ids,
 template<bool Bf16>
 __global__ void __launch_bounds__(256)
 route_raw(const float* __restrict__ gate, const float* __restrict__ x, float* logits,
-          const float* __restrict__ bias, int* ids, float* weights, unsigned* counter) {
+          const float* __restrict__ bias, int* ids, float* weights, unsigned* counter, float* activation) {
+    // One extra CTA only for target: encode once in hidden scratch, dead
+    // until the experts consume the projected row on this stream. It must
+    // not participate in the logit publication counter.
+    if (blockIdx.x == experts/4) {
+        precision::encode_row<2>(reinterpret_cast<const precision::F*>(x),
+            reinterpret_cast<precision::Words*>(activation), activation + embed/2, embed/8);
+        return;
+    }
     using gate_detail::Quad;
     __shared__ bool last;
     const int t = threadIdx.x, lane = t & 63, expert = blockIdx.x * 4 + (t >> 6);
@@ -218,7 +226,7 @@ route_raw(const float* __restrict__ gate, const float* __restrict__ x, float* lo
     if (!lane) logits[expert] = result;
     __threadfence();
     __syncthreads();
-    if (!t) last = atomicAdd(counter, 1u) == gridDim.x - 1;
+    if (!t) last = atomicAdd(counter, 1u) == experts/4 - 1;
     __syncthreads();
     if (!last) return;
     __threadfence();
@@ -549,25 +557,27 @@ __global__ void mix_norm(const float* rows, const float* weights, const float* n
     }
 }
 
-// Same 32-lane row order as precision::project. Two rows share three
-// activation cells per lane, with no CTA-local reductions or barriers.
-__global__ void expand_mixed(precision::Matrix m, const float* __restrict__ z,
-                             float* __restrict__ out) {
-    static_assert(latent==768 && embed%8==0);
-    const int lane = threadIdx.x % 32, row = blockIdx.x * 8 + threadIdx.x / 32 * 2;
+// Same 32-lane row order as precision::project. Read the packed row
+// directly from L2; neither the encoding nor a barrier is needed per CTA.
+template<int In, int R>
+__global__ void latent_dot(precision::Matrix m, const float* __restrict__ z,
+                           float* __restrict__ out) {
+    constexpr int cells = In/8;
+    const int lane = threadIdx.x % 32, row = (blockIdx.x * 4 + threadIdx.x / 32) * R;
     const auto* act = reinterpret_cast<const precision::Words*>(z);
-    float val[2] = {};
-#pragma unroll
-    for (int j=0; j<3; ++j) {
+    float val[R] = {};
+#pragma unroll 3
+    for (int j=0; j<cells/32; ++j) {
         const int col = 32*j+lane;
         const auto v = act[col];
 #pragma unroll
-        for (int i=0; i<2; ++i)
-            val[i] = precision::dot_cell(m.weights[(row+i)*(latent/8)+col],v,val[i]);
+        for (int i=0; i<R; ++i)
+            val[i] = precision::dot_cell(m.weights[(row+i)*cells+col],v,val[i]);
     }
-    const int i = row + lane/16;
-    const float y = q8i::scatter<32,2>(val,lane);
-    if (!(lane&15)) out[i] = (y*m.scales[i])*z[latent/2];
+    constexpr int share = 32/R;
+    const int i = row + lane/share;
+    const float y = q8i::scatter<32,R>(val,lane);
+    if (!(lane%share)) out[i] = (y*m.scales[i])*z[In/2];
 }
 
 __global__ void add_route(const float* routed, float* y) {
@@ -730,9 +740,14 @@ struct MoE {
     void route(const float* normalized_shortcut, hipStream_t s) {
         using namespace moe_detail;
         // Router and expert selection in one launch.
-        (gate_bf16 ? route_raw<true> : route_raw<false>)<<<experts/4, 256, 0, s>>>(gate, normalized_shortcut, logits, bias, ids, weights, counter);
+        (gate_bf16 ? route_raw<true> : route_raw<false>)<<<experts/4 + !draft, 256, 0, s>>>(gate, normalized_shortcut, logits, bias, ids, weights, counter, h);
         HIP_OK(hipGetLastError());
-        compress_route(normalized_shortcut, z, 1, s);
+        static_assert(latent==768 && embed==3072 && picks*hidden>embed/2);
+        if (draft) compress_route(normalized_shortcut, z, 1, s);
+        else {
+            latent_dot<embed,1><<<latent/4, 128, 0, s>>>(fcompress, h, z);
+            HIP_OK(hipGetLastError());
+        }
         project_pair(up, down, ids, z, packed, h, rows, 1, s);
         if (draft) {
             mix_norm<<<1, 256, 0, s>>>(rows, weights, norm, z);
@@ -741,7 +756,7 @@ struct MoE {
         } else {
             mix_norm<true><<<1, 256, 0, s>>>(rows, weights, norm, z);
             HIP_OK(hipGetLastError());
-            expand_mixed<<<embed/8, 128, 0, s>>>(fexpand, z, routed);
+            latent_dot<latent,2><<<embed/8, 128, 0, s>>>(fexpand, z, routed);
             HIP_OK(hipGetLastError());
         }
     }

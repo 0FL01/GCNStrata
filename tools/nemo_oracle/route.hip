@@ -233,7 +233,7 @@ void probe() {
         same("weights", a.weights, b.weights);
         HIP_OK(hipMemset(g, 0xfe, sizeof(Result)));
         route_raw<true><<<experts/4,256>>>(reinterpret_cast<const float*>(d->compact), d->x,
-            g->logits, d->bias, g->ids, g->weights, counter.get());
+            g->logits, d->bias, g->ids, g->weights, counter.get(), nullptr);
         HIP_OK(hipGetLastError());
         Result fused;
         HIP_OK(hipMemcpy(&fused, g, sizeof(fused), hipMemcpyDeviceToHost));
