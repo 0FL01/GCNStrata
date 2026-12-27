@@ -341,6 +341,136 @@ void stream_probe(int n) {
     }
 }
 
+// Same-ELF differential, independent of the graph's environment defaults.
+// Compare device keys BEFORE ranking can hide a one-bit score error, and
+// check the complete causal selection too. No model or captured data.
+void score_pair(int rows, int last, int reps = 0) {
+    const int first = last-rows+1, pitch = score_pitch(last);
+    const bool single = rows == 1;
+    const bool counted = single && last <= stream_select::max_n;
+    const char* path = !single ? "tiled" : counted ? "stream" : "long";
+    std::mt19937 rng(19019+last);
+    auto sample = [&] { return int(rng() >> 8)*0x1p-22f-2.f; };
+    std::vector<Element> k(last*idim);
+    std::vector<float> q(rows*ih*idim), w(rows*ih);
+    for (auto& x : q) x = sample();
+    for (auto& x : w) x = sample();
+    if (reps) {
+        for (auto& x : k) x = sample();
+    } else {
+        // Both signs of every finite half including subnormals and zeros.
+        for (size_t i=0; i<k.size(); ++i) {
+            const uint16_t bits = (i%31744) | ((i/31744)%2 << 15);
+            std::memcpy(&k[i], &bits, sizeof(bits));
+        }
+        std::shuffle(k.begin(), k.end(), rng);
+        if (!single) {
+            // A plain half-mirror without the logical lane permutation
+            // loses the small addend. Exercise both key owners and a flat row.
+            std::fill_n(q.data(), ih*idim, 0.f);
+            q[0] = q[4] = q[16] = w[0] = 1.f;
+            for (int i=0; i<last; i+=3) {
+                k[i*idim] = 2048;
+                k[i*idim+4] = 0x1p-15f;
+                k[i*idim+16] = -2048;
+            }
+            if (rows >= 4) std::fill_n(w.data()+ih, ih, 0.f);
+        }
+    }
+    Device dev;
+    auto* index = reinterpret_cast<float*>(dev.upload(k));
+    auto* iq = dev.upload(q);
+    auto* iw = dev.upload(w);
+    constexpr int guard = 64;
+    const size_t words = guard + size_t(rows + (single ? 0 : 3))*pitch + guard;
+    auto* storage = dev.alloc<unsigned>(words);
+    auto* keys = storage+guard;
+    auto* counters = dev.alloc<unsigned>(stream_select::bins);
+    auto* hist = dev.alloc<unsigned>(rows*65536);
+    auto* state = dev.alloc<unsigned>(rows*2);
+    auto* ids = dev.alloc<int>(rows*top);
+    auto* partial = dev.alloc<float>(heads*(top/tile)*stride);
+    auto select = [&](bool test) {
+        if (counted)
+            stream_select::run(index,iq,iw,keys,last,counters,hist,partial,state,ids,nullptr,test);
+        else
+            nemo::TargetDSA::select_rows(index,iq,iw,keys,hist,state,ids,first,rows,nullptr,true,
+                                         ScorePlan{!single && test, single && test});
+    };
+    std::vector<unsigned> ref(words), got(words), quota(rows*2), observed(rows*2);
+    std::vector<int> expected(rows*top), actual(rows*top);
+    std::vector<unsigned> bins(stream_select::bins), votes(bins.size());
+    for (int arm=0; arm<2; ++arm) {
+        HIP_OK(hipMemset(counters,0,bins.size()*sizeof(unsigned)));
+        if (counted) {
+            // emit clears the votes. Compare them before that can happen.
+            (arm ? stream_select::score_ready<true> : stream_select::score_long<true>)
+                <<<(last+15)/16,128>>>(index,iq,iw,keys,counters,hist,last);
+            HIP_OK(hipGetLastError());
+            HIP_OK(hipMemcpy(votes.data(),counters,votes.size()*sizeof(unsigned),hipMemcpyDeviceToHost));
+            if (std::accumulate(votes.begin(),votes.end(),0) != last || (arm && votes != bins))
+                throw std::runtime_error("score vote mismatch n="+std::to_string(last));
+            bins = votes;
+            HIP_OK(hipMemset(counters,0,bins.size()*sizeof(unsigned)));
+        }
+        // Neither sentinel is an ordered key for a finite score.
+        const int poison = arm ? 0xff : 0;
+        HIP_OK(hipMemset(storage,poison,words*sizeof(unsigned)));
+        HIP_OK(hipMemset(ids,arm ? 0xfe : 0xff,actual.size()*sizeof(int)));
+        HIP_OK(hipMemset(state,poison,observed.size()*sizeof(unsigned)));
+        HIP_OK(hipMemset(hist,0xff,rows*65536*sizeof(unsigned)));
+        select(arm);
+        HIP_OK(hipGetLastError());
+        HIP_OK(hipMemcpy(got.data(),storage,words*sizeof(unsigned),hipMemcpyDeviceToHost));
+        HIP_OK(hipMemcpy(observed.data(),state,observed.size()*sizeof(unsigned),hipMemcpyDeviceToHost));
+        HIP_OK(hipMemcpy(actual.data(),ids,actual.size()*sizeof(int),hipMemcpyDeviceToHost));
+        for (size_t i=0; i<words; ++i) {
+            const int r = i < guard ? -1 : int((i-guard)/pitch);
+            const int col = r < 0 ? -1 : int((i-guard)%pitch);
+            const bool valid = r >= 0 && r < rows && col < first+r;
+            if (valid ? (!got[i] || got[i]==~0u || (arm && got[i]!=ref[i]))
+                      : got[i] != (arm ? ~0u : 0u)) {
+                std::fprintf(stderr,"%s last=%d arm=%d row=%d col=%d ref=%08x got=%08x\n",
+                             path,last,arm,r,col,ref[i],got[i]);
+                throw std::runtime_error("score bits or bounds");
+            }
+        }
+        if (arm && (actual != expected || observed != quota))
+            throw std::runtime_error("ordered IDs or cutoff mismatch n="+std::to_string(last));
+        if (counted) {
+            HIP_OK(hipMemcpy(votes.data(),counters,votes.size()*sizeof(unsigned),hipMemcpyDeviceToHost));
+            if (std::any_of(votes.begin(),votes.end(),[](unsigned x){return x!=0;}))
+                throw std::runtime_error("score counters not reset");
+        }
+        if (!arm) { got.swap(ref); actual.swap(expected); observed.swap(quota); }
+    }
+    std::printf("%s last=%d rows=%d keys=%zu bits+guards+cutoff+ids=exact\n",
+                path,last,rows,size_t(rows)*(first+last)/2);
+    if (!reps) return;
+    hipEvent_t start, stop;
+    HIP_OK(hipEventCreate(&start));
+    HIP_OK(hipEventCreate(&stop));
+    for (int pass=0; pass<6; ++pass) {
+        float us[2];
+        for (int j=0; j<2; ++j) {
+            const int arm = (pass+j)&1;
+            select(arm);
+            HIP_OK(hipEventRecord(start,nullptr));
+            for (int i=0; i<reps; ++i) select(arm);
+            HIP_OK(hipEventRecord(stop,nullptr));
+            HIP_OK(hipGetLastError());
+            HIP_OK(hipEventSynchronize(stop));
+            float ms;
+            HIP_OK(hipEventElapsedTime(&ms,start,stop));
+            us[arm] = ms*1000/reps;
+        }
+        std::printf("%s select last=%d rows=%d pass=%d stock_us=%.3f test_us=%.3f saved_us_per_row=%.3f\n",
+                    path,last,rows,pass,us[0],us[1],(us[0]-us[1])/rows);
+    }
+    HIP_OK(hipEventDestroy(start));
+    HIP_OK(hipEventDestroy(stop));
+}
+
 template<int rows, int last> void benchmark() {
     using Attention = nemo::TargetDSA;
     // Odd row count exercises the query tail; causal lengths cross tile boundaries.
@@ -461,6 +591,27 @@ template<int rows, int last> void benchmark() {
 } // namespace
 
 int main(int argc, char** argv) try {
+    if (argc==2 && std::string(argv[1])=="--d19-tiled") {
+        score_pair(2,2050);
+        score_pair(3,2111);
+        score_pair(4,2112);
+        score_pair(5,2113);
+        score_pair(6,65535);
+        score_pair(7,65536);
+        score_pair(9,65537);
+        score_pair(63,499999);
+        score_pair(128,36997,8);
+        score_pair(256,90112,4);
+        score_pair(64,350000,4);
+        score_pair(32,500000,4);
+        return 0;
+    }
+    if (argc==2 && std::string(argv[1])=="--d19-score") {
+        for (int n : {8192,8193,16383,16384,16385,65535,65536,65537,131071,131072,
+                      131073,262144,262145,393216,393217,499999}) score_pair(1,n);
+        for (int n : {36997,90112,131072,350000,500000}) score_pair(1,n,128);
+        return 0;
+    }
     if (argc==2 && std::string(argv[1])=="--stream") {
         for (int n : {8192,9215,16384,16385,24576,65536,65537,81920,90112,131071,131072}) stream_probe(n);
         return 0;
