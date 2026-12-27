@@ -2,10 +2,9 @@
 
 // Included inside nemo::dsa_detail. Only sparse rows: all tiles
 // are full, and merge consumes the same per-head partials as attend<true>.
-template<bool compressed>
+template<bool compressed, int group = 4>
 __global__ __launch_bounds__(64) void attend_mqa(const float* q, const float* cache,
                                                  const int* ids, float* partial) {
-    constexpr int group = 4;
     static_assert(heads % group == 0 && dim == 256 && tile == 32 && top % tile == 0 && top > tile);
     constexpr int tiles = top/tile, rounds = tile/4;
     const int row = blockIdx.z, part = blockIdx.y, h0 = blockIdx.x * group;

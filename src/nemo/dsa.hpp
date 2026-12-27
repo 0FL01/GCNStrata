@@ -833,9 +833,11 @@ struct BasicDSA {
         const int count = n > top ? top : n;
         const int tiles = (count + tile-1)/tile;
         if (n > top) {
-            // Single-query sparse tiles are full too. Reuse each K/V gather
-            // across the same group of heads as batched prefill.
-            attend_rows(q, cache, selected, o, n, 1, partial, heads*(top/tile)*stride, s);
+            // Double the wave count only for single-token E4M3 attention.
+            // FP16 draft and batched prefill retain four heads per wave.
+            constexpr int group = compressed ? 2 : 4;
+            attend_mqa<compressed,group><<<dim3(heads/group,tiles),64,0,s>>>(q, cache, selected, partial);
+            merge<<<heads,256,0,s>>>(partial, tiles, o, count);
         } else {
             attend<false,compressed><<<dim3(tiles,heads),64,0,s>>>(q, cache, count, partial, o);
             if (tiles > 1) merge<<<heads,256,0,s>>>(partial, tiles, o, count);
