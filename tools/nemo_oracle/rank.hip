@@ -67,6 +67,47 @@ void check_rank() {
             if (id!=expected) throw std::runtime_error("refined nucleus");
         }
     }
+    int packed_fast=0, packed_dense=0;
+    auto packed=[&](bool dense=false) {
+        project();
+        for (uint64_t seed:{1,557,906}) {
+            int id=topk_detail::sample(shards,host,mirror,1.,1.,0,seed,.005,true);
+            if (id!=(dense ? -1 : sample_cpu(logits,1.,1.,0,seed,.005)))
+                throw std::runtime_error("packed floor draw or fallback");
+            if (dense) ++packed_dense; else ++packed_fast;
+        }
+    };
+    // More than the old 256 cap, but no fourth survivor in any tile.
+    // Within tile zero the later stripe has the lower lane, not lower ID.
+    std::fill(logits.begin(),logits.end(),-1000.f);
+    for (int i=1;i<=256;++i) logits[i*64]=0.f;
+    logits[63]=-0.f;
+    logits[rows/8]=0.f;
+    packed();
+    if (host[0].id!=63 || !std::signbit(host[0].score)) throw std::runtime_error("striped zero tie");
+    // Four maxima force compaction. Rounding peak+log(.005) to float
+    // admits ID 4 incorrectly; seed 557 draws the last survivor (ID 5).
+    std::fill(logits.begin(),logits.end(),-1000.f);
+    std::fill_n(logits.begin(),4,6.f);
+    logits[4]=float(6.+std::log(.005));
+    logits[5]=std::nextafter(logits[4],6.f);
+    packed();
+    // A shard needs a count slot, but the merged list does not.
+    for (int count:{2047,2048}) {
+        std::fill(logits.begin(),logits.end(),-1000.f);
+        for (int i=0;i<count;++i) logits[i]=i%2 ? -0.f : 0.f;
+        packed(count==2048);
+    }
+    if constexpr (N==4) {
+        std::fill(logits.begin(),logits.end(),-1000.f);
+        std::fill_n(logits.begin(),1024,0.f);
+        logits[rows]=0.f;
+        packed(); // one crowded shard plus a clean shard
+        for (int count:{1024,1025}) {
+            std::fill_n(logits.begin()+rows,count,0.f);
+            packed(count==1025); // two crowded shards, 2048 then 2049
+        }
+    }
     for (int test=0;test<24;++test) {
         for (auto& f:logits) f=float(int(rng()%65536)-32768)/4096;
         if (test==0) std::fill(logits.begin(),logits.end(),0.f);
@@ -77,7 +118,8 @@ void check_rank() {
         if (test==21) logits[rows-1]=std::numeric_limits<float>::denorm_min();
         if (test==22) logits[vocab/4]=__builtin_inff();
         if (test==23) logits[vocab-1]=__builtin_nanf("");
-        project();
+        if (test>=21) packed(true); // subnormal, infinity, NaN
+        else project();
         for (int k:{0,2,4,5,32,64}) for (double m:{0.,.02,1.,std::exp(-3./.6)}) {
             const uint64_t seed=rng();
             std::fill(mirror.begin(),mirror.end(),__builtin_nanf(""));
@@ -95,7 +137,8 @@ void check_rank() {
         HIP_OK(hipFree(s.picks));
     }
     HIP_OK(hipHostFree(host));
-    std::printf("n=%d shards=%d ranked exact=%d fallback=%d + cutoff/overflow checks\n",fast+fallback,N,fast,fallback);
+    std::printf("n=%d shards=%d ranked exact=%d fallback=%d + cutoff/overflow checks; packed exact=%d fallback=%d\n",
+                fast+fallback,N,fast,fallback,packed_fast,packed_dense);
 }
 
 int main() try {

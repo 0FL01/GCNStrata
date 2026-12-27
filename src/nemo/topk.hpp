@@ -84,10 +84,11 @@ void collect(const std::array<cdf_detail::Shard,N>& shards, Best* host) {
 
 // A broad nucleus or one crowded tile can hide a required candidate.
 // Compact *all* ties at the threshold; a full buffer cannot prove a prefix.
-__global__ void compact(const float* scores, Best* out, float threshold, int base) {
+template<bool relative>
+__global__ void compact(const float* scores, Best* out, float level, int base, double floor) {
     int i=blockIdx.x*256+threadIdx.x;
     float x=scores[i];
-    if (x>=threshold) {
+    if (relative ? double(x)-level>=floor : x>=level) {
         int slot=1+atomicAdd(&out->id,1);
         if (slot<capacity) out[slot]={x,base+i};
     }
@@ -137,7 +138,7 @@ int nucleus(const std::array<cdf_detail::Shard,N>& shards, Best* scratch,
         HIP_OK(hipSetDevice(s.device));
         Best* out=s.picks+rows/256+1+rows/tile*keep;
         HIP_OK(hipMemsetAsync(out,0,sizeof(Best),s.stream));
-        compact<<<rows/256,256,0,s.stream>>>(s.scores,out,threshold,d*rows);
+        compact<false><<<rows/256,256,0,s.stream>>>(s.scores,out,threshold,d*rows,0);
         HIP_OK(hipGetLastError());
         HIP_OK(hipMemcpyAsync(scratch+d*capacity,out,capacity*sizeof(Best),hipMemcpyDeviceToHost,s.stream));
     }
@@ -161,6 +162,76 @@ int nucleus(const std::array<cdf_detail::Shard,N>& shards, Best* scratch,
     return draw(refine,-__builtin_inff());
 }
 
+// T=p=1, k=0, min_p=.005. Keep a packed list instead of scattering
+// into a sparse vocab mirror. A passing fourth item invalidates only its
+// own shard: replace that shard with an inclusive, exact floor selection.
+template<size_t N>
+int ranked_draw(const std::array<cdf_detail::Shard,N>& shards, Best* host,
+                float peak, double floor, uint64_t seed) {
+    constexpr int rows=vocab/N, stride=candidates/N;
+    // A compacted shard reserves slot zero for its count (2047 IDs).
+    // The merged list has no header, so exactly 2048 IDs fit across shards.
+    Best items[capacity];
+    int n=0;
+    bool retry[N]={};
+    Best* scratch=host+candidates;
+    static_assert((N==1 || N==4) && candidates<=capacity);
+    for (int d=0;d<int(N);++d) {
+        int start=n;
+        for (int i=d*stride;i<(d+1)*stride;i+=keep) {
+            if (double(host[i].score)-peak<floor) continue;
+            if (double(host[i+keep-1].score)-peak>=floor) {
+                n=start;
+                retry[d]=true;
+                break;
+            }
+            for (int j=0;j<keep-1;++j) {
+                auto x=host[i+j];
+                if (double(x.score)-peak<floor) break;
+                if (x.id<d*rows || x.id>=(d+1)*rows) return -1;
+                items[n++]=x;
+            }
+        }
+    }
+    // All tiles passed the special-value check. FP32 inputs widen exactly;
+    // even the smallest nonzero difference is normal in FP64. Compare the
+    // same subtraction to the host log, never a rounded peak+floor.
+    for (int d=0;d<int(N);++d) if (retry[d]) {
+        const auto& s=shards[d];
+        HIP_OK(hipSetDevice(s.device));
+        Best* out=s.picks+rows/256+1+stride;
+        HIP_OK(hipMemsetAsync(out,0,sizeof(Best),s.stream));
+        compact<true><<<rows/256,256,0,s.stream>>>(s.scores,out,peak,d*rows,floor);
+        HIP_OK(hipGetLastError());
+        HIP_OK(hipMemcpyAsync(scratch+d*capacity,out,capacity*sizeof(Best),hipMemcpyDeviceToHost,s.stream));
+    }
+    // Drain every submitted transfer before any overflow can return dense.
+    for (int d=0;d<int(N);++d) if (retry[d]) {
+        HIP_OK(hipSetDevice(shards[d].device));
+        HIP_OK(hipStreamSynchronize(shards[d].stream));
+    }
+    for (int d=0;d<int(N);++d) if (retry[d]) {
+        const Best* buf=scratch+d*capacity;
+        int count=buf->id;
+        if (count<keep || count>=capacity || count>capacity-n) return -1;
+        for (int i=1;i<=count;++i) {
+            if (buf[i].id<d*rows || buf[i].id>=(d+1)*rows) return -1;
+            items[n++]=buf[i];
+        }
+    }
+    if (!n) return -1;
+    if (n==1) return items[0].id;
+    std::sort(items,items+n,[](Best a,Best b){
+        return a.score!=b.score ? a.score>b.score : a.id<b.id;
+    });
+    // Same serial double CDF as sample_cpu. Each weight is at least
+    // ~.005, so the prefix strictly increases and p=1 includes all n.
+    double cdf[capacity], mass=0;
+    for (int i=0;i<n;++i) cdf[i]=mass+=std::exp(double(items[i].score)-items[0].score);
+    double target=sampling_detail::uniform(seed)*mass;
+    return items[std::min(n-1,int(std::upper_bound(cdf,cdf+n,target)-cdf))].id;
+}
+
 // The scratch also serves unfiltered sampling. Consume a previously
 // collected shortlist only for its own projection, otherwise refresh it.
 template<size_t N>
@@ -174,6 +245,8 @@ int sample(const std::array<cdf_detail::Shard,N>& shards, Best* host,
         peak=std::max(peak,host[i].score);
     }
     const double floor=min_p>0 ? std::log(min_p) : -__builtin_inf();
+    if (temp==1 && p==1 && !k && min_p==.005)
+        return ranked_draw(shards,host,peak,floor,seed);
     auto excluded=[&](float x){return (double(x)-peak)/temp<floor;};
     std::vector<int> order;
     order.reserve(candidates);
