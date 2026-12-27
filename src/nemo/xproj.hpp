@@ -49,16 +49,20 @@ __device__ __forceinline__ void apply(Codes c,Inputs a,float* acc) {
 __global__ void __launch_bounds__(256) project(View left,View right,const Inputs* __restrict__ x,
                                               float* __restrict__ y) {
     constexpr int half_rows=32768;
+    // The left view selects the layout for BOTH halves. GPU 0 borrows
+    // Q1's full view on the right, but its quarter map only applies when
+    // projecting Q1 alone, never to the appended lexical half.
+    const bool indexed=left.order!=nullptr;
     int base=blockIdx.x*tile;
     if(right.q && base>=half_rows) {
         left=right;
         base-=half_rows;
-        if(!left.order) y+=half_rows;
+        if(!indexed) y+=half_rows;
     }
     const int lane=threadIdx.x%64;
     const int row=base+rows*__builtin_amdgcn_readfirstlane(threadIdx.x/64);
     uint16_t dst[rows];
-    if(left.order) __builtin_memcpy(dst,left.order+row,sizeof(dst));
+    if(indexed) __builtin_memcpy(dst,left.order+row,sizeof(dst));
     const Pair* q=left.q+(row/2)*n;
     const uint32_t* d=left.scales+(row/2)*(n/4);
     // Stay three pairs ahead even across stripe boundaries. Issue X for
@@ -89,7 +93,7 @@ __global__ void __launch_bounds__(256) project(View left,View right,const Inputs
     for(int r=0;r<rows;++r) acc[r]=reduce_first(acc[r]);
     if(!lane) {
 #pragma unroll
-        for(int r=0;r<rows;++r) y[left.order ? int(dst[r]) : row+r]=acc[r];
+        for(int r=0;r<rows;++r) y[indexed ? int(dst[r]) : row+r]=acc[r];
     }
 }
 } // namespace xproj

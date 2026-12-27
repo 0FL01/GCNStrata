@@ -274,6 +274,10 @@ void probe_xproj(const QBlock* w,const float* x,float* y,const float* expected) 
             return View{q+(offset/2)*n,d+(offset/2)*(n/4),indexed ? map.get()+first : nullptr};
         };
         View left=view(join ? half_rows : 0,0), right=join ? view(0,half_rows) : View{};
+        // GPU 0 joins a direct hot view to the start of a full Q1 replica.
+        // Its non-null quarter map (evens then odds here) must be ignored:
+        // using it would overwrite left scores and leave right slots empty.
+        if (join && !indexed) right.order=map.get();
         HIP_OK(hipMemset(y,0xff,rows*sizeof(float)));
         xproj::project<<<rows/xproj::tile,256>>>(left,right,a,y);
         HIP_OK(hipGetLastError());
