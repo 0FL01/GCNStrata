@@ -6,6 +6,8 @@ namespace gdp_detail {
 constexpr int heads = 24, steps = 3, dk = 128, dv = 64;
 constexpr int nq = heads * dk, nk = steps * nq, nv = heads * dv;
 constexpr int channels = nq + nk + steps * nv;
+// D19 singleton slot: raw [Q K V decay beta gate], no recurrent state.
+constexpr int token_words = channels + heads + steps * heads + nv;
 constexpr int qk_waves = (nq + nk) / dk;
 constexpr int conv_waves = qk_waves + steps * heads;
 
@@ -64,25 +66,31 @@ __global__ void finish_history(float* history, const float* raw, int n) {
 }
 
 // One wave per Q/K vector or V vector. Two more waves prepare all scalar gates.
-template<bool batch, bool branch = false>
+template<bool batch, bool branch = false, bool cached = false>
 __global__ void prepare(float* __restrict__ qkv, float* __restrict__ history, const float* __restrict__ qw, const float* __restrict__ kw,
                         const float* __restrict__ vw, float* __restrict__ decay, float* __restrict__ beta,
                         const float* __restrict__ a_log, const float* __restrict__ dt_bias, const float* __restrict__ raw,
                         float* __restrict__ alternate) {
+    static_assert(!batch || !cached);
     float* dst = branch ? alternate : history;
     const int t = blockIdx.y;
     const Frames frames{raw, history, int(gridDim.y)};
     qkv += t * channels;
     decay += t * heads;
     beta += t * steps * heads;
+    // A cached projection is immutable. Consume it directly, writing only
+    // the usual working vectors; misses need no spill or copy kernel.
+    const float* input = cached ? raw : qkv;
+    const float* d = cached ? raw + channels : decay;
+    const float* b_in = cached ? raw + channels + heads : beta;
     // Dispatch the long scalar gate path first in single-token decode.
     const int wave = batch ? int(blockIdx.x) : (blockIdx.x < 2 ? int(blockIdx.x)+conv_waves : int(blockIdx.x)-2), lane = threadIdx.x;
     if (wave < qk_waves) {
         const int i = wave * dk + lane;
         const float* w = wave < heads ? qw + 4 * i : kw + 4 * (i - nq);
-        const float a = batch ? frames.conv(i, t, w) : convolve(history + i, dst + i, qkv[i], w);
+        const float a = batch ? frames.conv(i, t, w) : convolve(history + i, dst + i, input[i], w);
         const float b = batch ? frames.conv(i + 64, t, w + 4 * 64)
-                              : convolve(history + i + 64, dst + i + 64, qkv[i + 64], w + 4 * 64);
+                              : convolve(history + i + 64, dst + i + 64, input[i + 64], w + 4 * 64);
         float inv = rsqrtf(sum64(a * a + b * b) + 1e-6f);
         if (wave < heads) inv *= 0.08838834764831844f; // 1/sqrt(128)
         qkv[i] = a * inv;
@@ -90,12 +98,12 @@ __global__ void prepare(float* __restrict__ qkv, float* __restrict__ history, co
     } else if (wave < conv_waves) {
         const int j = (wave - qk_waves) * dv + lane;
         const int i = nq + nk + j;
-        qkv[i] = batch ? frames.conv(i, t, vw + 4 * j) : convolve(history + i, dst + i, qkv[i], vw + 4 * j);
+        qkv[i] = batch ? frames.conv(i, t, vw + 4 * j) : convolve(history + i, dst + i, input[i], vw + 4 * j);
     } else {
         const int i = (wave - conv_waves) * 64 + lane;
-        if (i < steps * heads) beta[i] = sigmoid(beta[i]);
+        if (i < steps * heads) beta[i] = sigmoid(b_in[i]);
         if (i < heads) {
-            const float z = decay[i] + dt_bias[i];
+            const float z = d[i] + dt_bias[i];
             const float dt = z > 20.0f ? z : log1pf(expf(z));
             decay[i] = expf(-expf(a_log[i]) * dt);
         }
@@ -256,23 +264,37 @@ struct GDP {
         project<<<integer_rows / q8i::fused_rows, 512, 0, s>>>(
             wq, wk, wv, wd, wb, wg, x,
             qkv, decay, beta, gate);
+        advance<false>(y, s, nullptr);
+    }
+
+    void token(const float* x, float* y, hipStream_t s, float* raw, bool hit) {
+        using namespace gdp_detail;
+        if (!hit) project<<<integer_rows / q8i::fused_rows, 512, 0, s>>>(
+            wq, wk, wv, wd, wb, wg, x, raw, raw + channels, raw + channels + heads, raw + token_words - nv);
+        advance<true>(y, s, raw);
+    }
+
+    template<bool cached>
+    void advance(float* y, hipStream_t s, const float* raw) {
+        using namespace gdp_detail;
+        const float* g = cached ? raw + token_words - nv : gate;
         if (speculative) {
-            prepare<false, true><<<conv_waves + 2, 64, 0, s>>>(
-                qkv, read_history, cq, ck, cv, decay, beta, a_log, dt_bias, nullptr, next_history);
+            prepare<false, true, cached><<<conv_waves + 2, 64, 0, s>>>(
+                qkv, read_history, cq, ck, cv, decay, beta, a_log, dt_bias, raw, next_history);
         } else {
-            prepare<false><<<conv_waves + 2, 64, 0, s>>>(
-                qkv, history, cq, ck, cv, decay, beta, a_log, dt_bias, nullptr, nullptr);
+            prepare<false, false, cached><<<conv_waves + 2, 64, 0, s>>>(
+                qkv, history, cq, ck, cv, decay, beta, a_log, dt_bias, raw, nullptr);
         }
         // Four rows per wave, with gate normalization in the same kernel.
         if (local) {
             ++local_runs;
             head_step<<<heads,1024,0,s>>>(speculative ? read_matrix : matrix, qkv, decay, beta, output,
-                                          speculative ? next_matrix : matrix, gate, norm);
+                                          speculative ? next_matrix : matrix, g, norm);
             q8i::launch_prefetch<nv / 32, 4, 2>(wo, output, y, 3072, s);
             return;
         }
         quad_step<<<heads,1024,0,s>>>(speculative ? read_matrix : matrix, qkv, decay, beta, output,
-                                      speculative ? next_matrix : matrix, gate, norm);
+                                      speculative ? next_matrix : matrix, g, norm);
         q8(wo, output, y, nv, 3072, s);
     }
 

@@ -1,6 +1,7 @@
 #pragma once
 #include "block.hpp"
 #include "depth.hpp"
+#include "first.hpp"
 #include "engram.hpp"
 #ifdef NEMO_HYPERLOOP_LITE
 #include "tail.hpp"
@@ -99,6 +100,33 @@ struct Stage {
     }
     const float *read=nullptr, *gain=nullptr;
     const void* head=nullptr;
+    // Stage 0 is single-writer. Only its stream touches the slots, including
+    // on queued passes. A rejected ID still names the same raw projection;
+    // its history, matrix and Engram path are never part of this table.
+    struct TokenCache {
+        first::Tags tags;
+        float* bank;
+        size_t hits=0, fills=0;
+        explicit TokenCache(Layer& l): bank(static_cast<float*>(l.reserve(
+            size_t(first::slots)*gdp_detail::token_words*sizeof(float)))) {}
+    };
+    std::unique_ptr<TokenCache> memo;
+    void first_row(int id) {
+        static_assert(architecture::graph.blocks[0].mixer==architecture::Mixer::GDP && !architecture::graph.blocks[0].moe);
+        if (pending) throw std::logic_error("pending update before block zero");
+        auto& b=*blocks.front(); auto& m=*b.mixer;
+        auto& tags=memo->tags;
+        const bool hit=tags.hit(id);
+        if (!hit) {
+            tags.evict(id);
+            pending_norm(r,pending,m.read,m.gain,b.x,nullptr,nullptr,nullptr,stream);
+        }
+        b.gdp->token(b.x,b.y,stream,memo->bank+size_t(tags.index(id))*gdp_detail::token_words,hit);
+        HIP_OK(hipGetLastError());
+        tags.publish(id); // ordered before any reuse by the same stream
+        ++(hit ? memo->hits : memo->fills);
+        pending={b.y,nullptr,m.write,m.retain};
+    }
     Stage(Model& m, int d, int ctx): device(d), global(m,"",ctx) {
         select();
         hipDeviceProp_t prop{};
@@ -111,6 +139,11 @@ struct Stage {
         auto* buf=global.alloc(tile_rows*wide);
         if (!d) {
             load_embedding(m);
+            if (const char* flag=std::getenv("NEMO_D19_TOKEN")) {
+                if (std::string_view(flag)!="1" || !fuse || !mi50_plan())
+                    throw std::runtime_error("NEMO_D19_TOKEN requires 1 and fused MI50 decode");
+                memo=std::make_unique<TokenCache>(global);
+            }
             if (auto root=std::getenv("NEMO_ENGRAM")) {
                 if (!mi50_plan() || !*root) throw std::runtime_error("Engram requires mi50 and a bundle");
                 graft=std::make_unique<engram::Lookup>(global,root);
@@ -275,6 +308,12 @@ struct Stage {
         } else move_rows(r,input,size_t(n)*wide,hipMemcpyHostToDevice,s);
         if(direction) thinking=adapt(tokens,pos,n,thinking);
         else for (auto& b : blocks) {
+            // embed() still validates the ID and supplies the residual on hits.
+            // Never seed from batched prefill or a visual replacement.
+            if (memo && !b->idx && n==1 && !visual.rows.count(pos)) {
+                first_row(*tokens);
+                continue;
+            }
 #ifdef NEMO_HYPERLOOP_LITE
             if(tail && b->idx==Tail::first) {
                 flush(r,pending,s);
