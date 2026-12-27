@@ -99,7 +99,9 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
     const bool speculate=pos+2<ctx;
     bool do_check=false;
     // The same stream pair is occupied by A during an unmasked Engram restart.
-    draft->exclusive=!hit && graft && prefix.masked;
+    const bool mini=hit && defer && prefix.masked && !check && !need_gap && hint_c<0 &&
+                    !draft_head->foreign && !draft_head->mini_ids.empty();
+    draft->exclusive=hit ? mini && draft_head->team : graft && prefix.masked;
     if (hit && speculate && next>=0) {
         // Steady: A = id finishes; B = next crosses stages 1..2; C is drafted
         // from hidden[pos-1], id and B, and enters stage 0.
@@ -162,7 +164,9 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
                 }
                 draft_head->pair=need_gap || hint_c>=0;
                 draft->chain(next,pos);
+                draft_head->compact=mini;
                 g=draft_head->forecast(draft->pick(pos),hint_c,false);
+                draft_head->compact=false;
                 draft_head->pair=false;
                 do_check=need_gap && draft_head->gap<cutoff;
             } else {
