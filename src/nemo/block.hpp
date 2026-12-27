@@ -73,6 +73,7 @@ struct Residual {
     }
 };
 
+#include "diagnostics/slice.hpp"
 #include "gdp.hpp"
 #include "dsa.hpp"
 #include "moe.hpp"
@@ -135,8 +136,11 @@ struct Block {
             const bool early=front && pos>=dsa_detail::top;
             if (moe) {
                 HIP_OK(hipGetLastError());
+                slice::mark(slice::fork,s,2);
                 HIP_OK(hipEventRecord(fork->ready,s));
                 HIP_OK(hipStreamWaitEvent(fork->stream,fork->ready,0));
+                slice::mark(slice::side_start,fork->stream,2);
+                slice::mark(slice::side_start,fork->stream,4);
                 if (early) {
                     ++early_runs;
                     dsa->branch(x,pos,fork->stream);
@@ -146,11 +150,14 @@ struct Block {
                 moe->route(shortcut,fork->stream);
                 HIP_OK(hipGetLastError());
                 HIP_OK(hipEventRecord(fork->done,fork->stream));
+                slice::mark(slice::main_start,s,2);
             }
+            slice::mark(slice::project,s);
             if (gdp) gdp->run(x,y,pos,s);
             else if (early) dsa->run_front(x,y,pos,*front,s);
             else dsa->run(x,y,pos,s);
             HIP_OK(hipGetLastError());
+            slice::mark(slice::output,s);
             p={y,nullptr,mixer->write,mixer->retain};
         }
         if (ffn) {
@@ -163,22 +170,33 @@ struct Block {
         }
     }
     void run(float* r, int pos, int n, hipStream_t s, Fork* fork, Pending* p=nullptr, const float* scale=nullptr) {
-        if (p && n==1) return step(r,pos,s,fork,*p);
+        slice::BlockScope scope(idx,s);
+        if (p && n==1) {
+            step(r,pos,s,fork,*p);
+            slice::mark(slice::joined,s,1);
+            return;
+        }
         const bool dual = bool(moe);
         if (dual) wide_norm<true><<<n,256,0,s>>>(r,mixer->read,mixer->gain,x,sc_read,sc_gain,shortcut);
         if (moe && fork) {
             HIP_OK(hipGetLastError());
+            slice::mark(slice::fork,s,2);
             HIP_OK(hipEventRecord(fork->ready,s));
             HIP_OK(hipStreamWaitEvent(fork->stream,fork->ready,0));
+            slice::mark(slice::side_start,fork->stream,2);
+            slice::mark(slice::side_start,fork->stream,4);
             moe->route(shortcut,fork->stream);
             HIP_OK(hipGetLastError());
             HIP_OK(hipEventRecord(fork->done,fork->stream));
+            slice::mark(slice::main_start,s,2);
         }
         if (mixer) {
             if (!dual) mixer->input(r,x,s,n);
             if (n==1) {
+                slice::mark(slice::project,s);
                 if (gdp) gdp->run(x,y,pos,s);
                 else dsa->run(x,y,pos,s);
+                slice::mark(slice::output,s);
             } else if (gdp) gdp->batch(x,y,pos,n,s);
             else dsa->batch(x,y,pos,n,s);
             HIP_OK(hipGetLastError());
@@ -196,6 +214,7 @@ struct Block {
             HIP_OK(hipGetLastError());
             ffn->add(r,y,s,n,scale);
         }
+        slice::mark(slice::joined,s,1);
         if (trace) for (int t=0;t<n;++t) dump(pos+t,"b",idx,r+t*wide,wide,s);
     }
 };

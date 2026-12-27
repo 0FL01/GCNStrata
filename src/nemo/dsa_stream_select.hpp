@@ -444,6 +444,7 @@ inline void run(const float* index, const float* iq, const float* iw, unsigned* 
                 unsigned* counters, unsigned* hist, float* partial, unsigned* state,
                 int* selected, hipStream_t s) {
     score_long<true><<<(n+15)/16,128,0,s>>>(index,iq,iw,keys,counters,hist,n);
+    slice::mark(slice::scored,s);
     auto* edge = reinterpret_cast<Pair*>(partial);
     if (n<=65536) finish<1>(keys,n,counters,hist,edge,state,selected,s);
     else finish<2>(keys,n,counters,hist,edge,state,selected,s);

@@ -492,6 +492,7 @@ void project_pair(const MxBank& up, const MxBank& down, const int* ids, const fl
         project<true><<<dim3(hidden/16, picks, n), 128, 0, s>>>(up.data, ids, p, h);
     }
     HIP_OK(hipGetLastError());
+    slice::mark(slice::mx_up,s,4);
     pack<hidden/32><<<n*picks*hidden/64, 64, 0, s>>>(h, p);
     HIP_OK(hipGetLastError());
     if (down.raw) launch_planes<false>(down, ids, p, rows, n, s);
@@ -667,14 +668,19 @@ struct MoE {
 
     void route(const float* normalized_shortcut, hipStream_t s) {
         using namespace moe_detail;
+        slice::mark(slice::route,s,4);
         // Router and expert selection in one launch.
         (gate_bf16 ? route_raw<true> : route_raw<false>)<<<experts/4, 256, 0, s>>>(gate, normalized_shortcut, logits, bias, ids, weights, counter);
         HIP_OK(hipGetLastError());
         q8(compress, normalized_shortcut, z, embed, latent, s);
+        slice::mark(slice::compressed,s,4);
         project_pair(up, down, ids, z, packed, h, rows, 1, s);
+        slice::mark(slice::mx_down,s,4);
         mix_norm<<<1, 256, 0, s>>>(rows, weights, norm, z);
         HIP_OK(hipGetLastError());
         q8(expand, z, routed, latent, embed, s);
+        slice::mark(slice::side_done,s,2);
+        slice::mark(slice::side_done,s,4);
     }
 
     // A concurrent route is consumed only by add_route.
@@ -682,9 +688,14 @@ struct MoE {
     // residual update (same float add as add_route). The stream still joins.
     void finish(const float* normalized_ffn, float* y, hipStream_t s, hipEvent_t ready=nullptr, bool add=true) {
         using namespace moe_detail;
+        slice::mark(slice::shared,s);
         activated_up(shared_up, normalized_ffn, shared_h, embed, hidden, s);
+        slice::mark(slice::up,s);
         q8(shared_down, shared_h, y, hidden, embed, s);
+        slice::mark(slice::main_done,s,2);
+        slice::mark(slice::main_done,s);
         if (ready) HIP_OK(hipStreamWaitEvent(s,ready,0));
+        slice::mark(slice::joined,s,2);
         if (!add) return;
         add_route<<<embed/256, 256, 0, s>>>(routed, y);
         HIP_OK(hipGetLastError());

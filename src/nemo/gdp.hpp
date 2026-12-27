@@ -269,6 +269,7 @@ struct GDP {
 
     void token(const float* x, float* y, hipStream_t s, float* raw, bool hit) {
         using namespace gdp_detail;
+        if (!hit) slice::mark(slice::project,s);
         if (!hit) project<<<integer_rows / q8i::fused_rows, 512, 0, s>>>(
             wq, wk, wv, wd, wb, wg, x, raw, raw + channels, raw + channels + heads, raw + token_words - nv);
         advance<true>(y, s, raw);
@@ -277,6 +278,7 @@ struct GDP {
     template<bool cached>
     void advance(float* y, hipStream_t s, const float* raw) {
         using namespace gdp_detail;
+        slice::mark(slice::projected,s);
         const float* g = cached ? raw + token_words - nv : gate;
         if (speculative) {
             prepare<false, true, cached><<<conv_waves + 2, 64, 0, s>>>(
@@ -285,16 +287,19 @@ struct GDP {
             prepare<false, false, cached><<<conv_waves + 2, 64, 0, s>>>(
                 qkv, history, cq, ck, cv, decay, beta, a_log, dt_bias, raw, nullptr);
         }
+        slice::mark(slice::prepared,s);
         // Four rows per wave, with gate normalization in the same kernel.
         if (local) {
             ++local_runs;
             head_step<<<heads,1024,0,s>>>(speculative ? read_matrix : matrix, qkv, decay, beta, output,
                                           speculative ? next_matrix : matrix, g, norm);
+            slice::mark(slice::recurrent,s);
             q8i::launch_prefetch<nv / 32, 4, 2>(wo, output, y, 3072, s);
             return;
         }
         quad_step<<<heads,1024,0,s>>>(speculative ? read_matrix : matrix, qkv, decay, beta, output,
                                       speculative ? next_matrix : matrix, g, norm);
+        slice::mark(slice::recurrent,s);
         q8(wo, output, y, nv, 3072, s);
     }
 

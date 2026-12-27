@@ -42,6 +42,9 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
     int projected=-1;
     auto* graft=stages[0]->graft.get();
     const auto prefix=graft?committed_suffix():engram::Context{};
+    const auto lane_a=hit ? slice::steady_a : slice::restart_a;
+    const auto lane_b=hit ? slice::steady_b : slice::restart_b;
+    const auto lane_c=hit ? slice::steady_c : slice::restart_c;
     auto run=[&](int d, int token, int position, bool spec, int second=-1, const unsigned char* staged=nullptr) {
         stages[d]->select();
         if (spec) stages[d]->speculate();
@@ -54,7 +57,8 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
         }
         stages[d]->step(&token,position,1,d?slot_edge(d-1,position):nullptr,
                         d==3?previous+width:slot_edge(d,position),true,position==pos?parent:child,
-                        staged,!d && graft && !staged ? &path : nullptr);
+                        staged,!d && graft && !staged ? &path : nullptr,nullptr,
+                        position==pos ? lane_a : position==pos+1 ? lane_b : lane_c);
         if (spec) stages[d]->settle();
     };
     // Queue one stage of the verified token behind its predecessor's event.
@@ -69,9 +73,9 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
         stage.select();
         if (attempt) stage.attempt();
         if (d && !sibling_edge) baton.follow(d-1,stage.stream);
-        if (d==2) stage.range(pos,input,baton.edge(2),0,int(stage.blocks.size()),false,baton.landed[2]);
+        if (d==2) stage.range(pos,input,baton.edge(2),0,int(stage.blocks.size()),false,baton.landed[2],false,lane_a);
         else stage.step(&id,pos,1,input,baton.edge(d),true,parent,staged,
-                        !d && graft && !staged ? &path : nullptr,baton.landed[d]);
+                        !d && graft && !staged ? &path : nullptr,baton.landed[d],lane_a);
         if (attempt) stage.settle();
         if (time_chain && d && !sibling_edge && baton.gate[d]) { ++baton.early; baton.late+=baton.reached(d-1); }
     };
@@ -121,7 +125,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
         auto b_task=std::async(std::launch::async,[&,allowed] {
             run(1,next,pos+1,true); tb1=since();
             if (!allowed.get()) return;
-            stages[2]->range(pos+1,slot_edge(1,pos+1),nullptr,0,split2(),true);
+            stages[2]->range(pos+1,slot_edge(1,pos+1),nullptr,0,split2(),true,nullptr,false,lane_b);
             tb2=since();
         });
         // If C cannot be spawned, release B before its future joins it.
@@ -155,7 +159,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
                         picked=true;
                         auto path=prefix;
                         if (graft) graft->push(path,id); // sibling, not child of next
-                        stages[0]->step(&alt,pos+1,1,nullptr,slot_edge(0,pos+2),true,0,nullptr,graft?&path:nullptr);
+                        stages[0]->step(&alt,pos+1,1,nullptr,slot_edge(0,pos+2),true,0,nullptr,graft?&path:nullptr,nullptr,slice::sibling);
                         stages[0]->settle(); tc2=since();sibling=alt;
                         return -1;
                     }
@@ -181,7 +185,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
         try {
             if (baton.on) {
                 stages[2]->range(pos,nullptr,baton.edge(2),split2(),int(stages[2]->blocks.size()),false,baton.landed[2],
-                                 confirm!=nullptr);
+                                 confirm!=nullptr,lane_a);
                 if (confirm) {
                     // Stage 3 updates its state in place: ask before queuing it.
                     accepted=(*confirm)();
@@ -194,7 +198,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
                     projected=finish([&]{return picked.load();}); ta2=since();
                 } else baton.settle(2);
             } else {
-                stages[2]->range(pos,nullptr,slot_edge(2,pos),split2(),int(stages[2]->blocks.size()),false);
+                stages[2]->range(pos,nullptr,slot_edge(2,pos),split2(),int(stages[2]->blocks.size()),false,nullptr,false,lane_a);
                 run(3,id,pos,false); ta1=since();
                 projected=split->project_host(previous+width,host); ta2=since();
             }
@@ -222,7 +226,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
         // MTP row pos-1 still holds the chained estimate: write the real pair.
         stages[0]->flush_spec();
         draft->append(previous,&id,pos-1,1);
-        stages[2]->range(pos,nullptr,slot_edge(2,pos),split2(),int(stages[2]->blocks.size()),false);
+        stages[2]->range(pos,nullptr,slot_edge(2,pos),split2(),int(stages[2]->blocks.size()),false,nullptr,false,lane_a);
         run(3,id,pos,false);
         commit(&id,1);
         return true;
@@ -308,7 +312,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
             }
             for (int d=0;d<3;++d) {
                 if (!wait([&]{return done>d;})) return;
-                if (d==2) stages[2]->range(pos+1,slot_edge(1,pos+1),nullptr,0,split2(),true);
+                if (d==2) stages[2]->range(pos+1,slot_edge(1,pos+1),nullptr,0,split2(),true,nullptr,false,lane_b);
                 else run(d,g,pos+1,true,-1,d?nullptr:rows);
                 mark([&]{ b_done=d+1; });
             }
@@ -369,7 +373,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
             rt[3]=rt[4]=rms(); // no separate host fence between S3 and the head
         } else {
             for (int d=int(recover);d<4;++d) {
-                if (d==2) stages[2]->range(pos,slot_edge(1,pos),slot_edge(2,pos),0,int(stages[2]->blocks.size()),false);
+                if (d==2) stages[2]->range(pos,slot_edge(1,pos),slot_edge(2,pos),0,int(stages[2]->blocks.size()),false,nullptr,false,lane_a);
                 else if (!d && overlap_reads) {
                     const auto* rows=fetch(pos,id);
                     mark([&]{a_read=true;});

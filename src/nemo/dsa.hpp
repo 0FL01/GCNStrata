@@ -770,9 +770,11 @@ struct BasicDSA {
 
     void select_decode(int n, hipStream_t s) {
         using namespace dsa_detail;
+        slice::mark(slice::index,s);
         if (mi50_plan() && n>=stream_select::min_n && n<=stream_select::max_n) {
             stream_select::run(index,iq,iw,keys,n,stream_bins,hist,partial,state,selected,s);
         } else select_rows(index,iq,iw,keys,hist,state,selected,n,1,s);
+        slice::mark(slice::selected,s);
     }
 
     void run(const float* x, float* y, int pos, hipStream_t s) {
@@ -805,6 +807,7 @@ struct BasicDSA {
 
     void attention(float* y, int n, hipStream_t s) {
         using namespace dsa_detail;
+        slice::mark(slice::cached,s);
         const int count = n > top ? top : n;
         const int tiles = (count + tile-1)/tile;
         if (n > top) {
@@ -815,6 +818,7 @@ struct BasicDSA {
             attend<false,compressed><<<dim3(tiles,heads),64,0,s>>>(q, cache, count, partial, o);
             if (tiles > 1) merge<<<heads,256,0,s>>>(partial, tiles, o, count);
         }
+        slice::mark(slice::attended,s);
         q8(wo, o, y, heads*dim, 3072, s);
     }
 
@@ -829,6 +833,7 @@ struct BasicDSA {
         const int pitch = score_pitch(last);
         if (decode && rows == 1 && last > 16384) {
             stream_select::score_long<false><<<(last+15)/16,128,0,s>>>(index,iq,iw,keys,nullptr,hist,last);
+            slice::mark(slice::scored,s);
             if (last <= 131072) select_long<2>(keys,last,hist,state,selected,s);
             else if (last <= 262144) select_long<4>(keys,last,hist,state,selected,s);
             // scatter_long scans at most 4*64 preceding CTA counts. Each
@@ -841,6 +846,7 @@ struct BasicDSA {
             score_tiled<<<dim3((rows+3)/4,(pitch+63)/64),256,0,s>>>(index, iq, iw, keys, first, rows, pitch);
         else
             score<<<dim3(rows,pitch/32),256,0,s>>>(index, iq, iw, keys, first);
+        slice::mark(slice::scored,s);
         if (rows == 1 && last <= 16384) {
             if (last <= 4096) resident<4><<<1,1024,0,s>>>(keys, last, selected);
             else if (last <= 8192) resident<8><<<1,1024,0,s>>>(keys, last, selected);

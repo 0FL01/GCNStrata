@@ -40,6 +40,7 @@ struct Stage {
 #ifdef NEMO_HYPERLOOP_LITE
     std::unique_ptr<Tail> tail;
 #endif
+    slice::Buffer slices;
     VisualRows visual;
     int device;
     q8i::BatchStream batch_stream;
@@ -114,6 +115,7 @@ struct Stage {
     std::unique_ptr<TokenCache> memo;
     void clear_tokens() { if (memo) memo->tags.clear(); }
     void first_row(int id) {
+        slice::BlockScope scope(0,stream);
         static_assert(architecture::graph.blocks[0].mixer==architecture::Mixer::GDP && !architecture::graph.blocks[0].moe);
         if (pending) throw std::logic_error("pending update before block zero");
         auto& b=*blocks.front(); auto& m=*b.mixer;
@@ -125,6 +127,8 @@ struct Stage {
         }
         b.gdp->token(b.x,b.y,stream,memo->bank+size_t(tags.index(id))*gdp_detail::token_words,hit);
         HIP_OK(hipGetLastError());
+        slice::mark(slice::output,stream);
+        slice::mark(slice::joined,stream,1);
         if (!hit) tags.publish(id); // ordered before any reuse by the same stream
         ++(hit ? memo->hits : memo->fills);
         pending={b.y,nullptr,m.write,m.retain};
@@ -134,6 +138,7 @@ struct Stage {
         hipDeviceProp_t prop{};
         HIP_OK(hipGetDeviceProperties(&prop,d));
         if (std::string(prop.gcnArchName).substr(0,6)!="gfx906") throw std::runtime_error("expected gfx906");
+        slices.open(global);
         stream=batch_stream.open();
         fork=std::make_unique<Fork>();
         r=global.alloc(tile_rows*wide);
@@ -252,9 +257,10 @@ struct Stage {
     // attempt: a verified pass on a provisional ID, kept out of the committed
     // banks until adopt().
     void range(int pos, const float* input, float* output, int first, int last, bool spec, hipEvent_t landed=nullptr,
-               bool attempt=false) {
+               bool attempt=false, slice::Lane lane=slice::none) {
         std::lock_guard<std::mutex> guard(busy);
         select();
+        slice::Pass pass(slices,lane,cuts[device]+first,cuts[device]+last,stream);
         float* rb=slots+size_t(pos%3)*wide;
         if (!first) move_rows(rb,input,wide,hipMemcpyHostToDevice,stream);
         for (int i=first;i<last;++i) {
@@ -267,6 +273,7 @@ struct Stage {
         }
         flush(rb,pending,stream);
         if (last==int(blocks.size())) move_rows(output,rb,wide,hipMemcpyDeviceToHost,stream);
+        pass.finish(stream);
         HIP_OK(hipGetLastError());
         HIP_OK(landed ? hipEventRecord(landed,stream) : hipStreamSynchronize(stream));
     }
@@ -297,8 +304,10 @@ struct Stage {
     // Transfer only three 3072-wide vectors per edge. Pinned bounce buffers
     // avoid depending on P2P access across the host's two PCIe switches.
     int step(const int* tokens, int pos, int n, float* input, float* output, bool last, int thinking=0,
-             const unsigned char* rows=nullptr, engram::Context* single=nullptr, hipEvent_t landed=nullptr) {
+             const unsigned char* rows=nullptr, engram::Context* single=nullptr, hipEvent_t landed=nullptr,
+             slice::Lane lane=slice::none) {
         auto s=stream;
+        slice::Pass pass(slices,lane,cuts[device],cuts[device+1],s);
         if (!device) {
             embed(tokens,n);
             visual.overlay(r,pos,n,3,s);
@@ -344,6 +353,7 @@ struct Stage {
                 dump(pos+t,"logits",-1,logits,vocab,s);
             }
         }
+        pass.finish(stream);
         HIP_OK(hipGetLastError());
         HIP_OK(landed ? hipEventRecord(landed,s) : hipStreamSynchronize(s));
         return thinking;
