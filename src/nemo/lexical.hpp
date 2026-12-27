@@ -118,6 +118,26 @@ inline std::vector<uint16_t> fold_restart(int n,std::array<Bank,4>& banks) {
         order[j]=uint16_t(std::lower_bound(sorted.begin(),sorted.end(),physical[j])-sorted.begin());
     return order;
 }
+// Two folded 32K views per host. Bin within each by global token ID,
+// not by offset in the sparse lexical table. Within a bin the first row
+// wins equal scores, even across the rotated Q2 spill on device 3.
+struct ScoutBins {
+    static constexpr int rows=65536, bins=512;
+    struct Row { uint16_t physical, canonical; };
+    Row row[rows];
+    int start[bins+1];
+    ScoutBins(const int* sorted,const uint16_t* order) {
+        std::vector<uint16_t> inverse(rows);
+        for (int i=0;i<rows;++i) inverse[order ? order[i] : i]=uint16_t(i);
+        auto bin=[&](int i) { return (inverse[i]/32768)*256+sorted[i]%256; };
+        std::fill_n(start,bins+1,0);
+        for (int i=0;i<rows;++i) ++start[bin(i)+1];
+        std::partial_sum(start,start+bins+1,start);
+        int next[bins];
+        std::copy_n(start,bins,next);
+        for (int i=0;i<rows;++i) row[next[bin(i)]++]={inverse[i],uint16_t(i)};
+    }
+};
 // A restart can only narrow from a certified, already masked prefix.
 // A positive Engram control exits the mask. Never re-open it within B/C.
 enum class Pick { steady, full, masked };

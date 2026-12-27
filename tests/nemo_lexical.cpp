@@ -69,6 +69,27 @@ int main() {
         }
         std::sort(reference.begin()+rows,reference.end());
         assert(joined==reference && std::is_sorted(joined.begin(),joined.begin()+rows));
+        // Scout reads physical folded rows but reports sorted shard slots.
+        // Equal Q4 scores must retain the two lowest IDs in every bucket.
+        for (int host:{0,1}) {
+            auto* sorted=joined.data()+host*rows;
+            ScoutBins bins(sorted,host ? order.data() : nullptr);
+            std::vector<bool> seen(rows);
+            assert(bins.start[0]==0 && bins.start[bins.bins]==rows);
+            for (int b=0;b<bins.bins;++b) {
+                int prev=-1;
+                for (int i=bins.start[b];i<bins.start[b+1];++i) {
+                    auto [physical,canonical]=bins.row[i];
+                    assert(!seen[physical]);
+                    seen[physical]=true;
+                    int id=sorted[canonical];
+                    assert(id>prev && id%256==b%256 && physical/(rows/2)==b/256);
+                    if (host) assert(id==v[physical<rows/2 ? physical : v.size()-rows+physical]);
+                    else assert(id==layout[b/256].tokens[physical%(rows/2)]);
+                    prev=id;
+                }
+            }
+        }
         std::sort(joined.begin(),joined.end());
         assert(joined==x);
         c.insert(c.end(),x.begin(),x.end());

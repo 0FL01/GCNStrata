@@ -31,6 +31,13 @@ __global__ void __launch_bounds__(256) joined(View left,View right,const Inputs*
 }
 } // namespace lex_detail
 
+#include "scout.hpp"
+
+inline bool scout_enabled() {
+    const char* value=std::getenv("NEMO_D19_SCOUT");
+    return value && std::string_view(value)=="1";
+}
+
 // One read-only quarter of output.weight per GPU. Only 12 KiB of input and
 // one candidate per device cross PCIe on the greedy path. The row reduction
 // stays local: neither the arithmetic nor the finite/tie policy changes.
@@ -46,6 +53,7 @@ struct SplitHead {
         lex_detail::View full, hot;
     } part[4];
     std::vector<int> draft_order, cold_order;
+    std::vector<uint16_t> scout_order;
     lex_detail::View cold, restart2; // optional overlapping GPU 3 views
     lex_detail::View restart1, joined2, joined3;
     float* pinned=nullptr;
@@ -136,6 +144,7 @@ struct SplitHead {
             Part replica;
             load(1,0,replica);
         }
+        if (scout_enabled()) scout_order=std::move(joined_order);
         HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),width*4+4*sizeof(*best),hipHostMallocPortable));
         best=reinterpret_cast<top_detail::Best*>(pinned+width);
         if (mi50_plan()) HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&unit),unit_draw::count*sizeof(*unit),
@@ -386,6 +395,7 @@ struct DraftHead {
     struct Extra { lex_detail::View full; float* scores=nullptr; top_detail::Best* picks=nullptr; } extra[parts];
     static constexpr int host_of[parts]={0,0,3,3};
     std::vector<int> joined_lex;
+    scout::Host scout_host[2];
     bool used_joined=false; // read after both workers join; reset after warmup
     // Steady (chained) proposals score a lexical half of the vocabulary: every
     // ASCII token first, then the others by ID (priority i vs 8i), 131072 IDs
@@ -448,6 +458,15 @@ struct DraftHead {
             x.scores=stage.global.alloc(count[i]);
             x.picks=static_cast<top_detail::Best*>(stage.global.reserve((count[i]/256+2)*sizeof(top_detail::Best)));
         }
+        if (!target->scout_order.empty()) {
+            for (int h:{0,1}) {
+                int d=h*3;
+                stages[d]->select();
+                scout_host[h].init(stages[d]->global,h ? joined3 : part[0].hot,h ? joined2 : extra[1].full,
+                                   joined_lex.data()+h*count[0],h ? target->scout_order.data() : nullptr,part[d].stream);
+            }
+            std::cerr<<"d19 scout steady=0,3 bins=512 keep=2 q4_mib=108/host\n";
+        }
         HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),width*4+2*parts*sizeof(*best),hipHostMallocPortable));
         best=reinterpret_cast<top_detail::Best*>(pinned+width);
     }
@@ -477,12 +496,29 @@ struct DraftHead {
             HIP_OK(hipGetLastError());
         }
     }
+    // Like masked restart, leave GPUs 1 and 2 entirely to the target.
+    // The source fence keeps hidden on GPU 0 valid through both receipts.
+    int project_scout(const float* hidden) {
+        for (int h:{1,0}) {
+            auto& p=part[3*h];
+            HIP_OK(hipSetDevice(3*h));
+            if (h) HIP_OK(hipMemcpyAsync(p.input,pinned,width*4,hipMemcpyHostToDevice,p.stream));
+            scout_host[h].run(h ? p.input : hidden,p.scores,p.picks,p.stream);
+            HIP_OK(hipMemcpyAsync(best+2*h,p.picks,2*sizeof(*best),hipMemcpyDeviceToHost,p.stream));
+        }
+        for (int d:{3,0}) {
+            HIP_OK(hipSetDevice(d));
+            HIP_OK(hipStreamSynchronize(part[d].stream));
+        }
+        return nemo::lexical::merge<2>(best,count[0],joined_lex.data(),pair,runner,gap);
+    }
     int project(const float* hidden, hipStream_t source, nemo::lexical::Pick pick) {
         HIP_OK(hipMemcpyAsync(pinned,hidden,width*4,hipMemcpyDeviceToHost,source));
         HIP_OK(hipStreamSynchronize(source));
         const bool restart=pick!=nemo::lexical::Pick::steady;
         const bool joined=pick==nemo::lexical::Pick::masked;
         const bool full=restart || foreign>0;
+        if (!full && scout_host[0].map) return project_scout(hidden);
         const int n=full ? count[0] : small;
         constexpr int order[parts]={0,3,1,2}; // host parts load their input first
         if (joined) project_joined(hidden);
