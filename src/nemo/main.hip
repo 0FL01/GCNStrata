@@ -17,6 +17,9 @@ int main(int argc,char** argv) try {
     }
     if (session.time_chain && session.semantic) std::cerr<<"semantic_copy steady="<<session.semantic->steady
                                   <<" restart="<<session.semantic->restart<<'\n';
+    if (session.time_chain && session.carry_pp)
+        std::cerr<<"d19 ledge="<<session.ledge_issues<<" used="<<session.ledge_used
+                 <<" dropped="<<session.ledge_drop<<'\n';
     if (session.time_chain) {
         if (const auto& memo=session.stages[0]->memo)
             std::cerr<<"GDP token hits="<<memo->hits<<" fills="<<memo->fills<<'\n';

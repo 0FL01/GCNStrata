@@ -231,7 +231,14 @@ struct Session : CommittedState, SpeculativeSlots {
         }
         return suffix;
     }
+    // Lab: pay for the empty stages at a prefill boundary with work for
+    // the following C. No token, MTP state, checkpoint or committed span
+    // advances until C. Cancellation drops these banks like any proposal.
+    const bool carry_pp=std::getenv("NEMO_D19_LEDGE") && std::string_view(std::getenv("NEMO_D19_LEDGE"))=="1";
+    int ledge=0, ledge_issues=0, ledge_used=0, ledge_drop=0;
+    std::array<int,3*tile_rows> predicted;
     void discard() {
+        if(ledge) { ledge=0; ++ledge_drop; }
         if (semantic) semantic->discard();
         suffix={}; suffix_prefix=0;
         phase_prefix=0;
@@ -241,7 +248,7 @@ struct Session : CommittedState, SpeculativeSlots {
     }
     void resolve(int pos, bool hit, bool recover, bool hold=false);
     bool decode(int id,bool ranked,double hint_b=-1,double hint_c=-1,const std::function<bool()>* confirm=nullptr);
-    void forward(const int* ids,int count);
+    void forward(const int* ids,int count,bool extend=false);
 #include "../state/committed.hpp"
     void materialize() {
         whole();
@@ -339,7 +346,15 @@ struct Session : CommittedState, SpeculativeSlots {
                 n=n<=2048 ? 1024 : ((n-1024+micro-1)/micro)*micro;
             auto anchor=std::upper_bound(anchors.begin(),anchors.end(),pos);
             if(anchor!=anchors.end()) n=std::min(n,*anchor-pos);
-            forward(ids.data()+pos,n);
+            // Restrict to unchanged 256-row partitions, never crossing a
+            // second anchor. For remaining>=3072 the next quota is >=2048
+            // unless shortened by an anchor or the 16K state boundary.
+            const int end=pos+n;
+            const auto future=std::upper_bound(anchors.begin(),anchors.end(),end);
+            bool extend=carry_pp && pipe3 && !trace && profile==Profile::Off && chunk==8192 && micro==tile_rows &&
+                        n>=8*micro && n%micro==0 && remaining-n>=12*micro &&
+                        16384-end%16384>=8*micro && (future==anchors.end() || *future-end>=8*micro);
+            forward(ids.data()+pos,n,extend);
             if (tokens.size()%16384==0 || (anchor!=anchors.end() && *anchor==pos+n)) save();
         }
         if (tokens.size()<ids.size()) return false;
