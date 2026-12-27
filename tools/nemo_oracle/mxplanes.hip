@@ -106,12 +106,12 @@ struct Run {
 };
 
 void bits(const Run& run) {
-    for (int n : {1, 2, 3, 7, 63, 64, 65, 256}) {
+    for (int n : {1, 2, 3, 7, 63, 64, 65, 130, 255, 256}) {
         std::vector<float> want, got;
         for (int mode = 0; mode < 3; ++mode) {
             HIP_OK(hipMemset(run.b->h, 0xff, sizeof(run.b->h)));
             HIP_OK(hipMemset(run.b->rows, 0xff, sizeof(run.b->rows)));
-            run(mode, n, n);
+            run(mode, n, n == cap ? 0 : n);
             auto& out = mode ? got : want;
             const size_t a = size_t(n)*picks*hidden, c = size_t(n)*picks*latent;
             out.resize(a + c);
@@ -128,7 +128,7 @@ void bits(const Run& run) {
             }
         }
     }
-    std::puts("projections bitwise equal: modes 1,2 vs raw, n=1,2,3,7,63,64,65,256");
+    std::puts("projections bitwise equal: modes 1,2 vs raw, n=1,2,3,7,63,64,65,130,255,256");
 }
 
 void cost(const Run& run) {
@@ -177,6 +177,19 @@ int main() try {
     const Run run{up, down, scratch.get(), ids.get()};
     bits(run);
     cost(run);
+
+    // Set zero at n=cap: one expert per live tile size, then multi-tile
+    // experts. Fill by column so each token still has distinct picks.
+    static_assert(cap >= group_tokens && cap*picks >= group_tokens*(group_tokens+1)/2);
+    int i = 0;
+    for (int e = 0; e < group_tokens; ++e)
+        for (int j = 0; j <= e; ++j, ++i) pick[(i%cap)*picks + i/cap] = e;
+    for (; i < cap*picks; ++i) pick[(i%cap)*picks + i/cap] = group_tokens + i/cap;
+    HIP_OK(hipMemcpy(ids.get(), pick.data(), cap*picks*sizeof(int), hipMemcpyHostToDevice));
+    // With maxabs=127, half ties hit both signs of the low digit limit.
+    constexpr float edge[] = {127, -127, 126.5f, -126.5f, 125.5f, -125.5f, 0.5f, -0.5f};
+    for (int j = 32; j < 64; ++j) z[j] = edge[j%8];
+    HIP_OK(hipMemcpy(scratch->z, z.data(), z.size()*sizeof(float), hipMemcpyHostToDevice));
     Pair mtp;
     mtp.build<false>(813, 1322, 120);
     bits({up, mtp, scratch.get(), ids.get()});
