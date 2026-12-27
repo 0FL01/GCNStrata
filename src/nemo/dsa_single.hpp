@@ -260,12 +260,70 @@ __global__ __launch_bounds__(256) void fold(const float* __restrict__ in, float*
     out[h*dim+t] = a/denom;
 }
 
+// Decode-only: distribute the 64 waves over 64 CTAs instead of 16. Each
+// wave pays for its own 512 B of headers, but owns a complete 64-channel
+// stripe without LDS or a rendezvous. Lane i holds the scale of part i;
+// the same lane accumulates channel i of the stripe, in original part order.
+// A tied index score is NOT padding: all 64 parts contain real values.
+__global__ __launch_bounds__(64) void fan(const float* __restrict__ in, float* __restrict__ out) {
+    static_assert(parts==64 && dim==4*64);
+    const int lane = threadIdx.x, h = blockIdx.x/4;
+    const int channel = (blockIdx.x%4)*64+lane;
+    const Head mine = reinterpret_cast<const Head*>(in+data)[h*parts+lane];
+    const float* src = in+h*parts*dim+channel;
+    // Give the header a lead over the long VMEM train. Overlap the
+    // independent wave trees with the next loads.
+    float v[parts];
+#pragma unroll
+    for (int i=0; i<16; ++i) v[i] = src[i*dim];
+    __builtin_amdgcn_sched_barrier(0);
+    float peak = mine.peak;
+#pragma unroll
+    for (int d=32; d; d>>=1) peak = fmaxf(peak, __shfl_xor(peak,d,64));
+    const float p = expf(mine.peak-peak);
+#pragma unroll
+    for (int i=16; i<40; ++i) v[i] = src[i*dim];
+    __builtin_amdgcn_sched_barrier(0);
+    const float mass = sum<64>(rounded_product(p, mine.mass));
+    const float denom = __int_as_float(__builtin_amdgcn_readlane(__float_as_int(mass), 0));
+    // Free 16 VGPRs before requesting the tail (all 64 live at once
+    // spilled on gfx906). The middle 24 FMAs hide the final requests.
+    float a = 0;
+#pragma unroll
+    for (int i=0; i<parts; ++i) {
+        if (i==16) {
+            int tail = channel;
+            asm("" : "+v"(tail) : "v"(a));
+            __builtin_amdgcn_sched_barrier(0);
+#pragma unroll
+            for (int j=40; j<parts; ++j) v[j] = in[(h*parts+j)*dim+tail];
+            __builtin_amdgcn_sched_barrier(0);
+        }
+        const float scale = __int_as_float(__builtin_amdgcn_readlane(__float_as_int(p), i));
+        a += scale*v[i];
+    }
+    out[h*dim+channel] = a/denom;
+}
+
+inline bool fan_enabled() {
+    static const bool enabled = [] {
+        const char* p = std::getenv("NEMO_D19_FAN");
+        return p && std::string_view(p)=="1";
+    }();
+    return enabled;
+}
+
+inline void fold_decode(const float* partial, float* out, hipStream_t s) {
+    if (fan_enabled()) fan<<<heads*(dim/64),64,0,s>>>(partial, out);
+    else fold<false><<<heads,256,0,s>>>(partial, out);
+    HIP_OK(hipGetLastError());
+}
+
 template<bool compressed>
 inline void launch(const float* q, const float* cache, const int* ids, float* partial, float* out, hipStream_t s) {
     gather<compressed><<<dim3(heads/group,parts),256,0,s>>>(q, cache, ids, partial);
     HIP_OK(hipGetLastError());
-    fold<false><<<heads,256,0,s>>>(partial, out);
-    HIP_OK(hipGetLastError());
+    fold_decode(partial, out, s);
 }
 
 // Full sparse batches reuse the low-occupancy-pressure gather. The row pitch

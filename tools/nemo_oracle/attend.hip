@@ -51,7 +51,7 @@ void probe(int kind, bool timing, int n = 1) {
     std::mt19937 rng(906+kind);
     std::normal_distribution<float> normal;
     // Ordinary, sharply peaked, almost flat, exactly flat, mixed row scales.
-    const float gain[] = {1.f, 16.f, 0x1p-20f, 0.f, 4.f};
+    const float gain[] = {1.f, 16.f, 0x1p-20f, 0.f, 4.f, 1.f};
     std::vector<float> k(rows*dim), v(rows*dim), q(n*heads*dim);
     for (int i=0; i<rows; ++i) {
         const float a = kind==4 ? std::ldexp(1.f, int(rng()%12)-8) : 1.f;
@@ -64,12 +64,19 @@ void probe(int kind, bool timing, int n = 1) {
     std::vector<int> pool(rows), ids;
     std::iota(pool.begin(), pool.end(), 0);
     for (int r=0; r<n; ++r) {
-        std::shuffle(pool.begin(), pool.end(), rng);
+        // Kind 5: all index scores tied, so even the last selected row is
+        // real. Put a distinct attention maximum in part 63 for every head.
+        if (kind!=5) std::shuffle(pool.begin(), pool.end(), rng);
         // Strict winners, then ties, each in position order as selection emits.
         const int split = n==1 ? 1500 : top-5;
         std::sort(pool.begin(), pool.begin()+split);
         std::sort(pool.begin()+split, pool.begin()+top);
         ids.insert(ids.end(), pool.begin(), pool.begin()+top);
+    }
+
+    if (kind==5) {
+        std::fill(q.begin(), q.end(), 1.f);
+        std::fill_n(k.begin()+(top-1)*dim, dim, 0.5f);
     }
 
     float* cache = dev.alloc(rows*row_slots<compressed>);
@@ -86,7 +93,7 @@ void probe(int kind, bool timing, int n = 1) {
             HIP_OK(hipGetLastError());
         }
         if (arm==0 || arm==2) merge<<<dim3(heads,n),256,0,work.s>>>(parts, top/tile, out[0], top);
-        else if (arm==3) single_attend::fold<false><<<heads,256,0,work.s>>>(parts, out[1]);
+        else if (arm==3) single_attend::fold_decode(parts, out[1], work.s);
         else if (n==1) single_attend::launch<compressed>(query, cache, selected, parts, out[1], work.s);
         else nemo::BasicDSA<compressed>::attend_rows(query, cache, selected, out[1], rows, n, parts, words, work.s);
         HIP_OK(hipGetLastError());
@@ -170,7 +177,8 @@ void probe(int kind, bool timing, int n = 1) {
 } // namespace
 
 int main(int argc, char**) try {
-    for (int kind=0; kind<5; ++kind) {
+    std::printf("attend fan=%d\n", single_attend::fan_enabled());
+    for (int kind=0; kind<6; ++kind) {
         probe<true>(kind, argc>1);
         probe<false>(kind, argc>1);
     }
