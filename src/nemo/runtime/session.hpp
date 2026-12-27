@@ -39,6 +39,9 @@ namespace snapshot { std::string sha(const void*,size_t); }
 struct Session : CommittedState, SpeculativeSlots {
     // Immutable for the entire graph, including every RAM donor.
     const Profile profile=read_profile();
+    // 1: restart forks; 2: restart and steady. No change to long-context policy.
+    const int stem_mode=state_test && std::getenv("NEMO_STEM") ? std::stoi(std::getenv("NEMO_STEM")) : 0;
+    int stem_forks[2]={}, stem_trials=0, stem_hits=0;
     std::string digest_recipe;
     void configure_depth(const ThinkTokens& ids) {
         if(trace || ids.open<0 || ids.close<0 || ids.tools<0)
@@ -143,6 +146,8 @@ struct Session : CommittedState, SpeculativeSlots {
             (void)hipDeviceSynchronize();
         }
         std::cerr<<"GD checks="<<checks<<" dis="<<dis<<" wins="<<wins<<" kept="<<kept<<" alt_ms="<<alt_t/std::max(1,wins)<<"\n";
+        if (stem_mode) std::cerr<<"stem restart="<<stem_forks[0]<<" steady="<<stem_forks[1]
+                                <<" refill="<<stem_hits<<'/'<<stem_trials<<'\n';
         if (pinned) (void)hipHostFree(pinned);
         if (time_chain && rsn) std::cerr<<"pipe3 restart n="<<rsn<<" x: S0 "<<rs[0]/rsn<<" S1 "<<rs[1]/rsn<<" S2 "<<rs[2]/rsn<<" S3 "<<rs[3]/rsn<<" head "<<rs[4]/rsn<<" total "<<rs[5]/rsn<<'\n';
         if (time_chain && p3n) std::cerr<<"pipe3 steady n="<<p3n<<" A: S3 "<<p3[0]/p3n<<" head "<<p3[1]/p3n<<" | B: S1 "<<p3[2]/p3n<<" S2 "<<p3[3]/p3n<<" | C: draft "<<p3[4]/p3n<<" S0 "<<p3[5]/p3n<<" | total "<<p3[6]/p3n<<'\n';
@@ -220,7 +225,7 @@ struct Session : CommittedState, SpeculativeSlots {
         reset_proposal();
     }
     void resolve(int pos, bool hit, bool recover);
-    void decode(int id,bool ranked,double hint_b=-1,double hint_c=-1);
+    void decode(int id,bool ranked,double hint_b=-1,double hint_c=-1,double ranked_c=-2);
     void forward(const int* ids,int count);
 #include "../state/committed.hpp"
     void materialize() {

@@ -4,7 +4,11 @@
 // anything new. On miss, restart at stage 1 only if the sibling won.
 inline void Session::resolve(int pos, bool hit, bool recover) {
     if (sibling>=0 && hit) {backup_primary(pos,false);++kept;}
-    if (recover) {
+    if (recover && stem>=0) {
+        // S0 was the only speculative pass. Its edge is already at pos.
+        ++stem_hits;
+        stages[0]->commit_oldest();
+    } else if (recover) {
         ++wins;
         std::copy_n(slot_edge(0,pos+1),wide,slot_edge(0,pos));
         for(auto& b:stages[0]->blocks) if(b->gdp)b->gdp->spec.pop_front();
@@ -17,7 +21,7 @@ inline void Session::resolve(int pos, bool hit, bool recover) {
     reset_proposal();
 }
 
-inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
+inline void Session::decode(int id,bool ranked,double hint_b,double hint_c,double ranked_c) {
     if (!pipe3) return forward(&id,1); // target oracle or unsplit tracer
     const int pos=int(tokens.size());
     // Only the verified ID and its direct child can enter stage 1 here.
@@ -27,7 +31,9 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
     const bool hit=tentative>=0 && tentative==id;
     if (tentative>=0 && !std::exchange(observed,false)) draft->observe(hit);
     const int next=tentative2; // in flight at pos+1 (stage 0 done) when hit
-    const bool recover=sibling>=0 && sibling==id && pos+2<ctx;
+    const bool lone=stem>=0 && stem==id;
+    const bool recover=((sibling>=0 && sibling==id) || lone) && pos+2<ctx;
+    const auto prior=second_choice;
     const bool check=check_next && pos>=long_gate;
     const bool need_gap=pos+1>=long_gate;
     resolve(pos,hit,recover);
@@ -35,6 +41,9 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
     int projected=-1;
     auto* graft=stages[0]->graft.get();
     const auto prefix=graft?committed_suffix():engram::Context{};
+    // -2 disables the lab policy outside .005, -1 selects margin only.
+    const bool branch=stem_mode && graft && prefix.masked && !need_gap && ranked_c>=-1;
+    const bool carry=branch && stem_mode>=2;
     auto run=[&](int d, int token, int position, bool spec, int second=-1, const unsigned char* staged=nullptr) {
         stages[d]->select();
         if (spec) stages[d]->speculate();
@@ -79,7 +88,23 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
     bool do_check=false;
     // The same stream pair is occupied by A during an unmasked Engram restart.
     draft->exclusive=!hit && graft && prefix.masked;
-    if (hit && speculate && next>=0) {
+    // Caller has fenced primary S0. Reserve the third GDP bank for an
+    // alternative at the SAME position, and preserve B's overwritten rows.
+    auto fork_b=[&](int alt) {
+        backup_primary(pos+1,true);
+        for(auto& b:stages[0]->blocks) if(b->gdp){
+            auto& u=*b->gdp;
+            if(u.spec.size()!=1)throw std::runtime_error("expected B");
+            u.ring_speculate(); // reserve remaining bank but read parent
+            u.read_history=u.history;u.read_matrix=u.matrix;
+        }
+        auto path=prefix;
+        if (graft) graft->push(path,id); // sibling, not child of next
+        stages[0]->step(&alt,pos+1,1,nullptr,slot_edge(0,pos+2),true,0,nullptr,graft?&path:nullptr);
+        stages[0]->settle(); sibling=alt;
+    };
+    const bool refill=branch && next<0;
+    if (hit && speculate && (next>=0 || refill)) {
         // Steady: A = id finishes; B = next crosses stages 1..2; C is drafted
         // from hidden[pos-1], id and B, and enters stage 0.
         using Clock=std::chrono::steady_clock;
@@ -88,6 +113,7 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
         double tb1=0,tb2=0,tc1=0,tc2=0,ta1=0,ta2=0;
         std::atomic<bool> picked{false}; // C is off the head shards, also when it fails
         auto b_task=std::async(std::launch::async,[&] {
+            if (refill) return;
             run(1,next,pos+1,true); tb1=since();
             stages[2]->range(pos+1,slot_edge(1,pos+1),nullptr,0,split2(),true);
             tb2=since();
@@ -96,6 +122,18 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
             struct Guard { std::atomic<bool>& flag; ~Guard() { flag=true; } } guard{picked};
             // Only the real pair at row pos-1 survives. The next cycle
             // writes row pos with the verified pair on either hit or miss.
+            if (refill) {
+                // B won a fork. Its tail still has to run; use that time to
+                // restore one fresh child through S0 instead of idling GPU0.
+                // resolve committed B but its losing sibling is still the
+                // newest GDP bank. Never use that sibling as C's parent.
+                stages[0]->flush_spec();
+                const int alt=draft->predict(previous,id,pos-1);
+                tc1=since(); picked=true;
+                run(0,alt,pos+1,true); tc2=since();
+                stem=alt; ++stem_trials;
+                return -1;
+            }
             int g=ac_copy(id,next);
             if (g<0 && semantic && !check) {
                 g=semantic->offer(tokens,id,next);
@@ -108,33 +146,29 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
                     const int alt=draft->pick(pos-1);
                     if(alt!=next){
                         ++dis;
-                        backup_primary(pos+1,true);
-                        for(auto& b:stages[0]->blocks) if(b->gdp){
-                            auto& u=*b->gdp;
-                            if(u.spec.size()!=1)throw std::runtime_error("expected B");
-                            u.ring_speculate(); // reserve remaining bank but read parent
-                            u.read_history=u.history;u.read_matrix=u.matrix;
-                        }
-                        tc1=since();
-                        picked=true;
-                        auto path=prefix;
-                        if (graft) graft->push(path,id); // sibling, not child of next
-                        stages[0]->step(&alt,pos+1,1,nullptr,slot_edge(0,pos+2),true,0,nullptr,graft?&path:nullptr);
-                        stages[0]->settle(); tc2=since();sibling=alt;
+                        tc1=since(); picked=true;
+                        fork_b(alt); tc2=since();
                         return -1;
                     }
                 }
-                draft_head->pair=need_gap || hint_c>=0;
+                draft_head->pair=need_gap || hint_c>=0 || carry;
                 draft->chain(next,pos);
                 g=draft_head->forecast(draft->pick(pos),hint_c,false);
                 draft_head->pair=false;
                 do_check=need_gap && draft_head->gap<cutoff;
+                if (carry) second_choice={draft_head->runner,draft_head->gap};
             } else {
                 ++copies;
                 draft->append(previous,&id,pos-1,1); // also fences the stream
             }
             tc1=since();
             picked=true;
+            if (carry && second_choice.runner>=0 && prior.fork(second_choice.gap,ranked_c)) {
+                ++stem_forks[1];
+                fork_b(prior.runner); tc2=since();
+                second_choice={};
+                return -1;
+            }
             run(0,g,pos+2,true,next); tc2=since();
             return g;
         });
@@ -193,6 +227,7 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
     int done=int(recover), b_done=0;
     bool drafted=false, failed=false;
     int b_guess=-1;
+    StemChoice fresh;
     // Only the two host row slots are shared between the three lookups.
     // A and C reuse slot 0, separated by the stage 0 fence (done>0).
     bool a_read=recover, b_read=false;
@@ -218,9 +253,10 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
             if (!overlap_reads && !behind && !wait([&]{return done>0;})) return;
             // Restart picks run on GPUs 0 and 3, off the target token's path.
             draft_head->restart=true;
-            draft_head->pair=hint_b>=0;
+            draft_head->pair=hint_b>=0 || branch;
             const int g=draft_head->forecast(draft->predict(previous,id,pos-1),hint_b,true);
             draft_head->pair=false;
+            if (branch) fresh={draft_head->runner,draft_head->gap};
             mark([&]{ b_guess=g; drafted=true; });
             const unsigned char* rows=nullptr;
             if (overlap_reads) {
@@ -244,15 +280,24 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
             // Fresh B already wrote the committed MTP row. Only the
             // speculative C projection can be elided on restart.
             int g=semantic ? semantic->offer(tokens,id,b_guess) : -1;
-            if (g>=0) ++semantic->restart;
+            const bool copied=g>=0;
+            if (copied) ++semantic->restart;
             else {
                 draft->chain(b_guess,pos);
-                draft_head->pair=need_gap || hint_c>=0;
+                draft_head->pair=need_gap || hint_c>=0 || branch;
                 g=draft_head->forecast(draft->pick(pos),hint_c,false);
                 draft_head->pair=false;
                 do_check=need_gap && draft_head->gap<cutoff;
+                if (carry) second_choice={draft_head->runner,draft_head->gap};
             }
             mark([&]{ picked=true; });
+            // Masked restart only: b_done>0 above also fences B's S0 rows.
+            if (branch && !copied && fresh.fork(draft_head->gap,ranked_c)) {
+                ++stem_forks[0];
+                fork_b(fresh.runner);
+                second_choice={};
+                return -1;
+            }
             const unsigned char* rows=nullptr;
             if (overlap_reads) {
                 if (!wait([&]{return b_read;})) return -1;
@@ -309,7 +354,7 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
     try { g=c_task.get(); } catch (...) { if (!failure) failure=std::current_exception(); }
     draft_head->restart=false;
     if (failure || failed) { discard(); if (failure) std::rethrow_exception(failure); throw std::runtime_error("pipelined draft failed"); }
-    if(recover)alt_t+=rms();
+    if(recover && !lone)alt_t+=rms();
     tentative=b_guess; tentative2=g;check_next=do_check;
     commit(&id,1,projected);
     if (time_chain) { rt[5]=rms(); ++rsn; for (int i=0;i<6;++i) rs[i]+=rt[i]; }

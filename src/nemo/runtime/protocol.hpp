@@ -259,14 +259,18 @@ void serve(Session& session) {
         }
         // H is the unit sampler plus two proposal-only lookahead seeds. They
         // are request-local, never restored or consumed by the target sampler.
+        // HR is a lab-only .005 draw. Pass C's keyed uniform only to the
+        // slot selector, never to the unit forecast or the current sample.
+        const bool hr=cmd=="HR" && state_test && session.pipe3 && session.stages[0]->graft;
         const bool hints=cmd=="H" && session.stages[0]->graft;
-        if ((cmd=="S" || hints) && prompt_ready && !session.tokens.empty() && int(session.tokens.size())<session.ctx) {
+        if ((cmd=="S" || hints || hr) && prompt_ready && !session.tokens.empty() && int(session.tokens.size())<session.ctx) {
             double temp=1,p=1,min_p=0; int k=0; uint64_t seed,b,c;
-            const bool valid=hints ? number(in,seed) && number(in,b) && number(in,c) && end(in)
+            const bool valid=(hints || hr) ? number(in,seed) && number(in,b) && number(in,c) && end(in)
                 : number(in,temp) && number(in,p) && number(in,k) && number(in,seed) &&
                   (end(in) || (number(in,min_p) && end(in))) && min_p>=0 && min_p<=1 &&
                   std::isfinite(temp) && temp>=0 && p>0 && p<=1 && k>=0 && k<=vocab;
             if (valid) {
+                if (hr) min_p=.005;
                 if (session.split) session.split->anticipate=temp==1 && p==1 && !k && !min_p;
                 int id=sharp.sample(session,temp,p,k,seed,min_p);
                 // Reply before decoding: the client handles the token while
@@ -278,7 +282,9 @@ void serve(Session& session) {
                 std::cout<<std::endl;
                 session.decode(id,topk_detail::supported(temp,p,k,min_p),
                                hints ? sampling_detail::uniform(b) : -1,
-                               hints ? sampling_detail::uniform(c) : -1);
+                               hints ? sampling_detail::uniform(c) : -1,
+                               hr ? sampling_detail::uniform(c) :
+                               (temp==1 && p==1 && !k && min_p==.005 ? -1 : -2));
                 if (id==session.args_id && !std::exchange(args_saved,true)) session.save();
                 continue;
             }
