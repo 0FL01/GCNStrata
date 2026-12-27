@@ -231,7 +231,7 @@ void stream_probe(int n) {
     std::vector<unsigned> stock(n), got(n+64), reset(stream_select::bins);
     std::vector<int> expected(top), actual(top);
     unsigned threshold[2]{};
-    for (int kind=0; kind<9; ++kind) {
+    for (int kind=0; kind<11; ++kind) {
         weights = {0.73f,-1.34f,0.27f,-0.019f};
         if (kind==1) std::fill(weights.begin(),weights.end(),0.f);
         if (kind>=2) {
@@ -247,7 +247,16 @@ void stream_probe(int n) {
                 weights[0]=-1.f;
                 for (int i=0; i<n; ++i) {
                     const int j=(i*127)%n;
-                    k[i*idim]=kind==8 ? 2 : j<top-32 ? 1 : j<top-32+63+kind-5 ? 2 : 3;
+                    if (kind==9) {
+                        // Packed nonzero coarse bin with too few highest ties:
+                        // the maximum shortcut must yield to the exact radix.
+                        q[1]=0.005f;
+                        k[i*idim]=1.f; k[i*idim+1]=float(j%127)/128.f;
+                    } else if (kind==10) {
+                        // A strict winner from another bin precedes a large
+                        // tied cutoff, including CTAs with no tied positions.
+                        k[i*idim]=j<1200 ? 1 : (i/1024)%3==0 ? 2 : 3;
+                    } else k[i*idim]=kind==8 ? 2 : j<top-32 ? 1 : j<top-32+63+kind-5 ? 2 : 3;
                 }
             }
             HIP_OK(hipMemcpy(iq,q.data(),q.size()*sizeof(float),hipMemcpyHostToDevice));
@@ -293,7 +302,7 @@ void stream_probe(int n) {
                 " kind="+std::to_string(kind)+" rep="+std::to_string(rep));
         }
         std::printf("n=%d kind=%d exact edge=%u bucket=%u need=%u fine=%u\n",n,kind,info[0],info[1],info[2],info[3]);
-        if (kind ? (n!=131072 || (kind!=3 && kind!=8)) : (n!=9215 && n!=24576 && n!=81920 && n!=90112)) continue;
+        if (kind ? (n!=131072 || (kind!=3 && kind!=8 && kind!=9)) : (n!=9215 && n!=24576 && n!=81920 && n!=90112)) continue;
         const int repeats = kind ? 8 : 128;
         hipEvent_t start,stop;
         HIP_OK(hipEventCreate(&start));
