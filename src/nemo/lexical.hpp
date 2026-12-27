@@ -74,6 +74,15 @@ inline std::vector<int> place_cold(int n,const std::vector<int>& ids,Bank& bank)
     if (v.size()%2) v.push_back(v[v.size()-rows]);
     return cold;
 }
+// Given a masked prefix and a clear committed window, require each new
+// token to stay lexical and masked. Engram binds positive controls to exits.
+inline bool masked_restart(const std::vector<unsigned char>& inlex,
+                           const std::array<int8_t,1000>& controls,int id,int b) {
+    auto eligible=[&](int token) {
+        return inlex[token] && (token>=int(controls.size()) || controls[token]<=0);
+    };
+    return eligible(id) && (b<0 || eligible(b));
+}
 // Each sorted shard returns its local winner and optionally runner-up.
 // A spill can move low IDs to later cards: resolve BOTH ties by global ID.
 template<class Best>

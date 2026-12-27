@@ -110,6 +110,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
         using Clock=std::chrono::steady_clock;
         const auto t0=Clock::now();
         auto since=[&]{ return std::chrono::duration<double,std::milli>(Clock::now()-t0).count(); };
+        double c_start=0;
         double tb1=0,tb2=0,tc1=0,tc2=0,ta1=0,ta2=0;
         std::atomic<bool> picked{false}; // C is off the head shards, also when it fails
         // B may cross stage 1 and C may be drafted on a provisional id: both
@@ -159,6 +160,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
                         picked=true;
                         auto path=prefix;
                         if (graft) graft->push(path,id); // sibling, not child of next
+                        if (slack.enabled) c_start=since();
                         stages[0]->step(&alt,pos+1,1,nullptr,slot_edge(0,pos+2),true,0,nullptr,graft?&path:nullptr);
                         stages[0]->settle(); tc2=since();sibling=alt;
                         return -1;
@@ -178,6 +180,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
             tc1=since();
             picked=true;
             if (!allowed.get()) return -1;
+            if (slack.enabled) c_start=since();
             run(0,g,pos+2,true,next); tc2=since();
             return g;
         };
@@ -216,6 +219,9 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
             return false;
         }
         if (confirm) for (int d=0;d<3;++d) stages[d]->release();
+        // A disagreement used the C slot for a sibling S0 instead. Both are
+        // real passes. A rejected cold validation never reaches this point.
+        if (slack.enabled) slack.waves[1][graft && prefix.masked].add(ta2,tb2,c_start,tc2);
         if (normalized) ++semantic->steady;
         checks+=checked; dis+=disagreed; copies+=copied;
         // Only a certified hit can promote the pending child to primary.
@@ -265,6 +271,14 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
         stages[0]->adopt();
         resolve(pos,false,false);
     }
+    // Only after certification, and never during a live Engram read. Include
+    // the incoming token before commit() updates the persistent window. A
+    // close tag or foreign B must also put C back on the full projection.
+    auto masked_pick=[&](int b) {
+        return draft_head->d19 && graft && prefix.masked && !draft_head->foreign &&
+               lexical::masked_restart(draft_head->inlex,graft->controls,id,b);
+    };
+    double b_end=0,c_start=0,c_end=0;
     bool picked=false;
     // A paired draft borrows stage 0's stream: once A is queued there, the
     // stream itself orders the draft behind it.
@@ -301,6 +315,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
             draft_head->restart=true;
             const bool capture=tap && ahead; // never a sibling recovery
             draft_head->pair=capture || hint_b>=0;
+            draft_head->masked_pick=masked_pick(-1);
             const int g=draft_head->forecast(draft->predict(previous,id,pos-1),hint_b,true);
             // predict has drained the source stream, including A's edge.
             if (capture) bf=probe.score('B',pos+1,id,g,*draft_head,baton.edge(0));
@@ -316,6 +331,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
                 if (!wait([&]{return done>d;})) return;
                 if (d==2) stages[2]->range(pos+1,slot_edge(1,pos+1),nullptr,0,split2(),true);
                 else run(d,g,pos+1,true,-1,d?nullptr:rows);
+                if (d==2 && slack.enabled) b_end=rms();
                 mark([&]{ b_done=d+1; });
             }
         } catch (...) { mark([&]{ failed=true; }); throw; }
@@ -330,6 +346,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
             int g=semantic ? semantic->offer(tokens,id,b_guess) : -1;
             if (g>=0) ++semantic->restart;
             else {
+                draft_head->masked_pick=masked_pick(b_guess);
                 draft->chain(b_guess,pos);
                 const bool capture=tap && b_guess>=1000; // b_done > 0
                 draft_head->pair=capture || need_gap || hint_c>=0;
@@ -345,7 +362,9 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
                 rows=fetch(pos+2,g);
                 if (!wait([&]{return b_done>0;})) return -1;
             }
+            if (slack.enabled) c_start=rms();
             run(0,g,pos+2,true,b_guess,rows);
+            if (slack.enabled) c_end=rms();
             return g;
         } catch (...) { mark([&]{ failed=true; }); throw; }
     };
@@ -394,7 +413,9 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
     int g=-1;
     try { g=c_task.get(); } catch (...) { if (!failure) failure=std::current_exception(); }
     draft_head->restart=false;
+    draft_head->masked_pick=false;
     if (failure || failed) { discard(); if (failure) std::rethrow_exception(failure); throw std::runtime_error("pipelined draft failed"); }
+    if (slack.enabled) slack.waves[0][graft && prefix.masked].add(rt[4],b_end,c_start,c_end);
     if(recover)alt_t+=rms();
     probe.primary=bf; probe.child=cf;
     tentative=b_guess; tentative2=g;check_next=do_check;

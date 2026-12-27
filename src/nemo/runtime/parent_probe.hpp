@@ -59,7 +59,7 @@ struct ParentProbe {
         if (mode!=Record) return {};
         Frame f;
         f.kind=kind; f.at=at; f.first=winner; f.second=head.runner; f.gap=head.gap;
-        f.full=head.restart || head.foreign>0;
+        f.full=(head.restart && !head.masked_pick) || head.foreign>0;
         if (!head.pair || f.first<0 || f.second<0 || f.first>=vocab || f.second>=vocab ||
             f.first==f.second || !(f.gap>=0)) throw std::runtime_error("invalid parent candidates");
         static_assert(wide==3*width && width%32==0);

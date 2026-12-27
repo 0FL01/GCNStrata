@@ -3,6 +3,7 @@
 #include <functional>
 #include "../graph.hpp"
 #include "semantic_copy.hpp"
+#include "draft_slack.hpp"
 #include <fstream>
 namespace nemo {
 #include "../pinned_alloc.hpp"
@@ -40,6 +41,7 @@ namespace snapshot { std::string sha(const void*,size_t); }
 #include "parent_probe.hpp"
 struct Session : CommittedState, SpeculativeSlots {
     ParentProbe probe;
+    DraftSlack slack;
     // Immutable for the entire graph, including every RAM donor.
     const Profile profile=read_profile();
     std::string digest_recipe;
@@ -314,6 +316,7 @@ struct Session : CommittedState, SpeculativeSlots {
         }
         rewind(0);
         if (draft) { draft->reset_policy(); draft->attempts=draft->accepted=0; }
+        if (slack.enabled) slack.clear();
     }
     int begin_prompt(const Tokens& ids) {
         int common=int(std::mismatch(tokens.begin(),tokens.end(),ids.begin(),ids.end()).first-tokens.begin());
