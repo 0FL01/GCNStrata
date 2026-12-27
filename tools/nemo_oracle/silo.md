@@ -18,9 +18,11 @@ component times. Median of six event intervals (reversed arm order every
 round), following five warm iterations each. Includes submission starvation.
 
 - `single` uses the singleton projection, router, recurrence and expert paths.
-  The timing harness uses the same out-of-place residual update on all arms
-  to avoid resetting inputs inside the timer. Correctness uses stock in-place
-  update on each of two independent singleton references.
+  Every arm calls `Block::step`'s `pending_norm` with the mixer update and
+  no route or shortcut (`update_norm<false,false>`), one launch per alias.
+  Each repetition gets fresh in-place residuals seeded before the start event.
+  The old out-of-place substitute failed at `ffn[0]` by one ULP on gfx906
+  even though both projected inputs and updated residuals matched.
 - `inline` preloads a weight stripe for both dots and encodes both inputs
   in the CTA, using nine-word LDS stride. No second weight load or change of
   lane tree. `prepack` changes only the six-way front: one extra dispatch to

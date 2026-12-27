@@ -231,33 +231,13 @@ struct Pool {
     ~Pool() { for (auto p:owned) (void)hipFree(p); }
 };
 
-// Out-of-place update_norm<false,false> for repeatable timing. The
-// singleton oracle still uses the production in-place implementation.
-__global__ void norm_pair(const float* src,float* dst,const float* u,const float* write,
-                          const float* retain,const float* read,const float* gain,float* x) {
-    __shared__ float sum[4];
-    int t=threadIdx.x,b=blockIdx.x;
-    float a[12],ss=0;
-#pragma unroll
-    for (int j=0;j<12;++j) {
-        int i=t+256*j;
-        float r[3];
-#pragma unroll
-        for (int k=0;k<3;++k) {
-            int l=b*wide+i+k*width;
-            r[k]=blend(src[l],u[b*width+i],write[k],retain[k]);
-            dst[l]=r[k];
-        }
-        a[j]=read[0]*r[0]+read[1]*r[1]+read[2]*r[2];
-        ss+=a[j]*a[j];
-    }
-    for (int d=32;d;d>>=1) ss+=__shfl_down(ss,d,64);
-    if (!(t%64)) sum[t/64]=ss;
-    __syncthreads();
-    float inv=rsqrtf((sum[0]+sum[1]+sum[2]+sum[3])/width+1e-5f);
-#pragma unroll
-    for (int j=0;j<12;++j) x[b*width+t+256*j]=a[j]*inv*gain[t+256*j];
+// Block::step updates its input in place. Give each timed iteration fresh
+// residuals, without adding reset traffic or a reset dispatch to the timer.
+__global__ void seed_residuals(const float* src,float* dst) {
+    int i=blockIdx.x*256+threadIdx.x;
+    dst[blockIdx.y*2*wide+i]=src[i];
 }
+static_assert((2*wide)%256==0);
 
 enum Mode { Single, Inline, Prepack, Union };
 enum Part { FrontOnly, Main, Route, Forked };
@@ -279,18 +259,18 @@ struct Run : Pool {
         float *logits,*weights,*z,*mh,*rows,*route;
         int *ids,*mate;
         m::Packed* packed;
-        explicit Data(Pool& pool) {
+        explicit Data(Pool& pool,int copies) {
             auto a=[&](int n){return pool.alloc<float>(2*n);};
             raw=a(R); state=a(A); hist=a(B); out=a(g::nv); proj=a(width);
-            r=a(wide); ffn=a(width); h=a(H); y=a(width);
+            r=a(wide*copies); ffn=a(width); h=a(H); y=a(width);
             logits=a(E); weights=a(P); z=a(L); mh=a(P*H); rows=a(P*L); route=a(width);
             ids=pool.alloc<int>(2*P); mate=pool.alloc<int>(2*P);
             packed=pool.alloc<m::Packed>(2*P*H/32);
         }
-    } ref{*this},test{*this};
+    } ref,test;
     hipStream_t s{},branch{};
     hipEvent_t ready{},done{},start{},stop{};
-    Run() {
+    explicit Run(int reps) : ref(*this,1),test(*this,std::max(5,reps)) {
         HIP_OK(hipMemset(counter,0,4));
         const float axes[4]={1,0,0,1};
         for (int i=0;i<2;++i) HIP_OK(hipMemcpy(shortcut+i*width,axes+2*i,8,hipMemcpyHostToDevice));
@@ -320,7 +300,7 @@ struct Run : Pool {
     void pair(const I* w,const float* a,float* y,int rows,hipStream_t stream) {
         twin<K,N,false,false,Act><<<rows/(N/32),N,0,stream>>>(w,reinterpret_cast<const F*>(a),nullptr,y,rows,Front{});
     }
-    void main_path(Data& d,Mode mode,Part part,int i) {
+    void main_path(Data& d,Mode mode,Part part,int i,int iteration) {
         bool one=mode==Single;
         float* raw=d.raw+i*R;
         constexpr int blocks=g::integer_rows/16;
@@ -343,11 +323,13 @@ struct Run : Pool {
         }
         if (one) q::launch_prefetch<48,4,2>(wo,d.out+i*g::nv,d.proj+i*width,width,s);
         else pair<48,256>(wo,d.out,d.proj,width,s);
-        if (&d==&ref) {
-            HIP_OK(hipMemcpyAsync(d.r+i*wide,residual+i*wide,wide*4,hipMemcpyDeviceToDevice,s));
-            update_norm<false,false><<<1,256,0,s>>>(d.r+i*wide,d.proj+i*width,nullptr,write,retain,read,gain,
-                                                   d.ffn+i*width,nullptr,nullptr,nullptr);
-        } else norm_pair<<<one ? 1 : 2,256,0,s>>>(residual,d.r,d.proj,write,retain,read,gain,d.ffn);
+        // Exactly the mixer -> FFN boundary of Block::step. The previous
+        // out-of-place clone differed by one ULP on gfx906 despite equal r.
+        for (int b=i;b<i+(one ? 1 : 2);++b) {
+            Pending pending{d.proj+b*width,nullptr,write,retain};
+            pending_norm(d.r+(iteration*2+b)*wide,pending,read,gain,d.ffn+b*width,
+                         nullptr,nullptr,nullptr,s);
+        }
         if (one) {
             m::activated_up(up,d.ffn+i*width,d.h+i*H,width,H,s);
             q::project(down,d.h+i*H,d.y+i*width,H,width,1,s);
@@ -378,14 +360,14 @@ struct Run : Pool {
             pair<24,256>(expand,d.z,d.route,width,stream);
         }
     }
-    void run(Data& d,Mode mode,Part part,int i=0) {
+    void run(Data& d,Mode mode,Part part,int i=0,int iteration=0) {
         if (part==Route) return route(d,mode,i,s);
         if (part==Forked) {
             HIP_OK(hipEventRecord(ready,s)); HIP_OK(hipStreamWaitEvent(branch,ready,0));
             route(d,mode,i,branch);
             HIP_OK(hipEventRecord(done,branch));
         }
-        main_path(d,mode,part,i);
+        main_path(d,mode,part,i,iteration);
         if (part==Forked) HIP_OK(hipStreamWaitEvent(s,done,0));
     }
     template<class T> static std::vector<T> host(const T* p,int n) {
@@ -393,8 +375,13 @@ struct Run : Pool {
         HIP_OK(hipMemcpy(h.data(),p,sizeof(T)*n,hipMemcpyDeviceToHost));
         return h;
     }
+    void seed(Data& d,int copies) {
+        seed_residuals<<<dim3(2*wide/256,copies),256,0,s>>>(residual,d.r);
+        HIP_OK(hipGetLastError());
+    }
     void verify(int common) {
         overlap(common);
+        seed(ref,1);
         run(ref,Single,Forked,0); run(ref,Single,Forked,1);
         HIP_OK(hipGetLastError()); HIP_OK(hipStreamSynchronize(s));
         auto ids=host(ref.ids,2*P);
@@ -406,6 +393,7 @@ struct Run : Pool {
             HIP_OK(hipMemsetAsync(test.mh,255,2*P*H*4,s));
             HIP_OK(hipMemsetAsync(test.rows,255,2*P*L*4,s));
             HIP_OK(hipMemsetAsync(test.raw,255,2*R*4,s));
+            seed(test,1);
             run(test,mode,Forked);
             HIP_OK(hipGetLastError()); HIP_OK(hipStreamSynchronize(s));
             if (host(test.ids,2*P)!=ids) throw std::runtime_error("routing mismatch");
@@ -425,9 +413,12 @@ struct Run : Pool {
         std::printf("bitwise_ok common=%d modes=inline,prepack,union aliases=2\n",common);
     }
     double us(Mode mode,Part part,int reps) {
-        for (int j=0;j<5;++j) run(test,mode,part);
+        bool uses_r=part==Main || part==Forked;
+        if (uses_r) seed(test,5);
+        for (int j=0;j<5;++j) run(test,mode,part,0,j);
+        if (uses_r) seed(test,reps);
         HIP_OK(hipEventRecord(start,s));
-        for (int j=0;j<reps;++j) run(test,mode,part);
+        for (int j=0;j<reps;++j) run(test,mode,part,0,j);
         HIP_OK(hipEventRecord(stop,s)); HIP_OK(hipGetLastError()); HIP_OK(hipEventSynchronize(stop));
         float ms=0;
         HIP_OK(hipEventElapsedTime(&ms,start,stop));
@@ -468,7 +459,7 @@ int main(int argc,char** argv) try {
     using namespace silo;
     int reps=argc==2 ? std::stoi(argv[1]) : 96;
     if (argc>2 || reps<1 || reps>2000) throw std::runtime_error("usage: nemo-silo [repetitions 1..2000]");
-    Run trial;
+    Run trial(reps);
     for (int common:{0,5,10}) {
         trial.verify(common);
         if (!common) {
