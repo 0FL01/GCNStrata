@@ -11,6 +11,8 @@ int main(int argc,char** argv) try {
     nemo::Session session(model,ctx);
     session.warmup();
     nemo::serve(session);
+    if (const auto& memo=session.stages[0]->memo)
+        std::cerr<<"d19 token hits="<<memo->hits<<" fills="<<memo->fills<<"\n";
     if (session.time_chain && session.draft_head) {
         auto& d=*session.draft_head;
         std::cerr<<"forecast "<<d.switched[1]<<'/'<<d.forecasts[1]<<' '<<d.switched[0]<<'/'<<d.forecasts[0]<<'\n';
