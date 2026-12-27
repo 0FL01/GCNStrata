@@ -4,6 +4,10 @@
 // of the primary. No speculative state may advance the token cursor.
 struct DraftProposal {
     int tentative=-1, tentative2=-1, sibling=-1;
+    // Disposable reseed after keeping a fork's primary. No primary or
+    // chained child is live in this case. Dropped on discard like the ordinary pipeline.
+    int reseed=-1;
+    Pending lead_update{}; // deferred S1 residual, only until the next decode or discard
     bool check_next=false, observed=false;
     void reset_proposal() noexcept { *this={}; }
 };
@@ -11,8 +15,20 @@ struct DraftProposal {
 struct SpeculativeSlots : DraftProposal {
     static constexpr int pipe_tail=architecture::pipe_tail;
     static constexpr int split2() { return architecture::split2; }
+    static constexpr int lead1=2;
+    static_assert(architecture::graph.blocks[cuts[1]].mixer==architecture::Mixer::GDP &&
+                  architecture::graph.blocks[cuts[1]+1].mixer==architecture::Mixer::GDP);
     static constexpr int long_gate=80000;
     static constexpr float cutoff=1.5f;
+    static bool amber_mode() {
+        const char* p=std::getenv("NEMO_D19_AMBER");
+        if (!p) return false;
+        if ((p[0]!='0' && p[0]!='1') || p[1]) throw std::runtime_error("invalid AMBER mode");
+        return p[0]=='1';
+    }
+    const bool amber=amber_mode();
+    long hot_primary=0, hot_recover=0, hot_miss=0, redrawn=0;
+    long forks=0, fork_hits=0, fork_kept=0, leads=0, resumed=0, seeds=0, seed_hits=0;
     const bool pipe3=split_head && use_mtp;
     const bool time_chain=std::getenv("NEMO_CHAIN_TIMES")!=nullptr;
     double alt_t=0; int checks=0, dis=0, wins=0, kept=0;
