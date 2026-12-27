@@ -41,7 +41,10 @@ struct Session : CommittedState, SpeculativeSlots {
     const int policy=state_test && std::getenv("D18_FRESH") ? std::atoi(std::getenv("D18_FRESH")) : 0;
     const int copy_floor=state_test && std::getenv("D18_COPY") ? std::atoi(std::getenv("D18_COPY")) : long_gate;
     struct Estimate { int first=-1, second=-1; float gap=-1; };
+    const bool lens=log18 && policy==1 && std::getenv("D18_LENS");
     struct Price {
+        std::array<int,3> direct{-1,-1,-1}, mix{-1,-1,-1}, pure{-1,-1,-1};
+        int ref=-1;
         char kind='?'; int at=-1,copy=0,mask=0,full=0,dense=0,check=0,branch=0;
         int winner=-1,target=-1,second=-1;
         Estimate b,c; double sample=0,a0=0,a1=0,a2=0,a3=0,head=0,b0=0,b1=0,b2=0,bd=0,cd=0,c0=0,total=0,proj=0;
@@ -58,6 +61,16 @@ struct Session : CommittedState, SpeculativeSlots {
             auto& prev=(j && t.at==trace18[j-1].at+1 && t.kind!='I')?trace18[j-1]:blank;
             auto& prior=(j>=2 && prev.at==trace18[j-2].at+1 && prev.kind=='H')?trace18[j-2]:blank;
             auto outcome=[&](Estimate e){return e.first<0 ? -1 : e.first==t.target ? 1 : e.second==t.target ? 2 : 0;};
+            if(lens && j+2<trace18.size() && t.ref>=0 && trace18[j+1].at==t.at+1 && trace18[j+2].at==t.at+2) {
+                auto& b=trace18[j+1];auto& c=trace18[j+2];
+                const bool live=b.kind=='H';
+                auto score=[&](int k){return k==c.target;};
+                std::fprintf(stderr,"Lens %d %d %d %d %d %d %d",t.at,int(live),t.b.first==b.target,
+                             int(live && score(t.c.first)),int(live && score(t.ref)),b.winner==b.target,t.mask);
+                for(int i=0;i<3;i++) std::fprintf(stderr," %d %d %d %d",t.direct[i]==b.target,t.direct[i]==t.b.first,
+                     int(live && score(t.mix[i])),int(live && score(t.pure[i])));
+                std::fprintf(stderr,"\n");
+            }
             std::fprintf(stderr,"D18 %d %c %d %d %d %d %d %d %d %.5f %d %.5f %d %.8f %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f\n",
                 t.at,t.kind,t.mask,t.full,t.dense,t.copy,t.check,t.branch,outcome(prev.b),prev.b.gap,
                 outcome(prior.c),prior.c.gap,t.target==t.winner,t.u,t.sample,t.a0,t.a1,t.a2,t.a3,t.head,
@@ -128,6 +141,7 @@ struct Session : CommittedState, SpeculativeSlots {
         } else for (int d=0; d<4; ++d) stages[d]=std::make_unique<Stage>(m,d,ctx);
         if (stages[0]->tile && std::getenv("NEMO_CHAIN_TIMES"))
             std::cerr<<"d13 embed=1 target_bytes="<<tile_rows*Stage::row_bytes<<"\n";
+        if (lens) { stages[3]->select(); stages[3]->raw38=stages[3]->global.alloc(wide); }
         if (split_head) split=std::make_unique<SplitHead>(m,stages);
         // The draft borrows immutable target planes; Q1 and Q2 also have restart replicas.
         if (split && use_mtp) draft_head=std::make_unique<DraftHead>(m,stages,split.get());

@@ -39,6 +39,8 @@ struct Stage {
 #ifdef NEMO_HYPERLOOP_LITE
     std::unique_ptr<Tail> tail;
 #endif
+    // Lab tap, written before the Lite entry correction.
+    float* raw38=nullptr;
     VisualRows visual;
     int device;
     q8i::BatchStream batch_stream;
@@ -261,6 +263,7 @@ struct Stage {
 #ifdef NEMO_HYPERLOOP_LITE
             if(tail && b->idx==Tail::first) {
                 flush(r,pending,s);
+                if (raw38 && n==1) move_rows(raw38,r,wide,hipMemcpyDeviceToDevice,s);
                 tail->run(blocks,r,pos,n,s,fork.get());
                 break;
             }

@@ -63,6 +63,11 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
     // The same stream pair is occupied by A during an unmasked Engram restart.
     draft->exclusive=!hit && graft && prefix.masked;
     if (hit && speculate && next>=0) {
+        std::array<float,wide> mid;
+        if(lens) {
+            auto& m=*stages[2]; m.select();
+            HIP_OK(hipMemcpy(mid.data(),m.slots+size_t(pos%3)*wide,wide*4,hipMemcpyDeviceToHost));
+        }
         // Steady: A = id finishes; B = next crosses stages 1..2; C is drafted
         // from hidden[pos-1], id and B, and enters stage 0.
         using Clock=std::chrono::steady_clock;
@@ -135,6 +140,30 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
         int g=-1;
         try { g=c_task.get(); } catch (...) { if (!failure) failure=std::current_exception(); }
         if (failure) { discard(); std::rethrow_exception(failure); }
+        if(lens && x.check && x.c.first>=0) {
+            // Offline counterfactuals on the same natural tape. Only row pos
+            // (pair predicted hidden[pos], embed[next]) is uncommitted. The
+            // next live step always overwrites it before reading any child.
+            std::array<float,width> former,early;
+            auto& last=*stages[3];
+            draft->owner.select();
+            HIP_OK(hipMemcpy(former.data(),draft->h,width*4,hipMemcpyDeviceToHost));
+            for(int i=0;i<3;i++) {
+                last.select();
+                auto* tap=last.r+wide;
+                if(i==2) tap=last.raw38;
+                else HIP_OK(hipMemcpy(tap,i==0?mid.data():slot_edge(2,pos),wide*4,hipMemcpyHostToDevice));
+                auto* z=last.hidden+width;
+                wide_input(tap,last.read,last.gain,z,last.stream,1);
+                x.direct[i]=draft_head->project(z,last.stream);
+                std::copy_n(draft_head->pinned,width,early.data());
+                x.pure[i]=draft->predict(early.data(),next,pos);
+                for(int j=0;j<width;j++)early[j]=0.5f*(early[j]+former[j]);
+                x.mix[i]=draft->predict(early.data(),next,pos);
+            }
+            x.ref=draft->predict(previous+width,next,pos);
+            if(draft->predict(former.data(),next,pos)!=x.c.first)throw std::runtime_error("lens control mismatch");
+        }
         tentative=next; tentative2=g;check_next=do_check;
         commit(&id,1,projected);
         finish18();
