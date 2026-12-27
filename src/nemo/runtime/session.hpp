@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include "../graph.hpp"
 #include "semantic_copy.hpp"
 #include <fstream>
@@ -65,6 +66,7 @@ struct Session : CommittedState, SpeculativeSlots {
     std::unique_ptr<SplitHead> split;
     std::unique_ptr<DraftHead> draft_head;
     std::unique_ptr<Lookahead> draft;
+    Baton baton; // queues of the verified token, opened after every stream exists
     top_detail::Best* top_buffer=nullptr;
     // Tool-call arguments are where agent clients re-serialize the model's
     // output (compact JSON). The first [ARGS] of a reply gets a checkpoint so
@@ -112,6 +114,13 @@ struct Session : CommittedState, SpeculativeSlots {
             if (!trace) draft->mtp.work=draft->layer.alloc(tile_rows*3*width);
         }
         if (pipe3) for (int d=0;d<3;++d) stages[d]->ring_init();
+        if (pipe3) {
+            std::array<Baton::Streams,4> streams;
+            for (int d=0;d<4;++d)
+                streams[d]={stages[d]->stream,stages[d]->fork->stream,split->part[d].stream,draft_head->part[d].stream};
+            baton.open(streams);
+        }
+        else if (Baton::mode()!="off") throw std::runtime_error("NEMO_BATON requires Pipe3");
         if(profile!=Profile::Off) configure_depth(m.think);
         if (!split) {
             stages[3]->select();
@@ -138,6 +147,7 @@ struct Session : CommittedState, SpeculativeSlots {
         if (pinned) (void)hipHostFree(pinned);
         if (time_chain && rsn) std::cerr<<"pipe3 restart n="<<rsn<<" x: S0 "<<rs[0]/rsn<<" S1 "<<rs[1]/rsn<<" S2 "<<rs[2]/rsn<<" S3 "<<rs[3]/rsn<<" head "<<rs[4]/rsn<<" total "<<rs[5]/rsn<<'\n';
         if (time_chain && p3n) std::cerr<<"pipe3 steady n="<<p3n<<" A: S3 "<<p3[0]/p3n<<" head "<<p3[1]/p3n<<" | B: S1 "<<p3[2]/p3n<<" S2 "<<p3[3]/p3n<<" | C: draft "<<p3[4]/p3n<<" S0 "<<p3[5]/p3n<<" | total "<<p3[6]/p3n<<'\n';
+        if (time_chain && baton.on) std::cerr<<"baton stages="<<baton.early<<" late="<<baton.late<<" heads="<<baton.heads<<" late="<<baton.head_late<<'\n';
     }
     // Copy drafts at long context: the most recent continuation of the last
     // 12 tokens (context + id + B's draft) replaces the steady chained MTP

@@ -1,4 +1,5 @@
 #pragma once
+#include "chain.hpp"
 // Resolve the in-flight GDP banks and stage-0 DSA row before launching
 // anything new. On miss, restart at stage 1 only if the sibling won.
 inline void Session::resolve(int pos, bool hit, bool recover) {
@@ -49,6 +50,31 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
                         staged,!d && graft && !staged ? &path : nullptr);
         if (spec) stages[d]->settle();
     };
+    // Queue one stage of the verified token behind its predecessor's event.
+    // Only a winning sibling's S0 output arrives through the ordinary edge.
+    auto pass=[&](int d,const unsigned char* staged=nullptr) {
+        auto& stage=*stages[d];
+        const bool sibling_edge=d==1 && recover;
+        float* input=!d ? nullptr : sibling_edge ? slot_edge(0,pos) : baton.edge(d-1);
+        engram::Context path=prefix;
+        if (!stage.clean()) throw std::runtime_error("verified token over speculative banks");
+        stage.select();
+        if (d && !sibling_edge) baton.follow(d-1,stage.stream);
+        if (d==2) stage.range(pos,input,baton.edge(2),0,int(stage.blocks.size()),false,baton.landed[2]);
+        else stage.step(&id,pos,1,input,baton.edge(d),true,parent,staged,
+                        !d && graft && !staged ? &path : nullptr,baton.landed[d]);
+        if (time_chain && d && !sibling_edge && baton.gate[d]) { ++baton.early; baton.late+=baton.reached(d-1); }
+    };
+    // The head's last receipt implies that S3 landed. Only then publish its
+    // hidden row for commit and the next draft.
+    auto finish=[&](auto drafted) {
+        baton.quiet(drafted);
+        if (time_chain) { ++baton.heads; baton.head_late+=baton.reached(3); }
+        const int winner=split->project_host(baton.edge(3),host,&baton);
+        baton.settle(3);
+        std::copy_n(baton.edge(3),width,previous+width);
+        return winner;
+    };
     const bool speculate=pos+2<ctx;
     bool do_check=false;
     // The same stream pair is occupied by A during an unmasked Engram restart.
@@ -60,12 +86,14 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
         const auto t0=Clock::now();
         auto since=[&]{ return std::chrono::duration<double,std::milli>(Clock::now()-t0).count(); };
         double tb1=0,tb2=0,tc1=0,tc2=0,ta1=0,ta2=0;
+        std::atomic<bool> picked{false}; // C is off the head shards, also when it fails
         auto b_task=std::async(std::launch::async,[&] {
             run(1,next,pos+1,true); tb1=since();
             stages[2]->range(pos+1,slot_edge(1,pos+1),nullptr,0,split2(),true);
             tb2=since();
         });
         auto c_task=std::async(std::launch::async,[&] {
+            struct Guard { std::atomic<bool>& flag; ~Guard() { flag=true; } } guard{picked};
             // Only the real pair at row pos-1 survives. The next cycle
             // writes row pos with the verified pair on either hit or miss.
             int g=ac_copy(id,next);
@@ -88,6 +116,7 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
                             u.read_history=u.history;u.read_matrix=u.matrix;
                         }
                         tc1=since();
+                        picked=true;
                         auto path=prefix;
                         if (graft) graft->push(path,id); // sibling, not child of next
                         stages[0]->step(&alt,pos+1,1,nullptr,slot_edge(0,pos+2),true,0,nullptr,graft?&path:nullptr);
@@ -105,14 +134,22 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
                 draft->append(previous,&id,pos-1,1); // also fences the stream
             }
             tc1=since();
+            picked=true;
             run(0,g,pos+2,true,next); tc2=since();
             return g;
         });
         std::exception_ptr failure;
         try {
-            stages[2]->range(pos,nullptr,slot_edge(2,pos),split2(),int(stages[2]->blocks.size()),false);
-            run(3,id,pos,false); ta1=since();
-            projected=split->project_host(previous+width,host); ta2=since();
+            if (baton.on) {
+                stages[2]->range(pos,nullptr,baton.edge(2),split2(),int(stages[2]->blocks.size()),false,baton.landed[2]);
+                if (!baton.gate[3]) baton.settle(2);
+                pass(3); ta1=since(); // completely queued, not finished
+                projected=finish([&]{return picked.load();}); ta2=since();
+            } else {
+                stages[2]->range(pos,nullptr,slot_edge(2,pos),split2(),int(stages[2]->blocks.size()),false);
+                run(3,id,pos,false); ta1=since();
+                projected=split->project_host(previous+width,host); ta2=since();
+            }
         } catch (...) { failure=std::current_exception(); }
         try { b_task.get(); } catch (...) { if (!failure) failure=std::current_exception(); }
         int g=-1;
@@ -139,6 +176,18 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
     // With no disk lookups in a masked segment, use the normal restart
     // schedule. Each path still derives its own validity, even across a close.
     const bool overlap_reads=graft && !prefix.masked;
+    const auto r0=std::chrono::steady_clock::now();
+    auto rms=[&]{ return std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-r0).count(); };
+    // Both drafts need S0 first unless they overlap A's disk read or follow a
+    // sibling. Queue it before paying for their threads.
+    const bool ahead=baton.on && !recover && !overlap_reads;
+    if (ahead) {
+        try { pass(0); } catch (...) { discard(); throw; }
+    }
+    bool queued=recover || ahead, picked=false;
+    // A paired draft borrows stage 0's stream: once A is queued there, the
+    // stream itself orders the draft behind it.
+    const bool behind=baton.on && draft->paired();
     std::mutex lock;
     std::condition_variable changed;
     int done=int(recover), b_done=0;
@@ -166,7 +215,7 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
         try {
             // With Engram, overlap the restart projection with A's disk read.
             // Single-token MTP has private buffers; no batch workspace is used.
-            if (!overlap_reads && !wait([&]{return done>0;})) return;
+            if (!overlap_reads && !wait([&]{return behind ? queued : done>0;})) return;
             // Restart picks run on GPUs 0 and 3, off the target token's path.
             draft_head->restart=true;
             draft_head->pair=hint_b>=0;
@@ -203,6 +252,7 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
                 draft_head->pair=false;
                 do_check=need_gap && draft_head->gap<cutoff;
             }
+            mark([&]{ picked=true; });
             const unsigned char* rows=nullptr;
             if (overlap_reads) {
                 if (!wait([&]{return b_read;})) return -1;
@@ -219,22 +269,41 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
     try { c_task=std::async(std::launch::async,chain); }
     catch (...) { mark([&]{ failed=true; }); throw; }
     std::exception_ptr failure;
-    const auto r0=std::chrono::steady_clock::now();
-    auto rms=[&]{ return std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-r0).count(); };
     double rt[6]={};
     try {
-        for (int d=int(recover);d<4;++d) {
-            if (d==2) stages[2]->range(pos,slot_edge(1,pos),slot_edge(2,pos),0,int(stages[2]->blocks.size()),false);
-            else if (!d && overlap_reads) {
-                const auto* rows=fetch(pos,id);
-                mark([&]{a_read=true;});
-                run(0,id,pos,false,-1,rows);
-            } else run(d,id,pos,false);
-            rt[d]=rms();
-            mark([&]{ done=d+1; });
+        if (baton.on) {
+            const int first=int(recover);
+            if (!ahead) {
+                const unsigned char* rows=nullptr;
+                if (!first) {
+                    rows=fetch(pos,id);
+                    mark([&]{a_read=true;});
+                }
+                pass(first,rows);
+                mark([&]{ queued=true; });
+            }
+            // Followers still see a stage only after its GPU finished it.
+            relay_stages(first,4,[&](int d){return baton.gate[d];},[&](int d){pass(d);},[&](int d) {
+                baton.settle(d);
+                rt[d]=rms();
+                mark([&]{ done=d+1; });
+            });
+            projected=finish([&]{ std::lock_guard<std::mutex> g(lock); return failed || picked; });
+            rt[3]=rt[4]=rms(); // no separate host fence between S3 and the head
+        } else {
+            for (int d=int(recover);d<4;++d) {
+                if (d==2) stages[2]->range(pos,slot_edge(1,pos),slot_edge(2,pos),0,int(stages[2]->blocks.size()),false);
+                else if (!d && overlap_reads) {
+                    const auto* rows=fetch(pos,id);
+                    mark([&]{a_read=true;});
+                    run(0,id,pos,false,-1,rows);
+                } else run(d,id,pos,false);
+                rt[d]=rms();
+                mark([&]{ done=d+1; });
+            }
+            projected=split->project_host(previous+width,host);
+            rt[4]=rms();
         }
-        projected=split->project_host(previous+width,host);
-        rt[4]=rms();
     } catch (...) { failure=std::current_exception(); mark([&]{ failed=true; }); }
     try { b_task.get(); } catch (...) { if (!failure) failure=std::current_exception(); }
     int g=-1;
