@@ -290,9 +290,18 @@ MxBank load_planes(Layer& l, const char* name) {
     return bank;
 }
 
-// mx_single::project_rows with plane exponents, for 1..63 tokens (grid.z).
-// Same tiles, LDS staging, per-lane block order and reductions.
-template<bool Up>
+// Keep the extraction narrow: v_bfe_u32 + v_lshl_add_u32 instead of
+// shift, shift, mask and add. Same two bits of the same H5MX1 row.
+__device__ __forceinline__ float row_delta(unsigned base,unsigned q,unsigned shift) {
+    unsigned delta;
+    asm("v_bfe_u32 %0, %1, %2, 2" : "=v"(delta) : "v"(q), "v"(shift));
+    return __uint_as_float(base+(delta<<23));
+}
+
+// D19 single-row Up: test wave-local reads of the 1632-byte panel vs
+// staging it as one linear vector copy. Both keep the paired reduction,
+// the source layout and the separate Down pack. Mode 0 is stock.
+template<bool Up, int Mode=0>
 __global__ void project_planes(const Words* __restrict__ bank, const unsigned char* __restrict__ raw,
                                const int* __restrict__ ids, const Packed* __restrict__ packed,
                                float* __restrict__ y, unsigned bias) {
@@ -300,6 +309,8 @@ __global__ void project_planes(const Words* __restrict__ bank, const unsigned ch
     constexpr int rows = Up ? hidden : latent, blocks = (Up ? latent : hidden)/32;
     constexpr int lanes = Up ? 8 : 64, steps = blocks/lanes;
     using Panel = ActivationRow<blocks>;
+    static_assert(!Mode || Up);
+    constexpr bool Direct=Mode==1, Flat=Mode==2;
     __shared__ Panel panel;
     const int t = threadIdx.x, k = blockIdx.z*picks + blockIdx.y;
     const int lane = t % lanes, row = blockIdx.x*tile + 2*(t / lanes);
@@ -310,48 +321,69 @@ __global__ void project_planes(const Words* __restrict__ bank, const unsigned ch
     Words first, second;
     float activation_scale;
     const int plane = t/blocks, col = t%blocks;
-    if constexpr (Up) {
+    constexpr int vectors=sizeof(Panel)/sizeof(Words);
+    if constexpr (Flat) {
+        static_assert(vectors==102 && sizeof(Panel)==vectors*sizeof(Words));
+        if (t<vectors) __builtin_memcpy(&first,reinterpret_cast<const unsigned char*>(&src)+16*t,16);
+    } else if constexpr (Up && !Direct) {
         static_assert(threads >= 4*blocks);
         if (t < 4*blocks) first = src.digit[plane][col];
-    } else {
+    } else if constexpr (!Up) {
         static_assert(threads == 2*blocks);
         first = src.digit[plane][col];
         second = src.digit[plane+2][col];
     }
-    if (t < blocks) activation_scale = src.scale[t];
+    if constexpr (!Mode) { if (t < blocks) activation_scale = src.scale[t]; }
 
     // The planes share the HBM latency of the payload; issue them first.
     const int expert = uniform_load(ids + k);
     const auto planes = wave_planes<Up>(bank, expert*mx_planes::Shape<Up>::waves + wave);
     const int base = (expert*rows + row)*blocks + lane;
+    // All six 16-byte payloads fit one pointer + constant instruction offsets.
+    const Words* stripe=bank+unsigned(base);
     Words w[steps][2];
 #pragma unroll
     for (int j = 0; j < steps; ++j)
 #pragma unroll
-        for (int r = 0; r < 2; ++r) w[j][r] = bank[base + r*blocks + j*lanes];
+        for (int r = 0; r < 2; ++r) w[j][r] = Mode ? stripe[r*blocks + j*lanes] : bank[base + r*blocks + j*lanes];
     __builtin_amdgcn_sched_barrier(0);
-    if (t < 4*blocks) panel.digit[plane][col] = first;
-    if constexpr (!Up) panel.digit[plane+2][col] = second;
-    if (t < blocks) panel.scale[t] = activation_scale;
+    if constexpr (Flat) {
+        if (t<vectors) __builtin_memcpy(reinterpret_cast<unsigned char*>(&panel)+16*t,&first,16);
+    } else if constexpr (!Direct) {
+        if (t < 4*blocks) panel.digit[plane][col] = first;
+        if constexpr (!Up) panel.digit[plane+2][col] = second;
+        if (t < blocks) panel.scale[t] = activation_scale;
+    }
     __builtin_amdgcn_sched_barrier(0);
     // The barrier drains scalar loads anyway (shared LDS/SMEM counter).
     // Resolve here so that an escape load overlaps it and the payload.
     float scale[steps][2];
-    wave_scales<Up>(planes, raw, t % 64, bias, scale);
-    __syncthreads();
+    if constexpr (Mode) {
+#pragma unroll
+        for(int r=0;r<2;++r) {
+            unsigned a=planes.rows[2*r], b=planes.rows[2*r+1], e=b&0x7f800000u;
+            scale[0][r]=row_delta(e,a,4*lane);
+            scale[1][r]=row_delta(e,a,4*lane+2);
+            scale[2][r]=row_delta(e,b,2*lane);
+        }
+    } else wave_scales<Up>(planes, raw, t % 64, bias, scale);
+    if constexpr (!Direct) __syncthreads();
     float v[2] = {};
 #pragma unroll
     for (int j = 0; j < steps; ++j) {
         const int b = lane + j*lanes;
         Words digit[4];
 #pragma unroll
-        for (int p = 0; p < 4; ++p) digit[p] = panel.digit[p][b];
-        const float factor = panel.scale[b];
+        for (int p = 0; p < 4; ++p) digit[p] = Direct ? src.digit[p][b] : panel.digit[p][b];
+        const float factor = Direct ? src.scale[b] : panel.scale[b];
         int hi[2] = {}, lo[2] = {};
 #pragma unroll
         for (int q = 0; q < 8; ++q) {
 #pragma unroll
             for (int r = 0; r < 2; ++r) {
+                // Bound live decoded weights to a half-block. This is a
+                // compiler scheduling boundary, not a workgroup barrier.
+                if constexpr (Mode) if (!r && !(q%4)) __builtin_amdgcn_sched_barrier(0);
                 const unsigned a = mx_single::unpack(w[j][r][q&3] >> (q >= 4 ? 4 : 0));
                 hi[r] = __builtin_amdgcn_sdot4(a, digit[q/4][q&3], hi[r], false);
                 lo[r] = __builtin_amdgcn_sdot4(a, digit[2+q/4][q&3], lo[r], false);
@@ -362,7 +394,7 @@ __global__ void project_planes(const Words* __restrict__ bank, const unsigned ch
             const float dot = float(hi[r]*254 + lo[r]) * factor;
             v[r] += scale[j][r] * (0.5f * dot);
         }
-        if (j+1 < steps) __builtin_amdgcn_sched_barrier(0);
+        if (!Direct && j+1 < steps) __builtin_amdgcn_sched_barrier(0);
     }
 #pragma unroll
     for (int r = 0; r < 2; ++r) v[r] = mx_single::reduce<lanes>(v[r]);
@@ -372,10 +404,28 @@ __global__ void project_planes(const Words* __restrict__ bank, const unsigned ch
     }
 }
 
+inline int mx2_mode() {
+    static const int mode=[] {
+        const char* p=std::getenv("NEMO_D19_MX2");
+        if (!p || !std::strcmp(p,"0")) return 0;
+        if (!std::strcmp(p,"1")) return 1;
+        if (!std::strcmp(p,"2")) return 2;
+        throw std::runtime_error("invalid NEMO_D19_MX2");
+    }();
+    return mode;
+}
+
 template<bool Up>
 void launch_planes(const MxBank& w, const int* ids, const Packed* p, float* y, int n, hipStream_t s) {
     constexpr int threads = mx_single::threads<Up>, tile = mx_single::tile<Up>;
     constexpr int tiles = (Up ? hidden : latent) / tile;
+    if constexpr (Up) {
+        if (n==1 && mx2_mode()) {
+            auto kernel=mx2_mode()==1 ? project_planes<true,1> : project_planes<true,2>;
+            kernel<<<dim3(tiles,picks),threads,0,s>>>(static_cast<const Words*>(w.data),w.raw,ids,p,y,w.bias);
+            return;
+        }
+    }
     project_planes<Up><<<dim3(tiles, picks, n), threads, 0, s>>>(
         static_cast<const Words*>(w.data), w.raw, ids, p, y, w.bias);
 }
