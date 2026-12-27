@@ -71,6 +71,28 @@ int main() {
         assert(joined==reference && std::is_sorted(joined.begin(),joined.begin()+rows));
         std::sort(joined.begin(),joined.end());
         assert(joined==x);
+        auto extra=layout;
+        auto priority=transit(extra);
+        for (int j=0;j<4;++j) {
+            const auto& original=layout[j].tokens;
+            assert(std::equal(original.begin(),original.end(),extra[j].tokens.begin()));
+        }
+        std::vector<int> scored;
+        auto add=[&](int device,int offset,int size) {
+            const auto& plane=extra[device].tokens;
+            if (offset<0) offset+=int(plane.size());
+            assert(offset>=0 && offset%2==0 && offset+size<=int(plane.size()));
+            scored.insert(scored.end(),plane.begin()+offset,plane.begin()+offset+size);
+        };
+        add(0,0,16384);
+        add(2,-16384,16384);
+        add(3,0,16384);
+        add(1,0,32768);
+        add(1,-32768,32768);
+        add(2,0,16384);
+        assert(scored==priority);
+        std::sort(scored.begin(),scored.end());
+        assert(scored==x);
         c.insert(c.end(),x.begin(),x.end());
         std::sort(c.begin(),c.end());
         for (int i=0;i<n;++i) assert(c[i]==i);

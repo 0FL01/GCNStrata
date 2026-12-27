@@ -118,6 +118,26 @@ inline std::vector<uint16_t> fold_restart(int n,std::array<Bank,4>& banks) {
         order[j]=uint16_t(std::lower_bound(sorted.begin(),sorted.end(),physical[j])-sorted.begin());
     return order;
 }
+// Transit uses the low Q0 IDs and the leading Q3 spill as its first draw.
+// Extend only GPU 1 and 2, after all ordinary offsets have been fixed.
+// Physical receipt order: 0a,0b,3a | 1a,1b,2b,3b,2a | original cold.
+inline std::vector<int> transit(std::array<Bank,4>& banks) {
+    constexpr int stripe=16384;
+    std::vector<int> order;
+    for (int half:{0,1,6,2,3,5,7,4}) {
+        const auto& v=banks[half/2].tokens;
+        if (v.size()<2*stripe || v.size()%2) throw std::runtime_error("invalid transit plane");
+        auto first=v.begin()+(half%2)*stripe;
+        order.insert(order.end(),first,first+stripe);
+    }
+    auto append=[&](int device,int first,int end) {
+        auto& v=banks[device].tokens;
+        v.insert(v.end(),order.begin()+first*stripe,order.begin()+end*stripe);
+    };
+    append(1,5,7); // second operand of joined<false>
+    append(2,1,2);
+    return order;
+}
 // A restart can only narrow from a certified, already masked prefix.
 // A positive Engram control exits the mask. Never re-open it within B/C.
 enum class Pick { steady, full, masked };

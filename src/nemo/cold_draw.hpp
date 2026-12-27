@@ -28,6 +28,28 @@ int draw(Best* items,int n,uint64_t seed) {
     return items[std::min(n-1,int(std::upper_bound(cdf,cdf+n,target)-cdf))].id;
 }
 
+// A prefix of Transit receipts covers disjoint whole tiles. Rebuild at
+// each horizon: a later peak can move the floor, never lower it. The last
+// rank of each tile is a bound only, not a known complete set of ties.
+template<int Keep,class Best>
+int unpack(const Best* receipt,int entries,const int* ids,double floor,Best* items,int capacity) {
+    float peak=-__builtin_inff();
+    for (int i=0;i<entries;i+=Keep) {
+        if (receipt[i].id<0) return -1;
+        peak=std::max(peak,receipt[i].score);
+    }
+    int n=0;
+    for (int i=0;i<entries;i+=Keep) {
+        if (double(receipt[i].score)-peak<floor) continue;
+        if (double(receipt[i+Keep-1].score)-peak>=floor) return -1;
+        for (int j=0;j<Keep-1 && double(receipt[i+j].score)-peak>=floor;++j) {
+            if (n>=capacity) return -1;
+            items[n++]={receipt[i+j].score,ids[receipt[i+j].id]};
+        }
+    }
+    return n;
+}
+
 struct Verdict {
     int id=-1;        // exact draw, or -1 when only a full projection can tell
     bool clear=false; // no cold logit reaches the floor

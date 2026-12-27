@@ -28,6 +28,16 @@ struct ColdHead {
     float* scores=nullptr;
     Best *picks=nullptr, *receipt=nullptr;
     hipEvent_t received=nullptr; // GPU 3 delivered its hot shortlist
+    // Transit: GPU0 is free after 16K rows (restart S0), GPU2 after
+    // 16K+16K (hit S2), GPU3 after 16K+128K. GPU1 pays 64K before
+    // B's stage 1 on hits; on misses it has the whole of S0 to spare.
+    static constexpr int stripe=hot/2, fast_count=stripe/128*keep;
+    static constexpr int fast=3*fast_count, middle=fast+5*stripe/256*keep;
+    static_assert(stripe==16384 && 4*stripe==SplitHead::rows && 8*stripe==rows);
+    hipEvent_t release[3]={}; // 1 consumed hidden, 2 delivered first stripe
+    std::vector<unsigned char> early;
+    bool pending=false;
+    long guarded=0, changed=0;
     Best items[topk_detail::capacity];
     int n=0;
     long drawn=0, clear=0, merged=0, dense=0, rejected=0, repaired=0, waits=0;
@@ -39,19 +49,117 @@ struct ColdHead {
         stage.select();
         scores=stage.global.alloc(rows);
         picks=static_cast<Best*>(stage.global.reserve(entries*sizeof(Best)));
-        HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&receipt),entries*sizeof(Best),hipHostMallocPortable));
+        const bool transit=!split.transit_order.empty();
+        HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&receipt),(entries+(transit ? middle : 0))*sizeof(Best),hipHostMallocPortable));
         HIP_OK(hipEventCreateWithFlags(&received,hipEventDisableTiming));
+        if (transit) {
+            early.resize(vocab);
+            for (int i=0;i<3*stripe;++i) early[split.transit_order[i]]=1;
+            for (int d:{1,2}) {
+                HIP_OK(hipSetDevice(d));
+                HIP_OK(hipEventCreateWithFlags(&release[d],hipEventDisableTiming));
+            }
+            stage.select();
+            std::cerr<<"mi50 transit fast=49152 middle=81920 cold=131072\n";
+        }
     }
     ColdHead(const ColdHead&)=delete;
     ~ColdHead() {
+        if (!early.empty()) for (int d=0;d<3;++d) {
+            (void)hipSetDevice(d);
+            (void)hipStreamSynchronize(split.part[d].stream);
+            if (release[d]) (void)hipEventDestroy(release[d]);
+        }
         (void)hipSetDevice(owner);
         (void)hipStreamSynchronize(split.part[owner].stream);
         if (received) (void)hipEventDestroy(received);
         if (receipt) (void)hipHostFree(receipt);
     }
     void report() const {
+        if (!early.empty()) std::cerr<<"head_transit guarded="<<guarded<<" middle_changed="<<changed<<'\n';
         std::cerr<<"head_defer drawn="<<drawn<<" clear="<<clear<<" merged="<<merged<<" dense="<<dense
                  <<" rejected="<<rejected<<" repaired="<<repaired<<" wait_ms="<<wait_ms/std::max(1l,waits)<<'\n';
+    }
+    // Keep cold at receipt[0:entries]. Middle results trail fast in
+    // physical order, never alias the host sampler or a later full pass.
+    template<int Tile>
+    void collect(int d,int base,int rows_here,int offset) {
+        auto& p=split.part[d];
+        static_assert(Tile==128 || Tile==256);
+        const int size=rows_here/Tile*keep;
+        topk_detail::shortlist<keep,false,Tile><<<rows_here/(4*Tile),256,0,p.stream>>>(p.scores,p.picks,base);
+        HIP_OK(hipGetLastError());
+        HIP_OK(hipMemcpyAsync(receipt+entries+offset,p.picks,size*sizeof(Best),hipMemcpyDeviceToHost,p.stream));
+    }
+    int transit_project(const float* hidden,const Baton& baton) {
+        auto start=[&](int d) {
+            HIP_OK(hipSetDevice(d));
+            auto& p=split.part[d];
+            baton.follow(3,p.stream);
+            move_rows(p.input,hidden,width,hipMemcpyHostToDevice,p.stream);
+            if (d==1) {
+                HIP_OK(hipEventRecord(release[1],p.stream));
+                lex_detail::joined<false><<<SplitHead::rows/16,256,0,p.stream>>>(p.hot,split.transit1,
+                    reinterpret_cast<const plane_detail::Inputs*>(p.input),p.scores);
+            } else (d==2 ? split.transit2 : p.hot).run(p.input,p.scores,stripe,p.stream);
+            HIP_OK(hipGetLastError());
+        };
+        bool all=true;
+        for (int d:{1,2,3,0}) {
+            if (baton.shard[d]) start(d);
+            else all=false;
+        }
+        if (!all) {
+            baton.settle(3);
+            for (int d:{1,2,3,0}) if (!baton.shard[d]) start(d);
+        }
+        for (int d:{0,2,3}) {
+            HIP_OK(hipSetDevice(d));
+            int k=d ? d-1 : 0;
+            collect<128>(d,k*stripe,stripe,k*fast_count);
+            if (d) HIP_OK(hipEventRecord(d==2 ? release[2] : received,split.part[d].stream));
+        }
+        // Both readers are ordered after their hot DMA. GPU2 may reuse
+        // its scores and picks immediately; no fast retry needs them.
+        queue_cold();
+        HIP_OK(hipSetDevice(2));
+        auto& q=split.part[2];
+        q.hot.run(q.input,q.scores,stripe,q.stream);
+        HIP_OK(hipGetLastError());
+        collect<256>(2,7*stripe,stripe,fast+4*stripe/256*keep);
+        HIP_OK(hipSetDevice(1));
+        collect<256>(1,3*stripe,4*stripe,fast);
+        for (int d=0;d<4;++d) {
+            HIP_OK(hipSetDevice(d));
+            if (!d) HIP_OK(hipStreamSynchronize(split.part[d].stream));
+            else HIP_OK(hipEventSynchronize(d==owner ? received : release[d]));
+        }
+        const auto* top=receipt+entries;
+        for (int i=0;i<fast;i+=keep) {
+            const auto* b=receipt+entries+i;
+            if (b->id<0) return -1;
+            if (b->score>top->score) top=b;
+        }
+        return split.transit_order[top->id];
+    }
+    int unpack(int size) {
+        return cold_draw::unpack<keep>(receipt+entries,size,split.transit_order.data(),
+                                      std::log(min_p),items,topk_detail::capacity);
+    }
+    void finish_middle() {
+        for (int d:{1,2}) {
+            HIP_OK(hipSetDevice(d));
+            HIP_OK(hipStreamSynchronize(split.part[d].stream));
+        }
+        pending=false;
+        n=unpack(middle);
+    }
+    void queue_cold() {
+        auto& p=split.part[owner];
+        split.cold.run(p.input,scores,rows,p.stream);
+        topk_detail::shortlist<keep,false><<<rows/(4*topk_detail::tile),256,0,p.stream>>>(scores,picks,0);
+        HIP_OK(hipGetLastError());
+        HIP_OK(hipMemcpyAsync(receipt,picks,entries*sizeof(Best),hipMemcpyDeviceToHost,p.stream));
     }
     // Same contract as SplitHead::project_host with a baton: hidden is its
     // coherent row and S3 may still be running. Leaves split.partial set.
@@ -60,6 +168,7 @@ struct ColdHead {
         split.ranked=split.current=false;
         split.margin=-1;
         split.partial=true;
+        if (!early.empty()) return transit_project(hidden,baton);
         auto start=[&](int d) {
             HIP_OK(hipSetDevice(d));
             auto& p=split.part[d];
@@ -89,10 +198,7 @@ struct ColdHead {
         // except to compact a crowded hot shard.
         auto& p=split.part[owner];
         HIP_OK(hipEventRecord(received,p.stream));
-        split.cold.run(p.input,scores,rows,p.stream);
-        topk_detail::shortlist<keep,false><<<rows/(4*topk_detail::tile),256,0,p.stream>>>(scores,picks,0);
-        HIP_OK(hipGetLastError());
-        HIP_OK(hipMemcpyAsync(receipt,picks,entries*sizeof(Best),hipMemcpyDeviceToHost,p.stream));
+        queue_cold();
         for (int d=0;d<4;++d) {
             HIP_OK(hipSetDevice(d));
             if (d==owner) HIP_OK(hipEventSynchronize(received));
@@ -106,7 +212,21 @@ struct ColdHead {
         return split.draft_order[top->id];
     }
     // Draw from the hot half only. Negative: use the full projection.
-    int draw(Best* host, uint64_t seed) {
+    int draw(Best* host,uint64_t seed,int proposal) {
+        if (!early.empty()) {
+            pending=true;
+            n=unpack(fast);
+            // A missing primary risks a false miss and a complete S0
+            // replay. Buy the middle verdict first in that case, or when
+            // a crowded fast tile cannot prove the provisional CDF.
+            if (n<1 || (proposal>=0 && !early[proposal])) {
+                ++guarded;
+                finish_middle();
+            }
+            const int id=cold_draw::draw(items,n,seed);
+            if (id>=0) ++drawn;
+            return id;
+        }
         float peak=host[0].score;
         for (int i=0;i<4*count;i+=keep) peak=std::max(peak,host[i].score);
         n=topk_detail::survivors(split.shards(),host,peak,std::log(min_p),items,hot);
@@ -118,11 +238,17 @@ struct ColdHead {
     // Wait for the cold half. Negative: use the full projection.
     int certify(int id, uint64_t seed) {
         const auto t0=std::chrono::steady_clock::now();
+        int provisional=id;
+        if (pending) {
+            finish_middle();
+            provisional=cold_draw::draw(items,n,seed);
+            changed+=provisional>=0 && provisional!=id;
+        }
         HIP_OK(hipSetDevice(owner));
         HIP_OK(hipStreamSynchronize(split.part[owner].stream));
         wait_ms+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-t0).count();
         ++waits;
-        const auto v=cold_draw::settle<keep>(items,n,id,receipt,entries,split.cold_order.data(),std::log(min_p),seed);
+        const auto v=cold_draw::settle<keep>(items,n,provisional,receipt,entries,split.cold_order.data(),std::log(min_p),seed);
         ++(v.clear ? clear : v.id>=0 ? merged : dense);
         return v.id;
     }
