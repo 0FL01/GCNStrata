@@ -33,6 +33,7 @@ inline void activated_up(const void* w, const float* x, float* h, int in, int ou
     HIP_OK(hipGetLastError());
 }
 
+#include "ffn_panel.hpp"
 #include "gate.hpp"
 
 // Router rows are BF16-exact in the GGUF (low 16 bits zero); storing the high
@@ -573,6 +574,7 @@ static_assert(sizeof(BatchScratch) <= scratch_words * sizeof(float));
 } // namespace moe_detail
 
 struct Dense {
+    const bool panel = mi50_plan() && !std::getenv("NEMO_D18_FLOAT_DENSE");
     const void *up, *down;
     float *h, *batch_h;
     explicit Dense(Layer& l) : up(l.get("ffn_up.weight")), down(l.get("ffn_down.weight")),
@@ -589,6 +591,7 @@ struct Dense {
 
     void run(const float* normalized_ffn, float* y, hipStream_t s) {
         using namespace moe_detail;
+        if (panel) return panel_ffn<dense>(up, down, normalized_ffn, h, y, s);
         activated_up(up, normalized_ffn, h, embed, dense, s);
         q8(down, h, y, dense, embed, s);
     }
@@ -621,7 +624,8 @@ struct MoE {
     moe_detail::Packed* packed = nullptr;
     moe_detail::BatchScratch* scratch;
 
-    explicit MoE(Layer& l) {
+    const bool panel;
+    explicit MoE(Layer& l) : panel(mi50_plan() && l.prefix != "mtp." && !std::getenv("NEMO_D18_FLOAT_SHARED")) {
         using namespace moe_detail;
         scratch = reinterpret_cast<BatchScratch*>(l.workspace(sizeof(BatchScratch)/sizeof(float)));
         gate = load_gate(l, gate_bf16);
@@ -702,8 +706,11 @@ struct MoE {
     // residual update (same float add as add_route). The stream still joins.
     void finish(const float* normalized_ffn, float* y, hipStream_t s, hipEvent_t ready=nullptr, bool add=true) {
         using namespace moe_detail;
-        activated_up(shared_up, normalized_ffn, shared_h, embed, hidden, s);
-        q8(shared_down, shared_h, y, hidden, embed, s);
+        if (panel) panel_ffn<hidden>(shared_up, shared_down, normalized_ffn, shared_h, y, s);
+        else {
+            activated_up(shared_up, normalized_ffn, shared_h, embed, hidden, s);
+            q8(shared_down, shared_h, y, hidden, embed, s);
+        }
         if (ready) HIP_OK(hipStreamWaitEvent(s,ready,0));
         if (!add) return;
         add_route<<<embed/256, 256, 0, s>>>(routed, y);
