@@ -299,42 +299,7 @@ __device__ __forceinline__ unsigned scan(unsigned x, unsigned* tmp) {
     return x;
 }
 
-// Single decode query. Stage the 2 KiB Q panel once per block rather than
-// reloading it for each octet. Preserve score's lane and FMA order exactly.
-__global__ __launch_bounds__(128) void score_long(const float* __restrict__ index,
-        const float* __restrict__ q, const float* __restrict__ weights,
-        unsigned* __restrict__ keys, unsigned* hist, int n) {
-    using Q4 = float __attribute__((ext_vector_type(4)));
-    __shared__ Q4 panel[128];
-    const int t = threadIdx.x, lane = t & 7, row = blockIdx.x * 16 + t/8;
-    __builtin_memcpy(panel+t, q+t*4, sizeof(Q4));
-    if (blockIdx.x < 8) hist[blockIdx.x*128+t] = 0;
-    H4 packed[4];
-    const float* k = index + (row < n ? row : n-1)*index_stride;
-#pragma unroll
-    for (int i=0; i<4; ++i) packed[i] = load4(k + (lane+8*i)*2*pair_slots);
-    __syncthreads();
-    float dot[ih] = {};
-#pragma unroll
-    for (int i=0; i<4; ++i) {
-        const Q4 v = __builtin_convertvector(packed[i], Q4);
-#pragma unroll
-        for (int h=0; h<ih; ++h) {
-            const Q4 a = panel[h*32+lane+8*i];
-#pragma unroll
-            for (int j=0; j<4; ++j) dot[h] += a[j]*v[j];
-        }
-    }
-    float s = 0;
-#pragma unroll
-    for (int h=0; h<ih; ++h)
-        s += fmaxf(sum_octet_leader(dot[h]), 0.f) * (weights[h]*0.04419417382415922f);
-    if (!lane && row < n) {
-        unsigned u = __float_as_uint(s);
-        if ((u << 1) == 0) u = 0;
-        keys[row] = u ^ ((u >> 31) ? ~0u : 0x80000000u);
-    }
-}
+#include "dsa_stream_select.hpp"
 
 // The previous pass left a single global histogram. Every CTA independently
 // resolves its digit, avoiding both a separate reduction launch and any
@@ -743,7 +708,7 @@ struct BasicDSA {
     const void *wq, *wk, *wv, *wo, *wiq, *wik, *wiw;
     const float *qn, *qb, *kn, *kb;
     float *q, *kv, *o, *qin, *iq, *ik, *iw, *cache, *index, *partial;
-    unsigned *keys, *hist, *state;
+    unsigned *keys, *hist, *state, *stream_bins;
     int* selected;
     float* work;
     static constexpr size_t work_slots = scratch_words;
@@ -781,7 +746,10 @@ struct BasicDSA {
         partial = compressed ? l.workspace(words) : l.alloc(words);
         keys = reinterpret_cast<unsigned*>(partial + parts);
         hist = keys + l.ctx;
-        state = reinterpret_cast<unsigned*>(l.alloc(2));
+        // Unlike the stage workspace, the counters must stay clear between
+        // calls. Layer::alloc zeroes them initially; emit resets every bin.
+        stream_bins = reinterpret_cast<unsigned*>(l.alloc(stream_select::bins+2));
+        state = stream_bins+stream_select::bins;
         selected = reinterpret_cast<int*>(l.alloc(top));
     }
 
@@ -800,11 +768,18 @@ struct BasicDSA {
         project_cache<true>(x, pos, s);
     }
 
+    void select_decode(int n, hipStream_t s) {
+        using namespace dsa_detail;
+        if (mi50_plan() && n>=stream_select::min_n && n<=stream_select::max_n) {
+            stream_select::run(index,iq,iw,keys,n,stream_bins,hist,partial,state,selected,s);
+        } else select_rows(index,iq,iw,keys,hist,state,selected,n,1,s);
+    }
+
     void run(const float* x, float* y, int pos, hipStream_t s) {
         using namespace dsa_detail;
         project_cache<false>(x, pos, s);
         const int n = pos + 1;
-        if (n > top) select_rows(index, iq, iw, keys, hist, state, selected, n, 1, s);
+        if (n > top) select_decode(n,s);
         attention(y, n, s);
     }
 
@@ -822,7 +797,7 @@ struct BasicDSA {
         using namespace dsa_detail;
         index_front<<<front_blocks,512,0,s>>>(wik, wiq, wiw, x, qn, qb, kn, kb,
                                               qin, iq, iw, index + pos*index_stride, f.counter);
-        select_rows(index, iq, iw, keys, hist, state, selected, pos+1, 1, s);
+        select_decode(pos+1,s);
         HIP_OK(hipGetLastError());
         HIP_OK(hipStreamWaitEvent(s,f.cached,0));
         attention(y, pos+1, s);
@@ -853,7 +828,7 @@ struct BasicDSA {
         const int last = first + rows - 1;
         const int pitch = score_pitch(last);
         if (decode && rows == 1 && last > 16384) {
-            score_long<<<(last+15)/16,128,0,s>>>(index,iq,iw,keys,hist,last);
+            stream_select::score_long<false><<<(last+15)/16,128,0,s>>>(index,iq,iw,keys,nullptr,hist,last);
             if (last <= 131072) select_long<2>(keys,last,hist,state,selected,s);
             else if (last <= 262144) select_long<4>(keys,last,hist,state,selected,s);
             // scatter_long scans at most 4*64 preceding CTA counts. Each

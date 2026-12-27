@@ -205,6 +205,120 @@ void probe(int first, int dense) {
     }
 }
 
+// Synthetic AB/BA score + ordered selection. No model or capture needed.
+void stream_probe(int n) {
+    Device dev;
+    auto* keys = dev.alloc<unsigned>(n+64);
+    auto* hist = dev.alloc<unsigned>(65536);
+    auto* state = dev.alloc<unsigned>(2);
+    auto* ids = dev.alloc<int>(top);
+    auto* counters = dev.alloc<unsigned>(stream_select::bins);
+    auto* partial = dev.alloc<float>(heads*(top/tile)*stride);
+    HIP_OK(hipMemset(counters,0,stream_select::bins*sizeof(unsigned)));
+    std::mt19937 rng(906+n);
+    auto sample = [&] { return int(rng() >> 8)*0x1p-22f-2.f; };
+    std::vector<Element> k(n*idim);
+    std::vector<float> q(ih*idim), weights(ih);
+    for (auto& x : k) x = sample();
+    for (auto& x : q) x = sample();
+    auto* idx = reinterpret_cast<float*>(dev.upload(k));
+    auto* iq = dev.upload(q);
+    auto* iw = dev.alloc<float>(ih);
+    auto run = [&](bool fused) {
+        if (fused) stream_select::run(idx,iq,iw,keys,n,counters,hist,partial,state,ids,nullptr);
+        else nemo::TargetDSA::select_rows(idx,iq,iw,keys,hist,state,ids,n,1,nullptr);
+    };
+    std::vector<unsigned> stock(n), got(n+64), reset(stream_select::bins);
+    std::vector<int> expected(top), actual(top);
+    unsigned threshold[2]{};
+    for (int kind=0; kind<9; ++kind) {
+        weights = {0.73f,-1.34f,0.27f,-0.019f};
+        if (kind==1) std::fill(weights.begin(),weights.end(),0.f);
+        if (kind>=2) {
+            // Zero with interleaved strict winners, and saturated positive
+            // and negative bins with >64 ties and other scores in the edge.
+            std::fill(q.begin(),q.end(),0.f);
+            q[0] = 1.f;
+            weights = {kind==2 ? 1.f : kind==3 ? 0x1p+18f : -0x1p-18f,0.f,0.f,0.f};
+            for (int i=0; i<n; ++i) k[i*idim] = kind==2 ? float(i%97==0) : float(1+i%5);
+            if (kind>=5) {
+                // Negative central scores, threshold ties crossing the 64-key
+                // register limit, then a completely flat nonzero edge.
+                weights[0]=-1.f;
+                for (int i=0; i<n; ++i) {
+                    const int j=(i*127)%n;
+                    k[i*idim]=kind==8 ? 2 : j<top-32 ? 1 : j<top-32+63+kind-5 ? 2 : 3;
+                }
+            }
+            HIP_OK(hipMemcpy(iq,q.data(),q.size()*sizeof(float),hipMemcpyHostToDevice));
+            HIP_OK(hipMemcpy(idx,k.data(),k.size()*sizeof(Element),hipMemcpyHostToDevice));
+        }
+        HIP_OK(hipMemcpy(iw,weights.data(),ih*sizeof(float),hipMemcpyHostToDevice));
+        unsigned info[4] = {};
+        for (int rep=0; rep<3; ++rep) {
+            const unsigned poison = rep ? 0x55555555u : 0xaaaaaaaau;
+            HIP_OK(hipMemset(keys,poison&255,(n+64)*sizeof(unsigned)));
+            HIP_OK(hipMemset(hist,0xff,65536*sizeof(unsigned)));
+            HIP_OK(hipMemset(ids,0xff,top*sizeof(int)));
+            HIP_OK(hipMemset(state,0xff,2*sizeof(unsigned)));
+            run(rep!=0);
+            HIP_OK(hipGetLastError());
+            HIP_OK(hipMemcpy(got.data(),keys,got.size()*sizeof(unsigned),hipMemcpyDeviceToHost));
+            HIP_OK(hipMemcpy(actual.data(),ids,top*sizeof(int),hipMemcpyDeviceToHost));
+            if (!std::all_of(got.begin()+n,got.end(),[=](unsigned x){return x==poison;}))
+                throw std::runtime_error("score tail overwritten");
+            if (!rep) {
+                std::copy_n(got.begin(),n,stock.begin());
+                std::nth_element(got.begin(),got.begin()+top-1,got.begin()+n,
+                                 [](unsigned a,unsigned b){return a>b;});
+                const unsigned cut = got[top-1];
+                int m = 0;
+                for (int i=0; i<n; ++i) if (stock[i]>cut) expected[m++] = i;
+                threshold[0] = cut; threshold[1] = top-m;
+                for (int i=0; i<n && m<top; ++i) if (stock[i]==cut) expected[m++] = i;
+            } else {
+                if (!std::equal(stock.begin(),stock.end(),got.begin())) throw std::runtime_error("score mismatch");
+                unsigned observed[2];
+                HIP_OK(hipMemcpy(observed,state,sizeof(observed),hipMemcpyDeviceToHost));
+                if (observed[0]!=threshold[0] || observed[1]!=threshold[1])
+                    throw std::runtime_error("score cutoff or tie quota mismatch");
+                HIP_OK(hipMemcpy(info,hist+256,sizeof(info),hipMemcpyDeviceToHost));
+                if (kind>=5 && kind<=7 && info[3]!=unsigned(63+kind-5))
+                    throw std::runtime_error("missed register boundary");
+                HIP_OK(hipMemcpy(reset.data(),counters,reset.size()*sizeof(unsigned),hipMemcpyDeviceToHost));
+                if (std::any_of(reset.begin(),reset.end(),[](unsigned x){return x!=0;}))
+                    throw std::runtime_error("stale histogram");
+            }
+            if (actual!=expected) throw std::runtime_error("ordered selection mismatch n="+std::to_string(n)+
+                " kind="+std::to_string(kind)+" rep="+std::to_string(rep));
+        }
+        std::printf("n=%d kind=%d exact edge=%u bucket=%u need=%u fine=%u\n",n,kind,info[0],info[1],info[2],info[3]);
+        if (kind ? (n!=131072 || (kind!=3 && kind!=8)) : (n!=9215 && n!=24576 && n!=81920 && n!=90112)) continue;
+        const int repeats = kind ? 8 : 128;
+        hipEvent_t start,stop;
+        HIP_OK(hipEventCreate(&start));
+        HIP_OK(hipEventCreate(&stop));
+        for (int pass=0; pass<6; ++pass) {
+            float us[2];
+            for (int j=0; j<2; ++j) {
+                const int arm = (j+pass)&1;
+                for (int i=0; i<4; ++i) run(arm);
+                HIP_OK(hipEventRecord(start,nullptr));
+                for (int i=0; i<repeats; ++i) run(arm);
+                HIP_OK(hipEventRecord(stop,nullptr));
+                HIP_OK(hipGetLastError());
+                HIP_OK(hipEventSynchronize(stop));
+                float ms;
+                HIP_OK(hipEventElapsedTime(&ms,start,stop));
+                us[arm] = ms*1000/repeats;
+            }
+            std::printf("n=%d pass=%d stock_us=%.3f fused_us=%.3f saved_us=%.3f\n",n,pass,us[0],us[1],us[0]-us[1]);
+        }
+        HIP_OK(hipEventDestroy(start));
+        HIP_OK(hipEventDestroy(stop));
+    }
+}
+
 template<int rows, int last> void benchmark() {
     using Attention = nemo::TargetDSA;
     // Odd row count exercises the query tail; causal lengths cross tile boundaries.
@@ -325,6 +439,10 @@ template<int rows, int last> void benchmark() {
 } // namespace
 
 int main(int argc, char** argv) try {
+    if (argc==2 && std::string(argv[1])=="--stream") {
+        for (int n : {8192,9215,16384,16385,24576,65536,65537,81920,90112,131071,131072}) stream_probe(n);
+        return 0;
+    }
     index_query_parity();
     if (argc == 2 && std::string(argv[1]) == "--index") return 0;
     for (int first : {2047, 65535, 349998, 499998}) {
