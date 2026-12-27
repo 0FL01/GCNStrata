@@ -159,7 +159,7 @@ struct Helix {
     // Fresh and Extend always write the real MTP row pos-1. Pull copies it.
     enum class Task { Fresh, Extend, Pull };
     struct Sketch { Task task=Task::Pull; int id=-1,pos=0; long epoch=0; Ref lane; engram::Context path{}; };
-    struct Choice { bool offered=false, hit=false, side=false; };
+    struct Choice { bool offered=false, hit=false, side=false; int proposed=-1; };
 
     Stages& stages;
     Lookahead& draft;
@@ -427,7 +427,13 @@ struct Helix {
         while (fetch(sketches[who],drawing[who],s)) {
             const bool extends=s.task==Task::Extend;
             if (!failed) try {
-                if (s.task==Task::Pull) catch_up(who,s.pos);
+                if (s.task==Task::Pull) {
+                    catch_up(who,s.pos);
+                    // A long run of opposite-lane drafts must not lap a
+                    // pending DMA when the bounded relay wraps. Only this
+                    // worker waits, not the producer or verified chain.
+                    HIP_OK(hipStreamSynchronize(stream(who)));
+                }
                 else if (extends) extend(s);
                 else fresh(s);
             } catch (...) { fail(); }
@@ -590,7 +596,8 @@ struct Helix {
             if (failed) return c;
             std::copy_n(last,width,hidden+size_t(pos%slots)*width);
             c.offered=!lanes.empty();
-            c.hit=c.offered && lanes.front()->id==id;
+            if (c.offered) c.proposed=lanes.front()->id;
+            c.hit=c.offered && c.proposed==id;
             if (c.hit) {
                 current=lanes.front();
                 lanes.pop_front();
@@ -674,10 +681,11 @@ struct Helix {
         if (!error) {
             stages[0]->select();
             catch_up(near_draft,n-1);
-            HIP_OK(hipStreamSynchronize(draft.stream));
-            stages[3]->select();
-            HIP_OK(hipStreamSynchronize(strand.stream));
         }
+        stages[0]->select();
+        HIP_OK(hipStreamSynchronize(draft.stream));
+        stages[3]->select();
+        HIP_OK(hipStreamSynchronize(strand.stream));
         for (auto& stage:stages) stage->flush_spec(); // also after a failure
         saved=-1;
         for (auto& t:tag) t=-1;

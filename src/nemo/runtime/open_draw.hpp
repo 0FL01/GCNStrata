@@ -111,7 +111,7 @@ int Session::helix_open(int id,uint64_t seed,Reply reply) {
         ++cold->rejected;
         ++h.rejected;
         helix_land();
-        if (offered) draft->observe(!hit && proposed==exact);
+        if (offered) draft->observe((entering ? proposed : choice.proposed)==exact);
         reply(exact);
         decode(exact,true);
         return exact;
