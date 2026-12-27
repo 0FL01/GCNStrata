@@ -67,6 +67,29 @@ void check_rank() {
             if (id!=expected) throw std::runtime_error("refined nucleus");
         }
     }
+    // D18: one crowded shard plus a clean shard, signed-zero ties across
+    // stripes (lower lane != lower ID), both neighbors of the FP64 floor.
+    for (int count:{1,4,5,257,2047,2048}) {
+        std::fill(logits.begin(),logits.end(),-1000.f);
+        for (int i=0;i<count;++i) logits[i]=i%2 ? -0.f : 0.f;
+        if (count<2047) {
+            logits[63]=-0.f;
+            logits[rows/8]=0.f;
+            float floor=float(std::log(.005));
+            logits[vocab-1]=std::nextafter(floor,0.f);
+            logits[vocab-2]=std::nextafter(floor,-100.f);
+        }
+        project();
+        if (count==1 && (host[1].id!=63 || !std::signbit(host[1].score)))
+            throw std::runtime_error("striped zero tie");
+        for (uint64_t seed:{1,906,1234}) {
+            int id=topk_detail::sample(shards,host,mirror,1.,1.,0,seed,.005,true);
+            if (std::getenv("NEMO_D18_RANKED") && (id<0)!=(count==2048))
+                throw std::runtime_error("packed floor coverage");
+            if (id>=0 && id!=sample_cpu(logits,1.,1.,0,seed,.005))
+                throw std::runtime_error("packed floor draw");
+        }
+    }
     for (int test=0;test<24;++test) {
         for (auto& f:logits) f=float(int(rng()%65536)-32768)/4096;
         if (test==0) std::fill(logits.begin(),logits.end(),0.f);
