@@ -213,7 +213,7 @@ __device__ __forceinline__ void update_ffn(float* r, const float* u, const float
 }
 
 // outs is out_groups, or 0 when y already holds the mixer output.
-__global__ void __launch_bounds__(threads)
+__global__ void __launch_bounds__(threads,4)
 chain(const I* __restrict__ out, const F* mix, int outs, float* y,
       float* r, const float* __restrict__ write, const float* __restrict__ retain,
       const float* __restrict__ read, const float* __restrict__ gain, float* x,
