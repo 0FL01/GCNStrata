@@ -168,16 +168,26 @@ __global__ void encode(const F* __restrict__ x, unsigned* __restrict__ a, int bl
 }
 
 // Reduce-scatter through the same xor butterfly (16, 8, 4, 2, 1).
-template<int G, int H>
+template<int G, int H, bool Wide>
 __device__ __forceinline__ float scatter(float* v, int l) {
     if constexpr (H > 1) {
 #pragma unroll
         for (int i = 0; i < H / 2; ++i) {
             const bool b = l & (G / 2);
-            const float send = b ? v[i] : v[i + H / 2];
-            v[i] = (b ? v[i + H / 2] : v[i]) + __int_as_float(__builtin_amdgcn_ds_swizzle(__float_as_int(send), ((G / 2) << 10) | 31));
+            float keep, send;
+            if constexpr (Wide) {
+                // Select values, not addresses: a lane-dependent index can
+                // force the entire accumulator array into private memory.
+                const float lo = v[i], hi = v[i + H / 2];
+                send = b ? lo : hi;
+                keep = b ? hi : lo;
+            } else {
+                send = b ? v[i] : v[i + H / 2];
+                keep = b ? v[i + H / 2] : v[i];
+            }
+            v[i] = keep + __int_as_float(__builtin_amdgcn_ds_swizzle(__float_as_int(send), ((G / 2) << 10) | 31));
         }
-        return scatter<G / 2, H / 2>(v, l);
+        return scatter<G / 2, H / 2, Wide>(v, l);
     } else {
         float z = v[0];
 #pragma unroll
@@ -187,14 +197,19 @@ __device__ __forceinline__ float scatter(float* v, int l) {
 }
 
 constexpr int batch_rows = 2, batch_tokens = 16, batch_threads = 256;
-template<bool Full>
-__global__ void __launch_bounds__(batch_threads)
+constexpr int wide_threads = 512;
+template<bool Full, int N = batch_threads>
+__global__ void __launch_bounds__(N)
 batch(const I* __restrict__ w, const I* __restrict__ a, float* __restrict__ y, int B, int M, int n) {
-    constexpr int G = 32, R = batch_rows, T = batch_tokens, N = batch_threads, H = T * G, U = R * T;
+    constexpr int G = 32, R = batch_rows, T = batch_tokens, H = T * G, U = R * T;
     static_assert(U == G);
     __shared__ I xx[2][H];
     __shared__ float sc[H];
-    const int id = threadIdx.x, l = id % G, row = (blockIdx.x * (N / G) + id / G) * R, ft = blockIdx.y * T;
+    // A wide CTA stages each activation once for 32 rows instead of 16.
+    // Run adjacent token panels against the same weight stripe while hot.
+    constexpr bool wide = N == wide_threads;
+    const int id = threadIdx.x, l = id % G, ft = (wide ? blockIdx.x : blockIdx.y) * T;
+    const int row = ((wide ? blockIdx.y : blockIdx.x) * (N / G) + id / G) * R;
     const int S = M * B, Z = n * B;
     float sum[U] = {};
     for (int b = 0; b < B; b += G) {
@@ -230,7 +245,7 @@ batch(const I* __restrict__ w, const I* __restrict__ a, float* __restrict__ y, i
         }
         __syncthreads();
     }
-    const float z = scatter<G, U>(sum, l);
+    const float z = scatter<G, U, wide>(sum, l);
     const int t = ft + l / R;
     if (Full || t < n) y[t * M + row + l % R] = z;
 }
@@ -310,6 +325,11 @@ bool project_out(const void* w, const float* x, float* y, int in, int out, hipSt
     return false;
 }
 
+inline bool intpp_enabled() {
+    const char* p = std::getenv("NEMO_D19_INTPP");
+    return p && p[0] == '1' && !p[1];
+}
+
 void project(const void* w, const float* x, float* y, int in, int out, int n, hipStream_t s) {
     const int B = in / 32;
     if (n == 1) {
@@ -343,6 +363,12 @@ void project(const void* w, const float* x, float* y, int in, int out, int n, hi
     if (n >= 16 && out % (batch_rows * batch_threads / 32) == 0 && n <= tile_rows && in <= 12288) {
         unsigned* a = workspace(s);
         encode<<<(n * B + 15) / 16, 128, 0, s>>>(reinterpret_cast<const F*>(x), a, n * B);
+        constexpr int wide_rows = batch_rows * wide_threads / 32;
+        if (n >= 64 && B % 32 == 0 && n % batch_tokens == 0 && out % wide_rows == 0 && intpp_enabled()) {
+            batch<true, wide_threads><<<dim3(n / batch_tokens, out / wide_rows), wide_threads, 0, s>>>(
+                static_cast<const I*>(w), reinterpret_cast<const I*>(a), y, B, out, n);
+            return;
+        }
         (B % 32 == 0 && n % batch_tokens == 0 ? batch<true> : batch<false>)<<<dim3(out / (batch_rows * batch_threads / 32), (n + batch_tokens - 1) / batch_tokens), batch_threads, 0, s>>>(
             static_cast<const I*>(w), reinterpret_cast<const I*>(a), y, B, out, n);
         return;
