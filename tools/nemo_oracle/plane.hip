@@ -126,7 +126,9 @@ void probe_recurrence() {
         g.bank_matrix[i] = g.bank_history[i] + hist;
     }
     g.ring_select(0);
-    for (int n : {1, 2, 7, nemo::tile_rows}) {
+    nemo::GDPRecurrence tiled = g;
+    tiled.history = ref.get(); tiled.matrix = ref.get() + hist;
+    for (int n : {1, 2, 7, 15, 16, 17, nemo::tile_rows}) {
         auto slots = random(n*token_words);
         // Both softplus branches, saturated beta, signed zero, repeated memo hit.
         slots[channels] = 24.f;
@@ -135,24 +137,39 @@ void probe_recurrence() {
         slots[0] = -0.f;
         if (n > 2) std::copy_n(slots.data(), token_words, slots.data() + (n-1)*token_words);
         auto raw = upload(slots);
-        std::vector<float> planes(slots.size());
-        int offset = 0;
-        for (int width : {nq, nk, steps*nv, heads, steps*heads, nv}) {
-            for (int t = 0; t < n; ++t)
-                std::copy_n(slots.data() + t*token_words + offset, width, planes.data() + n*offset + t*width);
-            offset += width;
-        }
-        auto batch = upload(planes), prepared = device<float>(n*channels), out = device<float>(n*nv);
-        float* d = batch.get() + n*channels;
-        float* b = d + n*heads;
-        float* gate = b + n*steps*heads;
-        prepare<<<dim3(conv_waves+2,n),64>>>(prepared.get(),ref.get(),g.cq,g.ck,g.cv,d,b,g.a_log,g.dt_bias,batch.get());
-        finish_history<<<(channels+255)/256,256>>>(ref.get(),batch.get(),n);
-        recur<<<nv,64>>>(ref.get()+hist,prepared.get(),d,b,batch.get(),n);
-        gate_norm<<<n*heads,64>>>(batch.get(),gate,g.norm);
-        HIP_OK(hipGetLastError());
-        auto expected = read(batch.get(), n*nv);
+        auto out = device<float>(n*nv);
+        auto chunk = [&](int start, int count) {
+            std::vector<float> planes(count*token_words);
+            int offset = 0;
+            for (int width : {nq, nk, steps*nv, heads, steps*heads, nv}) {
+                for (int t = 0; t < count; ++t)
+                    std::copy_n(slots.data() + (start+t)*token_words + offset, width,
+                                planes.data() + count*offset + t*width);
+                offset += width;
+            }
+            auto batch = upload(planes), prepared = device<float>(count*channels);
+            float* d = batch.get() + count*channels;
+            float* b = d + count*heads;
+            tiled.advance_batch(batch.get(), prepared.get(), d, b, b + count*steps*heads, count, nullptr);
+            HIP_OK(hipGetLastError());
+            return read(batch.get(), count*nv);
+        };
+        auto expected = chunk(0, n);
         auto state = read(ref.get(), bank);
+        if (n > 16) {
+            // Restore the incoming canonical bank, then resume with a paired
+            // suffix across both short/paired and paired/paired boundaries.
+            HIP_OK(hipMemcpy(ref.get(), g.history, bank*sizeof(float), hipMemcpyDeviceToDevice));
+            auto replay = chunk(0, n-16);
+            auto checkpoint = read(ref.get(), bank);
+            ref = upload(checkpoint);
+            tiled.history = ref.get(); tiled.matrix = ref.get() + hist;
+            auto suffix = chunk(n-16, 16);
+            replay.insert(replay.end(), suffix.begin(), suffix.end());
+            if (std::memcmp(replay.data(), expected.data(), n*nv*sizeof(float)))
+                throw std::runtime_error("GDP restored output mismatch");
+            compare("restored history and matrix", ref.get(), state);
+        }
         auto step = [&](int t) {
             g.output = out.get() + t*nv;
             const int slot = n > 2 && t == n-1 ? 0 : t;
@@ -196,7 +213,7 @@ void probe_recurrence() {
         compare("history and matrix", g.history, state);
         compare("immutable slots", raw.get(), slots);
     }
-    std::puts("GDP singleton and ring replay match full chunks bitwise");
+    std::puts("GDP singleton, restored chunks and ring replay match full chunks bitwise");
 }
 
 // D9 raw GGUF head reference, independent of plane repacking.
