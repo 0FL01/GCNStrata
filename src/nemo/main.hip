@@ -11,7 +11,7 @@ int main(int argc,char** argv) try {
     nemo::Session session(model,ctx);
     session.warmup();
     nemo::serve(session);
-    if (nemo::slice::enabled) for (auto& stage:session.stages) {
+    if (nemo::slice::trace_enabled()) for (auto& stage:session.stages) {
         stage->select();
         stage->slices.report(stage->device);
     }

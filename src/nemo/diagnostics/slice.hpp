@@ -3,10 +3,10 @@
 // Compare stage-only (0), block (1), join (2), main (3), side (4).
 // Never infer the winning branch from separately instrumented passes.
 namespace slice {
-inline const bool enabled=[] {
+inline bool trace_enabled() {
     const char* p=std::getenv("NEMO_D19_TRACE");
     return p && !std::strcmp(p,"1");
-}();
+}
 enum Lane { none, steady_a, steady_b, steady_c, restart_a, restart_b, restart_c, sibling };
 enum Point { begin, end, blank, block, joined, fork, main_start, side_start, main_done, side_done,
              project, projected, prepared, recurrent, output, index, scored, selected, cached, attended,
@@ -36,7 +36,7 @@ struct Buffer {
     unsigned seq[8]{};
     int dropped=0;
     void open(Layer& l) {
-        if (!enabled) return;
+        if (!trace_enabled()) return;
         samples.reserve(limit);
         gpu=static_cast<Row*>(l.reserve(limit*sizeof(Row)));
         HIP_OK(hipMemset(gpu,0,limit*sizeof(Row)));
