@@ -2,7 +2,7 @@
 
 ## Active research
 
-**D18 — MAX time to correct result, Dec 27.** [Measurements and mechanism limits](ledger.md#h-nemo-d18-critical--pay-for-the-last-lane). Only reference: D16 Engram/Lite. Preserve target IDs, D/J, RNG and for these exact paths even the MTP verdict tape. Time real single-stream OpenCode separately from matched natural draws. Require the exact final ELF, 500K reconstruction, RAM return, STOP, SSE, tools and GPU Vision before promotion. D17 precision/loop work stays on research refs.
+**D18 — MAX time to correct result, shipped Dec 27.** [Production](https://github.com/0FL01/strata-mi50-lain/blob/9462f3d28293f576398be2956772e885a5b0eb1d/artifacts/nemo-d18-20261227/production.json). [Measurements and mechanism limits](ledger.md#h-nemo-d18-critical--pay-for-the-last-lane). Compared against D16 Engram/Lite on the same MAX draws: identical target IDs, D/J and MTP verdicts. Installed OpenCode Solo timings include changes in the generated work. 500K reconstruction, RAM return, STOP, SSE, tools and GPU Vision passed. D17 precision/loop work stays on research refs.
 
 **D16 — HBM2 reclamation on D15 Lite, shipped Dec 25.** [Measurements, rejected variants and lifetime constraints](ledger.md#h-nemo-d16-hbm--preserve-the-d15-graph-and-overlap-change-ownership). Require identical D/J, IDs, draft verdicts, `.005` and explicit unit forecast on all four MI50s. No change to weights, graph, context limit or cache budget.
 
@@ -16,7 +16,7 @@
 
 ## Nemo baseline
 
-[D10 — NemoChonk Nano on four gfx906](2026-12-20-nemo-d10.md) is complete. D11 recurrence is a separate research branch, not a release. Consult the [ledger](ledger.md) before repeating experiments. [Production and rollback](../OPERATIONS.md) track deployments separately: the 2026-12-25 22:35 UTC snapshot is `d13-d16rc1.engram` on unmodified H5, with `d13-d15b3.engram` as recovery.
+[D10 — NemoChonk Nano on four gfx906](2026-12-20-nemo-d10.md) is complete. D11 recurrence is a separate research branch, not a release. Consult the [ledger](ledger.md) before repeating experiments. [Production and rollback](../OPERATIONS.md) track deployments separately: the 2026-12-27 13:37 UTC snapshot is `d13-d18rc3.engram` on unmodified H5, with `d13-d16rc1.engram` as recovery.
 
 ## Nemo history
 
