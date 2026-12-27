@@ -304,7 +304,11 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
     double rt[6]={};
     int b_end=split2();
     // Engram only: SW/SL is a non-Engram diagnostic with a fixed S2 prefix.
-    const bool elastic=d19_path && baton.on && graft;
+    // With short masked restart picks the p05 B2 slack is ~379 us;
+    // one GDP+MoE block fits. Never extend B during steady verification.
+    static const bool carry=std::getenv("NEMO_D19_CARRY")!=nullptr;
+    const bool extend=carry && baton.on && graft && prefix.masked;
+    const bool elastic=d19_path && !carry && baton.on && graft;
     static_assert(architecture::pipe_tail>1);
     auto b_task=std::async(std::launch::async,[&] {
         try {
@@ -329,7 +333,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
                 if (d==2) {
                     // done>2 publishes both timestamps. Only this worker owns
                     // b_end until get(); on failure discard drops every bank.
-                    if (elastic && restart_room(rt[1],rt[2],rms())) ++b_end;
+                    if (extend || (elastic && restart_room(rt[1],rt[2],rms()))) ++b_end;
                     stages[2]->range(pos+1,slot_edge(1,pos+1),nullptr,0,b_end,true);
                 } else run(d,g,pos+1,true,-1,d?nullptr:rows);
                 if (d==2 && slack.enabled) b_ms=rms();
