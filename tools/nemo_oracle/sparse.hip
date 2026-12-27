@@ -1,6 +1,7 @@
 // From repo root: hipcc -O3 -std=c++17 --offload-arch=gfx906 -Iinclude -pthread tools/nemo_oracle/sparse.hip -o nemo-sparse
 // ./nemo-sparse --bench also compares selection paths through 500K (synthetic, not model fill).
 #include "../../src/nemo/graph.hpp"
+#include <functional>
 #include <numeric>
 #include <random>
 #include <type_traits>
@@ -205,6 +206,54 @@ void probe(int first, int dense) {
     }
 }
 
+// Exercise the actual decode kernels directly with adversarial sortable keys.
+// Force exact boundary sizes, including ties across chunks and overflow in
+// both saturated tails with competitors outside the chosen coarse bin.
+void decode_rank_cases() {
+    constexpr int n = 90113;
+    Device dev;
+    auto* keys = dev.alloc<unsigned>(n);
+    auto* hist = dev.alloc<unsigned>(65536);
+    auto* state = dev.alloc<unsigned>(2);
+    auto* ids = dev.alloc<int>(top);
+    std::vector<unsigned> input(n);
+    std::vector<int> expected(top), actual(top);
+    std::mt19937 rng(906);
+    for (unsigned base : {0x42100000u,0x80000001u,0xbfa00000u,0xc5000000u}) {
+        for (int size : {1,2,8,9,64,65,4097}) {
+            const int above = top-std::min(top/2,size/2+1);
+            std::fill(input.begin(),input.end(),0x10000000u);
+            std::fill_n(input.begin(),above,0xf0000000u);
+            for (int j=0; j<size; ++j) input[above+j] = base + j%5;
+            std::shuffle(input.begin(),input.end(),rng);
+            HIP_OK(hipMemcpy(keys,input.data(),n*sizeof(unsigned),hipMemcpyHostToDevice));
+            auto sorted = input;
+            std::nth_element(sorted.begin(),sorted.begin()+top-1,sorted.end(),std::greater<unsigned>());
+            const unsigned cut = sorted[top-1];
+            int m = 0;
+            for (int i=0; i<n; ++i) if (input[i]>cut) expected[m++] = i;
+            const unsigned need = top-m;
+            for (int i=0; i<n && m<top; ++i) if (input[i]==cut) expected[m++] = i;
+            HIP_OK(hipMemset(hist,0xa5,65536*sizeof(unsigned)));
+            for (int repeat=0; repeat<2; ++repeat) {
+                HIP_OK(hipMemset(ids,0xff,top*sizeof(int)));
+                HIP_OK(hipMemset(state,0xff,2*sizeof(unsigned)));
+                HIP_OK(hipMemset(hist,0,1024*sizeof(unsigned))); // score_long contract
+                decode_rank::select(keys,n,hist,state,ids,nullptr);
+                HIP_OK(hipGetLastError());
+                unsigned result[2], edge;
+                HIP_OK(hipMemcpy(result,state,sizeof(result),hipMemcpyDeviceToHost));
+                HIP_OK(hipMemcpy(&edge,hist+515,sizeof(edge),hipMemcpyDeviceToHost));
+                HIP_OK(hipMemcpy(actual.data(),ids,top*sizeof(int),hipMemcpyDeviceToHost));
+                if (result[0]!=cut || result[1]!=need || actual!=expected || edge!=unsigned(size))
+                    throw std::runtime_error("decode rank mismatch base="+std::to_string(base)+
+                                             " size="+std::to_string(size));
+            }
+        }
+    }
+    std::puts("decode rank: 56 exact boundary, tie and overflow comparisons");
+}
+
 template<int rows, int last> void benchmark() {
     using Attention = nemo::TargetDSA;
     // Odd row count exercises the query tail; causal lengths cross tile boundaries.
@@ -240,9 +289,13 @@ template<int rows, int last> void benchmark() {
     hipEvent_t start, stop;
     HIP_OK(hipEventCreate(&start));
     HIP_OK(hipEventCreate(&stop));
-    for (int mode = 0; mode < (rows == 1 && last > 16384 ? 2 : 1); ++mode) {
+    constexpr bool paired = rows == 1 && last > 16384 && last <= 131072;
+    for (int mode = 0; mode < (paired ? 3 : rows == 1 && last > 16384 ? 2 : 1); ++mode) {
         auto run = [&] {
-            Attention::select_rows(idx, iq, iw, keys, hist, state, ids, first, rows, nullptr, mode != 0);
+            if (mode == 2) { // D16 same-ELF score + stock long radix
+                score_long<<<(last+15)/16,128>>>(idx,iq,iw,keys,hist,last);
+                select_long<2>(keys,last,hist,state,ids,nullptr);
+            } else Attention::select_rows(idx, iq, iw, keys, hist, state, ids, first, rows, nullptr, mode != 0);
         };
         // Distinct sentinels prevent missing stores from inheriting baseline data.
         HIP_OK(hipMemset(keys, mode, got.size()*sizeof(unsigned)));
@@ -294,6 +347,12 @@ template<int rows, int last> void benchmark() {
         HIP_OK(hipEventElapsedTime(&ms, start, stop));
         std::printf("select last=%d rows=%d decode=%d %s ms=%.4f\n",
                     last, rows, mode, mode ? "scores+ids=exact" : "rank=exact", ms/reps);
+        if (paired && mode==1) {
+            unsigned info[4];
+            HIP_OK(hipMemcpy(info,hist+512,sizeof(info),hipMemcpyDeviceToHost));
+            std::printf("decode rank last=%d bin=%u rank=%u coarse=%u edge=%u overflow=%d\n",
+                        last,info[0],info[1],info[2],info[3],int(info[3]>decode_rank::slots));
+        }
     }
     // Reuse the verified selected IDs, including cutoff ties. Time only
     // attention + merge, not retrieval, initialization or host transfers.
@@ -342,6 +401,12 @@ int main(int argc, char** argv) try {
         benchmark<1,16383>();
         benchmark<1,16384>();
         benchmark<1,16385>();
+        decode_rank_cases();
+        benchmark<1,20481>();
+        benchmark<1,81921>();
+        benchmark<1,90113>();
+        benchmark<1,131072>();
+        benchmark<1,131073>();
         benchmark<1,350000>();
         benchmark<63,350000>();
         benchmark<1,350001>();

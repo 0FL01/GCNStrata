@@ -732,6 +732,7 @@ __global__ void merge(const float* partial, int max_tiles, float* out, int count
     out[h*dim+t] = a / denom;
 }
 
+#include "dsa_decode_rank.hpp"
 #include "dsa_mqa.hpp"
 #include "dsa_projection.hpp"
 #include "dsa_front.hpp"
@@ -856,7 +857,8 @@ struct BasicDSA {
         const int pitch = score_pitch(last);
         if (decode && rows == 1 && last > 16384) {
             score_long<<<(last+15)/16,128,0,s>>>(index,iq,iw,keys,hist,last);
-            if (last <= 131072) select_long<2>(keys,last,hist,state,selected,s);
+            if (compressed && last <= 131072) decode_rank::select(keys,last,hist,state,selected,s);
+            else if (last <= 131072) select_long<2>(keys,last,hist,state,selected,s);
             else if (last <= 262144) select_long<4>(keys,last,hist,state,selected,s);
             // scatter_long scans at most 4*64 preceding CTA counts. Each
             // packed half-counter covers one CTA only (<=2048 positions).
