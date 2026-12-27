@@ -171,7 +171,13 @@ void mx_batch_pair(const MxBank& up, const MxBank& down, BatchScratch& b, int n,
     const int glimit = group_bound(count);
     mx_group_tiles<<<1, experts, 0, s>>>(b.ids, b.group_order, b.group_tiles, b.group_counts, count, glimit);
     HIP_OK(hipGetLastError());
-    if (up.raw) bulk_up<<<dim3(hidden/32, glimit), 128, 0, s>>>(
+    static const bool direct = [] {
+        const char* value = std::getenv("NEMO_D19_SHARE");
+        return value && value[0] == '1' && !value[1];
+    }();
+    if (up.raw && direct) bulk_up<true><<<dim3(hidden/32, glimit), 128, 0, s>>>(
+        static_cast<const Words*>(up.data), b.group_tiles, b.group_counts, b.group_order, b.packed, b.h);
+    else if (up.raw) bulk_up<false><<<dim3(hidden/32, glimit), 128, 0, s>>>(
         static_cast<const Words*>(up.data), b.group_tiles, b.group_counts, b.group_order, b.packed, b.h);
     else mx_ws_up<<<dim3(hidden/32, glimit), 128, 0, s>>>(up.data, b.group_tiles, b.group_counts, b.group_order, b.packed, b.h);
     HIP_OK(hipGetLastError());

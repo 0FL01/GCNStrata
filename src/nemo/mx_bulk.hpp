@@ -100,25 +100,40 @@ __device__ __forceinline__ int bulk_slot(const int (&slot)[N], int i) {
 
 // Thread t moves 16-byte word t of each activation row: one coalesced read per
 // pick and wave where direct reads return every word to eight lanes.
-template<int N, class Panel>
+// Direct keeps the address of next[i] out of both memcpy calls. Taking
+// it can leave the bundle in private scratch after partial unrolling,
+// including byte-at-a-time loads on the second and later iterations.
+template<bool Direct, int N, class Panel>
 __device__ __forceinline__ void bulk_fetch(const Panel* x, const int (&slot)[N], int left, int t, Words (&next)[N]) {
     if (t < int(sizeof(Panel)/sizeof(Words))) {
 #pragma unroll
         for (int i = 0; i < N; ++i)
-            if (i < left)
-                __builtin_memcpy(&next[i], reinterpret_cast<const char*>(x + slot[i]/picks) + t*sizeof(Words), sizeof(Words));
+            if (i < left) {
+                const auto* src = reinterpret_cast<const char*>(x + slot[i]/picks) + t*sizeof(Words);
+                if constexpr (Direct) {
+                    Words w;
+                    __builtin_memcpy(&w, src, sizeof(Words));
+                    next[i] = w;
+                } else __builtin_memcpy(&next[i], src, sizeof(Words));
+            }
     }
 }
-template<int N, class Panel>
+template<bool Direct, int N, class Panel>
 __device__ __forceinline__ void bulk_stage(const Words (&next)[N], int left, int t, Panel (&panel)[N]) {
     if (t < int(sizeof(Panel)/sizeof(Words))) {
 #pragma unroll
         for (int i = 0; i < N; ++i)
-            if (i < left)
-                __builtin_memcpy(reinterpret_cast<char*>(panel + i) + t*sizeof(Words), &next[i], sizeof(Words));
+            if (i < left) {
+                auto* dst = reinterpret_cast<char*>(panel + i) + t*sizeof(Words);
+                if constexpr (Direct) {
+                    Words w = next[i];
+                    __builtin_memcpy(dst, &w, sizeof(Words));
+                } else __builtin_memcpy(dst, &next[i], sizeof(Words));
+            }
     }
 }
 
+template<bool Direct>
 __global__ void __launch_bounds__(128)
 bulk_up(const Words* __restrict__ bank, const unsigned* __restrict__ tiles, const int* __restrict__ counts,
         const int* __restrict__ order, const Packed* __restrict__ packed, float* __restrict__ y) {
@@ -141,7 +156,7 @@ bulk_up(const Words* __restrict__ bank, const unsigned* __restrict__ tiles, cons
     int slot[bundle];
     bulk_slots(list, 0, live, slot);
     Words next[bundle];
-    bulk_fetch(x, slot, live, t, next);
+    bulk_fetch<Direct>(x, slot, live, t, next);
     const auto pairs = wave_planes<true>(bank, expert*mx_planes::Shape<true>::waves + wave);
     Words w[J][R];
 #pragma unroll
@@ -150,7 +165,7 @@ bulk_up(const Words* __restrict__ bank, const unsigned* __restrict__ tiles, cons
         for (int r = 0; r < R; ++r) w[j][r] = bank[base + j*lanes + r*blocks];
     // Weight reads are in flight before the first wait on activations.
     __builtin_amdgcn_sched_barrier(0);
-    bulk_stage(next, live, t, panel);
+    bulk_stage<Direct>(next, live, t, panel);
     __builtin_amdgcn_sched_barrier(0);
     float scale[J][R];
     wave_scales<true>(pairs, nullptr, threadIdx.x % 64, 0, scale);
@@ -172,9 +187,9 @@ bulk_up(const Words* __restrict__ bank, const unsigned* __restrict__ tiles, cons
         if (p >= live) break;
 #pragma unroll
         for (int i = 0; i < bundle; ++i) slot[i] = ahead[i];
-        bulk_fetch(x, slot, live - p, t, next);
+        bulk_fetch<Direct>(x, slot, live - p, t, next);
         __syncthreads(); // both waves have consumed the previous bundle
-        bulk_stage(next, live - p, t, panel);
+        bulk_stage<Direct>(next, live - p, t, panel);
         __syncthreads();
     }
 }
