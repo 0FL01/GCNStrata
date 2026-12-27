@@ -52,10 +52,20 @@ __device__ __forceinline__ float dpp(float v) {
 }
 
 __device__ __forceinline__ unsigned pack_bytes(F a,float inv) {
-    // Tiny all-normal groups can overflow 127/m even with FTZ. In that
-    // case retain the original conversion rather than extracting Inf bytes.
+    // 127/m may overflow for a finite nonzero group. Match the gfx906
+    // legacy RNE + V_CVT_I32_F32 (saturate infinities, zero for NaN).
+    // A C++ cast of a *known* non-finite value is undefined: clang folds
+    // the whole fallback to zero on the guarded path.
     if (!isfinite(inv)) {
-        return rne_bytes(a, inv);
+        unsigned h=0;
+#pragma unroll
+        for(int j=0;j<4;++j) {
+            unsigned digit;
+            const float rounded=nearbyintf(a[j]*inv);
+            asm("v_cvt_i32_f32 %0, %1" : "=v"(digit) : "v"(rounded));
+            h|=(digit&255u)<<(8*j);
+        }
+        return h;
     }
     unsigned q[4];
 #pragma unroll
