@@ -596,7 +596,7 @@ struct Helix {
     }
     // Restart: GPU 3 has no target work for about three stage times.
     void fresh(const Sketch& s) {
-        strand.step(hidden+size_t(s.pos%slots)*width,s.id,s.pos-1);
+        strand.step(hidden+size_t(s.serial%slots)*width,s.id,s.pos-1);
         relay_row(far_draft,s,true);
         if (s.epoch!=epoch) { // still owes GPU 0 the row, but no proposal
             HIP_OK(hipStreamSynchronize(strand.stream));
@@ -650,7 +650,7 @@ struct Helix {
     }
     // Hit: GPU 3 is busy with the next result, GPU 0 is not.
     void extend(const Sketch& s) {
-        draft.step(hidden+size_t(s.pos%slots)*width,s.id,s.pos-1);
+        draft.step(hidden+size_t(s.serial%slots)*width,s.id,s.pos-1);
         relay_row(near_draft,s,true);
         // A miss on the next draw needs this row on GPU 3 at once.
         HIP_OK(hipStreamSynchronize(draft.stream));
@@ -711,7 +711,6 @@ struct Helix {
             await(g,[&]{ return failed || (sketches[0].size()<5 && sketches[1].size()<5); });
             if (failed) return c;
             closing=false;
-            std::copy_n(last,width,hidden+size_t(pos%slots)*width);
             c.offered=!lanes.empty() && lanes.front()->pos==pos;
             if (c.offered) c.proposed=lanes.front()->id;
             c.hit=c.offered && c.proposed==id;
@@ -743,6 +742,10 @@ struct Helix {
             }
             Sketch s;
             s.id=id; s.pos=pos; s.epoch=epoch; s.serial=++serial; s.born=Clock::now();
+            // Redraw may reuse pos while an H2D reader of the rejected
+            // sketch is still live. Give each submission its own slot.
+            static_assert(slots>6);
+            std::copy_n(last,width,hidden+size_t(s.serial%slots)*width);
             s.lane=current; s.path=prefix;
             lookup.push(s.path,id);
             Sketch copy;

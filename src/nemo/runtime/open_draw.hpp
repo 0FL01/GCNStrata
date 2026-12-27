@@ -92,9 +92,16 @@ inline void Session::restore_primary(int id) {
 // only when tokens outside that half are common, not on a single symbol.
 inline bool Session::helix_ready(int id) {
     if (!helix || !defer || id<Helix::first_text) return false;
-    if (helix->mode==1 ? draft_head->foreign || !draft_head->inlex[id]
-                       : draft_head->density>DraftHead::window/2) return false;
     const int pos=int(tokens.size());
+    if (helix->mode==1) {
+        if (draft_head->foreign || !draft_head->inlex[id]) return false;
+    } else {
+        // Bounded suffix only, reconstructed after rewind or RAM restore.
+        const int n=std::min(pos,int(DraftHead::window));
+        int other=0;
+        for (int i=pos-n;i<pos;++i) other+=!draft_head->inlex[tokens[i]];
+        if (other*4>n) return false;
+    }
     if (pos<2 || pos+4>=std::min(ctx,int(long_gate))) return false;
     return committed_suffix().masked;
 }

@@ -411,14 +411,9 @@ struct DraftHead {
     std::vector<int> lex;
     std::vector<unsigned char> inlex;
     int foreign=window;
-    // Leaky share of committed tokens outside the half: rises only above 1/4.
-    // An arrow or a dash in English is not a script change (Helix only).
-    int density=0;
     void note(const int* ids, int n) {
         for (int i=0;i<n;++i) {
-            const bool outside=ids[i]<0 || ids[i]>=vocab || !inlex[ids[i]];
-            density=outside ? std::min(window,density+3) : std::max(0,density-1);
-            if (outside) foreign=window;
+            if (ids[i]<0 || ids[i]>=vocab || !inlex[ids[i]]) foreign=window;
             else if (foreign) --foreign;
         }
     }
