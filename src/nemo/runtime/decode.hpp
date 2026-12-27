@@ -59,7 +59,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
     const auto prefix=graft?committed_suffix():engram::Context{};
     const bool branch=line && defer && baton.on && graft && prefix.masked && !draft_head->foreign &&
                       draft_head->inlex[id] && id>=1000 && pos+3<ctx && pos+1<long_gate;
-    const bool check=check_next && (pos>=long_gate || branch);
+    const bool recheck=check_next && (pos>=long_gate || branch);
     const bool need_gap=pos+1>=long_gate || branch;
     const float threshold=branch ? 1.f : cutoff;
     // A provisional miss keeps every proposal until its certificate.
@@ -153,7 +153,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
         // occupies both speculative rows. Neither can hide a cold verdict.
         // Check the *new* prefix (a close tag can end a masked region).
         bool split_time=cold && defer && host && !draft_head->foreign && draft_head->inlex[id]
-                        && pos+3<ctx && !(hit && check && !branch) && !refill && alternate<0;
+                        && pos+3<ctx && !(hit && recheck && !branch) && !refill && alternate<0;
         if (split_time && graft) {
             auto path=prefix;
             if (id<1000) graft->push(path,id);
@@ -219,7 +219,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
         auto b_task=std::async(std::launch::async,[&,allowed] {
             run(1,next,pos+1,true); tb1=since();
             if (!allowed.get()) return;
-            if (branch && check) {
+            if (branch && recheck) {
                 // The exact receipt released A's rollback bank. Publish
                 // this lane to C only after B's S1 fence and the verdict.
                 if (confirm) stages[1]->release();
@@ -236,13 +236,13 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
             // Only the real pair at row pos-1 survives. The next cycle
             // writes row pos with the verified pair on either hit or miss.
             int g=ac_copy(id,next);
-            if (g<0 && semantic && !check) {
+            if (g<0 && semantic && !recheck) {
                 g=semantic->offer(tokens,id,next);
                 normalized=g>=0;
             }
             if (g<0) {
                 draft->step(previous,id,pos-1);
-                if(check){
+                if(recheck){
                     checked=true;
                     const int alt=draft->pick(pos-1);
                     if(alt!=next){
