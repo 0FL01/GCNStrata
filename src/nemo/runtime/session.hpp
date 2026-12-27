@@ -296,6 +296,11 @@ struct Session : CommittedState, SpeculativeSlots {
                 else decode(sample(1,1,0,seed,ColdHead::min_p),true);
             }
             defer=false;
+            // Observed before the counter reset, not a feature flag. Never
+            // log IDs or application traffic, even in a diagnostic build.
+            if (const auto& bank=stages[0]->memo)
+                std::cerr<<"mi50 warmup masked_restart="<<int(draft_head->used_joined)
+                         <<" gdp_hits="<<bank->hits<<" gdp_fills="<<bank->fills<<'\n';
             draft_head->used_joined=false;
             draft_head->foreign=window;
             cold->drawn=cold->clear=cold->merged=cold->dense=cold->rejected=cold->repaired=0;
