@@ -26,7 +26,8 @@ int main() {
     for (bool odd:{false,true}) {
         auto x=ids;
         if (odd) *std::lower_bound(x.begin(),x.end(),2*rows)=2*rows-1;
-        auto b=plan(n,x).back();
+        auto layout=plan(n,x);
+        auto& b=layout.back();
         auto c=place_cold(n,x,b);
         auto& v=b.tokens;
         assert(v.size()%2==0 && std::equal(c.begin(),c.end(),v.begin()+rows/2));
@@ -34,6 +35,26 @@ int main() {
         std::vector<int> q(v.end()-rows,v.end());
         std::sort(q.begin(),q.end());
         for(int i=0;i<rows;++i) assert(q[i]==2*rows+i);
+        auto& q2=layout[2];
+        const auto size=v.size();
+        auto order=fold_restart(n,q2,b);
+        assert(v.size()==size+q2.spill && v.size()%2==0);
+        assert(std::equal(c.begin(),c.end(),v.begin()+rows/2));
+        std::vector<int> full(v.begin()+size-rows,v.begin()+size);
+        std::sort(full.begin(),full.end());
+        assert(full==q); // full restart Q2, even after odd rotation
+        std::vector<int> joined(n/2,-1), reference;
+        for (auto& bank:layout)
+            reference.insert(reference.end(),bank.tokens.begin(),bank.tokens.begin()+rows/2);
+        std::copy_n(reference.begin(),rows,joined.begin());
+        for (int j=0;j<rows;++j) {
+            int id=j<rows/2 ? v[j] : v[v.size()-rows+j];
+            joined[rows+order[j]]=id;
+        }
+        std::sort(reference.begin()+rows,reference.end());
+        assert(joined==reference && std::is_sorted(joined.begin(),joined.begin()+rows));
+        std::sort(joined.begin(),joined.end());
+        assert(joined==x);
         c.insert(c.end(),x.begin(),x.end());
         std::sort(c.begin(),c.end());
         for (int i=0;i<n;++i) assert(c[i]==i);
@@ -59,6 +80,14 @@ int main() {
     // Both top scores on card 2 precede card 1 in global ID order.
     assert(merge(best,small,got.data(),true,runner,gap)==got[2*small]);
     assert(runner==got[2*small+1] && gap==0);
+    auto joined=got;
+    std::sort(joined.begin()+rows,joined.end());
+    Best hosts[4]={{5,small},{5,small+1},{5,0},{5,1}};
+    assert(merge<2>(hosts,rows,joined.data(),true,runner,gap)==got[2*small]);
+    assert(runner==got[2*small+1] && gap==0);
+    hosts[0].score=7;
+    assert(merge<2>(hosts,rows,joined.data(),true,runner,gap)==got[small]);
+    assert(runner==got[2*small] && gap==2);
     best[2].score=7;
     assert(merge(best,small,got.data(),true,runner,gap)==got[small]);
     assert(runner==got[2*small] && gap==2);
