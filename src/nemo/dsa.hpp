@@ -170,6 +170,7 @@ __device__ __forceinline__ float sum_octet_leader(float v) {
 
 // Four waves share a 4-query (8 KiB) panel. Each wave computes 4 x 16
 // scores, with two keys per octet. Keep K, not all 32 dots, across heads.
+template<bool Packed>
 __global__ __launch_bounds__(256) void score_tiled(const float* __restrict__ index,
         const float* __restrict__ q, const float* __restrict__ weights,
         unsigned* __restrict__ keys, int first, int rows, int pitch) {
@@ -207,6 +208,7 @@ __global__ __launch_bounds__(256) void score_tiled(const float* __restrict__ ind
     __syncthreads();
 
     Q4 k[stripes][2];
+    if constexpr (!Packed)
 #pragma unroll
     for (int i = 0; i < stripes; ++i)
 #pragma unroll
@@ -219,6 +221,13 @@ __global__ __launch_bounds__(256) void score_tiled(const float* __restrict__ ind
         float dot[4][2] = {};
 #pragma unroll
         for (int i = 0; i < stripes; ++i) {
+            // The empty dependency prevents hoisting all 32 widenings
+            // out of the head loop. MIX consumes the original FP16 values.
+            H4 key[2];
+            if constexpr(Packed) {
+                key[0]=packed[i][0]; key[1]=packed[i][1];
+                asm("" : "+v"(key[0]), "+v"(key[1]));
+            }
             // Eight octets broadcast the same eight float4s from LDS.
             Q4 v[4];
 #pragma unroll
@@ -228,7 +237,10 @@ __global__ __launch_bounds__(256) void score_tiled(const float* __restrict__ ind
 #pragma unroll
                 for (int a = 0; a < 4; ++a) {
 #pragma unroll
-                    for (int r = 0; r < 2; ++r) dot[a][r] += v[a][j] * k[i][r][j];
+                    for (int r = 0; r < 2; ++r) {
+                        if constexpr(Packed) dot[a][r] += v[a][j] * float(key[r][j]);
+                        else dot[a][r] += v[a][j] * k[i][r][j];
+                    }
                 }
             }
         }
@@ -840,7 +852,8 @@ struct BasicDSA {
             return;
         }
         if (rows > 1)
-            score_tiled<<<dim3((rows+3)/4,(pitch+63)/64),256,0,s>>>(index, iq, iw, keys, first, rows, pitch);
+            static const bool narrow=single_attend::enabled("NEMO_D19_HALFIDX");
+            (narrow ? score_tiled<true> : score_tiled<false>)<<<dim3((rows+3)/4,(pitch+63)/64),256,0,s>>>(index, iq, iw, keys, first, rows, pitch);
         else
             score<<<dim3(rows,pitch/32),256,0,s>>>(index, iq, iw, keys, first);
         if (rows == 1 && last <= 16384) {

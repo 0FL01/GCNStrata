@@ -458,6 +458,44 @@ template<int rows, int last> void benchmark() {
     HIP_OK(hipEventDestroy(start));
     HIP_OK(hipEventDestroy(stop));
 }
+void mixed_keys() {
+    Device dev;
+    std::mt19937 rng(19017);
+    // All finite binary16 patterns including subnormals, both signed zeros,
+    // random order and repeats. Query products and head weights stay finite.
+    std::vector<uint16_t> kv(90112*idim);
+    for (size_t i=0;i<kv.size();++i) kv[i]=uint16_t((i%31744) | ((i/31744)%2<<15));
+    std::shuffle(kv.begin(),kv.end(),rng);
+    std::vector<float> q(ih*idim*79),w(ih*79);
+    std::normal_distribution<float> normal;
+    for (float& x:q) x=normal(rng);
+    for (float& x:w) x=normal(rng);
+    auto* k=reinterpret_cast<float*>(dev.upload(kv));
+    auto *query=dev.upload(q),*weight=dev.upload(w);
+    constexpr int pad=256;
+    size_t total=0;
+    for (int rows:{4,7,32,79}) {
+        const int pitch=rows<=7?8256:90112, first=pitch-rows-3;
+        const size_t count=size_t(rows)*pitch+pad;
+        auto* keys=dev.alloc<unsigned>(count);
+        std::vector<unsigned> reference, current(count);
+        for (int path=0;path<2;++path) {
+            HIP_OK(hipMemset(keys,0xff,count*sizeof(unsigned)));
+            (path?score_tiled<true>:score_tiled<false>)<<<dim3((rows+3)/4,pitch/64),256>>>(
+                k,query,weight,keys,first,rows,pitch);
+            HIP_OK(hipGetLastError());
+            HIP_OK(hipMemcpy(current.data(),keys,count*sizeof(unsigned),hipMemcpyDeviceToHost));
+            for(size_t i=0;i<count;++i) {
+                const bool valid=int(i/pitch)<rows && int(i%pitch)<first+int(i/pitch);
+                if (valid==(current[i]==~0u)) throw std::runtime_error("key bounds");
+                total+=path && valid;
+                if (path && current[i]!=reference[i]) throw std::runtime_error("MIX score mismatch");
+            }
+            if (!path) reference=current;
+        }
+    }
+    std::printf("bitwise index scores=%zu half patterns=63488\n",total);
+}
 } // namespace
 
 int main(int argc, char** argv) try {
@@ -465,6 +503,7 @@ int main(int argc, char** argv) try {
         for (int n : {8192,9215,16384,16385,24576,65536,65537,81920,90112,131071,131072}) stream_probe(n);
         return 0;
     }
+    if (std::getenv("NEMO_D19_HALFIDX")) mixed_keys();
     index_query_parity();
     if (argc == 2 && std::string(argv[1]) == "--index") return 0;
     for (int first : {2047, 65535, 349998, 499998}) {
