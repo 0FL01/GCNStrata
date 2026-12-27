@@ -91,16 +91,18 @@ __global__ __launch_bounds__(128) void pulse(const float* __restrict__ index,
     float dot[2][ih]={};
 #pragma unroll
     for(int i=0;i<4;++i) {
+        Q4 a[ih];
 #pragma unroll
-        for(int h=0;h<ih;++h) {
-            const Q4 a=panel[h*32+lane+8*i];
+        for(int h=0;h<ih;++h) a[h]=panel[h*32+lane+8*i];
 #pragma unroll
-            for(int r=0;r<2;++r) {
-                const Q4 v=__builtin_convertvector(packed[r][i],Q4);
+        for(int r=0;r<2;++r) {
+            const Q4 v=__builtin_convertvector(packed[r][i],Q4);
 #pragma unroll
-                for(int j=0;j<4;++j) dot[r][h]+=a[j]*v[j];
-            }
+            for(int j=0;j<4;++j)
+#pragma unroll
+                for(int h=0;h<ih;++h) dot[r][h]+=a[h][j]*v[j];
         }
+        __builtin_amdgcn_sched_barrier(0);
     }
 #pragma unroll
     for(int r=0;r<2;++r) {
