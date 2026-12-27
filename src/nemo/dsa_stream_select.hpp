@@ -59,14 +59,21 @@ __global__ __launch_bounds__(128) void score_long(const float* __restrict__ inde
         keys[row] = u;
         if constexpr (count) {
             const unsigned b = bucket(u);
-            atomicAdd(counters+slot(b==480 ? b+(row&63) : b),1u);
+            // Only octet leaders vote. Merge the first bin's peers, including
+            // on a partial last wave. Keep the zero vote striped by wave.
+            const unsigned first = __builtin_amdgcn_readfirstlane(b);
+            const unsigned votes = __popcll(__ballot(b==first));
+            if (!(t&63) || b!=first)
+                atomicAdd(counters+slot(b==480 ? b+((row>>3)&63) : b), (t&63) ? 1u : votes);
         }
     }
 }
 
 // hist is the ordinary scratch, cleared only where needed in score_long.
 // [0,256) refined counts, [256] reservations, [257,259) bin/rank,
-// [259] final bin size, [512,768) ordered CTA counts, [768,17152) samples.
+// [259] final bin size, [260] edge maximum, [512,768) ordered CTA counts,
+// [768,17152) samples OR two planes of CTA summaries for a large edge.
+constexpr int large_edge = 4096, readers = 16;
 constexpr int samples = 768, cap = 64;
 static_assert(samples+cap*256<=65536);
 struct Pair { unsigned key, row; };
@@ -82,7 +89,7 @@ __device__ __forceinline__ unsigned fine(unsigned key, unsigned b) {
 template<int items>
 __global__ __launch_bounds__(256) void gather(const unsigned* keys, int n, const unsigned* counters,
                                               unsigned* hist, Pair* edge) {
-    __shared__ unsigned tmp[4], bin, need, zero_need;
+    __shared__ unsigned tmp[4], bin, need, zero_need, extent, peak, fine_counts[4];
     const int t = threadIdx.x, b = blockIdx.x, start = b*items*256+t;
     unsigned v[items], h[4], total = 0;
 #pragma unroll
@@ -99,13 +106,17 @@ __global__ __launch_bounds__(256) void gather(const unsigned* keys, int n, const
         if (before<top && top<=before+h[j]) {
             bin = 1023-4*t-j;
             need = top-before;
+            extent = h[j];
+            peak = 0;
         }
         before += h[j];
     }
     __syncthreads();
     const bool zero = bin>=480 && bin<544;
     const unsigned c = zero ? 480 : bin;
+    const bool large = !zero && extent>large_edge;
     if (!b && !t) {
+        if (large) hist[256] = extent;
         hist[257] = c;
         hist[258] = zero ? zero_need : need;
     }
@@ -122,7 +133,33 @@ __global__ __launch_bounds__(256) void gather(const unsigned* keys, int n, const
     }
     // Strictly higher bins are final. Only zero ties can be counted now.
     if (!lane) tmp[t>>6] = above + (zero ? same<<12 : 0);
-    if (!zero && same) {
+    if (large) {
+        // A large edge never needs a sample or per-key global fine atomic.
+        // Original keys remain available if the maximum cannot fill the quota.
+        unsigned high = 0;
+#pragma unroll
+        for (int j=0; j<items; ++j)
+            if ((mask[j]>>lane)&1) high = max(high,v[j]);
+#pragma unroll
+        for (int d=32; d; d>>=1) high = max(high,__shfl_xor(high,d,64));
+        if (!lane) atomicMax(&peak,high);
+        __syncthreads();
+        const unsigned m = peak;
+        unsigned ties = 0, refined = 0;
+#pragma unroll
+        for (int j=0; j<items; ++j) {
+            ties += __popcll(mask[j] & __ballot(v[j]==m));
+            refined += __popcll(mask[j] & __ballot(fine(v[j],c)==fine(m,c)));
+        }
+        if (!lane) {
+            tmp[t>>6] = above + (ties<<12);
+            fine_counts[t>>6] = refined;
+        }
+        if (!t) {
+            hist[samples+b] = m;
+            atomicMax(hist+260,m);
+        }
+    } else if (!zero && same) {
         unsigned offset = 0;
         if (!lane) offset = atomicAdd(hist+256,same);
         offset = __builtin_amdgcn_readfirstlane(offset);
@@ -138,7 +175,10 @@ __global__ __launch_bounds__(256) void gather(const unsigned* keys, int n, const
         }
     }
     __syncthreads();
-    if (!t) hist[512+b] = tmp[0]+tmp[1]+tmp[2]+tmp[3];
+    if (!t) {
+        hist[512+b] = tmp[0]+tmp[1]+tmp[2]+tmp[3];
+        if (large) hist[samples+groups+b] = fine_counts[0]+fine_counts[1]+fine_counts[2]+fine_counts[3];
+    }
 }
 
 // Resolve a complete fine bin in registers. A pivot removes all its ties
@@ -162,10 +202,10 @@ __device__ __forceinline__ unsigned resolve(unsigned key, unsigned size, unsigne
     }
 }
 
-// Rare overflow: four bounded radix passes over only the coarse edge,
-// starting from its rank. The edge has capacity for every key, even when
-// the cutoff is a saturated tail. Never select from a truncated sample.
-__device__ __forceinline__ unsigned overflow(const Pair* edge, unsigned size, unsigned& rank) {
+// Four exact radix passes: coarse rank on the compact list, or global
+// rank on the original keys when a large edge was not materialized.
+__device__ __forceinline__ unsigned overflow(const Pair* edge, const unsigned* keys,
+                                              unsigned size, unsigned& rank) {
     __shared__ unsigned counts[8*257], tmp[4], next, left;
     const unsigned t = threadIdx.x;
     unsigned prefix = 0;
@@ -175,7 +215,7 @@ __device__ __forceinline__ unsigned overflow(const Pair* edge, unsigned size, un
         for (int j=0; j<8; ++j) counts[257*j+t] = 0;
         __syncthreads();
         for (unsigned j=t; j<size; j+=256) {
-            const unsigned k = edge[j].key;
+            const unsigned k = edge ? edge[j].key : keys[j];
             if ((k & (0xffffff00u<<shift))==prefix)
                 atomicAdd(counts+257*(t&7)+((k>>shift)&255),1u);
         }
@@ -199,7 +239,6 @@ __device__ __forceinline__ unsigned overflow(const Pair* edge, unsigned size, un
 // A concentrated nonzero edge may contain every row. Do not have all
 // 256 CTAs rescan it. Each of 16 CTAs then owns a contiguous interval,
 // counting positions before it once and carrying both offsets forward.
-constexpr int large_edge = 4096, readers = 16;
 static_assert(min_n >= readers*512);
 __device__ __forceinline__ void crowded(const unsigned* keys, int n, unsigned cut,
                                          unsigned quota, int* selected, unsigned* tmp) {
@@ -238,15 +277,45 @@ __global__ __launch_bounds__(256) void emit(const unsigned* keys, int n, unsigne
     const unsigned size = hist[256], c = hist[257], rank = hist[258];
     const unsigned h = hist[255-t];
     unsigned before = t<b ? hist[512+t] : 0;
-    const Pair first_pair = unsigned(t) < size ? edge[t] : Pair{};
+    const Pair first_pair = size<=large_edge && unsigned(t) < size ? edge[t] : Pair{};
     unsigned v[items];
 #pragma unroll
     for (int j=0; j<items; ++j) v[j] = base+j*64<n ? keys[base+j*64] : 0;
     // score_long no longer owns these words; leave zero for next token.
     if (b<4) counters[256*b+t] = 0;
-    if (size>large_edge && b>=readers) return;
     unsigned cut = 0x80000000u, quota = rank;
-    if (c!=480) {
+    if (size>large_edge) {
+        // Only CTAs whose local maximum is the global one contribute ties.
+        // All strict winners are already in higher coarse bins on success.
+        cut = hist[260];
+        const unsigned m = t<gridDim.x ? hist[samples+t] : 0;
+        const unsigned packed = t<gridDim.x ? hist[512+t] : 0;
+        const unsigned ties = m==cut ? packed>>12 : 0;
+        before = t<b ? (packed&4095)+(ties<<12) : 0;
+        const unsigned end = scan(ties,tmp);
+        if (t==255) need = end;
+        __syncthreads();
+        if (need<rank) {
+            if (b>=readers) return;
+            quota = top;
+            cut = overflow(nullptr,keys,n,quota);
+            if (!b && !t) { state[0]=cut; state[1]=quota; }
+            // Count the actual final digit, not the maximum's digit.
+            if (!b) {
+                unsigned hits = 0;
+                for (int j=t; j<n; j+=256) hits += bucket(keys[j])==c && fine(keys[j],c)==fine(cut,c);
+                const unsigned total = scan(hits,tmp);
+                if (t==255) hist[259] = total;
+            }
+            return crowded(keys,n,cut,quota,selected,tmp);
+        }
+        if (!b) {
+            const unsigned hits = t<gridDim.x && fine(m,c)==fine(cut,c) ? hist[samples+groups+t] : 0;
+            const unsigned total = scan(hits,tmp);
+            if (t==255) count = total;
+            __syncthreads();
+        }
+    } else if (c!=480) {
         const unsigned end = scan(h,tmp);
         if (end-h<rank && rank<=end) {
             digit = 255-t;
@@ -258,11 +327,7 @@ __global__ __launch_bounds__(256) void emit(const unsigned* keys, int n, unsigne
             const unsigned k = lane<count ? hist[samples+digit*cap+lane] : 0;
             quota = need;
             cut = resolve(k,count,quota);
-        } else cut = overflow(edge,size,quota);
-        if (size>large_edge) {
-            if (!b && !t) { state[0]=cut; state[1]=quota; hist[259]=count; }
-            return crowded(keys,n,cut,quota,selected,tmp);
-        }
+        } else cut = overflow(edge,nullptr,size,quota);
         if (unsigned(t) < size && first_pair.row < unsigned(first))
             before += unsigned(first_pair.key>cut) + (unsigned(first_pair.key==cut)<<12);
         for (unsigned j=t+256; j<size; j+=256) {
