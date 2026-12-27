@@ -59,7 +59,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
     if (tentative>=0 && !confirm && !std::exchange(observed,false)) draft->observe(hit);
     const int next=tentative2; // in flight at pos+1 (stage 0 done) when hit
     const bool recover=sibling>=0 && sibling==id && pos+2<ctx;
-    const bool check=check_next && pos>=long_gate;
+    const bool check_sibling=check_next && pos>=long_gate;
     const bool need_gap=pos+1>=long_gate;
     // A provisional miss keeps every proposal until its certificate.
     const bool fresh=confirm && !hit;
@@ -67,6 +67,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
     // lane C resolves stage 0 once that pass is queued: the verified token is
     // past stage 0 and need not wait. A miss calls off what is not queued yet.
     std::shared_future<int> prior;
+    if (!late.active) late.cut=false; // only the current cancelled C may need repair
     if (late.active) {
         if (time_chain) late.exposed[hit]+=late.task.wait_for(std::chrono::seconds(0))!=std::future_status::ready ||
                                            !Late::reached(late.landed[(pos+1)%2]);
@@ -126,7 +127,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
         // occupies both speculative rows. Neither can hide a cold verdict.
         // Check the *new* prefix (a close tag can end a masked region).
         bool split_time=cold && defer && host && !draft_head->foreign && draft_head->inlex[id]
-                        && pos+3<ctx && !(hit && check);
+                        && pos+3<ctx && !(hit && check_sibling);
         if (split_time && graft) {
             auto path=prefix;
             if (id<1000) graft->push(path,id);
@@ -244,13 +245,13 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
             // Only the real pair at row pos-1 survives. The next cycle
             // writes row pos with the verified pair on either hit or miss.
             int g=ac_copy(id,next);
-            if (g<0 && semantic && !check) {
+            if (g<0 && semantic && !check_sibling) {
                 g=semantic->offer(tokens,id,next);
                 normalized=g>=0;
             }
             if (g<0) {
                 draft->step(previous,id,pos-1);
-                if(check){
+                if(check_sibling){
                     checked=true;
                     const int alt=draft->pick(pos-1);
                     if(alt!=next){

@@ -78,7 +78,7 @@ void serve(Session& session) {
     while (input.line(line,[&]{ram.maintain();})) {
         std::istringstream in(line); std::string cmd; in>>cmd;
         // Only a draw may run into the previous cycle's speculative lane.
-        if (cmd!="S" && cmd!="H") session.land();
+        if (cmd!="S" && cmd!="H" && cmd!="X") session.land();
         if (cmd=="Q" && end(in)) break;
         if (cmd=="E" && end(in)) {
             if (auto& lookup=session.stages[0]->graft) {
