@@ -190,6 +190,16 @@ void probe() {
     Result a, b;
     std::mt19937 rng(906);
     auto sample = [&] { return (int(rng() >> 8)-8388608)/3700001.f; };
+    constexpr int blocks = latent * (embed/32);
+    auto compress = device<Byte>(34*blocks);
+    std::vector<Byte> bank(34*blocks);
+    std::mt19937 codes(19);
+    for (int i = 0; i < 32*blocks; ++i) bank[i] = Byte(codes());
+    for (int i = 0; i < blocks; ++i) {
+        const uint16_t scale = i < embed ? 0 : 0x1800 + codes()%2048;
+        std::memcpy(bank.data()+32*blocks+2*i, &scale, sizeof(scale));
+    }
+    HIP_OK(hipMemcpy(compress.get(), bank.data(), bank.size(), hipMemcpyHostToDevice));
     for (int test = 0; test < 10; ++test) {
         auto& in = *host;
         for (auto& v : in.gate) v = test < 2 ? 0.f : sample()/64;
@@ -254,6 +264,22 @@ void probe() {
         packed_equal<hidden/32,picks>(a.packed, b.packed);
         same("down", a.rows, b.rows);
         same("mix", a.mixed, b.mixed);
+
+        // Reuse dead mixed rows as z. Include a zero G32 and reuse the
+        // same arrival counter across both kernels and successive inputs.
+        nemo::q8(compress.get(), d->x, r->mixed, embed, latent, nullptr);
+        prior::pack_raw<<<1,latent/32>>>(r->mixed, r->packed);
+        HIP_OK(hipMemset(g, 0xfe, sizeof(Result)));
+        route_packed<<<front_ctas,256>>>(reinterpret_cast<const float*>(d->compact), d->x,
+            g->logits, d->bias, g->ids, g->weights, counter.get(), compress.get(), g->mixed, g->packed);
+        HIP_OK(hipGetLastError());
+        HIP_OK(hipMemcpy(&a, r, sizeof(a), hipMemcpyDeviceToHost));
+        HIP_OK(hipMemcpy(&b, g, sizeof(b), hipMemcpyDeviceToHost));
+        same("front logits", a.logits, b.logits);
+        same("front ids", a.ids, b.ids);
+        same("front weights", a.weights, b.weights);
+        same("front z", a.mixed, b.mixed);
+        packed_equal<latent/32,1>(a.packed, b.packed);
     }
 }
 } // namespace
