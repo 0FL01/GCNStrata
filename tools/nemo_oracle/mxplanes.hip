@@ -96,9 +96,13 @@ struct Run {
     const int* ids; // sets x cap x picks, distinct per token
     // 0 raw, 1 compact Down, 2 compact Up and Down. Single rows move to new experts every call.
     void operator()(int mode, int n, int set) const {
-        const MxBank& u = mode == 2 ? up.planes : up.flat;
+        const MxBank& u = mode >= 2 ? up.planes : up.flat;
         const MxBank& d = mode ? down.planes : down.flat;
         const int* src = ids + size_t(set%sets)*cap*picks;
+        if (mode == 3) {
+            if (n != 1) throw std::runtime_error("direct Up requires a single row");
+            return project_packed_pair(u, d, src, b->z, b->packed, b->h, b->rows, nullptr);
+        }
         if (n < 64) return project_pair(u, d, src, b->z, b->packed, b->h, b->rows, n, nullptr);
         HIP_OK(hipMemcpyAsync(b->ids, src, n*picks*sizeof(int), hipMemcpyDeviceToDevice, nullptr));
         mx_batch_pair(u, d, *b, n, nullptr);
@@ -131,14 +135,34 @@ void bits(const Run& run) {
     std::puts("projections bitwise equal: modes 1,2 vs raw, n=1,2,3,7,63,64,65,256");
 }
 
+// Compare every Down input byte, including zeros that a skipped store
+// could hide in a reused buffer, and the complete projected rows.
+void direct_bits(const Run& run) {
+    constexpr size_t panel = picks*hidden/32*sizeof(Packed), rows = picks*latent*sizeof(float);
+    std::vector<Byte> ref(panel+rows), got(panel+rows);
+    for (int set=0; set<sets; ++set) {
+        for (int mode : {2,3}) {
+            HIP_OK(hipMemset(run.b->packed, mode==2 ? 0 : 255, panel));
+            HIP_OK(hipMemset(run.b->rows, mode==2 ? 0 : 255, rows));
+            run(mode, 1, set);
+            auto& out = mode==2 ? ref : got;
+            HIP_OK(hipMemcpy(out.data(), run.b->packed, panel, hipMemcpyDeviceToHost));
+            HIP_OK(hipMemcpy(out.data()+panel, run.b->rows, rows, hipMemcpyDeviceToHost));
+        }
+        if (ref != got) throw std::runtime_error("direct packed Up or Down mismatch at set " + std::to_string(set));
+    }
+    std::puts("direct Up panels and Down rows bitwise equal");
+}
+
 void cost(const Run& run) {
     constexpr int cases[][2] = {{1, 2000}, {32, 100}, {256, 60}};
     for (const auto& item : cases) {
         const int n = item[0], calls = item[1];
-        std::array<std::vector<double>,3> us;
+        const int modes = n==1 ? 4 : 3;
+        std::array<std::vector<double>,4> us;
         for (int round = 0; round < 14; ++round)
-            for (int i = 0; i < 3; ++i) {
-                const int mode = round%2 ? 2-i : i; // mirrored order
+            for (int i = 0; i < modes; ++i) {
+                const int mode = round%2 ? modes-1-i : i; // mirrored order
                 HIP_OK(hipDeviceSynchronize());
                 const auto t = Clock::now();
                 for (int c = 0; c < calls; ++c) run(mode, n, c);
@@ -150,6 +174,8 @@ void cost(const Run& run) {
         std::printf("n=%d us/call raw=%.2f [%.2f,%.2f] down=%.2f [%.2f,%.2f] up+down=%.2f [%.2f,%.2f] | %+.2f%% %+.2f%%\n",
                     n, mid(0), us[0][0], us[0][11], mid(1), us[1][0], us[1][11], mid(2), us[2][0], us[2][11],
                     100*(mid(1)/mid(0)-1), 100*(mid(2)/mid(0)-1));
+        if (n==1) std::printf("direct Up us/call=%.2f [%.2f,%.2f] vs staged planes %+.2f%%\n",
+                             mid(3), us[3][0], us[3][11], 100*(mid(3)/mid(2)-1));
     }
 }
 } // namespace
@@ -176,6 +202,7 @@ int main() try {
     HIP_OK(hipMemcpy(scratch->z, z.data(), z.size()*sizeof(float), hipMemcpyHostToDevice));
     const Run run{up, down, scratch.get(), ids.get()};
     bits(run);
+    direct_bits(run);
     cost(run);
     Pair mtp;
     mtp.build<false>(813, 1322, 120);
