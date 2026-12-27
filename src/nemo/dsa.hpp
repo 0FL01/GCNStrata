@@ -1016,10 +1016,11 @@ struct BasicDSA {
         }
     }
 
-    void batch(const float* x, float* y, int pos, int n, hipStream_t s) {
+    void batch(const float* x, float* y, int pos, int n, hipStream_t s, float* separate=nullptr) {
         using namespace dsa_detail;
         if (!n) return;
         if (n == 1) return run(x, y, pos, s);
+        float* work=separate ? separate : this->work;
         const auto plan = BatchLayout::make(pos, n, work_slots);
 
         // Phase 0: project K, V and index-K into the front of work and write

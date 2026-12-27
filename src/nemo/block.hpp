@@ -99,11 +99,14 @@ struct Fork {
     hipStream_t stream{};
     hipEvent_t ready{}, done{};
     float* separate=nullptr;
+    bool sparse=false;
     explicit Fork(Layer& global) {
         const char* dag=std::getenv("NEMO_D19_DAG");
         if (dag && std::strcmp(dag,"1")==0 && mi50_plan() && !trace) {
             static_assert(gdp_detail::batch_words >= tile_rows*moe_detail::hidden);
-            separate=global.alloc(gdp_detail::batch_words);
+            sparse=std::getenv("NEMO_D19_PARSEL");
+            static_assert(TargetDSA::work_slots>=gdp_detail::batch_words);
+            separate=global.alloc(sparse ? TargetDSA::work_slots : gdp_detail::batch_words);
         }
         stream=owner.open(separate!=nullptr);
         HIP_OK(hipEventCreateWithFlags(&ready,hipEventDisableTiming | hipEventDisableSystemFence));
@@ -190,8 +193,8 @@ struct Block {
         if (p && n==1) return step(r,pos,s,fork,*p);
         // The grouped route owns the entire ordinary stage scratch. GDP and
         // then the shared expert reuse a separate slab on the main stream.
-        // DSA still needs the ordinary scratch, so keep its batches serial.
-        if (n!=1 && !(n>=64 && gdp && moe && fork && fork->separate)) fork=nullptr;
+        // Allow a full DSA scratch overlay only when reserved on this stream.
+        if (n!=1 && !(n>=64 && moe && fork && fork->separate && (gdp || fork->sparse))) fork=nullptr;
         const bool dual = bool(moe);
         if (dual && fork)
             publish_kernel(wide_norm<true>,n,256,s,fork->ready,r,mixer->read,mixer->gain,x,sc_read,sc_gain,shortcut);
@@ -211,7 +214,7 @@ struct Block {
                 if (gdp) gdp->run(x,y,pos,s);
                 else dsa->run(x,y,pos,s);
             } else if (gdp) gdp->batch(x,y,pos,n,s,fork ? fork->separate : nullptr);
-            else dsa->batch(x,y,pos,n,s);
+            else dsa->batch(x,y,pos,n,s,fork ? fork->separate : nullptr);
             HIP_OK(hipGetLastError());
             mixer->add(r,y,s,n,scale);
             if(scale) scale+=3;
