@@ -188,17 +188,31 @@ struct SplitHead {
         HIP_OK(hipStreamSynchronize(source));
         return project_host(pinned);
     }
-    int project_host(const float* hidden, top_detail::Best* host=nullptr) {
+    // With a baton, hidden is its coherent row and S3 may still be running.
+    // Every gated shard is queued now, with the reductions below behind it.
+    int project_host(const float* hidden, top_detail::Best* host=nullptr, const Baton* baton=nullptr) {
         ranked=false;
         margin=-1;
-        // Start all four long reads before queuing any reductions or receipts.
-        for (int d=0;d<4;++d) {
+        auto start=[&](int d) {
             HIP_OK(hipSetDevice(d));
             auto& p=part[d];
-            HIP_OK(hipMemcpyAsync(p.input,hidden,width*4,hipMemcpyHostToDevice,p.stream));
+            if (baton) {
+                baton->follow(3,p.stream);
+                move_rows(p.input,hidden,width,hipMemcpyHostToDevice,p.stream);
+            } else HIP_OK(hipMemcpyAsync(p.input,hidden,width*4,hipMemcpyHostToDevice,p.stream));
             if (p.full.q) p.full.run(p.input,p.scores,rows,p.stream);
             else q8_plane(p.w,p.input,p.scores,width,rows,p.stream);
             HIP_OK(hipGetLastError());
+        };
+        // Start all four long reads before queuing any reductions or receipts.
+        bool all=true;
+        for (int d=0;d<4;++d) {
+            if (!baton || baton->shard[d]) start(d);
+            else all=false;
+        }
+        if (!all) {
+            baton->settle(3);
+            for (int d=0;d<4;++d) if (!baton->shard[d]) start(d);
         }
         current=false;
         if (unit && anticipate && !host && !margin_host) {

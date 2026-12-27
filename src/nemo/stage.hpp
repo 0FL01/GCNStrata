@@ -54,8 +54,8 @@ struct Stage {
     float *r, *hidden=nullptr, *logits=nullptr;
     float *scratch=nullptr;
     int* ids=nullptr;
-    // A target stage has a single writer. Stage::step fences before returning,
-    // including before publishing done/b_done during a restart. Lookahead
+    // A target stage has a single writer. Stage::step fences or returns a
+    // completion event; done/b_done are published only after it lands. Lookahead
     // shares only the immutable mmap; it owns a separate staging buffer.
     static constexpr int row_blocks=width/32;
     static constexpr size_t row_bytes=row_blocks*sizeof(QBlock);
@@ -215,7 +215,8 @@ struct Stage {
     // split stage is shared by two in-flight tokens, so passes serialize.
     std::mutex busy;
     float* slots=nullptr;
-    void range(int pos, const float* input, float* output, int first, int last, bool spec) {
+    // With landed, only queue the pass and record its completion there.
+    void range(int pos, const float* input, float* output, int first, int last, bool spec, hipEvent_t landed=nullptr) {
         std::lock_guard<std::mutex> guard(busy);
         select();
         float* rb=slots+size_t(pos%3)*wide;
@@ -230,7 +231,7 @@ struct Stage {
         flush(rb,pending,stream);
         if (last==int(blocks.size())) move_rows(output,rb,wide,hipMemcpyDeviceToHost,stream);
         HIP_OK(hipGetLastError());
-        HIP_OK(hipStreamSynchronize(stream));
+        HIP_OK(landed ? hipEventRecord(landed,stream) : hipStreamSynchronize(stream));
     }
     void settle() { for (auto& b:blocks) if (b->gdp) b->gdp->speculative=false; }
     void commit_oldest() {
@@ -249,7 +250,7 @@ struct Stage {
     // Transfer only three 3072-wide vectors per edge. Pinned bounce buffers
     // avoid depending on P2P access across the host's two PCIe switches.
     int step(const int* tokens, int pos, int n, float* input, float* output, bool last, int thinking=0,
-             const unsigned char* rows=nullptr, engram::Context* single=nullptr) {
+             const unsigned char* rows=nullptr, engram::Context* single=nullptr, hipEvent_t landed=nullptr) {
         auto s=stream;
         if (!device) {
             embed(tokens,n);
@@ -291,7 +292,7 @@ struct Stage {
             }
         }
         HIP_OK(hipGetLastError());
-        HIP_OK(hipStreamSynchronize(s));
+        HIP_OK(landed ? hipEventRecord(landed,s) : hipStreamSynchronize(s));
         return thinking;
     }
 };
