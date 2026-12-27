@@ -787,11 +787,15 @@ struct BasicDSA {
     // MI50 decode plan, pos >= top only. The stock dense grid projects K, V
     // and Q (its spare index K lands in ik, unused here), and the stock store
     // writes its four K/V groups without the index one.
-    void branch(const float* x, int pos, hipStream_t side) {
+    void branch(const float* x, int pos, hipStream_t side, hipEvent_t cached=nullptr) {
         using namespace dsa_detail;
         project<false><<<dense_rows/16,512,0,side>>>(
             wk, wv, wik, wq, wiq, wiw, x, qin, kv, ik, q, iq, iw);
-        store<compressed><<<4,64,0,side>>>(kv, kv+dim, nullptr, nullptr, nullptr, cache + pos*row_slots<compressed>, nullptr);
+        float* row=cache + pos*row_slots<compressed>;
+        if (cached) {
+            HIP_OK(hipGetLastError());
+            publish_kernel(store<compressed>,4,64,side,cached,kv,kv+dim,nullptr,nullptr,nullptr,row,nullptr);
+        } else store<compressed><<<4,64,0,side>>>(kv, kv+dim, nullptr, nullptr, nullptr, row, nullptr);
     }
     // qin is free on this path: the normalized query never leaves the kernel.
     void run_front(const float* x, float* y, int pos, dsa_detail::Front& f, hipStream_t s) {
