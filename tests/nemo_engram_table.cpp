@@ -1,5 +1,6 @@
 // c++ -std=c++17 -O2 -pthread tests/nemo_engram_table.cpp
 #include "../src/nemo/engram_table.hpp"
+#include "../src/nemo/engram_lane.hpp"
 #include <array>
 #include <cstdlib>
 #include <iostream>
@@ -7,6 +8,7 @@
 
 namespace {
 using nemo::engram::Table;
+using nemo::engram::Lane;
 constexpr uint32_t rows = 384006168;
 constexpr off_t bytes = 104449681792;
 using Row = std::array<unsigned char, 272>;
@@ -85,11 +87,34 @@ int main() {
         for (size_t i = 0; i < ids.size(); ++i)
             check(!std::memcmp(data.data() + i * 272, pattern(ids[i]).data(), 272));
     };
-    verify();
+    Lane lane;
+    int cold=0;
+    auto ahead=[&](Lane::Ticket& ticket,unsigned char* dst) {
+        lane.issue(ticket,[&,dst] {
+            t.gather(ids.data(),1,dst,[&]{++cold;});
+            return dst;
+        });
+    };
+    std::array<unsigned char,24*272> first{},second{};
+    {
+        Lane::Ticket a;
+        ahead(a,first.data());
+        check(a.result.get()==first.data());
+        check(cold==1);
+        for (size_t i=0; i<24; ++i)
+            check(!std::memcmp(first.data()+i*272,pattern(ids[i]).data(),272));
+    }
     auto s = t.stats();
     check(s.reads == 2 && s.bytes == 8192 + bytes % 4096 && s.unique_misses == 3);
     check(s.zeros == 1 && s.duplicates == 20 && s.cache_hits == 0);
-    verify();
+    {
+        Lane::Ticket b;
+        ahead(b,second.data());
+        rejects<std::logic_error>([&]{ahead(b,first.data());});
+        // Simulate a launch failure before the stage reaches the graft.
+        // Ticket destruction must drain before the slot can be reused.
+    }
+    check(first==second && cold==1);
     check(t.stats().reads == 2 && t.stats().cache_hits == 23);
     for (int i = 0; i < 32; ++i) {
         std::copy_n(pool.begin() + i * 24, 24, ids.begin());
@@ -109,13 +134,22 @@ int main() {
     // throwing, and must not publish incomplete rows into the cache.
     std::fill(ids.begin(), ids.end(), rows - 2);
     check(!ftruncate(f.fd, bytes - 273)); // partial positive return on the last page
-    rejects<std::system_error>(verify);
+    {
+        Lane::Ticket failed;
+        ahead(failed,first.data());
+        rejects<std::system_error>([&]{failed.result.get();});
+    }
     for (uint32_t i = 0; i < 24; ++i) ids[i] = rows - 1000 + i * 32;
     check(!ftruncate(f.fd, bytes - 272 * 1024));
     rejects<std::system_error>(verify);
     check(t.stats().requests == s.requests);
     check(!ftruncate(f.fd, bytes));
     for (auto id : ids) f.populate(id);
+    {
+        Lane::Ticket retry;
+        ahead(retry,second.data());
+        check(retry.result.get()==second.data() && cold==3);
+    }
     verify();
     std::cout << "engram table OK\n";
 }

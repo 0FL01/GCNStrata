@@ -249,7 +249,8 @@ struct Stage {
     // Transfer only three 3072-wide vectors per edge. Pinned bounce buffers
     // avoid depending on P2P access across the host's two PCIe switches.
     int step(const int* tokens, int pos, int n, float* input, float* output, bool last, int thinking=0,
-             const unsigned char* rows=nullptr, engram::Context* single=nullptr) {
+             const unsigned char* rows=nullptr, engram::Context* single=nullptr,
+             engram::Lane::Ticket* ticket=nullptr) {
         auto s=stream;
         if (!device) {
             embed(tokens,n);
@@ -269,7 +270,7 @@ struct Stage {
             if (graft && b->idx==2) {
                 flush(r,pending,s);
                 // On decode, hide the read behind the first two blocks.
-                if (single) graft->decode(r,*single,*tokens,s);
+                if (single) graft->decode(r,*single,*tokens,s,ticket);
                 else graft->apply(r,rows,n,s);
             }
             b->run(r,pos,n,s,n==1 ? fork.get() : nullptr,n==1 ? fused() : nullptr);

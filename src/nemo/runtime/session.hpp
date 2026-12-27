@@ -74,6 +74,10 @@ struct Session : CommittedState, SpeculativeSlots {
     int early_anchor=0;
     PromptAnchors anchors;
     std::unique_ptr<SemanticCopy> semantic;
+    struct LiveRestart {
+        long n=0;
+        double a0=0, head=0, total=0, pick_b=0, b0=0, b2=0, pick_c=0, c0=0;
+    } serial_live, overlap_live;
     explicit Session(Model& m, int cap): ctx(cap), args_id(m.args_token()),inst_end(m.inst_end()),tool_end(m.tool_end()) {
         if (std::getenv("NEMO_ENGRAM") && profile!=Profile::Off)
             throw std::runtime_error("Engram V3 requires profile off");
@@ -136,6 +140,11 @@ struct Session : CommittedState, SpeculativeSlots {
         }
         std::cerr<<"GD checks="<<checks<<" dis="<<dis<<" wins="<<wins<<" kept="<<kept<<" alt_ms="<<alt_t/std::max(1,wins)<<"\n";
         if (pinned) (void)hipHostFree(pinned);
+        if (time_chain) for (const auto* p : {&serial_live,&overlap_live}) if (p->n)
+            std::cerr<<"engram restart "<<(p==&serial_live?"serial":"overlap")<<" n="<<p->n
+                     <<" ms A.S0="<<p->a0/p->n<<" A.head="<<p->head/p->n<<" B.pick="<<p->pick_b/p->n
+                     <<" B.S0="<<p->b0/p->n<<" B.S2="<<p->b2/p->n<<" C.pick="<<p->pick_c/p->n
+                     <<" C.S0="<<p->c0/p->n<<" total="<<p->total/p->n<<'\n';
         if (time_chain && rsn) std::cerr<<"pipe3 restart n="<<rsn<<" x: S0 "<<rs[0]/rsn<<" S1 "<<rs[1]/rsn<<" S2 "<<rs[2]/rsn<<" S3 "<<rs[3]/rsn<<" head "<<rs[4]/rsn<<" total "<<rs[5]/rsn<<'\n';
         if (time_chain && p3n) std::cerr<<"pipe3 steady n="<<p3n<<" A: S3 "<<p3[0]/p3n<<" head "<<p3[1]/p3n<<" | B: S1 "<<p3[2]/p3n<<" S2 "<<p3[3]/p3n<<" | C: draft "<<p3[4]/p3n<<" S0 "<<p3[5]/p3n<<" | total "<<p3[6]/p3n<<'\n';
     }

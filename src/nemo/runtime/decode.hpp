@@ -34,25 +34,40 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
     int projected=-1;
     auto* graft=stages[0]->graft.get();
     const auto prefix=graft?committed_suffix():engram::Context{};
-    auto run=[&](int d, int token, int position, bool spec, int second=-1, const unsigned char* staged=nullptr) {
-        stages[d]->select();
-        if (spec) stages[d]->speculate();
-        else if (!stages[d]->clean()) throw std::runtime_error("verified token over speculative banks");
+    using Schedule=engram::Lookup::Schedule;
+    const bool live=graft && !prefix.masked;
+    const bool ahead=live && graft->lane;
+    using Ticket=engram::Lane::Ticket;
+    auto run=[&](int d, int token, int position, bool spec, int second=-1,
+                 const unsigned char* staged=nullptr,Ticket* ticket=nullptr) {
+        Ticket local;
         engram::Context path;
-        if (!d && graft && !staged) {
+        if (!d && graft && !staged && !ticket) {
             path=prefix;
             if (position>pos) graft->push(path,id);
             if (position>pos+1) graft->push(path,second);
+            if (ahead) {
+                // The exact ID is known. Start tokenizer + I/O before even
+                // selecting GPU0, and join only at the block-2 graft.
+                ticket=&local;
+                graft->lane->issue(local,[graft,path,token,hit]() mutable {
+                    return graft->one(path,token,0,hit);
+                });
+            }
         }
+        stages[d]->select();
+        if (spec) stages[d]->speculate();
+        else if (!stages[d]->clean()) throw std::runtime_error("verified token over speculative banks");
         stages[d]->step(&token,position,1,d?slot_edge(d-1,position):nullptr,
                         d==3?previous+width:slot_edge(d,position),true,position==pos?parent:child,
-                        staged,!d && graft && !staged ? &path : nullptr);
+                        staged,!d && graft && !staged ? &path : nullptr,ticket);
         if (spec) stages[d]->settle();
     };
     const bool speculate=pos+2<ctx;
     bool do_check=false;
-    // The same stream pair is occupied by A during an unmasked Engram restart.
-    draft->exclusive=!hit && graft && prefix.masked;
+    // Steady C owns GPU0 until its pick drains the stream. Masked
+    // steady stays private exactly as in D16.
+    draft->exclusive=hit && ahead && graft->paired_steady;
     if (hit && speculate && next>=0) {
         // Steady: A = id finishes; B = next crosses stages 1..2; C is drafted
         // from hidden[pos-1], id and B, and enters stage 0.
@@ -138,7 +153,11 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
     // stages 0..2; C (chained) follows B into stage 0.
     // With no disk lookups in a masked segment, use the normal restart
     // schedule. Each path still derives its own validity, even across a close.
-    const bool overlap_reads=graft && !prefix.masked;
+    // Auto starts serialized. Only an actual A table miss releases B
+    // early, before pread. A cache hit leaves the target uncontended.
+    const bool adaptive=ahead && graft->schedule==Schedule::Auto && !recover;
+    bool overlap_reads=live && (!ahead || graft->schedule==Schedule::Overlap ||
+                                (recover && graft->schedule==Schedule::Auto));
     std::mutex lock;
     std::condition_variable changed;
     int done=int(recover), b_done=0;
@@ -147,12 +166,6 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
     // Only the two host row slots are shared between the three lookups.
     // A and C reuse slot 0, separated by the stage 0 fence (done>0).
     bool a_read=recover, b_read=false;
-    auto fetch=[&](int position,int token) {
-        auto path=prefix;
-        if (position>pos) graft->push(path,id);
-        if (position>pos+1) graft->push(path,b_guess);
-        return graft->gather(path,&token,1,(position-pos)%2);
-    };
     auto wait=[&](auto pred) {
         std::unique_lock<std::mutex> g(lock);
         changed.wait(g,[&]{return failed || pred();});
@@ -162,27 +175,61 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
         { std::lock_guard<std::mutex> g(lock); fn(); }
         changed.notify_all();
     };
+    auto fetch=[&](Ticket& ticket,int position,int token) -> const unsigned char* {
+        auto path=prefix;
+        if (position>pos) graft->push(path,id);
+        if (position>pos+1) graft->push(path,b_guess);
+        const int slot=(position-pos)%2;
+        auto read=[&,path,slot,token,position]() mutable {
+            const auto* rows=graft->one(path,token,slot,false,[&] {
+                if (position==pos && adaptive) mark([&]{overlap_reads=true;});
+            });
+            if (position==pos) mark([&]{a_read=true;});
+            if (position==pos+1) mark([&]{b_read=true;});
+            return rows;
+        };
+        if (!ahead) return read();
+        graft->lane->issue(ticket,std::move(read));
+        return nullptr;
+    };
+    // A separate pre-spawn origin keeps early picks and the host launch
+    // cost visible; retain the historical post-spawn pipe3 timers below.
+    const bool profile_live=time_chain && live && !recover;
+    using Clock=std::chrono::steady_clock;
+    const auto start=profile_live ? Clock::now() : Clock::time_point{};
+    auto ms=[&]{return std::chrono::duration<double,std::milli>(Clock::now()-start).count();};
+    LiveRestart sample;
+    // Submit before creating B and C. Ticket destruction precedes the
+    // restart lock and predicates on every exit, even a failed spawn.
+    Ticket a_ticket;
+    if (ahead && !recover) fetch(a_ticket,pos,id);
     auto b_task=std::async(std::launch::async,[&] {
         try {
             // With Engram, overlap the restart projection with A's disk read.
             // Single-token MTP has private buffers; no batch workspace is used.
-            if (!overlap_reads && !wait([&]{return done>0;})) return;
+            if (!wait([&]{return overlap_reads || done>0;})) return;
+            // Fixed from this point until both picks drain. The chained
+            // worker observes this write through publication of drafted.
+            draft->exclusive=graft && !overlap_reads;
             // Restart picks run on GPUs 0 and 3, off the target token's path.
             draft_head->restart=true;
             draft_head->pair=hint_b>=0;
             const int g=draft_head->forecast(draft->predict(previous,id,pos-1),hint_b,true);
             draft_head->pair=false;
+            if (profile_live) sample.pick_b=ms();
             mark([&]{ b_guess=g; drafted=true; });
+            Ticket ticket;
             const unsigned char* rows=nullptr;
             if (overlap_reads) {
                 if (!wait([&]{return a_read;})) return;
-                rows=fetch(pos+1,g);
-                mark([&]{b_read=true;});
+                rows=fetch(ticket,pos+1,g);
             }
             for (int d=0;d<3;++d) {
                 if (!wait([&]{return done>d;})) return;
                 if (d==2) stages[2]->range(pos+1,slot_edge(1,pos+1),nullptr,0,split2(),true);
-                else run(d,g,pos+1,true,-1,d?nullptr:rows);
+                else run(d,g,pos+1,true,-1,d?nullptr:rows,!d && ticket.result.valid()?&ticket:nullptr);
+                if (profile_live && d==0) sample.b0=ms();
+                if (profile_live && d==2) sample.b2=ms();
                 mark([&]{ b_done=d+1; });
             }
         } catch (...) { mark([&]{ failed=true; }); throw; }
@@ -203,13 +250,16 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
                 draft_head->pair=false;
                 do_check=need_gap && draft_head->gap<cutoff;
             }
+            if (profile_live) sample.pick_c=ms();
+            Ticket ticket;
             const unsigned char* rows=nullptr;
             if (overlap_reads) {
                 if (!wait([&]{return b_read;})) return -1;
-                rows=fetch(pos+2,g);
+                rows=fetch(ticket,pos+2,g);
                 if (!wait([&]{return b_done>0;})) return -1;
             }
-            run(0,g,pos+2,true,b_guess,rows);
+            run(0,g,pos+2,true,b_guess,rows,ticket.result.valid()?&ticket:nullptr);
+            if (profile_live) sample.c0=ms();
             return g;
         } catch (...) { mark([&]{ failed=true; }); throw; }
     };
@@ -225,16 +275,18 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
     try {
         for (int d=int(recover);d<4;++d) {
             if (d==2) stages[2]->range(pos,slot_edge(1,pos),slot_edge(2,pos),0,int(stages[2]->blocks.size()),false);
+            else if (!d && ahead) run(0,id,pos,false,-1,nullptr,&a_ticket);
             else if (!d && overlap_reads) {
-                const auto* rows=fetch(pos,id);
-                mark([&]{a_read=true;});
+                const auto* rows=fetch(a_ticket,pos,id);
                 run(0,id,pos,false,-1,rows);
             } else run(d,id,pos,false);
             rt[d]=rms();
+            if (profile_live && !d) sample.a0=ms();
             mark([&]{ done=d+1; });
         }
         projected=split->project_host(previous+width,host);
         rt[4]=rms();
+        if (profile_live) sample.head=ms();
     } catch (...) { failure=std::current_exception(); mark([&]{ failed=true; }); }
     try { b_task.get(); } catch (...) { if (!failure) failure=std::current_exception(); }
     int g=-1;
@@ -244,5 +296,11 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
     if(recover)alt_t+=rms();
     tentative=b_guess; tentative2=g;check_next=do_check;
     commit(&id,1,projected);
+    if (profile_live) {
+        auto& p=overlap_reads ? overlap_live : serial_live;
+        ++p.n; p.a0+=sample.a0; p.head+=sample.head; p.total+=ms();
+        p.pick_b+=sample.pick_b; p.b0+=sample.b0; p.b2+=sample.b2;
+        p.pick_c+=sample.pick_c; p.c0+=sample.c0;
+    }
     if (time_chain) { rt[5]=rms(); ++rsn; for (int i=0;i<6;++i) rs[i]+=rt[i]; }
 }

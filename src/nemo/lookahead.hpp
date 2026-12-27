@@ -58,12 +58,12 @@ struct Lookahead {
     void observe(bool hit) {
         ++attempts; accepted+=hit; hits+=hit;
     }
-    // Steady C drafts first; a masked restart drafts after stage 0 published.
-    // An unmasked restart overlaps stage 0 and must stay private. The stream
+    // Steady C drafts first; a serialized restart drafts after stage 0 published.
+    // Any draft overlapping stage 0 must stay private. The stream
     // pair already overlaps; one more stream could share a hardware queue
     // with the first. Appends stay on the private stream: prefill overlaps.
     // Each step or step+chain ends in project(), which drains lead() before stage 0 runs.
-    bool exclusive=false; // written only by the owner before launching the workers
+    bool exclusive=false; // set before the first step, immutable through the chain
     bool paired() const { return exclusive && !trace && draft_head && owner.fork && mi50_plan(); }
     hipStream_t lead() const { return paired() ? owner.stream : stream; }
     Fork* side() const { return paired() ? owner.fork.get() : nullptr; }

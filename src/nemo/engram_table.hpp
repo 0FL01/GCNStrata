@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstring>
 #include <fcntl.h>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -190,7 +191,8 @@ public:
     ~Table() { stop(); }
 
     // Disjoint [n][24] -> [n][24][272]. Discard output on exception.
-    void gather(const uint32_t* row_ids, int n, unsigned char* out) {
+    void gather(const uint32_t* row_ids, int n, unsigned char* out,
+                const std::function<void()>& on_miss = {}) {
         if (n < 0 || (n && (!row_ids || !out))) throw std::invalid_argument("Engram gather arguments");
         for (size_t left = size_t(n) * 24; left;) {
             const size_t count = std::min(left, batch);
@@ -208,7 +210,12 @@ public:
                     misses.push_back({row, dst});
                 }
             }
-            if (!misses.empty()) fill_misses();
+            if (!misses.empty()) {
+                // Release the private MTP path before the blocking reads.
+                // No second cache probe, counters or speculative traffic.
+                if (on_miss) on_miss();
+                fill_misses();
+            }
             totals.requests += count;
             totals.zeros += zeros;
             totals.cache_hits += count - zeros - misses.size();
