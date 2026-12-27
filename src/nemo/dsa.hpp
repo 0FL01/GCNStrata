@@ -733,6 +733,7 @@ __global__ void merge(const float* partial, int max_tiles, float* out, int count
 }
 
 #include "dsa_mqa.hpp"
+#include "dsa_cooperative.hpp"
 #include "dsa_projection.hpp"
 #include "dsa_front.hpp"
 
@@ -833,9 +834,12 @@ struct BasicDSA {
         const int count = n > top ? top : n;
         const int tiles = (count + tile-1)/tile;
         if (n > top) {
-            // Single-query sparse tiles are full too. Reuse each K/V gather
-            // across the same group of heads as batched prefill.
-            attend_rows(q, cache, selected, o, n, 1, partial, heads*(top/tile)*stride, s);
+            if constexpr (compressed) {
+                attend_cooperative<<<dim3(heads/4,tiles),256,0,s>>>(q, cache, selected, partial);
+                merge<<<heads,256,0,s>>>(partial, tiles, o, count);
+            } else {
+                attend_rows(q, cache, selected, o, n, 1, partial, heads*(top/tile)*stride, s);
+            }
         } else {
             attend<false,compressed><<<dim3(tiles,heads),64,0,s>>>(q, cache, count, partial, o);
             if (tiles > 1) merge<<<heads,256,0,s>>>(partial, tiles, o, count);
