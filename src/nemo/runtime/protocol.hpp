@@ -116,6 +116,7 @@ void serve(Session& session) {
             pending.clear(); prompt_ready=args_saved=false;
             ram.transition();
             session.stages[0]->visual.rows.clear();
+            if (auto& memo=session.stages[0]->memo) memo->tags.clear();
             if(session.draft) session.draft->reset_policy();
             if(session.draft_head) session.draft_head->foreign=DraftHead::window;
             ram.space=space;
@@ -138,6 +139,7 @@ void serve(Session& session) {
             prompt_ready=args_saved=false;
             ram.transition();
             session.stages[0]->visual=std::move(next);
+            if (auto& memo=session.stages[0]->memo) memo->tags.clear();
             if(session.draft_head) session.draft_head->foreign=DraftHead::window;
             std::cout<<"OK "<<count<<std::endl;
             continue;
@@ -162,6 +164,7 @@ void serve(Session& session) {
             prompt_ready=false;
             args_saved=false;
             session.rewind(0);
+            if (auto& memo=session.stages[0]->memo) memo->tags.clear();
             if (session.draft) session.draft->reset_policy();
             std::cout<<"OK"<<std::endl;
             continue;
