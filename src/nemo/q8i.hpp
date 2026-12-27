@@ -58,7 +58,11 @@ __device__ __forceinline__ float group_scale(float m) {
     return float(double(m)*0x1.0204081020408p-7);
 }
 __device__ __forceinline__ float group_inverse(float m) {
-    return m>0.f ? float(127.0*__builtin_amdgcn_rcp(double(m))) : 0.f;
+    const double x=m;
+    double inv=__builtin_amdgcn_rcp(x);
+    // V_RCP_F64 alone is an estimate, even on a binary32 input.
+    inv=__builtin_fma(inv,__builtin_fma(-x,inv,1.),inv);
+    return m>0.f ? float(127.0*inv) : 0.f;
 }
 
 // Four float inputs per lane, eight lanes per group. Mirror the two
