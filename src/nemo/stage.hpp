@@ -9,11 +9,12 @@
 namespace nemo {
 const bool use_mtp = std::getenv("NEMO_MTP") != nullptr;
 using architecture::cuts;
-const bool d19_path=[] {
+inline bool enable_path() {
     const char* p=std::getenv("NEMO_D19_PATH");
     if (!p || !std::strcmp(p,"0")) return false;
     return !std::strcmp(p,"1") && mi50_plan();
-}();
+}
+const bool d19_path=enable_path();
 const bool split_head=!trace;
 // Single-token handoffs through pinned host memory with a kernel instead
 // of a copy-engine transfer (SDMA start latency dominates 36 KiB).
