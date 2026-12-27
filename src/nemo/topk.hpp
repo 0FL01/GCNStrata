@@ -165,13 +165,13 @@ int nucleus(const std::array<cdf_detail::Shard,N>& shards, Best* scratch,
 // T=p=1, k=0, min_p=.005. Keep a packed list instead of scattering
 // into a sparse vocab mirror. A passing fourth item invalidates only its
 // own shard: replace that shard with an inclusive, exact floor selection.
-template<size_t N>
+template<int Receipt=0,size_t N>
 int survivors(const std::array<cdf_detail::Shard,N>& shards, Best* host,
               float peak,double floor,Best* items,int rows) {
-    constexpr int stride=candidates/N;
+    constexpr int stride=Receipt ? Receipt : candidates/N;
     int n=0;
     bool retry[N]={};
-    Best* scratch=host+candidates;
+    Best* scratch=host+N*stride;
     static_assert((N==1 || N==4) && candidates<=capacity);
     for (int d=0;d<int(N);++d) {
         int start=n;
@@ -186,6 +186,7 @@ int survivors(const std::array<cdf_detail::Shard,N>& shards, Best* host,
                 auto x=host[i+j];
                 if (double(x.score)-peak<floor) break;
                 if (x.id<d*rows || x.id>=(d+1)*rows) return -1;
+                if constexpr (stride*N>capacity) if (n==capacity) return -1;
                 items[n++]=x;
             }
         }
@@ -196,7 +197,7 @@ int survivors(const std::array<cdf_detail::Shard,N>& shards, Best* host,
     for (int d=0;d<int(N);++d) if (retry[d]) {
         const auto& s=shards[d];
         HIP_OK(hipSetDevice(s.device));
-        Best* out=s.picks+(vocab/N)/256+1+stride;
+        Best* out=s.picks+(vocab/N)/256+1+candidates/N;
         HIP_OK(hipMemsetAsync(out,0,sizeof(Best),s.stream));
         compact<true><<<rows/256,256,0,s.stream>>>(s.scores,out,peak,d*rows,floor);
         HIP_OK(hipGetLastError());

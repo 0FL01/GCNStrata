@@ -1,4 +1,5 @@
 #pragma once
+#include "shiftq.hpp"
 // Included inside namespace nemo, after SplitHead.
 //
 // The target head reads 200 MB per GPU at the end of every cycle, hit or miss,
@@ -24,11 +25,21 @@ struct ColdHead {
     static_assert(count==topk_detail::candidates/4 && hot%(4*hot_tile)==0);
     static constexpr double min_p=.005;
 
+    static_assert(hot==shiftq::rows && shiftq::count==2*count);
+    // Device receipt dies after D2H; the host receipt must survive even
+    // a refinement (the same prefix may be queried again).
+    static constexpr size_t extra_bytes=4*(shiftq::count-count)*sizeof(Best);
+    static_assert(shiftq::count<=count+topk_detail::capacity);
+    const bool shifted=[] {
+        const char* v=std::getenv("NEMO_D19_SHIFTQ");
+        return v && v[0]=='1' && !v[1];
+    }();
     SplitHead& split;
     float* scores=nullptr;
     Best *picks=nullptr, *receipt=nullptr;
     hipEvent_t received=nullptr; // GPU 3 delivered its hot shortlist
     Best items[topk_detail::capacity];
+    float shifted_peak=0;
     int n=0;
     long drawn=0, clear=0, merged=0, dense=0, rejected=0, repaired=0, waits=0;
     double wait_ms=0;
@@ -60,12 +71,16 @@ struct ColdHead {
         split.ranked=split.current=false;
         split.margin=-1;
         split.partial=true;
+        const int span=shifted ? shiftq::count : count;
         auto start=[&](int d) {
             HIP_OK(hipSetDevice(d));
             auto& p=split.part[d];
             baton.follow(3,p.stream);
             move_rows(p.input,hidden,width,hipMemcpyHostToDevice,p.stream);
-            p.hot.run(p.input,p.scores,hot,p.stream);
+            if (shifted) {
+                Best* out=p.picks+SplitHead::rows/256+1;
+                shiftq::project<<<hot/shiftq::tile,512,0,p.stream>>>(p.hot.q,p.hot.scales,p.input,p.scores,out,d*hot);
+            } else p.hot.run(p.input,p.scores,hot,p.stream);
             HIP_OK(hipGetLastError());
         };
         bool all=true;
@@ -81,9 +96,9 @@ struct ColdHead {
             HIP_OK(hipSetDevice(d));
             auto& p=split.part[d];
             Best* out=p.picks+SplitHead::rows/256+1;
-            topk_detail::shortlist<keep,false,hot_tile><<<hot/(4*hot_tile),256,0,p.stream>>>(p.scores,out,d*hot);
+            if (!shifted) topk_detail::shortlist<keep,false,hot_tile><<<hot/(4*hot_tile),256,0,p.stream>>>(p.scores,out,d*hot);
             HIP_OK(hipGetLastError());
-            HIP_OK(hipMemcpyAsync(host+d*count,out,count*sizeof(Best),hipMemcpyDeviceToHost,p.stream));
+            HIP_OK(hipMemcpyAsync(host+d*span,out,span*sizeof(Best),hipMemcpyDeviceToHost,p.stream));
         }
         // Still on the owner. Its stream is not used again before certify,
         // except to compact a crowded hot shard.
@@ -99,7 +114,17 @@ struct ColdHead {
             else HIP_OK(hipStreamSynchronize(split.part[d].stream));
         }
         const Best* top=host;
-        for (int i=0;i<4*count;i+=keep) {
+        if (shifted) {
+            // Restore the original tile's lower-row tie break before
+            // comparing with other tiles (first tile wins equal maxima).
+            for (int i=0;i<4*span;i+=2*keep) {
+                const Best *a=host+i, *b=a+keep;
+                if (a->id<0 || b->id<0) return -1;
+                if (b->score>a->score || (b->score==a->score && b->id<a->id)) a=b;
+                if (!i || a->score>top->score) top=a;
+            }
+            shifted_peak=top->score;
+        } else for (int i=0;i<4*count;i+=keep) {
             if (host[i].id<0) return -1;
             if (host[i].score>top->score) top=host+i;
         }
@@ -107,9 +132,13 @@ struct ColdHead {
     }
     // Draw from the hot half only. Negative: use the full projection.
     int draw(Best* host, uint64_t seed) {
-        float peak=host[0].score;
-        for (int i=0;i<4*count;i+=keep) peak=std::max(peak,host[i].score);
-        n=topk_detail::survivors(split.shards(),host,peak,std::log(min_p),items,hot);
+        if (shifted) {
+            n=topk_detail::survivors<shiftq::count>(split.shards(),host,shifted_peak,std::log(min_p),items,hot);
+        } else {
+            float peak=host[0].score;
+            for (int i=0;i<4*count;i+=keep) peak=std::max(peak,host[i].score);
+            n=topk_detail::survivors(split.shards(),host,peak,std::log(min_p),items,hot);
+        }
         for (int i=0;i<n;++i) items[i].id=split.draft_order[items[i].id];
         const int id=cold_draw::draw(items,n,seed);
         if (id>=0) ++drawn;

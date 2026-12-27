@@ -253,6 +253,40 @@ __global__ void raw_g32(const QBlock* w, const float* x, float* y, int blocks, i
     if (!lane) y[row] = acc;
 }
 
+// The hot plane is a prefix of a larger bank: the scale tail is NOT at
+// the end of the hot codes. Exercise both raw retry scores and tile ranks.
+void probe_shiftq(QBlock* w, const float* x, float* y, const float* ref, int out) {
+    using namespace nemo::shiftq;
+    hipFuncAttributes attr{};
+    HIP_OK(hipFuncGetAttributes(&attr,reinterpret_cast<const void*>(project)));
+    std::printf("shiftq: registers=%d LDS=%zu private=%zu\n",
+                attr.numRegs,size_t(attr.sharedSizeBytes),size_t(attr.localSizeBytes));
+    if (attr.localSizeBytes) throw std::runtime_error("shiftq uses private memory");
+    auto picks=device<Best>(count);
+    const auto* q=reinterpret_cast<const nemo::plane_detail::Pair*>(w);
+    auto* scales=nemo::plane_detail::scale_tail(q,out,nemo::width/8);
+    constexpr int base=3*rows;
+    HIP_OK(hipMemset(y,0xff,rows*sizeof(float)));
+    project<<<rows/tile,512>>>(q,scales,x,y,picks.get(),base);
+    HIP_OK(hipGetLastError());
+    std::vector<float> raw(rows);
+    std::vector<Best> got(count);
+    HIP_OK(hipMemcpy(raw.data(),y,rows*sizeof(float),hipMemcpyDeviceToHost));
+    HIP_OK(hipMemcpy(got.data(),picks.get(),count*sizeof(Best),hipMemcpyDeviceToHost));
+    if (std::memcmp(raw.data(),ref,rows*sizeof(float))) throw std::runtime_error("shiftq raw logits");
+    for (int b=0;b<rows/tile;++b) {
+        Best ranked[tile];
+        for (int j=0;j<tile;++j) {
+            int i=(j/32)*(rows/4)+32*b+j%32;
+            ranked[j]={ref[i],base+i};
+        }
+        std::partial_sort(ranked,ranked+4,ranked+tile,[](Best a,Best b) {
+            return a.score!=b.score ? a.score>b.score : a.id<b.id;
+        });
+        if (std::memcmp(ranked,got.data()+4*b,4*sizeof(Best))) throw std::runtime_error("shiftq rank");
+    }
+}
+
 enum class Path { Regular, Head, GDP, GDPOutput };
 void probe(int in, int out, int limit = 256, Path path = Path::Regular) {
     using namespace nemo::gdp_detail;
@@ -298,6 +332,13 @@ void probe(int in, int out, int limit = 256, Path path = Path::Regular) {
         HIP_OK(hipMemcpy(w.get(), converted.data(), bytes, hipMemcpyHostToDevice));
     }
 
+    if (head && in==3072 && out==65536) {
+        probe_shiftq(w.get(),x.get(),y.get(),expected.data(),out);
+        // Force ties across lanes and stripes; restore the ordinary input.
+        HIP_OK(hipMemset(x.get(),0,in*sizeof(float)));
+        probe_shiftq(w.get(),x.get(),y.get(),std::vector<float>(out).data(),out);
+        HIP_OK(hipMemcpy(x.get(),input.data(),in*sizeof(float),hipMemcpyHostToDevice));
+    }
     for (int n : {1,2,7,8,9,127,128,129,256}) {
         if (n > limit) break;
         // Poison live output and a spare token tile to catch missed and excess stores.

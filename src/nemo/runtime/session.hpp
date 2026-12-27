@@ -143,7 +143,7 @@ struct Session : CommittedState, SpeculativeSlots {
         }
         batch=std::max(pipe3 ? 3 : 2,chunk); // slot_edge uses position % 3
         const size_t words=3*batch*wide+(draft?(batch+1)*width:(state_test?width:0));
-        constexpr size_t extra=topk_detail::host_bytes;
+        const size_t extra=topk_detail::host_bytes+(cold && cold->shifted ? ColdHead::extra_bytes : 0);
         static_assert(topk_detail::host_bytes>=cdf_detail::host_bytes);
         HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),words*4+extra,hipHostMallocPortable));
         cdf_host=reinterpret_cast<double*>(pinned+words);
