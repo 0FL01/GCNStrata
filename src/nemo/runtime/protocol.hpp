@@ -38,6 +38,7 @@ bool number(std::istringstream& in, T& value) {
     return (in>>value) && (in.eof() || std::isspace(char(in.peek()),in.getloc()));
 }
 #include "../diagnostics/snapshot.hpp"
+#include "../diagnostics/reprice.hpp"
 #include "../ram_cache.hpp"
 #include "../command_input.hpp"
 #include "sharpen.hpp"
@@ -172,6 +173,14 @@ void serve(Session& session) {
             pending.clear();
             std::cout<<"OK 0"<<std::endl;
             continue;
+        }
+        if (state_test && cmd=="Z" && prompt_ready && pending.empty() && mi50_plan() && session.split &&
+            session.profile==Profile::Off && session.tentative<0 && int(session.tokens.size())<session.ctx) {
+            int id,pairs;
+            if (number(in,id) && number(in,pairs) && end(in) && id>=0 && id<vocab && pairs>0 && pairs<=256) {
+                reprice(session,id,pairs);
+                continue;
+            }
         }
         if (state_test && cmd=="D" && end(in) && pending.empty() && !session.tokens.empty()) {
             std::cout<<session.state_digest()<<std::endl;

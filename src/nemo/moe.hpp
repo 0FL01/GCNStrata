@@ -576,6 +576,10 @@ struct Dense {
 };
 
 struct MoE {
+    // Lab-only single-row replay. Each destination is a private Layer::alloc,
+    // not the stage workspace. The next stock pass overwrites every one.
+    enum class Replay { Off, Route, Router, MX, SharedUp };
+    Replay replay=Replay::Off;
     bool gate_bf16 = false;
     // Raw router rows as BF16 high halves when every low half is zero.
     static const float* load_gate(Layer& l, bool& bf16) {
@@ -667,11 +671,13 @@ struct MoE {
 
     void route(const float* normalized_shortcut, hipStream_t s) {
         using namespace moe_detail;
-        // Router and expert selection in one launch.
-        (gate_bf16 ? route_raw<true> : route_raw<false>)<<<experts/4, 256, 0, s>>>(gate, normalized_shortcut, logits, bias, ids, weights, counter);
+        if (replay==Replay::Route) return; // routed
+        // Router and expert selection in one launch (ids, weights).
+        if (replay!=Replay::Router)
+            (gate_bf16 ? route_raw<true> : route_raw<false>)<<<experts/4, 256, 0, s>>>(gate, normalized_shortcut, logits, bias, ids, weights, counter);
         HIP_OK(hipGetLastError());
         q8(compress, normalized_shortcut, z, embed, latent, s);
-        project_pair(up, down, ids, z, packed, h, rows, 1, s);
+        if (replay!=Replay::MX) project_pair(up, down, ids, z, packed, h, rows, 1, s);
         mix_norm<<<1, 256, 0, s>>>(rows, weights, norm, z);
         HIP_OK(hipGetLastError());
         q8(expand, z, routed, latent, embed, s);
@@ -682,7 +688,7 @@ struct MoE {
     // residual update (same float add as add_route). The stream still joins.
     void finish(const float* normalized_ffn, float* y, hipStream_t s, hipEvent_t ready=nullptr, bool add=true) {
         using namespace moe_detail;
-        activated_up(shared_up, normalized_ffn, shared_h, embed, hidden, s);
+        if (replay!=Replay::SharedUp) activated_up(shared_up, normalized_ffn, shared_h, embed, hidden, s);
         q8(shared_down, shared_h, y, hidden, embed, s);
         if (ready) HIP_OK(hipStreamWaitEvent(s,ready,0));
         if (!add) return;
