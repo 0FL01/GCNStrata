@@ -248,7 +248,7 @@ struct Session : CommittedState, SpeculativeSlots {
     }
     void resolve(int pos, bool hit, bool recover, bool hold=false);
     bool decode(int id,bool ranked,double hint_b=-1,double hint_c=-1,const std::function<bool()>* confirm=nullptr);
-    void forward(const int* ids,int count,bool extend=false);
+    void forward(const int* ids,int count,int extend=0);
 #include "../state/committed.hpp"
     void materialize() {
         whole();
@@ -332,29 +332,45 @@ struct Session : CommittedState, SpeculativeSlots {
         rewind(common);
         return int(tokens.size());
     }
+    int tile_step(int count) const {
+        // Bound pipeline drain on short continuations; keep earlier tiles
+        // equal so hidden[row] and the KV consumer agree on the last row.
+        int step=micro;
+        if (count>=32 && count<8*micro) {
+            const int cap=std::min(micro, count<=192 ? 32 : count<1024 ? 64 : 128);
+            int tiles=(count+cap-1)/cap;
+            step=std::min(cap,16*((count+16*tiles-1)/(16*tiles)));
+        }
+        return step;
+    }
+    int quota(int pos, int remaining) const {
+        // Keep a cancellation point on medium continuations even
+        // when bulk prompts opt into a deeper pipeline.
+        int n=std::min({chunk,remaining,16384-pos%16384});
+        // Avoid draining all four stages every 1K on a nearly full
+        // chunk. Leave one cancellable suffix of at most 1K; align the
+        // preceding tiles to micro so the KV pipeline ends on a full row.
+        if (n==remaining && n<chunk && n>1024)
+            n=n<=2048 ? 1024 : ((n-1024+micro-1)/micro)*micro;
+        auto anchor=std::upper_bound(anchors.begin(),anchors.end(),pos);
+        if(anchor!=anchors.end()) n=std::min(n,*anchor-pos);
+        return n;
+    }
     bool advance(const Tokens& ids) {
         if (tokens.size()<ids.size()) {
             int pos=int(tokens.size());
-            // Keep a cancellation point on medium continuations even
-            // when bulk prompts opt into a deeper pipeline.
-            int remaining=int(ids.size())-pos;
-            int n=std::min({chunk,remaining,16384-pos%16384});
-            // Avoid draining all four stages every 1K on a nearly full
-            // chunk. Leave one cancellable suffix of at most 1K; align the
-            // preceding tiles to micro so the KV pipeline ends on a full row.
-            if (n==remaining && n<chunk && n>1024)
-                n=n<=2048 ? 1024 : ((n-1024+micro-1)/micro)*micro;
             auto anchor=std::upper_bound(anchors.begin(),anchors.end(),pos);
-            if(anchor!=anchors.end()) n=std::min(n,*anchor-pos);
-            // Restrict to unchanged 256-row partitions, never crossing a
-            // second anchor. For remaining>=3072 the next quota is >=2048
-            // unless shortened by an anchor or the 16K state boundary.
-            const int end=pos+n;
-            const auto future=std::upper_bound(anchors.begin(),anchors.end(),end);
-            bool extend=carry_pp && pipe3 && !trace && profile==Profile::Off && chunk==8192 && micro==tile_rows &&
-                        n>=8*micro && n%micro==0 && remaining-n>=12*micro &&
-                        16384-end%16384>=8*micro && (future==anchors.end() || *future-end>=8*micro);
-            forward(ids.data()+pos,n,extend);
+            const int remaining=int(ids.size())-pos;
+            const int n=quota(pos,remaining);
+            int ahead=0;
+            if (carry_pp && pipe3 && !trace && profile==Profile::Off && chunk==8192 && micro==tile_rows &&
+                n>=1024 && remaining>n) {
+                int next=quota(pos+n,remaining-n), tile=tile_step(next);
+                // Keep one real tile for S0 at the next C. Never cover more
+                // than one advance, even with multiple anchors in a chunk.
+                if (next>=4*tile && tile>=32 && tile<=tile_step(n)) ahead=tile;
+            }
+            forward(ids.data()+pos,n,ahead);
             if (tokens.size()%16384==0 || (anchor!=anchors.end() && *anchor==pos+n)) save();
         }
         if (tokens.size()<ids.size()) return false;

@@ -1,14 +1,7 @@
 #pragma once
-inline void Session::forward(const int* ids, int count, bool extend) {
+inline void Session::forward(const int* ids, int count, int extend) {
     static const bool stage_stats=std::getenv("NEMO_STAGE_STATS");
-    // Bound pipeline drain on short continuations; keep earlier tiles
-    // equal so hidden[row] and the KV consumer agree on the last row.
-    int step=micro;
-    if (count>=32 && count<8*micro) {
-        const int cap=std::min(micro, count<=192 ? 32 : count<1024 ? 64 : 128);
-        int tiles=(count+cap-1)/cap;
-        step=std::min(cap,16*((count+16*tiles-1)/(16*tiles)));
-    }
+    const int step=tile_step(count);
     using Clock=std::chrono::steady_clock;
     std::array<double,5> busy{};
     auto start=stage_stats ? Clock::now() : Clock::time_point{};
@@ -23,7 +16,7 @@ inline void Session::forward(const int* ids, int count, bool extend) {
     // rows of that GPU's own pinned stripe after downstream consumption.
     const int resume=std::exchange(ledge,0);
     if (resume) {
-        if (count < 3*resume || step!=resume || !std::equal(predicted.begin(),predicted.end(),ids))
+        if (count < 3*resume || step!=resume || !std::equal(predicted.begin(),predicted.begin()+3*resume,ids))
             throw std::logic_error("unexpected PP edge");
         for (int d=0;d<3;++d) stages[d]->commit_oldest();
         ++ledge_used;
@@ -43,28 +36,32 @@ inline void Session::forward(const int* ids, int count, bool extend) {
             auto* graft=d==0?stages[0]->graft.get():nullptr;
             auto suffix=graft?committed_suffix():engram::Context{};
             const int begin=lag(d)*resume;
-            const int limit=count+(extend ? lag(d)*step : 0);
+            const int limit=count+lag(d)*extend;
+            // Prefix and extension can be tiled differently. Each load owns
+            // one future and alternates hash/read storage by tile ordinal.
+            auto size=[&](int i){return i<count ? std::min(count-i,step) : extend;};
+            auto slot_of=[&](int i){return (i<count ? i/step : (count+step-1)/step+(i-count)/extend)%2;};
             if(graft) for(int i=0;i<begin;++i) graft->push(suffix,ids[i]);
             // Pipeline suffix hashing -> NVMe -> GPU0. Two slots per boundary:
             // read i+1 waits for read i, step i+2 waits for step i's fence.
             // Futures join in reverse order before destroying the suffix.
             uint32_t index[2][tile_rows*24];
             auto hash=[&](int i) {
-                graft->hash(suffix,ids+i,std::min(limit-i,step),index[(i/step)%2]);
+                graft->hash(suffix,ids+i,size(i),index[slot_of(i)]);
             };
             std::future<void> hashing;
             auto load=[&](int i) {
                 if (i!=begin) hashing.get(); else hash(i);
-                if (i+step<limit) hashing=std::async(std::launch::async,hash,i+step);
-                int slot=(i/step)%2;
-                return graft->read(index[slot],std::min(limit-i,step),slot);
+                if (i+size(i)<limit) hashing=std::async(std::launch::async,hash,i+size(i));
+                int slot=slot_of(i);
+                return graft->read(index[slot],size(i),slot);
             };
             std::future<const unsigned char*> ahead;
-            for (int i=begin;i<limit;i+=step) {
-                int n=std::min(limit-i,step);
+            for (int i=begin;i<limit;i+=size(i)) {
+                int n=size(i);
                 if (count>step) {
                     std::unique_lock<std::mutex> g(lock);
-                    changed.wait(g,[&]{return failure || ((!d || done[d-1]>i) &&
+                    changed.wait(g,[&]{return failure || ((!d || done[d-1]>=i+n) &&
                         (i<count || done[d+1]>=i-count+n));});
                     if (failure) return;
                 }
@@ -138,8 +135,8 @@ inline void Session::forward(const int* ids, int count, bool extend) {
     }
     if (extend) {
         ++ledge_issues;
-        ledge=step;
-        std::copy_n(ids+count,3*step,predicted.begin());
+        ledge=extend;
+        std::copy_n(ids+count,3*extend,predicted.begin());
     }
     commit(ids,count,-1,step);
     if (stage_stats && count>=32) {
