@@ -316,13 +316,20 @@ struct RamCache {
     }
     int begin(const Tokens& ids) {
         maintain();
-        if(!limit) return s.begin_prompt(ids);
+        // The active checkpoint, not the discarded suffix, also owns the
+        // lexical window on paths which bypass donor selection (notably V).
+        auto active_only=[&] {
+            int reused=s.begin_prompt(ids);
+            if (s.draft_head) Layout{s}.lexical_window();
+            return reused;
+        };
+        if(!limit) return active_only();
         save_ms=std::exchange(transition_ms,0.); restore_ms=0; source=0;
         int common=std::mismatch(s.tokens.begin(),s.tokens.end(),ids.begin(),ids.end()).first-s.tokens.begin();
         lcp=common;
         if(!s.stages[0]->visual.rows.empty()) {
             auto start=Clock::now();
-            int reused=s.begin_prompt(ids);
+            int reused=active_only();
             restore_ms=ms(start);
             source=reused?1:0;
             return reused;

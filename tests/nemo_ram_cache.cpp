@@ -37,7 +37,13 @@ struct Layer {std::vector<Span> caches;};
 struct Block {Layer l;};
 struct Stage {std::vector<Block*> blocks; struct {Tokens rows;} visual;};
 struct Draft {Layer layer; int hits=0; void reset_policy(){};};
-struct DraftHead {static constexpr int window=64; int foreign;void note(const int*,int){}};
+struct DraftHead {
+    static constexpr int window=64;
+    int foreign=window;
+    void note(const int* tokens,int n) {
+        for(int i=0;i<n;++i) foreign=tokens[i]==17?window:std::max(0,foreign-1);
+    }
+};
 struct Checkpoint {int pos; State state; std::vector<float> scores,hidden;};
 struct Session {
     bool pipe3=true,observed=false;
@@ -51,7 +57,10 @@ struct Session {
     void save(bool){if(snapshots.empty() || snapshots.back().pos!=int(tokens.size()))
         snapshots.push_back({int(tokens.size()),State(words, tokens.front()),{0,0},{0}});}
     void rewind(int n){tokens.resize(n);}
-    int begin_prompt(const Tokens& ids){return ids==tokens?tokens.size():0;}
+    int begin_prompt(const Tokens& ids){
+        int n=std::mismatch(tokens.begin(),tokens.end(),ids.begin(),ids.end()).first-tokens.begin();
+        rewind(n); return n;
+    }
 };
 #define HIP_OK(x) ((void)0)
 #include "../src/nemo/ram_cache.hpp"
@@ -187,6 +196,16 @@ int main(){
     held.reset(); assert(!c.used);
     s.tokens.clear(); s.words=1;
     { RamCache restart(s); assert(restart.begin(Tokens(500,12))==0); }
+    // Discard 64 local tokens: the retained checkpoint has a foreign ID
+    // and a five-token local tail. Simulate both RAM bypass paths.
+    for(int visual:{0,1}) {
+        c.limit=visual ? size_t(65)<<20 : 0;
+        if(visual)s.st.visual.rows={1};
+        s.tokens.assign(96,1); s.tokens[26]=17; s.h.foreign=0;
+        auto prompt=s.tokens; prompt.resize(32);
+        assert(c.begin(prompt)==32 && s.h.foreign==59);
+        s.st.visual.rows.clear();
+    }
     s.pipe3=false; bool rejected=false;
     try {RamCache unsupported(s);} catch(const std::runtime_error&) {rejected=true;}
     assert(rejected);
