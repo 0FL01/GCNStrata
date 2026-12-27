@@ -351,6 +351,12 @@ template<int Size> __global__ void finish_pair(const float* raw,const Best* part
 }
 }
 struct DraftHead {
+    // Shadow receipts only. Keep the release reduction and its actual verdict.
+    static constexpr int seats=8, receipt=65536/topk_detail::tile*seats;
+    bool looking=false, look_full=false;
+    top_detail::Best* votes=nullptr;
+    int vote_count=0;
+    const int* vote_map=nullptr;
     // Only the proposal changes; target sampling still consumes the original
     // seed once. The B uniform is for pos+1, the C uniform for pos+2.
     int runner=-1;
@@ -406,7 +412,7 @@ struct DraftHead {
     // `target` (the SplitHead) already holds every full quarter on its own GPU
     // with the identical repack; share those immutable weights (separate
     // streams, inputs, scores and picks) instead of a second 204 MiB copy.
-    DraftHead(Model& model, std::array<std::unique_ptr<Stage>,4>& stages, const SplitHead* target) {
+    DraftHead(Model& model, std::array<std::unique_ptr<Stage>,4>& stages, const SplitHead* target,bool shadow=false) {
         if (!target) throw std::runtime_error("missing split head");
         constexpr size_t row=width/32*sizeof(QBlock);
         if (model.bytes("output.weight")!=size_t(vocab)*row) throw std::runtime_error("invalid head");
@@ -429,7 +435,7 @@ struct DraftHead {
             p.full=target->part[i].full;
             p.input=stage.global.alloc(width);
             p.scores=stage.global.alloc(count[i]);
-            p.picks=static_cast<top_detail::Best*>(stage.global.reserve((count[i]/256+2)*sizeof(top_detail::Best)));
+            p.picks=static_cast<top_detail::Best*>(stage.global.reserve((count[i]/256+2+(shadow ? receipt : 0))*sizeof(top_detail::Best)));
             HIP_OK(hipStreamCreateWithFlags(&p.stream,hipStreamNonBlocking));
         }
         for (int i:{1,2}) {
@@ -446,10 +452,11 @@ struct DraftHead {
                 x.full={q,plane_detail::scale_tail(q,count[i],width/8),nullptr};
             }
             x.scores=stage.global.alloc(count[i]);
-            x.picks=static_cast<top_detail::Best*>(stage.global.reserve((count[i]/256+2)*sizeof(top_detail::Best)));
+            x.picks=static_cast<top_detail::Best*>(stage.global.reserve((count[i]/256+2+(shadow ? receipt : 0))*sizeof(top_detail::Best)));
         }
-        HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),width*4+2*parts*sizeof(*best),hipHostMallocPortable));
+        HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),width*4+(2+(shadow ? receipt : 0))*parts*sizeof(*best),hipHostMallocPortable));
         best=reinterpret_cast<top_detail::Best*>(pinned+width);
+        if (shadow) votes=best+2*parts;
     }
     ~DraftHead() {
         for (int i=0;i<parts;++i) {
@@ -485,6 +492,11 @@ struct DraftHead {
         const bool full=restart || foreign>0;
         const int n=full ? count[0] : small;
         constexpr int order[parts]={0,3,1,2}; // host parts load their input first
+        if (looking) {
+            look_full=full && !joined;
+            vote_map=joined ? joined_lex.data() : full ? nullptr : lex.data();
+            vote_count=(joined ? 2 : parts)*n/topk_detail::tile*seats;
+        }
         if (joined) project_joined(hidden);
         else for (int i:order) {
             const bool moved=restart && host_of[i]!=device[i];
@@ -514,6 +526,13 @@ struct DraftHead {
             else top_detail::finish<small><<<1,64,0,p.stream>>>(picks,result);
             HIP_OK(hipGetLastError());
             HIP_OK(hipMemcpyAsync(best+2*(joined ? j : i),result,(pair?2:1)*sizeof(*best),hipMemcpyDeviceToHost,p.stream));
+            if (looking) {
+                const int base=(joined ? j : i)*n;
+                const int size=n/topk_detail::tile*seats;
+                topk_detail::shortlist<seats,false><<<n/(4*topk_detail::tile),256,0,p.stream>>>(scores,result+2,base);
+                HIP_OK(hipGetLastError());
+                HIP_OK(hipMemcpyAsync(votes+base/topk_detail::tile*seats,result+2,size*sizeof(*votes),hipMemcpyDeviceToHost,p.stream));
+            }
         }
         for (int i=0;i<parts;++i) {
             if (restart && host_of[i]!=device[i]) continue;

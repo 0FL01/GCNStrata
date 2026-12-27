@@ -12,11 +12,39 @@
 namespace nemo::cold_draw {
 constexpr int limit=4096;
 
+// Probe only on the command thread. Clear uses the exact hot mass; merge
+// replaces it. Mark dense fallbacks unavailable rather than imputing.
+struct Interval {
+    static constexpr int seats=8;
+    int id[seats]={},rank[seats]={};
+    double lo[seats]={}, hi[seats]={};
+    double lower[seats]={}, upper[seats]={}, total=1.;
+    void reset(double x) {
+        total=1.;
+        for (int i=0;i<seats;++i) rank[i]=0, lo[i]=hi[i]=x, lower[i]=upper[i]=0;
+    }
+    bool inside(int k,double u) const {
+        const double t=u*total;
+        return upper[k]>lower[k] && t>=lower[k] && (t<upper[k] || upper[k]==total);
+    }
+};
+inline thread_local Interval* measure=nullptr;
+
 // Rank order and serial FP64 CDF of sample_cpu. Sorts items in place.
 template<class Best>
 int draw(Best* items,int n,uint64_t seed) {
+    if (measure) measure->reset(-1);
     if (n<1 || n>limit) return -1;
-    if (n==1) return items[0].id;
+    if (n==1) {
+        if (measure) {
+            measure->reset(0);
+            for (int k=0;k<Interval::seats;++k) if (measure->id[k]==items[0].id) {
+                measure->rank[k]=1;
+                measure->upper[k]=measure->hi[k]=1.;
+            }
+        }
+        return items[0].id;
+    }
     std::sort(items,items+n,[](Best a,Best b){
         return a.score!=b.score ? a.score>b.score : a.id<b.id;
     });
@@ -24,6 +52,17 @@ int draw(Best* items,int n,uint64_t seed) {
     // and p=1 includes all n.
     double cdf[limit], mass=0;
     for (int i=0;i<n;++i) cdf[i]=mass+=std::exp(double(items[i].score)-items[0].score);
+    if (measure) {
+        measure->reset(0);
+        measure->total=mass;
+        for (int i=0;i<n;++i) for (int k=0;k<Interval::seats;++k) if (measure->id[k]==items[i].id) {
+            measure->rank[k]=i+1;
+            measure->lower[k]=i?cdf[i-1]:0.;
+            measure->upper[k]=cdf[i];
+            measure->lo[k]=measure->lower[k]/mass;
+            measure->hi[k]=measure->upper[k]/mass;
+        }
+    }
     const double target=sampling_detail::uniform(seed)*mass;
     return items[std::min(n-1,int(std::upper_bound(cdf,cdf+n,target)-cdf))].id;
 }

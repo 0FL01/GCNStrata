@@ -22,6 +22,7 @@ int Session::decode_open(int id,uint64_t seed,Reply reply) {
     int exact=-1;
     auto certify=[&] {
         exact=cold->certify(id,seed);
+        if (exact<0 && cold_draw::measure) cold_draw::measure->reset(-1);
         if (exact<0) exact=sample(1,1,0,seed,ColdHead::min_p); // projects the full vocabulary
         cold->rejected+=exact!=id;
         return exact==id;

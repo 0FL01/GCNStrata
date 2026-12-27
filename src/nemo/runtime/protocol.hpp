@@ -280,6 +280,7 @@ void serve(Session& session) {
                     std::cout<<std::endl;
                 };
                 session.defer=session.defers(temp,p,k,min_p);
+                session.probe.start(int(session.tokens.size()),session.tentative,session.defer);
                 int id=session.guess(temp,p,k,seed,min_p);
                 if (id>=0) id=session.decode_open(id,seed,reply);
                 else {
@@ -291,6 +292,7 @@ void serve(Session& session) {
                                    hints ? sampling_detail::uniform(b) : -1,
                                    hints ? sampling_detail::uniform(c) : -1);
                 }
+                session.probe.close(id,seed);
                 if (id==session.args_id && !std::exchange(args_saved,true)) session.save();
                 continue;
             }

@@ -37,7 +37,9 @@ inline Profile read_profile() {
     throw std::runtime_error("invalid NEMO_PROFILE");
 }
 namespace snapshot { std::string sha(const void*,size_t); }
+#include "parent_probe.hpp"
 struct Session : CommittedState, SpeculativeSlots {
+    ParentProbe probe;
     // Immutable for the entire graph, including every RAM donor.
     const Profile profile=read_profile();
     std::string digest_recipe;
@@ -118,7 +120,8 @@ struct Session : CommittedState, SpeculativeSlots {
         const bool overlap=pipe3 && mi50_plan() && stages[0]->graft;
         if (split_head) split=std::make_unique<SplitHead>(m,stages,overlap);
         // The draft borrows immutable target planes; Q1 and Q2 also have restart replicas.
-        if (split && use_mtp) draft_head=std::make_unique<DraftHead>(m,stages,split.get());
+        if (overlap) probe.open();
+        if (split && use_mtp) draft_head=std::make_unique<DraftHead>(m,stages,split.get(),probe.enabled);
         if (use_mtp) {
             auto& owner=*stages[0];
             owner.select();
@@ -232,6 +235,7 @@ struct Session : CommittedState, SpeculativeSlots {
         return suffix;
     }
     void discard() {
+        probe.clear();
         if (semantic) semantic->discard();
         suffix={}; suffix_prefix=0;
         phase_prefix=0;
