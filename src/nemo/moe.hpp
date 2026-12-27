@@ -285,9 +285,8 @@ template<int Blocks> struct ActivationRow {
 };
 
 template<int Blocks>
-__global__ void pack(const float* x, Packed* dst) {
-    int i = blockIdx.x * 64 + threadIdx.x;
-    float v = x[i], m = fabsf(v);
+__device__ __forceinline__ void pack_value(float v, int i, Packed* dst) {
+    float m = fabsf(v);
 #pragma unroll
     for (int d = 16; d; d >>= 1) m = fmaxf(m, __shfl_xor(m, d, 64));
     float z = m > 0.f ? v * (127.f / m) : 0.f;
@@ -311,6 +310,12 @@ __global__ void pack(const float* x, Packed* dst) {
         reinterpret_cast<unsigned*>(&row.digit[half+2][col])[word] = b;
     }
     if (!(i & 31)) row.scale[col] = m / (127.f * 254.f);
+}
+
+template<int Blocks>
+__global__ void pack(const float* x, Packed* dst) {
+    int i = blockIdx.x * 64 + threadIdx.x;
+    pack_value<Blocks>(x[i], i, dst);
 }
 
 template<int Blocks>
@@ -479,6 +484,20 @@ __global__ void project_rows(const Words* __restrict__ bank, const int* __restri
 } // namespace mx_single
 
 #include "mx_planes.hpp"
+
+// Single-row H5MX1 route. Use the dead float hidden buffer for the small
+// latent panel: Up CTAs cannot overwrite it while other CTAs still read it.
+void project_packed_pair(const MxBank& up, const MxBank& down, const int* ids, const float* z,
+                         Packed* p, float* h, float* rows, hipStream_t s) {
+    static_assert(sizeof(ActivationRow<latent/32>) <= picks*hidden*sizeof(float));
+    auto* input = reinterpret_cast<Packed*>(h);
+    pack<latent/32><<<latent/64, 64, 0, s>>>(z, input);
+    HIP_OK(hipGetLastError());
+    launch_planes<true, true>(up, ids, input, p, 1, s);
+    HIP_OK(hipGetLastError());
+    launch_planes<false>(down, ids, p, rows, 1, s);
+    HIP_OK(hipGetLastError());
+}
 
 void project_pair(const MxBank& up, const MxBank& down, const int* ids, const float* z,
                   Packed* p, float* h, float* rows, int n, hipStream_t s) {
@@ -665,13 +684,14 @@ struct MoE {
         HIP_OK(hipGetLastError());
     }
 
-    void route(const float* normalized_shortcut, hipStream_t s) {
+    void route(const float* normalized_shortcut, hipStream_t s, bool direct=false) {
         using namespace moe_detail;
         // Router and expert selection in one launch.
         (gate_bf16 ? route_raw<true> : route_raw<false>)<<<experts/4, 256, 0, s>>>(gate, normalized_shortcut, logits, bias, ids, weights, counter);
         HIP_OK(hipGetLastError());
         q8(compress, normalized_shortcut, z, embed, latent, s);
-        project_pair(up, down, ids, z, packed, h, rows, 1, s);
+        if (direct && up.raw && down.raw) project_packed_pair(up, down, ids, z, packed, h, rows, s);
+        else project_pair(up, down, ids, z, packed, h, rows, 1, s);
         mix_norm<<<1, 256, 0, s>>>(rows, weights, norm, z);
         HIP_OK(hipGetLastError());
         q8(expand, z, routed, latent, embed, s);

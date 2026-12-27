@@ -1,4 +1,5 @@
 #pragma once
+#include <type_traits>
 #include "memory.hpp"
 #include "mx_codec.hpp"
 
@@ -99,6 +100,8 @@ struct Fork {
 
 #include "mtp.hpp"
 
+const bool direct_mx = !std::getenv("NEMO_D18_STAGED_MX");
+
 struct Block {
     int idx;
     Layer l;
@@ -143,7 +146,7 @@ struct Block {
                     HIP_OK(hipGetLastError());
                     HIP_OK(hipEventRecord(front->cached,fork->stream));
                 }
-                moe->route(shortcut,fork->stream);
+                moe->route(shortcut,fork->stream,gdp && direct_mx);
                 HIP_OK(hipGetLastError());
                 HIP_OK(hipEventRecord(fork->done,fork->stream));
             }
@@ -170,7 +173,7 @@ struct Block {
             HIP_OK(hipGetLastError());
             HIP_OK(hipEventRecord(fork->ready,s));
             HIP_OK(hipStreamWaitEvent(fork->stream,fork->ready,0));
-            moe->route(shortcut,fork->stream);
+            moe->route(shortcut,fork->stream,gdp && direct_mx);
             HIP_OK(hipGetLastError());
             HIP_OK(hipEventRecord(fork->done,fork->stream));
         }

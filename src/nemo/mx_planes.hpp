@@ -292,10 +292,10 @@ MxBank load_planes(Layer& l, const char* name) {
 
 // mx_single::project_rows with plane exponents, for 1..63 tokens (grid.z).
 // Same tiles, LDS staging, per-lane block order and reductions.
-template<bool Up>
+template<bool Up, bool Pack>
 __global__ void project_planes(const Words* __restrict__ bank, const unsigned char* __restrict__ raw,
                                const int* __restrict__ ids, const Packed* __restrict__ packed,
-                               float* __restrict__ y, unsigned bias) {
+                               std::conditional_t<Pack, Packed, float>* __restrict__ y, unsigned bias) {
     constexpr int threads = mx_single::threads<Up>, tile = mx_single::tile<Up>;
     constexpr int rows = Up ? hidden : latent, blocks = (Up ? latent : hidden)/32;
     constexpr int lanes = Up ? 8 : 64, steps = blocks/lanes;
@@ -366,16 +366,28 @@ __global__ void project_planes(const Words* __restrict__ bank, const unsigned ch
     }
 #pragma unroll
     for (int r = 0; r < 2; ++r) v[r] = mx_single::reduce<lanes>(v[r]);
-    if (!lane) {
+    if constexpr (Pack) {
+        // Two waves produce one whole G32. Transpose the 16 pairs into
+        // consecutive lanes; every XOR partner of lanes 0..31 is live.
+        static_assert(Up && tile == 32 && threads == 128);
+        __shared__ float values[tile];
+        if (!lane) {
+            values[2*(t/lanes)] = v[0];
+            values[2*(t/lanes)+1] = v[1];
+        }
+        __syncthreads();
+        if (t < tile) pack_value<hidden/32>(activate(values[t]), k*hidden + blockIdx.x*tile + t, y);
+    } else if (!lane) {
 #pragma unroll
         for (int r = 0; r < 2; ++r) y[k*rows + row+r] = Up ? activate(v[r]) : v[r];
     }
 }
 
-template<bool Up>
-void launch_planes(const MxBank& w, const int* ids, const Packed* p, float* y, int n, hipStream_t s) {
+template<bool Up, bool Pack=false>
+void launch_planes(const MxBank& w, const int* ids, const Packed* p,
+                   std::conditional_t<Pack, Packed, float>* y, int n, hipStream_t s) {
     constexpr int threads = mx_single::threads<Up>, tile = mx_single::tile<Up>;
     constexpr int tiles = (Up ? hidden : latent) / tile;
-    project_planes<Up><<<dim3(tiles, picks, n), threads, 0, s>>>(
+    project_planes<Up, Pack><<<dim3(tiles, picks, n), threads, 0, s>>>(
         static_cast<const Words*>(w.data), w.raw, ids, p, y, w.bias);
 }
