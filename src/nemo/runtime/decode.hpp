@@ -29,7 +29,7 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
     const bool recover=sibling>=0 && sibling==id && pos+2<ctx;
     const bool peek=policy>=5 && policy<=7 && !draft_head->foreign;
     const bool adaptive=policy==2 || policy==4 || peek;
-    const bool check=check_next && (adaptive || pos>=long_gate) && policy!=3;
+    const bool check_fresh=check_next && (adaptive || pos>=long_gate) && policy!=3;
     const bool need_gap=adaptive || (pos+1>=long_gate && policy!=3);
     const auto start18=std::chrono::steady_clock::now();
     auto us=[&]{return std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-start18).count();};
@@ -83,13 +83,13 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
             // Only the real pair at row pos-1 survives. The next cycle
             // writes row pos with the verified pair on either hit or miss.
             int g=ac_copy(id,next);if(g>=0)x.copy=1;
-            if (g<0 && semantic && !check) {
+            if (g<0 && semantic && !check_fresh) {
                 g=semantic->offer(tokens,id,next);
                 if (g>=0) {++semantic->steady;x.copy=2;}
             }
             if (g<0) {
                 draft->step(previous,id,pos-1);
-                if(check || policy==1){
+                if(check_fresh || policy==1){
                     ++checks;
                     draft_head->pair=policy==1;
                     auto sample0=us();
@@ -99,7 +99,7 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
                     x.proj=us()-sample0; x.b=estimate(alt);
                     draft_head->pair=false;
                     x.check=alt==next?1:2;
-                    if(alt!=next && check && policy!=4 && policy!=7){
+                    if(alt!=next && check_fresh && policy!=4 && policy!=7){
                         x.branch=1;
                         ++dis;
                         backup_primary(pos+1,true);
