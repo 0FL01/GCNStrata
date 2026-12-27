@@ -231,7 +231,14 @@ struct Session : CommittedState, SpeculativeSlots {
         }
         return suffix;
     }
+    // A P/K may have more input than one cancellable advance can commit.
+    // While S3 drains, S0..2 can compute 3/2/1 tiles of the next advance.
+    // Keep its exact prefix and tile width until the caller sends C or X.
+    int lead=0;
+    size_t lead_issues=0, lead_used=0, lead_drop=0;
+    std::array<int,3*tile_rows> predicted;
     void discard() {
+        if (lead) { lead=0; ++lead_drop; }
         if (semantic) semantic->discard();
         suffix={}; suffix_prefix=0;
         phase_prefix=0;
@@ -241,7 +248,7 @@ struct Session : CommittedState, SpeculativeSlots {
     }
     void resolve(int pos, bool hit, bool recover, bool hold=false);
     bool decode(int id,bool ranked,double hint_b=-1,double hint_c=-1,const std::function<bool()>* confirm=nullptr);
-    void forward(const int* ids,int count);
+    void forward(const int* ids,int count,int following=0);
 #include "../state/committed.hpp"
     void materialize() {
         whole();
@@ -325,21 +332,38 @@ struct Session : CommittedState, SpeculativeSlots {
         rewind(common);
         return int(tokens.size());
     }
+    int tile_step(int count) const {
+        // Bound pipeline drain on short continuations; keep earlier tiles
+        // equal so hidden[row] and the KV consumer agree on the last row.
+        int step=micro;
+        if (count>=32 && count<8*micro) {
+            const int cap=std::min(micro, count<=192 ? 32 : count<1024 ? 64 : 128);
+            int tiles=(count+cap-1)/cap;
+            step=std::min(cap,16*((count+16*tiles-1)/(16*tiles)));
+        }
+        return step;
+    }
+    int quota(int pos, int remaining) const {
+        // Keep a cancellation point on medium continuations even
+        // when bulk prompts opt into a deeper pipeline.
+        int n=std::min({chunk,remaining,16384-pos%16384});
+        // Avoid draining all four stages every 1K on a nearly full
+        // chunk. Leave one cancellable suffix of at most 1K; align the
+        // preceding tiles to micro so the KV pipeline ends on a full row.
+        if (n==remaining && n<chunk && n>1024)
+            n=n<=2048 ? 1024 : ((n-1024+micro-1)/micro)*micro;
+        auto anchor=std::upper_bound(anchors.begin(),anchors.end(),pos);
+        if(anchor!=anchors.end()) n=std::min(n,*anchor-pos);
+        return n;
+    }
     bool advance(const Tokens& ids) {
         if (tokens.size()<ids.size()) {
             int pos=int(tokens.size());
-            // Keep a cancellation point on medium continuations even
-            // when bulk prompts opt into a deeper pipeline.
-            int remaining=int(ids.size())-pos;
-            int n=std::min({chunk,remaining,16384-pos%16384});
-            // Avoid draining all four stages every 1K on a nearly full
-            // chunk. Leave one cancellable suffix of at most 1K; align the
-            // preceding tiles to micro so the KV pipeline ends on a full row.
-            if (n==remaining && n<chunk && n>1024)
-                n=n<=2048 ? 1024 : ((n-1024+micro-1)/micro)*micro;
             auto anchor=std::upper_bound(anchors.begin(),anchors.end(),pos);
-            if(anchor!=anchors.end()) n=std::min(n,*anchor-pos);
-            forward(ids.data()+pos,n);
+            const int remaining=int(ids.size())-pos;
+            const int n=quota(pos,remaining);
+            const int following=remaining>n ? quota(pos+n,remaining-n) : 0;
+            forward(ids.data()+pos,n,following);
             if (tokens.size()%16384==0 || (anchor!=anchors.end() && *anchor==pos+n)) save();
         }
         if (tokens.size()<ids.size()) return false;

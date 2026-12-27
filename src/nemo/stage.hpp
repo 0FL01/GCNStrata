@@ -244,6 +244,26 @@ struct Stage {
         return age;
     }
     void speculate() { for (auto& b:blocks) if (b->gdp) b->gdp->ring_speculate(); }
+    // Batch GDP advances in place. Seed one spare bank for the whole
+    // extension, leaving Layer::states and all committed banks untouched.
+    // KV writes beyond the cursor are already outside the committed span.
+    void begin_lead() {
+        if (!clean()) throw std::logic_error(bad_banks);
+        speculate();
+        for (auto& b:blocks) if (b->gdp) {
+            auto& g=*b->gdp;
+            HIP_OK(hipMemcpyAsync(g.next_history,g.history,b->l.states[0].count*4,hipMemcpyDeviceToDevice,stream));
+            HIP_OK(hipMemcpyAsync(g.next_matrix,g.matrix,b->l.states[1].count*4,hipMemcpyDeviceToDevice,stream));
+            g.speculative=false;
+            g.history=g.next_history;
+            g.matrix=g.next_matrix;
+        }
+    }
+    // The last step has fenced the stream. C consumes the speculative
+    // bank via commit_oldest(), while X just forgets it via flush_spec().
+    void end_lead() {
+        for (auto& b:blocks) if (b->gdp) b->gdp->ring_select(b->gdp->committed);
+    }
     // Blocks [first,last) of one single-token pass on a slot residual; the
     // split stage is shared by two in-flight tokens, so passes serialize.
     std::mutex busy;

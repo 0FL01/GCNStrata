@@ -1,13 +1,15 @@
 #pragma once
-inline void Session::forward(const int* ids, int count) {
+// ids contains count + following rows. Only the first count may be published.
+inline void Session::forward(const int* ids, int count, int following) {
     static const bool stage_stats=std::getenv("NEMO_STAGE_STATS");
-    // Bound pipeline drain on short continuations; keep earlier tiles
-    // equal so hidden[row] and the KV consumer agree on the last row.
-    int step=micro;
-    if (count>=32 && count<8*micro) {
-        const int cap=std::min(micro, count<=192 ? 32 : count<1024 ? 64 : 128);
-        int tiles=(count+cap-1)/cap;
-        step=std::min(cap,16*((count+16*tiles-1)/(16*tiles)));
+    const int step=tile_step(count);
+    int extend=0;
+    if (following && pipe3 && stages[0]->graft && !trace && profile==Profile::Off &&
+        chunk==8192 && micro==tile_rows && count>=1024) {
+        // Use the *next* geometry. Leave at least one real tile for S0
+        // at the next C and never cross a second cancellation point.
+        const int tile=tile_step(following);
+        if (following>=4*tile && tile>=32 && tile<=step) extend=tile;
     }
     using Clock=std::chrono::steady_clock;
     std::array<double,5> busy{};
@@ -18,7 +20,18 @@ inline void Session::forward(const int* ids, int count) {
     // execute different positions concurrently without shifting history.
     std::mutex lock;
     std::condition_variable changed;
-    int done[4]={};
+    // The following prefix is available only in the same pending P/K.
+    // Each GPU owns its future GDP banks; scratch edges wrap to the first
+    // rows of that GPU's own pinned stripe after downstream consumption.
+    const int resume=std::exchange(lead,0);
+    if (resume) {
+        if (count < 3*resume || step!=resume || !std::equal(predicted.begin(),predicted.begin()+3*resume,ids))
+            throw std::logic_error("unexpected PP edge");
+        for (int d=0;d<3;++d) stages[d]->commit_oldest();
+        ++lead_used;
+    }
+    auto lookahead=[](int d){return d<3?3-d:0;};
+    int done[4]={3*resume,2*resume,resume,0};
     const bool overlap=pipe3 && count>step;
     auto append=[&](int i, int n) {
         if (!i && !base) { ++i; --n; }
@@ -31,26 +44,41 @@ inline void Session::forward(const int* ids, int count) {
             if (d<4) stages[d]->select();
             auto* graft=d==0?stages[0]->graft.get():nullptr;
             auto suffix=graft?committed_suffix():engram::Context{};
+            const int begin=lookahead(d)*resume;
+            const int limit=count+lookahead(d)*extend;
+            // Prefix and extension can be tiled differently. Each load owns
+            // one future and alternates hash/read storage by tile ordinal.
+            auto size=[&](int i){return i<count ? std::min(count-i,step) : extend;};
+            auto slot_of=[&](int i){return (i<count ? i/step : (count+step-1)/step+(i-count)/extend)%2;};
+            // The Engram context cursor describes committed IDs, not our
+            // private rows. Rebuild only the missing suffix for the next hash.
+            if (graft) for (int i=0;i<begin;++i) graft->push(suffix,ids[i]);
             // Pipeline suffix hashing -> NVMe -> GPU0. Two slots per boundary:
             // read i+1 waits for read i, step i+2 waits for step i's fence.
             // Futures join in reverse order before destroying the suffix.
             uint32_t index[2][tile_rows*24];
             auto hash=[&](int i) {
-                graft->hash(suffix,ids+i,std::min(count-i,step),index[(i/step)%2]);
+                graft->hash(suffix,ids+i,size(i),index[slot_of(i)]);
             };
             std::future<void> hashing;
             auto load=[&](int i) {
-                if (i) hashing.get(); else hash(i);
-                if (i+step<count) hashing=std::async(std::launch::async,hash,i+step);
-                int slot=(i/step)%2;
-                return graft->read(index[slot],std::min(count-i,step),slot);
+                if (i!=begin) hashing.get(); else hash(i);
+                if (i+size(i)<limit) hashing=std::async(std::launch::async,hash,i+size(i));
+                int slot=slot_of(i);
+                return graft->read(index[slot],size(i),slot);
             };
             std::future<const unsigned char*> ahead;
-            for (int i=0;i<count;i+=step) {
-                int n=std::min(count-i,step);
+            for (int i=begin;i<limit;i+=size(i)) {
+                int n=size(i);
                 if (count>step) {
                     std::unique_lock<std::mutex> g(lock);
-                    changed.wait(g,[&]{return failure || !d || done[d-1]>i;});
+                    changed.wait(g,[&] {
+                        if (failure) return true;
+                        if (d && done[d-1]<i+n) return false;
+                        // Only S0..2 extend. Wait before reusing the start
+                        // of each stripe, including partial advance tails.
+                        return i<count || done[d+1]>=i-count+n;
+                    });
                     if (failure) return;
                 }
                 // The hidden[t-1] handoff is already pinned and complete once
@@ -62,13 +90,15 @@ inline void Session::forward(const int* ids, int count) {
                     continue;
                 }
                 auto& stage=*stages[d];
-                auto edge=[&](int j){return pinned+(j*batch+i)*wide;};
+                auto edge=[&](int j){return pinned+(j*batch+(i>=count?i-count:i))*wide;};
+                if (i==count) stage.begin_lead();
                 const unsigned char* rows=nullptr;
                 if (graft) {
-                    rows=i?ahead.get():load(i);
-                    if (i+n<count) ahead=std::async(std::launch::async,load,i+n);
+                    rows=i!=begin?ahead.get():load(i);
+                    if (i+n<limit) ahead=std::async(std::launch::async,load,i+n);
                 }
                 thinking=stage.step(ids+i,base+i,n,d?edge(d-1):nullptr,d==3?(draft?previous+(i+1)*width:nullptr):edge(d),i+n==count,thinking,rows);
+                if (i>=count && i+n==limit) stage.end_lead();
                 if (stage_stats) busy[d]+=std::chrono::duration<double>(Clock::now()-begun).count();
                 if (count>step) {
                     { std::lock_guard<std::mutex> g(lock); done[d]=i+n; }
@@ -102,6 +132,11 @@ inline void Session::forward(const int* ids, int count) {
             draft->append(previous+i*width,ids+i,base+i-1,n);
             i+=n;
         }
+    }
+    if (extend) {
+        ++lead_issues;
+        lead=extend;
+        std::copy_n(ids+count,3*extend,predicted.begin());
     }
     commit(ids,count,-1,step);
     if (stage_stats && count>=32) {
