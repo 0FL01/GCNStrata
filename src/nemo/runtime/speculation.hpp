@@ -4,6 +4,7 @@
 // of the primary. No speculative state may advance the token cursor.
 struct DraftProposal {
     int tentative=-1, tentative2=-1, sibling=-1;
+    bool relay1=false; // child also holds B12 on stage 1
     bool primed=false; // B27 computed after a masked restart; never extend H itself
     // Disposable reseed after keeping a fork's primary. No primary or
     // chained child is live in this case. Dropped on discard like the ordinary pipeline.
@@ -41,6 +42,11 @@ struct SpeculativeSlots : DraftProposal {
         const char* p=std::getenv("NEMO_D19_STRIDE");
         return p && *p=='1' && !p[1];
     }();
+    const bool carry1=[] {
+        const char* p=std::getenv("NEMO_D19_CARRY1");
+        return p && *p=='1' && !p[1];
+    }();
+    long made1=0,used1=0;
     int advances=0;
     double advance_a=0,advance_b=0,advance_c=0,advance_wall=0;
     int pushed=0,used=0;

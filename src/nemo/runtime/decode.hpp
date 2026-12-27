@@ -49,6 +49,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
     const int child=profile!=Profile::Off ? stages[1]->global.model.think.age(parent,id) : 0;
     const bool hit=tentative>=0 && tentative==id;
     if (tentative>=0 && !confirm && !std::exchange(observed,false)) draft->observe(hit);
+    const bool paid1=relay1;
     const int resume=split2()+int(primed);
     const int next=tentative2; // in flight at pos+1 (stage 0 done) when hit
     const bool seeded=reseed>=0 && reseed==id && pos+2<ctx;
@@ -233,10 +234,15 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
         // The extra block is only offered by a full-length hit. Never
         // steal a stage from a hit shortened by the previous advance or
         // a disagreement which may need to consume the same stage.
-        const bool extra=stride && mini && !recheck && resume==split2() && baton.on;
+        const bool extra=baton.on && ((stride && mini && !recheck && resume==split2()) || paid1);
         std::atomic<bool> vacant{false};
         auto b_task=std::async(std::launch::async,[&,allowed] {
-            run(1,next,pos+1,true); tb1=since();
+            // When the preceding restart paid for the child through B12,
+            // its S1 slot already holds a flushed input for B13. B12's
+            // speculative bank becomes the oldest at primary commit.
+            if (paid1) stages[1]->range(pos+1,nullptr,slot_edge(1,pos+1),1,int(stages[1]->blocks.size()),true);
+            else run(1,next,pos+1,true);
+            tb1=since();
             if (!allowed.get()) return;
             if (branch && recheck) {
                 // The exact receipt released A's rollback bank. Publish
@@ -332,6 +338,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
         checks+=checked; dis+=disagreed; copies+=copied;
         tentative=next; tentative2=g;check_next=do_check;
         primed=extra;
+        used1+=paid1;
         if (time_chain && extra) {
             ++advances;advance_a+=ta2;advance_b+=tb2;advance_c+=tc2;advance_wall+=since();
         }
@@ -487,6 +494,14 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
                 if (!wait([&]{return b_done>0;})) return -1;
             }
             run(0,g,pos+2,true,b_guess,rows);
+            // No sibling here. After the B1 publication the first GDP
+            // still has a third bank for C; no DSA slot is touched. If B
+            // loses the primary draw, flush_spec drops both pending rows.
+            if (carry1 && push) {
+                if (!wait([&]{return b_done>=2;})) return -1;
+                stages[1]->range(pos+2,slot_edge(0,pos+2),nullptr,0,1,true);
+                relay1=true; ++made1;
+            }
             return g;
         } catch (...) { mark([&]{ failed=true; }); throw; }
     };
