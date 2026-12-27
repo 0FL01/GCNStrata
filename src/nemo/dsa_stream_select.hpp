@@ -72,7 +72,7 @@ __global__ __launch_bounds__(128) void score_long(const float* __restrict__ inde
 // hist is the ordinary scratch, cleared only where needed in score_long.
 // [0,256) refined counts, [256] reservations, [257,259) bin/rank,
 // [259] final bin size, [260] edge maximum, [512,768) ordered CTA counts,
-// [768,17152) samples OR two planes of CTA summaries for a large edge.
+// [768,17152) samples OR CTA summaries for a large edge.
 constexpr int large_edge = 4096, readers = 16;
 constexpr int samples = 768, cap = 64;
 static_assert(samples+cap*256<=65536);
@@ -89,7 +89,7 @@ __device__ __forceinline__ unsigned fine(unsigned key, unsigned b) {
 template<int items>
 __global__ __launch_bounds__(256) void gather(const unsigned* keys, int n, const unsigned* counters,
                                               unsigned* hist, Pair* edge) {
-    __shared__ unsigned tmp[4], bin, need, zero_need, extent, peak, fine_counts[4];
+    __shared__ unsigned tmp[4], bin, need, zero_need, extent, peak, runner, fine_counts[4], second[4];
     const int t = threadIdx.x, b = blockIdx.x, start = b*items*256+t;
     unsigned v[items], h[4], total = 0;
 #pragma unroll
@@ -107,7 +107,7 @@ __global__ __launch_bounds__(256) void gather(const unsigned* keys, int n, const
             bin = 1023-4*t-j;
             need = top-before;
             extent = h[j];
-            peak = 0;
+            peak = runner = 0;
         }
         before += h[j];
     }
@@ -145,18 +145,36 @@ __global__ __launch_bounds__(256) void gather(const unsigned* keys, int n, const
         if (!lane) atomicMax(&peak,high);
         __syncthreads();
         const unsigned m = peak;
-        unsigned ties = 0, refined = 0;
+        unsigned ties = 0, refined = 0, next = 0;
 #pragma unroll
         for (int j=0; j<items; ++j) {
+            if (((mask[j]>>lane)&1) && v[j]<m) next = max(next,v[j]);
             ties += __popcll(mask[j] & __ballot(v[j]==m));
             refined += __popcll(mask[j] & __ballot(fine(v[j],c)==fine(m,c)));
         }
+        // The global runner-up is either a local maximum or the next
+        // distinct key in a block containing the global maximum.
+        if (ties<same) {
+#pragma unroll
+            for (int d=32; d; d>>=1) next = max(next,__shfl_xor(next,d,64));
+            if (!lane) atomicMax(&runner,next);
+        }
+        __syncthreads();
+        const unsigned r = runner;
+        unsigned other = 0;
+#pragma unroll
+        for (int j=0; j<items; ++j) {
+            other += __popcll(mask[j] & __ballot(v[j]==r));
+            other += __popcll(mask[j] & __ballot(fine(v[j],c)==fine(r,c)))<<12;
+        }
         if (!lane) {
+            second[t>>6] = other;
             tmp[t>>6] = above + (ties<<12);
             fine_counts[t>>6] = refined;
         }
         if (!t) {
             hist[samples+b] = m;
+            hist[samples+2*groups+b] = r;
             atomicMax(hist+260,m);
         }
     } else if (!zero && same) {
@@ -177,7 +195,10 @@ __global__ __launch_bounds__(256) void gather(const unsigned* keys, int n, const
     __syncthreads();
     if (!t) {
         hist[512+b] = tmp[0]+tmp[1]+tmp[2]+tmp[3];
-        if (large) hist[samples+groups+b] = fine_counts[0]+fine_counts[1]+fine_counts[2]+fine_counts[3];
+        if (large) {
+            hist[samples+groups+b] = fine_counts[0]+fine_counts[1]+fine_counts[2]+fine_counts[3];
+            hist[samples+3*groups+b] = second[0]+second[1]+second[2]+second[3];
+        }
     }
 }
 
@@ -288,6 +309,7 @@ __global__ __launch_bounds__(256) void emit(const unsigned* keys, int n, unsigne
         // Only CTAs whose local maximum is the global one contribute ties.
         // All strict winners are already in higher coarse bins on success.
         cut = hist[260];
+        const unsigned peak = cut;
         const unsigned m = t<gridDim.x ? hist[samples+t] : 0;
         const unsigned packed = t<gridDim.x ? hist[512+t] : 0;
         const unsigned ties = m==cut ? packed>>12 : 0;
@@ -295,7 +317,25 @@ __global__ __launch_bounds__(256) void emit(const unsigned* keys, int n, unsigne
         const unsigned end = scan(ties,tmp);
         if (t==255) need = end;
         __syncthreads();
+        unsigned r = 0, other = 0;
         if (need<rank) {
+            quota -= need;
+            r = t<gridDim.x ? hist[samples+2*groups+t] : 0;
+            other = t<gridDim.x ? hist[samples+3*groups+t] : 0;
+            const unsigned candidate = m==peak ? r : m;
+            unsigned high = candidate;
+#pragma unroll
+            for (int d=32; d; d>>=1) high = max(high,__shfl_xor(high,d,64));
+            if (!lane) prior[wave] = high;
+            __syncthreads();
+            cut = max(max(prior[0],prior[1]),max(prior[2],prior[3]));
+            const unsigned equal = candidate!=cut ? 0 : (m==peak ? other&4095 : packed>>12);
+            before = t<b ? (packed&4095)+ties+(equal<<12) : 0;
+            const unsigned total = scan(equal,tmp);
+            if (t==255) need = total;
+            __syncthreads();
+        }
+        if (need<quota) {
             if (b>=readers) return;
             quota = top;
             cut = overflow(nullptr,keys,n,quota);
@@ -310,7 +350,8 @@ __global__ __launch_bounds__(256) void emit(const unsigned* keys, int n, unsigne
             return crowded(keys,n,cut,quota,selected,tmp);
         }
         if (!b) {
-            const unsigned hits = t<gridDim.x && fine(m,c)==fine(cut,c) ? hist[samples+groups+t] : 0;
+            const unsigned hits = t<gridDim.x && fine(m,c)==fine(cut,c) ? hist[samples+groups+t]
+                                : m==peak && fine(r,c)==fine(cut,c) ? other>>12 : 0;
             const unsigned total = scan(hits,tmp);
             if (t==255) count = total;
             __syncthreads();
