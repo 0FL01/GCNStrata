@@ -66,6 +66,7 @@ template<int H> void part(Planes w,GDPRecurrence& a,float* raw,const float* x,hi
 }
 
 Planes slice(Layer& l,int first,int count) {
+    const auto& model=l.model;
     auto plane=[&](const char* name,int per)->const void* {
         auto key=l.prefix+name;
         size_t stride=per*(width/32)*sizeof(QBlock);
