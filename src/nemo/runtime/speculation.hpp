@@ -9,8 +9,15 @@ struct DraftProposal {
 };
 
 struct SpeculativeSlots : DraftProposal {
-    static constexpr int pipe_tail=architecture::pipe_tail;
-    static constexpr int split2() { return architecture::split2; }
+    // C no longer overlaps GPU2 on a lexical steady step. Price moving
+    // block 27 from the verified tail to the preceding child's window.
+    const int pipe_tail = [] {
+        const char* v=std::getenv("NEMO_D19_CAP");
+        if (!v) return architecture::pipe_tail;
+        if (std::string_view(v)!="1") throw std::runtime_error("invalid cap");
+        return architecture::pipe_tail-1;
+    }();
+    int split2() const { return architecture::cuts[3]-architecture::cuts[2]-pipe_tail; }
     static constexpr int long_gate=80000;
     static constexpr float cutoff=1.5f;
     const bool pipe3=split_head && use_mtp;
