@@ -67,7 +67,19 @@ struct Pending {
     const float *u=nullptr, *routed=nullptr, *write=nullptr, *retain=nullptr;
     explicit operator bool() const { return u; }
 };
-template<bool Dual, bool Route>
+// Only lane zero feeds LDS. On its live predecessors the row moves fetch
+// exactly the same partners as shfl_down at distances 8, 4, 2 and 1.
+__device__ __forceinline__ float valve_sum(float v) {
+    v += __shfl_xor(v,32,64);
+    v += __int_as_float(__builtin_amdgcn_ds_swizzle(__float_as_int(v),(16 << 10) | 31));
+    v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v),0x128,15,15,false));
+    v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v),0x104,15,15,false));
+    v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v),0x4e,15,15,false));
+    v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v),0xb1,15,15,false));
+    return v;
+}
+
+template<bool Dual, bool Route, bool Valve=false>
 __global__ void update_norm(float* __restrict__ r, const float* __restrict__ u, const float* __restrict__ routed,
                             const float* __restrict__ write, const float* __restrict__ retain,
                             const float* __restrict__ read, const float* __restrict__ gain, float* __restrict__ y,
@@ -80,19 +92,31 @@ __global__ void update_norm(float* __restrict__ r, const float* __restrict__ u, 
 #pragma unroll
     for (int k=0; k<3; ++k) { keep[k]=fmaf(logistic(-retain[k]),-0.1f,1.f); lw[k]=logistic(write[k]); }
     // Issue every load before the first store (one CTA is latency-bound).
-    float lr[12][3], lu[12];
+    float lr[12][3], lu[12], route[12], g[12], sg[12];
 #pragma unroll
     for (int j=0; j<12; ++j) {
         int i = j*256+tid;
         lu[j] = u[i];
-        if constexpr (Route) lu[j] += routed[i];
+        if constexpr (Route && Valve) route[j]=routed[i];
+        else if constexpr (Route) lu[j] += routed[i];
 #pragma unroll
         for (int k=0; k<3; ++k) lr[j][k] = r[i+k*width];
+    }
+    // Spend VGPRs on the gain rows rather than waiting on a fresh round
+    // of VMEM after the CTA barrier. No other CTAs compete for occupancy.
+    if constexpr (Valve) {
+#pragma unroll
+        for (int j=0; j<12; ++j) {
+            g[j]=gain[j*256+tid];
+            if constexpr (Dual) sg[j]=sc_gain[j*256+tid];
+        }
+        __builtin_amdgcn_sched_barrier(0);
     }
 #pragma unroll
     for (int j=0; j<12; ++j) {
         int i = j*256+tid;
         float v = lu[j];
+        if constexpr (Route && Valve) v += route[j];
         float x0=blend_with(lr[j][0],v,keep[0],lw[0]);
         float x1=blend_with(lr[j][1],v,keep[1],lw[1]);
         float x2=blend_with(lr[j][2],v,keep[2],lw[2]);
@@ -104,7 +128,10 @@ __global__ void update_norm(float* __restrict__ r, const float* __restrict__ u, 
             sc += b[j]*b[j];
         }
     }
-    for (int d=32; d; d>>=1) {
+    if constexpr (Valve) {
+        ss=valve_sum(ss);
+        if constexpr (Dual) sc=valve_sum(sc);
+    } else for (int d=32; d; d>>=1) {
         ss += __shfl_down(ss,d,64);
         if constexpr (Dual) sc += __shfl_down(sc,d,64);
     }
@@ -119,8 +146,8 @@ __global__ void update_norm(float* __restrict__ r, const float* __restrict__ u, 
 #pragma unroll
     for (int j=0; j<12; ++j) {
         int i = j*256+tid;
-        y[i]=a[j]*inv*gain[i];
-        if constexpr (Dual) shortcut[i]=b[j]*sc_inv*sc_gain[i];
+        y[i]=a[j]*inv*(Valve ? g[j] : gain[i]);
+        if constexpr (Dual) shortcut[i]=b[j]*sc_inv*(Valve ? sg[j] : sc_gain[i]);
     }
 }
 // Routed rows are added by update_norm or flush; the plain update reads u only.
@@ -144,8 +171,15 @@ void pending_norm(float* r, Pending& p, const float* read, const float* gain, fl
         else wide_norm<false><<<1,256,0,s>>>(r,read,gain,y,nullptr,nullptr,nullptr);
         return;
     }
+    static const bool valve=[] {
+        const char* v=std::getenv("NEMO_D19_VALVE");
+        return v && !std::strcmp(v,"1");
+    }();
     auto k = dual ? (p.routed ? update_norm<true,true> : update_norm<true,false>)
                   : (p.routed ? update_norm<false,true> : update_norm<false,false>);
+    if (valve)
+        k = dual ? (p.routed ? update_norm<true,true,true> : update_norm<true,false,true>)
+                 : (p.routed ? update_norm<false,true,true> : update_norm<false,false,true>);
     k<<<1,256,0,s>>>(r,p.u,p.routed,p.write,p.retain,read,gain,y,sc_read,sc_gain,shortcut);
     p=Pending{};
 }

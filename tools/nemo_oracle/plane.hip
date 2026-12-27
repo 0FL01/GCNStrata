@@ -79,6 +79,39 @@ void probe_encoding() {
     }
 }
 
+template<bool Dual, bool Route>
+void probe_valve() {
+    using nemo::width;
+    using nemo::wide;
+    constexpr int outputs=wide+(Dual ? 2 : 1)*width;
+    std::vector<float> input(wide+4*width+12), ref(outputs), got(outputs);
+    auto src=device<float>(input.size()), dst=device<float>(outputs);
+    const float* u=src.get()+wide;
+    const float* w=u+4*width;
+    float* r=dst.get();
+    std::mt19937 rng(1906);
+    for (int n=0; n<16; ++n) {
+        for (auto& x : input) x=(int(rng() >> 8)-8388608)*0x1p-21f;
+        HIP_OK(hipMemcpy(src.get(),input.data(),input.size()*sizeof(float),hipMemcpyHostToDevice));
+        for (bool valve : {false,true}) {
+            HIP_OK(hipMemcpy(r,src.get(),wide*sizeof(float),hipMemcpyDeviceToDevice));
+            HIP_OK(hipMemset(r+wide,valve ? 0xff : 0,(outputs-wide)*sizeof(float)));
+            auto k=valve ? nemo::update_norm<Dual,Route,true> : nemo::update_norm<Dual,Route>;
+            k<<<1,256>>>(r,u,Route ? u+width : nullptr,w,w+3,w+6,u+2*width,r+wide,
+                         Dual ? w+9 : nullptr,Dual ? u+3*width : nullptr,Dual ? r+wide+width : nullptr);
+            HIP_OK(hipGetLastError());
+            HIP_OK(hipMemcpy((valve ? got : ref).data(),r,outputs*sizeof(float),hipMemcpyDeviceToHost));
+        }
+        for (int i=0; i<outputs; ++i) {
+            if (!std::isfinite(ref[i]) || std::memcmp(&ref[i],&got[i],sizeof(float))) {
+                std::fprintf(stderr,"valve dual=%d route=%d trial=%d [%d] reference=%a actual=%a\n",
+                             Dual,Route,n,i,ref[i],got[i]);
+                throw std::runtime_error("pending norm mismatch");
+            }
+        }
+    }
+}
+
 // Compare real singleton launches against the full tiled recurrence, before
 // the output projection can hide low-bit differences. No model is required.
 void probe_recurrence() {
@@ -331,6 +364,11 @@ void probe(int in, int out, int limit = 256, Path path = Path::Regular) {
 
 int main() try {
     probe_encoding();
+    probe_valve<false,false>();
+    probe_valve<false,true>();
+    probe_valve<true,false>();
+    probe_valve<true,true>();
+    std::puts("valve residual and pending norms match bitwise");
     probe_recurrence();
     using namespace nemo::gdp_detail;
     probe(3072, channels+(1+steps)*heads+nv, 1, Path::GDP);
