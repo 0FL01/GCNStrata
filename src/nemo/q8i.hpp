@@ -29,16 +29,73 @@ inline std::vector<unsigned char> convert(const void* raw, size_t bytes, size_t 
     return v;
 }
 
+__device__ __forceinline__ unsigned rne_bytes(F a, float inv) {
+    unsigned h = 0;
+#pragma unroll
+    for (int j = 0; j < 4; ++j) h |= (unsigned(int(nearbyintf(a[j] * inv))) & 255u) << (8 * j);
+    return h;
+}
+
 // One float4 per thread; eight threads per 32-block.
 __device__ __forceinline__ void digits(F a, unsigned& h, float& scale) {
     float m = fmaxf(fmaxf(fabsf(a[0]), fabsf(a[1])), fmaxf(fabsf(a[2]), fabsf(a[3])));
 #pragma unroll
     for (int d = 4; d; d >>= 1) m = fmaxf(m, __shfl_xor(m, d, 64));
     const float inv = m > 0.f ? 127.f / m : 0.f;
-    h = 0;
-#pragma unroll
-    for (int j = 0; j < 4; ++j) h |= (unsigned(int(nearbyintf(a[j] * inv))) & 255u) << (8 * j);
+    h = rne_bytes(a, inv);
     scale = m / 127.f;
+}
+
+template<int Move>
+__device__ __forceinline__ float dpp(float v) {
+    return __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v),Move,15,15,false));
+}
+
+// Four float inputs per lane, eight lanes per group. Mirror the two
+// already reduced quads to broadcast max to all lanes without LDS traffic.
+__device__ __forceinline__ void byte_digits(F a,unsigned& h,float& scale) {
+    float m=fmaxf(fmaxf(fabsf(a[0]),fabsf(a[1])),fmaxf(fabsf(a[2]),fabsf(a[3])));
+    m=fmaxf(m,dpp<0xb1>(m));
+    m=fmaxf(m,dpp<0x4e>(m));
+    m=fmaxf(m,dpp<0x141>(m));
+    const float inv=m>0.f ? 127.f/m : 0.f;
+    scale=m/127.f;
+    // Tiny all-normal groups can overflow 127/m even with FTZ. In that
+    // case retain the original conversion rather than extracting Inf bytes.
+    if (!isfinite(inv)) {
+        h = rne_bytes(a, inv);
+        return;
+    }
+    unsigned q[4];
+#pragma unroll
+    for (int j=0;j<4;++j) {
+        // FP32 has unit spacing about 1.5*2^23. The low byte of the sum
+        // is the signed RNE digit modulo 256. Do NOT fuse the multiply:
+        // a product rounded onto a half-integer must still tie to even.
+        float scaled=a[j]*inv;
+        asm("" : "+v"(scaled));
+        q[j]=__float_as_int(scaled+12582912.f);
+    }
+    const unsigned lo=__builtin_amdgcn_perm(q[1],q[0],0x0400u);
+    const unsigned hi=__builtin_amdgcn_perm(q[3],q[2],0x0400u);
+    h=__builtin_amdgcn_perm(hi,lo,0x05040100u);
+}
+
+// Only the two half-wave leaders publish. At the two middle stages only
+// lanes 0..7 then 0..3 still contribute, so rotate/shift match XOR there.
+template<bool Packed>
+__device__ __forceinline__ float leader_sum(float z) {
+    if constexpr (Packed) {
+        z+=__int_as_float(__builtin_amdgcn_ds_swizzle(__float_as_int(z),(16<<10)|31));
+        z+=dpp<0x128>(z);
+        z+=dpp<0x104>(z);
+        z+=dpp<0x4e>(z);
+        z+=dpp<0xb1>(z);
+    } else {
+#pragma unroll
+        for (int d=16;d;d>>=1) z+=__shfl_xor(z,d,64);
+    }
+    return z;
 }
 
 __device__ __forceinline__ int dot(I w, I a, int s) {
@@ -52,8 +109,9 @@ __device__ __forceinline__ float update(I lo, I hi, float dw, I a0, I a1, float 
 
 // G32 projection with in-kernel activation encoding into LDS. T tokens per
 // CTA, 2*W rows per CTA (W waves, two 32-lane row groups per wave).
-template<int T, int K, int W>
+template<int T, int K, int W, bool Packed=false>
 __device__ __forceinline__ void panel_rows(const I* __restrict__ w, const F* __restrict__ x, float* __restrict__ y, int M, int n, int base) {
+    static_assert(!Packed || T == 1);
     constexpr int P = 32, B = K * T;
     __shared__ I a[2 * B];
     __shared__ float sc[B];
@@ -61,7 +119,8 @@ __device__ __forceinline__ void panel_rows(const I* __restrict__ w, const F* __r
     for (int i = tid; i < 8 * B; i += 64 * W) {
         unsigned h; float s; F v = {};
         if (token + i / (8 * K) < n) v = x[token * 8 * K + i];
-        digits(v, h, s);
+        if constexpr (Packed) byte_digits(v,h,s);
+        else digits(v, h, s);
         reinterpret_cast<unsigned*>(a)[i] = h;
         if (!(i % 8)) sc[i / 8] = s;
     }
@@ -81,8 +140,7 @@ __device__ __forceinline__ void panel_rows(const I* __restrict__ w, const F* __r
     }
 #pragma unroll
     for (int t = 0; t < T; ++t) {
-#pragma unroll
-        for (int d = P / 2; d; d >>= 1) z[t] += __shfl_xor(z[t], d, 64);
+        z[t] = leader_sum<Packed>(z[t]);
         if (!L && token + t < n) y[(token + t) * M + r] = z[t];
     }
 }
@@ -123,7 +181,7 @@ prefetch(const I* __restrict__ w, const F* __restrict__ x, float* __restrict__ y
         const int i = id + h * N;
         if (i < 8 * K) {
             unsigned q; float sv;
-            digits(v[h], q, sv);
+            byte_digits(v[h], q, sv);
             reinterpret_cast<unsigned*>(a)[i] = q;
             if (!(i % 8)) sc[i / 8] = sv;
         }
@@ -140,8 +198,7 @@ prefetch(const I* __restrict__ w, const F* __restrict__ x, float* __restrict__ y
             z = update(u, b, dw, a[2 * k], a[2 * k + 1], sc[k], z);
         }
     }
-#pragma unroll
-    for (int d = 16; d; d /= 2) z += __shfl_xor(z, d, 64);
+    z = leader_sum<true>(z);
     if (!l) y[row] = Op::out(z);
 }
 template<int K, int W, int P, class Op = Plain>
@@ -152,8 +209,9 @@ void launch_prefetch(const void* w, const float* x, float* y, int out, hipStream
 // Matrix selection is CTA-uniform. All lanes must participate in LDS packing,
 // including those in the last CTA that will not write a row.
 constexpr int fused_rows = 16;
+template<bool Packed=false>
 __device__ __forceinline__ void fused(const void* w, const void* x, float* y, int M, int base) {
-    panel_rows<1, 96, fused_rows / 2>(static_cast<const I*>(w), static_cast<const F*>(x), y, M, 1, base);
+    panel_rows<1, 96, fused_rows / 2, Packed>(static_cast<const I*>(w), static_cast<const F*>(x), y, M, 1, base);
 }
 
 // Batch path: encode once into a per-stream workspace, then 32 lanes x

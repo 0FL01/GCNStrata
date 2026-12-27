@@ -30,5 +30,5 @@ __global__ void project(const void* wq, const void* wk, const void* wv,
         w = wg; y = gate; count = nv; base -= channels + decay_span + beta_span;
     }
 
-    q8i::fused(w, x, y, count, base);
+    q8i::fused<true>(w, x, y, count, base);
 }

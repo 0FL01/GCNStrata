@@ -13,6 +13,72 @@ template<class T> auto device(size_t count) {
     return std::unique_ptr<T, decltype(&hipFree)>(static_cast<T*>(p), &hipFree);
 }
 
+// Compare each packed word and scale, not just dots (which can mask an
+// encoding error). Separate launches keep the reference arithmetic independent.
+template<bool Packed>
+__global__ void encoding(const nemo::q8i::F* x, const float* sums, unsigned* out) {
+    using namespace nemo::q8i;
+    int i=blockIdx.x*64+threadIdx.x;
+    unsigned q;
+    float scale;
+    if constexpr (Packed) byte_digits(x[i],q,scale);
+    else digits(x[i],q,scale);
+    float z=leader_sum<Packed>(sums[i]);
+    out[3*i]=q;
+    out[3*i+1]=__float_as_int(scale);
+    out[3*i+2]=i%32 ? 0 : __float_as_int(z);
+}
+
+void probe_encoding() {
+    constexpr int groups=8192, lanes=8*groups;
+    std::vector<float> input(4*lanes), sums(lanes);
+    std::mt19937 rng(906);
+    for (int g=0;g<groups;++g) {
+        float* a=input.data()+32*g;
+        if (g<508) {
+            // Every signed halfway and its neighbours, first exact, then
+            // rounded products: e.g. 0x1.6ad5acp-3 * (127.f/3) rounds to
+            // 7.5 (digit 8), but a contracted multiply+bias yields 7.
+            float m=g<254 ? 127.f : 3.f;
+            float v=(g%254-126.5f)/(127.f/m);
+            for (int j=0;j<32;j+=4) {
+                a[j]=v; a[j+1]=std::nextafter(v,-m); a[j+2]=std::nextafter(v,m); a[j+3]=-v;
+            }
+            a[g%32]=m;
+        } else if (g<512) {
+            // Signed zero, subnormal inputs and scales, and overflow of
+            // the reciprocal. Compare under the device's own FTZ mode.
+            constexpr float peaks[]={0.f,0x1p-130f,0x1p-126f,0x1p-120f};
+            for (int j=0;j<32;++j) a[j]=peaks[g-508]*((j-16)/16.f);
+        } else {
+            int exponent=int(rng()%240)-120;
+            for (int j=0;j<32;++j) a[j]=std::ldexp(float(int(rng()>>8)-8388608),exponent-23);
+        }
+    }
+    for (int i=0;i<lanes;++i) {
+        // Force cancellation at the first XOR, with smaller live terms.
+        int l=i%32;
+        sums[i]=l==0 ? 0x1p50f : l==16 ? -0x1p50f : float(int(rng()>>8)-8388608)/37.f;
+    }
+    auto x=device<nemo::q8i::F>(lanes);
+    auto z=device<float>(lanes);
+    auto y=device<unsigned>(3*lanes);
+    HIP_OK(hipMemcpy(x.get(),input.data(),input.size()*sizeof(float),hipMemcpyHostToDevice));
+    HIP_OK(hipMemcpy(z.get(),sums.data(),sums.size()*sizeof(float),hipMemcpyHostToDevice));
+    std::vector<unsigned> ref(3*lanes), got(3*lanes);
+    encoding<false><<<lanes/64,64>>>(x.get(),z.get(),y.get());
+    HIP_OK(hipGetLastError());
+    HIP_OK(hipMemcpy(ref.data(),y.get(),ref.size()*sizeof(unsigned),hipMemcpyDeviceToHost));
+    HIP_OK(hipMemset(y.get(),0xff,got.size()*sizeof(unsigned)));
+    encoding<true><<<lanes/64,64>>>(x.get(),z.get(),y.get());
+    HIP_OK(hipGetLastError());
+    HIP_OK(hipMemcpy(got.data(),y.get(),got.size()*sizeof(unsigned),hipMemcpyDeviceToHost));
+    for (int i=0;i<3*lanes;++i) if (ref[i]!=got[i]) {
+        std::fprintf(stderr,"G32 group=%d lane=%d field=%d raw=%08x packed=%08x\n",i/24,i/3%64,i%3,ref[i],got[i]);
+        throw std::runtime_error("G32 digits, scale or leader mismatch");
+    }
+}
+
 // D9 raw GGUF head reference, independent of plane repacking.
 __global__ void raw_head(const QBlock* __restrict__ w, const float* __restrict__ x,
                         float* __restrict__ out, int blocks, int rows) {
@@ -50,7 +116,10 @@ __global__ void raw_g32(const QBlock* w, const float* x, float* y, int blocks, i
     if (!lane) y[row] = acc;
 }
 
-void probe(int in, int out, int limit = 256, bool head = false) {
+enum class Path { Regular, Head, GDP, GDPOutput };
+void probe(int in, int out, int limit = 256, Path path = Path::Regular) {
+    using namespace nemo::gdp_detail;
+    const bool gdp=path==Path::GDP, head=path==Path::Head;
     std::mt19937 rng(906);
     std::vector<QBlock> weights(size_t(out)*(in/32));
     for (auto& b : weights) {
@@ -74,7 +143,19 @@ void probe(int in, int out, int limit = 256, bool head = false) {
     }
     HIP_OK(hipGetLastError());
     HIP_OK(hipMemcpy(expected.data(), y.get(), expected.size()*sizeof(float), hipMemcpyDeviceToHost));
-    if (head) nemo::repack_plane(w.get(), bytes, in, out);
+    // Exercise the real six-way singleton launch and contiguous raw slot,
+    // including both partially populated scalar projection CTAs.
+    QBlock* banks[6]{};
+    if (gdp) {
+        int offset=0, b=0;
+        for (int rows : {nq,nk,steps*nv,heads,steps*heads,nv}) {
+            size_t count=rows*(in/32);
+            auto packed=nemo::q8i::convert(weights.data()+offset,count*sizeof(QBlock),in,rows);
+            banks[b++]=w.get()+offset;
+            HIP_OK(hipMemcpy(w.get()+offset,packed.data(),packed.size(),hipMemcpyHostToDevice));
+            offset+=count;
+        }
+    } else if (head) nemo::repack_plane(w.get(), bytes, in, out);
     else {
         auto converted = nemo::q8i::convert(weights.data(), bytes, in, out);
         HIP_OK(hipMemcpy(w.get(), converted.data(), bytes, hipMemcpyHostToDevice));
@@ -86,7 +167,12 @@ void probe(int in, int out, int limit = 256, bool head = false) {
         std::vector<float> got((n+8)*out);
         const size_t size = got.size()*sizeof(float);
         HIP_OK(hipMemset(y.get(), 0xff, size));
-        if (head) {
+        if (gdp) {
+            project<<<integer_rows/nemo::q8i::fused_rows,512>>>(banks[0],banks[1],banks[2],banks[3],banks[4],banks[5],
+                x.get(),y.get(),y.get()+channels,y.get()+channels+heads,y.get()+channels+(1+steps)*heads);
+        } else if (path==Path::GDPOutput) {
+            nemo::q8i::launch_prefetch<nv/32,4,2>(w.get(),x.get(),y.get(),out,nullptr);
+        } else if (head) {
             for (int t = 0; t < n; ++t)
                 nemo::q8_plane(w.get(), x.get()+t*in, y.get()+t*out, in, out, nullptr);
         } else nemo::q8_batch(w.get(), x.get(), y.get(), in, out, n, nullptr);
@@ -107,12 +193,17 @@ void probe(int in, int out, int limit = 256, bool head = false) {
 } // namespace
 
 int main() try {
+    probe_encoding();
+    using namespace nemo::gdp_detail;
+    probe(3072, channels+(1+steps)*heads+nv, 1, Path::GDP);
+    probe(nv, 3072, 1, Path::GDPOutput);
+    probe(1536, 3072, 1);
     for (int out : {4,24,72,768,3072,4096}) probe(3072, out);
     probe(768, 3072);
     probe(4096, 3072);
     probe(3072, 12288, 9);
     probe(12288, 3072, 9);
-    probe(3072, 65536, 9, true); // one independently packed vocabulary shard
+    probe(3072, 65536, 9, Path::Head); // one independently packed vocabulary shard
     std::puts("G32 and paired head match raw Q8 bitwise");
     return 0;
 } catch (const std::exception& e) {
