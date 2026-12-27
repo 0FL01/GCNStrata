@@ -44,6 +44,7 @@ __device__ __forceinline__ void load_rows(float (&a)[8], const float* src) {
 // 16 wave64s per head. The first eight produce all recurrence operands
 // (708 LDS words), wave 8 owns the gate and final norm. All sixteen then
 // update four rows each. No workgroup ever consumes another's history.
+template<bool Late>
 __global__ void __launch_bounds__(1024)
 head_step(const float* state, float* dst, const float* history, float* next,
            const float* __restrict__ raw, const float* __restrict__ qw,
@@ -125,11 +126,19 @@ head_step(const float* state, float* dst, const float* history, float* next,
             for (int j = 0; j < 8; ++j) a[j] = fmaf(k[j], d, a[j]);
         }
     }
+    if constexpr (!Late) {
 #pragma unroll
     for (int j = 0; j < 8; ++j) dst[i + 16 * j] = a[j];
+    }
     __shared__ float rows[dv];
     if (!l) rows[r] = out;
     __syncthreads();
+    // Publish the LDS reductions before issuing matrix stores. No thread
+    // consumes dst inside this launch. In-place rows have the same owner.
+    if constexpr (Late) {
+#pragma unroll
+    for (int j = 0; j < 8; ++j) dst[i + 16 * j] = a[j];
+    }
     if (wave == 8) {
         float z = rows[lane] * (gv * sigmoid(gv));
         output[h * dv + lane] = z * rsqrtf(sum64(z * z) / 64 + 1e-5f) * gw;

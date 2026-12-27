@@ -295,7 +295,8 @@ struct GDPRecurrence {
     // during the step. Only the selected destination bank advances.
     void advance(const float* raw, hipStream_t s) {
         using namespace gdp_detail;
-        head_step<<<heads, 1024, 0, s>>>(
+        static const bool late=std::getenv("NEMO_D19_RETIRE") && std::string_view(std::getenv("NEMO_D19_RETIRE"))=="1";
+        (late ? head_step<true> : head_step<false>)<<<heads, 1024, 0, s>>>(
             speculative ? read_matrix : matrix, speculative ? next_matrix : matrix,
             speculative ? read_history : history, speculative ? next_history : history,
             raw, cq, ck, cv, raw + channels, raw + channels + heads,
