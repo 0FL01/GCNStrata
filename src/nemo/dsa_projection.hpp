@@ -29,5 +29,5 @@ __global__ void project(const void* wk, const void* wv, const void* wik,
     } else {
         w = wiw; y = iw; count = ih; base -= dense_rows + ih*idim;
     }
-    q8i::fused(w, x, y, count, base);
+    q8i::fused<true>(w, x, y, count, base);
 }

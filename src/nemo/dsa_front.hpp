@@ -116,7 +116,7 @@ __global__ void __launch_bounds__(512) index_front(
         if (i < inputs) {
             unsigned q;
             float m;
-            q8i::digits(v[h], q, m);
+            q8i::byte_digits(v[h], q, m);
             reinterpret_cast<unsigned*>(code)[i] = q;
             if (!(i % 8)) scale[i / 8] = m;
         }

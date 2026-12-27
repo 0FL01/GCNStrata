@@ -13,6 +13,31 @@ template<class T> auto device(size_t count) {
     return std::unique_ptr<T, decltype(&hipFree)>(static_cast<T*>(p), &hipFree);
 }
 
+// Every +0 / positive finite binary32 peak once. Check independently of
+// the activation digit (which may hide a difference below a half boundary).
+__global__ void all_peaks(unsigned* bad) {
+    unsigned scale=0, inv=0;
+#pragma unroll 1
+    for(unsigned j=blockIdx.x*256+threadIdx.x;j<0x7f800000u;j+=65536u*256) {
+        const float m=__uint_as_float(j);
+        const float ref=m>0.f ? 127.f/m : 0.f;
+        scale+=__float_as_uint(nemo::q8i::group_scale(m))!=__float_as_uint(m/127.f);
+        inv+=__float_as_uint(nemo::q8i::group_inverse(m))!=__float_as_uint(ref);
+    }
+    if(scale) atomicAdd(bad,scale);
+    if(inv) atomicAdd(bad+1,inv);
+}
+void probe_peaks() {
+    auto d=device<unsigned>(2);
+    unsigned errors[2]={};
+    HIP_OK(hipMemset(d.get(),0,sizeof(errors)));
+    all_peaks<<<65536,256>>>(d.get());
+    HIP_OK(hipGetLastError());
+    HIP_OK(hipMemcpy(errors,d.get(),sizeof(errors),hipMemcpyDeviceToHost));
+    std::printf("G32 peaks=%u bad_scale=%u bad_inverse=%u\n",0x7f800000u,errors[0],errors[1]);
+    if(errors[0] || errors[1]) throw std::runtime_error("G32 rounded quotient drift");
+}
+
 // Compare each packed word and scale, not just dots (which can mask an
 // encoding error). Separate launches keep the reference arithmetic independent.
 template<bool Packed>
@@ -330,6 +355,7 @@ void probe(int in, int out, int limit = 256, Path path = Path::Regular) {
 } // namespace
 
 int main() try {
+    probe_peaks();
     probe_encoding();
     probe_recurrence();
     using namespace nemo::gdp_detail;
