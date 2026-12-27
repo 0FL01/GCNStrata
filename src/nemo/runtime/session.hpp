@@ -286,6 +286,12 @@ struct Session : CommittedState, SpeculativeSlots {
             // First use of the deferred kernels. Warm-up text is mostly
             // foreign: open the lexical window by hand, then restore it.
             const int window=draft_head->foreign;
+            // Enter a real masked segment. Rewind below restores the
+            // causal cursor, just as on a prompt change in serving.
+            if (auto* lookup=stages[0]->graft.get(); lookup && int(tokens.size())<ctx) {
+                auto& words=lookup->model.pieces;
+                decode(int(std::find(words.begin(),words.end(),"[THINK]")-words.begin()),true);
+            }
             defer=true;
             for (int i=0;i<8 && int(tokens.size())<ctx;++i) {
                 draft_head->foreign=0;

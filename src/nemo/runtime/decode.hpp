@@ -80,8 +80,16 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
     auto finish=[&](auto drafted) {
         baton.quiet(drafted);
         if (time_chain) { ++baton.heads; baton.head_late+=baton.reached(3); }
-        // Other scripts live in the cold half: use the drafts' own window.
-        const bool split_time=cold && defer && host && !draft_head->foreign && draft_head->inlex[id];
+        // A visible Engram miss has no reversible read; an alternate S0
+        // occupies both speculative rows. Neither can hide a cold verdict.
+        // Check the *new* prefix (a close tag can end a masked region).
+        bool split_time=cold && defer && host && !draft_head->foreign && draft_head->inlex[id]
+                        && pos+3<ctx && !(hit && check);
+        if (split_time && graft) {
+            auto path=prefix;
+            if (id<1000) graft->push(path,id);
+            split_time=path.masked;
+        }
         const int winner=split_time ? cold->project(baton.edge(3),host,baton)
                                     : split->project_host(baton.edge(3),host,&baton);
         baton.settle(3);
@@ -118,6 +126,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
         });
         // If C cannot be spawned, release B before its future joins it.
         std::future<int> c_task;
+        bool copied=false, normalized=false, checked=false, disagreed=false;
         auto draft_c=[&,allowed] {
             struct Guard { std::atomic<bool>& flag; ~Guard() { flag=true; } } guard{picked};
             // Only the real pair at row pos-1 survives. The next cycle
@@ -125,15 +134,15 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
             int g=ac_copy(id,next);
             if (g<0 && semantic && !check) {
                 g=semantic->offer(tokens,id,next);
-                if (g>=0) ++semantic->steady;
+                normalized=g>=0;
             }
             if (g<0) {
                 draft->step(previous,id,pos-1);
                 if(check){
-                    ++checks;
+                    checked=true;
                     const int alt=draft->pick(pos-1);
                     if(alt!=next){
-                        ++dis;
+                        disagreed=true;
                         if (!allowed.get()) return -1;
                         backup_primary(pos+1,true);
                         for(auto& b:stages[0]->blocks) if(b->gdp){
@@ -157,7 +166,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
                 draft_head->pair=false;
                 do_check=need_gap && draft_head->gap<cutoff;
             } else {
-                ++copies;
+                copied=true;
                 draft->append(previous,&id,pos-1,1); // also fences the stream
             }
             tc1=since();
@@ -201,6 +210,8 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
             return false;
         }
         if (confirm) for (int d=0;d<3;++d) stages[d]->release();
+        if (normalized) ++semantic->steady;
+        checks+=checked; dis+=disagreed; copies+=copied;
         tentative=next; tentative2=g;check_next=do_check;
         commit(&id,1,projected);
         if (time_chain) { ++p3n; p3[0]+=ta1; p3[1]+=ta2; p3[2]+=tb1; p3[3]+=tb2; p3[4]+=tc1; p3[5]+=tc2; p3[6]+=since(); }
