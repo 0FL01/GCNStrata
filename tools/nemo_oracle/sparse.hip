@@ -1,5 +1,6 @@
 // From repo root: hipcc -O3 -std=c++17 --offload-arch=gfx906 -Iinclude -pthread tools/nemo_oracle/sparse.hip -o nemo-sparse
 // ./nemo-sparse --bench also compares selection paths through 500K (synthetic, not model fill).
+// --group: compare unset vs NEMO_D19_GROUP=1 in separate processes, ranking against CPU.
 #include "../../src/nemo/graph.hpp"
 #include <numeric>
 #include <random>
@@ -341,7 +342,7 @@ void stream_probe(int n) {
     }
 }
 
-template<int rows, int last> void benchmark() {
+template<int rows, int last> void benchmark(bool selection_only = false) {
     using Attention = nemo::TargetDSA;
     // Odd row count exercises the query tail; causal lengths cross tile boundaries.
     constexpr int first = last-rows+1, pitch = (last+31)/32*32;
@@ -363,12 +364,27 @@ template<int rows, int last> void benchmark() {
         q[0] = weights[0] = 1.f;
         for (int i = 0; i < last; ++i) index[i*idim] = i%13 == 0 ? 2 : i%2;
     }
+    // Boundary capacity, overflow, clamped tails and a negative cutoff.
+    // 1024 strict winners precede the remaining quota of 1024 ties.
+    if constexpr (rows==17 && (last==65535 || last==65536)) {
+        for (int r=1; r<=4; ++r) {
+            std::fill_n(q.data()+r*ih*idim, ih*idim, 0.f);
+            std::fill_n(weights.data()+r*ih, ih, 0.f);
+            q[r*ih*idim+r] = 1.f;
+            weights[r*ih] = r==4 ? -1.f : r==3 ? 65536.f : 1.f;
+            for (int i=0; i<last; ++i) {
+                const int j = (i*251)%65536;
+                const int v = j<1024 ? 2 : j<1024+4095+r ? 1 : 0;
+                index[i*idim+r] = r==4 ? 2-v : v;
+            }
+        }
+    }
     Device dev;
     auto* idx = reinterpret_cast<float*>(dev.upload(index));
     auto* iq = dev.upload(q);
     auto* iw = dev.upload(weights);
     auto* keys = dev.alloc<unsigned>(rows*pitch);
-    auto* hist = dev.alloc<unsigned>(rows*65536);
+    auto* hist = dev.alloc<unsigned>(rows==1 ? 65536 : rows*hist_words_per_row(rows,last));
     auto* state = dev.alloc<unsigned>(rows*2);
     auto* ids = dev.alloc<int>(rows*top);
     std::vector<unsigned> ref(rows*pitch), got(ref.size());
@@ -431,6 +447,11 @@ template<int rows, int last> void benchmark() {
         std::printf("select last=%d rows=%d decode=%d %s ms=%.4f\n",
                     last, rows, mode, mode ? "scores+ids=exact" : "rank=exact", ms/reps);
     }
+    if (selection_only) {
+        HIP_OK(hipEventDestroy(start));
+        HIP_OK(hipEventDestroy(stop));
+        return;
+    }
     // Reuse the verified selected IDs, including cutoff ties. Time only
     // attention + merge, not retrieval, initialization or host transfers.
     std::vector<float> k(last*dim), v(last*dim);
@@ -463,6 +484,16 @@ template<int rows, int last> void benchmark() {
 int main(int argc, char** argv) try {
     if (argc==2 && std::string(argv[1])=="--stream") {
         for (int n : {8192,9215,16384,16385,24576,65536,65537,81920,90112,131071,131072}) stream_probe(n);
+        return 0;
+    }
+    if (argc==2 && std::string(argv[1])=="--group") {
+        benchmark<16,16383>(true);
+        benchmark<16,16384>(true);
+        benchmark<127,36997>(true);
+        benchmark<17,65535>(true);
+        benchmark<17,65536>(true);
+        benchmark<128,90112>(true);
+        benchmark<47,500000>(true);
         return 0;
     }
     index_query_parity();

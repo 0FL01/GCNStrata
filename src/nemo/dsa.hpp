@@ -300,6 +300,7 @@ __device__ __forceinline__ unsigned scan(unsigned x, unsigned* tmp) {
 }
 
 #include "dsa_stream_select.hpp"
+#include "dsa_group_select.hpp"
 
 // The previous pass left a single global histogram. Every CTA independently
 // resolves its digit, avoiding both a separate reduction launch and any
@@ -562,12 +563,12 @@ __global__ __launch_bounds__(1024) void resident(const unsigned* keys, int n, in
 
 // Compact the two sets separately, each in position order. state[1] is
 // precisely the number of earliest threshold ties needed to complete top-k.
-template<bool emit>
+template<bool emit, int offset_pitch = 512>
 __global__ void compact(const unsigned* keys, int n, const unsigned* state,
                         unsigned* offsets, int* selected, int pitch) {
     keys += blockIdx.y * pitch;
     state += blockIdx.y * 2;
-    offsets += blockIdx.y * 512;
+    offsets += blockIdx.y * offset_pitch;
     selected += blockIdx.y * top;
     n += blockIdx.y;
     const int lane = threadIdx.x, b = blockIdx.x;
@@ -847,6 +848,17 @@ struct BasicDSA {
             if (last <= 4096) resident<4><<<1,1024,0,s>>>(keys, last, selected);
             else if (last <= 8192) resident<8><<<1,1024,0,s>>>(keys, last, selected);
             else resident<16><<<1,1024,0,s>>>(keys, last, selected);
+            return;
+        }
+        // A 16K-word row fits on both sides of the 65536 planner step.
+        // Keep small groups on stock: resolve needs query-level parallelism.
+        if (rows >= 16 && last >= 16384 && last <= 524288 && group_select::enabled()) {
+            group_select::coarse<<<dim3(group_select::blocks,rows),256,0,s>>>(keys,first,pitch,hist);
+            group_select::boundary<<<rows,256,0,s>>>(hist);
+            const dim3 grid(group_select::segments,rows);
+            group_select::gather<<<grid,64,0,s>>>(keys,first,pitch,hist);
+            group_select::resolve<<<rows,256,0,s>>>(keys,first,pitch,hist,state);
+            compact<true,group_select::words><<<grid,64,0,s>>>(keys,first,state,hist,selected,pitch);
             return;
         }
         // Batched rows supply parallelism; fewer blocks cut histogram traffic
