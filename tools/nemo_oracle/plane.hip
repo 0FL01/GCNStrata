@@ -104,9 +104,79 @@ void probe(int in, int out, int limit = 256, bool head = false) {
             throw std::runtime_error("Q8 store past batch n=" + std::to_string(n) + " out=" + std::to_string(out));
     }
 }
+// Compare the single-row FFN handoff against the two independent D16
+// projections, including every packed word and scale, not just output y.
+template<int H> void probe_ffn() {
+    using namespace nemo::moe_detail;
+    constexpr int K = H/32;
+    std::mt19937 rng(906);
+    auto matrix = [&](int in, int out) {
+        std::vector<QBlock> weights(size_t(out)*(in/32));
+        for (auto& b : weights) {
+            b.d = __float2half((int(rng()%2049)-1024)/310010.f);
+            for (auto& q : b.q) q = int(rng() >> 24)-128;
+        }
+        auto bytes = nemo::q8i::convert(weights.data(), weights.size()*sizeof(QBlock), in, out);
+        auto w = device<unsigned char>(bytes.size());
+        HIP_OK(hipMemcpy(w.get(), bytes.data(), bytes.size(), hipMemcpyHostToDevice));
+        return w;
+    };
+    auto up = matrix(embed, H), down = matrix(H, embed);
+    auto x = device<float>(embed), h = device<float>(H), y = device<float>(embed);
+    auto encoded = device<unsigned>(9*K);
+    std::vector<float> input(embed), ref(embed), got(embed);
+    std::vector<unsigned> packed(9*K), panel(H);
+    for (int test=0; test<16; ++test) {
+        if (test) for (auto& v : input) v = (int(rng() >> 8)-8388608)/3700001.f;
+        HIP_OK(hipMemcpy(x.get(), input.data(), embed*sizeof(float), hipMemcpyHostToDevice));
+        activated_up(up.get(), x.get(), h.get(), embed, H, nullptr);
+        nemo::q8i::encode<<<K/16,128>>>(reinterpret_cast<const nemo::q8i::F*>(h.get()), encoded.get(), K);
+        nemo::q8(down.get(), h.get(), y.get(), H, embed, nullptr);
+        HIP_OK(hipGetLastError());
+        HIP_OK(hipMemcpy(packed.data(), encoded.get(), 9*K*sizeof(unsigned), hipMemcpyDeviceToHost));
+        HIP_OK(hipMemcpy(ref.data(), y.get(), embed*sizeof(float), hipMemcpyDeviceToHost));
+        HIP_OK(hipMemset(h.get(), 0xff, H*sizeof(float)));
+        HIP_OK(hipMemset(y.get(), 0xff, embed*sizeof(float)));
+        panel_ffn<H>(up.get(), down.get(), x.get(), h.get(), y.get(), nullptr);
+        HIP_OK(hipMemcpy(panel.data(), h.get(), H*sizeof(float), hipMemcpyDeviceToHost));
+        HIP_OK(hipMemcpy(got.data(), y.get(), embed*sizeof(float), hipMemcpyDeviceToHost));
+        for (int i=0; i<H; ++i) {
+            const unsigned want = i<8*K ? packed[(i/4%K)*8 + i/(4*K)*4 + i%4] : i<9*K ? packed[i] : ~0u;
+            if (panel[i]!=want) throw std::runtime_error("FFN panel mismatch at word " + std::to_string(i));
+        }
+        if (std::memcmp(ref.data(), got.data(), embed*sizeof(float))) throw std::runtime_error("FFN output mismatch");
+    }
+    std::printf("FFN %d panel and output match D16 bitwise\n", H);
+    // The pair is bigger than L2. Time complete handoffs, including the
+    // producer epilogue and any tail from the 1024-thread workgroups.
+    constexpr int calls = 512;
+    std::array<std::vector<double>,2> us;
+    for (int round=0; round<10; ++round) {
+        for (int arm=0; arm<2; ++arm) {
+            const int direct = arm ^ (round&1);
+            HIP_OK(hipDeviceSynchronize());
+            const auto start = std::chrono::steady_clock::now();
+            for (int i=0; i<calls; ++i) {
+                if (direct) panel_ffn<H>(up.get(), down.get(), x.get(), h.get(), y.get(), nullptr);
+                else {
+                    activated_up(up.get(), x.get(), h.get(), embed, H, nullptr);
+                    nemo::q8(down.get(), h.get(), y.get(), H, embed, nullptr);
+                }
+            }
+            HIP_OK(hipGetLastError());
+            HIP_OK(hipDeviceSynchronize());
+            const auto dt = std::chrono::steady_clock::now()-start;
+            if (round>=2) us[direct].push_back(std::chrono::duration<double,std::micro>(dt).count()/calls);
+        }
+    }
+    for (auto& arm : us) std::sort(arm.begin(), arm.end());
+    std::printf("FFN %d us/pair float=%.2f panel=%.2f\n", H, (us[0][3]+us[0][4])/2, (us[1][3]+us[1][4])/2);
+}
 } // namespace
 
 int main() try {
+    probe_ffn<4096>();
+    probe_ffn<12288>();
     for (int out : {4,24,72,768,3072,4096}) probe(3072, out);
     probe(768, 3072);
     probe(4096, 3072);

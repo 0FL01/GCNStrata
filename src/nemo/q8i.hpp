@@ -101,7 +101,7 @@ panel(const I* w, const F* x, float* y, int M, int n) {
 struct Plain {
     __device__ static float out(float v) { return v; }
 };
-template<int K, int W, int P, class Op = Plain>
+template<int K, int W, int P, class Op = Plain, bool Encode = false>
 __global__ void __launch_bounds__(64 * W)
 prefetch(const I* __restrict__ w, const F* __restrict__ x, float* __restrict__ y, int M) {
     constexpr int N = 64 * W, H = (8 * K + N - 1) / N;
@@ -142,7 +142,23 @@ prefetch(const I* __restrict__ w, const F* __restrict__ x, float* __restrict__ y
     }
 #pragma unroll
     for (int d = 16; d; d /= 2) z += __shfl_xor(z, d, 64);
-    if (!l) y[row] = Op::out(z);
+    if constexpr (Encode) {
+        // FFN Up: a CTA covers one whole Down G32. Retain the rounded
+        // activation in LDS, then encode exactly once with the same digits()
+        // as a float-input projection. Separate low/high planes give Down
+        // contiguous int4 reads for consecutive K blocks.
+        static_assert(W == 16 && K == 96);
+        __shared__ F values[8];
+        if (!l) reinterpret_cast<float*>(values)[id/32] = Op::out(z);
+        __syncthreads();
+        if (id < 8) {
+            unsigned q; float sv;
+            digits(values[id], q, sv);
+            const int blocks = M/32;
+            reinterpret_cast<unsigned*>(y)[(id/4*blocks + blockIdx.x)*4 + id%4] = q;
+            if (!id) y[8*blocks + blockIdx.x] = sv;
+        }
+    } else if (!l) y[row] = Op::out(z);
 }
 template<int K, int W, int P, class Op = Plain>
 void launch_prefetch(const void* w, const float* x, float* y, int out, hipStream_t s) {
