@@ -851,10 +851,10 @@ struct BasicDSA {
             else select_long<8>(keys,last,hist,state,selected,s);
             return;
         }
-        if (rows > 1)
+        if (rows > 1) {
             static const bool narrow=single_attend::enabled("NEMO_D19_HALFIDX");
             (narrow ? score_tiled<true> : score_tiled<false>)<<<dim3((rows+3)/4,(pitch+63)/64),256,0,s>>>(index, iq, iw, keys, first, rows, pitch);
-        else
+        } else
             score<<<dim3(rows,pitch/32),256,0,s>>>(index, iq, iw, keys, first);
         if (rows == 1 && last <= 16384) {
             if (last <= 4096) resident<4><<<1,1024,0,s>>>(keys, last, selected);
