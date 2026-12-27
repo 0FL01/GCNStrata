@@ -327,11 +327,13 @@ void probe(int in, int out, int limit = 256, Path path = Path::Regular) {
             throw std::runtime_error("Q8 store past batch n=" + std::to_string(n) + " out=" + std::to_string(out));
     }
 }
+#include "flow_probe.hpp"
 } // namespace
 
 int main() try {
     probe_encoding();
     probe_recurrence();
+    FlowProbe().run();
     using namespace nemo::gdp_detail;
     probe(3072, channels+(1+steps)*heads+nv, 1, Path::GDP);
     probe(nv, 3072, 1, Path::GDPOutput);

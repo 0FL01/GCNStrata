@@ -27,7 +27,7 @@ int main(int argc,char** argv) try {
             if (b->gdp) local+=b->gdp->local_runs;
             early+=b->early_runs;
         }
-        std::cerr<<"local step="<<local<<" front="<<early<<"\n";
+        std::cerr<<"local step="<<local<<" front="<<early<<" flow="<<nemo::flow::mode()<<"\n";
     }
     // Q answered: release ~15 GiB per GPU and the model mapping through process
     // exit (KFD reclaims them) instead of seconds of explicit frees. Lab timing

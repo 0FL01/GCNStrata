@@ -73,9 +73,12 @@ struct Residual {
     }
 };
 
+#include "flow.hpp"
 #include "gdp.hpp"
+#include "gdp_flow.hpp"
 #include "dsa.hpp"
 #include "moe.hpp"
+#include "moe_flow.hpp"
 
 #include "diagnostics/trace.hpp"
 // The shortcut has no dependency on the current mixer. Its source
@@ -102,9 +105,10 @@ struct Fork {
 struct Block {
     int idx;
     Layer l;
-    std::unique_ptr<GDP> gdp;
+    std::unique_ptr<GDPFlow> gdp;
     std::unique_ptr<TargetDSA> dsa;
     std::unique_ptr<MoE> moe;
+    flow::Gates expert; // target only: the draft keeps its own kernels
     std::unique_ptr<Dense> dense;
     std::unique_ptr<Residual> mixer, ffn;
     const float *sc_read=nullptr, *sc_gain=nullptr;
@@ -118,9 +122,10 @@ struct Block {
         else {
             mixer=std::make_unique<Residual>(l,"attn");
             if (spec.mixer==architecture::Mixer::DSA) dsa=std::make_unique<TargetDSA>(l);
-            else gdp=std::make_unique<GDP>(l);
+            else gdp=std::make_unique<GDPFlow>(l);
             if (spec.moe) {
                 moe=std::make_unique<MoE>(l);
+                if (flow::expert()) expert.device=reinterpret_cast<unsigned*>(l.alloc(flow::Gates::words));
                 sc_read=wide_read(l,"moe_sc_read.weight"); sc_gain=l.f32("moe_sc_norm.weight");
             }
         }
@@ -157,7 +162,13 @@ struct Block {
             pending_norm(r,p,ffn->read,ffn->gain,x,nullptr,nullptr,nullptr,s);
             const float* routed=nullptr;
             if (dense) dense->run(x,y,s);
-            else { moe->finish(x,y,s,fork->done,false); routed=moe->routed; }
+            else {
+                if (expert) {
+                    moe_detail::launch_expert(moe->shared_up,moe->shared_down,x,moe->shared_h,y,expert,s);
+                    HIP_OK(hipStreamWaitEvent(s,fork->done,0));
+                } else moe->finish(x,y,s,fork->done,false);
+                routed=moe->routed;
+            }
             HIP_OK(hipGetLastError());
             p={y,routed,ffn->write,ffn->retain};
         }
