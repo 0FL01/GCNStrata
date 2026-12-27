@@ -127,38 +127,47 @@ struct Block {
         if (dsa && moe && mi50_plan()) front=std::make_unique<dsa_detail::Front>(l);
         if (dense || moe) ffn=std::make_unique<Residual>(l,"ffn");
     }
+    // Mixer half of a single-token block, x and shortcut already normalized.
+    // The expert route starts on the fork stream; feed() joins it.
+    void mix(int pos, hipStream_t s, Fork* fork, bool overlap=true) {
+        const bool early=overlap && front && pos>=dsa_detail::top;
+        if (moe) {
+            HIP_OK(hipGetLastError());
+            HIP_OK(hipEventRecord(fork->ready,s));
+            HIP_OK(hipStreamWaitEvent(fork->stream,fork->ready,0));
+            if (early) {
+                ++early_runs;
+                dsa->branch(x,pos,fork->stream);
+                HIP_OK(hipGetLastError());
+                HIP_OK(hipEventRecord(front->cached,fork->stream));
+            }
+            moe->route(shortcut,fork->stream);
+            HIP_OK(hipGetLastError());
+            HIP_OK(hipEventRecord(fork->done,fork->stream));
+        }
+        if (gdp) gdp->run(x,y,pos,s);
+        else if (early) dsa->run_front(x,y,pos,*front,s);
+        else dsa->run(x,y,pos,s);
+        HIP_OK(hipGetLastError());
+    }
+    // FFN half. Returns the routed row the caller still has to add to y.
+    const float* feed(hipStream_t s, Fork* fork) {
+        if (dense) dense->run(x,y,s);
+        else moe->finish(x,y,s,fork->done,false);
+        HIP_OK(hipGetLastError());
+        return dense ? nullptr : moe->routed;
+    }
     // Single-token path with deferred residual updates: each update is folded
     // into the next norm of the same residual (possibly in the next block).
     void step(float* r, int pos, hipStream_t s, Fork* fork, Pending& p) {
         if (mixer) {
             pending_norm(r,p,mixer->read,mixer->gain,x,moe?sc_read:nullptr,moe?sc_gain:nullptr,shortcut,s);
-            const bool early=front && pos>=dsa_detail::top;
-            if (moe) {
-                HIP_OK(hipGetLastError());
-                HIP_OK(hipEventRecord(fork->ready,s));
-                HIP_OK(hipStreamWaitEvent(fork->stream,fork->ready,0));
-                if (early) {
-                    ++early_runs;
-                    dsa->branch(x,pos,fork->stream);
-                    HIP_OK(hipGetLastError());
-                    HIP_OK(hipEventRecord(front->cached,fork->stream));
-                }
-                moe->route(shortcut,fork->stream);
-                HIP_OK(hipGetLastError());
-                HIP_OK(hipEventRecord(fork->done,fork->stream));
-            }
-            if (gdp) gdp->run(x,y,pos,s);
-            else if (early) dsa->run_front(x,y,pos,*front,s);
-            else dsa->run(x,y,pos,s);
-            HIP_OK(hipGetLastError());
+            mix(pos,s,fork);
             p={y,nullptr,mixer->write,mixer->retain};
         }
         if (ffn) {
             pending_norm(r,p,ffn->read,ffn->gain,x,nullptr,nullptr,nullptr,s);
-            const float* routed=nullptr;
-            if (dense) dense->run(x,y,s);
-            else { moe->finish(x,y,s,fork->done,false); routed=moe->routed; }
-            HIP_OK(hipGetLastError());
+            const float* routed=feed(s,fork);
             p={y,routed,ffn->write,ffn->retain};
         }
     }

@@ -125,6 +125,10 @@ struct Stage {
 #endif
             read=wide_read(global,"output_wide_read.weight"); gain=global.f32("output_norm.weight");
             hidden=global.alloc(tile_rows*width);
+#ifdef NEMO_HYPERLOOP_LITE
+            tail->seams.bind(blocks,Tail::first-cuts[d],tail->predictor,tail->scales,read,gain,hidden,
+                             r,tail->scores,stream);
+#endif
             if (!split_head) { head=global.get("output.weight"); logits=global.alloc(vocab); }
         }
         HIP_OK(hipDeviceSynchronize());
@@ -256,10 +260,16 @@ struct Stage {
             visual.overlay(r,pos,n,3,s);
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"embed",-1,r+t*wide,wide,s);
         } else move_rows(r,input,size_t(n)*wide,hipMemcpyHostToDevice,s);
+        bool published=false; // the fused tail already wrote hidden and output
         if(direction) thinking=adapt(tokens,pos,n,thinking);
         else for (auto& b : blocks) {
 #ifdef NEMO_HYPERLOOP_LITE
             if(tail && b->idx==Tail::first) {
+                if(n==1 && tail->seams.mode) {
+                    tail->seams.step(blocks,r,pending,pos,s,fork.get(),output);
+                    published=true;
+                    break;
+                }
                 flush(r,pending,s);
                 tail->run(blocks,r,pos,n,s,fork.get());
                 break;
@@ -276,7 +286,7 @@ struct Stage {
         }
         flush(r,pending,s);
         if (device!=3) move_rows(output,r,size_t(n)*wide,hipMemcpyDeviceToHost,s);
-        else {
+        else if (!published) {
             if (output) {
                 wide_input(r,read,gain,hidden,s,n);
                 move_rows(output,hidden,size_t(n)*width,hipMemcpyDeviceToHost,s);

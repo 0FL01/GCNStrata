@@ -33,11 +33,15 @@ __global__ void inject(float* x,const float* w,const float* a) {
 } // namespace nemo::hyperloop
 
 namespace nemo {
+#include "seam.hpp"
 struct Tail {
     static constexpr int first=38;
     static_assert(architecture::pattern.substr(64)=="*EMEM-M-" && architecture::cuts[3]<=first);
     static_assert(width==3072 && wide==9216);
+    static_assert(architecture::graph.blocks[first-1].mixer==architecture::Mixer::GDP &&
+                  !architecture::graph.blocks[first-1].moe); // no routed row enters the tail
     float *scales, *predictor, *scores;
+    Seams seams;
 
     explicit Tail(Layer& global) {
         // The pinned safetensors image precedes the raw [projection, direction, bias].
