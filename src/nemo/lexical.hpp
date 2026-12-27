@@ -147,6 +147,27 @@ inline std::vector<int> simplex_order(const std::vector<int>& sorted,std::array<
     }
     return order;
 }
+// Mini mode 3 borrows the three existing fast planes. Their physical
+// permutation spreads target candidates across tiles; scatter draft scores
+// to ascending ID within each device before top-1 and runner-up reduction.
+namespace stow {
+constexpr int stride=22528;
+inline std::vector<uint16_t> scatter(const std::vector<int>& physical,int h,std::vector<int>& ids) {
+    const auto part=simplex64::spans[h];
+    if (physical.size()!=2*simplex64::H || int(ids.size())!=part.base || part.base!=h*stride ||
+        part.rows>stride || part.base+part.rows>simplex64::H)
+        throw std::runtime_error("invalid stow layout");
+    std::vector<uint16_t> index(part.rows),dst(part.rows);
+    std::iota(index.begin(),index.end(),0);
+    const auto* src=physical.data()+part.base;
+    std::sort(index.begin(),index.end(),[&](int a,int b){return src[a]<src[b];});
+    for (int j=0;j<part.rows;++j) {
+        ids.push_back(src[index[j]]);
+        dst[index[j]]=uint16_t(j);
+    }
+    return dst;
+}
+} // namespace stow
 // A restart can only narrow from a certified, already masked prefix.
 // A positive Engram control exits the mask. Never re-open it within B/C.
 enum class Pick { steady, full, masked };

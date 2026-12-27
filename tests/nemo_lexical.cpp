@@ -96,6 +96,35 @@ int main() {
         assert(consumed==simplex64::through_middle);
         canonical(extra[3],int(extra[3].tokens.size())-simplex64::part(3).rows-rows-q2.spill,2);
         assert(scored==priority);
+        // A physical dot must land at the same token used by the draft
+        // merge. Compare the union to Mini's original global rank mask.
+        std::vector<int> mini, expected;
+        for (int j=0;j<n/2;++j) if (mini_c64::rank(j)) expected.push_back(x[j]);
+        struct PickScore {float score; int id;};
+        PickScore leaders[6];
+        for (int h=0;h<3;++h) {
+            auto part=simplex64::spans[h];
+            auto dst=stow::scatter(scored,h,mini);
+            assert(part.base==h*stow::stride && part.rows%1024==0);
+            assert(std::is_sorted(mini.begin()+part.base,mini.end()));
+            for (int j=0;j<part.rows;++j) {
+                assert(dst[j]<part.rows);
+                assert(mini[part.base+dst[j]]==scored[part.base+j]);
+            }
+            leaders[2*h]={7,0}; leaders[2*h+1]={7,1};
+        }
+        int second=-1;
+        float delta=-1;
+        assert(merge<3>(leaders,stow::stride,mini.data(),true,second,delta)==expected[0]);
+        assert(second==expected[1] && delta==0);
+        assert(merge<3>(leaders,stow::stride,mini.data(),false,second,delta)==expected[0]);
+        // Both winners in the partial final wave group of the short shard.
+        const int last=simplex64::spans[2].rows-1;
+        leaders[4]={9,last}; leaders[5]={8,last-1};
+        assert(merge<3>(leaders,stow::stride,mini.data(),true,second,delta)==mini.back());
+        assert(second==mini[mini.size()-2] && delta==1);
+        std::sort(mini.begin(),mini.end());
+        assert(mini==expected);
         std::sort(scored.begin(),scored.end());
         assert(scored==x);
         c.insert(c.end(),x.begin(),x.end());

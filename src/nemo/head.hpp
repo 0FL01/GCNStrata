@@ -346,11 +346,17 @@ struct SplitHead {
 // Exact runner-up: each wave produced one winner. Only that winning
 // wave could hide a better runner-up than the other waves' maxima.
 namespace top_detail {
-template<int Size> __global__ void finish_pair(const float* raw,const Best* parts,Best* result){
+template<int Size,bool Pair=true> __global__ void finish_pair(const float* raw,const Best* parts,Best* result){
     int t=threadIdx.x;
     Best first=parts[t];
-    for(int i=64;i<Size/256;i+=64) first=better(first,parts[i+t]);
+    // Stow produces 88 or 80 wave winners, not a multiple of 64.
+    static_assert(Size>=16384 && Size%1024==0);
+    for(int i=t+64;i<Size/256;i+=64) first=better(first,parts[i]);
     first=fold(first);
+    if constexpr (!Pair) {
+        if (!t) result[0]=first;
+        return;
+    }
     Best next{-__builtin_inff(),vocab};
     for(int i=t;i<Size/256;i+=64) if(parts[i].id!=first.id) next=better(next,parts[i]);
     int base=(first.id&~1023)+(first.id&192)+t;
@@ -361,7 +367,7 @@ template<int Size> __global__ void finish_pair(const float* raw,const Best* part
 }
 struct DraftHead {
     std::vector<int> mini_ids;
-    lex_detail::View mini[2];
+    lex_detail::View mini[3];
     size_t mini_calls=0;
     bool compact=false, team=false;
 
@@ -463,39 +469,59 @@ struct DraftHead {
             x.picks=static_cast<top_detail::Best*>(stage.global.reserve((count[i]/256+2)*sizeof(top_detail::Best)));
         }
         if (const char* flag=std::getenv("NEMO_D19_MINI")) {
-            team=std::string_view(flag)=="2";
+            const bool stow=std::string_view(flag)=="3";
+            team=stow || std::string_view(flag)=="2";
             if (!team && std::string_view(flag)!="1") throw std::runtime_error("invalid mini policy");
             if (joined_lex.size()!=lexical) throw std::runtime_error("expected folded layout");
-            std::vector<bool> keep(vocab);
-            auto sorted=lex;
-            std::sort(sorted.begin(),sorted.end());
-            for(int i=0;i<lexical;++i) keep[sorted[i]]=mini_c64::rank(i);
-            for(int h:{0,1}) {
-                auto& stage=*stages[3*h]; stage.select();
-                constexpr size_t bytes=small*row;
-                auto temp=std::make_unique<unsigned char[]>(bytes);
-                size_t used=0;
-                for(int j=0;j<2*small;++j) {
-                    const int id=joined_lex[h*2*small+j];
-                    if(!keep[id]) continue;
-                    if(used==bytes) throw std::runtime_error("too many mini rows");
-                    mini_ids.push_back(id);
-                    std::memcpy(temp.get()+used,raw+size_t(id)*row,row);
-                    used+=row;
-                }
-                if(used!=bytes || !std::is_sorted(mini_ids.end()-small,mini_ids.end())) throw std::runtime_error("invalid mini layout");
-                void* w=stage.global.reserve(bytes);
-                HIP_OK(hipMemcpy(w,temp.get(),bytes,hipMemcpyHostToDevice));
-                repack_plane(w,bytes,width,small);
-                auto* q=static_cast<const plane_detail::Pair*>(w);
-                mini[h]={q,plane_detail::scale_tail(q,small,width/8),nullptr};
-            }
+            if (stow) init_stow(*target,stages);
+            else init_mini(raw,stages);
         }
         HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),width*4+2*parts*sizeof(*best),hipHostMallocPortable));
         best=reinterpret_cast<top_detail::Best*>(pinned+width);
     }
+    void init_stow(const SplitHead& target,std::array<std::unique_ptr<Stage>,4>& stages) {
+        if (target.transit_order.empty()) throw std::runtime_error("MINI=3 requires NEMO_D19_TRANSIT=1");
+        mini_ids.reserve(2*small);
+        for (int h=0;h<3;++h) {
+            const int d=lexical::simplex64::spans[h].device;
+            auto& stage=*stages[d]; stage.select();
+            const auto dst=lexical::stow::scatter(target.transit_order,h,mini_ids);
+            const size_t bytes=dst.size()*sizeof(uint16_t);
+            auto* order=static_cast<uint16_t*>(stage.global.reserve(bytes));
+            HIP_OK(hipMemcpy(order,dst.data(),bytes,hipMemcpyHostToDevice));
+            mini[h]=target.transit[d];
+            mini[h].order=order;
+        }
+    }
+    void init_mini(const unsigned char* raw,std::array<std::unique_ptr<Stage>,4>& stages) {
+        constexpr size_t row=width/32*sizeof(QBlock);
+        std::vector<bool> keep(vocab);
+        auto sorted=lex;
+        std::sort(sorted.begin(),sorted.end());
+        for(int i=0;i<lexical;++i) keep[sorted[i]]=mini_c64::rank(i);
+        for(int h:{0,1}) {
+            auto& stage=*stages[3*h]; stage.select();
+            constexpr size_t bytes=small*row;
+            auto temp=std::make_unique<unsigned char[]>(bytes);
+            size_t used=0;
+            for(int j=0;j<2*small;++j) {
+                const int id=joined_lex[h*2*small+j];
+                if(!keep[id]) continue;
+                if(used==bytes) throw std::runtime_error("too many mini rows");
+                mini_ids.push_back(id);
+                std::memcpy(temp.get()+used,raw+size_t(id)*row,row);
+                used+=row;
+            }
+            if(used!=bytes || !std::is_sorted(mini_ids.end()-small,mini_ids.end())) throw std::runtime_error("invalid mini layout");
+            void* w=stage.global.reserve(bytes);
+            HIP_OK(hipMemcpy(w,temp.get(),bytes,hipMemcpyHostToDevice));
+            repack_plane(w,bytes,width,small);
+            auto* q=static_cast<const plane_detail::Pair*>(w);
+            mini[h]={q,plane_detail::scale_tail(q,small,width/8),nullptr};
+        }
+    }
     ~DraftHead() {
-        if (!mini_ids.empty()) std::cerr<<"d19 minicalls="<<mini_calls<<" team="<<team<<"\n";
+        if (!mini_ids.empty()) std::cerr<<"d19 minicalls="<<mini_calls<<" team="<<team<<" stow="<<bool(mini[2].q)<<"\n";
         for (int i=0;i<parts;++i) {
             (void)hipSetDevice(device[i]);
             (void)hipStreamDestroy(part[i].stream);
@@ -521,6 +547,41 @@ struct DraftHead {
             HIP_OK(hipGetLastError());
         }
     }
+    // Keep the draft inputs, scores, receipts and streams private. Only the
+    // immutable Q8 bytes/scales are shared; no target order is modified.
+    template<int H> void stow_part(const float* hidden) {
+        constexpr auto span=lexical::simplex64::spans[H];
+        constexpr int n=span.rows;
+        HIP_OK(hipSetDevice(span.device));
+        auto& p=part[span.device];
+        if constexpr (span.device!=0) move_rows(p.input,pinned,width,hipMemcpyHostToDevice,p.stream);
+        mini[H].run(span.device ? p.input : hidden,p.scores,n,p.stream);
+        HIP_OK(hipGetLastError());
+        top_detail::reduce<<<n/1024,256,0,p.stream>>>(p.scores,p.picks);
+        HIP_OK(hipGetLastError());
+        auto* out=p.picks+n/256;
+        if (pair) top_detail::finish_pair<n><<<1,64,0,p.stream>>>(p.scores,p.picks,out);
+        else top_detail::finish_pair<n,false><<<1,64,0,p.stream>>>(p.scores,p.picks,out);
+        HIP_OK(hipGetLastError());
+        HIP_OK(hipMemcpyAsync(best+2*H,out,(pair?2:1)*sizeof(*best),hipMemcpyDeviceToHost,p.stream));
+    }
+    int project_stow(const float* hidden) {
+        stow_part<1>(hidden);
+        stow_part<2>(hidden);
+        stow_part<0>(hidden);
+        for (int h:{1,2,0}) {
+            const auto span=lexical::simplex64::spans[h];
+            HIP_OK(hipSetDevice(span.device));
+            HIP_OK(hipStreamSynchronize(part[span.device].stream));
+        }
+        // merge checks the common stride. Only the last shard is shorter.
+        constexpr int tail=lexical::simplex64::spans[2].rows;
+        if (best[4].id>=tail || (pair && best[5].id>=tail)) {
+            throw std::runtime_error("invalid stow scores");
+        }
+        ++mini_calls;
+        return nemo::lexical::merge<3>(best,lexical::stow::stride,mini_ids.data(),pair,runner,gap);
+    }
     int project(const float* hidden, hipStream_t source, nemo::lexical::Pick pick) {
         HIP_OK(hipMemcpyAsync(pinned,hidden,width*4,hipMemcpyDeviceToHost,source));
         HIP_OK(hipStreamSynchronize(source));
@@ -529,6 +590,7 @@ struct DraftHead {
         const bool full=restart || foreign>0;
         if (compact) {
             if (full || mini_ids.empty()) throw std::runtime_error("mini eligibility");
+            if (mini[2].q) return project_stow(hidden);
             for (int h:{1,0}) {
                 HIP_OK(hipSetDevice(3*h));
                 auto& p=part[3*h];
