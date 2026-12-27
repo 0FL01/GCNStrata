@@ -139,9 +139,11 @@ struct Block {
                 HIP_OK(hipStreamWaitEvent(fork->stream,fork->ready,0));
                 if (early) {
                     ++early_runs;
-                    dsa->branch(x,pos,fork->stream);
-                    HIP_OK(hipGetLastError());
-                    HIP_OK(hipEventRecord(front->cached,fork->stream));
+                    if (front->cached) {
+                        dsa->branch(x,pos,fork->stream);
+                        HIP_OK(hipGetLastError());
+                        HIP_OK(hipEventRecord(front->cached,fork->stream));
+                    }
                 }
                 moe->route(shortcut,fork->stream);
                 HIP_OK(hipGetLastError());

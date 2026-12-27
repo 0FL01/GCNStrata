@@ -9,14 +9,22 @@
 // route, and three dependent launches of the first (norm_query, its share of
 // project, the index part of store) become one.
 
+inline bool joined_front() {
+    const char* p=std::getenv("NEMO_D19_JOIN");
+    const std::string_view value=p?p:"0";
+    if (value=="0") return false;
+    if (value=="1") return true;
+    throw std::runtime_error("invalid NEMO_D19_JOIN");
+}
+
 struct Front {
     hipEvent_t cached{};       // K, V, Q and the cache row are ready
     unsigned* counter;         // finished index-key CTAs, zero between launches
     explicit Front(Layer& l): counter(reinterpret_cast<unsigned*>(l.alloc(1))) {
-        HIP_OK(hipEventCreateWithFlags(&cached, hipEventDisableTiming | hipEventDisableSystemFence));
+        if (!joined_front()) HIP_OK(hipEventCreateWithFlags(&cached, hipEventDisableTiming | hipEventDisableSystemFence));
     }
     Front(const Front&) = delete;
-    ~Front() { (void)hipEventDestroy(cached); }
+    ~Front() { if (cached) (void)hipEventDestroy(cached); }
 };
 
 // Written by other CTAs of the same launch: read past this CU's L1.
@@ -32,7 +40,7 @@ constexpr int front_blocks = front_key + front_query + 1;    // and the four wei
 // same ascending update and xor tree. Index Q CTAs first normalize x as
 // norm_query does (256-stride sums, wave tree, then four partials). The last
 // index-K CTA normalizes and stores the row as the fifth CTA of store does.
-__global__ void __launch_bounds__(512) index_front(
+__device__ __forceinline__ void index_ctas(
         const void* wik, const void* wiq, const void* wiw, const float* __restrict__ x,
         const float* __restrict__ qn, const float* __restrict__ qb,
         const float* __restrict__ kn, const float* __restrict__ kb,
@@ -152,4 +160,32 @@ __global__ void __launch_bounds__(512) index_front(
         pack(index + t * pair_slots, a * inv * kn[i] + kb[i], c * inv * kn[i+1] + kb[i+1]);
     }
     if (!t) *counter = 0;
+}
+
+__global__ void __launch_bounds__(512) index_front(
+        const void* wik, const void* wiq, const void* wiw, const float* __restrict__ x,
+        const float* __restrict__ qn, const float* __restrict__ qb,
+        const float* __restrict__ kn, const float* __restrict__ kb,
+        float* raw, float* iq, float* iw, float* index, unsigned* counter) {
+    index_ctas(wik,wiq,wiw,x,qn,qb,kn,kb,raw,iq,iw,index,counter);
+}
+
+// The index CTAs publish exactly as before. Independent dense CTAs use the
+// original project<false> row panels, omitting its unused duplicate index K.
+constexpr int joined_blocks = front_blocks + (2*dim + heads*dim)/q8i::fused_rows;
+__global__ void __launch_bounds__(512) joined_project(
+        const void* wik, const void* wiq, const void* wiw, const float* __restrict__ x,
+        const float* __restrict__ qn, const float* __restrict__ qb,
+        const float* __restrict__ kn, const float* __restrict__ kb,
+        float* raw, float* iq, float* iw, float* index, unsigned* counter,
+        const void* wk, const void* wv, const void* wq, float* kv, float* q) {
+    if (blockIdx.x < front_blocks) {
+        index_ctas(wik,wiq,wiw,x,qn,qb,kn,kb,raw,iq,iw,index,counter);
+        return;
+    }
+    const int base = (blockIdx.x - front_blocks) * q8i::fused_rows;
+    if (base < 2*dim)
+        q8i::fused(base < dim ? wk : wv, x, base < dim ? kv : kv+dim, dim, base % dim);
+    else
+        q8i::fused(wq, x, q, heads*dim, base - 2*dim);
 }

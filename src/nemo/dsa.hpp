@@ -795,11 +795,21 @@ struct BasicDSA {
     // qin is free on this path: the normalized query never leaves the kernel.
     void run_front(const float* x, float* y, int pos, dsa_detail::Front& f, hipStream_t s) {
         using namespace dsa_detail;
-        index_front<<<front_blocks,512,0,s>>>(wik, wiq, wiw, x, qn, qb, kn, kb,
-                                              qin, iq, iw, index + pos*index_stride, f.counter);
+        if (f.cached) {
+            index_front<<<front_blocks,512,0,s>>>(wik, wiq, wiw, x, qn, qb, kn, kb,
+                                                  qin, iq, iw, index + pos*index_stride, f.counter);
+        } else {
+            // Same stream orders both cache writes before attention. The MoE
+            // route still needs its own done event before residual consumption.
+            joined_project<<<joined_blocks,512,0,s>>>(wik, wiq, wiw, x, qn, qb, kn, kb,
+                qin, iq, iw, index + pos*index_stride, f.counter, wk, wv, wq, kv, q);
+            HIP_OK(hipGetLastError());
+            store<compressed><<<4,64,0,s>>>(kv, kv+dim, nullptr, nullptr, nullptr,
+                                             cache + pos*row_slots<compressed>, nullptr);
+        }
         select_decode(pos+1,s);
         HIP_OK(hipGetLastError());
-        HIP_OK(hipStreamWaitEvent(s,f.cached,0));
+        if (f.cached) HIP_OK(hipStreamWaitEvent(s,f.cached,0));
         attention(y, pos+1, s);
     }
 
