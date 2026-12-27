@@ -107,7 +107,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
         const auto t0=Clock::now();
         auto since=[&]{ return std::chrono::duration<double,std::milli>(Clock::now()-t0).count(); };
         double tb1=0,tb2=0,tc1=0,tc2=0,ta1=0,ta2=0;
-        std::atomic<bool> picked{false}; // C is off the head shards, also when it fails
+        std::atomic<bool> queued{false},picked{false}; // C is off the head shards, also when it fails
         // B may cross stage 1 and C may be drafted on a provisional id: both
         // touch only free banks and rows the next cycle rewrites. Everything
         // after that waits for the verdict, which normally precedes them.
@@ -162,7 +162,17 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
                 }
                 draft_head->pair=need_gap || hint_c>=0;
                 draft->chain(next,pos);
-                g=draft_head->forecast(draft->pick(pos),hint_c,false);
+                auto mode=lexical::Pick::steady;
+                if (defer && prefix.masked && !check && !draft_head->foreign) {
+                    if (draft_head->timing==DraftHead::Land && queued.load())
+                        draft_head->after=baton.landed[2];
+                    if (draft_head->timing==DraftHead::Join) {
+                        ++draft_head->joins;
+                        mode=lexical::Pick::masked;
+                    }
+                }
+                g=draft_head->forecast(draft->pick(pos,mode),hint_c,false);
+                draft_head->after=nullptr;
                 draft_head->pair=false;
                 do_check=need_gap && draft_head->gap<cutoff;
             } else {
@@ -182,6 +192,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
             if (baton.on) {
                 stages[2]->range(pos,nullptr,baton.edge(2),split2(),int(stages[2]->blocks.size()),false,baton.landed[2],
                                  confirm!=nullptr);
+                queued.store(true);
                 if (confirm) {
                     // Stage 3 updates its state in place: ask before queuing it.
                     accepted=(*confirm)();

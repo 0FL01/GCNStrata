@@ -351,6 +351,18 @@ template<int Size> __global__ void finish_pair(const float* raw,const Best* part
 }
 }
 struct DraftHead {
+    enum Phase {Normal, Land, Join};
+    const Phase timing=read_phase();
+    static Phase read_phase() {
+        const char* p=std::getenv("NEMO_D19_PHASE");
+        if(!p) return Normal;
+        if(!std::strcmp(p,"1")) return Land;
+        if(!std::strcmp(p,"2")) return Join;
+        throw std::runtime_error("invalid D19 phase");
+    }
+    hipEvent_t after=nullptr;
+    int fences=0, joins=0;
+
     // Only the proposal changes; target sampling still consumes the original
     // seed once. The B uniform is for pos+1, the C uniform for pos+2.
     int runner=-1;
@@ -452,6 +464,7 @@ struct DraftHead {
         best=reinterpret_cast<top_detail::Best*>(pinned+width);
     }
     ~DraftHead() {
+        if (timing!=Normal) std::cerr<<"d19 dephase wait="<<fences<<" join="<<joins<<'\n';
         for (int i=0;i<parts;++i) {
             (void)hipSetDevice(device[i]);
             (void)hipStreamDestroy(part[i].stream);
@@ -493,6 +506,11 @@ struct DraftHead {
             HIP_OK(hipSetDevice(device[at]));
             float* scores=moved ? extra[i].scores : part[i].scores;
             if (!moved) HIP_OK(hipMemcpyAsync(p.input,pinned,width*4,hipMemcpyHostToDevice,p.stream));
+            // Steady C only: do not ask GPU2 to read the draft weights while A2 is hot.
+            if (i==2 && !restart && after) {
+                ++fences;
+                HIP_OK(hipStreamWaitEvent(p.stream,after,0));
+            }
             (moved ? extra[i].full : full ? p.full : p.hot).run(p.input,scores,n,p.stream);
         }
         // Match SplitHead: issue every shard's weight read before queuing
