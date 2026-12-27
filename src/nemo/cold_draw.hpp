@@ -12,11 +12,27 @@
 namespace nemo::cold_draw {
 constexpr int limit=4096;
 
+// Probe only on the command thread. Clear uses the exact hot mass; merge
+// replaces it. Mark dense fallbacks unavailable rather than imputing.
+struct Interval {
+    int id[2]={-1,-1};
+    double lo[2]={-1,-1}, hi[2]={-1,-1};
+    void reset(double x) { for (int i=0;i<2;++i) lo[i]=hi[i]=x; }
+};
+inline thread_local Interval* measure=nullptr;
+
 // Rank order and serial FP64 CDF of sample_cpu. Sorts items in place.
 template<class Best>
 int draw(Best* items,int n,uint64_t seed) {
+    if (measure) measure->reset(-1);
     if (n<1 || n>limit) return -1;
-    if (n==1) return items[0].id;
+    if (n==1) {
+        if (measure) {
+            measure->reset(0);
+            for (int k=0;k<2;++k) measure->hi[k]=double(measure->id[k]==items[0].id);
+        }
+        return items[0].id;
+    }
     std::sort(items,items+n,[](Best a,Best b){
         return a.score!=b.score ? a.score>b.score : a.id<b.id;
     });
@@ -24,6 +40,13 @@ int draw(Best* items,int n,uint64_t seed) {
     // and p=1 includes all n.
     double cdf[limit], mass=0;
     for (int i=0;i<n;++i) cdf[i]=mass+=std::exp(double(items[i].score)-items[0].score);
+    if (measure) {
+        measure->reset(0);
+        for (int i=0;i<n;++i) for (int k=0;k<2;++k) if (measure->id[k]==items[i].id) {
+            measure->lo[k]=(i?cdf[i-1]:0.)/mass;
+            measure->hi[k]=cdf[i]/mass;
+        }
+    }
     const double target=sampling_detail::uniform(seed)*mass;
     return items[std::min(n-1,int(std::upper_bound(cdf,cdf+n,target)-cdf))].id;
 }
