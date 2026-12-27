@@ -51,6 +51,16 @@ __device__ __forceinline__ float dpp(float v) {
     return __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v),Move,15,15,false));
 }
 
+// gfx906 only. Every finite positive FP32 peak is normal in binary64.
+// Compare the rounded FP32 quantities on ALL 0x7f800000 finite nonnegative
+// bit patterns in nemo-plane; the reciprocal instruction itself is approximate.
+__device__ __forceinline__ float group_scale(float m) {
+    return float(double(m)*0x1.0204081020408p-7);
+}
+__device__ __forceinline__ float group_inverse(float m) {
+    return m>0.f ? float(127.0*__builtin_amdgcn_rcp(double(m))) : 0.f;
+}
+
 // Four float inputs per lane, eight lanes per group. Mirror the two
 // already reduced quads to broadcast max to all lanes without LDS traffic.
 __device__ __forceinline__ void byte_digits(F a,unsigned& h,float& scale) {
@@ -58,32 +68,15 @@ __device__ __forceinline__ void byte_digits(F a,unsigned& h,float& scale) {
     m=fmaxf(m,dpp<0xb1>(m));
     m=fmaxf(m,dpp<0x4e>(m));
     m=fmaxf(m,dpp<0x141>(m));
-    const float inv=m>0.f ? 127.f/m : 0.f;
-    scale=m/127.f;
-    // 127/m may overflow for a finite nonzero group. Match the gfx906
-    // legacy RNE + V_CVT_I32_F32 (saturate infinities, zero for NaN).
-    // A C++ cast of a *known* non-finite value is undefined: clang folds
-    // the whole fallback to zero on the guarded path.
-    if (!isfinite(inv)) {
-        h=0;
-#pragma unroll
-        for(int j=0;j<4;++j) {
-            unsigned digit;
-            const float rounded=nearbyintf(a[j]*inv);
-            asm("v_cvt_i32_f32 %0, %1" : "=v"(digit) : "v"(rounded));
-            h|=(digit&255u)<<(8*j);
-        }
-        return;
-    }
+    const float inv=group_inverse(m);
+    scale=group_scale(m);
+    // Use the gfx906 instruction even for overflowing reciprocals:
+    // C++ conversion from infinity or NaN is undefined.
     unsigned q[4];
 #pragma unroll
-    for (int j=0;j<4;++j) {
-        // FP32 has unit spacing about 1.5*2^23. The low byte of the sum
-        // is the signed RNE digit modulo 256. Do NOT fuse the multiply:
-        // a product rounded onto a half-integer must still tie to even.
-        float scaled=a[j]*inv;
-        asm("" : "+v"(scaled));
-        q[j]=__float_as_int(scaled+12582912.f);
+    for(int j=0;j<4;++j) {
+        const float digit=nearbyintf(a[j]*inv);
+        asm("v_cvt_i32_f32 %0, %1" : "=v"(q[j]) : "v"(digit));
     }
     const unsigned lo=__builtin_amdgcn_perm(q[1],q[0],0x0400u);
     const unsigned hi=__builtin_amdgcn_perm(q[3],q[2],0x0400u);
