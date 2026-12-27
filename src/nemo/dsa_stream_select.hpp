@@ -69,6 +69,64 @@ __global__ __launch_bounds__(128) void score_long(const float* __restrict__ inde
     }
 }
 
+// Two disjoint sets of 16 rows share one query tile. Send both key
+// streams before the barrier; preserve the arithmetic of each leader
+// including signed zero and the order of its four products per strip.
+__global__ __launch_bounds__(128) void pulse(const float* __restrict__ index,
+        const float* __restrict__ q, const float* __restrict__ weights,
+        unsigned* __restrict__ keys, unsigned* counters, unsigned* hist, int n) {
+    using Q4 = float __attribute__((ext_vector_type(4)));
+    __shared__ Q4 panel[128];
+    const int t = threadIdx.x, lane = t&7, base = blockIdx.x*32 + t/8;
+    H4 packed[2][4];
+#pragma unroll
+    for(int r=0;r<2;++r) {
+        const float* k=index+min(n-1,base+16*r)*index_stride;
+#pragma unroll
+        for(int i=0;i<4;++i) packed[r][i]=load4(k+(lane+8*i)*2*pair_slots);
+    }
+    __builtin_memcpy(panel+t,q+4*t,sizeof(Q4));
+    if (blockIdx.x<3) hist[blockIdx.x*128+t] = 0;
+    __syncthreads();
+    float dot[2][ih]={};
+#pragma unroll
+    for(int i=0;i<4;++i) {
+#pragma unroll
+        for(int h=0;h<ih;++h) {
+            const Q4 a=panel[h*32+lane+8*i];
+#pragma unroll
+            for(int r=0;r<2;++r) {
+                const Q4 v=__builtin_convertvector(packed[r][i],Q4);
+#pragma unroll
+                for(int j=0;j<4;++j) dot[r][h]+=a[j]*v[j];
+            }
+        }
+    }
+#pragma unroll
+    for(int r=0;r<2;++r) {
+        const int row = base + r*16;
+        float s=0;
+#pragma unroll
+        for(int h=0;h<ih;++h)
+            s += fmaxf(sum_octet_leader(dot[r][h]), 0.f) * (weights[h]*0.04419417382415922f);
+        if (!lane && row < n) {
+            unsigned u = __float_as_uint(s);
+            if ((u << 1) == 0) u = 0;
+            u ^= (u >> 31) ? ~0u : 0x80000000u;
+            keys[row] = u;
+            {
+                const unsigned b = bucket(u);
+                // Only octet leaders vote. Merge the first bin's peers, including
+                // on a partial last wave. Keep the zero vote striped by wave.
+                const unsigned first = __builtin_amdgcn_readfirstlane(b);
+                const unsigned votes = __popcll(__ballot(b==first));
+                if (!(t&63) || b!=first)
+                    atomicAdd(counters+slot(b==480 ? b+((row>>3)&63) : b), (t&63) ? 1u : votes);
+            }
+        }
+    }
+}
+
 // hist is the ordinary scratch, cleared only where needed in score_long.
 // [0,256) refined counts, [256] reservations, [257,259) bin/rank,
 // [259] final bin size, [260] edge maximum, [512,768) ordered CTA counts,
@@ -443,7 +501,12 @@ inline void finish(const unsigned* keys, int n, unsigned* counters, unsigned* hi
 inline void run(const float* index, const float* iq, const float* iw, unsigned* keys, int n,
                 unsigned* counters, unsigned* hist, float* partial, unsigned* state,
                 int* selected, hipStream_t s) {
-    score_long<true><<<(n+15)/16,128,0,s>>>(index,iq,iw,keys,counters,hist,n);
+    static const bool pair = [] {
+        const char* v=std::getenv("NEMO_D19_PULSE");
+        return v && v[0]=='1' && !v[1];
+    }();
+    if (pair) pulse<<<(n+31)/32,128,0,s>>>(index,iq,iw,keys,counters,hist,n);
+    else score_long<true><<<(n+15)/16,128,0,s>>>(index,iq,iw,keys,counters,hist,n);
     auto* edge = reinterpret_cast<Pair*>(partial);
     if (n<=65536) finish<1>(keys,n,counters,hist,edge,state,selected,s);
     else finish<2>(keys,n,counters,hist,edge,state,selected,s);
