@@ -160,6 +160,8 @@ __global__ void gate_norm(float* output, const float* gate, const float* weight)
 
 struct GDP {
     const bool local=mi50_plan();
+    const bool packed_in=local && std::getenv("NEMO_D18_GDP_IN");
+    const bool packed_output=local && std::getenv("NEMO_D18_GDP_OUT");
     size_t local_runs=0;
     const void *wq, *wk, *wv, *wd, *wb, *wg, *wo;
     const float *cq, *ck, *cv, *a_log, *dt_bias, *norm;
@@ -221,9 +223,10 @@ struct GDP {
 
     void run(const float* x, float* y, int /*pos*/, hipStream_t s) {
         using namespace gdp_detail;
-        project<<<integer_rows / q8i::fused_rows, 512, 0, s>>>(
-            wq, wk, wv, wd, wb, wg, x,
-            qkv, decay, beta, gate);
+        if (packed_in)
+            project<true><<<packed_rows/24,768,0,s>>>(wq,wk,wv,wd,wb,wg,x,qkv,decay,beta,gate);
+        else
+            project<false><<<integer_rows/q8i::fused_rows,512,0,s>>>(wq,wk,wv,wd,wb,wg,x,qkv,decay,beta,gate);
         if (speculative) {
             prepare<false, true><<<conv_waves + 2, 64, 0, s>>>(
                 qkv, read_history, cq, ck, cv, decay, beta, a_log, dt_bias, nullptr, next_history);
@@ -236,7 +239,8 @@ struct GDP {
             ++local_runs;
             head_step<<<heads,1024,0,s>>>(speculative ? read_matrix : matrix, qkv, decay, beta, output,
                                           speculative ? next_matrix : matrix, gate, norm);
-            q8i::launch_prefetch<nv / 32, 4, 2>(wo, output, y, 3072, s);
+            if (packed_output) packed_out<<<3072/12,384,0,s>>>(wo,output,y);
+            else q8i::launch_prefetch<nv / 32, 4, 2>(wo, output, y, 3072, s);
             return;
         }
         quad_step<<<heads,1024,0,s>>>(speculative ? read_matrix : matrix, qkv, decay, beta, output,
