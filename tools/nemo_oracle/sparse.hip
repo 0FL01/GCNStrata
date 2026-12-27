@@ -231,7 +231,7 @@ void stream_probe(int n) {
     std::vector<unsigned> stock(n), got(n+64), reset(stream_select::bins);
     std::vector<int> expected(top), actual(top);
     unsigned threshold[2]{};
-    for (int kind=0; kind<11; ++kind) {
+    for (int kind=0; kind<17; ++kind) {
         weights = {0.73f,-1.34f,0.27f,-0.019f};
         if (kind==1) std::fill(weights.begin(),weights.end(),0.f);
         if (kind>=2) {
@@ -256,6 +256,15 @@ void stream_probe(int n) {
                         // A strict winner from another bin precedes a large
                         // tied cutoff, including CTAs with no tied positions.
                         k[i*idim]=j<1200 ? 1 : (i/1024)%3==0 ? 2 : 3;
+                    } else if (kind>=15) {
+                        // Compact edge at its capacity and one past it.
+                        k[i*idim]=i<4096+kind-15 ? 2 : 3;
+                    } else if (kind>=11) {
+                        // More than two distinct leading keys are needed in all
+                        // four saturated tails. Exercise full-key radix even on
+                        // the largest input. The output must match by position.
+                        weights[0]=(kind&1 ? -1.f : 1.f)*(kind<13 ? 0x1p18f : 0x1p-18f);
+                        k[i*idim]=1.f+float(i%256)/256.f;
                     } else k[i*idim]=kind==8 ? 2 : j<top-32 ? 1 : j<top-32+63+kind-5 ? 2 : 3;
                 }
             }
@@ -292,6 +301,10 @@ void stream_probe(int n) {
                 if (observed[0]!=threshold[0] || observed[1]!=threshold[1])
                     throw std::runtime_error("score cutoff or tie quota mismatch");
                 HIP_OK(hipMemcpy(info,hist+256,sizeof(info),hipMemcpyDeviceToHost));
+                if (kind>=15 && info[0]!=unsigned(4096+kind-15))
+                    throw std::runtime_error("missed compact boundary");
+                if (kind>=11 && kind<15 && info[0]!=unsigned(n))
+                    throw std::runtime_error("missed saturated radix");
                 if (kind>=5 && kind<=7 && info[3]!=unsigned(63+kind-5))
                     throw std::runtime_error("missed register boundary");
                 HIP_OK(hipMemcpy(reset.data(),counters,reset.size()*sizeof(unsigned),hipMemcpyDeviceToHost));
@@ -302,7 +315,7 @@ void stream_probe(int n) {
                 " kind="+std::to_string(kind)+" rep="+std::to_string(rep));
         }
         std::printf("n=%d kind=%d exact edge=%u bucket=%u need=%u fine=%u\n",n,kind,info[0],info[1],info[2],info[3]);
-        if (kind ? (n!=131072 || (kind!=3 && kind!=8 && kind!=9)) : (n!=9215 && n!=24576 && n!=81920 && n!=90112)) continue;
+        if (kind ? (n!=131072 || (kind!=3 && kind!=8 && kind!=9 && kind!=11)) : (n!=9215 && n!=24576 && n!=81920 && n!=90112)) continue;
         const int repeats = kind ? 8 : 128;
         hipEvent_t start,stop;
         HIP_OK(hipEventCreate(&start));
