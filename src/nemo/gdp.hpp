@@ -163,11 +163,16 @@ __global__ void gate_norm(float* output, const float* gate, const float* weight)
 }
 
 #include "gdp_step.hpp"
+#include "gdp_fused.hpp"
 #include "gdp_projection.hpp"
 } // namespace gdp_detail
 
 struct GDP {
     const bool local=mi50_plan();
+    const bool fused = local && [] {
+        const char* p = std::getenv("NEMO_D19_GDP");
+        return p && std::string_view(p) == "1";
+    }();
     size_t local_runs=0;
     const void *wq, *wk, *wv, *wd, *wb, *wg, *wo;
     const float *cq, *ck, *cv, *a_log, *dt_bias, *norm;
@@ -278,6 +283,14 @@ struct GDP {
     void advance(float* y, hipStream_t s, const float* raw) {
         using namespace gdp_detail;
         const float* g = cached ? raw + token_words - nv : gate;
+        if (fused && !cached) {
+            ++local_runs;
+            fused_step<<<heads,1024,0,s>>>(speculative ? read_matrix : matrix, speculative ? next_matrix : matrix,
+                                           speculative ? read_history : history, speculative ? next_history : history,
+                                           qkv, cq, ck, cv, decay, beta, a_log, dt_bias, gate, norm, output);
+            q8i::launch_prefetch<nv / 32, 4, 2>(wo, output, y, 3072, s);
+            return;
+        }
         if (speculative) {
             prepare<false, true, cached><<<conv_waves + 2, 64, 0, s>>>(
                 qkv, read_history, cq, ck, cv, decay, beta, a_log, dt_bias, raw, next_history);

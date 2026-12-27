@@ -1,0 +1,117 @@
+#pragma once
+
+// One raw channel per owner, including the three history stores. The two
+// banks may be identical; no other lane needs the old samples.
+struct Tap4 {
+    float a, b, c, x;
+    float4 w;
+
+    __device__ __forceinline__ Tap4(const float* history, const float* raw, int i, const float* taps)
+        : a(history[i]), b(history[channels + i]), c(history[2 * channels + i]), x(raw[i]),
+          w(*reinterpret_cast<const float4*>(taps)) {}
+
+    __device__ __forceinline__ float advance(float* dst) const {
+        dst[0] = b;
+        dst[channels] = c;
+        dst[2 * channels] = x;
+        const float weights[] = {w.x, w.y, w.z, w.w};
+        return filter4(a, b, c, x, weights);
+    }
+};
+
+// Keep the matrix requests behind each producer's critical loads, but
+// outstanding during its transcendental / reduction chain.
+__device__ __forceinline__ void load_rows(float (&a)[8], const float* src) {
+    __builtin_amdgcn_sched_barrier(0);
+#pragma unroll
+    for (int j = 0; j < 8; ++j) a[j] = src[16 * j];
+    __builtin_amdgcn_sched_barrier(0);
+}
+
+// 16 wave64s per head. The first eight produce all recurrence operands
+// (708 LDS words), wave 8 owns the gate and final norm. All sixteen then
+// update four rows each. No workgroup ever consumes another's history.
+__global__ void __launch_bounds__(1024)
+fused_step(const float* state, float* dst, const float* history, float* next,
+           const float* __restrict__ raw, const float* __restrict__ qw,
+           const float* __restrict__ kw, const float* __restrict__ vw,
+           const float* __restrict__ decay, const float* __restrict__ beta,
+           const float* __restrict__ a_log, const float* __restrict__ dt_bias,
+           const float* __restrict__ gate, const float* __restrict__ weight, float* output) {
+    static_assert(dv == 64 && dk == 128 && steps == 3);
+    __shared__ float kq[(steps + 1) * dk], values[steps * dv], rates[steps + 1];
+    const int t = threadIdx.x, h = blockIdx.x, lane = t % 64;
+    const int wave = __builtin_amdgcn_readfirstlane(t / 64);
+    const int r = t / 16, l = dpp_column(t % 16), i = (h * dv + r) * dk + l;
+    float a[8], gv = 0, gw = 0;
+    if (wave == 0) {
+        // Lanes 0..2 produce beta, lane 0 also produces keep.
+        float b = 0;
+        if (lane < steps) b = beta[h * steps + lane];
+        const float d = decay[h], bias = dt_bias[h], log_rate = a_log[h];
+        load_rows(a, state + i);
+        if (lane < steps) rates[lane] = sigmoid(b);
+        if (!lane) {
+            const float z = d + bias;
+            const float dt = z > 20.0f ? z : log1pf(expf(z));
+            rates[steps] = expf(-expf(log_rate) * dt);
+        }
+    } else if (wave <= steps + 1) {
+        // K0,K1,K2,Q in consumption order. Exactly one normalization each.
+        const int u = wave - 1;
+        const int j = (u == steps ? h : h * steps + u) * dk + lane;
+        const int channel = (u == steps ? 0 : nq) + j;
+        const float* w = (u == steps ? qw : kw) + 4 * j;
+        const Tap4 lo(history, raw, channel, w), hi(history, raw, channel + 64, w + 4 * 64);
+        load_rows(a, state + i);
+        const float x = lo.advance(next + channel), y = hi.advance(next + channel + 64);
+        float inv = rsqrtf(sum64(x * x + y * y) + 1e-6f);
+        if (u == steps) inv *= 0.08838834764831844f;
+        kq[u * dk + lane] = x * inv;
+        kq[u * dk + lane + 64] = y * inv;
+    } else if (wave <= 2 * steps + 1) {
+        const int offset = (wave - steps - 2) * dv + lane;
+        const int j = h * steps * dv + offset, channel = nq + nk + j;
+        const Tap4 v(history, raw, channel, vw + 4 * j);
+        load_rows(a, state + i);
+        values[offset] = v.advance(next + channel);
+    } else {
+        if (wave == 8) { gv = gate[h * dv + lane]; gw = weight[h * dv + lane]; }
+        load_rows(a, state + i);
+    }
+    __syncthreads();
+    const float keep = rates[steps];
+    float v[steps], b[steps];
+#pragma unroll
+    for (int u = 0; u < steps; ++u) {
+        v[u] = values[u * dv + r];
+        b[u] = rates[u];
+    }
+#pragma unroll
+    for (int j = 0; j < 8; ++j) a[j] = a[j] * keep;
+    float out = 0;
+#pragma unroll
+    for (int u = 0; u <= steps; ++u) {
+        float k[8], x[4];
+#pragma unroll
+        for (int j = 0; j < 8; ++j) k[j] = kq[u * dk + l + 16 * j];
+#pragma unroll
+        for (int j = 0; j < 4; ++j) x[j] = fmaf(a[j], k[j], a[j + 4] * k[j + 4]);
+        const float z = column_sum((x[0] + x[2]) + (x[1] + x[3]));
+        if (u == steps) out = z;
+        else {
+            const float d = b[u] * (v[u] - z);
+#pragma unroll
+            for (int j = 0; j < 8; ++j) a[j] = fmaf(k[j], d, a[j]);
+        }
+    }
+#pragma unroll
+    for (int j = 0; j < 8; ++j) dst[i + 16 * j] = a[j];
+    __shared__ float rows[dv];
+    if (!l) rows[r] = out;
+    __syncthreads();
+    if (wave == 8) {
+        float z = rows[lane] * (gv * sigmoid(gv));
+        output[h * dv + lane] = z * rsqrtf(sum64(z * z) / 64 + 1e-5f) * gw;
+    }
+}
