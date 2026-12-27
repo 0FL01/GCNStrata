@@ -23,6 +23,7 @@ struct Lookahead {
     hipStream_t stream{};
     uint64_t attempts=0,accepted=0;
     int hits=0;
+    unsigned links=0; // host staging row of the next chain
     Lookahead(Model& model,int ctx,Stage& stage,Stage& tail,DraftHead* head):
         owner(stage),last(tail),draft_head(head),layer(model,"mtp.",ctx,stage.scratch),
         mtp(layer),
@@ -117,10 +118,10 @@ struct Lookahead {
         const auto s=lead();
         owner.select();
         HIP_OK(hipMemcpyAsync(h,mtp.x,width*4,hipMemcpyDeviceToDevice,s));
-        // A step can feed chain without an intervening host fence. Keep
-        // its source row intact until the final pick drains both launches.
-        static_assert(tile_rows >= 2);
-        auto* second=rows.data()+blocks;
+        // A step can feed several chains without an intervening host fence.
+        // Keep each source row intact until the final pick drains them all.
+        static_assert(tile_rows > 4);
+        auto* second=rows.data()+blocks*(1+links++%4);
         std::copy_n(table+size_t(id)*blocks,blocks,second);
         HIP_OK(hipMemcpyAsync(encoded,second,blocks*sizeof(QBlock),hipMemcpyHostToDevice,s));
         unpack_rows<<<width/256,256,0,s>>>(encoded,e);

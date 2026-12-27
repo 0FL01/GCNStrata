@@ -32,6 +32,36 @@ struct ColdHead {
     static constexpr int fast=lexical::simplex64::fast,middle=lexical::simplex64::through_middle;
     static_assert(keep==4 && rows==131072 && SplitHead::rows==65536);
     hipEvent_t release[3]={}; // 1 consumed hidden, 2 delivered first stripe
+    // Helix keeps every GPU supplied: right after a draw GPU 3 owes the next
+    // result (hit) or the next drafts (miss). GPU 1 owes nothing for a stage
+    // time after a miss, so a second copy of the cold half runs there, behind
+    // the middle rows. Same rows, order, tiles and receipts.
+    bool away=false;
+    lex_detail::View remote;
+    float* remote_scores=nullptr;
+    Best* remote_picks=nullptr;
+    hipEvent_t halfway=nullptr; // the middle receipt landed, cold may still run
+    void relocate(Stage& stage,const void* output) {
+        if (early.empty() || stage.device!=1 || away) return;
+        stage.select();
+        auto& pool=stage.global;
+        constexpr size_t row=width/32*sizeof(QBlock), bytes=size_t(rows)*row, batch=2048;
+        const auto* raw=static_cast<const unsigned char*>(output);
+        auto temp=std::make_unique<unsigned char[]>(batch*row);
+        auto* w=static_cast<unsigned char*>(pool.reserve(bytes));
+        for (size_t i=0;i<size_t(rows);i+=batch) {
+            for (size_t j=0;j<batch;++j)
+                std::memcpy(temp.get()+j*row,raw+size_t(split.cold_order[i+j])*row,row);
+            HIP_OK(hipMemcpy(w+i*row,temp.get(),batch*row,hipMemcpyHostToDevice));
+        }
+        repack_plane(w,bytes,width,rows);
+        const auto* q=reinterpret_cast<const plane_detail::Pair*>(w);
+        remote=lex_detail::View{q,plane_detail::scale_tail(q,rows,width/8),nullptr};
+        remote_scores=pool.alloc(rows);
+        remote_picks=static_cast<Best*>(pool.reserve(entries*sizeof(Best)));
+        HIP_OK(hipEventCreateWithFlags(&halfway,hipEventDisableTiming));
+        away=true;
+    }
     std::vector<unsigned char> early;
     bool pending=false;
     long guarded=0, changed=0;
@@ -70,6 +100,7 @@ struct ColdHead {
         (void)hipSetDevice(owner);
         (void)hipStreamSynchronize(split.part[owner].stream);
         if (received) (void)hipEventDestroy(received);
+        if (halfway) (void)hipEventDestroy(halfway);
         if (receipt) (void)hipHostFree(receipt);
     }
     void report() const {
@@ -113,9 +144,13 @@ struct ColdHead {
             collect<128>(d,part.base,part.rows,part.first);
             if (d) HIP_OK(hipEventRecord(d==2 ? release[2] : received,split.part[d].stream));
         }
-        queue_cold(); // last selected device is the owner, GPU3
+        if (!away) queue_cold(); // last selected device is the owner, GPU3
         HIP_OK(hipSetDevice(1));
         collect<256>(1,SplitHead::rows,SplitHead::rows,fast);
+        if (away) {
+            HIP_OK(hipEventRecord(halfway,split.part[1].stream));
+            queue_cold();
+        }
         for (int d=0;d<4;++d) {
             HIP_OK(hipSetDevice(d));
             if (!d) HIP_OK(hipStreamSynchronize(split.part[d].stream));
@@ -135,16 +170,19 @@ struct ColdHead {
     }
     void finish_middle() {
         HIP_OK(hipSetDevice(1));
-        HIP_OK(hipStreamSynchronize(split.part[1].stream));
+        if (away) HIP_OK(hipEventSynchronize(halfway));
+        else HIP_OK(hipStreamSynchronize(split.part[1].stream));
         pending=false;
         n=unpack(middle);
     }
     void queue_cold() {
-        auto& p=split.part[owner];
-        split.cold.run(p.input,scores,rows,p.stream);
-        topk_detail::shortlist<keep,false><<<rows/(4*topk_detail::tile),256,0,p.stream>>>(scores,picks,0);
+        auto& p=split.part[away ? 1 : owner];
+        float* y=away ? remote_scores : scores;
+        Best* out=away ? remote_picks : picks;
+        (away ? remote : split.cold).run(p.input,y,rows,p.stream);
+        topk_detail::shortlist<keep,false><<<rows/(4*topk_detail::tile),256,0,p.stream>>>(y,out,0);
         HIP_OK(hipGetLastError());
-        HIP_OK(hipMemcpyAsync(receipt,picks,entries*sizeof(Best),hipMemcpyDeviceToHost,p.stream));
+        HIP_OK(hipMemcpyAsync(receipt,out,entries*sizeof(Best),hipMemcpyDeviceToHost,p.stream));
     }
     // Same contract as SplitHead::project_host with a baton: hidden is its
     // coherent row and S3 may still be running. Leaves split.partial set.
@@ -229,8 +267,9 @@ struct ColdHead {
             provisional=cold_draw::draw(items,n,seed);
             changed+=provisional>=0 && provisional!=id;
         }
-        HIP_OK(hipSetDevice(owner));
-        HIP_OK(hipStreamSynchronize(split.part[owner].stream));
+        const int from=away ? 1 : owner;
+        HIP_OK(hipSetDevice(from));
+        HIP_OK(hipStreamSynchronize(split.part[from].stream));
         wait_ms+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-t0).count();
         ++waits;
         const auto v=cold_draw::settle<keep>(items,n,provisional,receipt,entries,split.cold_order.data(),std::log(min_p),seed);

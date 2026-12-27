@@ -80,11 +80,12 @@ struct Session : CommittedState, SpeculativeSlots {
     int guess(double temp,double p,int k,uint64_t seed,double min_p);
     template<class Reply> int decode_open(int id,uint64_t seed,Reply reply);
     void restore_primary(int id);
-    // NEMO_D19_HELIX=1: masked .005 draws below long_gate run on their own
-    // pipeline. Everything else lands it first and sees ordinary Pipe3 state.
+    // NEMO_D19_HELIX=1 or 2: masked .005 draws below long_gate run on their
+    // own pipeline. All else lands it first and sees ordinary Pipe3 state.
     std::unique_ptr<Helix> helix; // borrows stages, split, draft and baton
     bool helix_ready(int id);
-    template<class Reply> int helix_open(int id,uint64_t seed,Reply reply);
+    bool helix_resume(int id);
+    template<class Reply> int helix_open(int id,uint64_t seed,Reply reply,bool drawn=false);
     void helix_land() {
         if (!helix || !helix->live) return;
         reset_proposal();
@@ -153,6 +154,7 @@ struct Session : CommittedState, SpeculativeSlots {
         if (overlap) cold=std::make_unique<ColdHead>(*stages[ColdHead::owner],*split);
         if (spiral) {
             if (!baton.on) throw std::runtime_error(helix_bad_path);
+            if (Helix::wanted()==2) cold->relocate(*stages[1],m.data(helix_output));
             // Only positions below long_gate: the second MTP KV stays small.
             helix=std::make_unique<Helix>(m,std::min(ctx,int(long_gate)+128),stages,*split,*draft_head,*draft,baton);
             stages[0]->rotate=true;
@@ -328,6 +330,7 @@ struct Session : CommittedState, SpeculativeSlots {
             defer=true;
             for (int i=0;i<8 && int(tokens.size())<ctx;++i) {
                 draft_head->foreign=0;
+                draft_head->density=0;
                 const uint64_t seed=4321+i;
                 const int id=guess(1,1,0,seed,ColdHead::min_p);
                 if (id>=0) (void)decode_open(id,seed,[](int){});
