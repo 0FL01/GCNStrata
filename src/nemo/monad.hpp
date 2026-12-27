@@ -104,6 +104,7 @@ __device__ __forceinline__ void rows(const I* __restrict__ w, const F* x, float*
 #pragma unroll
     for (int p=0; p<P; ++p) {
         const int j=row*K+l+p*Lanes;
+        if constexpr (P==4) if (p==3) break; // hold back the last Down stripe to bound register life
         lo[p]=w[j];
         hi[p]=w[S+j];
         dw[p]=reinterpret_cast<const __half*>(w+2*S)[j];
@@ -130,6 +131,11 @@ __device__ __forceinline__ void rows(const I* __restrict__ w, const F* x, float*
         }
     }
     __syncthreads();
+    if constexpr (P==4) {
+        const int j=row*K+l+3*Lanes;
+        lo[3]=w[j]; hi[3]=w[S+j];
+        dw[3]=reinterpret_cast<const __half*>(w+2*S)[j];
+    }
     float z[parts]={};
 #pragma unroll
     for (int p=0; p<P; ++p) {
