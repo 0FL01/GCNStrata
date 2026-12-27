@@ -65,24 +65,28 @@ template<int H> void part(Planes w,GDPRecurrence& a,float* raw,const float* x,hi
         raw+channels,raw+channels+heads,a.a_log,a.dt_bias,raw+token_words-nv,a.norm,a.output);
 }
 
+Planes slice(Layer& l,int first,int count) {
+    auto plane=[&](const char* name,int per)->const void* {
+        auto key=l.prefix+name;
+        size_t stride=per*(width/32)*sizeof(QBlock);
+        if(!model.is_q8(key) || model.bytes(key)!=stride*heads) throw std::runtime_error("GDP extent");
+        auto src=static_cast<const unsigned char*>(model.data(key))+first*stride;
+        auto v=q8i::convert(src,count*stride,width,count*per);
+        void* p=l.reserve(v.size());
+        HIP_OK(hipMemcpy(p,v.data(),v.size(),hipMemcpyHostToDevice));
+        return p;
+    };
+    return {plane("gdp_q.weight",dk),plane("gdp_k.weight",steps*dk),plane("gdp_v.weight",steps*dv),
+       plane("gdp_decay.weight",1),plane("gdp_beta.weight",steps),plane("gdp_gate.weight",dv)};
+}
+
 struct Helper {
     Layer l;
     GDPRecurrence a{};
     Planes w;
     float *x,*raw;
     Helper(Model& model,int idx):l(model,"blk."+std::to_string(idx)+".",1) {
-        auto plane=[&](const char* name,int per)->const void* {
-            auto key=l.prefix+name;
-            size_t stride=per*(width/32)*sizeof(QBlock);
-            if(!model.is_q8(key) || model.bytes(key)!=stride*heads) throw std::runtime_error("GDP extent");
-            auto src=static_cast<const unsigned char*>(model.data(key))+local_heads*stride;
-            auto v=q8i::convert(src,remote_heads*stride,width,remote_heads*per);
-            void* p=l.reserve(v.size());
-            HIP_OK(hipMemcpy(p,v.data(),v.size(),hipMemcpyHostToDevice));
-            return p;
-        };
-        w={plane("gdp_q.weight",dk),plane("gdp_k.weight",steps*dk),plane("gdp_v.weight",steps*dv),
-           plane("gdp_decay.weight",1),plane("gdp_beta.weight",steps),plane("gdp_gate.weight",dv)};
+        w=slice(l,local_heads,remote_heads);
         a.cq=l.f32("gdp_q_conv.weight")+4*local_heads*dk;
         a.ck=l.f32("gdp_k_conv.weight")+4*local_heads*steps*dk;
         a.cv=l.f32("gdp_v_conv.weight")+4*local_heads*steps*dv;

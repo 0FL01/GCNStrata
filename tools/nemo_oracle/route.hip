@@ -259,11 +259,14 @@ void probe() {
 } // namespace
 
 #include "span.hpp"
+#include "twin.hpp"
 
 int main(int argc,char** argv) try {
     if(argc==5 && std::string_view(argv[1])=="--span")
         return span_probe::run(argv[2],std::stoi(argv[3]),std::stoi(argv[4]));
-    if(argc!=1) throw std::runtime_error("usage: nemo-route [--span H5.gguf owner helper]");
+    if(argc==5 && std::string_view(argv[1])=="--twin")
+        return twin_probe::run(argv[2],std::stoi(argv[3]),std::stoi(argv[4]));
+    if(argc!=1) throw std::runtime_error("usage: nemo-route [--span|--twin H5.gguf owner peer]");
     probe();
     std::puts("BF16 gate/select + split MX match prior router + raw MX bitwise (10 cases)");
     return 0;
