@@ -84,7 +84,8 @@ void probe_encoding() {
 void probe_recurrence() {
     using namespace nemo::gdp_detail;
     hipFuncAttributes attr{};
-    HIP_OK(hipFuncGetAttributes(&attr, reinterpret_cast<const void*>(head_step)));
+    const auto kernel = motor2_enabled() ? head_step<true> : head_step<false>;
+    HIP_OK(hipFuncGetAttributes(&attr, reinterpret_cast<const void*>(kernel)));
     std::printf("GDP head_step: registers=%d LDS=%zu private=%zu\n",
                 attr.numRegs, size_t(attr.sharedSizeBytes), size_t(attr.localSizeBytes));
     if (attr.localSizeBytes) throw std::runtime_error("GDP head_step uses private memory");
