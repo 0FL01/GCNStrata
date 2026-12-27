@@ -493,7 +493,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
     } catch (...) { failure=std::current_exception(); mark([&]{ failed=true; }); }
     try { b_task.get(); } catch (...) { if (!failure) failure=std::current_exception(); }
     int g=-1;
-    try { g=collect(c_task,!failure && !failed); } catch (...) { if (!failure) failure=std::current_exception(); }
+    try { g=collect(c_task,!failure); } catch (...) { if (!failure) failure=std::current_exception(); }
     draft_head->restart=false;
     if (failure || failed) { discard(); if (failure) std::rethrow_exception(failure); throw std::runtime_error("pipelined draft failed"); }
     if(recover)alt_t+=rms();
