@@ -235,16 +235,25 @@ __global__ void encode(const F* __restrict__ x, unsigned* __restrict__ a, int bl
 }
 
 // Reduce-scatter through the same xor butterfly (16, 8, 4, 2, 1).
-template<int G, int H>
+template<int G, int H, bool Register>
 __device__ __forceinline__ float scatter(float* v, int l) {
     if constexpr (H > 1) {
 #pragma unroll
         for (int i = 0; i < H / 2; ++i) {
             const bool b = l & (G / 2);
-            const float send = b ? v[i] : v[i + H / 2];
-            v[i] = (b ? v[i + H / 2] : v[i]) + __int_as_float(__builtin_amdgcn_ds_swizzle(__float_as_int(send), ((G / 2) << 10) | 31));
+            float keep, send;
+            if constexpr (Register) {
+                // Select values, not addresses into a private accumulator array.
+                const float lo = v[i], hi = v[i + H / 2];
+                send = b ? lo : hi;
+                keep = b ? hi : lo;
+            } else {
+                send = b ? v[i] : v[i + H / 2];
+                keep = b ? v[i + H / 2] : v[i];
+            }
+            v[i] = keep + __int_as_float(__builtin_amdgcn_ds_swizzle(__float_as_int(send), ((G / 2) << 10) | 31));
         }
-        return scatter<G / 2, H / 2>(v, l);
+        return scatter<G / 2, H / 2, Register>(v, l);
     } else {
         float z = v[0];
 #pragma unroll
@@ -254,14 +263,14 @@ __device__ __forceinline__ float scatter(float* v, int l) {
 }
 
 constexpr int batch_rows = 2, batch_tokens = 16, batch_threads = 256;
-template<bool Full>
-__global__ void __launch_bounds__(batch_threads)
-batch(const I* __restrict__ w, const I* __restrict__ a, float* __restrict__ y, int B, int M, int n) {
+template<bool Full, bool Blocked, bool Slide = false>
+__device__ __forceinline__ void batch_tile(const I* __restrict__ w, const I* __restrict__ a, float* __restrict__ y,
+                                          int B, int M, int n, int base, int first = 0) {
     constexpr int G = 32, R = batch_rows, T = batch_tokens, N = batch_threads, H = T * G, U = R * T;
     static_assert(U == G);
     __shared__ I xx[2][H];
     __shared__ float sc[H];
-    const int id = threadIdx.x, l = id % G, row = (blockIdx.x * (N / G) + id / G) * R, ft = blockIdx.y * T;
+    const int id = threadIdx.x, l = id % G, row = base + (id / G) * R, ft = blockIdx.y * T;
     const int S = M * B, Z = n * B;
     float sum[U] = {};
     for (int b = 0; b < B; b += G) {
@@ -297,9 +306,26 @@ batch(const I* __restrict__ w, const I* __restrict__ a, float* __restrict__ y, i
         }
         __syncthreads();
     }
-    const float z = scatter<G, U>(sum, l);
+    const float z = scatter<G, U, Blocked>(sum, l);
     const int t = ft + l / R;
-    if (Full || t < n) y[t * M + row + l % R] = z;
+    if ((Full || t < n) && (!Slide || row >= first)) y[t * M + row + l % R] = z;
+}
+
+constexpr int tile_outputs = batch_rows * batch_threads / 32;
+template<bool Full, bool Blocked = false>
+__global__ void __launch_bounds__(batch_threads)
+batch(const I* __restrict__ w, const I* __restrict__ a, float* __restrict__ y, int B, int M, int n) {
+    const int stripe = Blocked ? blockIdx.z * gridDim.x : 0;
+    batch_tile<Full, Blocked>(w, a, y, B, M, n, (stripe + blockIdx.x) * tile_outputs);
+}
+
+inline bool fused_prefill(int n) {
+    if (n < 64 || n > tile_rows || n % batch_tokens) return false;
+    static const bool enabled = [] {
+        const char* p = std::getenv("NEMO_D19_FUSED");
+        return p && p[0] == '1' && !p[1];
+    }();
+    return enabled;
 }
 
 struct Workspace { hipStream_t stream; unsigned* ptr; };
@@ -410,6 +436,15 @@ void project(const void* w, const float* x, float* y, int in, int out, int n, hi
     if (n >= 16 && out % (batch_rows * batch_threads / 32) == 0 && n <= tile_rows && in <= 12288) {
         unsigned* a = workspace(s);
         encode<<<(n * B + 15) / 16, 128, 0, s>>>(reinterpret_cast<const F*>(x), a, n * B);
+        // Traverse a bounded row stripe across all token panels before
+        // advancing in z. At B=96 a stripe is 816 KiB of weights and
+        // the complete 256-token input is 864 KiB. Keep the 16x16 CTA.
+        const int rows = B <= 192 ? 256 : 128;
+        if (B % 32 == 0 && out % rows == 0 && fused_prefill(n)) {
+            batch<true, true><<<dim3(rows / tile_outputs, n / batch_tokens, out / rows), batch_threads, 0, s>>>(
+                static_cast<const I*>(w), reinterpret_cast<const I*>(a), y, B, out, n);
+            return;
+        }
         (B % 32 == 0 && n % batch_tokens == 0 ? batch<true> : batch<false>)<<<dim3(out / (batch_rows * batch_threads / 32), (n + batch_tokens - 1) / batch_tokens), batch_threads, 0, s>>>(
             static_cast<const I*>(w), reinterpret_cast<const I*>(a), y, B, out, n);
         return;

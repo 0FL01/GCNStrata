@@ -32,3 +32,35 @@ __global__ void project(const void* wq, const void* wk, const void* wv,
 
     q8i::fused<true>(w, x, y, count, base);
 }
+
+// One prefill grid for the six projections of the same encoded frames.
+// Put the two short matrices last so each large plane starts a fresh stripe.
+constexpr int stripe_rows = 256;
+static_assert(q8i::tile_outputs == 16 && heads % q8i::batch_rows == 0);
+static_assert(nq % stripe_rows == 0 && nk % stripe_rows == 0 && nv % stripe_rows == 0);
+__global__ void __launch_bounds__(q8i::batch_threads)
+project_batch(const void* wq, const void* wk, const void* wv, const void* wd, const void* wb, const void* wg,
+              const q8i::I* a, float* raw, float* d, float* b, float* g, int n) {
+    int base = blockIdx.z * stripe_rows + blockIdx.x * q8i::tile_outputs;
+    if (base >= integer_rows) return;
+    const void* w;
+    float* y;
+    int count;
+    if (base < nq) {
+        w = wq; y = raw; count = nq;
+    } else if (base < nq + nk) {
+        w = wk; y = raw + n * nq; count = nk; base -= nq;
+    } else if (base < channels) {
+        w = wv; y = raw + n * (nq + nk); count = steps * nv; base -= nq + nk;
+    } else if (base < channels + nv) {
+        w = wg; y = g; count = nv; base -= channels;
+    } else if (base < channels + nv + decay_span) {
+        w = wd; y = d; count = heads; base -= channels + nv;
+    } else {
+        w = wb; y = b; count = steps * heads; base -= channels + nv + decay_span;
+    }
+    // Slide the last rate tile back eight rows for valid weight reads by
+    // every lane at both barriers. Only publish pairs owned by this tile.
+    const int start = min(base, count - q8i::tile_outputs);
+    q8i::batch_tile<true, true, true>(static_cast<const q8i::I*>(w), a, y, 96, count, n, start, base);
+}
