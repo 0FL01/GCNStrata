@@ -455,6 +455,57 @@ batch_tiled(const Words* __restrict__ weights, const float* __restrict__ scales,
     }
 }
 
+// Full tiles: keep only one live weight panel and overlap a single activation
+// read per lane. Unlike 8a12ea0f, do not double the weight VGPRs. The lone
+// barrier publishes the next activation panel and retires the previous reader.
+// Halves own different tokens but identical sets of output rows.
+__global__ void __launch_bounds__(512)
+stripe(const Words* __restrict__ weights, const float* __restrict__ scales,
+       const Words* __restrict__ act, const float* __restrict__ inv_x,
+       float* __restrict__ y, int cells, int out) {
+    constexpr int R=2, T=16;
+    __shared__ Words xx[2][32*T];
+    const int id=threadIdx.x, l=id%32;
+    const int base=32*blockIdx.x+(id/32)*R, first=blockIdx.y*T;
+    const Words* w=weights+base*cells+l;
+    const Words* x=act+(first+id/32)*cells+l;
+    float a[16]={}, b[16]={};
+    Words pending=*x;
+#pragma unroll 1
+    for(int k=0;k<cells;k+=32){
+        Words* panel=xx[(k>>5)&1];
+        Words u[R];
+#pragma unroll
+        for(int r=0;r<R;++r) u[r]=w[k+r*cells];
+        panel[id]=pending;
+        __syncthreads();
+        if(k+32<cells) pending=x[k+32];
+        __builtin_amdgcn_sched_barrier(0);
+#pragma unroll
+        for(int t=0;t<T;++t){
+            Words v=panel[t*32+l];
+#pragma unroll
+            for(int r=0;r<R;++r){
+                const int i=(t*R+r)%16;
+                if(t<T/2) a[i]=dot_cell(u[r],v,a[i]);
+                else b[i]=dot_cell(u[r],v,b[i]);
+            }
+            __builtin_amdgcn_sched_barrier(0);
+        }
+    }
+    // First XOR 16 exchanges opposite halves, leaving 16 accumulators per
+    // lane. Single contiguous scatter instead of two masked output writes.
+#pragma unroll
+    for(int i=0;i<16;++i){
+        const bool hi=l&16;
+        const float other=hi ? a[i] : b[i];
+        a[i]=(hi ? b[i] : a[i])+__int_as_float(__builtin_amdgcn_ds_swizzle(__float_as_int(other),(16<<10)|31));
+    }
+    float z=q8i::scatter<16,16>(a,l);
+    int dst=base+l%R, tok=first+l/R;
+    y[tok*out+dst]=(z*scales[dst])*inv_x[tok];
+}
+
 struct Encoded {
     const Words* act;
     const float* inv_x;
@@ -491,7 +542,10 @@ inline void launch_batch(Matrix m, const Encoded& e, float* y, int out, hipStrea
 }
 
 inline void project_encoded(Matrix m, const Encoded& e, float* y, int out, hipStream_t s) {
-    if (out <= 24) {
+    if (out>=128 && out%32==0 && e.n>=64 && e.n%16==0) {
+        stripe<<<dim3(out/32,e.n/16),512,0,s>>>(m.weights,m.scales,e.act,e.inv_x,y,e.cells,out);
+        HIP_OK(hipGetLastError());
+    } else if (out <= 24) {
         launch_batch<2, 8, 2>(m, e, y, out, s);
     } else if (out < 256) {
         if (e.n >= 16) launch_batch<2, 16, 2>(m, e, y, out, s);
