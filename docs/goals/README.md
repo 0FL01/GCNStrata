@@ -2,6 +2,8 @@
 
 ## Active research
 
+**D19 — verified MAX throughput and TTCR from D18.** [Current discriminators and evidence](ledger.md#h-nemo-d19-critical--restart-and-grouped-prefill). Preserve exact targets, RNG, D/J; reprice true proposals and the last fence. Keep D18 as control.
+
 **D18 — MAX time to correct result, shipped Dec 27.** [Production](https://github.com/0FL01/strata-mi50-lain/blob/9462f3d28293f576398be2956772e885a5b0eb1d/artifacts/nemo-d18-20261227/production.json). [Measurements and mechanism limits](ledger.md#h-nemo-d18-critical--pay-for-the-last-lane). Compared against D16 Engram/Lite on the same MAX draws: identical target IDs, D/J and MTP verdicts. Installed OpenCode Solo timings include changes in the generated work. 500K reconstruction, RAM return, STOP, SSE, tools and GPU Vision passed. D17 precision/loop work stays on research refs.
 
 **D16 — HBM2 reclamation on D15 Lite, shipped Dec 25.** [Measurements, rejected variants and lifetime constraints](ledger.md#h-nemo-d16-hbm--preserve-the-d15-graph-and-overlap-change-ownership). Require identical D/J, IDs, draft verdicts, `.005` and explicit unit forecast on all four MI50s. No change to weights, graph, context limit or cache budget.
