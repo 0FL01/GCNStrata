@@ -56,6 +56,43 @@ int main() {
         std::sort(cold.begin(),cold.end());
         for (int i=0;i<n;++i) assert(cold[i]==i);
     }
+    // Reconstruct a synthetic draft superset from the public mask alone.
+    {
+        std::vector<int> draft;
+        int quarter=0;
+        for (int count:{48891,34149,32574,15458}) {
+            count+=int(draft.size());
+            int end=++quarter*rows;
+            for (int i=end-rows;i<end;++i) if (hot96_public::contains(i)) draft.push_back(i);
+            for (int i=end-rows;i<end && int(draft.size())<count;++i)
+                if (!hot96_public::contains(i)) draft.push_back(i);
+        }
+        std::sort(draft.begin(),draft.end());
+        auto hot=public_prior(draft);
+        assert(hot.size()==4*24576);
+        auto original=plan(n,draft), banks=original;
+        auto cold=splice(n,hot,4,banks);
+        constexpr int lengths[]={90112,90112,90306,233220};
+        for (int d=0;d<4;++d) {
+            auto& v=banks[d].tokens;
+            assert(int(v.size())==lengths[d]);
+            assert(std::equal(original[d].tokens.begin(),original[d].tokens.end(),v.begin()));
+            assert(std::equal(v.end()-24576,v.end(),hot.begin()+d*24576));
+        }
+        auto& v=banks[3].tokens;
+        assert(banks[3].spill==17310 && cold.size()==163840);
+        assert(std::equal(cold.begin(),cold.end(),v.begin()+32768));
+        std::vector<int> q(v.begin()+143108,v.begin()+208644);
+        std::sort(q.begin(),q.end());
+        for (int i=0;i<rows;++i) assert(q[i]==2*rows+i);
+        cold.insert(cold.end(),hot.begin(),hot.end());
+        std::sort(cold.begin(),cold.end());
+        for (int i=0;i<n;++i) assert(cold[i]==i);
+        original[3].tokens[original[3].spill]++;
+        try { splice(n,hot,4,original); return 1; } catch(const std::runtime_error&) {}
+        draft.erase(draft.begin());
+        try { public_prior(draft); return 1; } catch(const std::runtime_error&) {}
+    }
     std::vector<int> got;
     int spills=0;
     for(int i=0;i<4;++i) {

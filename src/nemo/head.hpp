@@ -54,11 +54,9 @@ struct SplitHead {
             const auto ids=lexical::shortlist(model.ascii_tokens());
             banks=lexical::plan(vocab,ids);
             if (overlap) {
-                const char* mode=std::getenv("NEMO_D19_SPLICE");
-                if (mode && std::strcmp(mode,"1")==0) {
-                    const char* size=std::getenv("NEMO_D19_HOT_K");
-                    receivers=size && std::strcmp(size,"96")==0 ? 4 : 3;
-                    early_order=lexical::shortlist(model.ascii_tokens(),receivers==4 ? 98304 : 67584);
+                const char* size=std::getenv("NEMO_D19_HOT_K");
+                if (size && std::strcmp(size,"96")==0) {
+                    early_order=lexical::public_prior(ids);
                     cold_order=lexical::splice(vocab,early_order,receivers,banks);
                     std::cerr<<"mi50 splice hot="<<early_order.size()<<" receivers="<<receivers<<'\n';
                 } else cold_order=lexical::place_cold(vocab,ids,banks.back());
@@ -106,7 +104,7 @@ struct SplitHead {
                 const int tail=int(bank.tokens.size())-(d<receivers ? int(early_order.size())/receivers : 0);
                 if (d<receivers && !early_order.empty()) p.early=view(tail);
                 if (d==3 && !cold_order.empty()) {
-                    cold=view(early_order.empty() ? rows/2 : bank.spill);
+                    cold=view(rows/2); // Both plans retain exactly the draft Q3 prefix.
                     restart2=view(tail-rows,2);
                     std::cerr<<"mi50 deferred head rows="<<cold_order.size()<<" bytes="
                              <<total-(2*rows+bank.spill)*stride+rows*sizeof(uint16_t)<<'\n';

@@ -1,4 +1,5 @@
 #pragma once
+#include "hot96-public.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -74,6 +75,17 @@ inline std::vector<int> place_cold(int n,const std::vector<int>& ids,Bank& bank)
     if (v.size()%2) v.push_back(v[v.size()-rows]);
     return cold;
 }
+inline std::vector<int> public_prior(const std::vector<int>& ids) {
+    std::array<int,4> counts{};
+    std::vector<int> hot;
+    for (int id:ids) if (hot96_public::contains(id)) {
+        ++counts[id/65536];
+        hot.push_back(id);
+    }
+    if (counts!=std::array<int,4>{43130,27680,12036,15458})
+        throw std::runtime_error("unexpected public prior membership");
+    return hot;
+}
 // D19: keep all original draft and full-quarter offsets. Append one compact
 // target shard on each receiver. GPU 3 starts cold at the existing Q3 view,
 // then reads missing Q0/Q1/Q2; finish Q2 for the contiguous restart replica.
@@ -81,21 +93,26 @@ inline std::vector<int> splice(int n,const std::vector<int>& hot,int receivers,s
     if (receivers!=3 && receivers!=4) throw std::runtime_error("invalid target receivers");
     const int rows=n/4, shard=int(hot.size())/receivers;
     if (!shard || shard%2048 || shard>rows/2 || int(hot.size())!=receivers*shard ||
-        hot.front()<0 || hot.back()>=3*rows || !std::is_sorted(hot.begin(),hot.end()) ||
+        hot.front()<0 || hot.back()>=n || !std::is_sorted(hot.begin(),hot.end()) ||
         std::adjacent_find(hot.begin(),hot.end())!=hot.end())
         throw std::runtime_error("unsupported target splice");
+    auto& b=banks.back();
+    auto& v=b.tokens;
+    const auto q3=std::lower_bound(hot.begin(),hot.end(),3*rows);
+    // Only the public prior can reuse the entire local Q3 draft prefix.
+    if (q3!=hot.end() && (n!=262144 || receivers!=4 || shard!=24576 ||
+        !std::equal(q3,hot.end(),v.begin()+b.spill,v.begin()+rows/2)))
+        throw std::runtime_error("unsupported target Q3 overlap");
     for (int d=0;d<3;++d) {
         auto first=hot.begin()+d*shard;
         auto& v=banks[d].tokens;
         v.insert(v.end(),first,first+shard);
     }
-    auto& b=banks.back();
-    auto& v=b.tokens;
-    std::vector<bool> early(3*rows);
+    std::vector<bool> early(n);
     for (int id:hot) early[id]=true;
     for (int id=0;id<3*rows;++id) if (!early[id]) v.push_back(id);
-    std::vector<int> cold(v.begin()+b.spill,v.end());
-    for (int id:hot) if (id>=2*rows) v.push_back(id);
+    std::vector<int> cold(v.begin()+(q3==hot.end() ? b.spill : rows/2),v.end());
+    for (int id:hot) if (id>=2*rows && id<3*rows) v.push_back(id);
     if (v.size()%2) v.push_back(v[v.size()-rows]);
     if (receivers==4) v.insert(v.end(),hot.end()-shard,hot.end());
     return cold;
