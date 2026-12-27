@@ -13,6 +13,7 @@
 // of attend_mqa + merge. The partial layout is private to this pair.
 namespace single_attend {
 constexpr int group = 4, rounds = tile/4, parts = top/tile;
+constexpr int span = heads*parts*stride;
 constexpr int data = heads*parts*dim; // floats ahead of the (peak, mass) pairs
 static_assert(dim==256 && tile==32 && heads%group==0 && top%tile==0 && parts==64);
 static_assert(data+2*heads*parts <= heads*parts*stride);
@@ -80,7 +81,10 @@ __global__ __launch_bounds__(256) void gather(const float* __restrict__ q, const
     __shared__ Q4 panel[group*dim/4], score[tile], prob[tile];
     const int t = threadIdx.x, wave = t>>6, lane = t&63, g = lane>>4, quad = lane&15;
     const int h0 = blockIdx.x*group, part = blockIdx.y;
-    ids += part*tile;
+    // A row owns both its private partials and its head receipts.
+    ids += blockIdx.z*top + part*tile;
+    q += blockIdx.z*heads*dim;
+    out += blockIdx.z*span;
 
     // Every global operand is requested before any payload is consumed.
     Q4 mine;
@@ -194,6 +198,8 @@ __global__ __launch_bounds__(256) void fold(const float* __restrict__ in, float*
     __shared__ Q4 scale[parts/4];
     __shared__ float denom;
     const int t = threadIdx.x, h = blockIdx.x;
+    in += blockIdx.y*span;
+    out += blockIdx.y*heads*dim;
     Head mine = {};
     if (t<parts) mine = reinterpret_cast<const Head*>(in+data)[h*parts+t];
     const float* src = in+h*parts*dim+t;
@@ -222,10 +228,10 @@ __global__ __launch_bounds__(256) void fold(const float* __restrict__ in, float*
 }
 
 template<bool compressed>
-inline void launch(const float* q, const float* cache, const int* ids, float* partial, float* out, hipStream_t s) {
-    gather<compressed><<<dim3(heads/group,parts),256,0,s>>>(q, cache, ids, partial);
+inline void launch(const float* q, const float* cache, const int* ids, float* partial, float* out, hipStream_t s,int n=1) {
+    gather<compressed><<<dim3(heads/group,parts,n),256,0,s>>>(q, cache, ids, partial);
     HIP_OK(hipGetLastError());
-    fold<<<heads,256,0,s>>>(partial, out);
+    fold<<<dim3(heads,n),256,0,s>>>(partial, out);
     HIP_OK(hipGetLastError());
 }
 

@@ -883,6 +883,11 @@ struct BasicDSA {
             const float* query = q + size_t(r)*heads*dim;
             const int* selected = ids ? ids + size_t(r)*top : nullptr;
             float* dst = out + size_t(r)*heads*dim;
+            static const bool stripe=std::getenv("NEMO_D19_STRIPE");
+            if (stripe && selected && mi50_plan()) {
+                single_attend::launch<compressed>(query,cache,selected,parts,dst,s,size);
+                continue;
+            }
             if (selected)
                 attend_mqa<compressed><<<dim3(heads/4,tiles,size),64,0,s>>>(query, cache, selected, parts);
             else
