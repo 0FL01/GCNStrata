@@ -164,7 +164,15 @@ mx_ws_down(const void* __restrict__ weights, const unsigned* __restrict__ tiles,
 
 #include "mx_bulk.hpp"
 
-void mx_batch_pair(const MxBank& up, const MxBank& down, BatchScratch& b, int n, hipStream_t s) {
+inline bool crosspp_enabled() {
+    static const bool enabled = [] {
+        const char* v = std::getenv("NEMO_D19_CROSSPP");
+        return v && v[0] == '1' && !v[1];
+    }();
+    return enabled;
+}
+
+void mx_batch_pair(const MxBank& up, const MxBank& down, BatchScratch& b, int n, hipStream_t s, bool cross = crosspp_enabled()) {
     const int count = n*picks;
     pack<latent/32><<<n*latent/64, 64, 0, s>>>(b.z, b.packed);
     HIP_OK(hipGetLastError());
@@ -177,7 +185,9 @@ void mx_batch_pair(const MxBank& up, const MxBank& down, BatchScratch& b, int n,
     HIP_OK(hipGetLastError());
     pack<hidden/32><<<count*hidden/64, 64, 0, s>>>(b.h, b.packed);
     HIP_OK(hipGetLastError());
-    if (down.raw) bulk_down<<<dim3(latent/16, glimit), 256, 0, s>>>(
+    if (down.raw && cross) bulk_down<true><<<dim3(latent/16, glimit), 256, 0, s>>>(
+        static_cast<const Words*>(down.data), down.raw, b.group_tiles, b.group_counts, b.group_order, b.packed, b.rows, down.bias);
+    else if (down.raw) bulk_down<false><<<dim3(latent/16, glimit), 256, 0, s>>>(
         static_cast<const Words*>(down.data), down.raw, b.group_tiles, b.group_counts, b.group_order, b.packed, b.rows, down.bias);
     else mx_ws_down<<<dim3(latent/mx_down_rows, glimit), mx_down_threads, 0, s>>>(
         down.data, b.group_tiles, b.group_counts, b.group_order, b.packed, b.rows);

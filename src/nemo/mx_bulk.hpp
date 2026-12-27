@@ -45,7 +45,7 @@ __device__ __forceinline__ float bulk_scatter(float* v, int lane) {
 // One pick against R decoded rows. The high-digit chain times 254 seeds the
 // low-digit chain: the same int32 as hi*254 + lo. Digits load just before use
 // to leave the scheduler room below the next VGPR step.
-template<int Lanes, int J, int R, int Blocks>
+template<int Lanes, bool Cross = false, int J, int R, int Blocks>
 __device__ __forceinline__ void bulk_pick(const ActivationRow<Blocks>& a, int lane, const unsigned (&q)[J][R][8],
                                           const float (&scale)[J][R], float* v) {
 #pragma unroll
@@ -68,6 +68,14 @@ __device__ __forceinline__ void bulk_pick(const ActivationRow<Blocks>& a, int la
         for (int r = 0; r < R; ++r) {
             const float dot = float(sum[r]) * factor;
             v[r] += scale[j][r] * (0.5f * dot);
+        }
+        if constexpr (Cross) {
+            // Anchor the dots before the next panel write. Otherwise LLVM
+            // can sink the first pick past the second barrier, keeping all
+            // its LDS reads live across the next pick (158 VGPR on clang 19).
+            static_assert(R == 4);
+            asm volatile("" :: "v"(v[0]), "v"(v[1]), "v"(v[2]), "v"(v[3]));
+            __builtin_amdgcn_sched_barrier(0);
         }
     }
 }
@@ -187,7 +195,27 @@ bulk_up(const Words* __restrict__ bank, const unsigned* __restrict__ tiles, cons
     }
 }
 
+// Four waves cooperatively move one Down pick (8,704 bytes) for 16 rows.
+// Two 16-byte reads per lane, plus one scale for the first two waves.
+struct DownTransfer {
+    using Panel = ActivationRow<hidden/32>;
+    Words hi, lo;
+    float factor;
+
+    __device__ __forceinline__ void fetch(const Panel& src, int t) {
+        hi = src.digit[t/128][t%128];
+        lo = src.digit[2+t/128][t%128];
+        if (t < 128) factor = src.scale[t];
+    }
+    __device__ __forceinline__ void stage(Panel& dst, int t) const {
+        dst.digit[t/128][t%128] = hi;
+        dst.digit[2+t/128][t%128] = lo;
+        if (t < 128) dst.scale[t] = factor;
+    }
+};
+
 // Four rows halve activation reads per row but use 64 VGPRs for q alone.
+template<bool Cross>
 __global__ void __launch_bounds__(256)
 bulk_down(const Words* __restrict__ bank, const unsigned char* __restrict__ raw, const unsigned* __restrict__ tiles,
           const int* __restrict__ counts, const int* __restrict__ order, const Packed* __restrict__ packed,
@@ -207,6 +235,10 @@ bulk_down(const Words* __restrict__ bank, const unsigned char* __restrict__ raw,
 
     int slot[bundle];
     bulk_slots(list, 0, live, slot);
+    static_assert(bundle == 2 && blocks == 128);
+    __shared__ DownTransfer::Panel panel[Cross ? bundle : 1];
+    DownTransfer next;
+    if constexpr (Cross) next.fetch(x[slot[0]], threadIdx.x);
     // A mask record covers two rows; its escape stays independent.
     WavePlanes<false> planes[R/2];
 #pragma unroll
@@ -216,6 +248,11 @@ bulk_down(const Words* __restrict__ bank, const unsigned char* __restrict__ raw,
     for (int j = 0; j < J; ++j)
 #pragma unroll
         for (int r = 0; r < R; ++r) w[j][r] = bank[base + j*lanes + r*blocks];
+    if constexpr (Cross) {
+        __builtin_amdgcn_sched_barrier(0);
+        next.stage(panel[0], threadIdx.x);
+        __builtin_amdgcn_sched_barrier(0);
+    }
     float scale[J][R];
 #pragma unroll
     for (int m = 0; m < R/2; ++m) {
@@ -234,9 +271,25 @@ bulk_down(const Words* __restrict__ bank, const unsigned char* __restrict__ raw,
         int ahead[bundle];
         bulk_slots(list, p + bundle, live, ahead);
         float v[bulk_values] = {};
+        if constexpr (Cross) {
+            // Ping-pong: the barrier publishes this pick and retires all
+            // reads of the other panel. Issue the next VMEM before the
+            // current dot; only the panel being filled needs a write.
 #pragma unroll
-        for (int i = 0; i < bundle; ++i)
-            if (p + i < live) bulk_pick<lanes>(x[slot[i]], lane, q, scale, v + R*i);
+            for (int i = 0; i < bundle; ++i) {
+                if (i && p+i >= live) break;
+                __syncthreads();
+                const bool more = p+i+1 < live;
+                if (more) next.fetch(x[i == 0 ? slot[1] : ahead[0]], threadIdx.x);
+                __builtin_amdgcn_sched_barrier(0);
+                bulk_pick<lanes, true>(panel[i], lane, q, scale, v + R*i);
+                if (more) next.stage(panel[1-i], threadIdx.x);
+            }
+        } else {
+#pragma unroll
+            for (int i = 0; i < bundle; ++i)
+                if (p + i < live) bulk_pick<lanes>(x[slot[i]], lane, q, scale, v + R*i);
+        }
         const float out = bulk_scatter<lanes, bulk_values>(v, lane);
         // Lane 8*k owns row k%R of pick k/R.
         const int k = lane/8;

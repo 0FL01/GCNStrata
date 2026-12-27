@@ -96,19 +96,21 @@ struct Run {
     const int* ids; // sets x cap x picks, distinct per token
     // 0 raw, 1 compact Down, 2 compact Up and Down. Single rows move to new experts every call.
     void operator()(int mode, int n, int set) const {
-        const MxBank& u = mode == 2 ? up.planes : up.flat;
+        const MxBank& u = mode >= 2 ? up.planes : up.flat;
         const MxBank& d = mode ? down.planes : down.flat;
         const int* src = ids + size_t(set%sets)*cap*picks;
         if (n < 64) return project_pair(u, d, src, b->z, b->packed, b->h, b->rows, n, nullptr);
         HIP_OK(hipMemcpyAsync(b->ids, src, n*picks*sizeof(int), hipMemcpyDeviceToDevice, nullptr));
-        mx_batch_pair(u, d, *b, n, nullptr);
+        mx_batch_pair(u, d, *b, n, nullptr, mode != 3 && crosspp_enabled());
     }
 };
 
 void bits(const Run& run) {
     for (int n : {1, 2, 3, 7, 63, 64, 65, 130, 255, 256}) {
         std::vector<float> want, got;
-        for (int mode = 0; mode < 3; ++mode) {
+        // Mode 3 checks the stock grouped planes in the same process.
+        const int modes = crosspp_enabled() && n >= 64 ? 4 : 3;
+        for (int mode = 0; mode < modes; ++mode) {
             HIP_OK(hipMemset(run.b->h, 0xff, sizeof(run.b->h)));
             HIP_OK(hipMemset(run.b->rows, 0xff, sizeof(run.b->rows)));
             run(mode, n, n == cap ? 0 : n);
@@ -155,6 +157,7 @@ void cost(const Run& run) {
 } // namespace
 
 int main() try {
+    std::printf("grouped Down crosspp=%d\n", int(crosspp_enabled()));
     { Pair bad; bad.build<false>(813, 1322, 120, true); }
     Pair up, down;
     // Escape rates of the H5 banks; the rest of the exponents are synthetic.
