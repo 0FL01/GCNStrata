@@ -67,6 +67,7 @@ struct Session : CommittedState, SpeculativeSlots {
     std::unique_ptr<SplitHead> split;
     std::unique_ptr<DraftHead> draft_head;
     std::unique_ptr<Lookahead> draft;
+    std::unique_ptr<DenseStandby> standby;
     Baton baton; // queues of the verified token, opened after every stream exists
     std::unique_ptr<ColdHead> cold; // borrows split
     bool defer=false;               // the current command uses the deferred policy
@@ -135,6 +136,12 @@ struct Session : CommittedState, SpeculativeSlots {
                 streams[d]={stages[d]->stream,stages[d]->fork->stream,split->part[d].stream,draft_head->part[d].stream};
             baton.open(streams);
         }
+        if (const char* flag=std::getenv("NEMO_D19_DENSE"); flag && std::string_view(flag)=="1") {
+            if (!overlap || !baton.on || !stages[0]->fuse)
+                throw std::runtime_error("D19 dense needs masked MI50 Pipe3 with Engram");
+            standby=std::make_unique<DenseStandby>();
+            standby->open(stages[0]->global,stages[1]->global,stages[1]->stream);
+        }
         if (overlap) cold=std::make_unique<ColdHead>(*stages[ColdHead::owner],*split);
         if(profile!=Profile::Off) configure_depth(m.think);
         if (!split) {
@@ -167,6 +174,7 @@ struct Session : CommittedState, SpeculativeSlots {
             cold->report();
             std::cerr<<"pipe3 masked_restart="<<int(draft_head->used_joined)<<'\n';
         }
+        if (standby) std::cerr<<"d19 dense calls="<<standby->calls<<'\n';
     }
     // Copy drafts at long context: the most recent continuation of the last
     // 12 tokens (context + id + B's draft) replaces the steady chained MTP
