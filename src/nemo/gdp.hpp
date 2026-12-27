@@ -264,12 +264,27 @@ struct GDP {
         scratch = l.workspace(tile_rows * (2 * channels + heads + steps * heads + nv));
     }
 
-    void run(const float* x, float* y, int /*pos*/, hipStream_t s) {
+    static constexpr int headstart=6144;
+    int stagger() const {
+        static const int rows=[] {
+            auto* p=std::getenv("NEMO_D19_SKEW");
+            if (!p) return 0;
+            if (std::string_view(p)=="1") return headstart;
+            if (std::string_view(p)=="2") return gdp_detail::integer_rows;
+            throw std::runtime_error("invalid GDP skew");
+        }();
+        return rows;
+    }
+    template<int start=0>
+    void issue(const float* x, hipStream_t s, int rows) {
         using namespace gdp_detail;
-        auto kernel=(q8i::d19_digits&1) ? project<true> : project<false>;
-        kernel<<<integer_rows / q8i::fused_rows, 512, 0, s>>>(
-            wq, wk, wv, wd, wb, wg, x,
-            qkv, decay, beta, gate);
+        auto kernel=(q8i::d19_digits&1) ? project<true,start> : project<false,start>;
+        kernel<<<rows / q8i::fused_rows, 512, 0, s>>>(
+            wq, wk, wv, wd, wb, wg, x, qkv, decay, beta, gate);
+    }
+    void run(const float* x, float* y, int /*pos*/, hipStream_t s,int done=0) {
+        if (!done) issue(x,s,gdp_detail::integer_rows);
+        else if (done==headstart) issue<headstart>(x,s,gdp_detail::integer_rows-headstart);
         advance<false>(y, s, nullptr);
     }
 

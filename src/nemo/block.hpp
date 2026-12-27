@@ -132,6 +132,10 @@ struct Block {
     void step(float* r, int pos, hipStream_t s, Fork* fork, Pending& p) {
         if (mixer) {
             pending_norm(r,p,mixer->read,mixer->gain,x,moe?sc_read:nullptr,moe?sc_gain:nullptr,shortcut,s);
+            // Delay the side stream by useful main-stream work rather than
+            // timers or CU masks. The two projection grids have disjoint rows.
+            const int stagger=gdp && moe ? gdp->stagger() : 0;
+            if (stagger) gdp->issue(x,s,stagger);
             const bool early=front && pos>=dsa_detail::top;
             if (moe) {
                 HIP_OK(hipGetLastError());
@@ -147,7 +151,7 @@ struct Block {
                 HIP_OK(hipGetLastError());
                 HIP_OK(hipEventRecord(fork->done,fork->stream));
             }
-            if (gdp) gdp->run(x,y,pos,s);
+            if (gdp) gdp->run(x,y,pos,s,stagger);
             else if (early) dsa->run_front(x,y,pos,*front,s);
             else dsa->run(x,y,pos,s);
             HIP_OK(hipGetLastError());
