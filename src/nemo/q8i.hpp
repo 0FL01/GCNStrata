@@ -139,7 +139,15 @@ __device__ __forceinline__ void panel_rows(const I* __restrict__ w, const F* __r
 #pragma unroll 4
     for (int k = L; k < K; k += P) {
         const int j = r * K + k;
-        const I lo = w[j], hi = w[j + S];
+        // Singleton fused GDP streams each code vector once. Keep the
+        // input and scale planes cacheable for their ordinary reuse.
+        I lo, hi;
+        if constexpr (Packed) {
+            lo = __builtin_nontemporal_load(w + j);
+            hi = __builtin_nontemporal_load(w + j + S);
+        } else {
+            lo = w[j]; hi = w[j + S];
+        }
         const float dw = __half2float(reinterpret_cast<const __half*>(w + 2 * S)[j]);
 #pragma unroll
         for (int t = 0; t < T; ++t) {
