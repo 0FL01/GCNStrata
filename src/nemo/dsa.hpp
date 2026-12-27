@@ -886,13 +886,13 @@ struct BasicDSA {
             static const bool stripe=std::getenv("NEMO_D19_STRIPE");
             if (stripe && selected && mi50_plan()) {
                 single_attend::launch<compressed>(query,cache,selected,parts,dst,s,size);
-                continue;
+            } else {
+                if (selected)
+                    attend_mqa<compressed><<<dim3(heads/4,tiles,size),64,0,s>>>(query, cache, selected, parts);
+                else
+                    attend<true,compressed><<<dim3(heads,size,tiles),64,0,s>>>(query, cache, count, parts, dst);
+                if (tiles > 1) merge<<<dim3(heads,size),256,0,s>>>(parts, tiles, dst, count);
             }
-            if (selected)
-                attend_mqa<compressed><<<dim3(heads/4,tiles,size),64,0,s>>>(query, cache, selected, parts);
-            else
-                attend<true,compressed><<<dim3(heads,size,tiles),64,0,s>>>(query, cache, count, parts, dst);
-            if (tiles > 1) merge<<<dim3(heads,size),256,0,s>>>(parts, tiles, dst, count);
             r += size;
         }
     }
