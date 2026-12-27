@@ -39,7 +39,10 @@ struct Tail {
     static_assert(width==3072 && wide==9216);
     float *scales, *predictor, *scores;
 
-    explicit Tail(Layer& global) {
+    std::array<Seam,8> seams{};
+    bool fused=false;
+
+    Tail(Layer& global,const std::vector<std::unique_ptr<Block>>& blocks,float* r) {
         // The pinned safetensors image precedes the raw [projection, direction, bias].
         // Only step_scale[8,3] is needed from the bridge (header + gate precede it).
         constexpr size_t bridge=9492944, count=2*wide+1;
@@ -50,15 +53,34 @@ struct Tail {
         scores=global.alloc(3*tile_rows);
         HIP_OK(hipMemcpy(scales,nemo_loop_data+368+wide*sizeof(float),8*3*sizeof(float),hipMemcpyHostToDevice));
         HIP_OK(hipMemcpy(predictor,nemo_loop_data+bridge,count*sizeof(float),hipMemcpyHostToDevice));
+        const char* mode=std::getenv("NEMO_D19_SEAM");
+        if (!mode || std::string_view(mode)=="0") return;
+        if (std::string_view(mode)!="1") throw std::runtime_error("invalid NEMO_D19_SEAM");
+        // Stage owns one fixed residual buffer. Prepare in exactly the same
+        // order as the adapter's eight triples, before any stream uses it.
+        auto* tmp=static_cast<Seam*>(global.reserve(sizeof(Seam)*seams.size()));
+        size_t sub=0;
+        for (const auto& b:blocks) if (b->idx>=first) {
+            for (const auto* m:{b->mixer.get(),b->ffn.get()}) if (m) {
+                if (sub>=seams.size()) throw std::runtime_error("extra Lite seam");
+                prepare_seam<<<1,64>>>(tmp+sub,r,m->write,m->retain,scales+3*sub);
+                HIP_OK(hipGetLastError());
+                ++sub;
+            }
+        }
+        if (sub!=seams.size()) throw std::runtime_error("missing Lite seam");
+        HIP_OK(hipMemcpy(seams.data(),tmp,sizeof(Seam)*sub,hipMemcpyDeviceToHost));
+        fused=true;
     }
     void run(std::vector<std::unique_ptr<Block>>& blocks,float* r,int pos,int n,hipStream_t s,Fork* fork) {
         hyperloop::amplitude<<<3*n,256,0,s>>>(r,predictor,scores);
         hyperloop::inject<<<dim3(wide/256,n),256,0,s>>>(r,predictor,scores);
-        // Explicit scaled residual before each subsequent norm, even on single rows.
+        // Each update still materializes all three streams before the next norm.
         int sub=0;
         for(int i=first-architecture::cuts[3];i<int(blocks.size());++i) {
             auto& b=*blocks[i];
-            b.run(r,pos,n,s,n==1?fork:nullptr,nullptr,scales+3*sub);
+            b.run(r,pos,n,s,n==1?fork:nullptr,nullptr,scales+3*sub,
+                  fused && n==1 ? seams.data()+sub : nullptr);
             sub+=int(bool(b.mixer))+int(bool(b.ffn));
         }
         HIP_OK(hipGetLastError());

@@ -568,9 +568,10 @@ struct Dense {
         q8_batch(down, batch_h, y, dense, embed, n, s);
     }
 
-    void run(const float* normalized_ffn, float* y, hipStream_t s) {
+    void run(const float* normalized_ffn, float* y, hipStream_t s, const Seam* seam=nullptr) {
         using namespace moe_detail;
         activated_up(up, normalized_ffn, h, embed, dense, s);
+        if (seam) return seam->project<dense/32>(down,h,s);
         q8(down, h, y, dense, embed, s);
     }
 };

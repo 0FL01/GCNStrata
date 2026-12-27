@@ -253,6 +253,44 @@ __global__ void raw_g32(const QBlock* w, const float* x, float* y, int blocks, i
     if (!lane) y[row] = acc;
 }
 
+// y still holds raw_g32's reference. Compare the three residual streams,
+// including the unit-scale bypass and a second update after the MoE join.
+template<int K>
+void probe_seam(const void* w,const float* x,float* y) {
+    constexpr int size=nemo::wide;
+    std::vector<float> a(size), b(size);
+    std::mt19937 rng(38);
+    for (float& v:a) v=(int(rng()>>8)-8388608)/3700001.f;
+    const float gates[]={0.23f,-2.f,1.8f,-0.73f,4.f,0.3f,1.f,1.13f,0.83f};
+    auto ref=device<float>(size), got=device<float>(size), g=device<float>(9);
+    HIP_OK(hipMemcpy(ref.get(),a.data(),size*sizeof(float),hipMemcpyHostToDevice));
+    HIP_OK(hipMemcpy(got.get(),a.data(),size*sizeof(float),hipMemcpyHostToDevice));
+    HIP_OK(hipMemcpy(g.get(),gates,sizeof(gates),hipMemcpyHostToDevice));
+    auto tmp=device<nemo::Seam>(1);
+    nemo::prepare_seam<<<1,64>>>(tmp.get(),got.get(),g.get(),g.get()+3,g.get()+6);
+    HIP_OK(hipGetLastError());
+    nemo::Seam seam;
+    HIP_OK(hipMemcpy(&seam,tmp.get(),sizeof(seam),hipMemcpyDeviceToHost));
+    auto compare=[&](const char* name) {
+        nemo::scaled_update<<<dim3(12,1),256>>>(ref.get(),y,g.get(),g.get()+3,g.get()+6);
+        HIP_OK(hipGetLastError());
+        HIP_OK(hipMemcpy(a.data(),ref.get(),size*sizeof(float),hipMemcpyDeviceToHost));
+        HIP_OK(hipMemcpy(b.data(),got.get(),size*sizeof(float),hipMemcpyDeviceToHost));
+        if (std::memcmp(a.data(),b.data(),size*sizeof(float)))
+            throw std::runtime_error(std::string(name)+" seam mismatch K="+std::to_string(K));
+    };
+    seam.project<K>(w,x,nullptr);
+    HIP_OK(hipGetLastError());
+    compare("projection");
+    if constexpr (K==128) {
+        nemo::scaled_route<<<12,256>>>(seam,y,x);
+        HIP_OK(hipGetLastError());
+        nemo::moe_detail::add_route<<<12,256>>>(x,y);
+        HIP_OK(hipGetLastError());
+        compare("route");
+    }
+}
+
 enum class Path { Regular, Head, GDP, GDPOutput };
 void probe(int in, int out, int limit = 256, Path path = Path::Regular) {
     using namespace nemo::gdp_detail;
@@ -298,6 +336,11 @@ void probe(int in, int out, int limit = 256, Path path = Path::Regular) {
         HIP_OK(hipMemcpy(w.get(), converted.data(), bytes, hipMemcpyHostToDevice));
     }
 
+    if (out==3072) {
+        if (path==Path::GDPOutput) probe_seam<48>(w.get(),x.get(),y.get());
+        if (in==4096) probe_seam<128>(w.get(),x.get(),y.get());
+        if (in==12288) probe_seam<384>(w.get(),x.get(),y.get());
+    }
     for (int n : {1,2,7,8,9,127,128,129,256}) {
         if (n > limit) break;
         // Poison live output and a spare token tile to catch missed and excess stores.

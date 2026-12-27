@@ -118,9 +118,9 @@ __device__ __forceinline__ float update(I lo, I hi, float dw, I a0, I a1, float 
 
 // G32 projection with in-kernel activation encoding into LDS. T tokens per
 // CTA, 2*W rows per CTA (W waves, two 32-lane row groups per wave).
-template<int T, int K, int W, bool Packed=false>
+template<int T, int K, int W, bool Packed=false, bool Local=false>
 __device__ __forceinline__ void panel_rows(const I* __restrict__ w, const F* __restrict__ x, float* __restrict__ y, int M, int n, int base) {
-    static_assert(!Packed || T == 1);
+    static_assert(!(Packed || Local) || T == 1);
     constexpr int P = 32, B = K * T;
     __shared__ I a[2 * B];
     __shared__ float sc[B];
@@ -150,7 +150,7 @@ __device__ __forceinline__ void panel_rows(const I* __restrict__ w, const F* __r
 #pragma unroll
     for (int t = 0; t < T; ++t) {
         z[t] = leader_sum<Packed>(z[t]);
-        if (!L && token + t < n) y[(token + t) * M + r] = z[t];
+        if (!L && token + t < n) y[Local ? tid / P : (token + t) * M + r] = z[t];
     }
 }
 
@@ -168,9 +168,8 @@ panel(const I* w, const F* x, float* y, int M, int n) {
 struct Plain {
     __device__ static float out(float v) { return v; }
 };
-template<int K, int W, int P, class Op = Plain>
-__global__ void __launch_bounds__(64 * W)
-prefetch(const I* __restrict__ w, const F* __restrict__ x, float* __restrict__ y, int M) {
+template<int K, int W, int P, class Op = Plain, bool Local=false>
+__device__ __forceinline__ void prefetch_rows(const I* __restrict__ w, const F* __restrict__ x, float* __restrict__ y, int M) {
     constexpr int N = 64 * W, H = (8 * K + N - 1) / N;
     __shared__ I a[2 * K];
     __shared__ float sc[K];
@@ -208,7 +207,12 @@ prefetch(const I* __restrict__ w, const F* __restrict__ x, float* __restrict__ y
         }
     }
     z = leader_sum<true>(z);
-    if (!l) y[row] = Op::out(z);
+    if (!l) y[Local ? id / 32 : row] = Op::out(z);
+}
+template<int K, int W, int P, class Op = Plain>
+__global__ void __launch_bounds__(64 * W)
+prefetch(const I* __restrict__ w, const F* __restrict__ x, float* __restrict__ y, int M) {
+    prefetch_rows<K,W,P,Op>(w,x,y,M);
 }
 template<int K, int W, int P, class Op = Plain>
 void launch_prefetch(const void* w, const float* x, float* y, int out, hipStream_t s) {

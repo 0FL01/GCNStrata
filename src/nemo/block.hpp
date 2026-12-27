@@ -73,6 +73,7 @@ struct Residual {
     }
 };
 
+#include "seam.hpp"
 #include "gdp.hpp"
 #include "dsa.hpp"
 #include "moe.hpp"
@@ -162,14 +163,23 @@ struct Block {
             p={y,routed,ffn->write,ffn->retain};
         }
     }
-    void run(float* r, int pos, int n, hipStream_t s, Fork* fork, Pending* p=nullptr, const float* scale=nullptr) {
+    void run(float* r, int pos, int n, hipStream_t s, Fork* fork, Pending* p=nullptr, const float* scale=nullptr,
+             const Seam* seam=nullptr) {
         if (p && n==1) return step(r,pos,s,fork,*p);
+        // Only Tail supplies seams, for a single row with a live fork.
+        const bool early=seam && front && pos>=dsa_detail::top;
         const bool dual = bool(moe);
         if (dual) wide_norm<true><<<n,256,0,s>>>(r,mixer->read,mixer->gain,x,sc_read,sc_gain,shortcut);
         if (moe && fork) {
             HIP_OK(hipGetLastError());
             HIP_OK(hipEventRecord(fork->ready,s));
             HIP_OK(hipStreamWaitEvent(fork->stream,fork->ready,0));
+            if (early) {
+                ++early_runs;
+                dsa->branch(x,pos,fork->stream);
+                HIP_OK(hipGetLastError());
+                HIP_OK(hipEventRecord(front->cached,fork->stream));
+            }
             moe->route(shortcut,fork->stream);
             HIP_OK(hipGetLastError());
             HIP_OK(hipEventRecord(fork->done,fork->stream));
@@ -177,24 +187,29 @@ struct Block {
         if (mixer) {
             if (!dual) mixer->input(r,x,s,n);
             if (n==1) {
-                if (gdp) gdp->run(x,y,pos,s);
-                else dsa->run(x,y,pos,s);
+                if (gdp) gdp->run(x,y,pos,s,seam);
+                else if (early) dsa->run_front(x,y,pos,*front,s,seam);
+                else dsa->run(x,y,pos,s,seam);
             } else if (gdp) gdp->batch(x,y,pos,n,s);
             else dsa->batch(x,y,pos,n,s);
             HIP_OK(hipGetLastError());
-            mixer->add(r,y,s,n,scale);
+            if (!seam) mixer->add(r,y,s,n,scale);
+            if (seam) ++seam;
             if(scale) scale+=3;
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"mix",idx,r+t*wide,wide,s);
         }
         if (ffn) {
             ffn->input(r,x,s,n);
             if (n==1) {
-                if (dense) dense->run(x,y,s);
-                else moe->finish(x,y,s,fork->done);
+                if (dense) dense->run(x,y,s,seam);
+                else {
+                    moe->finish(x,y,s,fork->done,!seam);
+                    if (seam) scaled_route<<<width/256,256,0,s>>>(*seam,y,moe->routed);
+                }
             } else if (dense) dense->batch(x,y,n,s);
             else moe->batch(shortcut,x,y,n,s);
             HIP_OK(hipGetLastError());
-            ffn->add(r,y,s,n,scale);
+            if (!seam) ffn->add(r,y,s,n,scale);
         }
         if (trace) for (int t=0;t<n;++t) dump(pos+t,"b",idx,r+t*wide,wide,s);
     }
