@@ -27,6 +27,35 @@ int main() {
         std::sort(c.begin(),c.end());
         for (int i=0;i<n;++i) assert(c[i]==i);
     }
+    // D19 physical views: original draft/full untouched, target rows scored
+    // exactly once, restart Q2 still pair-aligned even at an odd hot split.
+    std::vector<uint8_t> ascii(n);
+    for (int i=0;i<n;++i) ascii[i]=i%3!=0;
+    for (int receivers:{3,4}) {
+        auto hot=shortlist(ascii,receivers==3 ? 67584 : 98304);
+        assert(hot.back()<3*rows && hot.back()>int(hot.size()));
+        if (receivers==3) hot.back()=2*rows+1; // one Q2 row
+        const int shard=int(hot.size())/receivers;
+        auto banks=packs;
+        auto cold=splice(n,hot,receivers,banks);
+        assert(cold.size()+hot.size()==n && cold.size()%2048==0);
+        for (int d=0;d<4;++d) {
+            auto& v=banks[d].tokens;
+            assert(v.size()%2==0 && banks[d].spill==packs[d].spill);
+            assert(std::equal(packs[d].tokens.begin(),packs[d].tokens.end(),v.begin()));
+            auto tail=v.end()-(d<receivers ? shard : 0);
+            if (d<receivers) assert(std::equal(tail,v.end(),hot.begin()+d*shard));
+            if (d==3) {
+                assert(std::equal(cold.begin(),cold.end(),v.begin()+banks[d].spill));
+                std::vector<int> q(tail-rows,tail);
+                std::sort(q.begin(),q.end());
+                for (int i=0;i<rows;++i) assert(q[i]==2*rows+i);
+            }
+        }
+        cold.insert(cold.end(),hot.begin(),hot.end());
+        std::sort(cold.begin(),cold.end());
+        for (int i=0;i<n;++i) assert(cold[i]==i);
+    }
     std::vector<int> got;
     int spills=0;
     for(int i=0;i<4;++i) {

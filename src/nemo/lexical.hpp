@@ -7,13 +7,13 @@
 #include <vector>
 
 namespace nemo::lexical {
-// No new vocabulary heuristic: keep the original ASCII-priority half.
-inline std::vector<int> shortlist(const std::vector<uint8_t>& ascii) {
+// Draft uses the original half. A shorter target prefix uses the same key.
+inline std::vector<int> shortlist(const std::vector<uint8_t>& ascii, int count=0) {
     std::vector<int> ids(ascii.size());
     std::iota(ids.begin(),ids.end(),0);
     auto key=[&](int i){ return ascii[i] ? int64_t(i) : int64_t(i)*8; };
     std::stable_sort(ids.begin(),ids.end(),[&](int a,int b){ return key(a)<key(b); });
-    ids.resize(ids.size()/2);
+    ids.resize(count ? count : ids.size()/2);
     std::sort(ids.begin(),ids.end());
     return ids;
 }
@@ -72,6 +72,32 @@ inline std::vector<int> place_cold(int n,const std::vector<int>& ids,Bank& bank)
     for (int id=2*rows;id<3*rows;++id) if (hot[id]) v.push_back(id);
     // Rotate one row if needed to align the Q8 restart view to a pair.
     if (v.size()%2) v.push_back(v[v.size()-rows]);
+    return cold;
+}
+// D19: keep all original draft and full-quarter offsets. Append one compact
+// target shard on each receiver. GPU 3 starts cold at the existing Q3 view,
+// then reads missing Q0/Q1/Q2; finish Q2 for the contiguous restart replica.
+inline std::vector<int> splice(int n,const std::vector<int>& hot,int receivers,std::array<Bank,4>& banks) {
+    if (receivers!=3 && receivers!=4) throw std::runtime_error("invalid target receivers");
+    const int rows=n/4, shard=int(hot.size())/receivers;
+    if (!shard || shard%2048 || shard>rows/2 || int(hot.size())!=receivers*shard ||
+        hot.front()<0 || hot.back()>=3*rows || !std::is_sorted(hot.begin(),hot.end()) ||
+        std::adjacent_find(hot.begin(),hot.end())!=hot.end())
+        throw std::runtime_error("unsupported target splice");
+    for (int d=0;d<3;++d) {
+        auto first=hot.begin()+d*shard;
+        auto& v=banks[d].tokens;
+        v.insert(v.end(),first,first+shard);
+    }
+    auto& b=banks.back();
+    auto& v=b.tokens;
+    std::vector<bool> early(3*rows);
+    for (int id:hot) early[id]=true;
+    for (int id=0;id<3*rows;++id) if (!early[id]) v.push_back(id);
+    std::vector<int> cold(v.begin()+b.spill,v.end());
+    for (int id:hot) if (id>=2*rows) v.push_back(id);
+    if (v.size()%2) v.push_back(v[v.size()-rows]);
+    if (receivers==4) v.insert(v.end(),hot.end()-shard,hot.end());
     return cold;
 }
 // Each sorted shard returns its local winner and optionally runner-up.

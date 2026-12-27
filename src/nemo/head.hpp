@@ -32,9 +32,10 @@ struct SplitHead {
         void* w=nullptr;
         float *input=nullptr,*scores=nullptr;
         top_detail::Best* picks=nullptr;
-        lex_detail::View full, hot;
+        lex_detail::View full, hot, early;
     } part[4];
-    std::vector<int> draft_order, cold_order;
+    std::vector<int> draft_order, cold_order, early_order;
+    int receivers=4;
     lex_detail::View cold, restart2; // optional overlapping GPU 3 views
     float* pinned=nullptr;
     top_detail::Best* best=nullptr;
@@ -52,7 +53,16 @@ struct SplitHead {
             if (model.ascii_tokens().size()!=size_t(vocab)) throw std::runtime_error("missing token table");
             const auto ids=lexical::shortlist(model.ascii_tokens());
             banks=lexical::plan(vocab,ids);
-            if (overlap) cold_order=lexical::place_cold(vocab,ids,banks.back());
+            if (overlap) {
+                const char* mode=std::getenv("NEMO_D19_SPLICE");
+                if (mode && std::strcmp(mode,"1")==0) {
+                    const char* size=std::getenv("NEMO_D19_HOT_K");
+                    receivers=size && std::strcmp(size,"96")==0 ? 4 : 3;
+                    early_order=lexical::shortlist(model.ascii_tokens(),receivers==4 ? 98304 : 67584);
+                    cold_order=lexical::splice(vocab,early_order,receivers,banks);
+                    std::cerr<<"mi50 splice hot="<<early_order.size()<<" receivers="<<receivers<<'\n';
+                } else cold_order=lexical::place_cold(vocab,ids,banks.back());
+            }
         }
         for (int d=0;d<4;++d) {
             stages[d]->select();
@@ -93,9 +103,11 @@ struct SplitHead {
                 };
                 p.hot=view(0);
                 p.full=view(bank.spill,d);
+                const int tail=int(bank.tokens.size())-(d<receivers ? int(early_order.size())/receivers : 0);
+                if (d<receivers && !early_order.empty()) p.early=view(tail);
                 if (d==3 && !cold_order.empty()) {
-                    cold=view(rows/2);
-                    restart2=view(int(bank.tokens.size())-rows,2);
+                    cold=view(early_order.empty() ? rows/2 : bank.spill);
+                    restart2=view(tail-rows,2);
                     std::cerr<<"mi50 deferred head rows="<<cold_order.size()<<" bytes="
                              <<total-(2*rows+bank.spill)*stride+rows*sizeof(uint16_t)<<'\n';
                 }
@@ -165,7 +177,7 @@ struct SplitHead {
     // Cache the scalar, never the scratch: sampling can reuse it immediately.
     top_detail::Best* margin_host=nullptr;
     double margin=-1;
-    bool partial=false; // only the hot half is scored, in lexical order (ColdHead)
+    bool partial=false; // only the hot subset is scored, in lexical order (ColdHead)
     template<int K> int measure(top_detail::Best* host) {
         static_assert(K>=2 && K<=topk_detail::keep);
         constexpr int tiles=rows/topk_detail::tile, stride=tiles*(K+1);

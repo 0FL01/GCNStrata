@@ -16,26 +16,29 @@
 struct ColdHead {
     using Best=top_detail::Best;
     static constexpr int owner=3, keep=topk_detail::keep;
-    static constexpr int hot=SplitHead::rows/2, rows=vocab/2;
-    // Half the rows per shard in tiles of half the size: same receipt, same
-    // odds of a crowded tile as the full projection.
-    static constexpr int hot_tile=topk_detail::tile/2, count=hot/hot_tile*keep;
-    static constexpr int entries=rows/topk_detail::tile*keep;
-    static_assert(count==topk_detail::candidates/4 && hot%(4*hot_tile)==0);
+    // D19 66K leaves GPU 3 off the provisional path. Start its longer cold read
+    // directly behind the same hidden-row event, not behind a hot receipt.
+    static constexpr int hot_tile=topk_detail::tile/2;
+    const std::vector<int>& order;
+    const int receivers, hot, rows, count, entries;
     static constexpr double min_p=.005;
 
     SplitHead& split;
     float* scores=nullptr;
     Best *picks=nullptr, *receipt=nullptr;
-    hipEvent_t received=nullptr; // GPU 3 delivered its hot shortlist
+    hipEvent_t received=nullptr; // GPU 3 consumed hidden (and delivered any hot shortlist)
     Best items[topk_detail::capacity];
     int n=0;
     long drawn=0, clear=0, merged=0, dense=0, rejected=0, repaired=0, waits=0;
     double wait_ms=0;
 
-    ColdHead(Stage& stage, SplitHead& target): split(target) {
-        if (int(split.draft_order.size())!=4*hot || int(split.cold_order.size())!=rows || stage.device!=owner)
-            throw std::runtime_error("deferred head needs the lexical half and GPU 3");
+    ColdHead(Stage& stage, SplitHead& target):
+        order(target.early_order.empty() ? target.draft_order : target.early_order),
+        receivers(target.receivers), hot(int(order.size())/receivers),
+        rows(vocab-int(order.size())), count(hot/hot_tile*keep), entries(rows/topk_detail::tile*keep), split(target) {
+        if (!hot || hot*receivers!=int(order.size()) || hot%(4*hot_tile) || count>topk_detail::candidates/4 ||
+            rows%(4*topk_detail::tile) || int(split.cold_order.size())!=rows || stage.device!=owner)
+            throw std::runtime_error("invalid deferred head geometry");
         stage.select();
         scores=stage.global.alloc(rows);
         picks=static_cast<Best*>(stage.global.reserve(entries*sizeof(Best)));
@@ -65,19 +68,24 @@ struct ColdHead {
             auto& p=split.part[d];
             baton.follow(3,p.stream);
             move_rows(p.input,hidden,width,hipMemcpyHostToDevice,p.stream);
-            p.hot.run(p.input,p.scores,hot,p.stream);
+            if (d==owner && receivers==3) {
+                HIP_OK(hipEventRecord(received,p.stream)); // release the shared baton row before return
+                split.cold.run(p.input,scores,rows,p.stream);
+            } else (p.early.q ? p.early : p.hot).run(p.input,p.scores,hot,p.stream);
             HIP_OK(hipGetLastError());
         };
+        // Queue the long cold read first when it has a dedicated receiver.
+        const std::array<int,4> devices=receivers==4 ? std::array<int,4>{0,1,2,3} : std::array<int,4>{3,0,1,2};
         bool all=true;
-        for (int d=0;d<4;++d) {
+        for (int d:devices) {
             if (baton.shard[d]) start(d);
             else all=false;
         }
         if (!all) {
             baton.settle(3);
-            for (int d=0;d<4;++d) if (!baton.shard[d]) start(d);
+            for (int d:devices) if (!baton.shard[d]) start(d);
         }
-        for (int d=0;d<4;++d) {
+        for (int d=0;d<receivers;++d) {
             HIP_OK(hipSetDevice(d));
             auto& p=split.part[d];
             Best* out=p.picks+SplitHead::rows/256+1;
@@ -85,11 +93,12 @@ struct ColdHead {
             HIP_OK(hipGetLastError());
             HIP_OK(hipMemcpyAsync(host+d*count,out,count*sizeof(Best),hipMemcpyDeviceToHost,p.stream));
         }
-        // Still on the owner. Its stream is not used again before certify,
-        // except to compact a crowded hot shard.
+        // With four receivers the owner also serves a hot shard and its retries.
         auto& p=split.part[owner];
-        HIP_OK(hipEventRecord(received,p.stream));
-        split.cold.run(p.input,scores,rows,p.stream);
+        if (receivers==4) {
+            HIP_OK(hipEventRecord(received,p.stream));
+            split.cold.run(p.input,scores,rows,p.stream);
+        } else HIP_OK(hipSetDevice(owner));
         topk_detail::shortlist<keep,false><<<rows/(4*topk_detail::tile),256,0,p.stream>>>(scores,picks,0);
         HIP_OK(hipGetLastError());
         HIP_OK(hipMemcpyAsync(receipt,picks,entries*sizeof(Best),hipMemcpyDeviceToHost,p.stream));
@@ -99,23 +108,23 @@ struct ColdHead {
             else HIP_OK(hipStreamSynchronize(split.part[d].stream));
         }
         const Best* top=host;
-        for (int i=0;i<4*count;i+=keep) {
+        for (int i=0;i<receivers*count;i+=keep) {
             if (host[i].id<0) return -1;
             if (host[i].score>top->score) top=host+i;
         }
-        return split.draft_order[top->id];
+        return order[top->id];
     }
-    // Draw from the hot half only. Negative: use the full projection.
+    // Draw from the hot subset only. Negative: use the full projection.
     int draw(Best* host, uint64_t seed) {
         float peak=host[0].score;
-        for (int i=0;i<4*count;i+=keep) peak=std::max(peak,host[i].score);
-        n=topk_detail::survivors(split.shards(),host,peak,std::log(min_p),items,hot);
-        for (int i=0;i<n;++i) items[i].id=split.draft_order[items[i].id];
+        for (int i=0;i<receivers*count;i+=keep) peak=std::max(peak,host[i].score);
+        n=topk_detail::survivors(split.shards(),host,peak,std::log(min_p),items,hot,receivers,count);
+        for (int i=0;i<n;++i) items[i].id=order[items[i].id];
         const int id=cold_draw::draw(items,n,seed);
         if (id>=0) ++drawn;
         return id;
     }
-    // Wait for the cold half. Negative: use the full projection.
+    // Wait for the cold subset. Negative: use the full projection.
     int certify(int id, uint64_t seed) {
         const auto t0=std::chrono::steady_clock::now();
         HIP_OK(hipSetDevice(owner));
