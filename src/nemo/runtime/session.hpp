@@ -36,6 +36,34 @@ inline Profile read_profile() {
 }
 namespace snapshot { std::string sha(const void*,size_t); }
 struct Session : CommittedState, SpeculativeSlots {
+    // State-test price experiment. No token IDs leave the engine.
+    const bool log18=state_test && std::getenv("D18_TRACE");
+    const int policy=state_test && std::getenv("D18_FRESH") ? std::atoi(std::getenv("D18_FRESH")) : 0;
+    const int copy_floor=state_test && std::getenv("D18_COPY") ? std::atoi(std::getenv("D18_COPY")) : long_gate;
+    struct Estimate { int first=-1, second=-1; float gap=-1; };
+    struct Price {
+        char kind='?'; int at=-1,copy=0,mask=0,full=0,dense=0,check=0,branch=0;
+        int winner=-1,target=-1,second=-1;
+        Estimate b,c; double sample=0,a0=0,a1=0,a2=0,a3=0,head=0,b0=0,b1=0,b2=0,bd=0,cd=0,c0=0,total=0,proj=0;
+        double u=0;
+    };
+    std::vector<Price> trace18;
+    Price last18;
+    void print18() {
+        // B is the verified token's fresh proposal, C is a chained proposal
+        // only if its immediate parent was accepted. Never score orphan C.
+        for (size_t j=0;j<trace18.size();++j) {
+            auto& t=trace18[j];
+            Price blank;
+            auto& prev=(j && t.at==trace18[j-1].at+1 && t.kind!='I')?trace18[j-1]:blank;
+            auto& prior=(j>=2 && prev.at==trace18[j-2].at+1 && prev.kind=='H')?trace18[j-2]:blank;
+            auto outcome=[&](Estimate e){return e.first<0 ? -1 : e.first==t.target ? 1 : e.second==t.target ? 2 : 0;};
+            std::fprintf(stderr,"D18 %d %c %d %d %d %d %d %d %d %.5f %d %.5f %d %.8f %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f\n",
+                t.at,t.kind,t.mask,t.full,t.dense,t.copy,t.check,t.branch,outcome(prev.b),prev.b.gap,
+                outcome(prior.c),prior.c.gap,t.target==t.winner,t.u,t.sample,t.a0,t.a1,t.a2,t.a3,t.head,
+                t.bd,t.b0,t.b1,t.b2,t.cd,t.c0,t.total,t.proj);
+        }
+    }
     // Immutable for the entire graph, including every RAM donor.
     const Profile profile=read_profile();
     std::string digest_recipe;
@@ -134,6 +162,7 @@ struct Session : CommittedState, SpeculativeSlots {
             (void)hipSetDevice(stage->device);
             (void)hipDeviceSynchronize();
         }
+        if(log18)print18();
         std::cerr<<"GD checks="<<checks<<" dis="<<dis<<" wins="<<wins<<" kept="<<kept<<" alt_ms="<<alt_t/std::max(1,wins)<<"\n";
         if (pinned) (void)hipHostFree(pinned);
         if (time_chain && rsn) std::cerr<<"pipe3 restart n="<<rsn<<" x: S0 "<<rs[0]/rsn<<" S1 "<<rs[1]/rsn<<" S2 "<<rs[2]/rsn<<" S3 "<<rs[3]/rsn<<" head "<<rs[4]/rsn<<" total "<<rs[5]/rsn<<'\n';
@@ -153,7 +182,7 @@ struct Session : CommittedState, SpeculativeSlots {
     }
     int ac_copy(int id,int next) {
         int n=int(tokens.size());
-        if (n<long_gate) return -1;
+        if (n<copy_floor || n<12) return -1;
         for (;ac_indexed<n;++ac_indexed)
             ac_last[ac_key(tokens.data()+ac_indexed-12)]=ac_indexed;
         int k[12];
@@ -285,7 +314,7 @@ struct Session : CommittedState, SpeculativeSlots {
         }
         if (tokens.size()<ids.size()) return false;
         if (semantic) semantic->sync(tokens);
-        if (pipe3 && tokens.size()>=long_gate) (void)ac_copy(-1,-1);
+        if (pipe3 && int(tokens.size())>=copy_floor) (void)ac_copy(-1,-1);
         save();
         return true;
     }
@@ -318,6 +347,7 @@ struct Session : CommittedState, SpeculativeSlots {
                 }
                 if (id>=0) return id;
             }
+            last18.dense=1;
             materialize();
         }
         return sample_cpu(scores,temp,p,k,seed,min_p);

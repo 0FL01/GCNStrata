@@ -259,7 +259,8 @@ void serve(Session& session) {
         }
         // H is the unit sampler plus two proposal-only lookahead seeds. They
         // are request-local, never restored or consumed by the target sampler.
-        const bool hints=cmd=="H" && session.stages[0]->graft;
+        const bool hr=cmd=="HR" && state_test && session.draft_head;
+        const bool hints=(hr || cmd=="H") && session.stages[0]->graft;
         if ((cmd=="S" || hints) && prompt_ready && !session.tokens.empty() && int(session.tokens.size())<session.ctx) {
             double temp=1,p=1,min_p=0; int k=0; uint64_t seed,b,c;
             const bool valid=hints ? number(in,seed) && number(in,b) && number(in,c) && end(in)
@@ -267,11 +268,18 @@ void serve(Session& session) {
                   (end(in) || (number(in,min_p) && end(in))) && min_p>=0 && min_p<=1 &&
                   std::isfinite(temp) && temp>=0 && p>0 && p<=1 && k>=0 && k<=vocab;
             if (valid) {
+                if(hr)min_p=.005;
+                if(session.draft_head)session.draft_head->forecast_rank=hr;
+                auto clock18=std::chrono::steady_clock::now();
+                session.last18={};
+                session.last18.winner=session.device_winner;
+                session.last18.u=sampling_detail::uniform(seed);
                 if (session.split) session.split->anticipate=temp==1 && p==1 && !k && !min_p;
                 int id=sharp.sample(session,temp,p,k,seed,min_p);
                 // Reply before decoding: the client handles the token while
                 // the GPUs advance (every sampled token is decoded, as before;
                 // the next command is read once decode returns).
+                session.last18.sample=std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-clock18).count();
                 session.observe(id);
                 std::cout<<"T "<<id;
                 if (report) std::cout<<" "<<(session.draft->attempts-attempts)<<" "<<(session.draft->accepted-accepted);

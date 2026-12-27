@@ -27,13 +27,21 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
     if (tentative>=0 && !std::exchange(observed,false)) draft->observe(hit);
     const int next=tentative2; // in flight at pos+1 (stage 0 done) when hit
     const bool recover=sibling>=0 && sibling==id && pos+2<ctx;
-    const bool check=check_next && pos>=long_gate;
-    const bool need_gap=pos+1>=long_gate;
+    const bool adaptive=policy==2 || policy==4;
+    const bool check=check_next && (adaptive || pos>=long_gate) && policy!=3;
+    const bool need_gap=adaptive || (pos+1>=long_gate && policy!=3);
+    const auto start18=std::chrono::steady_clock::now();
+    auto us=[&]{return std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-start18).count();};
+    Price& x=last18; x.at=pos;x.target=id;x.full=draft_head->foreign>0;
+    x.kind=hit?(next>=0?'H':'P'):(recover?'V':tentative<0?'I':'R');
+    auto finish18=[&]{x.total=us(); if(log18)trace18.push_back(x);};
+    auto estimate=[&](int t) {return Estimate{t,draft_head->pair?draft_head->runner:-1,draft_head->pair?draft_head->gap:-1.f};};
     resolve(pos,hit,recover);
     auto* host=ranked ? reinterpret_cast<top_detail::Best*>(cdf_host) : nullptr;
     int projected=-1;
     auto* graft=stages[0]->graft.get();
     const auto prefix=graft?committed_suffix():engram::Context{};
+    x.mask=graft && prefix.masked;
     auto run=[&](int d, int token, int position, bool spec, int second=-1, const unsigned char* staged=nullptr) {
         stages[d]->select();
         if (spec) stages[d]->speculate();
@@ -61,24 +69,30 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
         auto since=[&]{ return std::chrono::duration<double,std::milli>(Clock::now()-t0).count(); };
         double tb1=0,tb2=0,tc1=0,tc2=0,ta1=0,ta2=0;
         auto b_task=std::async(std::launch::async,[&] {
-            run(1,next,pos+1,true); tb1=since();
+            run(1,next,pos+1,true); tb1=since();x.b1=us();
             stages[2]->range(pos+1,slot_edge(1,pos+1),nullptr,0,split2(),true);
-            tb2=since();
+            tb2=since();x.b2=us();
         });
         auto c_task=std::async(std::launch::async,[&] {
             // Only the real pair at row pos-1 survives. The next cycle
             // writes row pos with the verified pair on either hit or miss.
-            int g=ac_copy(id,next);
+            int g=ac_copy(id,next);if(g>=0)x.copy=1;
             if (g<0 && semantic && !check) {
                 g=semantic->offer(tokens,id,next);
-                if (g>=0) ++semantic->steady;
+                if (g>=0) {++semantic->steady;x.copy=2;}
             }
             if (g<0) {
                 draft->step(previous,id,pos-1);
-                if(check){
+                if(check || policy==1){
                     ++checks;
+                    draft_head->pair=policy==1;
+                    auto sample0=us();
                     const int alt=draft->pick(pos-1);
-                    if(alt!=next){
+                    x.proj=us()-sample0; x.b=estimate(alt);
+                    draft_head->pair=false;
+                    x.check=alt==next?1:2;
+                    if(alt!=next && check && policy!=4){
+                        x.branch=1;
                         ++dis;
                         backup_primary(pos+1,true);
                         for(auto& b:stages[0]->blocks) if(b->gdp){
@@ -87,32 +101,32 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
                             u.ring_speculate(); // reserve remaining bank but read parent
                             u.read_history=u.history;u.read_matrix=u.matrix;
                         }
-                        tc1=since();
+                        tc1=since();x.cd=us();
                         auto path=prefix;
                         if (graft) graft->push(path,id); // sibling, not child of next
                         stages[0]->step(&alt,pos+1,1,nullptr,slot_edge(0,pos+2),true,0,nullptr,graft?&path:nullptr);
-                        stages[0]->settle(); tc2=since();sibling=alt;
+                        stages[0]->settle(); tc2=since();x.c0=us();sibling=alt;
                         return -1;
                     }
                 }
-                draft_head->pair=need_gap || hint_c>=0;
+                draft_head->pair=need_gap || hint_c>=0 || policy==1;
                 draft->chain(next,pos);
-                g=draft_head->forecast(draft->pick(pos),hint_c,false);
+                x.c=estimate(draft->pick(pos));g=draft_head->forecast(x.c.first,hint_c,false);
                 draft_head->pair=false;
                 do_check=need_gap && draft_head->gap<cutoff;
             } else {
                 ++copies;
                 draft->append(previous,&id,pos-1,1); // also fences the stream
             }
-            tc1=since();
-            run(0,g,pos+2,true,next); tc2=since();
+            tc1=since();x.cd=us();
+            run(0,g,pos+2,true,next); tc2=since();x.c0=us();
             return g;
         });
         std::exception_ptr failure;
         try {
             stages[2]->range(pos,nullptr,slot_edge(2,pos),split2(),int(stages[2]->blocks.size()),false);
-            run(3,id,pos,false); ta1=since();
-            projected=split->project_host(previous+width,host); ta2=since();
+            run(3,id,pos,false); ta1=since(); x.a3=us();
+            projected=split->project_host(previous+width,host); ta2=since(); x.head=us();
         } catch (...) { failure=std::current_exception(); }
         try { b_task.get(); } catch (...) { if (!failure) failure=std::current_exception(); }
         int g=-1;
@@ -120,6 +134,7 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
         if (failure) { discard(); std::rethrow_exception(failure); }
         tentative=next; tentative2=g;check_next=do_check;
         commit(&id,1,projected);
+        finish18();
         if (time_chain) { ++p3n; p3[0]+=ta1; p3[1]+=ta2; p3[2]+=tb1; p3[3]+=tb2; p3[4]+=tc1; p3[5]+=tc2; p3[6]+=since(); }
         return;
     }
@@ -130,7 +145,7 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
         draft->append(previous,&id,pos-1,1);
         stages[2]->range(pos,nullptr,slot_edge(2,pos),split2(),int(stages[2]->blocks.size()),false);
         run(3,id,pos,false);
-        commit(&id,1);
+        commit(&id,1);finish18();
         return;
     }
     if (!speculate) return forward(&id,1);
@@ -169,8 +184,9 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
             if (!overlap_reads && !wait([&]{return done>0;})) return;
             // Restart picks run on GPUs 0 and 3, off the target token's path.
             draft_head->restart=true;
-            draft_head->pair=hint_b>=0;
-            const int g=draft_head->forecast(draft->predict(previous,id,pos-1),hint_b,true);
+            draft_head->pair=hint_b>=0 || policy==1;
+            x.b=estimate(draft->predict(previous,id,pos-1));
+            const int g=draft_head->forecast(x.b.first,hint_b,true); x.bd=us();
             draft_head->pair=false;
             mark([&]{ b_guess=g; drafted=true; });
             const unsigned char* rows=nullptr;
@@ -183,6 +199,7 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
                 if (!wait([&]{return done>d;})) return;
                 if (d==2) stages[2]->range(pos+1,slot_edge(1,pos+1),nullptr,0,split2(),true);
                 else run(d,g,pos+1,true,-1,d?nullptr:rows);
+                (d==0?x.b0:d==1?x.b1:x.b2)=us();
                 mark([&]{ b_done=d+1; });
             }
         } catch (...) { mark([&]{ failed=true; }); throw; }
@@ -195,11 +212,11 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
             // Fresh B already wrote the committed MTP row. Only the
             // speculative C projection can be elided on restart.
             int g=semantic ? semantic->offer(tokens,id,b_guess) : -1;
-            if (g>=0) ++semantic->restart;
+            if (g>=0) {++semantic->restart;x.copy=2;}
             else {
                 draft->chain(b_guess,pos);
-                draft_head->pair=need_gap || hint_c>=0;
-                g=draft_head->forecast(draft->pick(pos),hint_c,false);
+                draft_head->pair=need_gap || hint_c>=0 || policy==1;
+                x.c=estimate(draft->pick(pos));g=draft_head->forecast(x.c.first,hint_c,false);
                 draft_head->pair=false;
                 do_check=need_gap && draft_head->gap<cutoff;
             }
@@ -209,7 +226,7 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
                 rows=fetch(pos+2,g);
                 if (!wait([&]{return b_done>0;})) return -1;
             }
-            run(0,g,pos+2,true,b_guess,rows);
+            x.cd=us();run(0,g,pos+2,true,b_guess,rows); x.c0=us();
             return g;
         } catch (...) { mark([&]{ failed=true; }); throw; }
     };
@@ -230,11 +247,11 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
                 mark([&]{a_read=true;});
                 run(0,id,pos,false,-1,rows);
             } else run(d,id,pos,false);
-            rt[d]=rms();
+            rt[d]=rms(); (d==0?x.a0:d==1?x.a1:d==2?x.a2:x.a3)=us();
             mark([&]{ done=d+1; });
         }
         projected=split->project_host(previous+width,host);
-        rt[4]=rms();
+        rt[4]=rms();x.head=us();
     } catch (...) { failure=std::current_exception(); mark([&]{ failed=true; }); }
     try { b_task.get(); } catch (...) { if (!failure) failure=std::current_exception(); }
     int g=-1;
@@ -244,5 +261,6 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
     if(recover)alt_t+=rms();
     tentative=b_guess; tentative2=g;check_next=do_check;
     commit(&id,1,projected);
+    finish18();
     if (time_chain) { rt[5]=rms(); ++rsn; for (int i=0;i<6;++i) rs[i]+=rt[i]; }
 }
