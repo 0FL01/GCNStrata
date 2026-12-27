@@ -253,6 +253,40 @@ __global__ void raw_g32(const QBlock* w, const float* x, float* y, int blocks, i
     if (!lane) y[row] = acc;
 }
 
+// Use the original GGUF dots, including the boundary between two swapped
+// restart views. Interleave both halves in the indexed destination space.
+void probe_xproj(const QBlock* w,const float* x,float* y,const float* expected) {
+    using namespace nemo::lex_detail;
+    constexpr int rows=65536, half_rows=rows/2, n=3072/8;
+    auto* q=reinterpret_cast<const Pair*>(w);
+    auto* d=scale_tail(q,rows,n);
+    auto* a=reinterpret_cast<const Inputs*>(x);
+    hipFuncAttributes attr{};
+    HIP_OK(hipFuncGetAttributes(&attr,reinterpret_cast<const void*>(xproj::project)));
+    std::printf("xproj: registers=%d private=%zu\n",attr.numRegs,size_t(attr.localSizeBytes));
+    if (attr.localSizeBytes) throw std::runtime_error("xproj uses private memory");
+    std::vector<uint16_t> dst(rows);
+    for (int i=0;i<rows;++i) dst[i]=2*(i%half_rows)+i/half_rows;
+    auto map=device<uint16_t>(rows);
+    HIP_OK(hipMemcpy(map.get(),dst.data(),rows*sizeof(uint16_t),hipMemcpyHostToDevice));
+    for (bool join:{false,true}) for (bool indexed:{false,true}) {
+        auto view=[&](int offset,int first) {
+            return View{q+(offset/2)*n,d+(offset/2)*(n/4),indexed ? map.get()+first : nullptr};
+        };
+        View left=view(join ? half_rows : 0,0), right=join ? view(0,half_rows) : View{};
+        HIP_OK(hipMemset(y,0xff,rows*sizeof(float)));
+        xproj::project<<<rows/xproj::tile,256>>>(left,right,a,y);
+        HIP_OK(hipGetLastError());
+        std::vector<float> got(rows);
+        HIP_OK(hipMemcpy(got.data(),y,rows*sizeof(float),hipMemcpyDeviceToHost));
+        for (int i=0;i<rows;++i) {
+            int src=join ? i^half_rows : i;
+            if (std::memcmp(&got[indexed ? dst[i] : i],expected+src,sizeof(float)))
+                throw std::runtime_error("xproj raw Q8 mismatch");
+        }
+    }
+}
+
 enum class Path { Regular, Head, GDP, GDPOutput };
 void probe(int in, int out, int limit = 256, Path path = Path::Regular) {
     using namespace nemo::gdp_detail;
@@ -298,6 +332,7 @@ void probe(int in, int out, int limit = 256, Path path = Path::Regular) {
         HIP_OK(hipMemcpy(w.get(), converted.data(), bytes, hipMemcpyHostToDevice));
     }
 
+    if (head && in==3072 && out==65536) probe_xproj(w.get(),x.get(),y.get(),expected.data());
     for (int n : {1,2,7,8,9,127,128,129,256}) {
         if (n > limit) break;
         // Poison live output and a spare token tile to catch missed and excess stores.

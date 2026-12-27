@@ -12,12 +12,22 @@ struct View {
     const Pair* q=nullptr;
     const uint32_t* scales=nullptr;
     const uint16_t* order=nullptr;
-    void run(const float* x,float* y,int n,hipStream_t stream) const {
-        auto* a=reinterpret_cast<const Inputs*>(x);
-        if(order) indexed<<<n/16,256,0,stream>>>(q,scales,a,y,order);
-        else streamed<width/8><<<n/16,256,0,stream>>>(q,scales,a,y);
-    }
+    void run(const float* x,float* y,int n,hipStream_t stream) const;
 };
+#include "xproj.hpp"
+
+inline bool xproj_requested() {
+    const char* value=std::getenv("NEMO_D19_XPROJ");
+    return value && value[0]=='1' && !value[1];
+}
+inline const bool use_xproj=xproj_requested();
+inline void View::run(const float* x,float* y,int n,hipStream_t stream) const {
+    auto* a=reinterpret_cast<const Inputs*>(x);
+    if(use_xproj && n%xproj::tile==0)
+        xproj::project<<<n/xproj::tile,256,0,stream>>>(*this,View{},a,y);
+    else if(order) indexed<<<n/16,256,0,stream>>>(q,scales,a,y,order);
+    else streamed<width/8><<<n/16,256,0,stream>>>(q,scales,a,y);
+}
 // One grid per hosting card. A CTA reads a single contiguous plane, not
 // an indirect weight gather. GPU 3 scatters only the finished scores.
 template<bool Indexed>
@@ -466,14 +476,14 @@ struct DraftHead {
         for (int d:{3,0}) {
             HIP_OK(hipSetDevice(d));
             auto& p=part[d];
-            if (d==3) {
-                HIP_OK(hipMemcpyAsync(p.input,pinned,width*4,hipMemcpyHostToDevice,p.stream));
-                lex_detail::joined<true><<<n/16,256,0,p.stream>>>(joined3,joined2,
-                    reinterpret_cast<const plane_detail::Inputs*>(p.input),p.scores);
-            } else {
-                lex_detail::joined<false><<<n/16,256,0,p.stream>>>(p.hot,extra[1].full,
-                    reinterpret_cast<const plane_detail::Inputs*>(hidden),p.scores);
-            }
+            if (d==3) HIP_OK(hipMemcpyAsync(p.input,pinned,width*4,hipMemcpyHostToDevice,p.stream));
+            auto* x=reinterpret_cast<const plane_detail::Inputs*>(d==3 ? p.input : hidden);
+            if (lex_detail::use_xproj) {
+                constexpr int tile=lex_detail::xproj::tile;
+                lex_detail::xproj::project<<<n/tile,256,0,p.stream>>>(d==3 ? joined3 : p.hot,
+                    d==3 ? joined2 : extra[1].full,x,p.scores);
+            } else if (d==3) lex_detail::joined<true><<<n/16,256,0,p.stream>>>(joined3,joined2,x,p.scores);
+            else lex_detail::joined<false><<<n/16,256,0,p.stream>>>(p.hot,extra[1].full,x,p.scores);
             HIP_OK(hipGetLastError());
         }
     }
