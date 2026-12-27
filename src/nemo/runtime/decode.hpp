@@ -56,11 +56,11 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
     const auto resume1=lead_update;
     const bool kept_branch=hit && sibling>=0;
     const bool prior_fork=tracked_fork, prior_seed=tracked_seed;
-    if (amber && sibling>=0 && pos<long_gate) { fork_hits+=recover; fork_kept+=hit; }
+    if (amber && sibling>=0 && (pos<long_gate || far)) { fork_hits+=recover; fork_kept+=hit; }
     auto* graft=stages[0]->graft.get();
     const auto prefix=graft?committed_suffix():engram::Context{};
-    const bool branch=amber && defer && baton.on && graft && prefix.masked && !draft_head->foreign &&
-                      draft_head->inlex[id] && id>=1000 && pos+3<ctx && pos+1<long_gate;
+    const bool branch=amber && profile==Profile::Off && defer && baton.on && graft && prefix.masked && !draft_head->foreign &&
+                      draft_head->inlex[id] && id>=1000 && pos+3<ctx && (pos+1<long_gate || far);
     const bool recheck=check_next && (pos>=long_gate || branch);
     const bool need_gap=pos+1>=long_gate || branch;
     const float threshold=branch ? 1.f : cutoff;
@@ -178,7 +178,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
     const bool compact_arm=chime && eligible;
     const bool comparable=eligible && hit && recheck && next>=0 && lexical::competes(draft_head->mini_ids,next);
     const bool compact_check=chime && comparable;
-    const bool mini=hit && defer && prefix.masked && (!recheck || compact_check) && pos+1<long_gate && hint_c<0 &&
+    const bool mini=hit && defer && prefix.masked && (!recheck || compact_check) && (pos+1<long_gate || far) && hint_c<0 &&
                     !draft_head->foreign && !draft_head->mini_ids.empty();
     draft->exclusive=hit && !refill ? mini && draft_head->team : graft && prefix.masked;
     if (refill) {
@@ -446,7 +446,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
     // and is published or rolled back with other proposals in resolve().
     static_assert(architecture::cuts[2]+split2()==27 &&
                   architecture::graph.blocks[27].mixer==architecture::Mixer::GDP);
-    const bool push=iris && defer && ahead && pos+1<long_gate && !draft_head->foreign && draft_head->inlex[id];
+    const bool push=iris && defer && ahead && (pos+1<long_gate || far) && !draft_head->foreign && draft_head->inlex[id];
     auto b_task=std::async(std::launch::async,[&] {
         try {
             // With Engram, overlap the restart projection with A's disk read.

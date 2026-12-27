@@ -21,6 +21,9 @@ struct SpeculativeSlots : DraftProposal {
     static_assert(architecture::graph.blocks[cuts[1]].mixer==architecture::Mixer::GDP &&
                   architecture::graph.blocks[cuts[1]+1].mixer==architecture::Mixer::GDP);
     static constexpr int long_gate=80000;
+    // Extend only the masked path. Keep Copy12 and the original long-context
+    // disagreement and gap checks, including visible text and unit draws.
+    const bool far=std::getenv("NEMO_D19_FAR")!=nullptr;
     static constexpr float cutoff=1.5f;
     static bool amber_mode() {
         const char* p=std::getenv("NEMO_D19_AMBER");

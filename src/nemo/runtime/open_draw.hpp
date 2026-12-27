@@ -31,10 +31,10 @@ int Session::decode_open(int id,uint64_t seed,Reply reply) {
     // committed GDP banks and replay from the prefix on a changed draw.
     // Only the two speculative KV rows are ever overwritten.
     const int pos=int(tokens.size());
-    const bool forked=amber && (sibling>=0 || reseed>=0) && pos<long_gate;
+    const bool forked=amber && profile==Profile::Off && (sibling>=0 || reseed>=0) && (pos<long_gate || far);
     const bool masked=forked && defer && stages[0]->graft && committed_suffix().masked;
     const bool refill=masked && hit && id>=1000 && !draft_head->foreign && draft_head->inlex[id]
-                      && pos+3<ctx && pos+1<long_gate;
+                      && pos+3<ctx && (pos+1<long_gate || far);
     const bool ready=baton.on && pos+2<ctx && (forked ? (hit ? refill : masked) :
         sibling<0 && (hit ? tentative2>=0 : !stages[0]->graft || committed_suffix().masked));
     if (ready) {
