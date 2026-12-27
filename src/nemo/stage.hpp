@@ -11,19 +11,6 @@ namespace nemo {
 const bool use_mtp = std::getenv("NEMO_MTP") != nullptr;
 using architecture::cuts;
 const bool split_head=!trace;
-// Single-token handoffs through pinned host memory with a kernel instead
-// of a copy-engine transfer (SDMA start latency dominates 36 KiB).
-__global__ void relay(float4* __restrict__ dst, const float4* __restrict__ src, int count) {
-    int i=blockIdx.x*256+threadIdx.x;
-    if (i<count) dst[i]=src[i];
-}
-inline void move_rows(float* dst, const float* src, size_t floats, hipMemcpyKind kind, hipStream_t s) {
-    if (floats<=size_t(wide) && !(floats%4)) {
-        const int count=int(floats/4);
-        relay<<<(count+255)/256,256,0,s>>>(reinterpret_cast<float4*>(dst),reinterpret_cast<const float4*>(src),count);
-        HIP_OK(hipGetLastError());
-    } else HIP_OK(hipMemcpyAsync(dst,src,floats*4,kind,s));
-}
 // Absolute prompt positions only. V replaces the entire binding after a
 // canonical rewind, so no snapshot can cross image identities.
 struct VisualRows {
@@ -297,7 +284,8 @@ struct Stage {
     // Transfer only three 3072-wide vectors per edge. Pinned bounce buffers
     // avoid depending on P2P access across the host's two PCIe switches.
     int step(const int* tokens, int pos, int n, float* input, float* output, bool last, int thinking=0,
-             const unsigned char* rows=nullptr, engram::Context* single=nullptr, hipEvent_t landed=nullptr) {
+             const unsigned char* rows=nullptr, engram::Context* single=nullptr, hipEvent_t landed=nullptr,
+             GdpAid* aid=nullptr) {
         auto s=stream;
         if (!device) {
             embed(tokens,n);
@@ -326,7 +314,8 @@ struct Stage {
                 if (single) graft->decode(r,*single,*tokens,s);
                 else graft->apply(r,rows,n,s);
             }
-            b->run(r,pos,n,s,n==1 ? fork.get() : nullptr,n==1 ? fused() : nullptr);
+            if (aid && b->idx && b->gdp) b->step(r,pos,s,fork.get(),pending,aid);
+            else b->run(r,pos,n,s,n==1 ? fork.get() : nullptr,n==1 ? fused() : nullptr);
         }
         flush(r,pending,s);
         if (device!=3) move_rows(output,r,size_t(n)*wide,hipMemcpyDeviceToHost,s);

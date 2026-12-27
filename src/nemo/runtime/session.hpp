@@ -67,6 +67,7 @@ struct Session : CommittedState, SpeculativeSlots {
     std::unique_ptr<SplitHead> split;
     std::unique_ptr<DraftHead> draft_head;
     std::unique_ptr<Lookahead> draft;
+    std::unique_ptr<GdpAid> aid;
     Baton baton; // queues of the verified token, opened after every stream exists
     std::unique_ptr<ColdHead> cold; // borrows split
     bool defer=false;               // the current command uses the deferred policy
@@ -135,6 +136,12 @@ struct Session : CommittedState, SpeculativeSlots {
                 streams[d]={stages[d]->stream,stages[d]->fork->stream,split->part[d].stream,draft_head->part[d].stream};
             baton.open(streams);
         }
+        if (const char* flag=std::getenv("NEMO_D19_AID"); flag && std::string_view(flag)=="1") {
+            if (!overlap || !baton.on || !stages[0]->memo)
+                throw std::runtime_error("D19 aid needs MI50 Pipe3 with Engram and fused decode");
+            aid=std::make_unique<GdpAid>();
+            aid->open(stages[2]->global,stages[2]->stream);
+        }
         if (overlap) cold=std::make_unique<ColdHead>(*stages[ColdHead::owner],*split);
         if(profile!=Profile::Off) configure_depth(m.think);
         if (!split) {
@@ -163,6 +170,7 @@ struct Session : CommittedState, SpeculativeSlots {
         if (time_chain && rsn) std::cerr<<"pipe3 restart n="<<rsn<<" x: S0 "<<rs[0]/rsn<<" S1 "<<rs[1]/rsn<<" S2 "<<rs[2]/rsn<<" S3 "<<rs[3]/rsn<<" head "<<rs[4]/rsn<<" total "<<rs[5]/rsn<<'\n';
         if (time_chain && p3n) std::cerr<<"pipe3 steady n="<<p3n<<" A: S3 "<<p3[0]/p3n<<" head "<<p3[1]/p3n<<" | B: S1 "<<p3[2]/p3n<<" S2 "<<p3[3]/p3n<<" | C: draft "<<p3[4]/p3n<<" S0 "<<p3[5]/p3n<<" | total "<<p3[6]/p3n<<'\n';
         if (time_chain && baton.on) std::cerr<<"baton steady_S3=queued restart_S3=head_receipt stages="<<baton.early<<" late="<<baton.late<<" heads="<<baton.heads<<" late="<<baton.head_late<<'\n';
+        if (aid) std::cerr<<"d19 aid projections="<<aid->calls<<'\n';
         if (time_chain && cold) {
             cold->report();
             std::cerr<<"pipe3 masked_restart="<<int(draft_head->used_joined)<<'\n';
@@ -313,6 +321,7 @@ struct Session : CommittedState, SpeculativeSlots {
             while (!advance(tail)) {}
         }
         rewind(0);
+        if (aid) aid->calls=0;
         if (draft) { draft->reset_policy(); draft->attempts=draft->accepted=0; }
     }
     int begin_prompt(const Tokens& ids) {

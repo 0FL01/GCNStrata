@@ -259,6 +259,11 @@ struct GDP : GDPRecurrence {
         using namespace gdp_detail;
         if (!hit) project<<<integer_rows / q8i::fused_rows, 512, 0, s>>>(
             wq, wk, wv, wd, wb, wg, x, raw, raw + channels, raw + channels + heads, raw + token_words - nv);
+        finish(raw,y,s);
+    }
+
+    void finish(const float* raw, float* y, hipStream_t s) {
+        using namespace gdp_detail;
         advance(raw, s);
         if (local) {
             ++local_runs;
