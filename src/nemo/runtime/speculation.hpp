@@ -37,6 +37,12 @@ struct SpeculativeSlots : DraftProposal {
         const char* p=std::getenv("NEMO_D19_IRIS");
         return p && *p=='1' && !p[1];
     }
+    const bool stride=[] {
+        const char* p=std::getenv("NEMO_D19_STRIDE");
+        return p && *p=='1' && !p[1];
+    }();
+    int advances=0;
+    double advance_a=0,advance_b=0,advance_c=0,advance_wall=0;
     int pushed=0,used=0;
     double prime_price=0, prime_a=0, prime_b=0, prime_c=0;
     double alt_t=0; int checks=0, dis=0, wins=0, kept=0;

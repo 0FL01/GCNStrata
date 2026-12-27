@@ -230,6 +230,10 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
             if (!std::exchange(told,true)) verdict.set_value(ok);
         };
         if (!confirm) tell(true);
+        // The extra block is only offered by a full-length hit. Never
+        // steal a stage from a hit shortened by the previous advance or
+        // a disagreement which may need to consume the same stage.
+        const bool extra=stride && mini && !recheck && resume==split2() && baton.on;
         std::atomic<bool> vacant{false};
         auto b_task=std::async(std::launch::async,[&,allowed] {
             run(1,next,pos+1,true); tb1=since();
@@ -240,7 +244,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
                 if (confirm) stages[1]->release();
                 vacant=true;
             }
-            stages[2]->range(pos+1,slot_edge(1,pos+1),nullptr,0,split2(),true);
+            stages[2]->range(pos+1,slot_edge(1,pos+1),nullptr,0,split2()+int(extra),true);
             tb2=since();
         });
         // If C cannot be spawned, release B before its future joins it.
@@ -327,6 +331,10 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
         if (branch && disagreed) ++forks;
         checks+=checked; dis+=disagreed; copies+=copied;
         tentative=next; tentative2=g;check_next=do_check;
+        primed=extra;
+        if (time_chain && extra) {
+            ++advances;advance_a+=ta2;advance_b+=tb2;advance_c+=tc2;advance_wall+=since();
+        }
         commit(&id,1,projected);
         if (time_chain && resume>split2()) {
             ++used;
