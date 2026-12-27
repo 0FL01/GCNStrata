@@ -105,6 +105,34 @@ struct Run {
     }
 };
 
+// Inspect the last plane launch outside cost(). A shared scheduler bug can
+// otherwise survive a raw-vs-plane comparison (all modes use the same grid).
+void check_tiles(const BatchScratch* b, int n) {
+    const int count = n*picks, limit = group_bound(count);
+    std::vector<unsigned> tiles(limit);
+    std::vector<int> sizes(limit), order(count), ids(count), seen(count);
+    HIP_OK(hipMemcpy(tiles.data(), b->group_tiles, limit*sizeof(unsigned), hipMemcpyDeviceToHost));
+    HIP_OK(hipMemcpy(sizes.data(), b->group_counts, limit*sizeof(int), hipMemcpyDeviceToHost));
+    HIP_OK(hipMemcpy(order.data(), b->group_order, count*sizeof(int), hipMemcpyDeviceToHost));
+    HIP_OK(hipMemcpy(ids.data(), b->ids, count*sizeof(int), hipMemcpyDeviceToHost));
+    int last = group_tokens, total = 0;
+    for (int i = 0; i < limit; ++i) {
+        if (tiles[i] == ~0u) { last = 0; continue; }
+        const int offset = tiles[i] & ((1u << offset_bits)-1), expert = tiles[i] >> offset_bits;
+        const int live = sizes[i];
+        if (!last || live < 1 || live > group_tokens || offset + live > count || (mx_longest() && live > last))
+            throw std::runtime_error("invalid grouped MX tile schedule");
+        for (int j = 0; j < live; ++j) {
+            const int slot = order[offset+j];
+            if (slot < 0 || slot >= count || ids[slot] != expert || seen[slot]++)
+                throw std::runtime_error("invalid grouped MX pick ownership");
+        }
+        last = live;
+        total += live;
+    }
+    if (total != count) throw std::runtime_error("missing grouped MX picks");
+}
+
 void bits(const Run& run) {
     for (int n : {1, 2, 3, 7, 63, 64, 65, 130, 255, 256}) {
         std::vector<float> want, got;
@@ -127,7 +155,9 @@ void bits(const Run& run) {
                 throw std::runtime_error("plane projection mismatch");
             }
         }
+        if (n >= 64) check_tiles(run.b, n);
     }
+    std::printf("grouped MX ownership passed, longest=%d\n", int(mx_longest()));
     std::puts("projections bitwise equal: modes 1,2 vs raw, n=1,2,3,7,63,64,65,130,255,256");
 }
 

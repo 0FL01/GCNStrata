@@ -13,22 +13,50 @@ constexpr int mx_down_rows = 2*(mx_down_threads/64);
 constexpr int group_tokens = 64;
 constexpr int group_bound(int count) { return (count + group_tokens - 1) / group_tokens + experts; }
 
+template<bool Longest>
 __global__ void mx_group_tiles(const int* ids, int* order, unsigned* tiles, int* counts, int count, int limit) {
     __shared__ int cursor[experts], used, slots;
+    __shared__ int bins[group_tokens];
     int t = threadIdx.x;
+    if constexpr (Longest) if (t < group_tokens) bins[t] = 0;
     cursor[t] = 0;
     if (!t) used = slots = 0;
     __syncthreads();
     for (int k = t; k < count; k += experts) atomicAdd(cursor + ids[k], 1);
     __syncthreads();
     int size = cursor[t], ntiles = (size + group_tokens - 1) / group_tokens;
-    int base = ntiles ? atomicAdd(&used, ntiles) : 0;
+    // Reserve all full tiles together and at most one partial per expert.
+    // The rank returned by each LDS atomic remains valid across the scan.
+    const int full = size / group_tokens, tail = size % group_tokens;
+    int base = 0, rank = 0;
+    if constexpr (Longest) {
+        if (full) base = atomicAdd(&bins[0], full);
+        if (tail) rank = atomicAdd(&bins[group_tokens-tail], 1);
+    } else if (ntiles) base = atomicAdd(&used, ntiles);
     int offset = size ? atomicAdd(&slots, size) : 0;
     __syncthreads();
     cursor[t] = offset;
+    if constexpr (Longest) {
+        // One wave publishes exclusive starts, longest first, for all waves.
+        static_assert(group_tokens == 64 && experts >= group_tokens);
+        if (t < group_tokens) {
+            const int n = bins[t];
+            int end = n;
+#pragma unroll
+            for (int d = 1; d < group_tokens; d *= 2) {
+                const int prev = __shfl_up(end, d, 64);
+                if (t >= d) end += prev;
+            }
+            bins[t] = end - n;
+            if (t == group_tokens-1) used = end;
+        }
+        __syncthreads();
+        if (tail) rank += bins[group_tokens-tail];
+    }
     for (int j = 0; j < ntiles; ++j) {
-        tiles[base+j] = (unsigned(t) << offset_bits) | unsigned(offset + j*group_tokens);
-        counts[base+j] = min(group_tokens, size - j*group_tokens);
+        const int dst = Longest && j == full ? rank : base+j;
+        tiles[dst] = (unsigned(t) << offset_bits) | unsigned(offset + j*group_tokens);
+        counts[dst] = min(group_tokens, size - j*group_tokens);
     }
     for (int j = used + t; j < limit; j += experts) tiles[j] = ~0u;
     __syncthreads();
@@ -164,12 +192,23 @@ mx_ws_down(const void* __restrict__ weights, const unsigned* __restrict__ tiles,
 
 #include "mx_bulk.hpp"
 
+inline bool mx_longest() {
+    static const bool enabled = [] {
+        const char* flag = std::getenv("NEMO_D19_LONGEST");
+        return flag && flag[0] == '1' && !flag[1];
+    }();
+    return enabled;
+}
+
 void mx_batch_pair(const MxBank& up, const MxBank& down, BatchScratch& b, int n, hipStream_t s) {
     const int count = n*picks;
     pack<latent/32><<<n*latent/64, 64, 0, s>>>(b.z, b.packed);
     HIP_OK(hipGetLastError());
     const int glimit = group_bound(count);
-    mx_group_tiles<<<1, experts, 0, s>>>(b.ids, b.group_order, b.group_tiles, b.group_counts, count, glimit);
+    if (mx_longest())
+        mx_group_tiles<true><<<1, experts, 0, s>>>(b.ids, b.group_order, b.group_tiles, b.group_counts, count, glimit);
+    else
+        mx_group_tiles<false><<<1, experts, 0, s>>>(b.ids, b.group_order, b.group_tiles, b.group_counts, count, glimit);
     HIP_OK(hipGetLastError());
     if (up.raw) bulk_up<<<dim3(hidden/32, glimit), 128, 0, s>>>(
         static_cast<const Words*>(up.data), b.group_tiles, b.group_counts, b.group_order, b.packed, b.h);
