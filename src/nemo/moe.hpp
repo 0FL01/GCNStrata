@@ -576,6 +576,7 @@ struct Dense {
 };
 
 struct MoE {
+    bool skew = q8i::skew_shared();
     bool gate_bf16 = false;
     // Raw router rows as BF16 high halves when every low half is zero.
     static const float* load_gate(Layer& l, bool& bf16) {
@@ -657,10 +658,12 @@ struct MoE {
         // Keep the route in the first n*embed elements until the add.
         static_assert(embed + hidden <= picks * hidden);
         float* shared = b.h + n*embed;
-        q8_batch(shared_up, normalized_ffn, shared, embed, hidden, n, s);
+        if (skew) q8i::skew_project<96>(shared_up, normalized_ffn, shared, n, s);
+        else q8_batch(shared_up, normalized_ffn, shared, embed, hidden, n, s);
         activate_rows<<<n*hidden/256, 256, 0, s>>>(shared);
         HIP_OK(hipGetLastError());
-        q8_batch(shared_down, shared, y, hidden, embed, n, s);
+        if (skew) q8i::skew_project<128>(shared_down, shared, y, n, s);
+        else q8_batch(shared_down, shared, y, hidden, embed, n, s);
         add_route<<<n*embed/256, 256, 0, s>>>(b.h, y);
         HIP_OK(hipGetLastError());
     }
@@ -687,8 +690,13 @@ struct MoE {
     // residual update (same float add as add_route). The stream still joins.
     void finish(const float* normalized_ffn, float* y, hipStream_t s, hipEvent_t ready=nullptr, bool add=true) {
         using namespace moe_detail;
-        activated_up(shared_up, normalized_ffn, shared_h, embed, hidden, s);
-        q8(shared_down, shared_h, y, hidden, embed, s);
+        if (skew) {
+            q8i::skew_project<96, Activated>(shared_up, normalized_ffn, shared_h, 1, s);
+            q8i::skew_project<128>(shared_down, shared_h, y, 1, s);
+        } else {
+            activated_up(shared_up, normalized_ffn, shared_h, embed, hidden, s);
+            q8(shared_down, shared_h, y, hidden, embed, s);
+        }
         if (ready) HIP_OK(hipStreamWaitEvent(s,ready,0));
         if (!add) return;
         add_route<<<embed/256, 256, 0, s>>>(routed, y);

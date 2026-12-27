@@ -86,7 +86,7 @@ struct Layer {
     void* matrix(size_t bytes) {
         if (prefix.empty()) return reserve(bytes);
         if (!q8_next) {
-            q8_left = model.block_q8_bytes(prefix);
+            q8_left = model.block_q8_bytes(prefix, q8i::skew_shared() ? q8i::gap_bytes : 0);
             q8_next = static_cast<unsigned char*>(reserve(q8_left));
         }
         if (bytes%256 || bytes>q8_left) throw std::runtime_error("unexpected Q8 block extent");
@@ -101,9 +101,10 @@ struct Layer {
         if (model.is_q8(key) && key != "token_embd.weight" && key != "output.weight") {
             const auto& shape = model.shape(key);
             if (shape.size() != 2) throw std::runtime_error("expected Q8 matrix: " + key);
-            void* p = matrix(n);
-            const auto v = q8i::convert(model.data(key), n, shape[0], shape[1]);
-            HIP_OK(hipMemcpy(p, v.data(), n, hipMemcpyHostToDevice));
+            const bool skew = Model::shared_ffn(suffix) && q8i::skew_shared();
+            const auto v = q8i::convert(model.data(key), n, shape[0], shape[1], skew);
+            void* p = matrix(v.size());
+            HIP_OK(hipMemcpy(p, v.data(), v.size(), hipMemcpyHostToDevice));
             return p;
         }
         void* p = reserve(n);

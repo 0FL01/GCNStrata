@@ -3,6 +3,7 @@
 #include "strata/artifact/gguf_reader.hpp"
 #include "architecture.hpp"
 #include <variant>
+#include <string_view>
 
 namespace nemo {
 
@@ -43,13 +44,17 @@ struct Model {
     const void* data(const std::string& full_name) const {
         return file_.base + start + lookup(full_name).offset;
     }
-    // Q8 block matrices have the same size after Q8i packing. Reserve one
-    // contiguous extent so ROCr rounds up once per block, not per matrix.
-    size_t block_q8_bytes(const std::string& prefix) const {
+    static bool shared_ffn(std::string_view suffix) {
+        return suffix=="ffn_up_shexp.weight" || suffix=="ffn_down_shexp.weight";
+    }
+    // Account for optional runtime padding without changing GGUF extents.
+    size_t block_q8_bytes(const std::string& prefix, size_t shared_gap=0) const {
         size_t total = 0;
         for (auto it=tensors_.lower_bound(prefix);it!=tensors_.end();++it) {
             if (it->first.compare(0,prefix.size(),prefix)) break;
-            if (it->second.type==8) total += strata::tensor_payload_bytes(it->second);
+            if (it->second.type!=8) continue;
+            total += strata::tensor_payload_bytes(it->second);
+            if (shared_ffn(std::string_view(it->first).substr(prefix.size()))) total += shared_gap;
         }
         return total;
     }

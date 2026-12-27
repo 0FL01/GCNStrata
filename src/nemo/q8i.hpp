@@ -14,17 +14,32 @@ namespace q8i {
 using I = int __attribute__((ext_vector_type(4)));
 using F = float __attribute__((ext_vector_type(4)));
 
+// Only shared FFN matrices opt in. Both high codes and scales shift by
+// the same constant; the GGUF extent, row strides and low plane do not.
+constexpr int gap_bytes = 256, gap_words = gap_bytes / sizeof(I);
+static_assert(gap_words == 16);
+inline bool skew_shared() {
+    static const bool enabled=[] {
+        const char* p=std::getenv("NEMO_D19_SKEWQ");
+        if (!p || !std::strcmp(p,"0")) return false;
+        if (!std::strcmp(p,"1")) return true;
+        throw std::runtime_error("invalid NEMO_D19_SKEWQ");
+    }();
+    return enabled;
+}
+
 // Host conversion from GGUF Q8_0 rows (34-byte blocks, row-major).
-inline std::vector<unsigned char> convert(const void* raw, size_t bytes, size_t in, size_t out) {
+inline std::vector<unsigned char> convert(const void* raw, size_t bytes, size_t in, size_t out, bool skew=false) {
     if (!in || in % 32 || bytes != out * (in / 32) * 34) throw std::runtime_error("invalid Q8 extent for q8i");
     const size_t S = out * (in / 32);
-    std::vector<unsigned char> v(34 * S);
+    const size_t gap = skew ? gap_bytes : 0;
+    std::vector<unsigned char> v(34 * S + gap);
     auto* src = static_cast<const unsigned char*>(raw);
     for (size_t j = 0; j < S; ++j) {
         const unsigned char* b = src + 34 * j;
         std::memcpy(&v[16 * j], b + 2, 16);
-        std::memcpy(&v[16 * (S + j)], b + 18, 16);
-        std::memcpy(&v[32 * S + 2 * j], b, 2);
+        std::memcpy(&v[gap + 16 * (S + j)], b + 18, 16);
+        std::memcpy(&v[gap + 32 * S + 2 * j], b, 2);
     }
     return v;
 }
@@ -118,7 +133,7 @@ __device__ __forceinline__ float update(I lo, I hi, float dw, I a0, I a1, float 
 
 // G32 projection with in-kernel activation encoding into LDS. T tokens per
 // CTA, 2*W rows per CTA (W waves, two 32-lane row groups per wave).
-template<int T, int K, int W, bool Packed=false>
+template<int T, int K, int W, bool Packed=false, int Gap=0>
 __device__ __forceinline__ void panel_rows(const I* __restrict__ w, const F* __restrict__ x, float* __restrict__ y, int M, int n, int base) {
     static_assert(!Packed || T == 1);
     constexpr int P = 32, B = K * T;
@@ -139,8 +154,8 @@ __device__ __forceinline__ void panel_rows(const I* __restrict__ w, const F* __r
 #pragma unroll 4
     for (int k = L; k < K; k += P) {
         const int j = r * K + k;
-        const I lo = w[j], hi = w[j + S];
-        const float dw = __half2float(reinterpret_cast<const __half*>(w + 2 * S)[j]);
+        const I lo = w[j], hi = (w + S + Gap)[j];
+        const float dw = __half2float(reinterpret_cast<const __half*>(w + 2 * S + Gap)[j]);
 #pragma unroll
         for (int t = 0; t < T; ++t) {
             const int i = k + t * K;
@@ -155,10 +170,10 @@ __device__ __forceinline__ void panel_rows(const I* __restrict__ w, const F* __r
 }
 
 
-template<int T, int K, int W>
+template<int T, int K, int W, int Gap=0>
 __global__ void __launch_bounds__(64 * W)
 panel(const I* w, const F* x, float* y, int M, int n) {
-    panel_rows<T, K, W>(w, x, y, M, n, blockIdx.x * (2 * W));
+    panel_rows<T, K, W, false, Gap>(w, x, y, M, n, blockIdx.x * (2 * W));
 }
 
 // Single token, prefetching variant: each lane loads its first P weight blocks
@@ -168,7 +183,7 @@ panel(const I* w, const F* x, float* y, int M, int n) {
 struct Plain {
     __device__ static float out(float v) { return v; }
 };
-template<int K, int W, int P, class Op = Plain>
+template<int K, int W, int P, class Op = Plain, int Gap=0>
 __global__ void __launch_bounds__(64 * W)
 prefetch(const I* __restrict__ w, const F* __restrict__ x, float* __restrict__ y, int M) {
     constexpr int N = 64 * W, H = (8 * K + N - 1) / N;
@@ -183,7 +198,7 @@ prefetch(const I* __restrict__ w, const F* __restrict__ x, float* __restrict__ y
 #pragma unroll
     for (int p = 0; p < P; ++p) {
         const int j = row * K + l + p * 32;
-        if (l + p * 32 < K) { lo[p] = w[j]; hi[p] = w[S + j]; ds[p] = reinterpret_cast<const __half*>(w + 2 * S)[j]; }
+        if (l + p * 32 < K) { lo[p] = w[j]; hi[p] = (w + S + Gap)[j]; ds[p] = reinterpret_cast<const __half*>(w + 2 * S + Gap)[j]; }
     }
 #pragma unroll
     for (int h = 0; h < H; ++h) {
@@ -202,17 +217,17 @@ prefetch(const I* __restrict__ w, const F* __restrict__ x, float* __restrict__ y
         const int k = l + 32 * p;
         if (k < K) {
             const int j = row * K + k;
-            const I u = p < P ? lo[p] : w[j], b = p < P ? hi[p] : w[S + j];
-            const float dw = __half2float(p < P ? ds[p] : reinterpret_cast<const __half*>(w + 2 * S)[j]);
+            const I u = p < P ? lo[p] : w[j], b = p < P ? hi[p] : (w + S + Gap)[j];
+            const float dw = __half2float(p < P ? ds[p] : reinterpret_cast<const __half*>(w + 2 * S + Gap)[j]);
             z = update(u, b, dw, a[2 * k], a[2 * k + 1], sc[k], z);
         }
     }
     z = leader_sum<true>(z);
     if (!l) y[row] = Op::out(z);
 }
-template<int K, int W, int P, class Op = Plain>
+template<int K, int W, int P, class Op = Plain, int Gap=0>
 void launch_prefetch(const void* w, const float* x, float* y, int out, hipStream_t s) {
-    prefetch<K, W, P, Op><<<out / (2 * W), 64 * W, 0, s>>>(static_cast<const I*>(w), reinterpret_cast<const F*>(x), y, out);
+    prefetch<K, W, P, Op, Gap><<<out / (2 * W), 64 * W, 0, s>>>(static_cast<const I*>(w), reinterpret_cast<const F*>(x), y, out);
 }
 
 // Matrix selection is CTA-uniform. All lanes must participate in LDS packing,
@@ -254,7 +269,7 @@ __device__ __forceinline__ float scatter(float* v, int l) {
 }
 
 constexpr int batch_rows = 2, batch_tokens = 16, batch_threads = 256;
-template<bool Full>
+template<bool Full, int Gap=0>
 __global__ void __launch_bounds__(batch_threads)
 batch(const I* __restrict__ w, const I* __restrict__ a, float* __restrict__ y, int B, int M, int n) {
     constexpr int G = 32, R = batch_rows, T = batch_tokens, N = batch_threads, H = T * G, U = R * T;
@@ -273,8 +288,8 @@ batch(const I* __restrict__ w, const I* __restrict__ a, float* __restrict__ y, i
             const bool valid = Full || b + l < B;
             if (!valid) j = 0;
             u[r] = w[j];
-            v[r] = w[j + S];
-            dw[r] = valid ? __half2float(reinterpret_cast<const __half*>(w + 2 * S)[j]) : 0.f;
+            v[r] = (w + S + Gap)[j];
+            dw[r] = valid ? __half2float(reinterpret_cast<const __half*>(w + 2 * S + Gap)[j]) : 0.f;
         }
 #pragma unroll
         for (int j = 0; j < (H + N - 1) / N; ++j) {
@@ -345,26 +360,48 @@ private:
     hipStream_t stream{};
 };
 
-template<int T, int K, int W>
+template<int T, int K, int W, int Gap=0>
 void launch_panel(const void* w, const float* x, float* y, int out, int n, hipStream_t s) {
     constexpr int R = W * 2;
-    panel<T, K, W><<<dim3((out + R - 1) / R, (n + T - 1) / T), 64 * W, 0, s>>>(
+    panel<T, K, W, Gap><<<dim3((out + R - 1) / R, (n + T - 1) / T), 64 * W, 0, s>>>(
         static_cast<const I*>(w), reinterpret_cast<const F*>(x), y, out, n);
 }
 
-template<int K, int W>
+template<int K, int W, int Gap=0>
 void dispatch_tokens(const void* w, const float* x, float* y, int out, int n, hipStream_t s) {
     // A wide CTA on short suffixes spills up to 412 bytes/lane on gfx906,
     // retaining ~49 MiB per queue. Same K loop and XOR tree, fewer rows/CTA.
     if constexpr ((K == 96 || K == 128) && W == 8) {
-        if (n == 3) return launch_panel<3, K, 8>(w, x, y, out, n, s);
-        if (n > 3) return launch_panel<4, K, K == 96 ? 8 : 4>(w, x, y, out, n, s);
+        if (n == 3) return launch_panel<3, K, 8, Gap>(w, x, y, out, n, s);
+        if (n > 3) return launch_panel<4, K, K == 96 ? 8 : 4, Gap>(w, x, y, out, n, s);
     }
     constexpr int cap = 768 / K;
-    if constexpr (cap >= 8) { if (n > 4) return launch_panel<8, K, W>(w, x, y, out, n, s); }
-    if constexpr (cap >= 4) { if (n > 2) return launch_panel<4, K, W>(w, x, y, out, n, s); }
-    if constexpr (cap >= 2) { if (n > 1) return launch_panel<2, K, W>(w, x, y, out, n, s); }
-    return launch_panel<1, K, W>(w, x, y, out, n, s);
+    if constexpr (cap >= 8) { if (n > 4) return launch_panel<8, K, W, Gap>(w, x, y, out, n, s); }
+    if constexpr (cap >= 4) { if (n > 2) return launch_panel<4, K, W, Gap>(w, x, y, out, n, s); }
+    if constexpr (cap >= 2) { if (n > 1) return launch_panel<2, K, W, Gap>(w, x, y, out, n, s); }
+    return launch_panel<1, K, W, Gap>(w, x, y, out, n, s);
+}
+
+template<int Gap=0>
+void launch_batch(const void* w, const float* x, float* y, int B, int out, int n, hipStream_t s) {
+    unsigned* a = workspace(s);
+    encode<<<(n * B + 15) / 16, 128, 0, s>>>(reinterpret_cast<const F*>(x), a, n * B);
+    (B % 32 == 0 && n % batch_tokens == 0 ? batch<true, Gap> : batch<false, Gap>)<<<dim3(out / (batch_rows * batch_threads / 32), (n + batch_tokens - 1) / batch_tokens), batch_threads, 0, s>>>(
+        static_cast<const I*>(w), reinterpret_cast<const I*>(a), y, B, out, n);
+}
+
+// Shared FFN only. Match project()'s singleton, n=2 (Down uses T=1),
+// suffix and tiled configurations. No layout test in device code.
+template<int K, class Op=Plain>
+void skew_project(const void* w, const float* x, float* y, int n, hipStream_t s) {
+    static_assert(K == 96 || K == 128);
+    constexpr int out = K == 96 ? 4096 : 3072;
+    if (n == 1) return launch_prefetch<K, 4, K/32, Op, gap_words>(w, x, y, out, s);
+    if constexpr (K == 128) {
+        if (n == 2) return launch_panel<1, K, 8, gap_words>(w, x, y, out, n, s);
+    }
+    if (n >= 16 && n <= tile_rows) return launch_batch<gap_words>(w, x, y, K, out, n, s);
+    dispatch_tokens<K, 8, gap_words>(w, x, y, out, n, s);
 }
 
 // Single-token projection with Op applied to each output. False: the caller
@@ -408,10 +445,7 @@ void project(const void* w, const float* x, float* y, int in, int out, int n, hi
         }
     }
     if (n >= 16 && out % (batch_rows * batch_threads / 32) == 0 && n <= tile_rows && in <= 12288) {
-        unsigned* a = workspace(s);
-        encode<<<(n * B + 15) / 16, 128, 0, s>>>(reinterpret_cast<const F*>(x), a, n * B);
-        (B % 32 == 0 && n % batch_tokens == 0 ? batch<true> : batch<false>)<<<dim3(out / (batch_rows * batch_threads / 32), (n + batch_tokens - 1) / batch_tokens), batch_threads, 0, s>>>(
-            static_cast<const I*>(w), reinterpret_cast<const I*>(a), y, B, out, n);
+        launch_batch(w, x, y, B, out, n, s);
         return;
     }
     switch (in / 32) {

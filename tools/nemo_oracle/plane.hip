@@ -253,10 +253,11 @@ __global__ void raw_g32(const QBlock* w, const float* x, float* y, int blocks, i
     if (!lane) y[row] = acc;
 }
 
-enum class Path { Regular, Head, GDP, GDPOutput };
+enum class Path { Regular, Head, GDP, GDPOutput, Skew, SkewActivated };
 void probe(int in, int out, int limit = 256, Path path = Path::Regular) {
     using namespace nemo::gdp_detail;
     const bool gdp=path==Path::GDP, head=path==Path::Head;
+    const bool skew=path==Path::Skew || path==Path::SkewActivated;
     std::mt19937 rng(906);
     std::vector<QBlock> weights(size_t(out)*(in/32));
     for (auto& b : weights) {
@@ -266,7 +267,8 @@ void probe(int in, int out, int limit = 256, Path path = Path::Regular) {
     std::vector<float> input(limit*in), expected(limit*out);
     for (auto& x : input) x = (int(rng() >> 8)-8388608)/3700001.f;
     std::fill_n(input.begin(), 32, 0.f);
-    auto w = device<QBlock>(weights.size());
+    const size_t extra = skew ? (nemo::q8i::gap_bytes+sizeof(QBlock)-1)/sizeof(QBlock) : 0;
+    auto w = device<QBlock>(weights.size()+extra);
     auto x = device<float>(input.size());
     auto y = device<float>((limit+8)*out);
     const size_t bytes = weights.size()*sizeof(QBlock);
@@ -279,6 +281,10 @@ void probe(int in, int out, int limit = 256, Path path = Path::Regular) {
         else raw_g32<<<(out+7)/8,256>>>(w.get(), x.get()+t*in, y.get()+t*out, in/32, out);
     }
     HIP_OK(hipGetLastError());
+    if (path==Path::SkewActivated) {
+        nemo::moe_detail::activate_rows<<<out/256,256>>>(y.get());
+        HIP_OK(hipGetLastError());
+    }
     HIP_OK(hipMemcpy(expected.data(), y.get(), expected.size()*sizeof(float), hipMemcpyDeviceToHost));
     // Exercise the real six-way singleton launch and contiguous raw slot,
     // including both partially populated scalar projection CTAs.
@@ -294,11 +300,11 @@ void probe(int in, int out, int limit = 256, Path path = Path::Regular) {
         }
     } else if (head) nemo::repack_plane(w.get(), bytes, in, out);
     else {
-        auto converted = nemo::q8i::convert(weights.data(), bytes, in, out);
-        HIP_OK(hipMemcpy(w.get(), converted.data(), bytes, hipMemcpyHostToDevice));
+        auto converted = nemo::q8i::convert(weights.data(), bytes, in, out, skew);
+        HIP_OK(hipMemcpy(w.get(), converted.data(), converted.size(), hipMemcpyHostToDevice));
     }
 
-    for (int n : {1,2,7,8,9,127,128,129,256}) {
+    for (int n : {1,2,3,4,7,8,9,15,16,17,127,128,129,256}) {
         if (n > limit) break;
         // Poison live output and a spare token tile to catch missed and excess stores.
         std::vector<float> got((n+8)*out);
@@ -307,6 +313,11 @@ void probe(int in, int out, int limit = 256, Path path = Path::Regular) {
         if (gdp) {
             project<<<integer_rows/nemo::q8i::fused_rows,512>>>(banks[0],banks[1],banks[2],banks[3],banks[4],banks[5],
                 x.get(),y.get(),y.get()+channels,y.get()+channels+heads,y.get()+channels+(1+steps)*heads);
+        } else if (path==Path::SkewActivated) {
+            nemo::q8i::skew_project<96, nemo::moe_detail::Activated>(w.get(),x.get(),y.get(),n,nullptr);
+        } else if (skew) {
+            if (in==3072) nemo::q8i::skew_project<96>(w.get(),x.get(),y.get(),n,nullptr);
+            else nemo::q8i::skew_project<128>(w.get(),x.get(),y.get(),n,nullptr);
         } else if (path==Path::GDPOutput) {
             nemo::q8i::launch_prefetch<nv/32,4,2>(w.get(),x.get(),y.get(),out,nullptr);
         } else if (head) {
@@ -339,6 +350,9 @@ int main() try {
     for (int out : {4,24,72,768,3072,4096}) probe(3072, out);
     probe(768, 3072);
     probe(4096, 3072);
+    probe(3072, 4096, 1, Path::SkewActivated);
+    probe(3072, 4096, 256, Path::Skew);
+    probe(4096, 3072, 256, Path::Skew);
     probe(3072, 12288, 9);
     probe(12288, 3072, 9);
     probe(3072, 65536, 9, Path::Head); // one independently packed vocabulary shard
