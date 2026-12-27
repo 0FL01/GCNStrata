@@ -355,7 +355,10 @@ struct GDP : GDPRecurrence {
         advance(raw, s);
         if (local) {
             ++local_runs;
-            q8i::launch_prefetch<nv / 32, 4, 2>(wo, output, y, 3072, s);
+            static const bool short_out=std::getenv("NEMO_D19_K48");
+            static_assert(nv==1536);
+            if(short_out) q8i::launch_k48(wo,output,y,s);
+            else q8i::launch_prefetch<nv / 32, 4, 2>(wo, output, y, 3072, s);
         } else {
             q8(wo, output, y, nv, 3072, s);
         }

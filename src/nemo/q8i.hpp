@@ -116,6 +116,37 @@ __device__ __forceinline__ float update(I lo, I hi, float dw, I a0, I a1, float 
     return fmaf(float(dot(hi, a1, dot(lo, a0, 0))), dw * da, acc);
 }
 
+// GDP only. One activation quad per thread, four rows/wave. Fold the
+// original first XOR16 locally, keep the same K+32 FMA and finish
+// exactly the DPP leader tree used in prefetch().
+__global__ void __launch_bounds__(384) k48_out(const I* __restrict__ w, const F* __restrict__ x, float* __restrict__ y) {
+    constexpr int K=48,S=K*3072;
+    __shared__ I a[2*K];
+    __shared__ float sc[K];
+    const int t=threadIdx.x,i=t%16,row=blockIdx.x*24+t/16,j=K*row+i;
+    const F v=x[t];
+    const auto* scales=reinterpret_cast<const __half*>(w+2*S);
+    const I l0=w[j], h0=w[j+S], l1=w[j+16], h1=w[j+16+S];
+    const __half d0=scales[j],d1=scales[j+16];
+    unsigned code;float scale;
+    byte_digits(v,code,scale);
+    reinterpret_cast<unsigned*>(a)[t]=code;
+    if (!(t%8)) sc[t/8]=scale;
+    __syncthreads();
+    const I l2=w[j+32],h2=w[j+32+S];
+    const __half d2=scales[j+32];
+    float ev=update(l0,h0,__half2float(d0),a[2*i],a[2*i+1],sc[i],0.f);
+    const float od=update(l1,h1,__half2float(d1),a[2*i+32],a[2*i+33],sc[i+16],0.f);
+    ev=update(l2,h2,__half2float(d2),a[2*i+64],a[2*i+65],sc[i+32],ev);
+    float z=ev+od; // original XOR16. Sequential K0,K16,K32 is wrong.
+    z+=dpp<0x128>(z); z+=dpp<0x104>(z); z+=dpp<0x4e>(z); z+=dpp<0xb1>(z);
+    if(!i)y[row]=z;
+}
+
+inline void launch_k48(const void* w,const float* x,float* y,hipStream_t s) {
+    k48_out<<<128,384,0,s>>>(static_cast<const I*>(w),reinterpret_cast<const F*>(x),y);
+}
+
 // G32 projection with in-kernel activation encoding into LDS. T tokens per
 // CTA, 2*W rows per CTA (W waves, two 32-lane row groups per wave).
 template<int T, int K, int W, bool Packed=false>

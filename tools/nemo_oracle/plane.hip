@@ -308,7 +308,7 @@ void probe(int in, int out, int limit = 256, Path path = Path::Regular) {
             project<<<integer_rows/nemo::q8i::fused_rows,512>>>(banks[0],banks[1],banks[2],banks[3],banks[4],banks[5],
                 x.get(),y.get(),y.get()+channels,y.get()+channels+heads,y.get()+channels+(1+steps)*heads);
         } else if (path==Path::GDPOutput) {
-            nemo::q8i::launch_prefetch<nv/32,4,2>(w.get(),x.get(),y.get(),out,nullptr);
+            nemo::q8i::launch_k48(w.get(),x.get(),y.get(),nullptr);
         } else if (head) {
             for (int t = 0; t < n; ++t)
                 nemo::q8_plane(w.get(), x.get()+t*in, y.get()+t*out, in, out, nullptr);
