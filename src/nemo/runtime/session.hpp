@@ -1,14 +1,19 @@
 #pragma once
 #include <atomic>
 #include <functional>
+#include <future>
+#include <string_view>
+#include <sys/prctl.h>
 #include "../graph.hpp"
 #include "semantic_copy.hpp"
+#include "trail.hpp"
 #include <fstream>
 namespace nemo {
 #include "../pinned_alloc.hpp"
 using Tokens = std::vector<int>;
 #include "../state/checkpoint.hpp"
 #include "speculation.hpp"
+#include "late.hpp"
 // Lab-only, in-process SHA-256 via Linux AF_ALG. No files or raw state IPC.
 const bool state_test=[] {
     const char* p=std::getenv("NEMO_STATE_TEST");
@@ -78,6 +83,22 @@ struct Session : CommittedState, SpeculativeSlots {
     int guess(double temp,double p,int k,uint64_t seed,double min_p);
     template<class Reply> int decode_open(int id,uint64_t seed,Reply reply);
     void restore_primary(int id);
+    void restore_follower(int parent);
+    Late late; // stage 0 of C beyond its own cycle (NEMO_D19_FAST)
+    void trail_pass(int id,int position,engram::Context path);
+    // Everything except the next decode sees fully landed stages.
+    void quiesce(int how) {
+        if (!late.on) return;
+        late.join(how);
+        int saved;
+        HIP_OK(hipGetDevice(&saved));
+        for (int d=0;d<4;d+=2) {
+            stages[d]->select();
+            HIP_OK(hipStreamSynchronize(stages[d]->stream));
+        }
+        HIP_OK(hipSetDevice(saved));
+    }
+    void land() { quiesce(trail::Hurry); }
     top_detail::Best* top_buffer=nullptr;
     // Tool-call arguments are where agent clients re-serialize the model's
     // output (compact JSON). The first [ARGS] of a reply gets a checkpoint so
@@ -135,7 +156,15 @@ struct Session : CommittedState, SpeculativeSlots {
                 streams[d]={stages[d]->stream,stages[d]->fork->stream,split->part[d].stream,draft_head->part[d].stream};
             baton.open(streams);
         }
-        if (overlap) cold=std::make_unique<ColdHead>(*stages[ColdHead::owner],*split);
+        if (d19_name!="0" && !(d19_fast && overlap && baton.on))
+            throw std::runtime_error("NEMO_D19_FAST takes 0 or 1 and requires the MI50 Engram Pipe3 path");
+        if (overlap) cold=std::make_unique<ColdHead>(*stages[ColdHead::owner],*split,d19_fast);
+        if (d19_fast) std::cerr<<"d19 fast: trailing stage 0, mapped receipts"<<std::endl;
+        if (d19_fast) {
+            late.open();
+            first_edges=late.rows;
+            stages[0]->rotate=true;
+        }
         if(profile!=Profile::Off) configure_depth(m.think);
         if (!split) {
             stages[3]->select();
@@ -150,6 +179,8 @@ struct Session : CommittedState, SpeculativeSlots {
         if (draft || state_test) previous=pinned+3*batch*wide;
     }
     ~Session() {
+        // The trailing thread uses the stages. Any error it had is moot here.
+        try { late.join(trail::Drop); } catch (...) {}
         // An engine error can unwind with copies and kernels still queued.
         // Paired drafts borrow stage 0's streams, so destroying Lookahead's own
         // stream does not drain them. Fence every GPU before the pinned edges
@@ -164,6 +195,7 @@ struct Session : CommittedState, SpeculativeSlots {
         if (time_chain && p3n) std::cerr<<"pipe3 steady n="<<p3n<<" A: S3 "<<p3[0]/p3n<<" head "<<p3[1]/p3n<<" | B: S1 "<<p3[2]/p3n<<" S2 "<<p3[3]/p3n<<" | C: draft "<<p3[4]/p3n<<" S0 "<<p3[5]/p3n<<" | total "<<p3[6]/p3n<<'\n';
         if (time_chain && baton.on) std::cerr<<"baton steady_S3=queued restart_S3=head_receipt stages="<<baton.early<<" late="<<baton.late<<" heads="<<baton.heads<<" late="<<baton.head_late<<'\n';
         if (time_chain && cold) cold->report();
+        if (time_chain && late.on) late.report();
     }
     // Copy drafts at long context: the most recent continuation of the last
     // 12 tokens (context + id + B's draft) replaces the steady chained MTP
@@ -229,6 +261,7 @@ struct Session : CommittedState, SpeculativeSlots {
         return suffix;
     }
     void discard() {
+        quiesce(trail::Drop);
         if (semantic) semantic->discard();
         suffix={}; suffix_prefix=0;
         phase_prefix=0;
@@ -236,7 +269,7 @@ struct Session : CommittedState, SpeculativeSlots {
         if (pipe3) for (int d=0;d<3;++d) stages[d]->flush_spec();
         reset_proposal();
     }
-    void resolve(int pos, bool hit, bool recover, bool hold=false);
+    void resolve(int pos, bool hit, bool recover, bool hold=false, int first=0);
     bool decode(int id,bool ranked,double hint_b=-1,double hint_c=-1,const std::function<bool()>* confirm=nullptr);
     void forward(const int* ids,int count);
 #include "../state/committed.hpp"
@@ -296,6 +329,9 @@ struct Session : CommittedState, SpeculativeSlots {
             draft_head->foreign=window;
             cold->drawn=cold->clear=cold->merged=cold->dense=cold->rejected=cold->repaired=0;
             cold->wait_ms=0; cold->waits=0;
+            land();
+            late.runs=late.exposed[0]=late.exposed[1]=late.cuts=late.blocks=late.redone=0;
+            late.wait_ms=0;
         }
         begin_prompt(short_ids);
         while (!advance(short_ids)) {}

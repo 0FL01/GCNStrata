@@ -19,5 +19,8 @@ struct SpeculativeSlots : DraftProposal {
     long copies=0, p3n=0; double p3[7]={}; long rsn=0; double rs[6]={};
     int batch=0;
     float* pinned=nullptr;
-    float* slot_edge(int d, int position) { return pinned+size_t(d)*batch*wide+size_t(position%3)*wide; }
+    float* first_edges=nullptr; // D19: coherent rows of stage 0, owned by Late
+    float* slot_edge(int d, int position) {
+        return (!d && first_edges ? first_edges : pinned+size_t(d)*batch*wide)+size_t(position%3)*wide;
+    }
 };

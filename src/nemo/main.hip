@@ -11,6 +11,7 @@ int main(int argc,char** argv) try {
     nemo::Session session(model,ctx);
     session.warmup();
     nemo::serve(session);
+    session.land();
     if (session.time_chain && session.draft_head) {
         auto& d=*session.draft_head;
         std::cerr<<"forecast "<<d.switched[1]<<'/'<<d.forecasts[1]<<' '<<d.switched[0]<<'/'<<d.forecasts[0]<<'\n';
@@ -36,6 +37,7 @@ int main(int argc,char** argv) try {
         if (nemo::state_test) std::cerr<<"ac_copies="<<session.copies<<'\n';
         if (session.draft) std::cerr<<"mtp_verified="<<session.draft->attempts<<" accepted="<<session.draft->accepted<<'\n';
         if (session.cold) session.cold->report();
+        if (session.late.on) session.late.report();
         std::cerr.flush();
         std::fflush(stdout);
         std::_Exit(0);

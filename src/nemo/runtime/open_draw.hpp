@@ -40,7 +40,10 @@ int Session::decode_open(int id,uint64_t seed,Reply reply) {
         if (decode(id,true,-1,-1,&confirm)) return id;
         // The wrong token's stage 0 replaced the primary's KV rows at this
         // position. Only a primary that turns out right still needs them.
-        if (offered && tentative==exact) restore_primary(exact);
+        if (offered && tentative==exact) {
+            restore_primary(exact);
+            if (late.cut) restore_follower(exact);
+        }
     } else (void)certify();
     observe(exact);
     reply(exact);
@@ -57,5 +60,20 @@ inline void Session::restore_primary(int id) {
     for (auto& b:stage.blocks) if (b->gdp) b->gdp->ring_open(b->gdp->committed,b->gdp->spec.at(0));
     auto path=stage.graft ? committed_suffix() : engram::Context{};
     stage.step(&id,int(tokens.size()),1,nullptr,baton.edge(0),true,0,nullptr,stage.graft ? &path : nullptr);
+    stage.settle();
+}
+
+// The same for its descendant, when the wrong ID had already called it off.
+// Both proposals, and with them every later verdict, stay those of D18.
+inline void Session::restore_follower(int parent) {
+    ++late.redone;
+    late.cut=false;
+    auto& stage=*stages[0];
+    stage.select();
+    for (auto& b:stage.blocks) if (b->gdp) b->gdp->ring_open(b->gdp->spec.at(0),b->gdp->spec.at(1));
+    const int id=tentative2, pos=int(tokens.size())+1;
+    auto path=committed_suffix();
+    stage.graft->push(path,parent);
+    stage.step(&id,pos,1,nullptr,slot_edge(0,pos),true,0,nullptr,&path);
     stage.settle();
 }

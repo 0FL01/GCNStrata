@@ -77,6 +77,8 @@ void serve(Session& session) {
     CommandInput input(STDIN_FILENO);
     while (input.line(line,[&]{ram.maintain();})) {
         std::istringstream in(line); std::string cmd; in>>cmd;
+        // Only a draw may run into the previous cycle's speculative lane.
+        if (cmd!="S" && cmd!="H") session.land();
         if (cmd=="Q" && end(in)) break;
         if (cmd=="E" && end(in)) {
             if (auto& lookup=session.stages[0]->graft) {
@@ -288,7 +290,10 @@ void serve(Session& session) {
                                    hints ? sampling_detail::uniform(b) : -1,
                                    hints ? sampling_detail::uniform(c) : -1);
                 }
-                if (id==session.args_id && !std::exchange(args_saved,true)) session.save();
+                if (id==session.args_id && !std::exchange(args_saved,true)) {
+                    session.land();
+                    session.save();
+                }
                 continue;
             }
         }

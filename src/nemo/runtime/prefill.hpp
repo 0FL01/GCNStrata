@@ -1,5 +1,6 @@
 #pragma once
 inline void Session::forward(const int* ids, int count) {
+    land(); // tiles reuse the staging rows and scratch of single passes
     static const bool stage_stats=std::getenv("NEMO_STAGE_STATS");
     // Bound pipeline drain on short continuations; keep earlier tiles
     // equal so hidden[row] and the KV consumer agree on the last row.

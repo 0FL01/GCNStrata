@@ -3,7 +3,8 @@
 // Resolve the in-flight GDP banks and stage-0 DSA row before launching
 // anything new. On miss, restart at stage 1 only if the sibling won.
 // hold keeps the replaced banks until a provisional hit is certified.
-inline void Session::resolve(int pos, bool hit, bool recover, bool hold) {
+// first skips stage 0 when lane C resolves it behind a trailing pass.
+inline void Session::resolve(int pos, bool hit, bool recover, bool hold, int first) {
     if (sibling>=0 && hit) {backup_primary(pos,false);++kept;}
     if (recover) {
         ++wins;
@@ -11,11 +12,36 @@ inline void Session::resolve(int pos, bool hit, bool recover, bool hold) {
         for(auto& b:stages[0]->blocks) if(b->gdp)b->gdp->spec.pop_front();
         stages[0]->commit_oldest();
     }
-    for (int d=0;d<3;++d) {
+    for (int d=first;d<3;++d) {
         if (hit) stages[d]->commit_oldest(hold);
         else stages[d]->flush_spec();
     }
     reset_proposal();
+}
+
+// Lane C after its cycle: only members and arguments, on a thread the next
+// decode (or quiesce) joins before touching stage 0. The lane reserved the
+// banks while its cycle was still open.
+inline void Session::trail_pass(int id,int position,engram::Context path) {
+    (void)::prctl(PR_SET_TIMERSLACK,1000,0,0,0); // 50 us by default, a third of a block
+    auto& stage=*stages[0];
+    stage.select();
+    int block=0;
+    const std::function<bool(int)> pace=[&](int k) {
+        block=k;
+        return trail::pace(k,[&]{ return late.order.load(); },
+            [&](int j){ HIP_OK(hipEventRecord(late.mark[j%trail::lead],stage.stream)); },
+            [&](int j){ return Late::reached(late.mark[j%trail::lead]); },
+            []{ std::this_thread::sleep_for(std::chrono::microseconds(10)); });
+    };
+    const int done=stage.step(&id,position,1,nullptr,slot_edge(0,position),true,0,nullptr,&path,
+                              late.landed[position%2],&pace);
+    stage.settle();
+    if (done<0) {
+        late.cut=true;
+        ++late.cuts;
+        late.blocks+=int(stage.blocks.size())-block;
+    }
 }
 
 // With confirm, id comes from the hot half of the target head and may still
@@ -37,7 +63,23 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
     const bool need_gap=pos+1>=long_gate;
     // A provisional miss keeps every proposal until its certificate.
     const bool fresh=confirm && !hit;
-    if (!fresh) resolve(pos,hit,recover,confirm!=nullptr);
+    // C of the last cycle may still be on GPU 0. A steady cycle adopts it, and
+    // lane C resolves stage 0 once that pass is queued: the verified token is
+    // past stage 0 and need not wait. A miss calls off what is not queued yet.
+    std::shared_future<int> prior;
+    if (late.active) {
+        if (time_chain) late.exposed[hit]+=late.task.wait_for(std::chrono::seconds(0))!=std::future_status::ready ||
+                                           !Late::reached(late.landed[(pos+1)%2]);
+        if (hit && next>=0 && pos+2<ctx) {
+            late.order=trail::Hurry;
+            late.active=false;
+            prior=std::move(late.task);
+            late.task=std::shared_future<int>();
+        } else if (hit) land();
+        else late.join(trail::Drop);
+    }
+    const bool trailing=prior.valid();
+    if (!fresh) resolve(pos,hit,recover,confirm!=nullptr,int(trailing));
     auto* host=ranked ? reinterpret_cast<top_detail::Best*>(cdf_host) : nullptr;
     int projected=-1;
     auto* graft=stages[0]->graft.get();
@@ -96,6 +138,52 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
         std::copy_n(baton.edge(3),width,previous+width);
         return winner;
     };
+    // Reserve the banks of C and leave its stage 0 to the trailing thread,
+    // unless that pass reads Engram rows (two host slots, their own order).
+    const auto follow=late.on ? std::make_shared<Follower>() : std::shared_ptr<Follower>();
+    auto arm=[&](int token,int second) {
+        if (!follow) return false;
+        auto path=prefix;
+        graft->push(path,id);
+        graft->push(path,second);
+        if (!path.masked && token>=1000) return false;
+        stages[0]->select();
+        stages[0]->speculate();
+        late.cut=false;
+        follow->id=token; follow->pos=pos+2; follow->path=path;
+        follow->armed=true;
+        return true;
+    };
+    // Lane C as a whole. Once ready is set decode() may return: from there on
+    // only this and the reference to follow held by the closure are alive.
+    auto spawn=[&](auto& lane) -> std::future<int> {
+        if (!follow) return std::async(std::launch::async,std::ref(lane));
+        return std::async(std::launch::async,[this,follow,&lane] {
+            int g=-1;
+            try { g=lane(); }
+            catch (...) { follow->armed=false; follow->ready.set_value(); throw; }
+            follow->ready.set_value();
+            if (follow->armed) trail_pass(follow->id,follow->pos,follow->path);
+            return g;
+        });
+    };
+    auto collect=[&](std::future<int>& task,bool ok) {
+        if (follow) {
+            follow->ready.get_future().wait();
+            if (follow->armed && ok) {
+                late.task=task.share();
+                late.active=true;
+                ++late.runs;
+                return follow->id;
+            }
+            if (follow->armed) {
+                late.order=trail::Drop;
+                task.wait();
+                late.order=trail::Run;
+            }
+        }
+        return task.get();
+    };
     const bool speculate=pos+2<ctx;
     bool do_check=false;
     // The same stream pair is occupied by A during an unmasked Engram restart.
@@ -118,10 +206,29 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
             if (!std::exchange(told,true)) verdict.set_value(ok);
         };
         if (!confirm) tell(true);
+        // Without the joins the verified lane is the cycle: put it on GPU 2
+        // before paying for the threads of the other two.
+        bool queued=false;
+        auto finish_stage2=[&] {
+            if (std::exchange(queued,true)) return;
+            stages[2]->range(pos,nullptr,baton.edge(2),split2(),int(stages[2]->blocks.size()),false,baton.landed[2],
+                             confirm!=nullptr);
+        };
+        if (late.on) {
+            try { finish_stage2(); }
+            catch (...) { if (trailing) prior.wait(); discard(); throw; }
+        }
         auto b_task=std::async(std::launch::async,[&,allowed] {
+            if (trailing) {
+                const double from=since();
+                (void)prior.get();
+                HIP_OK(hipEventSynchronize(late.landed[(pos+1)%2]));
+                late.wait_ms+=since()-from;
+            }
             run(1,next,pos+1,true); tb1=since();
             if (!allowed.get()) return;
-            stages[2]->range(pos+1,slot_edge(1,pos+1),nullptr,0,split2(),true);
+            // Its only reader is the other half, later on the same stream.
+            stages[2]->range(pos+1,slot_edge(1,pos+1),nullptr,0,split2(),true,late.parked);
             tb2=since();
         });
         // If C cannot be spawned, release B before its future joins it.
@@ -129,6 +236,11 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
         bool copied=false, normalized=false, checked=false, disagreed=false;
         auto draft_c=[&,allowed] {
             struct Guard { std::atomic<bool>& flag; ~Guard() { flag=true; } } guard{picked};
+            if (trailing) {
+                (void)prior.get();
+                late.order=trail::Run;
+                stages[0]->commit_oldest(confirm!=nullptr);
+            }
             // Only the real pair at row pos-1 survives. The next cycle
             // writes row pos with the verified pair on either hit or miss.
             int g=ac_copy(id,next);
@@ -172,16 +284,16 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
             tc1=since();
             picked=true;
             if (!allowed.get()) return -1;
+            if (arm(g,next)) { tc2=since(); return g; }
             run(0,g,pos+2,true,next); tc2=since();
             return g;
         };
-        try { c_task=std::async(std::launch::async,draft_c); }
+        try { c_task=spawn(draft_c); }
         catch (...) { tell(false); throw; }
         std::exception_ptr failure;
         try {
             if (baton.on) {
-                stages[2]->range(pos,nullptr,baton.edge(2),split2(),int(stages[2]->blocks.size()),false,baton.landed[2],
-                                 confirm!=nullptr);
+                finish_stage2();
                 if (confirm) {
                     // Stage 3 updates its state in place: ask before queuing it.
                     accepted=(*confirm)();
@@ -202,7 +314,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
         tell(false); // no effect unless the launch or the certificate threw
         try { b_task.get(); } catch (...) { if (!failure) failure=std::current_exception(); }
         int g=-1;
-        try { g=c_task.get(); } catch (...) { if (!failure) failure=std::current_exception(); }
+        try { g=collect(c_task,!failure); } catch (...) { if (!failure) failure=std::current_exception(); }
         if (failure) { discard(); std::rethrow_exception(failure); }
         if (!accepted) {
             for (int d=0;d<3;++d) stages[d]->revert();
@@ -303,7 +415,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
             }
             for (int d=0;d<3;++d) {
                 if (!wait([&]{return done>d;})) return;
-                if (d==2) stages[2]->range(pos+1,slot_edge(1,pos+1),nullptr,0,split2(),true);
+                if (d==2) stages[2]->range(pos+1,slot_edge(1,pos+1),nullptr,0,split2(),true,late.parked);
                 else run(d,g,pos+1,true,-1,d?nullptr:rows);
                 mark([&]{ b_done=d+1; });
             }
@@ -332,6 +444,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
                 rows=fetch(pos+2,g);
                 if (!wait([&]{return b_done>0;})) return -1;
             }
+            if (!rows && arm(g,b_guess)) return g;
             run(0,g,pos+2,true,b_guess,rows);
             return g;
         } catch (...) { mark([&]{ failed=true; }); throw; }
@@ -339,7 +452,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
     // B waits for the caller to publish done. If spawning C fails, wake B
     // before b_task's destructor joins it, even on a sibling restart.
     std::future<int> c_task;
-    try { c_task=std::async(std::launch::async,chain); }
+    try { c_task=spawn(chain); }
     catch (...) { mark([&]{ failed=true; }); throw; }
     std::exception_ptr failure;
     double rt[6]={};
@@ -379,7 +492,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
     } catch (...) { failure=std::current_exception(); mark([&]{ failed=true; }); }
     try { b_task.get(); } catch (...) { if (!failure) failure=std::current_exception(); }
     int g=-1;
-    try { g=c_task.get(); } catch (...) { if (!failure) failure=std::current_exception(); }
+    try { g=collect(c_task,!failure && !failed); } catch (...) { if (!failure) failure=std::current_exception(); }
     draft_head->restart=false;
     if (failure || failed) { discard(); if (failure) std::rethrow_exception(failure); throw std::runtime_error("pipelined draft failed"); }
     if(recover)alt_t+=rms();

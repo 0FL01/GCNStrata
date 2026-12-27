@@ -27,27 +27,37 @@ struct ColdHead {
     SplitHead& split;
     float* scores=nullptr;
     Best *picks=nullptr, *receipt=nullptr;
+    Best* mapped=nullptr;        // D19: the kernels write their receipts here
     hipEvent_t received=nullptr; // GPU 3 delivered its hot shortlist
     Best items[topk_detail::capacity];
     int n=0;
     long drawn=0, clear=0, merged=0, dense=0, rejected=0, repaired=0, waits=0;
     double wait_ms=0;
 
-    ColdHead(Stage& stage, SplitHead& target): split(target) {
+    // direct: 4 KiB per shard, starting a copy engine costs more than the writes.
+    ColdHead(Stage& stage, SplitHead& target, bool direct=false): split(target) {
         if (int(split.draft_order.size())!=4*hot || int(split.cold_order.size())!=rows || stage.device!=owner)
             throw std::runtime_error("deferred head needs the lexical half and GPU 3");
         stage.select();
         scores=stage.global.alloc(rows);
         picks=static_cast<Best*>(stage.global.reserve(entries*sizeof(Best)));
-        HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&receipt),entries*sizeof(Best),hipHostMallocPortable));
+        const unsigned flags=hipHostMallocPortable|(direct ? hipHostMallocCoherent : 0);
+        HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&receipt),entries*sizeof(Best),flags));
+        if (direct) HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&mapped),4*count*sizeof(Best),flags));
         HIP_OK(hipEventCreateWithFlags(&received,hipEventDisableTiming));
     }
     ColdHead(const ColdHead&)=delete;
     ~ColdHead() {
+        // The other shards write into mapped from their own streams.
+        for (int d=0;mapped && d<4;++d) {
+            (void)hipSetDevice(d);
+            (void)hipStreamSynchronize(split.part[d].stream);
+        }
         (void)hipSetDevice(owner);
         (void)hipStreamSynchronize(split.part[owner].stream);
         if (received) (void)hipEventDestroy(received);
         if (receipt) (void)hipHostFree(receipt);
+        if (mapped) (void)hipHostFree(mapped);
     }
     void report() const {
         std::cerr<<"head_defer drawn="<<drawn<<" clear="<<clear<<" merged="<<merged<<" dense="<<dense
@@ -80,24 +90,25 @@ struct ColdHead {
         for (int d=0;d<4;++d) {
             HIP_OK(hipSetDevice(d));
             auto& p=split.part[d];
-            Best* out=p.picks+SplitHead::rows/256+1;
+            Best* out=mapped ? mapped+d*count : p.picks+SplitHead::rows/256+1;
             topk_detail::shortlist<keep,false,hot_tile><<<hot/(4*hot_tile),256,0,p.stream>>>(p.scores,out,d*hot);
             HIP_OK(hipGetLastError());
-            HIP_OK(hipMemcpyAsync(host+d*count,out,count*sizeof(Best),hipMemcpyDeviceToHost,p.stream));
+            if (!mapped) HIP_OK(hipMemcpyAsync(host+d*count,out,count*sizeof(Best),hipMemcpyDeviceToHost,p.stream));
         }
         // Still on the owner. Its stream is not used again before certify,
         // except to compact a crowded hot shard.
         auto& p=split.part[owner];
         HIP_OK(hipEventRecord(received,p.stream));
         split.cold.run(p.input,scores,rows,p.stream);
-        topk_detail::shortlist<keep,false><<<rows/(4*topk_detail::tile),256,0,p.stream>>>(scores,picks,0);
+        topk_detail::shortlist<keep,false><<<rows/(4*topk_detail::tile),256,0,p.stream>>>(scores,mapped ? receipt : picks,0);
         HIP_OK(hipGetLastError());
-        HIP_OK(hipMemcpyAsync(receipt,picks,entries*sizeof(Best),hipMemcpyDeviceToHost,p.stream));
+        if (!mapped) HIP_OK(hipMemcpyAsync(receipt,picks,entries*sizeof(Best),hipMemcpyDeviceToHost,p.stream));
         for (int d=0;d<4;++d) {
             HIP_OK(hipSetDevice(d));
             if (d==owner) HIP_OK(hipEventSynchronize(received));
             else HIP_OK(hipStreamSynchronize(split.part[d].stream));
         }
+        if (mapped) std::copy_n(mapped,4*count,host);
         const Best* top=host;
         for (int i=0;i<4*count;i+=keep) {
             if (host[i].id<0) return -1;
