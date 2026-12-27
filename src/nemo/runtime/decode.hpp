@@ -42,6 +42,15 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
     int projected=-1;
     auto* graft=stages[0]->graft.get();
     const auto prefix=graft?committed_suffix():engram::Context{};
+    const int foreign=draft_head->foreign;
+    bool newly=false;
+    if (rearm && defer && foreign && graft && prefix.masked) {
+        ++rar_available;
+        newly=lexical::recent_ascii(tokens,draft_head->inlex,stages[0]->global.model.ascii_tokens(),id);
+        rar_clean+=newly;
+        if (rearm==1 && foreign>48) newly=false;
+    }
+    const int cooled=newly?0:foreign;
     auto run=[&](int d, int token, int position, bool spec, int second=-1, const unsigned char* staged=nullptr) {
         stages[d]->select();
         if (spec) stages[d]->speculate();
@@ -83,13 +92,14 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
         // A visible Engram miss has no reversible read; an alternate S0
         // occupies both speculative rows. Neither can hide a cold verdict.
         // Check the *new* prefix (a close tag can end a masked region).
-        bool split_time=cold && defer && host && !draft_head->foreign && draft_head->inlex[id]
+        bool split_time=cold && defer && host && !cooled && draft_head->inlex[id]
                         && pos+3<ctx && !(hit && check);
         if (split_time && graft) {
             auto path=prefix;
             if (id<1000) graft->push(path,id);
             split_time=path.masked;
         }
+        rar_split+=newly && split_time;
         const int winner=split_time ? cold->project(baton.edge(3),host,baton)
                                     : split->project_host(baton.edge(3),host,&baton);
         baton.settle(3);
@@ -260,8 +270,10 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
     // Only the certified path matters, including on sibling recovery. Pass
     // the mode by value; no provisional or steady pick inherits a restart.
     auto restart_pick=[&](int b=-1) {
-        return lexical::restart(defer,prefix.masked,draft_head->foreign,draft_head->inlex,
+        auto policy=lexical::restart(defer,prefix.masked,cooled,draft_head->inlex,
                                 graft ? &graft->controls : nullptr,id,b);
+        if (newly && policy==lexical::Pick::masked) ++(b<0?rar_bp:rar_cp);
+        return policy;
     };
     bool picked=false;
     // A paired draft borrows stage 0's stream: once A is queued there, the

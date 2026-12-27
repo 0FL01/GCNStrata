@@ -129,6 +129,22 @@ inline Pick restart(bool defer,bool masked,int foreign,const std::vector<unsigne
     return defer && masked && !foreign && controls && eligible(id) && (b<0 || eligible(b))
         ? Pick::masked : Pick::full;
 }
+// A single ASCII code token can be outranked in the lexical half. This
+// need not indicate a language change. Do not edit the draft window: only
+// allow the hot/cold target split and masked restart views on THIS call.
+inline bool recent_ascii(const std::vector<int>& history, const std::vector<unsigned char>& inlex,
+                         const std::vector<uint8_t>& ascii, int id) {
+    if (history.size()<64 || history.size()+1>=80000 || ascii.size()!=inlex.size()) return false;
+    auto ordinary=[&](int i) {return i>=1000 && unsigned(i)<ascii.size() && ascii[i];};
+    if (!ordinary(id) || !inlex[id]) return false;
+    int exceptions=0;
+    for (int back=1;back<=64;++back) {
+        const int i=history[history.size()-back];
+        if (!ordinary(i)) return false;
+        if (!inlex[i] && ++exceptions>1) return false;
+    }
+    return exceptions==1;
+}
 // Each sorted shard returns its local winner and optionally runner-up.
 // A spill can move low IDs to later cards: resolve BOTH ties by global ID.
 template<int Shards=4,class Best>

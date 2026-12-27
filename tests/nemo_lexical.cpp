@@ -116,6 +116,30 @@ int main() {
     std::sort(got.begin(),got.end());
     assert(got==ids);
     assert(shortlist({1,0,1,1,0,1,1,1})==std::vector<int>({0,2,3,5}));
+    {
+        std::vector<uint8_t> in(1100,1), ascii(1100,1);
+        in[1001]=0;
+        ascii[1002]=0;
+        std::vector<int> v(65,1000);
+        assert(!recent_ascii(v,in,ascii,1000));
+        for (int i=0;i<65;++i) {
+            v[i]=1001;
+            assert(recent_ascii(v,in,ascii,1000)==bool(i));
+            assert(!recent_ascii(v,in,ascii,1001));
+            assert(!recent_ascii(v,in,ascii,1002));
+            v[i]=1000;
+        }
+        v[64]=1001;
+        for (int j: {999,1001,1002,1100,-1}) {
+            v[1]=j;
+            assert(!recent_ascii(v,in,ascii,1000));
+        }
+        v[1]=1000;
+        v.insert(v.begin(),79999-v.size(),1000);
+        assert(!recent_ascii(v,in,ascii,1000));
+        v.erase(v.begin());
+        assert(recent_ascii(v,in,ascii,1000));
+    }
     ids.back()=ids.front();
     try { plan(n,ids); return 1; } catch(const std::runtime_error&) {}
 }

@@ -69,6 +69,13 @@ struct Session : CommittedState, SpeculativeSlots {
     std::unique_ptr<Lookahead> draft;
     Baton baton; // queues of the verified token, opened after every stream exists
     std::unique_ptr<ColdHead> cold; // borrows split
+    int rearm=[] {
+        const char* s=std::getenv("NEMO_D19_REARM");
+        if (!s || std::string(s)=="0") return 0;
+        if (std::string(s)=="1" || std::string(s)=="2") return *s-'0';
+        throw std::runtime_error("unknown rearm");
+    }();
+    long rar_available=0, rar_clean=0, rar_split=0, rar_bp=0, rar_cp=0;
     bool defer=false;               // the current command uses the deferred policy
     bool defers(double temp,double p,int k,double min_p) const {
         // The sharpened profile needs the full projection's margin.
@@ -165,6 +172,8 @@ struct Session : CommittedState, SpeculativeSlots {
         if (time_chain && baton.on) std::cerr<<"baton steady_S3=queued restart_S3=head_receipt stages="<<baton.early<<" late="<<baton.late<<" heads="<<baton.heads<<" late="<<baton.head_late<<'\n';
         if (time_chain && cold) {
             cold->report();
+            if(rearm) std::cerr<<"d19 rearm="<<rearm<<" available="<<rar_available<<" clean="<<rar_clean
+                               <<" split="<<rar_split<<" B="<<rar_bp<<" C="<<rar_cp<<'\n';
             std::cerr<<"pipe3 masked_restart="<<int(draft_head->used_joined)<<'\n';
         }
     }
