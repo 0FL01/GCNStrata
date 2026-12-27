@@ -1,6 +1,6 @@
 // hipcc -O3 -std=c++17 --offload-arch=gfx906 -Iinclude -pthread tools/nemo_oracle/attend.hip -o nemo-attend
-// Single-row sparse attention: attend_mqa + merge vs dsa_single.hpp, bit for
-// bit on both cache formats. Any argument adds timings, alone and beside a
+// Sparse attention: attend_mqa + merge vs dsa_single.hpp, bit for
+// bit on both decode formats and compressed batches. Any argument adds timings, alone and beside a
 // bandwidth-heavy side stream (synthetic; not an engine speed claim).
 #include "../../src/nemo/graph.hpp"
 #include <cstring>
@@ -18,7 +18,7 @@ constexpr const char* main_error = "%s\n";
 namespace {
 using nemo::check;
 using namespace nemo::dsa_detail;
-constexpr int rows = 4096, words = heads*(top/tile)*stride, guard = 1024;
+constexpr int guard = 1024;
 
 struct Device {
     std::vector<void*> allocations;
@@ -43,14 +43,16 @@ struct Stream {
 };
 
 template<bool compressed>
-void probe(int kind, bool timing) {
+void probe(int kind, bool timing, int n = 1) {
+    const int rows = n==1 ? 4096 : 90112;
+    const int words = n*heads*(top/tile)*stride;
     Device dev;
     Stream work, side;
     std::mt19937 rng(906+kind);
     std::normal_distribution<float> normal;
     // Ordinary, sharply peaked, almost flat, exactly flat, mixed row scales.
     const float gain[] = {1.f, 16.f, 0x1p-20f, 0.f, 4.f};
-    std::vector<float> k(rows*dim), v(rows*dim), q(heads*dim);
+    std::vector<float> k(rows*dim), v(rows*dim), q(n*heads*dim);
     for (int i=0; i<rows; ++i) {
         const float a = kind==4 ? std::ldexp(1.f, int(rng()%12)-8) : 1.f;
         for (int j=0; j<dim; ++j) {
@@ -59,13 +61,16 @@ void probe(int kind, bool timing) {
         }
     }
     for (auto& x : q) x = gain[kind]*normal(rng);
-    std::vector<int> ids(rows);
-    std::iota(ids.begin(), ids.end(), 0);
-    std::shuffle(ids.begin(), ids.end(), rng);
-    ids.resize(top);
-    // Strict winners, then ties, each in position order as selection emits.
-    std::sort(ids.begin(), ids.begin()+1500);
-    std::sort(ids.begin()+1500, ids.end());
+    std::vector<int> pool(rows), ids;
+    std::iota(pool.begin(), pool.end(), 0);
+    for (int r=0; r<n; ++r) {
+        std::shuffle(pool.begin(), pool.end(), rng);
+        // Strict winners, then ties, each in position order as selection emits.
+        const int split = n==1 ? 1500 : top-5;
+        std::sort(pool.begin(), pool.begin()+split);
+        std::sort(pool.begin()+split, pool.begin()+top);
+        ids.insert(ids.end(), pool.begin(), pool.begin()+top);
+    }
 
     float* cache = dev.alloc(rows*row_slots<compressed>);
     store<compressed><<<dim3(4,rows),64,0,work.s>>>(dev.upload(k), dev.upload(v), nullptr, nullptr, nullptr, cache, nullptr);
@@ -75,10 +80,15 @@ void probe(int kind, bool timing) {
     float* parts = dev.alloc(words+guard);
     float* out[2] = {dev.alloc(q.size()), dev.alloc(q.size())};
     auto run = [&](int arm) {
-        if (arm==0) nemo::BasicDSA<compressed>::attend_rows(query, cache, selected, out[0], rows, 1, parts, words, work.s);
-        else if (arm==1) single_attend::launch<compressed>(query, cache, selected, parts, out[1], work.s);
-        else if (arm==2) merge<<<dim3(heads,1),256,0,work.s>>>(parts, top/tile, out[0], top);
-        else single_attend::fold<<<heads,256,0,work.s>>>(parts, out[1]);
+        // Never dispatch the reference through the implementation under test.
+        if (arm==0) {
+            attend_mqa<compressed><<<dim3(heads/4,top/tile,n),64,0,work.s>>>(query, cache, selected, parts);
+            HIP_OK(hipGetLastError());
+        }
+        if (arm==0 || arm==2) merge<<<dim3(heads,n),256,0,work.s>>>(parts, top/tile, out[0], top);
+        else if (arm==3) single_attend::fold<false><<<heads,256,0,work.s>>>(parts, out[1]);
+        else if (n==1) single_attend::launch<compressed>(query, cache, selected, parts, out[1], work.s);
+        else nemo::BasicDSA<compressed>::attend_rows(query, cache, selected, out[1], rows, n, parts, words, work.s);
         HIP_OK(hipGetLastError());
     };
     std::vector<float> got[2];
@@ -99,7 +109,7 @@ void probe(int kind, bool timing) {
         // A whole head off by one ulp points at the denominator, scattered
         // channels at a dot, probability or value chain.
         bool failed = false;
-        for (int h=0; h<heads; ++h) {
+        for (int h=0; h<n*heads; ++h) {
             int bad = 0, first = 0;
             for (int j=dim-1; j>=0; --j)
                 if (std::memcmp(&got[0][h*dim+j], &got[1][h*dim+j], 4)) { ++bad; first = j; }
@@ -107,6 +117,25 @@ void probe(int kind, bool timing) {
             failed |= bad!=0;
         }
         if (failed) throw std::runtime_error(diff_error);
+    }
+    if (n>1) {
+        std::printf("batch n=%d bitwise=exact\n", n);
+        if (!timing) return;
+        hipEvent_t start, stop;
+        HIP_OK(hipEventCreate(&start));
+        HIP_OK(hipEventCreate(&stop));
+        for (int arm : {0,1,1,0}) {
+            HIP_OK(hipEventRecord(start, work.s));
+            for (int i=0; i<32; ++i) run(arm);
+            HIP_OK(hipEventRecord(stop, work.s));
+            HIP_OK(hipEventSynchronize(stop));
+            float ms;
+            HIP_OK(hipEventElapsedTime(&ms, start, stop));
+            std::printf("batch n=%d alt=%d us/row=%.4f exact=%zu\n", n, arm, 1000*ms/(32*n), q.size());
+        }
+        HIP_OK(hipEventDestroy(start));
+        HIP_OK(hipEventDestroy(stop));
+        return;
     }
     std::printf(exact_text, compressed, kind);
     if (!timing || kind) return;
@@ -145,6 +174,7 @@ int main(int argc, char**) try {
         probe<true>(kind, argc>1);
         probe<false>(kind, argc>1);
     }
+    for (int n : {2,16,64,86}) probe<true>(0, argc>1, n);
     return 0;
 } catch (const std::exception& e) {
     std::fprintf(stderr, main_error, e.what());
