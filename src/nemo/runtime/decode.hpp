@@ -27,7 +27,8 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
     if (tentative>=0 && !std::exchange(observed,false)) draft->observe(hit);
     const int next=tentative2; // in flight at pos+1 (stage 0 done) when hit
     const bool recover=sibling>=0 && sibling==id && pos+2<ctx;
-    const bool adaptive=policy==2 || policy==4;
+    const bool peek=policy>=5 && policy<=7 && !draft_head->foreign;
+    const bool adaptive=policy==2 || policy==4 || peek;
     const bool check=check_next && (adaptive || pos>=long_gate) && policy!=3;
     const bool need_gap=adaptive || (pos+1>=long_gate && policy!=3);
     const auto start18=std::chrono::steady_clock::now();
@@ -87,11 +88,13 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
                     ++checks;
                     draft_head->pair=policy==1;
                     auto sample0=us();
-                    const int alt=draft->pick(pos-1);
+                    const int alt=!peek ? draft->pick(pos-1) : policy==6 ?
+                        draft_head->peek<32768>(draft->mtp.x,draft->lead()) :
+                        draft_head->peek<16384>(draft->mtp.x,draft->lead());
                     x.proj=us()-sample0; x.b=estimate(alt);
                     draft_head->pair=false;
                     x.check=alt==next?1:2;
-                    if(alt!=next && check && policy!=4){
+                    if(alt!=next && check && policy!=4 && policy!=7){
                         x.branch=1;
                         ++dis;
                         backup_primary(pos+1,true);

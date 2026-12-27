@@ -409,6 +409,22 @@ struct DraftHead {
         }
         (void)hipHostFree(pinned);
     }
+    // A replacement for the *optional* fresh projection, never for a
+    // primary draft or a target score. No off-card hop or remote HBM traffic.
+    // Row order here is D16's early-ID ASCII-priority bank, not global order.
+    template<int K> int peek(const float* x,hipStream_t stream) {
+        static_assert(K==16384 || K==32768);
+        auto& p=part[0];
+        p.hot.run(x,p.scores,K,stream);
+        top_detail::reduce<<<K/1024,256,0,stream>>>(p.scores,p.picks);
+        auto* result=p.picks+K/256;
+        top_detail::finish<K><<<1,64,0,stream>>>(p.picks,result);
+        HIP_OK(hipGetLastError());
+        HIP_OK(hipMemcpyAsync(best,result,sizeof(*best),hipMemcpyDeviceToHost,stream));
+        HIP_OK(hipStreamSynchronize(stream));
+        if (best[0].id<0 || best[0].id>=K) throw std::runtime_error("invalid hot draft");
+        return lex[best[0].id];
+    }
     int project(const float* hidden, hipStream_t source) {
         HIP_OK(hipMemcpyAsync(pinned,hidden,width*4,hipMemcpyDeviceToHost,source));
         HIP_OK(hipStreamSynchronize(source));
