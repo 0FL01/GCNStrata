@@ -42,6 +42,10 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
     int projected=-1;
     auto* graft=stages[0]->graft.get();
     const auto prefix=graft?committed_suffix():engram::Context{};
+    // Retain no pointer into the rotating slots. Ordinary tokens only: the
+    // parent is in the masked span and cannot be a control closing it.
+    const bool tap=probe.active && prefix.masked && id>=1000;
+    ParentProbe::Frame bf,cf;
     auto run=[&](int d, int token, int position, bool spec, int second=-1, const unsigned char* staged=nullptr) {
         stages[d]->select();
         if (spec) stages[d]->speculate();
@@ -160,9 +164,11 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
                         return -1;
                     }
                 }
-                draft_head->pair=need_gap || hint_c>=0;
+                const bool capture=tap && next>=1000;
+                draft_head->pair=capture || need_gap || hint_c>=0;
                 draft->chain(next,pos);
                 g=draft_head->forecast(draft->pick(pos),hint_c,false);
+                if (capture) cf=probe.score('S',pos+2,next,g,*draft_head,slot_edge(0,pos+1));
                 draft_head->pair=false;
                 do_check=need_gap && draft_head->gap<cutoff;
             } else {
@@ -212,6 +218,8 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
         if (confirm) for (int d=0;d<3;++d) stages[d]->release();
         if (normalized) ++semantic->steady;
         checks+=checked; dis+=disagreed; copies+=copied;
+        // Only a certified hit can promote the pending child to primary.
+        probe.primary=probe.child; probe.child=cf;
         tentative=next; tentative2=g;check_next=do_check;
         commit(&id,1,projected);
         if (time_chain) { ++p3n; p3[0]+=ta1; p3[1]+=ta2; p3[2]+=tb1; p3[3]+=tb2; p3[4]+=tc1; p3[5]+=tc2; p3[6]+=since(); }
@@ -291,8 +299,11 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
             if (!overlap_reads && !behind && !wait([&]{return done>0;})) return;
             // Restart picks run on GPUs 0 and 3, off the target token's path.
             draft_head->restart=true;
-            draft_head->pair=hint_b>=0;
+            const bool capture=tap && ahead; // never a sibling recovery
+            draft_head->pair=capture || hint_b>=0;
             const int g=draft_head->forecast(draft->predict(previous,id,pos-1),hint_b,true);
+            // predict has drained the source stream, including A's edge.
+            if (capture) bf=probe.score('B',pos+1,id,g,*draft_head,baton.edge(0));
             draft_head->pair=false;
             mark([&]{ b_guess=g; drafted=true; });
             const unsigned char* rows=nullptr;
@@ -320,8 +331,10 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
             if (g>=0) ++semantic->restart;
             else {
                 draft->chain(b_guess,pos);
-                draft_head->pair=need_gap || hint_c>=0;
+                const bool capture=tap && b_guess>=1000; // b_done > 0
+                draft_head->pair=capture || need_gap || hint_c>=0;
                 g=draft_head->forecast(draft->pick(pos),hint_c,false);
+                if (capture) cf=probe.score('C',pos+2,b_guess,g,*draft_head,slot_edge(0,pos+1));
                 draft_head->pair=false;
                 do_check=need_gap && draft_head->gap<cutoff;
             }
@@ -383,6 +396,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
     draft_head->restart=false;
     if (failure || failed) { discard(); if (failure) std::rethrow_exception(failure); throw std::runtime_error("pipelined draft failed"); }
     if(recover)alt_t+=rms();
+    probe.primary=bf; probe.child=cf;
     tentative=b_guess; tentative2=g;check_next=do_check;
     commit(&id,1,projected);
     if (time_chain) { rt[5]=rms(); ++rsn; for (int i=0;i<6;++i) rs[i]+=rt[i]; }

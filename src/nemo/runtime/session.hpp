@@ -37,7 +37,9 @@ inline Profile read_profile() {
     throw std::runtime_error("invalid NEMO_PROFILE");
 }
 namespace snapshot { std::string sha(const void*,size_t); }
+#include "parent_probe.hpp"
 struct Session : CommittedState, SpeculativeSlots {
+    ParentProbe probe;
     // Immutable for the entire graph, including every RAM donor.
     const Profile profile=read_profile();
     std::string digest_recipe;
@@ -135,6 +137,7 @@ struct Session : CommittedState, SpeculativeSlots {
                 streams[d]={stages[d]->stream,stages[d]->fork->stream,split->part[d].stream,draft_head->part[d].stream};
             baton.open(streams);
         }
+        if (overlap) probe.open(m);
         if (overlap) cold=std::make_unique<ColdHead>(*stages[ColdHead::owner],*split);
         if(profile!=Profile::Off) configure_depth(m.think);
         if (!split) {
@@ -229,6 +232,7 @@ struct Session : CommittedState, SpeculativeSlots {
         return suffix;
     }
     void discard() {
+        probe.primary=probe.child={};
         if (semantic) semantic->discard();
         suffix={}; suffix_prefix=0;
         phase_prefix=0;
