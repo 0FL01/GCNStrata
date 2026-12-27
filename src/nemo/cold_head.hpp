@@ -25,8 +25,6 @@ struct ColdHead {
     static constexpr double min_p=.005;
 
     SplitHead& split;
-    std::vector<int> ids;      // cold row -> token
-    lex_detail::View view;
     float* scores=nullptr;
     Best *picks=nullptr, *receipt=nullptr;
     hipEvent_t received=nullptr; // GPU 3 delivered its hot shortlist
@@ -35,30 +33,14 @@ struct ColdHead {
     long drawn=0, clear=0, merged=0, dense=0, rejected=0, repaired=0, waits=0;
     double wait_ms=0;
 
-    ColdHead(Model& model, Stage& stage, SplitHead& target): split(target) {
-        std::vector<bool> used(vocab);
-        for (int id:split.draft_order) used[id]=true;
-        for (int id=0;id<vocab;++id) if (!used[id]) ids.push_back(id);
-        if (int(split.draft_order.size())!=4*hot || int(ids.size())!=rows || stage.device!=owner)
+    ColdHead(Model&, Stage& stage, SplitHead& target): split(target) {
+        if (int(split.draft_order.size())!=4*hot || int(split.cold_order.size())!=rows || stage.device!=owner)
             throw std::runtime_error("deferred head needs the lexical half and GPU 3");
-        constexpr size_t stride=width/32*sizeof(QBlock), total=size_t(rows)*stride;
-        const auto* raw=static_cast<const unsigned char*>(model.data("output.weight"));
         stage.select();
-        auto* w=static_cast<unsigned char*>(stage.global.reserve(total));
-        constexpr int batch=2048;
-        std::vector<unsigned char> data(stride*batch);
-        for (int i=0;i<rows;i+=batch) {
-            for (int j=0;j<batch;++j) std::memcpy(data.data()+j*stride,raw+size_t(ids[i+j])*stride,stride);
-            HIP_OK(hipMemcpy(w+i*stride,data.data(),data.size(),hipMemcpyHostToDevice));
-        }
-        repack_plane(w,total,width,rows);
-        const auto* q=reinterpret_cast<const plane_detail::Pair*>(w);
-        view={q,plane_detail::scale_tail(q,rows,width/8),nullptr};
         scores=stage.global.alloc(rows);
         picks=static_cast<Best*>(stage.global.reserve(entries*sizeof(Best)));
         HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&receipt),entries*sizeof(Best),hipHostMallocPortable));
         HIP_OK(hipEventCreateWithFlags(&received,hipEventDisableTiming));
-        std::cerr<<"mi50 deferred head rows="<<rows<<" bytes="<<total<<'\n';
     }
     ColdHead(const ColdHead&)=delete;
     ~ColdHead() {
@@ -107,7 +89,7 @@ struct ColdHead {
         // except to compact a crowded hot shard.
         auto& p=split.part[owner];
         HIP_OK(hipEventRecord(received,p.stream));
-        view.run(p.input,scores,rows,p.stream);
+        split.cold.run(p.input,scores,rows,p.stream);
         topk_detail::shortlist<keep,false><<<rows/(4*topk_detail::tile),256,0,p.stream>>>(scores,picks,0);
         HIP_OK(hipGetLastError());
         HIP_OK(hipMemcpyAsync(receipt,picks,entries*sizeof(Best),hipMemcpyDeviceToHost,p.stream));
@@ -140,7 +122,7 @@ struct ColdHead {
         HIP_OK(hipStreamSynchronize(split.part[owner].stream));
         wait_ms+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-t0).count();
         ++waits;
-        const auto v=cold_draw::settle<keep>(items,n,id,receipt,entries,ids.data(),std::log(min_p),seed);
+        const auto v=cold_draw::settle<keep>(items,n,id,receipt,entries,split.cold_order.data(),std::log(min_p),seed);
         ++(v.clear ? clear : v.id>=0 ? merged : dense);
         return v.id;
     }

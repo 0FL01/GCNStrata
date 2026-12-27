@@ -34,7 +34,8 @@ struct SplitHead {
         top_detail::Best* picks=nullptr;
         lex_detail::View full, hot;
     } part[4];
-    std::vector<int> draft_order;
+    std::vector<int> draft_order, cold_order;
+    lex_detail::View cold, restart2; // optional overlapping GPU 3 views
     float* pinned=nullptr;
     top_detail::Best* best=nullptr;
     // DMA certificates are scratch for one projection. The preceding
@@ -49,7 +50,24 @@ struct SplitHead {
         std::array<lexical::Bank,4> banks;
         if (use_mtp) {
             if (model.ascii_tokens().size()!=size_t(vocab)) throw std::runtime_error("missing token table");
-            banks=lexical::plan(vocab,lexical::shortlist(model.ascii_tokens()));
+            const auto ids=lexical::shortlist(model.ascii_tokens());
+            banks=lexical::plan(vocab,ids);
+            const char* defer=std::getenv("NEMO_HEAD_DEFER");
+            if (defer && std::string_view(defer)=="1") {
+                // GPU 3: [draft | Q3 cold | Q0/Q1 cold | Q2 cold | Q2 hot].
+                // Q3 keeps its original prefix. Cold and restart each read a
+                // single interval; only view starts need Q8 pair alignment.
+                auto& v=banks[3].tokens;
+                std::vector<bool> hot(vocab);
+                for (int id:ids) hot[id]=true;
+                for (int id=0;id<3*rows;++id) if (!hot[id]) v.push_back(id);
+                cold_order.assign(v.begin()+rows/2,v.end());
+                if (cold_order.size()!=vocab/2) throw std::runtime_error("unexpected lexical Q3 tail");
+                for (int id=2*rows;id<3*rows;++id) if (hot[id]) v.push_back(id);
+                // For an odd split, rotate the first Q2 row to the end of
+                // the restart view, retaining its original cold copy.
+                if (v.size()%2) v.push_back(v[v.size()-rows]);
+            }
         }
         for (int d=0;d<4;++d) {
             stages[d]->select();
@@ -72,14 +90,26 @@ struct SplitHead {
                     HIP_OK(hipMemcpy(static_cast<unsigned char*>(p.w)+i*stride,data.get(),size*stride,hipMemcpyHostToDevice));
                 }
                 repack_plane(p.w,total,width,bank.tokens.size());
-                std::vector<uint16_t> dst(rows);
-                for(int j=0;j<rows;++j) dst[j]=uint16_t(bank.tokens[bank.spill+j]-d*rows);
-                auto* order=static_cast<uint16_t*>(pool.reserve(rows*sizeof(uint16_t)));
-                HIP_OK(hipMemcpy(order,dst.data(),rows*sizeof(uint16_t),hipMemcpyHostToDevice));
                 auto* q=static_cast<const plane_detail::Pair*>(p.w);
                 auto* scales=plane_detail::scale_tail(q,bank.tokens.size(),width/8);
-                p.hot={q,scales,nullptr};
-                p.full={q+bank.spill*(width/16),scales+bank.spill*(width/64),order};
+                auto view=[&](int offset,int quarter=-1) {
+                    uint16_t* order=nullptr;
+                    if (quarter>=0) {
+                        std::vector<uint16_t> dst(rows);
+                        for(int j=0;j<rows;++j) dst[j]=uint16_t(bank.tokens[offset+j]-quarter*rows);
+                        order=static_cast<uint16_t*>(pool.reserve(rows*sizeof(uint16_t)));
+                        HIP_OK(hipMemcpy(order,dst.data(),rows*sizeof(uint16_t),hipMemcpyHostToDevice));
+                    }
+                    return lex_detail::View{q+offset*(width/16),scales+offset*(width/64),order};
+                };
+                p.hot=view(0);
+                p.full=view(bank.spill,d);
+                if (d==3 && !cold_order.empty()) {
+                    cold=view(rows/2);
+                    restart2=view(int(bank.tokens.size())-rows,2);
+                    std::cerr<<"mi50 deferred head rows="<<cold_order.size()<<" bytes="
+                             <<total-(2*rows+bank.spill)*stride+rows*sizeof(uint16_t)<<'\n';
+                }
                 draft_order.insert(draft_order.end(),bank.tokens.begin(),bank.tokens.begin()+rows/2);
                 if (std::getenv("NEMO_CHAIN_TIMES")) std::cerr<<"d16 lexical gpu="<<d<<" spill="<<bank.spill<<" bytes="<<total+2*rows<<"\n";
             } else {
@@ -338,7 +368,7 @@ struct DraftHead {
     // Restart layout: quarters 0-1 on GPU 0 and 2-3 on GPU 3, which are idle
     // while a restarting target token crosses stages 1 and 2. Extra copies of
     // quarter 1 (GPU 0) and quarter 2 (GPU 3) use the host parts' inputs.
-    struct Extra { void* w=nullptr; float* scores=nullptr; top_detail::Best* picks=nullptr; } extra[parts];
+    struct Extra { lex_detail::View full; float* scores=nullptr; top_detail::Best* picks=nullptr; } extra[parts];
     static constexpr int host_of[parts]={0,0,3,3};
     bool restart=false; // set by the session around picks made during a restart
     // Steady (chained) proposals score a lexical half of the vocabulary: every
@@ -384,10 +414,15 @@ struct DraftHead {
             auto& stage=*stages[host_of[i]];
             stage.select();
             auto& x=extra[i];
-            const size_t bytes=size_t(count[i])*row;
-            x.w=stage.global.reserve(bytes);
-            HIP_OK(hipMemcpy(x.w,raw+size_t(first[i])*row,bytes,hipMemcpyHostToDevice));
-            repack_plane(x.w,bytes,width,count[i]);
+            if (i==2 && target->restart2.q) x.full=target->restart2;
+            else {
+                const size_t bytes=size_t(count[i])*row;
+                auto* w=stage.global.reserve(bytes);
+                HIP_OK(hipMemcpy(w,raw+size_t(first[i])*row,bytes,hipMemcpyHostToDevice));
+                repack_plane(w,bytes,width,count[i]);
+                auto* q=static_cast<const plane_detail::Pair*>(w);
+                x.full={q,plane_detail::scale_tail(q,count[i],width/8),nullptr};
+            }
             x.scores=stage.global.alloc(count[i]);
             x.picks=static_cast<top_detail::Best*>(stage.global.reserve((count[i]/256+2)*sizeof(top_detail::Best)));
         }
@@ -414,8 +449,7 @@ struct DraftHead {
             HIP_OK(hipSetDevice(device[at]));
             float* scores=moved ? extra[i].scores : part[i].scores;
             if (!moved) HIP_OK(hipMemcpyAsync(p.input,pinned,width*4,hipMemcpyHostToDevice,p.stream));
-            if (moved) q8_plane(extra[i].w,p.input,scores,width,n,p.stream);
-            else (full ? p.full : p.hot).run(p.input,scores,n,p.stream);
+            (moved ? extra[i].full : full ? p.full : p.hot).run(p.input,scores,n,p.stream);
         }
         // Match SplitHead: issue every shard's weight read before queuing
         // reductions and host receipts. Moved quarters share a host stream.

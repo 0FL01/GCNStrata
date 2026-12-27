@@ -20,6 +20,8 @@ int main() {
     cold.assign(order.begin()+half,order.end());
     std::sort(hot.begin(),hot.end());
     std::sort(cold.begin(),cold.end());
+    // Physical cold order: Q3 tail first, then Q0/Q1 and Q2.
+    std::rotate(cold.begin(),std::lower_bound(cold.begin(),cold.end(),3*vocab/4),cold.end());
     int clear=0, merged=0, dense=0, changed=0;
     std::vector<float> logits(vocab);
     auto better=[](Best a,Best b) { return a.score!=b.score ? a.score>b.score : a.id<b.id; };
