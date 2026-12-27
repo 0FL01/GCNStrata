@@ -258,7 +258,24 @@ void probe() {
 }
 } // namespace
 
-int main() try {
+#include "island.hpp"
+
+int main(int argc,char** argv) try {
+    if(argc!=1) {
+        if(argc<4 || std::strcmp(argv[1],"--graph"))
+            throw std::runtime_error("usage: nemo-route [--graph WEIGHTS DEVICE [DEVICE ...]]");
+        if(!nemo::mi50_plan() || nemo::trace)
+            throw std::runtime_error("graph requires NEMO_DECODE_PLAN=mi50 and no NEMO_TRACE");
+        std::setvbuf(stdout,nullptr,_IOLBF,0);
+        nemo::Model model(argv[2]);
+        for(int i=3;i<argc;++i) {
+            size_t end=0;
+            int device=std::stoi(argv[i],&end);
+            if(argv[i][end] || device<0) throw std::runtime_error("invalid device");
+            island::run(model,device);
+        }
+        return 0;
+    }
     probe();
     std::puts("BF16 gate/select + split MX match prior router + raw MX bitwise (10 cases)");
     return 0;
