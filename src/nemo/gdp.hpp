@@ -350,7 +350,13 @@ struct GDP : GDPRecurrence {
 
     void token(const float* x, float* y, hipStream_t s, float* raw, bool hit) {
         using namespace gdp_detail;
-        if (!hit) project<<<integer_rows / q8i::fused_rows, 512, 0, s>>>(
+        static const bool drive = [] {
+            const char* p = std::getenv("NEMO_D19_DRIVE");
+            return p && p[0] == '1' && !p[1];
+        }();
+        if (!hit && drive) project_drive<<<token_words / drive_rows, drive_rows * 32, 0, s>>>(
+            wq, wk, wv, wd, wb, wg, x, raw);
+        else if (!hit) project<<<integer_rows / q8i::fused_rows, 512, 0, s>>>(
             wq, wk, wv, wd, wb, wg, x, raw, raw + channels, raw + channels + heads, raw + token_words - nv);
         advance(raw, s);
         if (local) {
