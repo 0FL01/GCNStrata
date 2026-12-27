@@ -732,6 +732,7 @@ __global__ void merge(const float* partial, int max_tiles, float* out, int count
     out[h*dim+t] = a / denom;
 }
 
+#include "dsa_stream_select.hpp"
 #include "dsa_mqa.hpp"
 #include "dsa_projection.hpp"
 #include "dsa_front.hpp"
@@ -743,7 +744,8 @@ struct BasicDSA {
     const void *wq, *wk, *wv, *wo, *wiq, *wik, *wiw;
     const float *qn, *qb, *kn, *kb;
     float *q, *kv, *o, *qin, *iq, *ik, *iw, *cache, *index, *partial;
-    unsigned *keys, *hist, *state;
+    unsigned *keys, *hist, *state, *stream_bins;
+    size_t stream_runs = 0;
     int* selected;
     float* work;
     static constexpr size_t work_slots = scratch_words;
@@ -781,7 +783,11 @@ struct BasicDSA {
         partial = compressed ? l.workspace(words) : l.alloc(words);
         keys = reinterpret_cast<unsigned*>(partial + parts);
         hist = keys + l.ctx;
-        state = reinterpret_cast<unsigned*>(l.alloc(2));
+        // Identical allocations in both lab arms. The stage workspace can
+        // be overwritten by other blocks, so counters live with state.
+        auto* counters = reinterpret_cast<unsigned*>(l.alloc(stream_select::bins+2));
+        state = counters+stream_select::bins;
+        stream_bins = stream_select::enabled() ? counters : nullptr;
         selected = reinterpret_cast<int*>(l.alloc(top));
     }
 
@@ -800,11 +806,19 @@ struct BasicDSA {
         project_cache<true>(x, pos, s);
     }
 
+    void select_decode(int n, hipStream_t s) {
+        using namespace dsa_detail;
+        if (stream_bins && n>=stream_select::min_n && n<=stream_select::max_n) {
+            ++stream_runs;
+            stream_select::run(index,iq,iw,keys,n,stream_bins,hist,partial,state,selected,s);
+        } else select_rows(index,iq,iw,keys,hist,state,selected,n,1,s);
+    }
+
     void run(const float* x, float* y, int pos, hipStream_t s) {
         using namespace dsa_detail;
         project_cache<false>(x, pos, s);
         const int n = pos + 1;
-        if (n > top) select_rows(index, iq, iw, keys, hist, state, selected, n, 1, s);
+        if (n > top) select_decode(n,s);
         attention(y, n, s);
     }
 
@@ -822,7 +836,7 @@ struct BasicDSA {
         using namespace dsa_detail;
         index_front<<<front_blocks,512,0,s>>>(wik, wiq, wiw, x, qn, qb, kn, kb,
                                               qin, iq, iw, index + pos*index_stride, f.counter);
-        select_rows(index, iq, iw, keys, hist, state, selected, pos+1, 1, s);
+        select_decode(pos+1,s);
         HIP_OK(hipGetLastError());
         HIP_OK(hipStreamWaitEvent(s,f.cached,0));
         attention(y, pos+1, s);

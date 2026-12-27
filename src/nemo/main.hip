@@ -20,11 +20,15 @@ int main(int argc,char** argv) try {
     if (session.time_chain) {
         if (session.draft && session.draft->mtp.forked_runs)
             std::cerr<<"mi50 draft_forks="<<session.draft->mtp.forked_runs<<'\n';
-        size_t local=0,early=0;
+        size_t local=0,early=0,stream_runs=0;
         for (auto& stage:session.stages) for (auto& b:stage->blocks) {
             if (b->gdp) local+=b->gdp->local_runs;
             early+=b->early_runs;
+            if (b->dsa) stream_runs+=b->dsa->stream_runs;
         }
+        if (nemo::dsa_detail::stream_select::enabled())
+            std::cerr<<"stream_select target="<<stream_runs<<" mtp="
+                     <<(session.draft ? session.draft->mtp.dsa.stream_runs : 0)<<'\n';
         std::cerr<<"local step="<<local<<" front="<<early<<"\n";
     }
     // Q answered: release ~15 GiB per GPU and the model mapping through process
