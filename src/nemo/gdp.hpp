@@ -253,7 +253,8 @@ struct GDP {
 
     void run(const float* x, float* y, int /*pos*/, hipStream_t s) {
         using namespace gdp_detail;
-        project<<<integer_rows / q8i::fused_rows, 512, 0, s>>>(
+        auto kernel=(q8i::d19_digits&1) ? project<true> : project<false>;
+        kernel<<<integer_rows / q8i::fused_rows, 512, 0, s>>>(
             wq, wk, wv, wd, wb, wg, x,
             qkv, decay, beta, gate);
         if (speculative) {
