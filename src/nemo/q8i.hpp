@@ -60,10 +60,19 @@ __device__ __forceinline__ void byte_digits(F a,unsigned& h,float& scale) {
     m=fmaxf(m,dpp<0x141>(m));
     const float inv=m>0.f ? 127.f/m : 0.f;
     scale=m/127.f;
-    // Tiny all-normal groups can overflow 127/m even with FTZ. In that
-    // case retain the original conversion rather than extracting Inf bytes.
+    // 127/m may overflow for a finite nonzero group. Match the gfx906
+    // legacy RNE + V_CVT_I32_F32 (saturate infinities, zero for NaN).
+    // A C++ cast of a *known* non-finite value is undefined: clang folds
+    // the whole fallback to zero on the guarded path.
     if (!isfinite(inv)) {
-        h = rne_bytes(a, inv);
+        h=0;
+#pragma unroll
+        for(int j=0;j<4;++j) {
+            unsigned digit;
+            const float rounded=nearbyintf(a[j]*inv);
+            asm("v_cvt_i32_f32 %0, %1" : "=v"(digit) : "v"(rounded));
+            h|=(digit&255u)<<(8*j);
+        }
         return;
     }
     unsigned q[4];
