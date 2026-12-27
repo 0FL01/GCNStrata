@@ -9,6 +9,7 @@
 #include <unistd.h>
 #include <poll.h>
 #include <algorithm>
+#include <atomic>
 #include <future>
 #include <thread>
 #include <map>
