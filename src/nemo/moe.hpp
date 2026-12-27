@@ -504,6 +504,7 @@ void project_pair(const MxBank& up, const MxBank& down, const int* ids, const fl
     HIP_OK(hipGetLastError());
 }
 
+template<bool Pack=false>
 __global__ void mix_norm(const float* rows, const float* weights, const float* norm, float* out) {
     __shared__ float partial[4];
     int t = threadIdx.x;
@@ -525,8 +526,48 @@ __global__ void mix_norm(const float* rows, const float* weights, const float* n
 #pragma unroll
     for (int j = 0; j < 3; ++j) {
         int i = t + j*256;
-        out[i] = v[j] * inv * norm[i];
+        v[j] = v[j] * inv * norm[i];
+        if constexpr (!Pack) out[i] = v[j];
     }
+    if constexpr (Pack) {
+        // Decode: the last consumer of this normalized row is the BF16
+        // latent expansion. Encode once here, not in every GEMV workgroup.
+        __shared__ float top[4];
+        float m = precision::wave_max(fmaxf(fabsf(v[0]),fmaxf(fabsf(v[1]),fabsf(v[2]))));
+        if (!(t & 63)) top[t >> 6] = m;
+        __syncthreads();
+        const float peak = fmaxf(fmaxf(top[0],top[1]),fmaxf(top[2],top[3]));
+        float scale, inverse;
+        precision::activation_scale(peak,scale,inverse);
+#pragma unroll
+        for (int j=0; j<3; ++j) {
+            float a = v[j]*scale;
+            float b = __shfl_xor(a,1,64);
+            if (!(t&1)) reinterpret_cast<unsigned*>(out)[128*j + t/2] = precision::pack_half2(a,b);
+        }
+        if (!t) out[latent/2] = inverse;
+    }
+}
+
+// Same 32-lane row order as precision::project. Two rows share three
+// activation cells per lane, with no CTA-local reductions or barriers.
+__global__ void expand_mixed(precision::Matrix m, const float* __restrict__ z,
+                             float* __restrict__ out) {
+    static_assert(latent==768 && embed%8==0);
+    const int lane = threadIdx.x % 32, row = blockIdx.x * 8 + threadIdx.x / 32 * 2;
+    const auto* act = reinterpret_cast<const precision::Words*>(z);
+    float val[2] = {};
+#pragma unroll
+    for (int j=0; j<3; ++j) {
+        const int col = 32*j+lane;
+        const auto v = act[col];
+#pragma unroll
+        for (int i=0; i<2; ++i)
+            val[i] = precision::dot_cell(m.weights[(row+i)*(latent/8)+col],v,val[i]);
+    }
+    const int i = row + lane/16;
+    const float y = q8i::scatter<32,2>(val,lane);
+    if (!(lane&15)) out[i] = (y*m.scales[i])*z[latent/2];
 }
 
 __global__ void add_route(const float* routed, float* y) {
@@ -693,9 +734,16 @@ struct MoE {
         HIP_OK(hipGetLastError());
         compress_route(normalized_shortcut, z, 1, s);
         project_pair(up, down, ids, z, packed, h, rows, 1, s);
-        mix_norm<<<1, 256, 0, s>>>(rows, weights, norm, z);
-        HIP_OK(hipGetLastError());
-        expand_route(z, routed, 1, s);
+        if (draft) {
+            mix_norm<<<1, 256, 0, s>>>(rows, weights, norm, z);
+            HIP_OK(hipGetLastError());
+            expand_route(z, routed, 1, s);
+        } else {
+            mix_norm<true><<<1, 256, 0, s>>>(rows, weights, norm, z);
+            HIP_OK(hipGetLastError());
+            expand_mixed<<<embed/8, 128, 0, s>>>(fexpand, z, routed);
+            HIP_OK(hipGetLastError());
+        }
     }
 
     // A concurrent route is consumed only by add_route.
