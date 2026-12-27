@@ -1,4 +1,3 @@
-#include "mini_c64.hpp"
 #pragma once
 
 namespace lex_detail {
@@ -20,15 +19,15 @@ struct View {
     }
 };
 // One grid per hosting card. A CTA reads a single contiguous plane, not
-// an indirect weight gather. GPU 3 scatters only the finished scores.
-template<bool Indexed>
-__global__ void __launch_bounds__(256) joined(View left,View right,const Inputs* x,float* y) {
-    constexpr int half_rows=32768;
+// an indirect weight gather. Scatter only the finished scores.
+template<bool Indexed,bool Mini=false>
+__global__ void __launch_bounds__(256) joined(View left,View right,const Inputs* x,float* y,int cut) {
+    const int half_rows=Mini ? cut : 32768;
     int row=blockIdx.x*16;
     const bool second=row>=half_rows;
     const View v=second ? right : left;
     if constexpr (!Indexed) if (second) y+=half_rows;
-    stream_four_rows<width/8,Indexed>(v.q,v.scales,x,y,row%half_rows,v.order);
+    stream_four_rows<width/8,Indexed>(v.q,v.scales,x,y,second ? row-half_rows : row,v.order);
 }
 } // namespace lex_detail
 
@@ -48,7 +47,12 @@ struct SplitHead {
     } part[4];
     std::vector<int> draft_order, cold_order;
     lex_detail::View cold, restart2; // optional overlapping GPU 3 views
-    lex_detail::View restart1, joined2, joined3;
+    lex_detail::View restart1, joined1, joined2, joined3;
+    struct Mini {
+        std::vector<int> ids;
+        lex_detail::View view[4];
+        int cut[2];
+    } mini{};
     float* pinned=nullptr;
     top_detail::Best* best=nullptr;
     // DMA certificates are scratch for one projection. The preceding
@@ -62,23 +66,32 @@ struct SplitHead {
         auto* raw=static_cast<const unsigned char*>(model.data("output.weight"));
         std::array<lexical::Bank,4> banks;
         std::vector<uint16_t> joined_order;
+        std::unique_ptr<lexical::MiniFold> fold;
         if (use_mtp) {
             if (model.ascii_tokens().size()!=size_t(vocab)) throw std::runtime_error("missing token table");
             const auto ids=lexical::shortlist(model.ascii_tokens());
             banks=lexical::plan(vocab,ids);
+            for (const auto& bank:banks)
+                draft_order.insert(draft_order.end(),bank.tokens.begin(),bank.tokens.begin()+rows/2);
             if (overlap) {
                 cold_order=lexical::place_cold(vocab,ids,banks.back());
                 joined_order=lexical::fold_restart(vocab,banks);
             }
         }
-        // Load the Q1 restart replica on GPU 0 through the same packing
-        // and canonical score map as Q1 itself. No additional hot plane.
+        if (const char* flag=std::getenv("NEMO_D19_MINI")) {
+            if (std::string_view(flag)!="1" || joined_order.empty()) throw std::runtime_error("invalid mini policy or layout");
+            fold=std::make_unique<lexical::MiniFold>(banks,draft_order);
+            joined_order=std::move(fold->joined32);
+            mini.ids=std::move(fold->mini);
+            mini.cut[0]=fold->count[0];
+            mini.cut[1]=fold->count[2];
+        }
         auto load=[&](int d,int device,Part& p) {
             stages[device]->select();
             auto& pool=stages[device]->global;
             if (use_mtp) {
                 static_assert(rows==65536 && width==3072);
-                const auto& bank=banks[d];
+                const auto& bank=fold && device!=d ? fold->replica1 : banks[d];
                 constexpr size_t stride=bytes/rows;
                 const size_t total=bank.tokens.size()*stride;
                 // Reuse a small gather tile instead of clearing and touching a
@@ -95,24 +108,43 @@ struct SplitHead {
                 repack_plane(p.w,total,width,bank.tokens.size());
                 auto* q=static_cast<const plane_detail::Pair*>(p.w);
                 auto* scales=plane_detail::scale_tail(q,bank.tokens.size(),width/8);
+                auto upload=[&](const std::vector<uint16_t>& dst) {
+                    const size_t size=dst.size()*sizeof(uint16_t);
+                    auto* order=static_cast<uint16_t*>(pool.reserve(size));
+                    HIP_OK(hipMemcpy(order,dst.data(),size,hipMemcpyHostToDevice));
+                    return order;
+                };
                 auto view=[&](int offset,int quarter=-1) {
-                    uint16_t* order=nullptr;
-                    if (quarter>=0) {
-                        const auto dst=lexical::quarter_map(bank,offset,quarter,rows);
-                        order=static_cast<uint16_t*>(pool.reserve(rows*sizeof(uint16_t)));
-                        HIP_OK(hipMemcpy(order,dst.data(),rows*sizeof(uint16_t),hipMemcpyHostToDevice));
-                    }
+                    auto* order=quarter<0 ? nullptr : upload(lexical::quarter_map(bank,offset,quarter,rows));
                     return lex_detail::View{q+offset*(width/16),scales+offset*(width/64),order};
                 };
                 p.hot=view(0);
                 p.full=view(bank.spill,d);
-                if (device!=d) { restart1=p.full; return; }
+                if (device!=d) {
+                    restart1=p.full;
+                    if (fold) {
+                        joined1=p.hot;
+                        joined1.order=upload(fold->joined1);
+                        mini.view[1]=p.hot;
+                    }
+                    return;
+                }
+                if (fold && d==0) {
+                    mini.view[0]=p.hot;
+                    p.hot.order=upload(fold->hot0);
+                }
                 if (d==3 && !cold_order.empty()) {
                     cold=view(rows/2);
                     const int end=int(bank.tokens.size());
                     restart2=view(end-rows-banks[2].spill,2);
-                    auto* order=static_cast<uint16_t*>(pool.reserve(rows*sizeof(uint16_t)));
-                    HIP_OK(hipMemcpy(order,joined_order.data(),rows*sizeof(uint16_t),hipMemcpyHostToDevice));
+                    auto* order=upload(joined_order);
+                    if (fold) {
+                        p.hot.order=upload(fold->hot3);
+                        mini.view[2]=view(fold->offset[2]);
+                        mini.view[3]=view(end-rows/2+fold->offset[3]);
+                        mini.view[2].order=upload(fold->mini32);
+                        mini.view[3].order=mini.view[2].order+mini.cut[1];
+                    }
                     joined3=p.hot;
                     joined3.order=order;
                     joined2=view(end-rows/2);
@@ -120,7 +152,6 @@ struct SplitHead {
                     std::cerr<<"mi50 deferred head rows="<<cold_order.size()<<" bytes="
                              <<total-(2*rows+bank.spill)*stride+rows*sizeof(uint16_t)<<'\n';
                 }
-                draft_order.insert(draft_order.end(),bank.tokens.begin(),bank.tokens.begin()+rows/2);
                 if (std::getenv("NEMO_CHAIN_TIMES")) std::cerr<<"d16 lexical gpu="<<d<<" spill="<<bank.spill<<" bytes="<<total+2*rows<<"\n";
             } else {
                 p.w=pool.reserve(bytes);
@@ -352,10 +383,10 @@ template<int Size> __global__ void finish_pair(const float* raw,const Best* part
 }
 }
 struct DraftHead {
-    std::vector<int> mini_ids;
-    lex_detail::View mini[2];
+    const SplitHead::Mini* mini=nullptr;
+    lex_detail::View joined1;
     size_t mini_calls=0;
-    bool compact=false, team=false;
+    bool compact=false;
 
     // Only the proposal changes; target sampling still consumes the original
     // seed once. The B uniform is for pos+1, the C uniform for pos+2.
@@ -454,40 +485,15 @@ struct DraftHead {
             x.scores=stage.global.alloc(count[i]);
             x.picks=static_cast<top_detail::Best*>(stage.global.reserve((count[i]/256+2)*sizeof(top_detail::Best)));
         }
-        if (const char* flag=std::getenv("NEMO_D19_MINI")) {
-            team=std::string_view(flag)=="2";
-            if (!team && std::string_view(flag)!="1") throw std::runtime_error("invalid mini policy");
-            if (joined_lex.size()!=lexical) throw std::runtime_error("expected folded layout");
-            std::vector<bool> keep(vocab);
-            auto sorted=lex;
-            std::sort(sorted.begin(),sorted.end());
-            for(int i=0;i<lexical;++i) keep[sorted[i]]=mini_c64::rank(i);
-            for(int h:{0,1}) {
-                auto& stage=*stages[3*h]; stage.select();
-                constexpr size_t bytes=small*row;
-                auto temp=std::make_unique<unsigned char[]>(bytes);
-                size_t used=0;
-                for(int j=0;j<2*small;++j) {
-                    const int id=joined_lex[h*2*small+j];
-                    if(!keep[id]) continue;
-                    if(used==bytes) throw std::runtime_error("too many mini rows");
-                    mini_ids.push_back(id);
-                    std::memcpy(temp.get()+used,raw+size_t(id)*row,row);
-                    used+=row;
-                }
-                if(used!=bytes || !std::is_sorted(mini_ids.end()-small,mini_ids.end())) throw std::runtime_error("invalid mini layout");
-                void* w=stage.global.reserve(bytes);
-                HIP_OK(hipMemcpy(w,temp.get(),bytes,hipMemcpyHostToDevice));
-                repack_plane(w,bytes,width,small);
-                auto* q=static_cast<const plane_detail::Pair*>(w);
-                mini[h]={q,plane_detail::scale_tail(q,small,width/8),nullptr};
-            }
+        if (!target->mini.ids.empty()) {
+            mini=&target->mini;
+            joined1=target->joined1;
         }
         HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),width*4+2*parts*sizeof(*best),hipHostMallocPortable));
         best=reinterpret_cast<top_detail::Best*>(pinned+width);
     }
     ~DraftHead() {
-        if (!mini_ids.empty()) std::cerr<<"d19 minicalls="<<mini_calls<<" team="<<team<<"\n";
+        if (mini) std::cerr<<"d19 minicalls="<<mini_calls<<"\n";
         for (int i=0;i<parts;++i) {
             (void)hipSetDevice(device[i]);
             (void)hipStreamDestroy(part[i].stream);
@@ -505,10 +511,13 @@ struct DraftHead {
             if (d==3) {
                 HIP_OK(hipMemcpyAsync(p.input,pinned,width*4,hipMemcpyHostToDevice,p.stream));
                 lex_detail::joined<true><<<n/16,256,0,p.stream>>>(joined3,joined2,
-                    reinterpret_cast<const plane_detail::Inputs*>(p.input),p.scores);
+                    reinterpret_cast<const plane_detail::Inputs*>(p.input),p.scores,small);
+            } else if (mini) {
+                lex_detail::joined<true><<<n/16,256,0,p.stream>>>(p.hot,joined1,
+                    reinterpret_cast<const plane_detail::Inputs*>(hidden),p.scores,small);
             } else {
                 lex_detail::joined<false><<<n/16,256,0,p.stream>>>(p.hot,extra[1].full,
-                    reinterpret_cast<const plane_detail::Inputs*>(hidden),p.scores);
+                    reinterpret_cast<const plane_detail::Inputs*>(hidden),p.scores,small);
             }
             HIP_OK(hipGetLastError());
         }
@@ -520,12 +529,15 @@ struct DraftHead {
         const bool joined=pick==nemo::lexical::Pick::masked;
         const bool full=restart || foreign>0;
         if (compact) {
-            if (full || pair || mini_ids.empty()) throw std::runtime_error("mini eligibility");
+            if (full || pair || !mini) throw std::runtime_error("mini eligibility");
             for (int h:{1,0}) {
                 HIP_OK(hipSetDevice(3*h));
                 auto& p=part[3*h];
                 if (h) move_rows(p.input,pinned,width,hipMemcpyHostToDevice,p.stream);
-                mini[h].run(h?p.input:hidden,p.scores,small,p.stream);
+                auto* x=reinterpret_cast<const plane_detail::Inputs*>(h ? p.input : hidden);
+                auto* v=mini->view+2*h;
+                if (h) lex_detail::joined<true,true><<<small/16,256,0,p.stream>>>(v[0],v[1],x,p.scores,mini->cut[h]);
+                else lex_detail::joined<false,true><<<small/16,256,0,p.stream>>>(v[0],v[1],x,p.scores,mini->cut[h]);
                 HIP_OK(hipGetLastError());
                 top_detail::reduce<<<small/1024,256,0,p.stream>>>(p.scores,p.picks);
                 auto* out=p.picks+small/256;
@@ -535,7 +547,7 @@ struct DraftHead {
             }
             for(int d:{3,0}) { HIP_OK(hipSetDevice(d)); HIP_OK(hipStreamSynchronize(part[d].stream)); }
             ++mini_calls;
-            return nemo::lexical::merge<2>(best,small,mini_ids.data(),false,runner,gap);
+            return nemo::lexical::merge<2>(best,small,mini->ids.data(),false,runner,gap);
         }
         const int n=full ? count[0] : small;
         constexpr int order[parts]={0,3,1,2}; // host parts load their input first

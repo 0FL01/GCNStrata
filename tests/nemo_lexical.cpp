@@ -1,4 +1,4 @@
-#include "../src/nemo/lexical.hpp"
+#include "../src/nemo/mini_fold.hpp"
 #include <cassert>
 using namespace nemo::lexical;
 int main() {
@@ -69,6 +69,48 @@ int main() {
         }
         std::sort(reference.begin()+rows,reference.end());
         assert(joined==reference && std::is_sorted(joined.begin(),joined.begin()+rows));
+        if (!odd) {
+            constexpr int h=rows/2;
+            std::vector<int> draft;
+            for (auto& bank:layout)
+                draft.insert(draft.end(),bank.tokens.begin(),bank.tokens.begin()+h);
+            MiniFold z(layout,draft);
+            for (int i=0;i<4;++i) canonical(layout[i],layout[i].spill,i);
+            canonical(z.replica1,0,1);
+            canonical(b,int(v.size())-rows-q2.spill,2);
+            assert(std::equal(c.begin(),c.end(),v.begin()+h));
+            const int* src[]={layout[0].tokens.data(),z.replica1.tokens.data(),v.data(),v.data()+v.size()-h};
+            for (int j=0;j<h;++j) {
+                assert(src[0][j]==draft[z.hot0[j]]);
+                assert(src[2][j]==draft[3*h+z.hot3[j]]);
+                assert(src[1][j]==joined[z.joined1[j]]);
+                for (int k=0;k<2;++k) assert(src[2+k][j]==joined[rows+z.joined32[k*h+j]]);
+            }
+            // Reconstruct both grids, including the pair-aligned Q8/scale
+            // offsets, and compare every slot to the old copied C64 order.
+            std::vector<int> scores(rows,-1),expected;
+            for (int host=0;host<2;++host) for (int r=0;r<h;r+=16) {
+                int cut=z.count[2*host], i=2*host+(r>=cut);
+                for (int k=0;k<16;++k) {
+                    int local=r+k-(r>=cut ? cut : 0), pos=z.offset[i]+local;
+                    assert(local<z.count[i] && pos<h && pos%2==local%2);
+                    assert(pos/2*384==z.offset[i]*192+local/2*384);
+                    assert(pos/2*96==z.offset[i]*48+local/2*96);
+                    int dst=host ? h+z.mini32[r+k] : r+k;
+                    assert(scores.at(dst)==-1);
+                    scores[dst]=src[i][pos];
+                }
+            }
+            for (int id:joined) if (mini_c64::rank(std::lower_bound(x.begin(),x.end(),id)-x.begin()))
+                expected.push_back(id);
+            assert(scores==expected && scores==z.mini);
+            // On tied maxima the second shard can own the lower ID.
+            struct Peak { float score; int id; } ties[4]={{1,h-1},{},{1,0},{}};
+            int runner=-1;
+            float gap=0;
+            assert(scores[h]<scores[h-1]);
+            assert(merge<2>(ties,h,scores.data(),false,runner,gap)==scores[h]);
+        }
         std::sort(joined.begin(),joined.end());
         assert(joined==x);
         c.insert(c.end(),x.begin(),x.end());
