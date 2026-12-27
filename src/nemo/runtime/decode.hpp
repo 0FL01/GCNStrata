@@ -5,8 +5,22 @@
 // hold keeps the replaced banks until a provisional hit is certified.
 inline void Session::resolve(int pos, bool hit, bool recover, bool hold) {
     if (sibling>=0 && hit) {backup_primary(pos,false);++kept;}
-    if (recover) {
+    if (recover && reseed>=0) {
+        // Unlike a fork, the reseed ran alone, at the real position.
+        stages[0]->commit_oldest();
+        stages[1]->commit_oldest();
+        ++seed_hits;
+    } else if (recover) {
         ++wins;
+        if (line_update) {
+            ++resumed;
+            for (int i=0;i<lead1;++i) {
+                auto& b=*stages[1]->blocks[i];
+                b.gdp->spec.pop_front();
+                b.gdp->ring_commit();
+                Stage::publish(b);
+            }
+        }
         std::copy_n(slot_edge(0,pos+1),wide,slot_edge(0,pos));
         for(auto& b:stages[0]->blocks) if(b->gdp)b->gdp->spec.pop_front();
         stages[0]->commit_oldest();
@@ -14,6 +28,10 @@ inline void Session::resolve(int pos, bool hit, bool recover, bool hold) {
     for (int d=0;d<3;++d) {
         if (hit) stages[d]->commit_oldest(hold);
         else stages[d]->flush_spec();
+    }
+    if (hit && sibling>=0) {
+        stages[0]->flush_spec(); // discard alternate before any reseed
+        if (line_update) stages[1]->flush_spec();
     }
     reset_proposal();
 }
@@ -32,16 +50,23 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
     const bool hit=tentative>=0 && tentative==id;
     if (tentative>=0 && !confirm && !std::exchange(observed,false)) draft->observe(hit);
     const int next=tentative2; // in flight at pos+1 (stage 0 done) when hit
-    const bool recover=sibling>=0 && sibling==id && pos+2<ctx;
-    const bool check=check_next && pos>=long_gate;
-    const bool need_gap=pos+1>=long_gate;
+    const bool seeded=reseed>=0 && reseed==id && pos+2<ctx;
+    const bool recover=seeded || (sibling>=0 && sibling==id && pos+2<ctx);
+    const auto resume1=line_update;
+    const bool kept_branch=hit && sibling>=0;
+    if (line && sibling>=0 && pos<long_gate) { fork_hits+=recover; fork_kept+=hit; }
+    auto* graft=stages[0]->graft.get();
+    const auto prefix=graft?committed_suffix():engram::Context{};
+    const bool branch=line && defer && baton.on && graft && prefix.masked && !draft_head->foreign &&
+                      draft_head->inlex[id] && id>=1000 && pos+3<ctx && pos+1<long_gate;
+    const bool check=check_next && (pos>=long_gate || branch);
+    const bool need_gap=pos+1>=long_gate || branch;
+    const float threshold=branch ? 1.f : cutoff;
     // A provisional miss keeps every proposal until its certificate.
     const bool fresh=confirm && !hit;
     if (!fresh) resolve(pos,hit,recover,confirm!=nullptr);
     auto* host=ranked ? reinterpret_cast<top_detail::Best*>(cdf_host) : nullptr;
     int projected=-1;
-    auto* graft=stages[0]->graft.get();
-    const auto prefix=graft?committed_suffix():engram::Context{};
     auto run=[&](int d, int token, int position, bool spec, int second=-1, const unsigned char* staged=nullptr) {
         stages[d]->select();
         if (spec) stages[d]->speculate();
@@ -69,11 +94,55 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
         stage.select();
         if (attempt) stage.attempt();
         if (d && !sibling_edge) baton.follow(d-1,stage.stream);
-        if (d==2) stage.range(pos,input,baton.edge(2),0,int(stage.blocks.size()),false,baton.landed[2]);
+        if (sibling_edge && resume1) {
+            stage.pending=resume1;
+            stage.range(pos,nullptr,baton.edge(1),lead1,int(stage.blocks.size()),false,baton.landed[1]);
+        } else if (d==2) stage.range(pos,input,baton.edge(2),0,int(stage.blocks.size()),false,baton.landed[2]);
         else stage.step(&id,pos,1,input,baton.edge(d),true,parent,staged,
                         !d && graft && !staged ? &path : nullptr,baton.landed[d]);
         if (attempt) stage.settle();
         if (time_chain && d && !sibling_edge && baton.gate[d]) { ++baton.early; baton.late+=baton.reached(d-1); }
+    };
+    // Forks and reseeds need an exact ID before resolving the prefix.
+    const bool refill=branch && kept_branch && !confirm;
+    std::atomic<int> alternate{-1};
+    // Both branches read A, never the other proposal. S0 saves B's DSA
+    // row. S1 stops before the first DSA, so needs only spare GDP banks.
+    auto fork_bank=[](GDP& u) {
+        if (u.spec.size()!=1) throw std::runtime_error("expected fork primary");
+        const int bank=u.ring_free();
+        u.ring_open(u.committed,bank);
+        u.spec.push_back(bank);
+    };
+    auto fork_zero=[&](int other) {
+        backup_primary(pos+1,true);
+        auto& stage=*stages[0];
+        for (auto& b:stage.blocks) if (b->gdp) fork_bank(*b->gdp);
+        auto path=prefix;
+        if (graft) graft->push(path,id);
+        stage.step(&other,pos+1,1,nullptr,slot_edge(0,pos+2),true,0,nullptr,graft?&path:nullptr);
+        stage.settle();
+    };
+    auto lead_one=[&](bool fork) {
+        auto& mid=*stages[1];
+        mid.select();
+        auto* rb=mid.slots+size_t((pos+1)%3)*wide;
+        move_rows(rb,slot_edge(0,pos+1+int(fork)),wide,hipMemcpyHostToDevice,mid.stream);
+        for (int i=0;i<lead1;++i) {
+            auto& b=*mid.blocks[i];
+            if (fork) fork_bank(*b.gdp);
+            else b.gdp->ring_speculate();
+            b.run(rb,pos+1,1,mid.stream,mid.fork.get(),mid.fused());
+            b.gdp->speculative=false;
+        }
+        // Preserve the usual fused update into block 14. S1 runs no other
+        // blocks before resolution; head shards have private buffers. A
+        // discard drops these pointers; no scratch becomes session state.
+        line_update=std::exchange(mid.pending,Pending{});
+        HIP_OK(hipGetLastError());
+        HIP_OK(hipStreamSynchronize(mid.stream));
+        if (!line_update) throw std::logic_error("missing S1 residual");
+        if (fork) ++leads;
     };
     // The head's last receipt implies that S3 landed. Only then publish its
     // hidden row for commit and the next draft.
@@ -84,7 +153,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
         // occupies both speculative rows. Neither can hide a cold verdict.
         // Check the *new* prefix (a close tag can end a masked region).
         bool split_time=cold && defer && host && !draft_head->foreign && draft_head->inlex[id]
-                        && pos+3<ctx && !(hit && check);
+                        && pos+3<ctx && !(hit && check && !branch) && !refill && alternate<0;
         if (split_time && graft) {
             auto path=prefix;
             if (id<1000) graft->push(path,id);
@@ -99,7 +168,35 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
     const bool speculate=pos+2<ctx;
     bool do_check=false;
     // The same stream pair is occupied by A during an unmasked Engram restart.
-    draft->exclusive=!hit && graft && prefix.masked;
+    draft->exclusive=(!hit || refill) && graft && prefix.masked;
+    if (refill) {
+        // The primary won but its sibling ran in the child's slot. During A's tail,
+        // rebuild a fresh single proposal instead of forcing the next draw
+        // to cross all four stages. No speculative state enters S2.
+        std::atomic<bool> picked{false};
+        auto task=std::async(std::launch::async,[&] {
+            struct Guard { std::atomic<bool>& flag; ~Guard() { flag=true; } } guard{picked};
+            const int g=draft->predict(previous,id,pos-1,lexical::Pick::masked);
+            picked=true;
+            run(0,g,pos+1,true);
+            lead_one(false);
+            return g;
+        });
+        try {
+            stages[2]->range(pos,nullptr,baton.edge(2),split2(),int(stages[2]->blocks.size()),false,baton.landed[2]);
+            if (!baton.gate[3]) baton.settle(2);
+            pass(3);
+            projected=finish([&]{return picked.load();});
+            reseed=task.get();
+            ++seeds;
+        } catch (...) {
+            if (task.valid()) task.wait();
+            discard();
+            throw;
+        }
+        commit(&id,1,projected);
+        return true;
+    }
     if (hit && speculate && next>=0) {
         // Steady: A = id finishes; B = next crosses stages 1..2; C is drafted
         // from hidden[pos-1], id and B, and enters stage 0.
@@ -118,9 +215,16 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
             if (!std::exchange(told,true)) verdict.set_value(ok);
         };
         if (!confirm) tell(true);
+        std::atomic<bool> vacant{false};
         auto b_task=std::async(std::launch::async,[&,allowed] {
             run(1,next,pos+1,true); tb1=since();
             if (!allowed.get()) return;
+            if (branch && check) {
+                // The exact receipt released A's rollback bank. Publish
+                // this lane to C only after B's S1 fence and the verdict.
+                if (confirm) stages[1]->release();
+                vacant=true;
+            }
             stages[2]->range(pos+1,slot_edge(1,pos+1),nullptr,0,split2(),true);
             tb2=since();
         });
@@ -144,19 +248,12 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
                     if(alt!=next){
                         disagreed=true;
                         if (!allowed.get()) return -1;
-                        backup_primary(pos+1,true);
-                        for(auto& b:stages[0]->blocks) if(b->gdp){
-                            auto& u=*b->gdp;
-                            if(u.spec.size()!=1)throw std::runtime_error("expected B");
-                            u.ring_speculate(); // reserve remaining bank but read parent
-                            u.read_history=u.history;u.read_matrix=u.matrix;
-                        }
+                        if (branch) alternate=alt;
                         tc1=since();
                         picked=true;
-                        auto path=prefix;
-                        if (graft) graft->push(path,id); // sibling, not child of next
-                        stages[0]->step(&alt,pos+1,1,nullptr,slot_edge(0,pos+2),true,0,nullptr,graft?&path:nullptr);
-                        stages[0]->settle(); tc2=since();sibling=alt;
+                        fork_zero(alt);
+                        if (branch && vacant.load()) lead_one(true);
+                        tc2=since();sibling=alt;
                         return -1;
                     }
                 }
@@ -164,7 +261,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
                 draft->chain(next,pos);
                 g=draft_head->forecast(draft->pick(pos),hint_c,false);
                 draft_head->pair=false;
-                do_check=need_gap && draft_head->gap<cutoff;
+                do_check=need_gap && draft_head->gap<threshold;
             } else {
                 copied=true;
                 draft->append(previous,&id,pos-1,1); // also fences the stream
@@ -211,6 +308,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
         }
         if (confirm) for (int d=0;d<3;++d) stages[d]->release();
         if (normalized) ++semantic->steady;
+        if (branch && disagreed) ++forks;
         checks+=checked; dis+=disagreed; copies+=copied;
         tentative=next; tentative2=g;check_next=do_check;
         commit(&id,1,projected);
@@ -296,9 +394,13 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
             // Single-token MTP has private buffers; no batch workspace is used.
             if (!overlap_reads && !behind && !wait([&]{return done>0;})) return;
             // Restart picks run on GPUs 0 and 3, off the target token's path.
-            draft_head->pair=hint_b>=0;
+            const bool duel=branch && restart_pick()==lexical::Pick::masked;
+            draft_head->pair=hint_b>=0 || duel;
             const int g=draft_head->forecast(draft->predict(previous,id,pos-1,restart_pick()),hint_b,true);
             draft_head->pair=false;
+            // The very first draft on a restart is fresh. On close calls
+            // cover both leaders instead of extending the uncertain one.
+            if (duel && draft_head->gap<.65f) alternate=draft_head->runner;
             mark([&]{ b_guess=g; drafted=true; });
             const unsigned char* rows=nullptr;
             if (overlap_reads) {
@@ -319,6 +421,14 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
             // Keep the chain off A's critical path. For Engram, overlap it
             // with B's private single-row pass, then fetch C during B.
             if (!wait([&]{return drafted && (overlap_reads ? done>0 : b_done>0);})) return -1;
+            const int other=alternate.load();
+            if (other>=0) {
+                mark([&]{ picked=true; });
+                fork_zero(other);
+                if (!wait([&]{return b_done>=2;})) return -1;
+                lead_one(true);
+                return -1;
+            }
             // Fresh B already wrote the committed MTP row. Only the
             // speculative C projection can be elided on restart.
             int g=semantic ? semantic->offer(tokens,id,b_guess) : -1;
@@ -328,7 +438,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
                 draft_head->pair=need_gap || hint_c>=0;
                 g=draft_head->forecast(draft->pick(pos,restart_pick(b_guess)),hint_c,false);
                 draft_head->pair=false;
-                do_check=need_gap && draft_head->gap<cutoff;
+                do_check=need_gap && draft_head->gap<threshold;
             }
             mark([&]{ picked=true; });
             const unsigned char* rows=nullptr;
@@ -386,7 +496,8 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
     int g=-1;
     try { g=c_task.get(); } catch (...) { if (!failure) failure=std::current_exception(); }
     if (failure || failed) { discard(); if (failure) std::rethrow_exception(failure); throw std::runtime_error("pipelined draft failed"); }
-    if(recover)alt_t+=rms();
+    if(recover && !seeded)alt_t+=rms();
+    if (alternate>=0) { sibling=alternate; ++forks; }
     tentative=b_guess; tentative2=g;check_next=do_check;
     commit(&id,1,projected);
     if (time_chain) { rt[5]=rms(); ++rsn; for (int i=0;i<6;++i) rs[i]+=rt[i]; }
