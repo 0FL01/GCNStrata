@@ -137,16 +137,19 @@ void flush(float* r, Pending& p, hipStream_t s) {
 }
 // Norm the residual for the next consumer, folding any pending update.
 void pending_norm(float* r, Pending& p, const float* read, const float* gain, float* y,
-                  const float* sc_read, const float* sc_gain, float* shortcut, hipStream_t s) {
+                  const float* sc_read, const float* sc_gain, float* shortcut, hipStream_t s,
+                  hipEvent_t ready=nullptr) {
     const bool dual = sc_read;
     if (!p) {
-        if (dual) wide_norm<true><<<1,256,0,s>>>(r,read,gain,y,sc_read,sc_gain,shortcut);
+        if (ready) publish_kernel(wide_norm<true>,1,256,s,ready,r,read,gain,y,sc_read,sc_gain,shortcut);
+        else if (dual) wide_norm<true><<<1,256,0,s>>>(r,read,gain,y,sc_read,sc_gain,shortcut);
         else wide_norm<false><<<1,256,0,s>>>(r,read,gain,y,nullptr,nullptr,nullptr);
         return;
     }
     auto k = dual ? (p.routed ? update_norm<true,true> : update_norm<true,false>)
                   : (p.routed ? update_norm<false,true> : update_norm<false,false>);
-    k<<<1,256,0,s>>>(r,p.u,p.routed,p.write,p.retain,read,gain,y,sc_read,sc_gain,shortcut);
+    if (ready) publish_kernel(k,1,256,s,ready,r,p.u,p.routed,p.write,p.retain,read,gain,y,sc_read,sc_gain,shortcut);
+    else k<<<1,256,0,s>>>(r,p.u,p.routed,p.write,p.retain,read,gain,y,sc_read,sc_gain,shortcut);
     p=Pending{};
 }
 

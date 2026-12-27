@@ -1,5 +1,6 @@
 #pragma once
 #include "memory.hpp"
+#include <hip/hip_ext.h>
 #include "mx_codec.hpp"
 
 namespace nemo {
@@ -60,6 +61,17 @@ __global__ void scaled_update(float* r,const float* u,const float* write,const f
         x=scale[k]==1.f ? y : fmaf(scale[k],y-x,x);
     }
 }
+// Use the producer dispatch's stop event instead of a separate record.
+// Keep flags zero (ordered launch), never use a start event as a dependency.
+// Deduce the argument storage types from the kernel, including typed nulls.
+template<class T> struct LaunchArg { using type=T; };
+template<class... T>
+void publish_kernel(void (*kernel)(T...), unsigned blocks, unsigned threads, hipStream_t s,
+                    hipEvent_t stop, typename LaunchArg<T>::type... args) {
+    void* argv[]={&args...};
+    HIP_OK(hipExtLaunchKernel(reinterpret_cast<const void*>(kernel), dim3(blocks), dim3(threads),
+                              argv, 0, s, nullptr, stop, 0));
+}
 #include "wide.hpp"
 struct Residual {
     const float *read, *gain, *write, *retain;
@@ -85,10 +97,26 @@ struct Residual {
 struct Fork {
     hipStream_t stream{};
     hipEvent_t ready{}, done{};
+    const bool lanejoin=[] {
+        const char* value=std::getenv("NEMO_D19_LANEJOIN");
+        return value && std::string_view(value)=="1";
+    }();
     Fork() {
         HIP_OK(hipStreamCreateWithFlags(&stream,hipStreamNonBlocking));
         HIP_OK(hipEventCreateWithFlags(&ready,hipEventDisableTiming | hipEventDisableSystemFence));
         HIP_OK(hipEventCreateWithFlags(&done,hipEventDisableTiming | hipEventDisableSystemFence));
+    }
+    // Consume every generation with the same cross-stream wait as stock.
+    // The branch may finish arbitrarily late; no timing assumption here.
+    void start(hipStream_t s) {
+        HIP_OK(hipGetLastError());
+        if (!lanejoin) HIP_OK(hipEventRecord(ready,s));
+        HIP_OK(hipStreamWaitEvent(stream,ready,0));
+    }
+    void route(MoE& moe, const float* shortcut) {
+        moe.route(shortcut,stream,lanejoin ? done : nullptr);
+        HIP_OK(hipGetLastError());
+        if (!lanejoin) HIP_OK(hipEventRecord(done,stream));
     }
     ~Fork() {
         (void)hipStreamDestroy(stream);
@@ -131,21 +159,18 @@ struct Block {
     // into the next norm of the same residual (possibly in the next block).
     void step(float* r, int pos, hipStream_t s, Fork* fork, Pending& p) {
         if (mixer) {
-            pending_norm(r,p,mixer->read,mixer->gain,x,moe?sc_read:nullptr,moe?sc_gain:nullptr,shortcut,s);
+            pending_norm(r,p,mixer->read,mixer->gain,x,moe?sc_read:nullptr,moe?sc_gain:nullptr,shortcut,s,
+                         moe && fork->lanejoin ? fork->ready : nullptr);
             const bool early=front && pos>=dsa_detail::top;
             if (moe) {
-                HIP_OK(hipGetLastError());
-                HIP_OK(hipEventRecord(fork->ready,s));
-                HIP_OK(hipStreamWaitEvent(fork->stream,fork->ready,0));
+                fork->start(s);
                 if (early) {
                     ++early_runs;
-                    dsa->branch(x,pos,fork->stream);
+                    dsa->branch(x,pos,fork->stream,fork->lanejoin ? front->cached : nullptr);
                     HIP_OK(hipGetLastError());
-                    HIP_OK(hipEventRecord(front->cached,fork->stream));
+                    if (!fork->lanejoin) HIP_OK(hipEventRecord(front->cached,fork->stream));
                 }
-                moe->route(shortcut,fork->stream);
-                HIP_OK(hipGetLastError());
-                HIP_OK(hipEventRecord(fork->done,fork->stream));
+                fork->route(*moe,shortcut);
             }
             if (gdp) gdp->run(x,y,pos,s);
             else if (early) dsa->run_front(x,y,pos,*front,s);
@@ -165,14 +190,12 @@ struct Block {
     void run(float* r, int pos, int n, hipStream_t s, Fork* fork, Pending* p=nullptr, const float* scale=nullptr) {
         if (p && n==1) return step(r,pos,s,fork,*p);
         const bool dual = bool(moe);
-        if (dual) wide_norm<true><<<n,256,0,s>>>(r,mixer->read,mixer->gain,x,sc_read,sc_gain,shortcut);
+        if (dual && fork && fork->lanejoin)
+            publish_kernel(wide_norm<true>,n,256,s,fork->ready,r,mixer->read,mixer->gain,x,sc_read,sc_gain,shortcut);
+        else if (dual) wide_norm<true><<<n,256,0,s>>>(r,mixer->read,mixer->gain,x,sc_read,sc_gain,shortcut);
         if (moe && fork) {
-            HIP_OK(hipGetLastError());
-            HIP_OK(hipEventRecord(fork->ready,s));
-            HIP_OK(hipStreamWaitEvent(fork->stream,fork->ready,0));
-            moe->route(shortcut,fork->stream);
-            HIP_OK(hipGetLastError());
-            HIP_OK(hipEventRecord(fork->done,fork->stream));
+            fork->start(s);
+            fork->route(*moe,shortcut);
         }
         if (mixer) {
             if (!dual) mixer->input(r,x,s,n);

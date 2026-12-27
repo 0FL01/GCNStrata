@@ -665,7 +665,7 @@ struct MoE {
         HIP_OK(hipGetLastError());
     }
 
-    void route(const float* normalized_shortcut, hipStream_t s) {
+    void route(const float* normalized_shortcut, hipStream_t s, hipEvent_t done=nullptr) {
         using namespace moe_detail;
         // Router and expert selection in one launch.
         (gate_bf16 ? route_raw<true> : route_raw<false>)<<<experts/4, 256, 0, s>>>(gate, normalized_shortcut, logits, bias, ids, weights, counter);
@@ -674,7 +674,12 @@ struct MoE {
         project_pair(up, down, ids, z, packed, h, rows, 1, s);
         mix_norm<<<1, 256, 0, s>>>(rows, weights, norm, z);
         HIP_OK(hipGetLastError());
-        q8(expand, z, routed, latent, embed, s);
+        if (done) {
+            // Exactly q8i::project's B=24 singleton specialization and grid.
+            static_assert(latent==24*32 && embed%32==0);
+            publish_kernel(q8i::prefetch<24,16,0>,embed/32,1024,s,done,
+                           static_cast<const q8i::I*>(expand),reinterpret_cast<const q8i::F*>(z),routed,embed);
+        } else q8(expand, z, routed, latent, embed, s);
     }
 
     // A concurrent route is consumed only by add_route.
