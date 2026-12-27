@@ -79,6 +79,126 @@ void probe_encoding() {
     }
 }
 
+// Compare real singleton launches against the full tiled recurrence, before
+// the output projection can hide low-bit differences. No model is required.
+void probe_recurrence() {
+    using namespace nemo::gdp_detail;
+    hipFuncAttributes attr{};
+    HIP_OK(hipFuncGetAttributes(&attr, reinterpret_cast<const void*>(head_step)));
+    std::printf("GDP head_step: registers=%d LDS=%zu private=%zu\n",
+                attr.numRegs, size_t(attr.sharedSizeBytes), size_t(attr.localSizeBytes));
+    if (attr.localSizeBytes) throw std::runtime_error("GDP head_step uses private memory");
+
+    constexpr int hist = 3 * channels, bank = hist + nv * dk;
+    std::mt19937 rng(1906);
+    auto random = [&](int n) {
+        std::vector<float> v(n);
+        for (auto& x : v) x = (int(rng() >> 8) - 8388608) * 0x1p-23f;
+        return v;
+    };
+    auto upload = [](const std::vector<float>& v) {
+        auto p = device<float>(v.size());
+        HIP_OK(hipMemcpy(p.get(), v.data(), v.size()*sizeof(float), hipMemcpyHostToDevice));
+        return p;
+    };
+    auto read = [](const float* p, int n) {
+        std::vector<float> v(n);
+        HIP_OK(hipMemcpy(v.data(), p, n*sizeof(float), hipMemcpyDeviceToHost));
+        return v;
+    };
+    auto compare = [&](const char* what, const float* p, const std::vector<float>& expected) {
+        auto got = read(p, expected.size());
+        for (size_t i = 0; i < got.size(); ++i) {
+            if (!std::isfinite(expected[i]) || std::memcmp(&expected[i], &got[i], sizeof(float))) {
+                std::fprintf(stderr, "GDP %s[%zu] reference=%a actual=%a\n", what, i, expected[i], got[i]);
+                throw std::runtime_error("GDP recurrence mismatch");
+            }
+        }
+    };
+    auto weights = upload(random(4*channels + 2*heads + nv));
+    auto banks = upload(random(4*bank));
+    auto ref = upload(read(banks.get(), bank));
+    nemo::GDPRecurrence g{};
+    g.cq = weights.get(); g.ck = g.cq + 4*nq; g.cv = g.ck + 4*nk;
+    g.a_log = g.cv + 4*steps*nv; g.dt_bias = g.a_log + heads; g.norm = g.dt_bias + heads;
+    for (int i = 0; i < 4; ++i) {
+        g.bank_history[i] = banks.get() + i*bank;
+        g.bank_matrix[i] = g.bank_history[i] + hist;
+    }
+    g.ring_select(0);
+    for (int n : {1, 2, 7, nemo::tile_rows}) {
+        auto slots = random(n*token_words);
+        // Both softplus branches, saturated beta, signed zero, repeated memo hit.
+        slots[channels] = 24.f;
+        slots[channels + 1] = -24.f;
+        slots[channels + heads] = -100.f;
+        slots[0] = -0.f;
+        if (n > 2) std::copy_n(slots.data(), token_words, slots.data() + (n-1)*token_words);
+        auto raw = upload(slots);
+        std::vector<float> planes(slots.size());
+        int offset = 0;
+        for (int width : {nq, nk, steps*nv, heads, steps*heads, nv}) {
+            for (int t = 0; t < n; ++t)
+                std::copy_n(slots.data() + t*token_words + offset, width, planes.data() + n*offset + t*width);
+            offset += width;
+        }
+        auto batch = upload(planes), prepared = device<float>(n*channels), out = device<float>(n*nv);
+        float* d = batch.get() + n*channels;
+        float* b = d + n*heads;
+        float* gate = b + n*steps*heads;
+        prepare<<<dim3(conv_waves+2,n),64>>>(prepared.get(),ref.get(),g.cq,g.ck,g.cv,d,b,g.a_log,g.dt_bias,batch.get());
+        finish_history<<<(channels+255)/256,256>>>(ref.get(),batch.get(),n);
+        recur<<<nv,64>>>(ref.get()+hist,prepared.get(),d,b,batch.get(),n);
+        gate_norm<<<n*heads,64>>>(batch.get(),gate,g.norm);
+        HIP_OK(hipGetLastError());
+        auto expected = read(batch.get(), n*nv);
+        auto state = read(ref.get(), bank);
+        auto step = [&](int t) {
+            g.output = out.get() + t*nv;
+            const int slot = n > 2 && t == n-1 ? 0 : t;
+            g.advance(raw.get() + slot*token_words, nullptr);
+            HIP_OK(hipGetLastError());
+            g.speculative = false;
+        };
+        // Write one or two proposals without promoting either. Hold the old
+        // bank, revert, then replay from the same immutable slots.
+        if (n <= 2) {
+            const int original = g.committed;
+            auto before = read(g.history, bank);
+            HIP_OK(hipMemset(out.get(), 0xff, n*nv*sizeof(float)));
+            for (int t = 0; t < n; ++t) {
+                g.ring_speculate();
+                auto parent = read(g.read_history, bank);
+                step(t);
+                compare("parent", g.read_history, parent);
+                compare("committed", g.history, before);
+            }
+            compare("proposal", g.next_history, state);
+            compare("proposal output", out.get(), expected);
+            g.ring_commit(true);
+            if (g.held != original || g.committed == original) throw std::runtime_error("GDP hold failed");
+            g.ring_revert();
+            if (g.committed != original || g.held != -1 || !g.spec.empty()) throw std::runtime_error("GDP revert failed");
+            compare("reverted", g.history, before);
+        }
+        HIP_OK(hipMemset(out.get(), 0xff, n*nv*sizeof(float)));
+        for (int t = 0; t < n; ++t) {
+            if (n == 2) g.ring_speculate();
+            step(t);
+        }
+        while (!g.spec.empty()) {
+            const int promoted = g.spec.front();
+            g.ring_commit();
+            if (g.committed != promoted || g.history != g.bank_history[promoted] || g.matrix != g.bank_matrix[promoted])
+                throw std::runtime_error("GDP promotion failed");
+        }
+        compare("output", out.get(), expected);
+        compare("history and matrix", g.history, state);
+        compare("immutable slots", raw.get(), slots);
+    }
+    std::puts("GDP singleton and ring replay match full chunks bitwise");
+}
+
 // D9 raw GGUF head reference, independent of plane repacking.
 __global__ void raw_head(const QBlock* __restrict__ w, const float* __restrict__ x,
                         float* __restrict__ out, int blocks, int rows) {
@@ -194,6 +314,7 @@ void probe(int in, int out, int limit = 256, Path path = Path::Regular) {
 
 int main() try {
     probe_encoding();
+    probe_recurrence();
     using namespace nemo::gdp_detail;
     probe(3072, channels+(1+steps)*heads+nv, 1, Path::GDP);
     probe(nv, 3072, 1, Path::GDPOutput);

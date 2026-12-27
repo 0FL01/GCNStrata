@@ -1,61 +1,6 @@
 #pragma once
-// One 1024-thread CTA per head, four rows per wave.
-__global__ void quad_step(const float* state, const float* __restrict__ qkv,
-                          const float* decay, const float* beta, float* output,
-                          float* dst, const float* gate, const float* weight) {
-    const int r=threadIdx.x/16, row=blockIdx.x*dv+r, h=row/64;
-    int l=threadIdx.x%16;
-#if defined(__gfx906__)
-    l=dpp_column(l);
-#endif
-    const int i=row*dk+l;
-    // Fetch gate operands before the recurrence's dependent FMA chains.
-    float gv=0, gw=0;
-    if(threadIdx.x<64) {
-        int j=h*64+threadIdx.x;
-        gv=gate[j]; gw=weight[j];
-    }
-    float a[8];
-#pragma unroll
-    for(int j=0;j<8;j++) a[j]=state[i+16*j]*decay[h];
-    float out=0;
-#pragma unroll
-    for(int u=0;u<=steps;u++) {
-        int t=h*steps+u;
-        const float* p=qkv+(u==steps?h*dk:nq+t*dk)+l;
-        float k[8],x[4];
-#pragma unroll
-        for(int j=0;j<8;j++) k[j]=p[j*16];
-#pragma unroll
-        for(int j=0;j<4;j++) x[j]=fmaf(a[j],k[j],a[j+4]*k[j+4]);
-        float z=(x[0]+x[2])+(x[1]+x[3]);
-#if defined(__gfx906__)
-#define K_ADD(P) z+=__int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(z),P,15,15,false))
-        K_ADD(0x140); K_ADD(0x141); K_ADD(0x4e); K_ADD(0xb1);
-#undef K_ADD
-#else
-        for(int m=8;m;m>>=1) z+=__shfl_xor(z,m,16);
-#endif
-        if(u==steps) out=z;
-        else {
-            float d=beta[t]*(qkv[nq+nk+t*dv+row%64]-z);
-#pragma unroll
-            for(int j=0;j<8;j++) a[j]=fmaf(k[j],d,a[j]);
-        }
-    }
-#pragma unroll
-    for(int j=0;j<8;j++) dst[i+16*j]=a[j];
-    __shared__ float rows[64];
-    if(!l) rows[r]=out;
-    __syncthreads();
-    if(threadIdx.x<64) {
-        int j=h*64+threadIdx.x;
-        float z=rows[threadIdx.x]*(gv*sigmoid(gv));
-        output[j]=z*rsqrtf(sum64(z*z)/64+1e-5f)*gw;
-    }
-}
 
-// Logical columns XOR 8, 4, 2, 1 under dpp_column, as in quad_step.
+// Logical columns XOR 8, 4, 2, 1 under dpp_column.
 __device__ __forceinline__ float column_sum(float z) {
 #if defined(__gfx906__)
     z += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(z), 0x140, 15, 15, false));
@@ -68,54 +13,105 @@ __device__ __forceinline__ float column_sum(float z) {
     return z;
 }
 
-// One 1024-thread CTA per head; preserve quad_step reduction order.
-//
-// The recurrence moves under 2 MB but sits on the critical path, and it runs
-// beside the expert route, where a global load costs several times its idle
-// latency. So every global operand is requested before any is used: one round
-// trip, after which K and Q come from LDS.
+// One raw channel per owner, including the three history stores. The two
+// banks may be identical; no other lane needs the old samples.
+struct Tap4 {
+    float a, b, c, x;
+    float4 w;
+
+    __device__ __forceinline__ Tap4(const float* history, const float* raw, int i, const float* taps)
+        : a(history[i]), b(history[channels + i]), c(history[2 * channels + i]), x(raw[i]),
+          w(*reinterpret_cast<const float4*>(taps)) {}
+
+    __device__ __forceinline__ float advance(float* dst) const {
+        dst[0] = b;
+        dst[channels] = c;
+        dst[2 * channels] = x;
+        const float weights[] = {w.x, w.y, w.z, w.w};
+        return filter4(a, b, c, x, weights);
+    }
+};
+
+// Keep the matrix requests behind each producer's critical loads, but
+// outstanding during its transcendental / reduction chain.
+__device__ __forceinline__ void load_rows(float (&a)[8], const float* src) {
+    __builtin_amdgcn_sched_barrier(0);
+#pragma unroll
+    for (int j = 0; j < 8; ++j) a[j] = src[16 * j];
+    __builtin_amdgcn_sched_barrier(0);
+}
+
+// 16 wave64s per head. The first eight produce all recurrence operands
+// (708 LDS words), wave 8 owns the gate and final norm. All sixteen then
+// update four rows each. No workgroup ever consumes another's history.
 __global__ void __launch_bounds__(1024)
-head_step(const float* state, const float* __restrict__ qkv, const float* __restrict__ decay,
-          const float* __restrict__ beta, float* output, float* dst,
-          const float* __restrict__ gate, const float* __restrict__ weight) {
+head_step(const float* state, float* dst, const float* history, float* next,
+           const float* __restrict__ raw, const float* __restrict__ qw,
+           const float* __restrict__ kw, const float* __restrict__ vw,
+           const float* __restrict__ decay, const float* __restrict__ beta,
+           const float* __restrict__ a_log, const float* __restrict__ dt_bias,
+           const float* __restrict__ gate, const float* __restrict__ weight, float* output) {
     static_assert(dv == 64 && dk == 128 && steps == 3);
-    constexpr int threads = 1024, words = (steps + 1) * dk;
-    constexpr int loads = (words + threads - 1) / threads;
-    __shared__ float kq[words];
-    const int t = threadIdx.x, h = blockIdx.x, r = t / 16;
+    __shared__ float kq[(steps + 1) * dk], values[steps * dv], rates[steps + 1];
+    const int t = threadIdx.x, h = blockIdx.x, lane = t % 64;
+    const int wave = __builtin_amdgcn_readfirstlane(t / 64);
+    const int r = t / 16;
     int l = t % 16;
 #if defined(__gfx906__)
     l = dpp_column(l);
 #endif
     const int i = (h * dv + r) * dk + l;
-    float gv = 0, gw = 0;
-    if (t < 64) { gv = gate[h * dv + t]; gw = weight[h * dv + t]; }
-    float part[loads] = {}, a[8], v[steps], b[steps];
-#pragma unroll
-    for (int n = 0; n < loads; ++n) {
-        const int j = t + n * threads;
-        if (j < words) part[n] = *(j < steps * dk ? qkv + nq + h * steps * dk + j : qkv + h * dk + (j - steps * dk));
+    float a[8], gv = 0, gw = 0;
+    if (wave == 0) {
+        // Lanes 0..2 produce beta, lane 0 also produces keep.
+        float b = 0;
+        if (lane < steps) b = beta[h * steps + lane];
+        const float d = decay[h], bias = dt_bias[h], log_rate = a_log[h];
+        load_rows(a, state + i);
+        if (lane < steps) rates[lane] = sigmoid(b);
+        if (!lane) {
+            const float z = d + bias;
+            const float dt = z > 20.0f ? z : log1pf(expf(z));
+            rates[steps] = expf(-expf(log_rate) * dt);
+        }
+    } else if (wave <= steps + 1) {
+        // K0,K1,K2,Q in consumption order. Exactly one normalization each.
+        const int u = wave - 1;
+        const int j = (u == steps ? h : h * steps + u) * dk + lane;
+        const int channel = (u == steps ? 0 : nq) + j;
+        const float* w = (u == steps ? qw : kw) + 4 * j;
+        const Tap4 lo(history, raw, channel, w), hi(history, raw, channel + 64, w + 4 * 64);
+        load_rows(a, state + i);
+        const float x = lo.advance(next + channel), y = hi.advance(next + channel + 64);
+        float inv = rsqrtf(sum64(x * x + y * y) + 1e-6f);
+        if (u == steps) inv *= 0.08838834764831844f;
+        kq[u * dk + lane] = x * inv;
+        kq[u * dk + lane + 64] = y * inv;
+    } else if (wave <= 2 * steps + 1) {
+        const int offset = (wave - steps - 2) * dv + lane;
+        const int j = h * steps * dv + offset, channel = nq + nk + j;
+        const Tap4 v(history, raw, channel, vw + 4 * j);
+        load_rows(a, state + i);
+        values[offset] = v.advance(next + channel);
+    } else {
+        if (wave == 8) { gv = gate[h * dv + lane]; gw = weight[h * dv + lane]; }
+        load_rows(a, state + i);
     }
-#pragma unroll
-    for (int j = 0; j < 8; ++j) a[j] = state[i + 16 * j];
+    __syncthreads();
+    const float keep = rates[steps];
+    float v[steps], b[steps];
 #pragma unroll
     for (int u = 0; u < steps; ++u) {
-        v[u] = qkv[nq + nk + (h * steps + u) * dv + r];
-        b[u] = beta[h * steps + u];
-    }
-    const float keep = decay[h];
-    __builtin_amdgcn_sched_barrier(0);
-#pragma unroll
-    for (int n = 0; n < loads; ++n) {
-        const int j = t + n * threads;
-        if (j < words) kq[j] = part[n];
+        v[u] = values[u * dv + r];
+        b[u] = rates[u];
     }
 #pragma unroll
     for (int j = 0; j < 8; ++j) a[j] = a[j] * keep;
-    __syncthreads();
     float out = 0;
 #pragma unroll
     for (int u = 0; u <= steps; ++u) {
+        // Match recur's sum64: pair columns 64 apart (low product fused),
+        // then XOR 32 and 16 locally before the four row permutations.
         float k[8], x[4];
 #pragma unroll
         for (int j = 0; j < 8; ++j) k[j] = kq[u * dk + l + 16 * j];
@@ -134,8 +130,8 @@ head_step(const float* state, const float* __restrict__ qkv, const float* __rest
     __shared__ float rows[dv];
     if (!l) rows[r] = out;
     __syncthreads();
-    if (t < 64) {
-        float z = rows[t] * (gv * sigmoid(gv));
-        output[h * dv + t] = z * rsqrtf(sum64(z * z) / 64 + 1e-5f) * gw;
+    if (wave == 8) {
+        float z = rows[lane] * (gv * sigmoid(gv));
+        output[h * dv + lane] = z * rsqrtf(sum64(z * z) / 64 + 1e-5f) * gw;
     }
 }
