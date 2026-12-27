@@ -80,6 +80,36 @@ void probe(int in, int out, int limit = 256, bool head = false) {
         HIP_OK(hipMemcpy(w.get(), converted.data(), bytes, hipMemcpyHostToDevice));
     }
 
+    if (head && in==3072 && out==65536) {
+        // Both views of the D16 bank. An even, non-quad-aligned spill
+        // changes the code and scale bases but not the canonical order.
+        for (int spill : {0,2}) {
+            int rows=spill ? out-128 : out;
+            auto view=nemo::lex_detail::direct(w.get(),out);
+            auto order=device<uint16_t>(rows);
+            std::vector<uint16_t> dst(rows);
+            for (int i=0;i<rows;++i) dst[i]=uint16_t(spill ? rows-1-i : i);
+            if (spill) {
+                HIP_OK(hipMemcpy(order.get(),dst.data(),rows*sizeof(uint16_t),hipMemcpyHostToDevice));
+                view.q+=spill*(in/16);
+                view.scales+=spill*(in/64);
+                view.order=order.get();
+            }
+            for (int mode : {1,2}) {
+                std::vector<float> got(rows*limit);
+                HIP_OK(hipMemset(y.get(),0xff,got.size()*sizeof(float)));
+                for (int t=0;t<limit;++t)
+                    view.run(x.get()+t*in,y.get()+t*rows,rows,nullptr,mode);
+                HIP_OK(hipGetLastError());
+                HIP_OK(hipMemcpy(got.data(),y.get(),got.size()*sizeof(float),hipMemcpyDeviceToHost));
+                for (int t=0;t<limit;++t) for (int i=0;i<rows;++i)
+                    if (std::memcmp(&got[t*rows+dst[i]],&expected[t*out+spill+i],sizeof(float)))
+                        throw std::runtime_error("resident head mismatch mode="+std::to_string(mode)+
+                                                 " spill="+std::to_string(spill)+" row="+std::to_string(i));
+            }
+        }
+    }
+
     for (int n : {1,2,7,8,9,127,128,129,256}) {
         if (n > limit) break;
         // Poison live output and a spare token tile to catch missed and excess stores.
