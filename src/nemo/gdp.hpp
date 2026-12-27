@@ -160,6 +160,7 @@ __global__ void gate_norm(float* output, const float* gate, const float* weight)
 
 struct GDP {
     const bool local=mi50_plan();
+    const bool encoded=local && std::getenv("NEMO_D19_ENCODE");
     size_t local_runs=0;
     const void *wq, *wk, *wv, *wd, *wb, *wg, *wo;
     const float *cq, *ck, *cv, *a_log, *dt_bias, *norm;
@@ -253,7 +254,13 @@ struct GDP {
 
     void run(const float* x, float* y, int /*pos*/, hipStream_t s) {
         using namespace gdp_detail;
-        project<<<integer_rows / q8i::fused_rows, 512, 0, s>>>(
+        if (encoded) {
+            constexpr int rows=channels+heads*(1+steps)+nv;
+            static_assert(rows%8==0);
+            q8i::encode<<<6,128,0,s>>>(reinterpret_cast<const q8i::F*>(x),reinterpret_cast<unsigned*>(scratch),96);
+            project_cached<<<rows/8,256,0,s>>>(wq,wk,wv,wd,wb,wg,reinterpret_cast<const q8i::I*>(scratch),
+                                                qkv,decay,beta,gate);
+        } else project<<<integer_rows / q8i::fused_rows, 512, 0, s>>>(
             wq, wk, wv, wd, wb, wg, x,
             qkv, decay, beta, gate);
         if (speculative) {
