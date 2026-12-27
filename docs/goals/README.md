@@ -2,7 +2,7 @@
 
 ## Active research
 
-**D19 — verified MAX throughput and TTCR from D18.** [Current discriminators and evidence](ledger.md#h-nemo-d19-critical--restart-and-grouped-prefill). Preserve exact targets, RNG, D/J; reprice true proposals and the last fence. Keep D18 as control.
+**D19 — verified MAX throughput and TTCR from D18.** [RC1 qualification and Solo](ledger.md#h-nemo-d19-critical--restart-and-grouped-prefill) · [Four: further native improvements](ledger.md#h-nemo-d19-drain--post-rc-research-only). Only RC1 has the full client comparison; neither is deployed. Keep D18 as control.
 
 **D18 — MAX time to correct result, shipped Dec 27.** [Production](https://github.com/0FL01/strata-mi50-lain/blob/9462f3d28293f576398be2956772e885a5b0eb1d/artifacts/nemo-d18-20261227/production.json). [Measurements and mechanism limits](ledger.md#h-nemo-d18-critical--pay-for-the-last-lane). Compared against D16 Engram/Lite on the same MAX draws: identical target IDs, D/J and MTP verdicts. Installed OpenCode Solo timings include changes in the generated work. 500K reconstruction, RAM return, STOP, SSE, tools and GPU Vision passed. D17 precision/loop work stays on research refs.
 
