@@ -18,6 +18,17 @@ struct View {
         else streamed<width/8><<<n/16,256,0,stream>>>(q,scales,a,y);
     }
 };
+// One grid per hosting card. A CTA reads a single contiguous plane, not
+// an indirect weight gather. GPU 3 scatters only the finished scores.
+template<bool Indexed>
+__global__ void __launch_bounds__(256) joined(View left,View right,const Inputs* x,float* y) {
+    constexpr int half_rows=32768;
+    int row=blockIdx.x*16;
+    const bool second=row>=half_rows;
+    const View v=second ? right : left;
+    if constexpr (!Indexed) if (second) y+=half_rows;
+    stream_four_rows<width/8,Indexed>(v.q,v.scales,x,y,row%half_rows,v.order);
+}
 } // namespace lex_detail
 
 // One read-only quarter of output.weight per GPU. Only 12 KiB of input and
@@ -36,6 +47,8 @@ struct SplitHead {
     } part[4];
     std::vector<int> draft_order, cold_order;
     lex_detail::View cold, restart2; // optional overlapping GPU 3 views
+    std::vector<int> restart1_order;
+    lex_detail::View joined2,joined3;
     float* pinned=nullptr;
     top_detail::Best* best=nullptr;
     // DMA certificates are scratch for one projection. The preceding
@@ -48,11 +61,20 @@ struct SplitHead {
         if (model.bytes("output.weight")!=4*bytes) throw std::runtime_error("invalid head");
         auto* raw=static_cast<const unsigned char*>(model.data("output.weight"));
         std::array<lexical::Bank,4> banks;
+        std::vector<uint16_t> joined_order;
         if (use_mtp) {
             if (model.ascii_tokens().size()!=size_t(vocab)) throw std::runtime_error("missing token table");
             const auto ids=lexical::shortlist(model.ascii_tokens());
             banks=lexical::plan(vocab,ids);
-            if (overlap) cold_order=lexical::place_cold(vocab,ids,banks.back());
+            if (overlap) {
+                cold_order=lexical::place_cold(vocab,ids,banks.back());
+                const char* p=std::getenv("NEMO_D19_DRAFT");
+                if (p && p[0]=='1' && !p[1]) {
+                    if (banks[0].spill || banks[1].spill) throw std::runtime_error("unexpected early spill");
+                    restart1_order=banks[1].tokens;
+                    joined_order=lexical::fold_restart(vocab,banks[2],banks[3]);
+                }
+            }
         }
         for (int d=0;d<4;++d) {
             stages[d]->select();
@@ -95,7 +117,16 @@ struct SplitHead {
                 p.full=view(bank.spill,d);
                 if (d==3 && !cold_order.empty()) {
                     cold=view(rows/2);
-                    restart2=view(int(bank.tokens.size())-rows,2);
+                    const int end=int(bank.tokens.size());
+                    restart2=view(end-rows-(joined_order.empty()?0:banks[2].spill),2);
+                    if (!joined_order.empty()) {
+                        auto* order=static_cast<uint16_t*>(pool.reserve(rows*sizeof(uint16_t)));
+                        HIP_OK(hipMemcpy(order,joined_order.data(),rows*sizeof(uint16_t),hipMemcpyHostToDevice));
+                        joined3=p.hot;
+                        joined3.order=order;
+                        joined2=view(end-rows/2);
+                        joined2.order=order+rows/2;
+                    }
                     std::cerr<<"mi50 deferred head rows="<<cold_order.size()<<" bytes="
                              <<total-(2*rows+bank.spill)*stride+rows*sizeof(uint16_t)<<'\n';
                 }
@@ -359,10 +390,8 @@ struct DraftHead {
     // quarter 1 (GPU 0) and quarter 2 (GPU 3) use the host parts' inputs.
     struct Extra { lex_detail::View full, hot; float* scores=nullptr; top_detail::Best* picks=nullptr; } extra[parts];
     static constexpr int host_of[parts]={0,0,3,3};
-    const bool d19=[] {
-        const char* p=std::getenv("NEMO_D19_DRAFT");
-        return p && p[0]=='1' && !p[1];
-    }();
+    bool d19=false;
+    std::vector<int> joined_lex;
     bool masked_pick=false;
     bool restart=false; // set by the session around picks made during a restart
     // Steady (chained) proposals score a lexical half of the vocabulary: every
@@ -391,6 +420,11 @@ struct DraftHead {
         auto* raw=static_cast<const unsigned char*>(model.data("output.weight"));
         lex=target->draft_order;
         if (int(lex.size())!=lexical) throw std::runtime_error("bad draft head");
+        d19=target->joined2.q!=nullptr;
+        if (d19) {
+            joined_lex=lex;
+            std::sort(joined_lex.begin()+2*small,joined_lex.end());
+        }
         inlex.assign(vocab,0);
         for (int id:lex) inlex[id]=1;
         for (int i=0;i<parts;++i) {
@@ -408,32 +442,37 @@ struct DraftHead {
             auto& stage=*stages[host_of[i]];
             stage.select();
             auto& x=extra[i];
-            if (i==2 && target->restart2.q) x.full=target->restart2;
+            if (i==2 && target->restart2.q) {
+                x.full=target->restart2;
+                x.hot=target->joined2;
+                extra[3].hot=target->joined3;
+            }
             else {
                 const size_t bytes=size_t(count[i])*row;
                 auto* w=stage.global.reserve(bytes);
-                HIP_OK(hipMemcpy(w,raw+size_t(first[i])*row,bytes,hipMemcpyHostToDevice));
+                uint16_t* order=nullptr;
+                if (d19) {
+                    // Q1 replica: same hot prefix as GPU 1; restore quarter
+                    // order on full projections, including foreign fallback.
+                    const auto& ids=target->restart1_order;
+                    std::vector<uint16_t> dst(count[i]);
+                    constexpr int batch=2048;
+                    auto data=std::make_unique<unsigned char[]>(batch*row);
+                    for (int j=0;j<count[i];j+=batch) {
+                        for (int k=0;k<batch;++k) {
+                            const int id=ids.at(j+k);
+                            dst[j+k]=uint16_t(id-first[i]);
+                            std::memcpy(data.get()+k*row,raw+size_t(id)*row,row);
+                        }
+                        HIP_OK(hipMemcpy(static_cast<unsigned char*>(w)+j*row,data.get(),batch*row,hipMemcpyHostToDevice));
+                    }
+                    order=static_cast<uint16_t*>(stage.global.reserve(count[i]*sizeof(uint16_t)));
+                    HIP_OK(hipMemcpy(order,dst.data(),count[i]*sizeof(uint16_t),hipMemcpyHostToDevice));
+                } else HIP_OK(hipMemcpy(w,raw+size_t(first[i])*row,bytes,hipMemcpyHostToDevice));
                 repack_plane(w,bytes,width,count[i]);
                 auto* q=static_cast<const plane_detail::Pair*>(w);
-                x.full={q,plane_detail::scale_tail(q,count[i],width/8),nullptr};
-            }
-            if (d19) {
-                // Keep both full views (especially the Q2 alias of ColdHead).
-                // Copy in exactly the steady shard order, including Q2 spill.
-                // Neither S1 nor S2 can lend a card during a masked restart.
-                constexpr size_t bytes=size_t(small)*row;
-                auto* w=stage.global.reserve(bytes);
-                constexpr int batch=2048;
-                static_assert(small%batch==0);
-                auto data=std::make_unique<unsigned char[]>(batch*row);
-                for (int j=0;j<small;j+=batch) {
-                    for (int k=0;k<batch;++k)
-                        std::memcpy(data.get()+k*row,raw+size_t(lex[i*small+j+k])*row,row);
-                    HIP_OK(hipMemcpy(static_cast<unsigned char*>(w)+j*row,data.get(),batch*row,hipMemcpyHostToDevice));
-                }
-                repack_plane(w,bytes,width,small);
-                auto* q=static_cast<const plane_detail::Pair*>(w);
-                x.hot={q,plane_detail::scale_tail(q,small,width/8),nullptr};
+                x.full={q,plane_detail::scale_tail(q,count[i],width/8),order};
+                x.hot={q,x.full.scales,nullptr};
             }
             x.scores=stage.global.alloc(count[i]);
             x.picks=static_cast<top_detail::Best*>(stage.global.reserve((count[i]/256+2)*sizeof(top_detail::Best)));
@@ -448,10 +487,45 @@ struct DraftHead {
         }
         (void)hipHostFree(pinned);
     }
+    // MTP owns hidden on GPU 0 through the final receipt. Its source stream
+    // is already fenced; only GPU 3 needs a host-to-device input copy.
+    int project_joined(const float* hidden) {
+        static_assert(small==32768);
+        constexpr int n=2*small;
+        for (int d:{3,0}) {
+            HIP_OK(hipSetDevice(d));
+            auto& p=part[d];
+            if (d==3) {
+                HIP_OK(hipMemcpyAsync(p.input,pinned,width*4,hipMemcpyHostToDevice,p.stream));
+                lex_detail::joined<true><<<n/16,256,0,p.stream>>>(extra[3].hot,extra[2].hot,
+                    reinterpret_cast<const plane_detail::Inputs*>(p.input),p.scores);
+            } else {
+                lex_detail::joined<false><<<n/16,256,0,p.stream>>>(p.hot,extra[1].hot,
+                    reinterpret_cast<const plane_detail::Inputs*>(hidden),p.scores);
+            }
+            HIP_OK(hipGetLastError());
+        }
+        for (int d:{3,0}) {
+            HIP_OK(hipSetDevice(d));
+            auto& p=part[d];
+            top_detail::reduce<<<n/1024,256,0,p.stream>>>(p.scores,p.picks);
+            auto* result=p.picks+n/256;
+            if (pair) top_detail::finish_pair<n><<<1,64,0,p.stream>>>(p.scores,p.picks,result);
+            else top_detail::finish<n><<<1,64,0,p.stream>>>(p.picks,result);
+            HIP_OK(hipGetLastError());
+            HIP_OK(hipMemcpyAsync(best+(d?2:0),result,(pair?2:1)*sizeof(*best),hipMemcpyDeviceToHost,p.stream));
+        }
+        for (int d:{0,3}) {
+            HIP_OK(hipSetDevice(d));
+            HIP_OK(hipStreamSynchronize(part[d].stream));
+        }
+        return nemo::lexical::merge<2>(best,n,joined_lex.data(),pair,runner,gap);
+    }
     int project(const float* hidden, hipStream_t source) {
         HIP_OK(hipMemcpyAsync(pinned,hidden,width*4,hipMemcpyDeviceToHost,source));
         HIP_OK(hipStreamSynchronize(source));
-        const bool full=foreign>0 || (restart && !masked_pick);
+        if (restart && masked_pick && !foreign) return project_joined(hidden);
+        const bool full=restart || foreign>0;
         const int n=full ? count[0] : small;
         constexpr int order[parts]={0,3,1,2}; // host parts load their input first
         for (int i:order) {
@@ -461,8 +535,7 @@ struct DraftHead {
             HIP_OK(hipSetDevice(device[at]));
             float* scores=moved ? extra[i].scores : part[i].scores;
             if (!moved) HIP_OK(hipMemcpyAsync(p.input,pinned,width*4,hipMemcpyHostToDevice,p.stream));
-            const auto& view=moved ? (full ? extra[i].full : extra[i].hot) : (full ? p.full : p.hot);
-            view.run(p.input,scores,n,p.stream);
+            (moved ? extra[i].full : full ? p.full : p.hot).run(p.input,scores,n,p.stream);
         }
         // Match SplitHead: issue every shard's weight read before queuing
         // reductions and host receipts. Moved quarters share a host stream.
