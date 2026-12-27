@@ -350,8 +350,7 @@ struct GDP : GDPRecurrence {
 
     void token(const float* x, float* y, hipStream_t s, float* raw, bool hit) {
         using namespace gdp_detail;
-        if (!hit) project<<<integer_rows / q8i::fused_rows, 512, 0, s>>>(
-            wq, wk, wv, wd, wb, wg, x, raw, raw + channels, raw + channels + heads, raw + token_words - nv);
+        if (!hit) launch_project(wq, wk, wv, wd, wb, wg, x, raw, s);
         advance(raw, s);
         if (local) {
             ++local_runs;

@@ -281,7 +281,7 @@ void probe(int in, int out, int limit = 256, Path path = Path::Regular) {
     HIP_OK(hipGetLastError());
     HIP_OK(hipMemcpy(expected.data(), y.get(), expected.size()*sizeof(float), hipMemcpyDeviceToHost));
     // Exercise the real six-way singleton launch and contiguous raw slot,
-    // including both partially populated scalar projection CTAs.
+    // including both scalar banks (partial CTAs only on stock).
     QBlock* banks[6]{};
     if (gdp) {
         int offset=0, b=0;
@@ -305,8 +305,14 @@ void probe(int in, int out, int limit = 256, Path path = Path::Regular) {
         const size_t size = got.size()*sizeof(float);
         HIP_OK(hipMemset(y.get(), 0xff, size));
         if (gdp) {
-            project<<<integer_rows/nemo::q8i::fused_rows,512>>>(banks[0],banks[1],banks[2],banks[3],banks[4],banks[5],
-                x.get(),y.get(),y.get()+channels,y.get()+channels+heads,y.get()+channels+(1+steps)*heads);
+            if (motor_enabled()) {
+                hipFuncAttributes attr{};
+                HIP_OK(hipFuncGetAttributes(&attr, reinterpret_cast<const void*>(motor)));
+                std::printf("GDP motor: registers=%d LDS=%zu private=%zu\n",
+                            attr.numRegs, size_t(attr.sharedSizeBytes), size_t(attr.localSizeBytes));
+                if (attr.localSizeBytes) throw std::runtime_error("GDP motor uses private memory");
+            }
+            launch_project(banks[0], banks[1], banks[2], banks[3], banks[4], banks[5], x.get(), y.get(), nullptr);
         } else if (path==Path::GDPOutput) {
             nemo::q8i::launch_prefetch<nv/32,4,2>(w.get(),x.get(),y.get(),out,nullptr);
         } else if (head) {
