@@ -330,7 +330,6 @@ struct Session : CommittedState, SpeculativeSlots {
             defer=true;
             for (int i=0;i<8 && int(tokens.size())<ctx;++i) {
                 draft_head->foreign=0;
-                draft_head->density=0;
                 const uint64_t seed=4321+i;
                 const int id=guess(1,1,0,seed,ColdHead::min_p);
                 if (id>=0) (void)decode_open(id,seed,[](int){});
