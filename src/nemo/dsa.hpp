@@ -836,9 +836,11 @@ struct BasicDSA {
         if (n > top) {
             // Double the wave count only for single-token E4M3 attention.
             // FP16 draft and batched prefill retain four heads per wave.
-            constexpr int group = compressed ? 2 : 4;
-            attend_mqa<compressed,group><<<dim3(heads/group,tiles),64,0,s>>>(q, cache, selected, partial);
-            merge<<<heads,256,0,s>>>(partial, tiles, o, count);
+            static const bool short_wave=std::getenv("NEMO_D18_MQA2")!=nullptr;
+            if(compressed && short_wave) {
+                attend_mqa<compressed,2><<<dim3(heads/2,tiles),64,0,s>>>(q, cache, selected, partial);
+                merge<<<heads,256,0,s>>>(partial, tiles, o, count);
+            } else attend_rows(q, cache, selected, o, n, 1, partial, heads*(top/tile)*stride, s);
         } else {
             attend<false,compressed><<<dim3(tiles,heads),64,0,s>>>(q, cache, count, partial, o);
             if (tiles > 1) merge<<<heads,256,0,s>>>(partial, tiles, o, count);
@@ -857,7 +859,8 @@ struct BasicDSA {
         const int pitch = score_pitch(last);
         if (decode && rows == 1 && last > 16384) {
             score_long<<<(last+15)/16,128,0,s>>>(index,iq,iw,keys,hist,last);
-            if (compressed && last <= 131072) decode_rank::select(keys,last,hist,state,selected,s);
+            static const bool bins=std::getenv("NEMO_D18_BINS")!=nullptr;
+            if (bins && compressed && last <= 131072) decode_rank::select(keys,last,hist,state,selected,s);
             else if (last <= 131072) select_long<2>(keys,last,hist,state,selected,s);
             else if (last <= 262144) select_long<4>(keys,last,hist,state,selected,s);
             // scatter_long scans at most 4*64 preceding CTA counts. Each
