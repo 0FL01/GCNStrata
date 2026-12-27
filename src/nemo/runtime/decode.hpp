@@ -71,7 +71,8 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
         if (d && !sibling_edge) baton.follow(d-1,stage.stream);
         if (d==2) stage.range(pos,input,baton.edge(2),0,int(stage.blocks.size()),false,baton.landed[2]);
         else stage.step(&id,pos,1,input,baton.edge(d),true,parent,staged,
-                        !d && graft && !staged ? &path : nullptr,baton.landed[d]);
+                        !d && graft && !staged ? &path : nullptr,baton.landed[d],
+                        !d && graft && prefix.masked ? standby.get() : nullptr);
         if (attempt) stage.settle();
         if (time_chain && d && !sibling_edge && baton.gate[d]) { ++baton.early; baton.late+=baton.reached(d-1); }
     };

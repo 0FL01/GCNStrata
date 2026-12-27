@@ -23,6 +23,7 @@ inline void move_rows(float* dst, const float* src, size_t floats, hipMemcpyKind
         HIP_OK(hipGetLastError());
     } else HIP_OK(hipMemcpyAsync(dst,src,floats*4,kind,s));
 }
+#include "dense_standby.hpp"
 // Absolute prompt positions only. V replaces the entire binding after a
 // canonical rewind, so no snapshot can cross image identities.
 struct VisualRows {
@@ -266,7 +267,8 @@ struct Stage {
     // Transfer only three 3072-wide vectors per edge. Pinned bounce buffers
     // avoid depending on P2P access across the host's two PCIe switches.
     int step(const int* tokens, int pos, int n, float* input, float* output, bool last, int thinking=0,
-             const unsigned char* rows=nullptr, engram::Context* single=nullptr, hipEvent_t landed=nullptr) {
+             const unsigned char* rows=nullptr, engram::Context* single=nullptr, hipEvent_t landed=nullptr,
+             DenseStandby* standby=nullptr) {
         auto s=stream;
         if (!device) {
             embed(tokens,n);
@@ -288,6 +290,13 @@ struct Stage {
                 // On decode, hide the read behind the first two blocks.
                 if (single) graft->decode(r,*single,*tokens,s);
                 else graft->apply(r,rows,n,s);
+            }
+            if (standby && (b->idx==1 || b->idx==3)) {
+                auto& f=*b->ffn;
+                pending_norm(r,pending,f.read,f.gain,b->x,nullptr,nullptr,nullptr,s);
+                standby->run(*b,s);
+                pending={b->y,nullptr,f.write,f.retain};
+                continue;
             }
             b->run(r,pos,n,s,n==1 ? fork.get() : nullptr,n==1 ? fused() : nullptr);
         }
