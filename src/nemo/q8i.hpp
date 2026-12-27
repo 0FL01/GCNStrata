@@ -116,11 +116,54 @@ __device__ __forceinline__ float update(I lo, I hi, float dw, I a0, I a1, float 
     return fmaf(float(dot(hi, a1, dot(lo, a0, 0))), dw * da, acc);
 }
 
+inline bool bank_enabled() {
+    static const bool enabled=[] {
+        const char* p=std::getenv("NEMO_D19_BANK");
+        return p && std::strcmp(p,"1")==0;
+    }();
+    return enabled;
+}
+
+// gfx906: 32 dword banks. For ds_read_b128, the two lane quads
+// 0..3 and 20..23 (and their XOR translates) otherwise repeat the same
+// four int4 bank sets. Exchange halves within groups with bit 2 set.
+// This also covers contiguous octets. No padding or scale permutation.
+template<bool Bank>
+__host__ __device__ constexpr int pack_word(int i) {
+    return Bank ? i ^ ((i >> 3) & 4) : i;
+}
+template<bool Bank>
+__host__ __device__ constexpr int pack_half(int group, int half) {
+    return 2 * group + (half ^ (Bank ? (group >> 2) & 1 : 0));
+}
+
+// One full period: scalar writes permute each 32-word stripe; each
+// consumer recovers the original four words in order, even at a K tail.
+constexpr bool bank_layout_valid() {
+    for (int i=0; i<8*32; ++i) {
+        const int dst=pack_word<true>(i);
+        if (dst/32!=i/32 || pack_word<true>(dst)!=i) return false;
+        if (dst!=4*pack_half<true>(i/8,(i/4)%2)+i%4) return false;
+    }
+    for (int partner : {20,4}) for (int base=0; base<32; base+=4) {
+        for (int h=0; h<2; ++h) {
+            unsigned sets=0;
+            for (int lane=0; lane<8; ++lane) {
+                int k=base ^ (lane<4 ? 0 : partner) ^ (lane%4);
+                sets |= 1u << (pack_half<true>(k,h)%8);
+            }
+            if (sets!=255) return false;
+        }
+    }
+    return true;
+}
+static_assert(bank_layout_valid());
+
 // G32 projection with in-kernel activation encoding into LDS. T tokens per
 // CTA, 2*W rows per CTA (W waves, two 32-lane row groups per wave).
-template<int T, int K, int W, bool Packed=false>
+template<int T, int K, int W, bool Packed=false, bool Bank=false>
 __device__ __forceinline__ void panel_rows(const I* __restrict__ w, const F* __restrict__ x, float* __restrict__ y, int M, int n, int base) {
-    static_assert(!Packed || T == 1);
+    static_assert((!Packed && !Bank) || T == 1);
     constexpr int P = 32, B = K * T;
     __shared__ I a[2 * B];
     __shared__ float sc[B];
@@ -130,7 +173,7 @@ __device__ __forceinline__ void panel_rows(const I* __restrict__ w, const F* __r
         if (token + i / (8 * K) < n) v = x[token * 8 * K + i];
         if constexpr (Packed) byte_digits(v,h,s);
         else digits(v, h, s);
-        reinterpret_cast<unsigned*>(a)[i] = h;
+        reinterpret_cast<unsigned*>(a)[pack_word<Bank>(i)] = h;
         if (!(i % 8)) sc[i / 8] = s;
     }
     __syncthreads();
@@ -144,7 +187,7 @@ __device__ __forceinline__ void panel_rows(const I* __restrict__ w, const F* __r
 #pragma unroll
         for (int t = 0; t < T; ++t) {
             const int i = k + t * K;
-            z[t] = update(lo, hi, dw, a[2 * i], a[2 * i + 1], sc[i], z[t]);
+            z[t] = update(lo, hi, dw, a[pack_half<Bank>(i,0)], a[pack_half<Bank>(i,1)], sc[i], z[t]);
         }
     }
 #pragma unroll
@@ -155,10 +198,10 @@ __device__ __forceinline__ void panel_rows(const I* __restrict__ w, const F* __r
 }
 
 
-template<int T, int K, int W>
+template<int T, int K, int W, bool Bank=false>
 __global__ void __launch_bounds__(64 * W)
 panel(const I* w, const F* x, float* y, int M, int n) {
-    panel_rows<T, K, W>(w, x, y, M, n, blockIdx.x * (2 * W));
+    panel_rows<T, K, W, false, Bank>(w, x, y, M, n, blockIdx.x * (2 * W));
 }
 
 // Single token, prefetching variant: each lane loads its first P weight blocks
@@ -168,7 +211,7 @@ panel(const I* w, const F* x, float* y, int M, int n) {
 struct Plain {
     __device__ static float out(float v) { return v; }
 };
-template<int K, int W, int P, class Op = Plain>
+template<int K, int W, int P, class Op = Plain, bool Bank=false>
 __global__ void __launch_bounds__(64 * W)
 prefetch(const I* __restrict__ w, const F* __restrict__ x, float* __restrict__ y, int M) {
     constexpr int N = 64 * W, H = (8 * K + N - 1) / N;
@@ -191,7 +234,7 @@ prefetch(const I* __restrict__ w, const F* __restrict__ x, float* __restrict__ y
         if (i < 8 * K) {
             unsigned q; float sv;
             byte_digits(v[h], q, sv);
-            reinterpret_cast<unsigned*>(a)[i] = q;
+            reinterpret_cast<unsigned*>(a)[pack_word<Bank>(i)] = q;
             if (!(i % 8)) sc[i / 8] = sv;
         }
     }
@@ -204,7 +247,7 @@ prefetch(const I* __restrict__ w, const F* __restrict__ x, float* __restrict__ y
             const int j = row * K + k;
             const I u = p < P ? lo[p] : w[j], b = p < P ? hi[p] : w[S + j];
             const float dw = __half2float(p < P ? ds[p] : reinterpret_cast<const __half*>(w + 2 * S)[j]);
-            z = update(u, b, dw, a[2 * k], a[2 * k + 1], sc[k], z);
+            z = update(u, b, dw, a[pack_half<Bank>(k,0)], a[pack_half<Bank>(k,1)], sc[k], z);
         }
     }
     z = leader_sum<true>(z);
@@ -212,15 +255,16 @@ prefetch(const I* __restrict__ w, const F* __restrict__ x, float* __restrict__ y
 }
 template<int K, int W, int P, class Op = Plain>
 void launch_prefetch(const void* w, const float* x, float* y, int out, hipStream_t s) {
-    prefetch<K, W, P, Op><<<out / (2 * W), 64 * W, 0, s>>>(static_cast<const I*>(w), reinterpret_cast<const F*>(x), y, out);
+    (bank_enabled() ? prefetch<K, W, P, Op, true> : prefetch<K, W, P, Op, false>)
+        <<<out / (2 * W), 64 * W, 0, s>>>(static_cast<const I*>(w), reinterpret_cast<const F*>(x), y, out);
 }
 
 // Matrix selection is CTA-uniform. All lanes must participate in LDS packing,
 // including those in the last CTA that will not write a row.
 constexpr int fused_rows = 16;
-template<bool Packed=false>
+template<bool Packed=false, bool Bank=false>
 __device__ __forceinline__ void fused(const void* w, const void* x, float* y, int M, int base) {
-    panel_rows<1, 96, fused_rows / 2, Packed>(static_cast<const I*>(w), static_cast<const F*>(x), y, M, 1, base);
+    panel_rows<1, 96, fused_rows / 2, Packed, Bank>(static_cast<const I*>(w), static_cast<const F*>(x), y, M, 1, base);
 }
 
 // Batch path: encode once into a per-stream workspace, then 32 lanes x
@@ -348,6 +392,13 @@ private:
 template<int T, int K, int W>
 void launch_panel(const void* w, const float* x, float* y, int out, int n, hipStream_t s) {
     constexpr int R = W * 2;
+    if constexpr (T == 1) {
+        if (n == 1 && bank_enabled()) {
+            panel<T, K, W, true><<<(out + R - 1) / R, 64 * W, 0, s>>>(
+                static_cast<const I*>(w), reinterpret_cast<const F*>(x), y, out, n);
+            return;
+        }
+    }
     panel<T, K, W><<<dim3((out + R - 1) / R, (n + T - 1) / T), 64 * W, 0, s>>>(
         static_cast<const I*>(w), reinterpret_cast<const F*>(x), y, out, n);
 }

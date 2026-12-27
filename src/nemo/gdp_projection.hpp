@@ -8,6 +8,7 @@ constexpr int beta_span = ((steps * heads + 15) / 16) * 16;
 constexpr int integer_rows = channels + decay_span + beta_span + nv;
 static_assert(nq % 32 == 0 && nk % 32 == 0 && (steps * nv) % 32 == 0 && nv % 32 == 0);
 
+template<bool Bank>
 __global__ void project(const void* wq, const void* wk, const void* wv,
                         const void* wd, const void* wb, const void* wg,
                         const float* __restrict__ x,
@@ -30,5 +31,12 @@ __global__ void project(const void* wq, const void* wk, const void* wv,
         w = wg; y = gate; count = nv; base -= channels + decay_span + beta_span;
     }
 
-    q8i::fused<true>(w, x, y, count, base);
+    q8i::fused<true, Bank>(w, x, y, count, base);
+}
+
+inline void launch_project(const void* wq, const void* wk, const void* wv,
+                           const void* wd, const void* wb, const void* wg,
+                           const float* x, float* raw, hipStream_t s) {
+    (q8i::bank_enabled() ? project<true> : project<false>)<<<integer_rows / q8i::fused_rows, 512, 0, s>>>(
+        wq, wk, wv, wd, wb, wg, x, raw, raw + channels, raw + channels + heads, raw + token_words - nv);
 }

@@ -253,7 +253,7 @@ __global__ void raw_g32(const QBlock* w, const float* x, float* y, int blocks, i
     if (!lane) y[row] = acc;
 }
 
-enum class Path { Regular, Head, GDP, GDPOutput };
+enum class Path { Regular, Head, GDP, GDPOutput, ActivatedUp };
 void probe(int in, int out, int limit = 256, Path path = Path::Regular) {
     using namespace nemo::gdp_detail;
     const bool gdp=path==Path::GDP, head=path==Path::Head;
@@ -278,6 +278,7 @@ void probe(int in, int out, int limit = 256, Path path = Path::Regular) {
         if (head) raw_head<<<(out+3)/4,256>>>(w.get(), x.get()+t*in, y.get()+t*out, in/32, out);
         else raw_g32<<<(out+7)/8,256>>>(w.get(), x.get()+t*in, y.get()+t*out, in/32, out);
     }
+    if (path==Path::ActivatedUp) nemo::moe_detail::activate_rows<<<out/256,256>>>(y.get());
     HIP_OK(hipGetLastError());
     HIP_OK(hipMemcpy(expected.data(), y.get(), expected.size()*sizeof(float), hipMemcpyDeviceToHost));
     // Exercise the real six-way singleton launch and contiguous raw slot,
@@ -305,8 +306,9 @@ void probe(int in, int out, int limit = 256, Path path = Path::Regular) {
         const size_t size = got.size()*sizeof(float);
         HIP_OK(hipMemset(y.get(), 0xff, size));
         if (gdp) {
-            project<<<integer_rows/nemo::q8i::fused_rows,512>>>(banks[0],banks[1],banks[2],banks[3],banks[4],banks[5],
-                x.get(),y.get(),y.get()+channels,y.get()+channels+heads,y.get()+channels+(1+steps)*heads);
+            launch_project(banks[0],banks[1],banks[2],banks[3],banks[4],banks[5],x.get(),y.get(),nullptr);
+        } else if (path==Path::ActivatedUp) {
+            nemo::moe_detail::activated_up(w.get(),x.get(),y.get(),in,out,nullptr);
         } else if (path==Path::GDPOutput) {
             nemo::q8i::launch_prefetch<nv/32,4,2>(w.get(),x.get(),y.get(),out,nullptr);
         } else if (head) {
@@ -330,6 +332,7 @@ void probe(int in, int out, int limit = 256, Path path = Path::Regular) {
 } // namespace
 
 int main() try {
+    std::printf("G32 singleton LDS bank=%d\n", int(nemo::q8i::bank_enabled()));
     probe_encoding();
     probe_recurrence();
     using namespace nemo::gdp_detail;
@@ -339,6 +342,7 @@ int main() try {
     for (int out : {4,24,72,768,3072,4096}) probe(3072, out);
     probe(768, 3072);
     probe(4096, 3072);
+    for (int out : {4096,12288}) probe(3072, out, 1, Path::ActivatedUp);
     probe(3072, 12288, 9);
     probe(12288, 3072, 9);
     probe(3072, 65536, 9, Path::Head); // one independently packed vocabulary shard
