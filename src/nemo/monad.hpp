@@ -275,7 +275,7 @@ struct Monad {
     Monad(const Monad&)=delete;
     Monad& operator=(const Monad&)=delete;
     ~Monad() { (void)hipHostFree(fault); }
-    void check() const {
+    void assert_ready() const {
         if (*static_cast<const volatile unsigned*>(fault)) throw std::runtime_error(monad_expired);
     }
     // The routed row is folded into the next update, as after MoE::finish.

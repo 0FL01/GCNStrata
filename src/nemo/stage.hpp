@@ -291,7 +291,7 @@ struct Stage {
         HIP_OK(landed ? hipEventRecord(landed,stream) : hipStreamSynchronize(stream));
     }
     // Throws only after a bounded device wait has expired (see monad.hpp).
-    void check_waits() const { for (auto& b:blocks) if (b->monad) b->monad->check(); }
+    void check_waits() const { for (auto& b:blocks) if (b->monad) b->monad->assert_ready(); }
     void settle() { for (auto& b:blocks) if (b->gdp) b->gdp->speculative=false; }
     // Checkpoints and digests read the state through these views.
     static void publish(Block& b) {
