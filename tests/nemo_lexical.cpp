@@ -72,7 +72,7 @@ int main() {
         std::sort(joined.begin(),joined.end());
         assert(joined==x);
         auto extra=layout;
-        auto priority=transit(extra);
+        auto priority=simplex_order(x,extra);
         for (int j=0;j<4;++j) {
             const auto& original=layout[j].tokens;
             assert(std::equal(original.begin(),original.end(),extra[j].tokens.begin()));
@@ -84,12 +84,17 @@ int main() {
             assert(offset>=0 && offset%2==0 && offset+size<=int(plane.size()));
             scored.insert(scored.end(),plane.begin()+offset,plane.begin()+offset+size);
         };
-        add(0,0,16384);
-        add(2,-16384,16384);
-        add(3,0,16384);
-        add(1,0,32768);
-        add(1,-32768,32768);
-        add(2,0,16384);
+        int consumed=0;
+        for (const auto& segment:simplex64::spans) {
+            assert(segment.base==int(scored.size()) && segment.first==consumed);
+            assert(segment.rows%(4*segment.tile)==0);
+            assert(simplex64::part(segment.device).base==segment.base);
+            add(segment.device,-segment.rows,segment.rows);
+            consumed+=segment.rows/segment.tile*simplex64::keep;
+            if (int(scored.size())==rows) assert(consumed==simplex64::fast);
+        }
+        assert(consumed==simplex64::through_middle);
+        canonical(extra[3],int(extra[3].tokens.size())-simplex64::part(3).rows-rows-q2.spill,2);
         assert(scored==priority);
         std::sort(scored.begin(),scored.end());
         assert(scored==x);

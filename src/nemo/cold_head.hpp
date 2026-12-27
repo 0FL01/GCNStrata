@@ -28,12 +28,9 @@ struct ColdHead {
     float* scores=nullptr;
     Best *picks=nullptr, *receipt=nullptr;
     hipEvent_t received=nullptr; // GPU 3 delivered its hot shortlist
-    // Transit: GPU0 is free after 16K rows (restart S0), GPU2 after
-    // 16K+16K (hit S2), GPU3 after 16K+128K. GPU1 pays 64K before
-    // B's stage 1 on hits; on misses it has the whole of S0 to spare.
-    static constexpr int stripe=hot/2, fast_count=stripe/128*keep;
-    static constexpr int fast=3*fast_count, middle=fast+5*stripe/256*keep;
-    static_assert(stripe==16384 && 4*stripe==SplitHead::rows && 8*stripe==rows);
+    // 22/22/20 Ki hot on 0,2,3. Single 64 Ki middle on 1. 128 Ki cold on 3 as before.
+    static constexpr int fast=lexical::simplex64::fast,middle=lexical::simplex64::through_middle;
+    static_assert(keep==4 && rows==131072 && SplitHead::rows==65536);
     hipEvent_t release[3]={}; // 1 consumed hidden, 2 delivered first stripe
     std::vector<unsigned char> early;
     bool pending=false;
@@ -54,13 +51,13 @@ struct ColdHead {
         HIP_OK(hipEventCreateWithFlags(&received,hipEventDisableTiming));
         if (transit) {
             early.resize(vocab);
-            for (int i=0;i<3*stripe;++i) early[split.transit_order[i]]=1;
+            for (int i=0;i<SplitHead::rows;++i) early[split.transit_order[i]]=1;
             for (int d:{1,2}) {
                 HIP_OK(hipSetDevice(d));
                 HIP_OK(hipEventCreateWithFlags(&release[d],hipEventDisableTiming));
             }
             stage.select();
-            std::cerr<<"mi50 transit fast=49152 middle=81920 cold=131072\n";
+            std::cerr<<"mi50 simplex64 fast=65536 middle=65536 cold=131072\n";
         }
     }
     ColdHead(const ColdHead&)=delete;
@@ -97,11 +94,8 @@ struct ColdHead {
             auto& p=split.part[d];
             baton.follow(3,p.stream);
             move_rows(p.input,hidden,width,hipMemcpyHostToDevice,p.stream);
-            if (d==1) {
-                HIP_OK(hipEventRecord(release[1],p.stream));
-                lex_detail::joined<false><<<SplitHead::rows/16,256,0,p.stream>>>(p.hot,split.transit1,
-                    reinterpret_cast<const plane_detail::Inputs*>(p.input),p.scores);
-            } else (d==2 ? split.transit2 : p.hot).run(p.input,p.scores,stripe,p.stream);
+            if (d==1) HIP_OK(hipEventRecord(release[1],p.stream));
+            split.transit[d].run(p.input,p.scores,lexical::simplex64::part(d).rows,p.stream);
             HIP_OK(hipGetLastError());
         };
         bool all=true;
@@ -115,20 +109,13 @@ struct ColdHead {
         }
         for (int d:{0,2,3}) {
             HIP_OK(hipSetDevice(d));
-            int k=d ? d-1 : 0;
-            collect<128>(d,k*stripe,stripe,k*fast_count);
+            const auto part=lexical::simplex64::part(d);
+            collect<128>(d,part.base,part.rows,part.first);
             if (d) HIP_OK(hipEventRecord(d==2 ? release[2] : received,split.part[d].stream));
         }
-        // Both readers are ordered after their hot DMA. GPU2 may reuse
-        // its scores and picks immediately; no fast retry needs them.
-        queue_cold();
-        HIP_OK(hipSetDevice(2));
-        auto& q=split.part[2];
-        q.hot.run(q.input,q.scores,stripe,q.stream);
-        HIP_OK(hipGetLastError());
-        collect<256>(2,7*stripe,stripe,fast+4*stripe/256*keep);
+        queue_cold(); // last selected device is the owner, GPU3
         HIP_OK(hipSetDevice(1));
-        collect<256>(1,3*stripe,4*stripe,fast);
+        collect<256>(1,SplitHead::rows,SplitHead::rows,fast);
         for (int d=0;d<4;++d) {
             HIP_OK(hipSetDevice(d));
             if (!d) HIP_OK(hipStreamSynchronize(split.part[d].stream));
@@ -147,10 +134,8 @@ struct ColdHead {
                                       std::log(min_p),items,topk_detail::capacity);
     }
     void finish_middle() {
-        for (int d:{1,2}) {
-            HIP_OK(hipSetDevice(d));
-            HIP_OK(hipStreamSynchronize(split.part[d].stream));
-        }
+        HIP_OK(hipSetDevice(1));
+        HIP_OK(hipStreamSynchronize(split.part[1].stream));
         pending=false;
         n=unpack(middle);
     }

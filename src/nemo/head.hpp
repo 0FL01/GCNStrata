@@ -49,7 +49,7 @@ struct SplitHead {
     lex_detail::View cold, restart2; // optional overlapping GPU 3 views
     lex_detail::View restart1, joined2, joined3;
     std::vector<int> transit_order;
-    lex_detail::View transit1, transit2;
+    lex_detail::View transit[4];
     float* pinned=nullptr;
     top_detail::Best* best=nullptr;
     // DMA certificates are scratch for one projection. The preceding
@@ -71,7 +71,7 @@ struct SplitHead {
                 cold_order=lexical::place_cold(vocab,ids,banks.back());
                 joined_order=lexical::fold_restart(vocab,banks);
                 const char* mode=std::getenv("NEMO_D19_TRANSIT");
-                if (mode && std::strcmp(mode,"1")==0) transit_order=lexical::transit(banks);
+                if (mode && std::strcmp(mode,"1")==0) transit_order=lexical::simplex_order(ids,banks);
             }
         }
         // Load the Q1 restart replica on GPU 0 through the same packing
@@ -112,13 +112,11 @@ struct SplitHead {
                 p.hot=view(0);
                 p.full=view(bank.spill,d);
                 if (device!=d) { restart1=p.full; return; }
-                if (!transit_order.empty()) {
-                    if (d==1) transit1=view(int(length)-rows/2);
-                    if (d==2) transit2=view(int(length)-rows/4);
-                }
+                // Protect both restart aliases: end is BEFORE the additional target-only rows.
+                const int end=int(length)-(transit_order.empty()?0:lexical::simplex64::part(d).rows);
+                if (!transit_order.empty()) transit[d]=view(end);
                 if (d==3 && !cold_order.empty()) {
                     cold=view(rows/2);
-                    const int end=int(bank.tokens.size());
                     restart2=view(end-rows-banks[2].spill,2);
                     auto* order=static_cast<uint16_t*>(pool.reserve(rows*sizeof(uint16_t)));
                     HIP_OK(hipMemcpy(order,joined_order.data(),rows*sizeof(uint16_t),hipMemcpyHostToDevice));

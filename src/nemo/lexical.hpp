@@ -1,4 +1,5 @@
 #pragma once
+#include "mini_c64.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -118,24 +119,32 @@ inline std::vector<uint16_t> fold_restart(int n,std::array<Bank,4>& banks) {
         order[j]=uint16_t(std::lower_bound(sorted.begin(),sorted.end(),physical[j])-sorted.begin());
     return order;
 }
-// Transit uses the low Q0 IDs and the leading Q3 spill as its first draw.
-// Extend only GPU 1 and 2, after all ordinary offsets have been fixed.
-// Physical receipt order: 0a,0b,3a | 1a,1b,2b,3b,2a | original cold.
-inline std::vector<int> transit(std::array<Bank,4>& banks) {
-    constexpr int stripe=16384;
-    std::vector<int> order;
-    for (int half:{0,1,6,2,3,5,7,4}) {
-        const auto& v=banks[half/2].tokens;
-        if (v.size()<2*stripe || v.size()%2) throw std::runtime_error("invalid transit plane");
-        auto first=v.begin()+(half%2)*stripe;
-        order.insert(order.end(),first,first+stripe);
+namespace simplex64 {
+constexpr int V=262144,H=65536,keep=4;
+struct Segment { int device,base,rows,tile,first; };
+// first: index in the HOT-THEN-MIDDLE receipt. Cold has its own receipt starting at zero.
+constexpr Segment spans[]={{0,0,22528,128,0},{2,22528,22528,128,704},{3,45056,20480,128,1408},{1,H,H,256,2048}};
+constexpr int fast=2048,through_middle=3072,cold_count=1024;
+constexpr auto part(int d){return spans[d==0 ? 0 : d==1 ? 3 : d-1];}
+inline std::vector<int> layout(const std::vector<int>& sorted){
+    if(sorted.size()!=2*H || sorted.front()<0 || sorted.back()>=V || !std::is_sorted(sorted.begin(),sorted.end()) || std::adjacent_find(sorted.begin(),sorted.end())!=sorted.end())throw std::runtime_error("unexpected hot list");
+    std::array<std::vector<int>,2> halves;
+    for (unsigned i=0;i<sorted.size();++i) halves[!mini_c64::rank(i)].push_back(sorted[i]);
+    std::vector<int> order;order.reserve(2*H);
+    for(const auto& part:halves){
+        if(part.size()!=H)throw std::runtime_error("unexpected early size");
+        for(unsigned j=0;j<H;++j)order.push_back(part[(j*40503u)&65535u]);
     }
-    auto append=[&](int device,int first,int end) {
-        auto& v=banks[device].tokens;
-        v.insert(v.end(),order.begin()+first*stripe,order.begin()+end*stripe);
-    };
-    append(1,5,7); // second operand of joined<false>
-    append(2,1,2);
+    return order;
+}
+}
+inline std::vector<int> simplex_order(const std::vector<int>& sorted,std::array<Bank,4>& banks) {
+    auto order = simplex64::layout(sorted);
+    for (auto part : simplex64::spans) {
+        auto& dst=banks[part.device].tokens;
+        if (dst.size()%2) throw std::runtime_error("unaligned transit bank");
+        dst.insert(dst.end(),order.begin()+part.base,order.begin()+part.base+part.rows);
+    }
     return order;
 }
 // A restart can only narrow from a certified, already masked prefix.
