@@ -55,6 +55,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
     const bool recover=seeded || (sibling>=0 && sibling==id && pos+2<ctx);
     const auto resume1=lead_update;
     const bool kept_branch=hit && sibling>=0;
+    const bool prior_fork=tracked_fork, prior_seed=tracked_seed;
     if (amber && sibling>=0 && pos<long_gate) { fork_hits+=recover; fork_kept+=hit; }
     auto* graft=stages[0]->graft.get();
     const auto prefix=graft?committed_suffix():engram::Context{};
@@ -169,17 +170,29 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
     const bool speculate=pos+2<ctx;
     bool do_check=false;
     // The same stream pair is occupied by A during an unmasked Engram restart.
-    const bool mini=hit && defer && prefix.masked && !recheck && pos+1<long_gate && hint_c<0 &&
+    // AMBER normally sends the fresh check (and any following C) to all
+    // four cards during B's S1/S2. Keep the whole check on MINI's 0+3
+    // pair, including the fresh refill if the primary wins. Do not narrow
+    // the initial restart duel or manufacture a disagreement by omission.
+    const bool eligible=(chime || time_chain) && branch && draft_head->team && hint_c<0;
+    const bool compact_arm=chime && eligible;
+    const bool comparable=eligible && hit && recheck && next>=0 && lexical::competes(draft_head->mini_ids,next);
+    const bool compact_check=chime && comparable;
+    const bool mini=hit && defer && prefix.masked && (!recheck || compact_check) && pos+1<long_gate && hint_c<0 &&
                     !draft_head->foreign && !draft_head->mini_ids.empty();
     draft->exclusive=hit && !refill ? mini && draft_head->team : graft && prefix.masked;
     if (refill) {
         // The primary won but its sibling ran in the child's slot. During A's tail,
         // rebuild a fresh single proposal instead of forcing the next draw
         // to cross all four stages. No speculative state enters S2.
+        using Clock=std::chrono::steady_clock;
+        const auto start=time_chain && eligible ? Clock::now() : Clock::time_point{};
         std::atomic<bool> picked{false};
         auto task=std::async(std::launch::async,[&] {
             struct Guard { std::atomic<bool>& flag; ~Guard() { flag=true; } } guard{picked};
-            const int g=draft->predict(previous,id,pos-1,lexical::Pick::masked);
+            draft_head->compact=compact_arm;
+            const int g=draft->predict(previous,id,pos-1,compact_arm ? lexical::Pick::steady : lexical::Pick::masked);
+            draft_head->compact=false;
             picked=true;
             run(0,g,pos+1,true);
             lead_one(false);
@@ -204,12 +217,18 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
             reseed=task.get();
             if (confirm) for (int d=0;d<3;++d) stages[d]->release();
             ++seeds;
+            tracked_seed=time_chain && eligible;
+            if (tracked_seed) {
+                ++chimes.seeds;
+                chimes.refill_ms+=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
+            }
         } catch (...) {
             if (task.valid()) task.wait();
             discard();
             throw;
         }
         commit(&id,1,projected);
+        if (prior_fork) ++chimes.primary;
         return true;
     }
     if (hit && speculate && next>=0) {
@@ -259,7 +278,9 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
                 draft->step(previous,id,pos-1);
                 if(recheck){
                     checked=true;
+                    draft_head->compact=compact_check;
                     const int alt=draft->pick(pos-1);
+                    draft_head->compact=false;
                     if(alt!=next){
                         disagreed=true;
                         if (!allowed.get()) return -1;
@@ -325,6 +346,12 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
         if (confirm) for (int d=0;d<3;++d) stages[d]->release();
         if (normalized) ++semantic->steady;
         if (branch && disagreed) ++forks;
+        tracked_fork=time_chain && comparable && disagreed;
+        if (time_chain && comparable) {
+            ++chimes.checks;
+            chimes.forks+=disagreed;
+            chimes.check_ms+=since();
+        }
         checks+=checked; dis+=disagreed; copies+=copied;
         tentative=next; tentative2=g;check_next=do_check;
         commit(&id,1,projected);
@@ -343,6 +370,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
         stages[2]->range(pos,nullptr,slot_edge(2,pos),resume,int(stages[2]->blocks.size()),false);
         run(3,id,pos,false);
         commit(&id,1);
+        if (prior_fork) ++chimes.primary;
         return true;
     }
     if (!speculate) { forward(&id,1); return true; }
@@ -548,6 +576,9 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
     if (alternate>=0) { sibling=alternate; ++forks; }
     tentative=b_guess; tentative2=g;check_next=do_check;
     commit(&id,1,projected);
+    // Only successful commits count, never hot guesses rejected by certify().
+    if (recover && prior_fork) ++chimes.recovered;
+    if (seeded && prior_seed) ++chimes.used;
     if (time_chain) { rt[5]=rms(); ++rsn; for (int i=0;i<6;++i) rs[i]+=rt[i]; }
     return true;
 }

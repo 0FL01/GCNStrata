@@ -8,6 +8,7 @@ struct DraftProposal {
     // Disposable reseed after keeping a fork's primary. No primary or
     // chained child is live in this case. Dropped on discard like the ordinary pipeline.
     int reseed=-1;
+    bool tracked_fork=false, tracked_seed=false; // diagnostic provenance, dropped on rewind
     Pending lead_update{}; // deferred S1 residual, only until the next decode or discard
     bool check_next=false, observed=false;
     void reset_proposal() noexcept { *this={}; }
@@ -28,6 +29,14 @@ struct SpeculativeSlots : DraftProposal {
         return p[0]=='1';
     }
     const bool amber=amber_mode();
+    const bool chime=[] {
+        const char* p=std::getenv("NEMO_D19_CHIME");
+        return p && *p=='1' && !p[1];
+    }();
+    struct ChimeStats {
+        long checks=0, forks=0, recovered=0, primary=0, seeds=0, used=0;
+        double check_ms=0, refill_ms=0;
+    } chimes;
     long hot_primary=0, hot_recover=0, hot_miss=0, redrawn=0;
     long forks=0, fork_hits=0, fork_kept=0, leads=0, resumed=0, seeds=0, seed_hits=0;
     const bool pipe3=split_head && use_mtp;

@@ -158,6 +158,12 @@ inline Pick restart(bool defer,bool masked,int foreign,const std::vector<unsigne
     return defer && masked && !foreign && controls && eligible(id) && (b<0 || eligible(b))
         ? Pick::masked : Pick::full;
 }
+// A compact disagreement is meaningful only if the existing child also
+// competed. The two MINI shards are sorted independently (lexical spill).
+inline bool competes(const std::vector<int>& mini,int child) {
+    auto mid=mini.begin()+mini.size()/2;
+    return std::binary_search(mini.begin(),mid,child) || std::binary_search(mid,mini.end(),child);
+}
 // Each sorted shard returns its local winner and optionally runner-up.
 // A spill can move low IDs to later cards: resolve BOTH ties by global ID.
 template<int Shards=4,class Best>
