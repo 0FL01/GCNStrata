@@ -190,16 +190,22 @@ __global__ __launch_bounds__(256) void score_tiled(const float* __restrict__ ind
         const int src = a < end ? a : end-1;
         __builtin_memcpy(&x[i], q + src*ih*idim + (t & 127)*4, sizeof(Q4));
     }
+    // Physical lane ^7 maps to logical lane ^4; ^2 and ^1 remain unchanged.
+    const int sw = lane ^ ((lane & 4) ? 3 : 0);
+    const int own = query + (lane & 3), row = base + 8*(lane >> 2);
+    const int src = own < end ? own : end-1;
+    Q4 w;
+    __builtin_memcpy(&w, weights + src*ih, sizeof(w));
     H4 packed[stripes][2];
 #pragma unroll
     for (int r = 0; r < 2; ++r) {
         const int row = base + 8*r;
-        const float* k = index + (row < last ? row : last)*index_stride;
-        // One aligned 64-byte segment per octet per FP16 load. Preserve
-        // lane ownership (4*lane + 32*i) for the DPP reduction below.
+        const unsigned ofs = unsigned(row < last ? row : last)*index_stride*4 + unsigned(sw)*8;
+        const auto* k = reinterpret_cast<const unsigned char*>(index)+ofs;
+        // Same aligned 64-byte segments; map channels to logical lanes.
 #pragma unroll
         for (int i = 0; i < stripes; ++i)
-            packed[i][r] = load4(k + (lane + 8*i)*2*pair_slots);
+            __builtin_memcpy(&packed[i][r],k+8*i*sizeof(H4),sizeof(H4));
     }
 #pragma unroll
     for (int i = 0; i < 2; ++i)
@@ -211,9 +217,11 @@ __global__ __launch_bounds__(256) void score_tiled(const float* __restrict__ ind
     for (int i = 0; i < stripes; ++i)
 #pragma unroll
         for (int r = 0; r < 2; ++r)
-            k[i][r] = __builtin_convertvector(packed[i][r], Q4);
+            k[i][r] = __builtin_convertvector(((lane&4) ? packed[i][1-r] : packed[i][r]), Q4);
 
-    float value[4][2] = {};
+    // A lane owns one score after the three reduction/scatter stages.
+    // All DPP inputs are in the same octet (no disabled lanes before the store).
+    float value = 0;
 #pragma unroll 1
     for (int h = 0; h < ih; ++h) {
         float dot[4][2] = {};
@@ -222,7 +230,13 @@ __global__ __launch_bounds__(256) void score_tiled(const float* __restrict__ ind
             // Eight octets broadcast the same eight float4s from LDS.
             Q4 v[4];
 #pragma unroll
-            for (int a = 0; a < 4; ++a) v[a] = panel[a][h][8*i+lane];
+            for (int a = 0; a < 4; ++a) v[a] = panel[a][h][8*i+sw];
+            if (i) {
+                // Bound issue against first components, not all vectors.
+                float dep = v[1][0];
+                asm("" : "+v"(dep) : "v"(v[2][0]),"v"(v[3][0]));
+                v[1][0] = dep;
+            }
 #pragma unroll
             for (int j = 0; j < 4; ++j) {
 #pragma unroll
@@ -232,26 +246,30 @@ __global__ __launch_bounds__(256) void score_tiled(const float* __restrict__ ind
                 }
             }
         }
+
+        // Halve the live scores at each step. The reversed K pair in
+        // lanes 4..7 leaves each half with its own key after half_mirror.
+        float c[4];
 #pragma unroll
-        for (int a = 0; a < 4; ++a) {
-            const int src = query+a < end ? query+a : end-1;
-            const float scale = weights[src*ih+h] * 0.04419417382415922f;
-#pragma unroll
-            for (int r = 0; r < 2; ++r)
-                value[a][r] += fmaxf(sum_octet_leader(dot[a][r]), 0.f) * scale;
+        for (int i = 0; i < 4; ++i) {
+            const float other = dot[i][1];
+            c[i] = dot[i][0] + __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(other), 0x141, 15, 15, true));
         }
+        const bool hi = lane & 2;
+        float c0 = c[0], c1 = c[1], c2 = c[2], c3 = c[3];
+        asm("" : "+v"(c0), "+v"(c1), "+v"(c2), "+v"(c3));
+        float x0 = hi ? c2 : c0, y0 = hi ? c0 : c2;
+        float x1 = hi ? c3 : c1, y1 = hi ? c1 : c3;
+        float b0 = x0 + __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(y0), 0x4e, 15, 15, true));
+        float b1 = x1 + __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(y1), 0x4e, 15, 15, true));
+        float mine = (lane & 1) ? b1 : b0, other = (lane & 1) ? b0 : b1;
+        float d = mine + __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(other), 0xb1, 15, 15, true));
+        value += fmaxf(d, 0.f) * (w[h] * 0.04419417382415922f);
     }
-#pragma unroll
-    for (int a = 0; a < 4; ++a) {
-#pragma unroll
-        for (int r = 0; r < 2; ++r) {
-            const int row = base + 8*r;
-            if (!lane && query+a < end && row < first + query + a) {
-                unsigned u = __float_as_uint(value[a][r]);
-                if ((u << 1) == 0) u = 0;
-                keys[(query+a)*pitch + row] = u ^ ((u >> 31) ? ~0u : 0x80000000u);
-            }
-        }
+    if (own < end && row < first + own) {
+        unsigned u = __float_as_uint(value);
+        if ((u << 1) == 0) u = 0;
+        keys[own*pitch + row] = u ^ ((u >> 31) ? ~0u : 0x80000000u);
     }
 }
 
@@ -901,10 +919,11 @@ struct BasicDSA {
         }
     }
 
-    void batch(const float* x, float* y, int pos, int n, hipStream_t s) {
+    void batch(const float* x, float* y, int pos, int n, hipStream_t s, float* separate=nullptr) {
         using namespace dsa_detail;
         if (!n) return;
         if (n == 1) return run(x, y, pos, s);
+        float* work=separate ? separate : this->work;
         const auto plan = BatchLayout::make(pos, n, work_slots);
 
         // Phase 0: project K, V and index-K into the front of work and write

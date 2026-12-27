@@ -8,6 +8,7 @@ constexpr int nq = heads * dk, nk = steps * nq, nv = heads * dv;
 constexpr int channels = nq + nk + steps * nv;
 // Singleton slot: raw [Q K V decay beta gate], no recurrent state.
 constexpr int token_words = channels + heads + steps * heads + nv;
+constexpr size_t batch_words = size_t(tile_rows) * (channels + token_words);
 constexpr int qk_waves = (nq + nk) / dk;
 constexpr int conv_waves = qk_waves + steps * heads;
 
@@ -341,7 +342,7 @@ struct GDP : GDPRecurrence {
         output = l.alloc(nv);
         history = l.state(3 * channels);
         matrix = l.state(nv * dk);
-        scratch = l.workspace(tile_rows * (2 * channels + heads + steps * heads + nv));
+        scratch = l.workspace(batch_words);
     }
 
     void run(const float* x, float* y, int /*pos*/, hipStream_t s) {
@@ -361,10 +362,10 @@ struct GDP : GDPRecurrence {
         }
     }
 
-    void batch(const float* x, float* y, int /*pos*/, int n, hipStream_t s) {
+    void batch(const float* x, float* y, int /*pos*/, int n, hipStream_t s, float* separate=nullptr) {
         using namespace gdp_detail;
         if (!n) return;
-        float* raw = scratch;
+        float* raw = separate ? separate : scratch;
         float* prepared = raw + n * channels;
         float* d = prepared + n * channels;
         float* b = d + n * heads;

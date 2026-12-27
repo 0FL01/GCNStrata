@@ -653,15 +653,23 @@ struct MoE {
                int n, hipStream_t s) {
         using namespace moe_detail;
         batch_route(normalized_shortcut,n,s);
-        auto& b = *scratch;
         // Keep the route in the first n*embed elements until the add.
         static_assert(embed + hidden <= picks * hidden);
-        float* shared = b.h + n*embed;
+        batch_finish(normalized_ffn,y,n,s,scratch->h+n*embed,nullptr);
+    }
+
+    void batch_finish(const float* normalized_ffn, float* y, int n, hipStream_t s,
+                      float* shared, hipEvent_t ready) {
+        using namespace moe_detail;
         q8_batch(shared_up, normalized_ffn, shared, embed, hidden, n, s);
         activate_rows<<<n*hidden/256, 256, 0, s>>>(shared);
         HIP_OK(hipGetLastError());
         q8_batch(shared_down, shared, y, hidden, embed, n, s);
-        add_route<<<n*embed/256, 256, 0, s>>>(b.h, y);
+        if (ready) {
+            HIP_OK(hipGetLastError());
+            HIP_OK(hipStreamWaitEvent(s,ready,0));
+        }
+        add_route<<<n*embed/256, 256, 0, s>>>(scratch->h, y);
         HIP_OK(hipGetLastError());
     }
 

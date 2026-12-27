@@ -322,10 +322,10 @@ struct BatchStream {
     BatchStream() = default;
     BatchStream(const BatchStream&) = delete;
     BatchStream& operator=(const BatchStream&) = delete;
-    hipStream_t open() {
+    hipStream_t open(bool batch=true) {
         HIP_OK(hipGetDevice(&device));
         HIP_OK(hipStreamCreateWithFlags(&stream,hipStreamNonBlocking));
-        workspace(stream);
+        if (batch) workspace(stream);
         return stream;
     }
     ~BatchStream() {

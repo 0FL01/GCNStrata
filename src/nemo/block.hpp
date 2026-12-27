@@ -95,10 +95,15 @@ struct Residual {
 // A stage owns a pair of events because it issues blocks in order and joins
 // every branch before beginning the next one.
 struct Fork {
+    q8i::BatchStream owner;
     hipStream_t stream{};
     hipEvent_t ready{}, done{};
-    Fork() {
-        HIP_OK(hipStreamCreateWithFlags(&stream,hipStreamNonBlocking));
+    float* separate=nullptr;
+    explicit Fork(Layer& global) {
+        static_assert(TargetDSA::work_slots>=gdp_detail::batch_words);
+        static_assert(gdp_detail::batch_words>=tile_rows*moe_detail::hidden);
+        if (mi50_plan() && !trace) separate=global.alloc(TargetDSA::work_slots);
+        stream=owner.open(separate!=nullptr);
         HIP_OK(hipEventCreateWithFlags(&ready,hipEventDisableTiming | hipEventDisableSystemFence));
         HIP_OK(hipEventCreateWithFlags(&done,hipEventDisableTiming | hipEventDisableSystemFence));
     }
@@ -113,7 +118,6 @@ struct Fork {
         HIP_OK(hipGetLastError());
     }
     ~Fork() {
-        (void)hipStreamDestroy(stream);
         (void)hipEventDestroy(ready);
         (void)hipEventDestroy(done);
     }
@@ -182,21 +186,30 @@ struct Block {
     }
     void run(float* r, int pos, int n, hipStream_t s, Fork* fork, Pending* p=nullptr, const float* scale=nullptr) {
         if (p && n==1) return step(r,pos,s,fork,*p);
+        // The grouped route owns the entire ordinary stage scratch. GDP and
+        // then the shared expert reuse a separate slab on the main stream.
+        // Allow a full DSA scratch overlay only when reserved on this stream.
+        if (n!=1 && (n<64 || !moe || !fork || !fork->separate)) fork=nullptr;
         const bool dual = bool(moe);
         if (dual && fork)
             publish_kernel(wide_norm<true>,n,256,s,fork->ready,r,mixer->read,mixer->gain,x,sc_read,sc_gain,shortcut);
         else if (dual) wide_norm<true><<<n,256,0,s>>>(r,mixer->read,mixer->gain,x,sc_read,sc_gain,shortcut);
         if (moe && fork) {
             fork->start();
-            fork->route(*moe,shortcut);
+            if (n==1) fork->route(*moe,shortcut);
+            else {
+                moe->batch_route(shortcut,n,fork->stream);
+                HIP_OK(hipGetLastError());
+                HIP_OK(hipEventRecord(fork->done,fork->stream));
+            }
         }
         if (mixer) {
             if (!dual) mixer->input(r,x,s,n);
             if (n==1) {
                 if (gdp) gdp->run(x,y,pos,s);
                 else dsa->run(x,y,pos,s);
-            } else if (gdp) gdp->batch(x,y,pos,n,s);
-            else dsa->batch(x,y,pos,n,s);
+            } else if (gdp) gdp->batch(x,y,pos,n,s,fork ? fork->separate : nullptr);
+            else dsa->batch(x,y,pos,n,s,fork ? fork->separate : nullptr);
             HIP_OK(hipGetLastError());
             mixer->add(r,y,s,n,scale);
             if(scale) scale+=3;
@@ -208,6 +221,7 @@ struct Block {
                 if (dense) dense->run(x,y,s);
                 else moe->finish(x,y,s,fork->done);
             } else if (dense) dense->batch(x,y,n,s);
+            else if (fork) moe->batch_finish(x,y,n,s,fork->separate,fork->done);
             else moe->batch(shortcut,x,y,n,s);
             HIP_OK(hipGetLastError());
             ffn->add(r,y,s,n,scale);

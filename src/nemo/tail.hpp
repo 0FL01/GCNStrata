@@ -58,7 +58,7 @@ struct Tail {
         int sub=0;
         for(int i=first-architecture::cuts[3];i<int(blocks.size());++i) {
             auto& b=*blocks[i];
-            b.run(r,pos,n,s,n==1?fork:nullptr,nullptr,scales+3*sub);
+            b.run(r,pos,n,s,fork,nullptr,scales+3*sub);
             sub+=int(bool(b.mixer))+int(bool(b.ffn));
         }
         HIP_OK(hipGetLastError());
