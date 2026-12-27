@@ -18,6 +18,8 @@ int main(int argc,char** argv) try {
     if (session.time_chain && session.semantic) std::cerr<<"semantic_copy steady="<<session.semantic->steady
                                   <<" restart="<<session.semantic->restart<<'\n';
     if (session.time_chain) {
+        if (const auto& memo=session.stages[0]->memo)
+            std::cerr<<"GDP token hits="<<memo->hits<<" fills="<<memo->fills<<'\n';
         if (session.draft && session.draft->mtp.forked_runs)
             std::cerr<<"mi50 draft_forks="<<session.draft->mtp.forked_runs<<'\n';
         size_t local=0,early=0;
