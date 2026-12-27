@@ -520,7 +520,7 @@ struct DraftHead {
         const bool joined=pick==nemo::lexical::Pick::masked;
         const bool full=restart || foreign>0;
         if (compact) {
-            if (full || pair || mini_ids.empty()) throw std::runtime_error("mini eligibility");
+            if (full || mini_ids.empty()) throw std::runtime_error("mini eligibility");
             for (int h:{1,0}) {
                 HIP_OK(hipSetDevice(3*h));
                 auto& p=part[3*h];
@@ -529,13 +529,14 @@ struct DraftHead {
                 HIP_OK(hipGetLastError());
                 top_detail::reduce<<<small/1024,256,0,p.stream>>>(p.scores,p.picks);
                 auto* out=p.picks+small/256;
-                top_detail::finish<small><<<1,64,0,p.stream>>>(p.picks,out);
+                if (pair) top_detail::finish_pair<small><<<1,64,0,p.stream>>>(p.scores,p.picks,out);
+                else top_detail::finish<small><<<1,64,0,p.stream>>>(p.picks,out);
                 HIP_OK(hipGetLastError());
-                HIP_OK(hipMemcpyAsync(best+2*h,out,sizeof(*best),hipMemcpyDeviceToHost,p.stream));
+                HIP_OK(hipMemcpyAsync(best+2*h,out,(pair?2:1)*sizeof(*best),hipMemcpyDeviceToHost,p.stream));
             }
             for(int d:{3,0}) { HIP_OK(hipSetDevice(d)); HIP_OK(hipStreamSynchronize(part[d].stream)); }
             ++mini_calls;
-            return nemo::lexical::merge<2>(best,small,mini_ids.data(),false,runner,gap);
+            return nemo::lexical::merge<2>(best,small,mini_ids.data(),pair,runner,gap);
         }
         const int n=full ? count[0] : small;
         constexpr int order[parts]={0,3,1,2}; // host parts load their input first

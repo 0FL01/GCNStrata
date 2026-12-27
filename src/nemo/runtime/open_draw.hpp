@@ -18,6 +18,7 @@ inline int Session::guess(double temp,double p,int k,uint64_t seed,double min_p)
 // once, on the exact ID, after its draft verdict has been counted.
 template<class Reply>
 int Session::decode_open(int id,uint64_t seed,Reply reply) {
+    const int tentative_before=tentative;
     const bool offered=tentative>=0, hit=offered && tentative==id;
     int exact=-1;
     auto certify=[&] {
@@ -26,10 +27,16 @@ int Session::decode_open(int id,uint64_t seed,Reply reply) {
         cold->rejected+=exact!=id;
         return exact==id;
     };
-    // Provisional work must be reversible. A sibling owns extra stage-0 rows,
-    // and an unmasked Engram restart orders disk reads behind the token.
-    const bool ready=baton.on && sibling<0 && int(tokens.size())+2<ctx &&
-        (hit ? tentative2>=0 : !stages[0]->graft || committed_suffix().masked);
+    // A short masked fork may destructively choose a branch: hold the
+    // committed GDP banks and replay from the prefix on a changed draw.
+    // Only the two speculative KV rows are ever overwritten.
+    const int pos=int(tokens.size());
+    const bool forked=amber && (sibling>=0 || reseed>=0) && pos<long_gate;
+    const bool masked=forked && defer && stages[0]->graft && committed_suffix().masked;
+    const bool refill=masked && hit && id>=1000 && !draft_head->foreign && draft_head->inlex[id]
+                      && pos+3<ctx && pos+1<long_gate;
+    const bool ready=baton.on && pos+2<ctx && (forked ? (hit ? refill : masked) :
+        sibling<0 && (hit ? tentative2>=0 : !stages[0]->graft || committed_suffix().masked));
     if (ready) {
         const std::function<bool()> confirm=[&] {
             if (!certify()) return false;
@@ -37,7 +44,16 @@ int Session::decode_open(int id,uint64_t seed,Reply reply) {
             reply(id);
             return true;
         };
+        if (forked) ++(hit ? hot_primary : id==sibling || id==reseed ? hot_recover : hot_miss);
         if (decode(id,true,-1,-1,&confirm)) return id;
+        if (forked) {
+            ++redrawn;
+            if (offered) draft->observe(tentative_before==exact);
+            discard();
+            reply(exact);
+            decode(exact,true);
+            return exact;
+        }
         // The wrong token's stage 0 replaced the primary's KV rows at this
         // position. Only a primary that turns out right still needs them.
         if (offered && tentative==exact) restore_primary(exact);
