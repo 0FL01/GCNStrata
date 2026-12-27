@@ -18,6 +18,9 @@ void check_rank() {
     std::array<cdf_detail::Shard,N> shards{};
     Best* host=nullptr;
     HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&host),topk_detail::host_bytes,hipHostMallocPortable));
+    Best* mapped=nullptr;
+    constexpr size_t bytes=topk_detail::candidates*sizeof(Best);
+    HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&mapped),bytes,hipHostMallocPortable|hipHostMallocCoherent));
     for (int d=0;d<N;++d) {
         HIP_OK(hipSetDevice(d));
         void *scores=nullptr,*picks=nullptr;
@@ -39,6 +42,14 @@ void check_rank() {
                 top_detail::argmax(shards[0].scores,shards[0].picks,nullptr);
         }
         topk_detail::collect(shards,host);
+        std::memset(mapped,0xa5,bytes);
+        constexpr int k=topk_detail::keep;
+        topk_detail::collect<k,false,true>(shards,mapped);
+        for (int i=0;i<topk_detail::candidates;i+=k) {
+            // A special tile only publishes the first ID.
+            if (host[i].id<0 ? mapped[i].id!=host[i].id : std::memcmp(host+i,mapped+i,k*sizeof(Best))!=0)
+                throw std::runtime_error("mapped top-four receipt mismatch");
+        }
     };
     // Exactly two atoms after FP64 underflow. The sorted cutoff is
     // ambiguous at and around 1/2; do not make a best-effort choice.
@@ -94,6 +105,7 @@ void check_rank() {
         HIP_OK(hipFree(const_cast<float*>(s.scores)));
         HIP_OK(hipFree(s.picks));
     }
+    HIP_OK(hipHostFree(mapped));
     HIP_OK(hipHostFree(host));
     std::printf("n=%d shards=%d ranked exact=%d fallback=%d + cutoff/overflow checks\n",fast+fallback,N,fast,fallback);
 }

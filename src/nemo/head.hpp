@@ -40,6 +40,7 @@ struct SplitHead {
     // DMA certificates are scratch for one projection. The preceding
     // request predicts eligibility; sample() checks the actual parameters.
     unit_draw::Tile* unit=nullptr;
+    const bool receipt=std::getenv("NEMO_D18_RECEIPT")!=nullptr;
     bool anticipate=false, current=false;
     long direct=0, fallback=0;
     SplitHead(Model& model, std::array<std::unique_ptr<Stage>,4>& stages) {
@@ -215,7 +216,16 @@ struct SplitHead {
         } else if (host) {
             // On a special value retry via the ordinary finite-checking
             // reduction; subnormals will take the dense path at draw time.
-            topk_detail::collect(shards(),host);
+            if (receipt && unit) {
+                // current was cleared above: no live unit certificate. Borrow
+                // its coherent storage only until the four stream fences,
+                // then scan the cacheable mirror like the DMA path.
+                constexpr size_t bytes=topk_detail::candidates*sizeof(*host);
+                static_assert(bytes<=unit_draw::count*sizeof(*unit));
+                auto* mapped=reinterpret_cast<top_detail::Best*>(unit);
+                topk_detail::collect<topk_detail::keep,false,true>(shards(),mapped);
+                std::memcpy(host,mapped,bytes);
+            } else topk_detail::collect(shards(),host);
             bool special=false;
             int winner=0;
             for (int d=0;d<4;++d) {
@@ -291,6 +301,8 @@ template<int Size> __global__ void finish_pair(const float* raw,const Best* part
 }
 }
 struct DraftHead {
+    const bool receipt=std::getenv("NEMO_D18_DRAFT_RECEIPT")!=nullptr;
+    const bool relay=std::getenv("NEMO_D18_DRAFT_RELAY")!=nullptr;
     // Only the proposal changes; target sampling still consumes the original
     // seed once. The B uniform is for pos+1, the C uniform for pos+2.
     int runner=-1;
@@ -375,7 +387,10 @@ struct DraftHead {
             x.scores=stage.global.alloc(count[i]);
             x.picks=static_cast<top_detail::Best*>(stage.global.reserve((count[i]/256+2)*sizeof(top_detail::Best)));
         }
-        HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),width*4+2*parts*sizeof(*best),hipHostMallocPortable));
+        static_assert(width*sizeof(float)%64==0 && 2*parts*sizeof(*best)==64);
+        unsigned flags=hipHostMallocPortable;
+        if (receipt || relay) flags|=hipHostMallocCoherent;
+        HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),width*4+2*parts*sizeof(*best),flags));
         best=reinterpret_cast<top_detail::Best*>(pinned+width);
     }
     ~DraftHead() {
@@ -386,7 +401,8 @@ struct DraftHead {
         (void)hipHostFree(pinned);
     }
     int project(const float* hidden, hipStream_t source) {
-        HIP_OK(hipMemcpyAsync(pinned,hidden,width*4,hipMemcpyDeviceToHost,source));
+        if (relay) move_rows(pinned,hidden,width,hipMemcpyDeviceToHost,source);
+        else HIP_OK(hipMemcpyAsync(pinned,hidden,width*4,hipMemcpyDeviceToHost,source));
         HIP_OK(hipStreamSynchronize(source));
         const bool full=restart || foreign>0;
         const int n=full ? count[0] : small;
@@ -397,7 +413,10 @@ struct DraftHead {
             auto& p=part[at];
             HIP_OK(hipSetDevice(device[at]));
             float* scores=moved ? extra[i].scores : part[i].scores;
-            if (!moved) HIP_OK(hipMemcpyAsync(p.input,pinned,width*4,hipMemcpyHostToDevice,p.stream));
+            if (!moved) {
+                if (relay) move_rows(p.input,pinned,width,hipMemcpyHostToDevice,p.stream);
+                else HIP_OK(hipMemcpyAsync(p.input,pinned,width*4,hipMemcpyHostToDevice,p.stream));
+            }
             if (moved) q8_plane(extra[i].w,p.input,scores,width,n,p.stream);
             else (full ? p.full : p.hot).run(p.input,scores,n,p.stream);
         }
@@ -411,14 +430,16 @@ struct DraftHead {
             float* scores=moved ? extra[i].scores : part[i].scores;
             top_detail::Best* picks=moved ? extra[i].picks : part[i].picks;
             top_detail::reduce<<<n/1024,256,0,p.stream>>>(scores,picks);
-            auto* result=picks+n/256;
+            // Distinct logical slots even for moved quarters. The owning
+            // stream is synchronized before lexical::merge reads either ID.
+            auto* result=receipt ? best+2*i : picks+n/256;
             if(pair){
                 if(full) top_detail::finish_pair<65536><<<1,64,0,p.stream>>>(scores,picks,result);
                 else top_detail::finish_pair<small><<<1,64,0,p.stream>>>(scores,picks,result);
             } else if (full) top_detail::finish<65536><<<1,64,0,p.stream>>>(picks,result);
             else top_detail::finish<small><<<1,64,0,p.stream>>>(picks,result);
             HIP_OK(hipGetLastError());
-            HIP_OK(hipMemcpyAsync(best+2*i,result,(pair?2:1)*sizeof(*best),hipMemcpyDeviceToHost,p.stream));
+            if (!receipt) HIP_OK(hipMemcpyAsync(best+2*i,result,(pair?2:1)*sizeof(*best),hipMemcpyDeviceToHost,p.stream));
         }
         for (int i=0;i<parts;++i) {
             if (restart && host_of[i]!=device[i]) continue;

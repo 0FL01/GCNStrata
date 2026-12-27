@@ -18,7 +18,7 @@ size_t scratch_bytes(int rows) {
 
 // One wave per tile. Also used instead of the target top-1 pass, so
 // signal nonfinite values as well as subnormals (even on FTZ builds).
-template<int K, bool measure>
+template<int K, bool measure, bool mapped=false>
 __global__ void shortlist(const float* scores, Best* out, int base) {
     int wave=blockIdx.x*4+threadIdx.x/64, lane=threadIdx.x%64;
     Best items[tile/64];
@@ -36,13 +36,18 @@ __global__ void shortlist(const float* scores, Best* out, int base) {
         if (!lane) out[wave*K].id=-1;
         return;
     }
+    Best receipt{};
 #pragma unroll
     for (int r=0;r<K;++r) {
         Best best=items[0];
 #pragma unroll
         for (int j=1;j<tile/64;++j) best=top_detail::better(best,items[j]);
         best=top_detail::fold(best);
-        if (!lane) out[wave*K+r]=best;
+        if constexpr (mapped) {
+            // fold broadcasts the same winner to every lane. Retain one
+            // rank per lane for a contiguous PCIe write after the last fold.
+            if (lane==r) receipt=best;
+        } else if (!lane) out[wave*K+r]=best;
         if constexpr (measure) {
             // fold broadcasts the tile winner. Sum before masking ANY ID;
             // the global peak is not known until all four receipts arrive.
@@ -59,9 +64,15 @@ __global__ void shortlist(const float* scores, Best* out, int base) {
         for (int j=0;j<tile/64;++j)
             if (items[j].id==best.id) items[j].score=-__builtin_inff();
     }
+    if constexpr (mapped) {
+        static_assert(!measure && K==keep);
+        if (lane<K) __builtin_memcpy(__builtin_assume_aligned(out+wave*K+lane,8),&receipt,sizeof(Best));
+    }
 }
 
-template<int K=keep, bool measure=false, size_t N>
+// mapped requires a coherent portable host allocation, not the ordinary
+// session scratch. No CPU access until all producer streams have fenced.
+template<int K=keep, bool measure=false, bool mapped=false, size_t N>
 void collect(const std::array<cdf_detail::Shard,N>& shards, Best* host) {
     constexpr int rows=vocab/N, count=rows/tile*(K+int(measure));
     // One contiguous receipt per shard. The optional mass tail borrows
@@ -71,10 +82,11 @@ void collect(const std::array<cdf_detail::Shard,N>& shards, Best* host) {
     for (int d=0;d<int(N);++d) {
         const auto& s=shards[d];
         HIP_OK(hipSetDevice(s.device));
-        Best* out=s.picks+rows/256+1;
-        shortlist<K,measure><<<rows/(4*tile),256,0,s.stream>>>(s.scores,out,d*rows);
+        Best* out=mapped ? host+d*count : s.picks+rows/256+1;
+        shortlist<K,measure,mapped><<<rows/(4*tile),256,0,s.stream>>>(s.scores,out,d*rows);
         HIP_OK(hipGetLastError());
-        HIP_OK(hipMemcpyAsync(host+d*count,out,count*sizeof(Best),hipMemcpyDeviceToHost,s.stream));
+        if constexpr (!mapped)
+            HIP_OK(hipMemcpyAsync(host+d*count,out,count*sizeof(Best),hipMemcpyDeviceToHost,s.stream));
     }
     for (auto& s:shards) {
         HIP_OK(hipSetDevice(s.device));
