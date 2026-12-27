@@ -42,7 +42,7 @@ struct ParentProbe {
         // reach a live draft unless the serving side provides a future hint.
         const double u=sampling_detail::uniform(seed);
         for (int k=0;k<2;++k) if (label.lo[k]>=0) {
-            if ((u>=label.lo[k] && u<label.hi[k])!=(id==label.id[k]))
+            if (label.inside(k,u)!=(id==label.id[k]))
                 throw std::runtime_error("parent probe CDF drift");
         }
         // Columns: position, B=restart fresh / C=restart chain / S=steady

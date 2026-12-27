@@ -12,6 +12,17 @@ constexpr int vocab=16384, half=vocab/2, tile=128, keep=4, tiles=half/tile;
 const double level=std::log(.005);
 
 int main() {
+    { // Ratio endpoints are descriptive; compare against the original mass.
+        struct Row { float score; int id; } v[]={{0,0},{0,1},{0,2},{0,3},{0,4},{0,5},
+                                                   {-1.67802998e-08f,6},{-.755953193f,7}};
+        nemo::cold_draw::Interval z;
+        z.id[0]=0; z.id[1]=7;
+        nemo::cold_draw::measure=&z;
+        int winner=nemo::cold_draw::draw(v,8,1);
+        nemo::cold_draw::measure=nullptr;
+        const double u=nemo::sampling_detail::uniform(1);
+        if (winner!=0 || !z.inside(0,u) || z.inside(1,u) || !z.inside(1,1.)) return 1;
+    }
     std::mt19937 rng(1812);
     std::vector<int> order(vocab), hot, cold;
     std::iota(order.begin(),order.end(),0);

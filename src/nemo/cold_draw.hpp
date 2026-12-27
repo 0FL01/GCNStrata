@@ -17,7 +17,15 @@ constexpr int limit=4096;
 struct Interval {
     int id[2]={-1,-1};
     double lo[2]={-1,-1}, hi[2]={-1,-1};
-    void reset(double x) { for (int i=0;i<2;++i) lo[i]=hi[i]=x; }
+    double lower[2]={}, upper[2]={}, total=1.;
+    void reset(double x) {
+        total=1.;
+        for (int i=0;i<2;++i) lo[i]=hi[i]=x, lower[i]=upper[i]=0;
+    }
+    bool inside(int k,double u) const {
+        const double t=u*total;
+        return upper[k]>lower[k] && t>=lower[k] && (t<upper[k] || upper[k]==total);
+    }
 };
 inline thread_local Interval* measure=nullptr;
 
@@ -29,7 +37,7 @@ int draw(Best* items,int n,uint64_t seed) {
     if (n==1) {
         if (measure) {
             measure->reset(0);
-            for (int k=0;k<2;++k) measure->hi[k]=double(measure->id[k]==items[0].id);
+            for (int k=0;k<2;++k) measure->upper[k]=measure->hi[k]=double(measure->id[k]==items[0].id);
         }
         return items[0].id;
     }
@@ -42,9 +50,12 @@ int draw(Best* items,int n,uint64_t seed) {
     for (int i=0;i<n;++i) cdf[i]=mass+=std::exp(double(items[i].score)-items[0].score);
     if (measure) {
         measure->reset(0);
+        measure->total=mass;
         for (int i=0;i<n;++i) for (int k=0;k<2;++k) if (measure->id[k]==items[i].id) {
-            measure->lo[k]=(i?cdf[i-1]:0.)/mass;
-            measure->hi[k]=cdf[i]/mass;
+            measure->lower[k]=i?cdf[i-1]:0.;
+            measure->upper[k]=cdf[i];
+            measure->lo[k]=measure->lower[k]/mass;
+            measure->hi[k]=measure->upper[k]/mass;
         }
     }
     const double target=sampling_detail::uniform(seed)*mass;
