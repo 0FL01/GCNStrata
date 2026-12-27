@@ -1,6 +1,20 @@
 #include "../src/nemo/first.hpp"
 #include <cassert>
 int main() {
+    nemo::first::Eight<512> set;
+    int related[9]={};
+    for (int i=0,n=0;i<262144 && n<9;++i) if(set.find(i)==0) related[n++]=i;
+    assert(related[8]);
+    for (int j=0;j<8;++j) set.publish(related[j],set.find(related[j]));
+    set.publish(related[0],set.find(related[0]));
+    int evicted=set.find(related[8]);
+    assert(set.hit(related[1],evicted));
+    set.entries[evicted]={};
+    assert(!set.hit(related[8],evicted) && !set.hit(related[1],evicted));
+    set.publish(related[8],set.find(related[8]));
+    for (int j=0;j<9;++j) assert(set.hit(related[j],set.find(related[j]))==(j!=1));
+    set.clear();
+    for (int j=0;j<9;++j) assert(!set.hit(related[j],set.find(related[j])));
     nemo::first::Tags table;
     // A provisional token collides with the previous occupant. Cancellation
     // before publication leaves neither ID live; after publication a rejected

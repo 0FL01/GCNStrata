@@ -106,26 +106,41 @@ struct Stage {
     // STOP/rollback need no undo. Layer owns the bank until stream drain.
     struct TokenCache {
         first::Tags tags;
+        const bool associative=std::getenv("NEMO_D19_EIGHT") && std::string_view(std::getenv("NEMO_D19_EIGHT"))=="1";
+        first::Eight<first::slots> cache;
+        first::Eight<256> small;
+        first::Eight<2048> large;
+        size_t a[4]{}, all[4]{}, total=0;
         float* bank;
         size_t hits=0, fills=0;
         explicit TokenCache(Layer& l): bank(static_cast<float*>(l.reserve(
             size_t(first::slots)*gdp_detail::token_words*sizeof(float)))) {}
     };
     std::unique_ptr<TokenCache> memo;
-    void clear_tokens() { if (memo) memo->tags.clear(); }
+    void clear_tokens() { if (memo) {
+            memo->tags.clear(); memo->cache.clear(); memo->small.clear(); memo->large.clear();
+        } }
     void first_row(int id) {
         static_assert(architecture::graph.blocks[0].mixer==architecture::Mixer::GDP && !architecture::graph.blocks[0].moe);
         if (pending) throw std::logic_error("pending update before block zero");
         auto& b=*blocks.front(); auto& m=*b.mixer;
         auto& tags=memo->tags;
-        const bool hit=tags.hit(id);
+        const int small=memo->small.find(id), large=memo->large.find(id), ix=memo->cache.find(id);
+        const bool hits[]={tags.hit(id),memo->small.hit(id,small),memo->cache.hit(id,ix),memo->large.hit(id,large)};
+        const bool hit=hits[memo->associative ? 2 : 0];
+        const int slot=memo->associative ? ix : int(tags.index(id));
         if (!hit) {
-            tags.evict(id);
+            if (memo->associative) memo->cache.entries[ix]={};
+            else tags.evict(id);
             pending_norm(r,pending,m.read,m.gain,b.x,nullptr,nullptr,nullptr,stream);
         }
-        b.gdp->token(b.x,b.y,stream,memo->bank+size_t(tags.index(id))*gdp_detail::token_words,hit);
+        b.gdp->token(b.x,b.y,stream,memo->bank+size_t(slot)*gdp_detail::token_words,hit);
         HIP_OK(hipGetLastError());
-        if (!hit) tags.publish(id); // ordered before any reuse by the same stream
+        // The three shadows are independent of the actual victim policy.
+        tags.publish(id); memo->small.publish(id,small); memo->cache.publish(id,ix); memo->large.publish(id,large);
+        bool lead=!b.gdp->speculative || b.gdp->trial>=0;
+        memo->total+=lead;
+        for(int i=0;i<4;++i){memo->a[i]+=lead && hits[i];memo->all[i]+=hits[i];}
         ++(hit ? memo->hits : memo->fills);
         pending={b.y,nullptr,m.write,m.retain};
     }
