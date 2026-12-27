@@ -344,13 +344,15 @@ struct GDP : GDPRecurrence {
         scratch = l.workspace(tile_rows * (2 * channels + heads + steps * heads + nv));
     }
 
-    void run(const float* x, float* y, int /*pos*/, hipStream_t s) {
-        token(x, y, s, slot, false);
+    void run(const float* x, float* y, int /*pos*/, hipStream_t s, bool wave=false) {
+        token(x, y, s, slot, false, wave);
     }
 
-    void token(const float* x, float* y, hipStream_t s, float* raw, bool hit) {
+    void token(const float* x, float* y, hipStream_t s, float* raw, bool hit, bool wave=false) {
         using namespace gdp_detail;
-        if (!hit) project<<<integer_rows / q8i::fused_rows, 512, 0, s>>>(
+        if (!hit && wave) project<true><<<token_words / wave_rows, 32 * wave_rows, 0, s>>>(
+            wq, wk, wv, wd, wb, wg, x, raw, raw + channels, raw + channels + heads, raw + token_words - nv);
+        else if (!hit) project<false><<<integer_rows / q8i::fused_rows, 512, 0, s>>>(
             wq, wk, wv, wd, wb, wg, x, raw, raw + channels, raw + channels + heads, raw + token_words - nv);
         advance(raw, s);
         if (local) {

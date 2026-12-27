@@ -15,9 +15,45 @@ const float* wide_read(Layer& l, const std::string& key) {
     return read;
 }
 
+// The norm owns 12 scalar stripes; G32 needs contiguous groups of eight
+// float4 lanes. Re-stripe only AFTER rounding the normalized FP32 values.
+// x is private to the mixer, so the 864-word image replaces the float row.
+template<bool Dual, bool Wave>
+__device__ __forceinline__ void finish_wide(const float (&a)[12], const float (&b)[12], float inv, float sc_inv,
+                                           const float* gain, const float* sc_gain, float* y, float* shortcut) {
+    const int tid=threadIdx.x;
+    if constexpr (Wave) {
+        static_assert(Dual && width==3072);
+        __shared__ q8i::F row[width/4];
+#pragma unroll
+        for (int j=0; j<12; ++j) {
+            int i=j*256+tid;
+            reinterpret_cast<float*>(row)[i]=a[j]*inv*gain[i];
+            shortcut[i]=b[j]*sc_inv*sc_gain[i];
+        }
+        __syncthreads();
+#pragma unroll
+        for (int j=0; j<3; ++j) {
+            int i=j*256+tid;
+            unsigned h;
+            float scale;
+            q8i::byte_digits(row[i],h,scale);
+            reinterpret_cast<unsigned*>(y)[i]=h;
+            if (!(i%8)) y[width/4+i/8]=scale;
+        }
+    } else {
+#pragma unroll
+        for (int j=0; j<12; ++j) {
+            int i = j*256+tid;
+            y[i]=a[j]*inv*gain[i];
+            if constexpr (Dual) shortcut[i]=b[j]*sc_inv*sc_gain[i];
+        }
+    }
+}
+
 // One CTA per token. Keep the 256-stride scalar striping: adjacent float4
 // loads per lane would change both the 12-term sum and the wave reduction.
-template<bool Dual>
+template<bool Dual, bool Wave=false>
 __global__ void wide_norm(const float* __restrict__ r, const float* __restrict__ read,
                           const float* __restrict__ gain, float* __restrict__ y,
                           const float* __restrict__ sc_read, const float* __restrict__ sc_gain,
@@ -52,12 +88,7 @@ __global__ void wide_norm(const float* __restrict__ r, const float* __restrict__
     float inv = rsqrtf((sums[0]+sums[1]+sums[2]+sums[3])/width + 1e-5f);
     float sc_inv=0;
     if constexpr (Dual) sc_inv = rsqrtf((sc_sums[0]+sc_sums[1]+sc_sums[2]+sc_sums[3])/width + 1e-5f);
-#pragma unroll
-    for (int j=0; j<12; ++j) {
-        int i = j*256+tid;
-        y[i]=a[j]*inv*gain[i];
-        if constexpr (Dual) shortcut[i]=b[j]*sc_inv*sc_gain[i];
-    }
+    finish_wide<Dual,Wave>(a,b,inv,sc_inv,gain,sc_gain,y,shortcut);
 }
 
 // Single-token decode: apply a deferred residual update (u, plus an optional
@@ -67,7 +98,7 @@ struct Pending {
     const float *u=nullptr, *routed=nullptr, *write=nullptr, *retain=nullptr;
     explicit operator bool() const { return u; }
 };
-template<bool Dual, bool Route>
+template<bool Dual, bool Route, bool Wave=false>
 __global__ void update_norm(float* __restrict__ r, const float* __restrict__ u, const float* __restrict__ routed,
                             const float* __restrict__ write, const float* __restrict__ retain,
                             const float* __restrict__ read, const float* __restrict__ gain, float* __restrict__ y,
@@ -116,12 +147,7 @@ __global__ void update_norm(float* __restrict__ r, const float* __restrict__ u, 
     float inv = rsqrtf((sums[0]+sums[1]+sums[2]+sums[3])/width + 1e-5f);
     float sc_inv=0;
     if constexpr (Dual) sc_inv = rsqrtf((sc_sums[0]+sc_sums[1]+sc_sums[2]+sc_sums[3])/width + 1e-5f);
-#pragma unroll
-    for (int j=0; j<12; ++j) {
-        int i = j*256+tid;
-        y[i]=a[j]*inv*gain[i];
-        if constexpr (Dual) shortcut[i]=b[j]*sc_inv*sc_gain[i];
-    }
+    finish_wide<Dual,Wave>(a,b,inv,sc_inv,gain,sc_gain,y,shortcut);
 }
 // Routed rows are added by update_norm or flush; the plain update reads u only.
 __global__ void update_route(float* r, const float* u, const float* routed, const float* write, const float* retain) {
@@ -138,15 +164,17 @@ void flush(float* r, Pending& p, hipStream_t s) {
 // Norm the residual for the next consumer, folding any pending update.
 void pending_norm(float* r, Pending& p, const float* read, const float* gain, float* y,
                   const float* sc_read, const float* sc_gain, float* shortcut, hipStream_t s,
-                  hipEvent_t ready=nullptr) {
+                  hipEvent_t ready=nullptr, bool wave=false) {
     const bool dual = sc_read;
+    if (wave && !(dual && ready)) throw std::logic_error("packed GDP requires dual norm publication");
     if (!p) {
-        if (ready) publish_kernel(wide_norm<true>,1,256,s,ready,r,read,gain,y,sc_read,sc_gain,shortcut);
+        if (ready) publish_kernel(wave ? wide_norm<true,true> : wide_norm<true>,1,256,s,ready,r,read,gain,y,sc_read,sc_gain,shortcut);
         else if (dual) wide_norm<true><<<1,256,0,s>>>(r,read,gain,y,sc_read,sc_gain,shortcut);
         else wide_norm<false><<<1,256,0,s>>>(r,read,gain,y,nullptr,nullptr,nullptr);
         return;
     }
-    auto k = dual ? (p.routed ? update_norm<true,true> : update_norm<true,false>)
+    auto k = wave ? (p.routed ? update_norm<true,true,true> : update_norm<true,false,true>)
+           : dual ? (p.routed ? update_norm<true,true> : update_norm<true,false>)
                   : (p.routed ? update_norm<false,true> : update_norm<false,false>);
     if (ready) publish_kernel(k,1,256,s,ready,r,p.u,p.routed,p.write,p.retain,read,gain,y,sc_read,sc_gain,shortcut);
     else k<<<1,256,0,s>>>(r,p.u,p.routed,p.write,p.retain,read,gain,y,sc_read,sc_gain,shortcut);

@@ -253,10 +253,46 @@ __global__ void raw_g32(const QBlock* w, const float* x, float* y, int blocks, i
     if (!lane) y[row] = acc;
 }
 
-enum class Path { Regular, Head, GDP, GDPOutput };
+// Verify every packed word and both other outputs across pending states.
+void probe_wave_norm() {
+    constexpr int n=nemo::width, words=n/4+n/32;
+    std::mt19937 rng(1906);
+    std::vector<float> input(7*n);
+    for (auto& f:input) f=(int(rng()>>8)-8388608)*0x1p-23f;
+    auto src=device<float>(input.size());
+    HIP_OK(hipMemcpy(src.get(),input.data(),input.size()*sizeof(float),hipMemcpyHostToDevice));
+    const float* p=src.get();
+    auto buf=device<float>(5*n);
+    float *r=buf.get(), *x=r+3*n, *shortcut=x+n;
+    auto encoded=device<unsigned>(words);
+    for (int mode=0;mode<3;++mode) {
+        std::vector<unsigned> ref(4*n+words), got(ref.size());
+        for (bool wave:{false,true}) {
+            HIP_OK(hipMemcpy(r,p,3*n*sizeof(float),hipMemcpyDeviceToDevice));
+            HIP_OK(hipMemset(x,0xff,2*n*sizeof(float)));
+            nemo::Pending pending;
+            if (mode) pending={p+3*n,mode==2?p+4*n:nullptr,p,p+3};
+            hipEvent_t ready{};
+            HIP_OK(hipEventCreateWithFlags(&ready,hipEventDisableTiming));
+            nemo::pending_norm(r,pending,p+6,p+5*n,x,p+9,p+6*n,shortcut,nullptr,ready,wave);
+            HIP_OK(hipGetLastError());
+            HIP_OK(hipEventSynchronize(ready));
+            HIP_OK(hipEventDestroy(ready));
+            if (!wave) nemo::q8i::encode<<<6,128>>>(reinterpret_cast<const nemo::q8i::F*>(x),encoded.get(),96);
+            HIP_OK(hipGetLastError());
+            auto& out=wave?got:ref;
+            HIP_OK(hipMemcpy(out.data(),r,3*n*sizeof(float),hipMemcpyDeviceToHost));
+            HIP_OK(hipMemcpy(out.data()+3*n,shortcut,n*sizeof(float),hipMemcpyDeviceToHost));
+            HIP_OK(hipMemcpy(out.data()+4*n,wave?reinterpret_cast<unsigned*>(x):encoded.get(),words*sizeof(unsigned),hipMemcpyDeviceToHost));
+        }
+        if (got!=ref) throw std::runtime_error("GDP wave norm mismatch mode="+std::to_string(mode));
+    }
+}
+
+enum class Path { Regular, Head, GDP, Wave, GDPOutput };
 void probe(int in, int out, int limit = 256, Path path = Path::Regular) {
     using namespace nemo::gdp_detail;
-    const bool gdp=path==Path::GDP, head=path==Path::Head;
+    const bool gdp=path==Path::GDP || path==Path::Wave, head=path==Path::Head;
     std::mt19937 rng(906);
     std::vector<QBlock> weights(size_t(out)*(in/32));
     for (auto& b : weights) {
@@ -304,8 +340,19 @@ void probe(int in, int out, int limit = 256, Path path = Path::Regular) {
         std::vector<float> got((n+8)*out);
         const size_t size = got.size()*sizeof(float);
         HIP_OK(hipMemset(y.get(), 0xff, size));
-        if (gdp) {
-            project<<<integer_rows/nemo::q8i::fused_rows,512>>>(banks[0],banks[1],banks[2],banks[3],banks[4],banks[5],
+        if (path==Path::Wave) {
+            hipFuncAttributes attr{};
+            HIP_OK(hipFuncGetAttributes(&attr,reinterpret_cast<const void*>(project<true>)));
+            std::printf("GDP wave: registers=%d LDS=%zu private=%zu\n",attr.numRegs,size_t(attr.sharedSizeBytes),size_t(attr.localSizeBytes));
+            auto packed=device<unsigned>(864);
+            nemo::q8i::encode<<<6,128>>>(reinterpret_cast<const nemo::q8i::F*>(x.get()),packed.get(),96);
+            HIP_OK(hipGetLastError());
+            project<true><<<token_words/wave_rows,32*wave_rows>>>(banks[0],banks[1],banks[2],banks[3],banks[4],banks[5],
+                reinterpret_cast<const float*>(packed.get()),y.get(),y.get()+channels,y.get()+channels+heads,y.get()+token_words-nv);
+            HIP_OK(hipGetLastError());
+            HIP_OK(hipDeviceSynchronize());
+        } else if (gdp) {
+            project<false><<<integer_rows/nemo::q8i::fused_rows,512>>>(banks[0],banks[1],banks[2],banks[3],banks[4],banks[5],
                 x.get(),y.get(),y.get()+channels,y.get()+channels+heads,y.get()+channels+(1+steps)*heads);
         } else if (path==Path::GDPOutput) {
             nemo::q8i::launch_prefetch<nv/32,4,2>(w.get(),x.get(),y.get(),out,nullptr);
@@ -331,9 +378,11 @@ void probe(int in, int out, int limit = 256, Path path = Path::Regular) {
 
 int main() try {
     probe_encoding();
+    probe_wave_norm();
     probe_recurrence();
     using namespace nemo::gdp_detail;
     probe(3072, channels+(1+steps)*heads+nv, 1, Path::GDP);
+    probe(3072, token_words, 1, Path::Wave);
     probe(nv, 3072, 1, Path::GDPOutput);
     probe(1536, 3072, 1);
     for (int out : {4,24,72,768,3072,4096}) probe(3072, out);

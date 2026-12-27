@@ -132,6 +132,7 @@ struct Block {
     const float *sc_read=nullptr, *sc_gain=nullptr;
     float *x, *y, *shortcut;
     std::unique_ptr<dsa_detail::Front> front;
+    bool wave=false;
     size_t early_runs=0;
     Block(Model& m, int i, int ctx, float* scratch, float* buf): idx(i), l(m,"blk."+std::to_string(i)+".",ctx,scratch) {
         x=buf; y=x+tile_rows*width; shortcut=y+tile_rows*width;
@@ -146,6 +147,10 @@ struct Block {
                 sc_read=wide_read(l,"moe_sc_read.weight"); sc_gain=l.f32("moe_sc_norm.weight");
             }
         }
+        if (gdp && moe && mi50_plan()) {
+            const char* flag=std::getenv("NEMO_D19_WAVE");
+            wave=flag && std::string_view(flag)=="1";
+        }
         if (dsa && moe && mi50_plan()) front=std::make_unique<dsa_detail::Front>(l);
         if (dense || moe) ffn=std::make_unique<Residual>(l,"ffn");
     }
@@ -154,7 +159,7 @@ struct Block {
     void step(float* r, int pos, hipStream_t s, Fork* fork, Pending& p) {
         if (mixer) {
             pending_norm(r,p,mixer->read,mixer->gain,x,moe?sc_read:nullptr,moe?sc_gain:nullptr,shortcut,s,
-                         moe ? fork->ready : nullptr);
+                         moe ? fork->ready : nullptr,wave);
             const bool early=front && pos>=dsa_detail::top;
             if (moe) {
                 fork->start();
@@ -165,7 +170,7 @@ struct Block {
                 }
                 fork->route(*moe,shortcut);
             }
-            if (gdp) gdp->run(x,y,pos,s);
+            if (gdp) gdp->run(x,y,pos,s,wave);
             else if (early) dsa->run_front(x,y,pos,*front,s);
             else dsa->run(x,y,pos,s);
             HIP_OK(hipGetLastError());
