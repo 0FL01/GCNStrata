@@ -16,6 +16,7 @@ __global__ void hold(int* out,long long cycles) {
 struct Baton {
     struct Streams { hipStream_t stage, fork, target, draft; };
     bool on=false;
+    bool follower=false;
     bool gate[4]={};  // stage d may wait on its GPU for stage d-1
     bool shard[4]={}; // head shard d may wait on its GPU for stage 3
     hipEvent_t landed[4]={}; // stage d finished and its edge is visible
@@ -44,7 +45,7 @@ struct Baton {
         // Another GPU reads these rows without a host fence in between: use
         // coherent memory rather than the cacheable prefill edges. Only one
         // verified token exists at a time, so one row per edge is enough.
-        HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&box),(3*size_t(wide)+width)*sizeof(float),
+        HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&box),(4*size_t(wide)+width)*sizeof(float),
                              hipHostMallocPortable|hipHostMallocCoherent));
         for (int d=0;d<4;++d) {
             HIP_OK(hipSetDevice(d));
@@ -68,12 +69,15 @@ struct Baton {
             } catch (...) { (void)hipFree(out); throw; }
             HIP_OK(hipFree(out));
         }
+        follower=gate[2] && std::getenv("NEMO_D18_FOLLOW");
         on=true;
         std::cerr<<"baton="<<name<<" gates="<<gate[1]<<gate[2]<<gate[3]
                  <<" shards="<<shard[0]<<shard[1]<<shard[2]<<shard[3]<<'\n';
     }
     // Residual after stage d, or the final hidden for d==3.
     float* edge(int d) const { return box+size_t(d)*wide; }
+    // Only live in steady cycles, after previous B1 is already committed.
+    float* next() const { return edge(3)+width; }
     void follow(int d,hipStream_t consumer) const { HIP_OK(hipStreamWaitEvent(consumer,landed[d],0)); }
     void settle(int d) const { HIP_OK(hipEventSynchronize(landed[d])); }
     bool reached(int d) const {

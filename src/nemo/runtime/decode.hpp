@@ -87,11 +87,28 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
         auto since=[&]{ return std::chrono::duration<double,std::milli>(Clock::now()-t0).count(); };
         double tb1=0,tb2=0,tc1=0,tc2=0,ta1=0,ta2=0;
         std::atomic<bool> picked{false}; // C is off the head shards, also when it fails
+        std::atomic<int> issued{0};
         auto b_task=std::async(std::launch::async,[&] {
+            if (baton.follower) {
+                // Reuse the now vacant S1 event, not S2's in-flight event.
+                auto& stage=*stages[1];
+                stage.select(); stage.speculate();
+                stage.step(&next,pos+1,1,slot_edge(0,pos+1),baton.next(),true,child,nullptr,nullptr,baton.landed[1]);
+                stage.settle(); tb1=since();
+                // A must put its entire suffix into the S2 queue first.
+                while(!issued.load())std::this_thread::yield();
+                if (issued<0) return;
+                stages[2]->select();
+                baton.follow(1,stages[2]->stream);
+                stages[2]->range(pos+1,baton.next(),nullptr,0,split2(),true);
+                tb2=since();return;
+            }
             run(1,next,pos+1,true); tb1=since();
             stages[2]->range(pos+1,slot_edge(1,pos+1),nullptr,0,split2(),true);
             tb2=since();
         });
+        // Tell B even if creating C throws before we can issue A.
+        struct Wake { std::atomic<int>& x; ~Wake(){ x=-1; } } wake{issued};
         auto c_task=std::async(std::launch::async,[&] {
             struct Guard { std::atomic<bool>& flag; ~Guard() { flag=true; } } guard{picked};
             // Only the real pair at row pos-1 survives. The next cycle
@@ -142,6 +159,7 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
         try {
             if (baton.on) {
                 stages[2]->range(pos,nullptr,baton.edge(2),split2(),int(stages[2]->blocks.size()),false,baton.landed[2]);
+                issued=1;
                 if (!baton.gate[3]) baton.settle(2);
                 pass(3); ta1=since(); // completely queued, not finished
                 projected=finish([&]{return picked.load();}); ta2=since();
@@ -150,7 +168,7 @@ inline void Session::decode(int id,bool ranked,double hint_b,double hint_c) {
                 run(3,id,pos,false); ta1=since();
                 projected=split->project_host(previous+width,host); ta2=since();
             }
-        } catch (...) { failure=std::current_exception(); }
+        } catch (...) { issued=-1; failure=std::current_exception(); }
         try { b_task.get(); } catch (...) { if (!failure) failure=std::current_exception(); }
         int g=-1;
         try { g=c_task.get(); } catch (...) { if (!failure) failure=std::current_exception(); }

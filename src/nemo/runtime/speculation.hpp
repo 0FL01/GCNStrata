@@ -10,7 +10,8 @@ struct DraftProposal {
 
 struct SpeculativeSlots : DraftProposal {
     static constexpr int pipe_tail=architecture::pipe_tail;
-    static constexpr int split2() { return architecture::split2; }
+    const int frontier=architecture::split2+int(std::getenv("NEMO_D18_ADVANCE")!=nullptr);
+    int split2() const { return frontier; }
     static constexpr int long_gate=80000;
     static constexpr float cutoff=1.5f;
     const bool pipe3=split_head && use_mtp;
