@@ -58,6 +58,7 @@ __global__ void finish_history(float* history, const float* raw, int n) {
 }
 
 // One wave per Q/K vector or V vector. Two more waves prepare all scalar gates.
+template<bool paired>
 __global__ void prepare(float* __restrict__ qkv, const float* __restrict__ history, const float* __restrict__ qw, const float* __restrict__ kw,
                         const float* __restrict__ vw, float* __restrict__ decay, float* __restrict__ beta,
                         const float* __restrict__ a_log, const float* __restrict__ dt_bias, const float* __restrict__ raw) {
@@ -74,8 +75,16 @@ __global__ void prepare(float* __restrict__ qkv, const float* __restrict__ histo
         const float b = frames.conv(i + 64, t, w + 4 * 64);
         float inv = rsqrtf(sum64(a * a + b * b) + 1e-6f);
         if (wave < heads) inv *= 0.08838834764831844f; // 1/sqrt(128)
-        qkv[i] = a * inv;
-        qkv[i + 64] = b * inv;
+        if constexpr (paired) {
+            static_assert(dk == 128);
+            // Scratch only: each half-wave consumer needs columns l+32*j.
+            const float x = a * inv, y = b * inv;
+            const float u = __shfl_xor(x, 32, 64), v = __shfl_xor(y, 32, 64);
+            if (lane < 32) reinterpret_cast<q8i::F*>(qkv + wave * dk)[lane] = q8i::F{x, u, y, v};
+        } else {
+            qkv[i] = a * inv;
+            qkv[i + 64] = b * inv;
+        }
     } else if (wave < conv_waves) {
         const int j = (wave - qk_waves) * dv + lane;
         const int i = nq + nk + j;
@@ -144,6 +153,77 @@ __global__ void gate_norm(float* output, const float* gate, const float* weight)
 }
 
 #include "gdp_step.hpp"
+
+// One wave progresses two adjacent value rows. The first xor (32) becomes
+// a local add; ds_swizzle stays inside each half and column_sum implements
+// the remaining four xors under dpp_column. Canonical state stays unpacked.
+struct PairFrame {
+    q8i::F k[steps + 1];
+    float v[steps], b[steps], keep;
+
+    __device__ __forceinline__ void load(const float* qkv, const float* decay, const float* beta,
+                                         int f, int h, int j, int l) {
+        const float* p = qkv + f * channels;
+        keep = decay[f * heads + h];
+#pragma unroll
+        for (int u = 0; u < steps; ++u) {
+            const int t = h * steps + u;
+            k[u] = reinterpret_cast<const q8i::F*>(p + nq + t * dk)[l];
+            v[u] = p[nq + nk + t * dv + j];
+            b[u] = beta[f * steps * heads + t];
+        }
+        k[steps] = reinterpret_cast<const q8i::F*>(p + h * dk)[l];
+    }
+
+    __device__ __forceinline__ float apply(q8i::F& a) const {
+        a *= keep;
+        float z = 0.f;
+#pragma unroll
+        for (int u = 0; u <= steps; ++u) {
+            const auto x = k[u];
+            const float lo = a[0] * x[0] + a[2] * x[2];
+            const float hi = a[1] * x[1] + a[3] * x[3];
+            z = lo + hi;
+            z += __int_as_float(__builtin_amdgcn_ds_swizzle(__float_as_int(z), (16 << 10) | 31));
+            z = column_sum(z);
+            if (u < steps) {
+                const float d = b[u] * (v[u] - z);
+#pragma unroll
+                for (int i = 0; i < 4; ++i) a[i] = fmaf(x[i], d, a[i]);
+            }
+        }
+        return z;
+    }
+};
+
+__global__ void recur_pair(float* __restrict__ state, const float* __restrict__ qkv,
+                           const float* __restrict__ decay, const float* __restrict__ beta,
+                           float* __restrict__ output, int n) {
+    static_assert(dv % 2 == 0 && steps == 3 && dk == 128);
+    const int row = blockIdx.x * 2 + threadIdx.x / 32;
+    const int h = blockIdx.x / (dv / 2), j = row % dv;
+    int l = threadIdx.x % 32;
+#if defined(__gfx906__)
+    l = dpp_column(l);
+#endif
+    float* s = state + row * dk + l;
+    q8i::F a = {s[0], s[32], s[64], s[96]};
+    PairFrame current;
+    current.load(qkv, decay, beta, 0, h, j, l);
+    for (int f = 1; f < n; ++f) {
+        PairFrame next;
+        next.load(qkv, decay, beta, f, h, j, l);
+        __builtin_amdgcn_sched_barrier(0);
+        const float z = current.apply(a);
+        if (!l) output[(f - 1) * nv + row] = z;
+        current = next;
+    }
+    const float z = current.apply(a);
+    if (!l) output[(n - 1) * nv + row] = z;
+#pragma unroll
+    for (int i = 0; i < 4; ++i) s[i * 32] = a[i];
+}
+
 #include "gdp_projection.hpp"
 } // namespace gdp_detail
 
@@ -221,6 +301,19 @@ struct GDPRecurrence {
             raw, cq, ck, cv, raw + channels, raw + channels + heads,
             a_log, dt_bias, raw + token_words - nv, norm, output);
     }
+
+    // Nonempty prefill chunk. Reuse the raw planes for the gated output
+    // only after finish_history has committed the last three frames.
+    void advance_batch(float* raw, float* prepared, float* d, float* b, const float* g, int n, hipStream_t s) {
+        using namespace gdp_detail;
+        const bool paired = n >= 16;
+        (paired ? prepare<true> : prepare<false>)<<<dim3(conv_waves + 2, n), 64, 0, s>>>(
+            prepared, history, cq, ck, cv, d, b, a_log, dt_bias, raw);
+        finish_history<<<(channels + 255) / 256, 256, 0, s>>>(history, raw, n);
+        if (paired) recur_pair<<<nv / 2, 64, 0, s>>>(matrix, prepared, d, b, raw, n);
+        else recur<<<nv, 64, 0, s>>>(matrix, prepared, d, b, raw, n);
+        gate_norm<<<n * heads, 64, 0, s>>>(raw, g, norm);
+    }
 };
 
 struct GDP : GDPRecurrence {
@@ -282,12 +375,7 @@ struct GDP : GDPRecurrence {
         q8_batch(wd, x, d, 3072, heads, n, s);
         q8_batch(wb, x, b, 3072, steps * heads, n, s);
         q8_batch(wg, x, g, 3072, nv, n, s);
-        prepare<<<dim3(conv_waves + 2, n), 64, 0, s>>>(
-            prepared, history, cq, ck, cv, d, b, a_log, dt_bias, raw);
-        finish_history<<<(channels + 255) / 256, 256, 0, s>>>(history, raw, n);
-        float* out = raw; // Raw projections are dead after the history commit.
-        recur<<<nv, 64, 0, s>>>(matrix, prepared, d, b, out, n);
-        gate_norm<<<n * heads, 64, 0, s>>>(out, g, norm);
-        q8_batch(wo, out, y, nv, 3072, n, s);
+        advance_batch(raw, prepared, d, b, g, n, s);
+        q8_batch(wo, raw, y, nv, 3072, n, s);
     }
 };
