@@ -49,6 +49,13 @@ struct Strand {
     const QBlock* table;
     hipStream_t stream;     // borrowed: the queue Baton tested against stage 3
     lex_detail::View local; // Q0/Q1 lexical rows; Q2/Q3 already live here
+    // With two visits, B can start in ~1 ms. The full 131K far pick
+    // used to fit under a 2 ms S0. Only reduce the *draft* dictionary,
+    // using the existing C64 lexical partition without another GPU3 copy.
+    const bool brisk=[] {
+        const char* p=std::getenv("NEMO_D19_BRISK");
+        return p && std::string_view(p)=="1";
+    }();
     QBlock* encoded;
     float *h,*e,*scores;
     float *root; // head input after the last real step, for a second branch
@@ -68,18 +75,21 @@ struct Strand {
         root=layer.alloc(width);
         scores=layer.alloc(2*half);
         picks=static_cast<Best*>(layer.reserve(2*stride*sizeof(Best)));
-        constexpr size_t row=blocks*sizeof(QBlock), bytes=half*row, batch=2048;
+        constexpr size_t row=blocks*sizeof(QBlock), batch=2048;
+        const auto& ids=brisk ? head.mini_ids : head.joined_lex;
+        const size_t count=brisk ? DraftHead::small : half,bytes=count*row;
+        if (ids.size()!=2*count) throw std::logic_error(helix_bad_head);
         const auto* raw=static_cast<const unsigned char*>(model.data(helix_output));
         auto temp=std::make_unique<unsigned char[]>(batch*row);
         auto* w=static_cast<unsigned char*>(layer.reserve(bytes));
-        for (size_t i=0;i<size_t(half);i+=batch) {
+        for (size_t i=0;i<count;i+=batch) {
             for (size_t j=0;j<batch;++j)
-                std::memcpy(temp.get()+j*row,raw+size_t(head.joined_lex[i+j])*row,row);
+                std::memcpy(temp.get()+j*row,raw+size_t(ids[i+j])*row,row);
             HIP_OK(hipMemcpy(w+i*row,temp.get(),batch*row,hipMemcpyHostToDevice));
         }
-        repack_plane(w,bytes,width,half);
+        repack_plane(w,bytes,width,count);
         const auto* q=reinterpret_cast<const plane_detail::Pair*>(w);
-        local=lex_detail::View{q,plane_detail::scale_tail(q,half,width/8),nullptr};
+        local=lex_detail::View{q,plane_detail::scale_tail(q,count,width/8),nullptr};
         HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),4*sizeof(Best)+2*row,hipHostMallocPortable));
         best=reinterpret_cast<Best*>(pinned);
         rows=reinterpret_cast<QBlock*>(best+4);
@@ -116,22 +126,28 @@ struct Strand {
     // The complete lexical half on one GPU, in the shard order and with the
     // tie policy of DraftHead::project_joined. Drains the stream.
     int pick(bool pair,int& runner,float& gap) {
+        if (brisk) return ballot<DraftHead::small>(pair,runner,gap,head.mini_ids.data());
+        return ballot<half>(pair,runner,gap,head.joined_lex.data());
+    }
+    template<int N> int ballot(bool pair,int& runner,float& gap,const int* ids) {
         const auto* x=reinterpret_cast<const plane_detail::Inputs*>(mtp.x);
-        local.run(mtp.x,scores,half,stream);
-        lex_detail::joined<true><<<half/16,256,0,stream>>>(target.joined3,target.joined2,x,scores+half);
+        local.run(mtp.x,scores,N,stream);
+        if constexpr (N==half)
+            lex_detail::joined<true><<<half/16,256,0,stream>>>(target.joined3,target.joined2,x,scores+half);
+        else head.mini[1].run(mtp.x,scores+N,N,stream);
         HIP_OK(hipGetLastError());
         for (int i=0;i<2;++i) {
-            float* y=scores+i*half;
+            float* y=scores+i*N;
             Best* part=picks+i*stride;
-            Best* result=part+half/256;
-            top_detail::reduce<<<half/1024,256,0,stream>>>(y,part);
-            if (pair) top_detail::finish_pair<half><<<1,64,0,stream>>>(y,part,result);
-            else top_detail::finish<half><<<1,64,0,stream>>>(part,result);
+            Best* result=part+N/256;
+            top_detail::reduce<<<N/1024,256,0,stream>>>(y,part);
+            if (pair) top_detail::finish_pair<N><<<1,64,0,stream>>>(y,part,result);
+            else top_detail::finish<N><<<1,64,0,stream>>>(part,result);
             HIP_OK(hipGetLastError());
             HIP_OK(hipMemcpyAsync(best+2*i,result,(pair?2:1)*sizeof(Best),hipMemcpyDeviceToHost,stream));
         }
         HIP_OK(hipStreamSynchronize(stream));
-        return lexical::merge<2>(best,half,head.joined_lex.data(),pair,runner,gap);
+        return lexical::merge<2>(best,N,ids,pair,runner,gap);
     }
 };
 
@@ -345,7 +361,7 @@ struct Helix {
     }
     // Only while no lane is live: the draft threads write some of these.
     void report() const {
-        if (S>4) std::cerr<<helix_burst<<S<<helix_deep<<deep<<helix_yields<<yields.load()<<helix_bypass<<bypass<<std::endl;
+        if (S>4 || strand.brisk) std::cerr<<"helix brisk="<<int(strand.brisk)<<" "<<helix_burst<<S<<helix_deep<<deep<<helix_yields<<yields.load()<<helix_bypass<<bypass<<std::endl;
         std::cerr<<"helix wing checks="<<checks<<" revisions="<<revisions<<" runners="<<runners
                            <<" draws="<<wing_draws<<" S0_issued="<<wing_issued<<" taken="<<wing_taken<<std::endl;
         std::cerr<<"helix crossed="<<crossed<<" copied="<<copied<<std::endl;
