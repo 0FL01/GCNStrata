@@ -166,6 +166,14 @@ class SwarmPipe(unittest.TestCase):
         self.assertEqual(self.e.ops[:3],['W','WB','WB'])
         self.assertEqual(self.e.ops.count('WF'),35)
 
+    def test_longest_cold_pair_drains_at_clock_limit(self):
+        # A partial final tile still needs a clock. Even when one peer
+        # leaves, the already issued FIFO must drain the survivor.
+        seen = self.cohort(lengths=(16384,16383,16384), draws=True, cancel=1)
+        self.assertEqual(self.e.ops.count('WF'),67)
+        self.assertEqual(seen[2],list(range(256,16384,256)))
+        self.assertEqual(self.e.ops.count('WX'),1)
+
     def test_primary_draws_during_diagonal(self):
         self.cohort(draws=True)
         first=self.e.ops.index('WS')
