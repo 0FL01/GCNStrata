@@ -183,6 +183,39 @@ inline std::vector<int> layout(const std::vector<int>& sorted){
     return order;
 }
 }
+// Sail moves whole Simplex tiles, not individual high-frequency tokens.
+// Keep tile order AND lane order (including ties and the fourth-rank bound).
+// After the shared 16 Ki horizon the interior cards each owe 96 Ki:
+// 52+44 and 12+84. The cold stripes and all restart aliases stay in place.
+namespace sail {
+using simplex64::Segment;
+constexpr int hot=16384;
+constexpr Segment spans[]={{0,0,hot,128,0},{1,hot,hot,128,512},
+                           {2,2*hot,hot,128,1024},{3,3*hot,hot,128,1536},
+                           {1,65536,53248,256,2048},{2,118784,12288,256,2880}};
+constexpr int rows(int d) { return hot+((d==1 || d==2) ? spans[d+3].rows : 0); }
+static_assert(rows(1)+Duet::first==rows(2)+Duet::second);
+inline std::vector<int> plan(const std::vector<int>& sorted,std::array<Bank,4>& banks) {
+    const auto old=simplex64::layout(sorted);
+    std::vector<int> order(old.size());
+    for (auto part:spans) {
+        const int tiles=part.rows/part.tile;
+        for (int t=0;t<tiles;++t) {
+            const int first=part.first+t*simplex64::keep;
+            const auto* src=simplex64::spans;
+            while (first>=src->first+src->rows/src->tile*simplex64::keep) ++src;
+            const int tile=(first-src->first)/simplex64::keep;
+            for (int j=0;j<part.tile/64;++j)
+                std::copy_n(old.begin()+src->base+64*(tile+j*(src->rows/src->tile)),64,
+                            order.begin()+part.base+64*(t+j*tiles));
+        }
+        auto& dst=banks[part.device].tokens;
+        if (dst.size()%2) throw std::runtime_error("unaligned Sail bank");
+        dst.insert(dst.end(),order.begin()+part.base,order.begin()+part.base+part.rows);
+    }
+    return order;
+}
+} // namespace sail
 inline std::vector<int> simplex_order(const std::vector<int>& sorted,std::array<Bank,4>& banks) {
     auto order = simplex64::layout(sorted);
     for (auto part : simplex64::spans) {

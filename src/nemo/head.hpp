@@ -51,7 +51,7 @@ struct SplitHead {
     lex_detail::View restart1, joined2, joined3;
     std::vector<int> transit_order;
     lex_detail::View transit[4], late[3];
-    bool duet=false;
+    bool duet=false, sail=false;
     float* pinned=nullptr;
     top_detail::Best* best=nullptr;
     // DMA certificates are scratch for one projection. The preceding
@@ -75,7 +75,9 @@ struct SplitHead {
                 if (duplex) {
                     duet=true;
                     lexical::Duet::plan(banks,cold_order);
-                    transit_order=lexical::simplex_order(ids,banks);
+                    const char* flag=std::getenv("NEMO_D19_SAIL");
+                    sail=flag && flag[0]=='1' && !flag[1];
+                    transit_order=sail ? lexical::sail::plan(ids,banks) : lexical::simplex_order(ids,banks);
                 }
             }
         }
@@ -118,7 +120,8 @@ struct SplitHead {
                 p.full=view(bank.spill,d);
                 if (device!=d) { restart1=p.full; return; }
                 // Protect both restart aliases: end is BEFORE the additional target-only rows.
-                const int end=int(length)-(transit_order.empty()?0:lexical::simplex64::part(d).rows);
+                const int suffix=sail ? lexical::sail::rows(d) : lexical::simplex64::part(d).rows;
+                const int end=int(length)-(transit_order.empty()?0:suffix);
                 if (!transit_order.empty()) transit[d]=view(end);
                 if (duet && lexical::Duet::rows(d)) late[d]=view(end-lexical::Duet::rows(d));
                 if (d==3 && !cold_order.empty()) {
