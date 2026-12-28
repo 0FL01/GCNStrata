@@ -264,6 +264,26 @@ int main(){
             store.memory_probe=[](){return 10*RamCache::GiB;};store.maintain();
             assert(!store.used && store.paused);
             store.memory_probe=[](){return 40*RamCache::GiB;};
+            store.maintain();
+            // No capacity to preseal or private map failure: no branch
+            // and no leaked charge. A later real park remains possible.
+            auto cap=store.limit; store.limit=1;
+            store.preseal(1,prompt,2048); assert(!store.early[1] && !store.used);
+            store.limit=cap;
+            fail_at=0; store.preseal(1,prompt,2048); fail_at=-1;
+            assert(!store.early[1] && !store.used);
+            // Namespace change and a fork after capture must never publish
+            // another lane's slab, even if its owner still happens to exist.
+            for(bool rebind:{false,true}) {
+                store.preseal(2,prompt,2048);store.complete(2);
+                auto detached=store.early[2]->rows[0];
+                if(rebind) store.space="replacement";
+                else test.tokens[17]=9;
+                store.park({},2);
+                auto e=store.lookup(test.tokens).donor;
+                assert(e && store.valid(*e) && e->rows[0]!=detached);
+                store.clear();store.space.clear();test.snapshots.clear();test.tokens=prompt;
+            }
             for(int i=2048;i<len;i+=2048)store.preseal(1,prompt,i);
             store.complete(1);
             auto* first=store.early[1]->rows.front().get();
