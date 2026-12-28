@@ -239,7 +239,7 @@ int main(){
         }
     }
     {
-        constexpr int len=6147;
+        constexpr int len=10243;
         Stage st[4];Block b[4];std::vector<float> rows[4],original[4];
         Session test;test.d.layer.caches={{data,1},{data+1,2}};
         for(int d=0;d<4;++d) {

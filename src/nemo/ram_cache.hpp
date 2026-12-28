@@ -427,11 +427,27 @@ struct RamCache {
             evicted+=victims.size(); victims.clear();
         }
         auto t0=Clock::now();
-        if(staging && ramp>=3) {
-            // Optional host-only THP advice, only on fresh private slabs.
-            for(auto& point:b->points) if(point.data.use_count()==1) (void)madvise(point.data->p,point.data->bytes,MADV_HUGEPAGE);
-            for(auto& r:b->rows) if(r->lo>=start) (void)madvise(r->data->p,r->data->bytes,MADV_HUGEPAGE);
+#ifdef MADV_POPULATE_WRITE
+        if(staging && ramp>=3 && !replacing && b->n-start>=8192) {
+            // Four D2H owners normally fault the SAME new mapping at once.
+            // Give each fault worker whole distinct mappings, only after
+            // admission; no huge-page hint or system compaction request.
+            // Unavailable/partial population falls back to normal first touch.
+            std::array<std::future<void>,4> jobs;
+            auto populate=[&](int owner){
+                auto touch=[](const Memory& data){
+                    (void)madvise(data->p,data->bytes,MADV_POPULATE_WRITE);
+                };
+                for(size_t i=owner;i<b->points.size();i+=4)
+                    if(b->points[i].data.use_count()==1) touch(b->points[i].data);
+                for(size_t i=owner;i<b->rows.size();i+=4)
+                    if(b->rows[i]->lo>=start) touch(b->rows[i]->data);
+            };
+            for(int d=0;d<4;++d) jobs[d]=std::async(std::launch::async,populate,d);
+            for(auto& job:jobs) job.get();
         }
+#endif
+        auto populated=Clock::now();
         for(auto& point:b->points) if(point.data.use_count()==1) {
             auto& cp=*std::find_if(s.snapshots.begin(),s.snapshots.end(),[&](auto& p){return p.pos==point.pos;});
             char* p=point.data->p;
@@ -443,7 +459,8 @@ struct RamCache {
         transfer(*b,start,b->n,false,replacing);
         if(std::getenv("NEMO_STAGE_STATS"))
             std::cerr<<"park ramp="<<ramp<<" backing="<<bool(backing)<<" serial="<<replacing<<" rows="<<b->n-start
-                     <<" size="<<need<<" point_ms="<<std::chrono::duration<double,std::milli>(t1-t0).count()
+                     <<" size="<<need<<" populate_ms="<<std::chrono::duration<double,std::milli>(populated-t0).count()
+                     <<" point_ms="<<std::chrono::duration<double,std::milli>(t1-populated).count()
                      <<" transfer_ms="<<ms(t1)<<'\n';
         b->seal=identity(*b);
         radix.roots.swap(index.roots);
