@@ -2,7 +2,6 @@
 // Inside nemo. A swarm owns the spare GDP banks, not another model. The
 // primary retains its full checkpoint/RAM lineage. A stage only changes view
 // after its previous consumer has fenced; other stages can keep progressing.
-#include "../swarm_loan.hpp"
 #include "../swarm_fold.hpp"
 #include "../swarm_mtp.hpp"
 struct Swarm {
@@ -45,19 +44,13 @@ struct Swarm {
     } lane[3];
     Session& s;
     int count;
-    std::unique_ptr<SwarmLoan> loan;
     std::unique_ptr<SwarmFold> fold;
-    const bool folding=std::getenv("NEMO_D20_FOLD")!=nullptr;
-    static constexpr size_t boundary=327680;
     static constexpr size_t K=dsa_detail::row_slots<true>, I=dsa_detail::index_stride;
-    static_assert(boundary*(K+I)<=500000ull*K);
+    static constexpr size_t half=250000, capacity=2*half, extent=capacity*(K+I);
     // One final layer extent initially stores two half-length tables:
     // K0 K1 I0 I1. K0/I0 already have their final addresses. Grow just
     // before a write OR a RAM installation, never during a running stage.
     bool middle(int j,int d) const {return j==2 && (d==1 || d==2);}
-    bool compact(int j,int d) const {return !folding && middle(j,d);}
-    size_t frontier(int j,int d) const {return compact(j,d)?boundary:s.ctx;}
-    size_t extent(int j,int d) const {return size_t(s.ctx)*(compact(j,d)?K:K+I);}
     // The GPU3 Strand is a disposable mirror, not the canonical draft.
     // s.discard() has drained its producer and invalidated every row before
     // admission; Helix cannot run in W mode. Reuse its first plane for one
@@ -74,28 +67,14 @@ struct Swarm {
     void ensure(int j,size_t limit) {
         if(!j) return;
         auto& l=lane[j];
-        bool grow[4]={}, migrate=!folding && j==2 && !loan && limit>boundary;
-        bool changed=migrate;
-        for(int d=0;d<4;++d) {
-            grow[d]=!(fold && middle(j,d)) && !kv[j-1][d][1].p && limit>frontier(j,d)/2;
-            changed|=grow[d];
-        }
-        if(!changed) return;
-        need(j<count && limit<=size_t(s.ctx));
+        if(limit<=half || kv[j-1][0][1].p) return;
+        need(j<count && limit<=capacity && l.ids.size()<=half);
         for(auto& t:s.stages) {t->select();HIP_OK(hipDeviceSynchronize());}
-        for(int d=0;d<4;++d) if(grow[d] && !(folding && middle(j,d))) {
-            need(l.ids.size()<=frontier(j,d)/2);
-            s.stages[d]->select();kv[j-1][d][1].alloc(d,j==1 && d==3 ? size_t(s.ctx)*K : extent(j,d));
+        for(int d=0;d<4;++d) if(!middle(j,d)) {
+            s.stages[d]->select();kv[j-1][d][1].alloc(d,j==1 && d==3 ? capacity*K : extent);
         }
-        if(folding && j==2 && !fold && limit>size_t(s.ctx/2)) {
-            need(l.ids.size()<=size_t(s.ctx/2));
-            fold=std::make_unique<SwarmFold>(s);
-        }
-        if(migrate) {
-            need(l.ids.size()<=boundary);
-            loan=std::make_unique<SwarmLoan>(s);
-        }
-        for(int d=0;d<4;++d) if(grow[d] || (migrate && compact(j,d))) {
+        if(j==2) fold->lend();
+        for(int d=0;d<4;++d) {
             auto& stage=*s.stages[d];stage.select();
             auto move=[&](float*& src,float* dst,size_t stride) {
                 if(src==dst) return;
@@ -106,12 +85,11 @@ struct Swarm {
             int i=0;
             for(auto& b:l.view[d]) if(b.b->dsa) {
                 float* table=kv[j-1][d][i].p;
-                if(fold && middle(j,d) && i) table=fold->table(d);
+                if(middle(j,d) && i) table=fold->table(d);
                 if(j==1 && d==3 && !i) table=mirror(0);
                 need(table!=nullptr);
                 move(b.a,table,K);
-                float* index=table+frontier(j,d)*K;
-                if(loan && compact(j,d)) index=loan->index(d,i);
+                float* index=table+capacity*K;
                 if(j==1 && d==3 && i) index=mirror(1);
                 move(b.z,index,I);
                 ++i;
@@ -146,9 +124,9 @@ struct Swarm {
             auto& stage=*s.stages[d];stage.select();
             for(int j=start;j<c;++j) {
                 float* ptr=nullptr;
-                const size_t cap=frontier(j,d);
+                const size_t cap=capacity;
                 if(j==1 && d==3) ptr=mirror(0);
-                else if(j) {auto& buf=kv[j-1][d][0];buf.alloc(d,extent(j,d));ptr=buf.p;}
+                else if(j) {auto& buf=kv[j-1][d][0];buf.alloc(d,extent);ptr=buf.p;}
                 int attention=0;
                 for(auto& b:stage.blocks) {
                     if (b->gdp) {
@@ -177,6 +155,7 @@ struct Swarm {
             }
             HIP_OK(hipStreamSynchronize(stage.stream));
         }
+        if(c==3) fold=std::make_unique<SwarmFold>(s);
         count=c;
     }
     // At a global boundary install a complete target view for D/J or PP.
@@ -283,7 +262,7 @@ struct Swarm {
         install(0);s.discard();
         s.committed().reset_copy_index();s.committed().lexical_window();
         s.split->ranked=s.split->current=s.split->partial=false;
-        loan.reset();fold.reset();
+        fold.reset();
     }
     void digest(int j) {
         need(j>=0 && j<count && !lane[j].ids.empty());

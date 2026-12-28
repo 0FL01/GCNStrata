@@ -1,7 +1,8 @@
 #pragma once
 
-// Included inside nemo after SwarmLoan. Exclusive alternative to that loan:
-// enter between fenced jobs, with no draft, cold head or Helix until release.
+// Included inside nemo after Session. Project through idle restart replicas
+// during C3 to avoid contending with S1/S2. No weight transfer unless we
+// actually need those two physical banks for the second 250K of the peer.
 struct SwarmFold {
 private:
     static constexpr size_t bytes=500000ull*(dsa_detail::row_slots<true>+dsa_detail::index_stride)*sizeof(float);
@@ -67,15 +68,21 @@ public:
             throw std::runtime_error("swarm fold requires idle Zenith");
         fold.shards=head.shards();
         for (int d:{1,2}) locate(*s.draft_head,d);
-        for (auto& b:backup) b.resize(bytes);
-        transfer(false);
         head.folded=&fold;
     }
+    bool borrowed=false;
+    void lend() {
+        if (borrowed) throw std::logic_error("swarm fold already lent");
+        for (auto& b:backup) b.resize(bytes);
+        transfer(false);
+        borrowed=true;
+    }
     float* table(int d) const {
-        if (d!=1 && d!=2) throw std::out_of_range("swarm fold device");
+        if (!borrowed || (d!=1 && d!=2)) throw std::out_of_range("swarm fold device");
         return static_cast<float*>(head.part[d].w);
     }
     ~SwarmFold() noexcept {
+        if (!borrowed) {head.folded=nullptr;return;}
         int before;
         HIP_OK(hipGetDevice(&before));
         for (int d=0;d<4;++d) {
