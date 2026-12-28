@@ -42,6 +42,7 @@ struct Stage {
     std::unique_ptr<Tail> tail;
 #endif
     VisualRows visual;
+    const float* latent=nullptr; // transient one-row input, never a vocabulary ID
     int device;
     q8i::BatchStream batch_stream;
     hipStream_t stream{};
@@ -337,8 +338,13 @@ struct Stage {
              const std::function<bool(int)>* pace=nullptr) {
         auto s=stream;
         if (!device) {
-            embed(tokens,n);
-            visual.overlay(r,pos,n,3,s);
+            if (latent) {
+                if(n!=1) throw std::logic_error("latent batch");
+                for(int j=0;j<3;j++) HIP_OK(hipMemcpyAsync(r+j*width,latent,width*4,hipMemcpyHostToDevice,s));
+            } else {
+                embed(tokens,n);
+                visual.overlay(r,pos,n,3,s);
+            }
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"embed",-1,r+t*wide,wide,s);
         } else move_rows(r,input,size_t(n)*wide,hipMemcpyHostToDevice,s);
         if(direction) thinking=adapt(tokens,pos,n,thinking);
@@ -350,7 +356,7 @@ struct Stage {
             }
             // embed() still validates the ID and supplies the residual on hits.
             // Never seed from batched prefill or a visual replacement.
-            if (memo && !b->idx && n==1 && !visual.rows.count(pos)) {
+            if (memo && !latent && !b->idx && n==1 && !visual.rows.count(pos)) {
                 first_row(*tokens);
                 continue;
             }

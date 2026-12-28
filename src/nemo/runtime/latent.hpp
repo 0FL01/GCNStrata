@@ -1,0 +1,68 @@
+#pragma once
+// Diagnostic only. One output channel per thread: fixed accumulation order,
+// contiguous FP32 matrix rows. Never project an unconfirmed draft.
+__global__ void realign(const float* h,const float* a,float* x) {
+    int j=blockIdx.x*256+threadIdx.x;
+    float z=0;
+    for(int i=0;i<width;i++) z=fmaf(h[i],a[i*width+j],z);
+    x[j]=z;
+}
+struct LatentExperiment {
+    using Row=std::array<float,width>;
+    float norm=0,*matrix=nullptr,*hidden=nullptr,*projected=nullptr;
+    Row pause{};
+    bool transient=false;
+    void load(Session& s) {
+        if(matrix) return;
+        auto path=std::getenv("NEMO_D22_MAP");
+        std::ifstream f(path?path:"",std::ios::binary);
+        std::vector<float> a(width*width);
+        if(!f.read((char*)&norm,4) || !f.read((char*)pause.data(),width*4) ||
+           !f.read((char*)a.data(),a.size()*4) || f.peek()!=EOF || !(norm>0 && std::isfinite(norm)))
+            throw std::runtime_error("invalid D22 map");
+        auto& last=*s.stages[3]; last.select();
+        matrix=last.global.alloc(a.size()); hidden=last.global.alloc(width); projected=last.global.alloc(width);
+        HIP_OK(hipMemcpy(matrix,a.data(),a.size()*4,hipMemcpyHostToDevice));
+    }
+    void apply(Session& s,int mode) {
+        auto& first=*s.stages[0];auto t=first.global.model.think;
+        int payload=0;bool open=false;
+        for(int id:s.tokens) {
+            if(id==t.open) { open=true;payload=0; }
+            else if(!t.active(open,id)) open=false;
+            else if(id>=1000) ++payload;
+        }
+        if(!state_test || s.draft || !first.graft || !open || payload<256 || transient ||
+           !s.committed_suffix().masked || s.tokens.size()+17>=size_t(s.ctx) ||
+           !first.visual.rows.empty() || mode<1 || mode>2) throw std::runtime_error("bad D22 fork");
+        load(s); transient=true;
+        Row x{},prev{}; double cosmin=1,cosmax=-1,sum=0;
+        // 1000 only occupies a private position in the masked suffix. No
+        // embedding lookup, block-zero memo or MTP. Never reused by P/K.
+        const int occupied=1000;
+        for(int k=0;k<16;k++) {
+            if(mode==1) x=pause;
+            else {
+                s.stages[3]->select();
+                HIP_OK(hipMemcpy(hidden,s.previous,width*4,hipMemcpyHostToDevice));
+                realign<<<width/256,256>>>(hidden,matrix,projected);
+                HIP_OK(hipGetLastError());
+                HIP_OK(hipMemcpy(x.data(),projected,width*4,hipMemcpyDeviceToHost));
+            }
+            double sq=0;
+            for(float v:x) sq+=double(v)*v;
+            if(!(sq>1e-12 && std::isfinite(sq))) throw std::runtime_error("degenerate latent");
+            if(mode==2) for(float& v:x) v*=float(norm/std::sqrt(sq));
+            if(k) {
+                double dot=0;
+                for(int i=0;i<width;i++) dot+=double(x[i])*prev[i];
+                double sim=dot/(double(norm)*norm);
+                sum+=sim; cosmin=std::min(cosmin,sim);cosmax=std::max(cosmax,sim);
+            }
+            prev=x;
+            first.latent=x.data(); s.forward(&occupied,1); first.latent=nullptr;
+        }
+        s.forward(&t.close,1);
+        std::cout<<"LATENT 16 "<<s.tokens.size()<<' '<<payload<<' '<<cosmin<<' '<<sum/15<<' '<<cosmax<<std::endl;
+    }
+};

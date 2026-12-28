@@ -42,7 +42,9 @@ bool number(std::istringstream& in, T& value) {
 #include "../command_input.hpp"
 #include "sharpen.hpp"
 #include "swarm.hpp"
+#include "latent.hpp"
 void serve(Session& session) {
+    LatentExperiment experiment;
     RamCache ram(session);
     std::unique_ptr<Swarm> swarm;
     d12::Sharpen sharp;
@@ -90,6 +92,17 @@ void serve(Session& session) {
         // Only a draw may find lanes of the previous one still in flight.
         if (cmd!="S") session.helix_land();
         if (cmd=="Q" && end(in)) break;
+        if(experiment.transient && cmd!="S" && cmd!="D" && cmd!="E" && cmd!="M") {
+            // Cancel or next request: invalidate adapter mirror (K -> STALE)
+            // as well as recurrent banks before allowing any cache operation.
+            pending.clear(); prompt_ready=args_saved=experiment.transient=false;
+            ram.completed=0; session.rewind(0); session.stages[0]->clear_tokens();
+        }
+        if(state_test && !swarm && cmd=="L22" && prompt_ready && pending.empty()) {
+            int mode;
+            if(!number(in,mode) || !end(in)) throw std::runtime_error("bad L22");
+            experiment.apply(session,mode);continue;
+        }
         if(concurrent && !swarm && cmd=="W?" && end(in)) {
             std::cout<<"SWARM 3 FLOW"<<std::endl;continue;
         }
@@ -377,7 +390,7 @@ void serve(Session& session) {
                                        hints ? sampling_detail::uniform(c) : -1);
                     }
                 }
-                if (id==session.args_id && !std::exchange(args_saved,true)) session.save();
+                if (!experiment.transient && id==session.args_id && !std::exchange(args_saved,true)) session.save();
                 continue;
             }
         }
