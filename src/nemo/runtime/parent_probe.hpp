@@ -6,7 +6,18 @@ struct ParentProbe {
     static_assert(K==cold_draw::Interval::seats);
     struct History { int n=0; double error=0; };
     std::vector<History> past;
+    // Optional private numeric sample on authored calibration prompts only.
+    // Pair each ballot with its own MTP projection and TRUE parent edges,
+    // not the edges of the earlier step at which C was originally offered.
+    struct Fiber {
+        float x[width],y[width],s0[wide],s1[wide],s2[wide];
+        QBlock rows[K][width/32];
+    };
+    static_assert(sizeof(Fiber)==11*width*4+K*(width/32)*34);
+    std::FILE* sink=nullptr;
+    ~ParentProbe() { if (sink) std::fclose(sink); }
     struct Frame {
+        std::shared_ptr<Fiber> fiber;
         char kind=0;
         int at=-1, id[K]={};
         double gap[K]={};
@@ -24,6 +35,10 @@ struct ParentProbe {
         const char* mode=state_test ? std::getenv("NEMO_D19_LOOK") : nullptr;
         enabled=mode && !std::strcmp(mode,"1");
         if (enabled) past.resize(vocab);
+        if (auto* file=std::getenv("NEMO_D19_FIBER")) {
+            if (!enabled || !std::getenv("STRATA_WATCH_PROOF") || !(sink=std::fopen(file,"wbx")))
+                throw std::runtime_error("need a fresh private calibration sink");
+        }
     }
     void clear() {
         if (!enabled) return;
@@ -74,12 +89,16 @@ struct ParentProbe {
             f.seen[i]=past[f.id[i]]; // frozen before this decode's reply is learned
         }
         if (f.id[0]!=winner || (head.pair && f.id[1]!=head.runner)) throw std::runtime_error("ballot drift");
+        if (sink) {
+            f.fiber=std::make_shared<Fiber>();
+            std::copy_n(head.pinned,width,f.fiber->x);
+        }
         return f;
     }
     // Retrospective only: all rows are already fenced, including the final
     // head input (an intentionally unavailable positive control). Measure
     // each candidate relative to the draft winner. Never export token IDs.
-    void parent(int pos,const float* s1,const float* s2,const float* late,const float* y) {
+    void parent(int pos,const float* s0,const float* s1,const float* s2,const float* late,const float* y) {
         auto& f=primary;
         if (!enabled || !f.kind) return;
         if (f.at!=pos+1 || !late || !output) throw std::runtime_error("lens alignment");
@@ -102,6 +121,15 @@ struct ParentProbe {
             }
         }
         for(int i=1;i<K;++i) for(int l=0;l<9;++l) f.lens[i][l]/=std::sqrt(norm[l]/width+1.e-6);
+        if (sink) {
+            auto& out=*f.fiber;
+            std::copy_n(s0,wide,out.s0);
+            std::copy_n(s1,wide,out.s1);
+            std::copy_n(s2,wide,out.s2);
+            std::copy_n(y,width,out.y);
+            for(int i=0;i<K;++i)
+                std::copy_n(output+size_t(f.id[i])*blocks,blocks,out.rows[i]);
+        }
         f.parent=true;
     }
     void close(int id,uint64_t seed) {
@@ -128,6 +156,8 @@ struct ParentProbe {
             f.seen[i].error,label.rank[i],label.lo[i],label.hi[i]);
         std::fputc('\n',stderr);
         if (!f.parent) throw std::runtime_error("missing parent");
+        if (sink && (std::fwrite(f.fiber.get(),sizeof(Fiber),1,sink)!=1 || std::fflush(sink)))
+            throw std::runtime_error("calibration write failed");
         std::fprintf(stderr,"PRISM %d",f.at);
         for (int i=1;i<K;++i) for (double v:f.lens[i]) std::fprintf(stderr," %.8g",v);
         std::fputc('\n',stderr);

@@ -217,7 +217,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
         if (normalized) ++semantic->steady;
         checks+=checked; dis+=disagreed; copies+=copied;
         probe.primary=probe.child; probe.child=cf;
-        if (probe.enabled) probe.parent(pos,slot_edge(1,pos),baton.on?baton.edge(2):slot_edge(2,pos),stages[3]->prism,previous+width);
+        if (probe.enabled) probe.parent(pos,slot_edge(0,pos),slot_edge(1,pos),baton.on?baton.edge(2):slot_edge(2,pos),stages[3]->prism,previous+width);
         tentative=next; tentative2=g;check_next=do_check;
         commit(&id,1,projected);
         if (time_chain) { ++p3n; p3[0]+=ta1; p3[1]+=ta2; p3[2]+=tb1; p3[3]+=tb2; p3[4]+=tc1; p3[5]+=tc2; p3[6]+=since(); }
@@ -398,7 +398,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
     if (failure || failed) { discard(); if (failure) std::rethrow_exception(failure); throw std::runtime_error("pipelined draft failed"); }
     if(recover)alt_t+=rms();
     probe.primary=bf; probe.child=cf;
-    if (probe.enabled) probe.parent(pos,baton.on?baton.edge(1):slot_edge(1,pos),baton.on?baton.edge(2):slot_edge(2,pos),stages[3]->prism,previous+width);
+    if (probe.enabled) probe.parent(pos,baton.on && !recover?baton.edge(0):slot_edge(0,pos),baton.on?baton.edge(1):slot_edge(1,pos),baton.on?baton.edge(2):slot_edge(2,pos),stages[3]->prism,previous+width);
     tentative=b_guess; tentative2=g;check_next=do_check;
     commit(&id,1,projected);
     if (time_chain) { rt[5]=rms(); ++rsn; for (int i=0;i<6;++i) rs[i]+=rt[i]; }
