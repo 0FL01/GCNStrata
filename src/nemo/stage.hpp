@@ -12,12 +12,6 @@ namespace nemo {
 const bool use_mtp = std::getenv("NEMO_MTP") != nullptr;
 using architecture::cuts;
 const bool split_head=!trace;
-// Single-token handoffs through pinned host memory with a kernel instead
-// of a copy-engine transfer (SDMA start latency dominates 36 KiB).
-__global__ void relay(float4* __restrict__ dst, const float4* __restrict__ src, int count) {
-    int i=blockIdx.x*256+threadIdx.x;
-    if (i<count) dst[i]=src[i];
-}
 inline void move_rows(float* dst, const float* src, size_t floats, hipMemcpyKind kind, hipStream_t s) {
     if (floats<=size_t(wide) && !(floats%4)) {
         const int count=int(floats/4);
@@ -334,7 +328,7 @@ struct Stage {
     // returns -1, records nothing in landed, and leaves only disposable rows.
     int step(const int* tokens, int pos, int n, float* input, float* output, bool last, int thinking=0,
              const unsigned char* rows=nullptr, engram::Context* single=nullptr, hipEvent_t landed=nullptr,
-             const std::function<bool(int)>* pace=nullptr) {
+             const std::function<bool(int)>* pace=nullptr, GdpHalo* halo=nullptr) {
         auto s=stream;
         if (!device) {
             embed(tokens,n);
@@ -368,7 +362,8 @@ struct Stage {
                 if (single) graft->decode(r,*single,*tokens,s);
                 else graft->apply(r,rows,n,s);
             }
-            b->run(r,pos,n,s,fork.get(),n==1 ? fused() : nullptr);
+            if (halo && halo->owns(b->idx)) b->step(r,pos,s,fork.get(),pending,halo);
+            else b->run(r,pos,n,s,fork.get(),n==1 ? fused() : nullptr);
         }
         flush(r,pending,s);
         if (device!=3) move_rows(output,r,size_t(n)*wide,hipMemcpyDeviceToHost,s);

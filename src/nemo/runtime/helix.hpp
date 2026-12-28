@@ -163,6 +163,7 @@ struct Helix {
     std::array<long,2> ballots{};
     struct Lane {
         const int id,pos,slot;
+        bool root=false; // published under lock, never changes after launch
         const engram::Context path;  // before id, as Stage::step consumes it
         std::atomic<int> issued{0};  // stages whose completion event is recorded
         std::atomic<int> child{-1};  // alternate only: the draft that follows it
@@ -189,6 +190,7 @@ struct Helix {
     };
     struct Choice { bool offered=false, hit=false, side=false; int proposed=-1; };
 
+    std::unique_ptr<GdpHalo> halo;
     Stages& stages;
     Lookahead& draft;
     const engram::Lookup& lookup;
@@ -266,6 +268,11 @@ struct Helix {
     Helix(Model& model,int limit,Stages& all,const SplitHead& split,const DraftHead& head,Lookahead& lookahead,
           const Baton& baton): stages(all),draft(lookahead),lookup(*all[0]->graft),
           strand(model,limit,*all[3],split,head),capacity(limit) {
+        if (const char* flag=std::getenv("NEMO_D19_HALO"); flag && std::string_view(flag)=="1") {
+            if (!all[1]->fused()) throw std::logic_error("Halo requires fused S1");
+            halo=std::make_unique<GdpHalo>();
+            halo->open(all[1]->blocks,all[3]->global,all[3]->stream);
+        }
         for (auto& t:tag) t=-1;
         // Edges and rows are read by another GPU behind an event.
         HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&edges),slots*(3*size_t(wide)+width)*sizeof(float),
@@ -309,6 +316,7 @@ struct Helix {
             for (auto& slot:landed) if (slot[d]) (void)hipEventDestroy(slot[d]);
             for (auto e:mark[d]) if (e) (void)hipEventDestroy(e);
         }
+        if (halo) std::cerr<<"d19 halo lifetime roots="<<halo->roots<<" projections="<<halo->calls<<std::endl;
         for (float* p:{edges,hidden,relays,staging}) if (p) (void)hipHostFree(p);
     }
     void join() {
@@ -478,8 +486,15 @@ struct Helix {
         } else stage.speculate();
         auto path=lane.path;
         const std::function<bool(int)> pace=[&](int k) { return paced(d,lane,k); };
+        // A certified restart cannot be cut or redrawn. Its S3 wait is
+        // downstream of issued=2, published only after *all* helper work.
+        // Earlier S3 jobs can only wait on already submitted S1 work. The
+        // next certified root follows this one's head fence (or stop/drain),
+        // so none of its events can be re-recorded under a pending reader.
+        auto* assist=d==1 && halo && lane.root && lane.path.masked && lane.certified ? halo.get() : nullptr;
+        if (assist) ++assist->roots;
         const int done=stage.step(&lane.id,lane.pos,1,d?edge(lane.slot,d-1):nullptr,edge(lane.slot,d),true,0,nullptr,
-                                  d?nullptr:&path,landed[lane.slot][d],lane.paced?&pace:nullptr);
+                                  d?nullptr:&path,landed[lane.slot][d],lane.paced?&pace:nullptr,assist);
         stage.settle();
         if (side) {
             if (done>=0) {
@@ -798,7 +813,10 @@ struct Helix {
                         lanes.push_back(launch(child,pos+1,path));
                         ++taken;
                     }
-                } else current=launch(id,pos,prefix);
+                } else {
+                    current=launch(id,pos,prefix);
+                    current->root=true;
+                }
             }
             Sketch s;
             s.id=id; s.pos=pos; s.epoch=epoch; s.serial=++serial; s.born=Clock::now();

@@ -85,7 +85,15 @@ struct Residual {
     }
 };
 
+// Single-token handoffs through pinned host memory with a kernel instead
+// of a copy-engine transfer (SDMA start latency dominates 36 KiB).
+__global__ void relay(float4* __restrict__ dst, const float4* __restrict__ src, int count) {
+    int i=blockIdx.x*256+threadIdx.x;
+    if (i<count) dst[i]=src[i];
+}
+
 #include "gdp.hpp"
+#include "gdp_halo.hpp"
 #include "dsa.hpp"
 #include "moe.hpp"
 
@@ -155,10 +163,11 @@ struct Block {
     }
     // Single-token path with deferred residual updates: each update is folded
     // into the next norm of the same residual (possibly in the next block).
-    void step(float* r, int pos, hipStream_t s, Fork* fork, Pending& p) {
+    void step(float* r, int pos, hipStream_t s, Fork* fork, Pending& p, GdpHalo* halo=nullptr) {
         if (mixer) {
             pending_norm(r,p,mixer->read,mixer->gain,x,moe?sc_read:nullptr,moe?sc_gain:nullptr,shortcut,s,
                          moe ? fork->ready : nullptr);
+            if (halo) halo->send(idx,x,s);
             const bool early=front && pos>=dsa_detail::top;
             if (moe) {
                 fork->start();
@@ -169,7 +178,8 @@ struct Block {
                 }
                 fork->route(*moe,shortcut);
             }
-            if (gdp) gdp->run(x,y,pos,s);
+            if (halo) halo->finish(idx,*gdp,x,y,s);
+            else if (gdp) gdp->run(x,y,pos,s);
             else if (early) dsa->run_front(x,y,pos,*front,s);
             else dsa->run(x,y,pos,s);
             HIP_OK(hipGetLastError());
