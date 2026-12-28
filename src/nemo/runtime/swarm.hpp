@@ -198,6 +198,7 @@ struct Swarm {
         std::swap(s.draft->hits,l.hits);
         ram.backing=ram.backing ? nullptr : l.mtp->host.get();
     }
+    #include "diagonal.inc"
     void prompt(int j,RamCache& ram,std::istringstream& in,bool begin) {
         need(j>=0 && j<count && ram.limit);
         auto& l=lane[j];
@@ -224,7 +225,18 @@ struct Swarm {
         need(!l.pending.empty() && end(in));
         const int pos=int(s.tokens.size());
         // Never start Zenith's lead on another lane's GDP bank.
-        if(int(l.pending.size())>pos) {
+        if(int(l.pending.size())>pos && std::getenv("NEMO_D21_FAIR")) {
+            if(begin) {
+                l.ids=s.tokens; l.suffix=s.committed_suffix();
+                std::copy_n(s.previous,width,l.hidden.data());
+            }
+            if(!diagonal(j)) {
+                swap_meta(j,ram);install(0);
+                if(!j) l.space=ram.space;
+                std::cout<<"BUSY "<<pos<<std::endl;
+                return;
+            }
+        } else if(int(l.pending.size())>pos) {
             if(j) s.redirect=[&l](const float* h,const int* ids,int start,int n){l.mtp->append(h,ids,start,n);};
             s.forward(l.pending.data()+pos,std::min({s.chunk,2048,16384-pos%16384,int(l.pending.size())-pos}));
             s.redirect={};
@@ -240,7 +252,7 @@ struct Swarm {
         std::cout<<(l.ready?"OK ":"MORE ")<<(l.ready?l.reuse:l.ids.size())<<std::endl;
     }
     void collapse(int keep,RamCache& ram) {
-        need(keep>=0 && keep<count && !lane[keep].ids.empty() && lane[keep].pending.empty());
+        need(keep>=0 && keep<count && (!lane[keep].ids.empty() || !keep) && lane[keep].pending.empty());
         for(int j=0;j<count;++j) if(j!=keep && !lane[j].ids.empty()) {
             install(j);swap_meta(j,ram);
             if(lane[j].pending.empty()) ram.park({});

@@ -130,8 +130,7 @@ void serve(Session& session) {
                 swarm->append(j,ids);std::cout<<"OK"<<std::endl;
             } else if((cmd=="WN" || cmd=="WC") && number(in,j)) swarm->prompt(j,ram,in,cmd=="WN");
             else if(cmd=="WX" && number(in,j) && end(in)) {
-                Swarm::need(j>=0 && j<swarm->count);swarm->lane[j].pending.clear();
-                swarm->lane[j].ready=false;
+                swarm->cancel_prompt(j,ram);
                 std::cout<<"OK"<<std::endl;
             } else if(cmd=="WS") swarm->generate(in,&input);
             else if(state_test && cmd=="WG") swarm->generate(in);

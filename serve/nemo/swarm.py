@@ -183,6 +183,13 @@ class Coordinator:
             kind,n=self._line(cmd).split()
             require(n.isdigit() and int(n) <= len(ids))
             self.slot[j]=l
+            if kind=='BUSY':
+                require(l.position<=int(n)<len(ids))
+                check()
+                with self.cv:
+                    self.clients.remove(l)
+                    self.clients.append(l)
+                return
             if kind=='MORE':
                 require(l.position<int(n)<len(ids))
                 l.position=int(n)
@@ -218,7 +225,8 @@ class Coordinator:
             if not self._draw(l):
                 fields.append('0')
                 continue
-            width[j]=min(16,self.e.ctx-l.position)
+            quota=4 if any(p and not p.ready for p in self.slot) else 32
+            width[j]=min(quota,self.e.ctx-l.position)
             require(width[j]>0)
             fields.append(f'{width[j]} {l.call[1][0]}')
         if not any(width):
