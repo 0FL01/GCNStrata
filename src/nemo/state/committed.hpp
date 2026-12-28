@@ -4,7 +4,7 @@ using Layout=StateLayout<Session>;
 Layout committed() {return {*this};}
 template<class F> void history(F fn) {committed().history(fn);}
 
-std::string state_digest(bool draft_only=false) {
+std::string state_digest(bool draft_only=false,const float* backed=nullptr) {
     struct FD { int fd; ~FD() { if (fd>=0) ::close(fd); } };
     sockaddr_alg addr{AF_ALG,"hash",0,0,"sha256"};
     FD alg{::socket(AF_ALG,SOCK_SEQPACKET|SOCK_CLOEXEC,0)};
@@ -32,7 +32,12 @@ std::string state_digest(bool draft_only=false) {
         int saved_device;
         HIP_OK(hipGetDevice(&saved_device));
         draft->owner.select();
-        layout.mtp(cache);
+        if (backed) {
+            layout.mtp([&](Layout::Rows r){
+                add(backed,r.bytes(0,int(pos)));
+                backed+=r.row.count*(ctx-1);
+            });
+        } else layout.mtp(cache);
         HIP_OK(hipSetDevice(saved_device));
     } else {
         // GDP before KV, independent of physical partition boundaries.

@@ -47,7 +47,8 @@ inline void Session::forward(const int* ids, int count, int following) {
     const bool overlap=pipe3 && count>step;
     auto append=[&](int i, int n) {
         if (!i && !base) { ++i; --n; }
-        if (n) draft->append(previous+i*width,ids+i,base+i-1,n);
+        if (n && redirect) redirect(previous+i*width,ids+i,base+i-1,n);
+        else if (n) draft->append(previous+i*width,ids+i,base+i-1,n);
     };
     std::exception_ptr failure;
     auto worker=[&](int d) {
@@ -141,7 +142,7 @@ inline void Session::forward(const int* ids, int count, int following) {
         // hidden[t-1] and embed[t] produce MTP cache row t-1; no BOS pair.
         for (int i=base?0:1;i<count;) {
             int n=std::min(count-i,step);
-            draft->append(previous+i*width,ids+i,base+i-1,n);
+            append(i,n);
             i+=n;
         }
     }

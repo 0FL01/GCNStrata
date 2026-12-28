@@ -41,8 +41,10 @@ bool number(std::istringstream& in, T& value) {
 #include "../ram_cache.hpp"
 #include "../command_input.hpp"
 #include "sharpen.hpp"
+#include "swarm.hpp"
 void serve(Session& session) {
     RamCache ram(session);
+    std::unique_ptr<Swarm> swarm;
     d12::Sharpen sharp;
     // A D10 binary ignores unknown environment options. Require the exact
     // profile handshake so a mismatched release cannot silently serve stock.
@@ -80,6 +82,23 @@ void serve(Session& session) {
         // Only a draw may find lanes of the previous one still in flight.
         if (cmd!="S") session.helix_land();
         if (cmd=="Q" && end(in)) break;
+        if(state_test && cmd=="W" && prompt_ready && !swarm) {
+            int c; Swarm::need(number(in,c) && end(in));
+            swarm=std::make_unique<Swarm>(session,c);
+            std::cout<<"OK"<<std::endl;continue;
+        }
+        if(swarm && cmd!="E") {
+            int j,id;
+            if(cmd=="WP" && number(in,j)) {
+                Tokens ids;
+                while(!end(in)) {Swarm::need(number(in,id) && id>=0 && id<vocab && ids.size()<8192);ids.push_back(id);}
+                swarm->append(j,ids);std::cout<<"OK"<<std::endl;
+            } else if(cmd=="WG") swarm->generate(in);
+            else if(cmd=="WD" && number(in,j) && end(in)) swarm->digest(j);
+            else if(cmd=="WQ" && end(in)) {swarm->restore();swarm.reset();std::cout<<"OK"<<std::endl;}
+            else throw std::runtime_error("bad swarm command");
+            continue;
+        }
         if (cmd=="E" && end(in)) {
             if (auto& lookup=session.stages[0]->graft) {
                 session.stages[0]->select();

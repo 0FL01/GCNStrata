@@ -289,6 +289,7 @@ struct Session : CommittedState, SpeculativeSlots {
     }
     void resolve(int pos, bool hit, bool recover, bool hold=false);
     bool decode(int id,bool ranked,double hint_b=-1,double hint_c=-1,const std::function<bool()>* confirm=nullptr);
+    std::function<void(const float*,const int*,int,int)> redirect;
     void forward(const int* ids,int count,int following=0);
 #include "../state/committed.hpp"
     void materialize() {
