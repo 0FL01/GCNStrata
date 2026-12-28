@@ -12,6 +12,7 @@ struct LatentExperiment {
     float norm=0,*matrix=nullptr,*hidden=nullptr,*projected=nullptr;
     Row pause{};
     bool transient=false;
+    int clean=0;
     void load(Session& s) {
         if(matrix) return;
         auto path=std::getenv("NEMO_D22_MAP");
@@ -32,13 +33,16 @@ struct LatentExperiment {
             else if(!t.active(open,id)) open=false;
             else if(id>=1000) ++payload;
         }
-        if(!state_test || s.draft || !first.graft || !open || payload<256 || transient ||
+        if(!state_test || s.redirect || !first.graft || !open || payload<256 || transient ||
            !s.committed_suffix().masked || s.tokens.size()+17>=size_t(s.ctx) ||
            !first.visual.rows.empty() || mode<1 || mode>2) throw std::runtime_error("bad D22 fork");
-        load(s); transient=true;
+        load(s);
+        clean=int(s.tokens.size());
+        s.discard(); // Helix drained, release any tentative Pipe3 descendants
+        transient=true;
         Row x{},prev{}; double cosmin=1,cosmax=-1,sum=0;
         // 1000 only occupies a private position in the masked suffix. No
-        // embedding lookup, block-zero memo or MTP. Never reused by P/K.
+        // embedding lookup or block-zero memo. Never reused by P/K.
         const int occupied=1000;
         for(int k=0;k<16;k++) {
             if(mode==1) x=pause;

@@ -95,8 +95,17 @@ struct Lookahead {
         return -1;
     }
     void append(const float* hidden,const int* ids,int pos,int n) {
-        prepare(hidden,ids,n,stream);
-        owner.visual.overlay(e,pos+1,n,1,stream);
+        if (owner.latent) {
+            // Shifted MTP pair: previous target hidden + the same continuous
+            // vector as the current target (never the cursor placeholder).
+            if(n!=1 || !owner.visual.rows.empty()) throw std::logic_error("invalid latent draft row");
+            owner.select();
+            HIP_OK(hipMemcpyAsync(e,owner.latent,width*4,hipMemcpyHostToDevice,stream));
+            HIP_OK(hipMemcpyAsync(h,hidden,width*4,hipMemcpyHostToDevice,stream));
+        } else {
+            prepare(hidden,ids,n,stream);
+            owner.visual.overlay(e,pos+1,n,1,stream);
+        }
         if (trace) {
             for (int i=0;i<n;++i) {
                 mtp.step(h+i*width,e+i*width,pos+i,true,stream);

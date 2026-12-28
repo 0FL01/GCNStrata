@@ -92,11 +92,14 @@ void serve(Session& session) {
         // Only a draw may find lanes of the previous one still in flight.
         if (cmd!="S") session.helix_land();
         if (cmd=="Q" && end(in)) break;
-        if(experiment.transient && cmd!="S" && cmd!="D" && cmd!="E" && cmd!="M") {
+        if(experiment.transient && cmd!="S" && cmd!="D" && cmd!="J" && cmd!="E" && cmd!="M") {
             // Cancel or next request: invalidate adapter mirror (K -> STALE)
             // as well as recurrent banks before allowing any cache operation.
             pending.clear(); prompt_ready=args_saved=experiment.transient=false;
-            ram.completed=0; session.rewind(0); session.stages[0]->clear_tokens();
+            session.rewind(experiment.clean); // checkpoint before intervention only
+            ram.completed=std::min(ram.completed,int(session.tokens.size()));
+            if(session.draft_head) session.committed().lexical_window();
+            session.stages[0]->clear_tokens();
         }
         if(state_test && !swarm && cmd=="L22" && prompt_ready && pending.empty()) {
             int mode;
