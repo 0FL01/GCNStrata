@@ -80,7 +80,7 @@ struct Session : CommittedState, SpeculativeSlots {
     int guess(double temp,double p,int k,uint64_t seed,double min_p);
     template<class Reply> int decode_open(int id,uint64_t seed,Reply reply);
     void restore_primary(int id);
-    // Helix: masked .005 draws below long_gate run on their
+    // Helix: eligible masked .005 draws run on their
     // own pipeline. All else lands it first and sees ordinary Pipe3 state.
     std::unique_ptr<Helix> helix; // borrows stages, split, draft and baton
     bool helix_ready(int id);
@@ -155,8 +155,9 @@ struct Session : CommittedState, SpeculativeSlots {
         if (spiral) {
             if (!baton.on) throw std::runtime_error(helix_bad_path);
             cold->relocate(*stages[1]);
-            // Only positions below long_gate: the second MTP KV stays small.
-            helix=std::make_unique<Helix>(m,std::min(ctx,int(long_gate)+128),stages,*split,*draft_head,*draft,baton);
+            // One exact MTP mirror on the last card; only the common, shifted
+            // prefix may be reused across a same-lineage active rewind.
+            helix=std::make_unique<Helix>(m,ctx,stages,*split,*draft_head,*draft,baton);
             stages[0]->rotate=true;
         }
         if(profile!=Profile::Off) configure_depth(m.think);
@@ -276,9 +277,9 @@ struct Session : CommittedState, SpeculativeSlots {
         if (pipe3) for (int d=0;d<3;++d) stages[d]->flush_spec();
         reset_proposal();
     }
-    void discard() {
+    void discard(bool same_history=false) {
         helix_land();
-        if (helix) helix->forget(); // GPU 0 MTP rows may be replaced next
+        if (helix && !same_history) helix->forget(); // GPU 0 MTP rows may be replaced next
         if (lead) { lead=0; ++lead_drop; }
         if (semantic) semantic->discard();
         suffix={}; suffix_prefix=0;

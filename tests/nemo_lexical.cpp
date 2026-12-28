@@ -107,6 +107,40 @@ int main() {
         auto split=layout;
         auto cold=c;
         Duet::plan(split,cold);
+        auto sailing=split;
+        const auto reordered=sail::plan(x,sailing);
+        // Replay shortlist's actual wave indexing, including the tie order
+        // of equal scores. Tile boundaries must match at BOTH horizons.
+        auto wave_rows=[](const auto& spans,const auto& order) {
+            std::vector<int> out;
+            int receipt=0;
+            for (auto part:spans) {
+                assert(part.first==receipt && part.rows%(4*part.tile)==0);
+                int waves=part.rows/part.tile;
+                for (int wave=0;wave<waves;++wave) {
+                    for (int j=0;j<part.tile/64;++j)
+                        for (int lane=0;lane<64;++lane)
+                            out.push_back(order.at(part.base+(j*waves+wave)*64+lane));
+                    receipt+=4;
+                }
+                if (receipt==simplex64::fast) assert(out.size()==rows);
+            }
+            assert(receipt==simplex64::through_middle);
+            return out;
+        };
+        assert(wave_rows(sail::spans,reordered)==wave_rows(simplex64::spans,priority));
+        for (int j=0;j<4;++j) {
+            const auto& original=split[j].tokens;
+            const auto& bank=sailing[j].tokens;
+            assert(bank.size()==original.size()+sail::rows(j));
+            assert(std::equal(original.begin(),original.end(),bank.begin()));
+            auto at=bank.begin()+original.size();
+            for (auto part:sail::spans) if (part.device==j) {
+                assert(std::equal(at,at+part.rows,reordered.begin()+part.base));
+                at+=part.rows;
+            }
+            assert(at==bank.end());
+        }
         assert(simplex_order(x,split)==priority);
         std::vector<int> late;
         for (int j=0;j<4;++j) {

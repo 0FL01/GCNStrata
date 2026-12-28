@@ -53,7 +53,7 @@ struct Session {
     Tokens tokens; std::deque<Checkpoint> snapshots;
     size_t words=1;
     template<class F> void history(F f){f(Span{nullptr,words});}
-    void discard(){}
+    void discard(bool=false){}
     void save(bool){if(snapshots.empty() || snapshots.back().pos!=int(tokens.size()))
         snapshots.push_back({int(tokens.size()),State(words, tokens.front()),{0,0},{0}});}
     void rewind(int n){tokens.resize(n);}

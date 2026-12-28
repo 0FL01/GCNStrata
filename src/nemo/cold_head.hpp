@@ -28,18 +28,21 @@ struct ColdHead {
     float* scores=nullptr;
     Best *picks=nullptr, *receipt=nullptr;
     hipEvent_t received=nullptr; // GPU 3 delivered its hot shortlist
-    // 22/22/20 Ki hot on 0,2,3. Single 64 Ki middle on 1. 128 Ki cold on 3 as before.
+    // 16 Ki hot on each card. Interior cards own the middle and cold stripes.
     static constexpr int fast=lexical::simplex64::fast,middle=lexical::simplex64::through_middle;
     static_assert(keep==4 && rows==131072 && SplitHead::rows==65536);
-    hipEvent_t release[3]={}; // 1 consumed hidden, 2 delivered first stripe
+    hipEvent_t release[3]={}; // 1 and 2 have delivered hot
     // With Helix the two interior cards verify disjoint stripes. The
     // first pair of receipts can be consumed before either stripe finishes.
-    hipEvent_t halfway=nullptr;
+    hipEvent_t halfway=nullptr, halfway2=nullptr;
     void relocate(Stage& stage) {
         if (early.empty() || !split.duet || stage.device!=1 || halfway)
             throw std::logic_error("unexpected cold partition");
         stage.select();
         HIP_OK(hipEventCreateWithFlags(&halfway,hipEventDisableTiming));
+        HIP_OK(hipSetDevice(2));
+        HIP_OK(hipEventCreateWithFlags(&halfway2,hipEventDisableTiming));
+        stage.select();
     }
     std::vector<unsigned char> early;
     bool pending=false;
@@ -56,7 +59,8 @@ struct ColdHead {
         scores=stage.global.alloc(rows);
         picks=static_cast<Best*>(stage.global.reserve(entries*sizeof(Best)));
         const bool transit=!split.transit_order.empty();
-        HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&receipt),(entries+(transit ? middle : 0))*sizeof(Best),hipHostMallocPortable));
+        HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&receipt),(entries+(transit ? middle : 0))*sizeof(Best),
+                            hipHostMallocPortable|(transit ? hipHostMallocCoherent : 0)));
         HIP_OK(hipEventCreateWithFlags(&received,hipEventDisableTiming));
         if (transit) {
             early.resize(vocab);
@@ -66,7 +70,7 @@ struct ColdHead {
                 HIP_OK(hipEventCreateWithFlags(&release[d],hipEventDisableTiming));
             }
             stage.select();
-            std::cerr<<"mi50 simplex64 fast=65536 middle=65536 cold=131072\n";
+            std::cerr<<"mi50 sail hot=4x16384 middle=53248+12288 direct=1\n";
         }
     }
     ColdHead(const ColdHead&)=delete;
@@ -75,6 +79,7 @@ struct ColdHead {
             (void)hipSetDevice(d);
             (void)hipStreamSynchronize(split.part[d].stream);
             if (release[d]) (void)hipEventDestroy(release[d]);
+            if (d==2 && halfway2) (void)hipEventDestroy(halfway2);
             if (d==1 && halfway) (void)hipEventDestroy(halfway);
         }
         (void)hipSetDevice(owner);
@@ -89,14 +94,18 @@ struct ColdHead {
     }
     // Keep cold at receipt[0:entries]. Middle results trail fast in
     // physical order, never alias the host sampler or a later full pass.
-    template<int Tile>
-    void collect(int d,int base,int rows_here,int offset) {
+    void sail_middle(int d) {
+        const auto part=lexical::sail::spans[d+3];
         auto& p=split.part[d];
-        static_assert(Tile==128 || Tile==256);
-        const int size=rows_here/Tile*keep;
-        topk_detail::shortlist<keep,false,Tile><<<rows_here/(4*Tile),256,0,p.stream>>>(p.scores,p.picks,base);
+        auto view=split.transit[d];
+        view.q+=lexical::sail::hot*(width/16);
+        view.scales+=lexical::sail::hot*(width/64);
+        view.run(p.input,p.scores,part.rows,p.stream);
         HIP_OK(hipGetLastError());
-        HIP_OK(hipMemcpyAsync(receipt+entries+offset,p.picks,size*sizeof(Best),hipMemcpyDeviceToHost,p.stream));
+        topk_detail::shortlist<keep,false,256,true><<<part.rows/(4*256),256,0,p.stream>>>(
+            p.scores,receipt+entries+part.first,part.base);
+        HIP_OK(hipGetLastError());
+        HIP_OK(hipEventRecord(d==1 ? halfway : halfway2,p.stream));
     }
     int transit_project(const float* hidden,const Baton& baton) {
         auto start=[&](int d) {
@@ -104,8 +113,8 @@ struct ColdHead {
             auto& p=split.part[d];
             baton.follow(3,p.stream);
             move_rows(p.input,hidden,width,hipMemcpyHostToDevice,p.stream);
-            if (d==1) HIP_OK(hipEventRecord(release[1],p.stream));
-            split.transit[d].run(p.input,p.scores,lexical::simplex64::part(d).rows,p.stream);
+            const int rows_here=lexical::sail::hot;
+            split.transit[d].run(p.input,p.scores,rows_here,p.stream);
             HIP_OK(hipGetLastError());
         };
         bool all=true;
@@ -117,17 +126,20 @@ struct ColdHead {
             baton.settle(3);
             for (int d:{1,2,3,0}) if (!baton.shard[d]) start(d);
         }
-        for (int d:{0,2,3}) {
+        for (int d:{0,2,3,1}) {
             HIP_OK(hipSetDevice(d));
-            const auto part=lexical::simplex64::part(d);
-            collect<128>(d,part.base,part.rows,part.first);
-            if (d) HIP_OK(hipEventRecord(d==2 ? release[2] : received,split.part[d].stream));
+            const auto part=lexical::sail::spans[d];
+            auto& p=split.part[d];
+            topk_detail::shortlist<keep,false,128,true><<<part.rows/(4*128),256,0,p.stream>>>(
+                p.scores,receipt+entries+part.first,part.base);
+            HIP_OK(hipGetLastError());
+            if (d) HIP_OK(hipEventRecord(d==owner ? received : release[d],split.part[d].stream));
         }
         HIP_OK(hipSetDevice(1));
-        collect<256>(1,SplitHead::rows,SplitHead::rows,fast);
-        HIP_OK(hipEventRecord(halfway,split.part[1].stream));
+        sail_middle(1);
         stripe(1,0);
         HIP_OK(hipSetDevice(2));
+        sail_middle(2);
         stripe(2,lexical::Duet::first);
         for (int d=0;d<4;++d) {
             HIP_OK(hipSetDevice(d));
@@ -149,6 +161,8 @@ struct ColdHead {
     void finish_middle() {
         HIP_OK(hipSetDevice(1));
         HIP_OK(hipEventSynchronize(halfway));
+        HIP_OK(hipSetDevice(2));
+        HIP_OK(hipEventSynchronize(halfway2));
         pending=false;
         n=unpack(middle);
     }

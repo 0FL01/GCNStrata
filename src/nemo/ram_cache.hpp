@@ -220,7 +220,10 @@ struct RamCache {
         // An unchanged committed tip is already recoverable. Do not copy
         // IDs or re-publish its blocks just because the GPU is leaving it.
         if(match.donor && match.donor->points[match.index].pos==int(s.tokens.size())) return;
-        s.discard();
+        // Parking reads, but never replaces, the installed prefix. Let the
+        // subsequent active rewind truncate the shifted mirror. A donor
+        // installation still invalidates it before the first transfer.
+        s.discard(!donor);
         const size_t count=s.snapshots.size();
         s.save(true);
         struct TipGuard {

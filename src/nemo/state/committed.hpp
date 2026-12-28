@@ -92,7 +92,7 @@ void save(bool parking=false) {
     snapshots.emplace_back(std::move(cp));
 }
 void rewind(int common) {
-    discard();
+    discard(true); // only same-lineage active rewind; donors discard before transfer
     if (common>0 && common==int(tokens.size())) return;
     while (!snapshots.empty() && snapshots.back().pos>common) snapshots.pop_back();
     Checkpoint* cp=snapshots.empty()?nullptr:&snapshots.back();
@@ -105,6 +105,8 @@ void rewind(int common) {
     for (auto& stage:stages) { stage->select(); HIP_OK(hipDeviceSynchronize()); }
     device_winner=-1;
     tokens.resize(cp?cp->pos:0);
+    // MTP row t consumes ID t+1: keep precisely the still installed prefix.
+    if (helix) helix->truncate(int(tokens.size()));
     if(early_anchor>int(tokens.size())) early_anchor=0;
     committed().reset_copy_index();
     if (cp) {

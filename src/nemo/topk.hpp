@@ -18,7 +18,7 @@ size_t scratch_bytes(int rows) {
 
 // One wave per tile. Also used instead of the target top-1 pass, so
 // signal nonfinite values as well as subnormals (even on FTZ builds).
-template<int K, bool measure, int block=tile>
+template<int K, bool measure, int block=tile, bool post=false>
 __global__ void shortlist(const float* scores, Best* out, int base) {
     int wave=blockIdx.x*4+threadIdx.x/64, lane=threadIdx.x%64;
     Best items[block/64];
@@ -36,13 +36,18 @@ __global__ void shortlist(const float* scores, Best* out, int base) {
         if (!lane) out[wave*K].id=-1;
         return;
     }
+    Best result{};
 #pragma unroll
     for (int r=0;r<K;++r) {
         Best best=items[0];
 #pragma unroll
         for (int j=1;j<block/64;++j) best=top_detail::better(best,items[j]);
         best=top_detail::fold(best);
-        if (!lane) out[wave*K+r]=best;
+        if constexpr (post) {
+            // fold broadcasts. Post one contiguous record per wave rather
+            // than four separate PCIe writes or a gated SDMA transfer.
+            if (lane==r) result=best;
+        } else if (!lane) out[wave*K+r]=best;
         if constexpr (measure) {
             // fold broadcasts the tile winner. Sum before masking ANY ID;
             // the global peak is not known until all four receipts arrive.
@@ -59,6 +64,7 @@ __global__ void shortlist(const float* scores, Best* out, int base) {
         for (int j=0;j<block/64;++j)
             if (items[j].id==best.id) items[j].score=-__builtin_inff();
     }
+    if constexpr (post) if (lane<K) out[wave*K+lane]=result;
 }
 
 template<int K=keep, bool measure=false, size_t N>

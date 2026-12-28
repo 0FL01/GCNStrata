@@ -155,6 +155,8 @@ struct Helix {
     static constexpr float margin=4.f; // draft gap which still buys an alternate
     static constexpr int near_draft=0, far_draft=1;
     static constexpr int banks(int d) { return d<1 ? most+3 : most+2; }
+    // A hit can substitute a spare for the final successor. It does not
+    // increase the number of jobs per generation.
     // Publish a deterministic depth after each sketch, independently
     // of whether stage 2 finishes before the last MTP projection.
     std::array<double,2> ballot_ms{};
@@ -232,6 +234,8 @@ struct Helix {
     // GPU 3 holds the committed MTP rows [0,mirrored). Below base they come in
     // bulk from GPU 0, which is quiet there; later ones through the relay.
     int mirrored=0, base=0;
+    long crossed=0, copied=0;
+    void truncate(int n) { mirrored=std::min(mirrored,std::max(0,n-1)); }
 
     std::array<long,3> count{};  // hit, alternate, restart
     std::array<double,3> price{};
@@ -242,6 +246,9 @@ struct Helix {
     double fresh_ms=0, starved_ms=0;
     std::atomic<long> cuts{0};
     long rejected=0;
+    // Near worker writes checks/forks. Session samples issue progress only
+    // for diagnostics, never to decide whether to take a branch.
+    long checks=0, revisions=0, runners=0, wing_draws=0, wing_issued=0, wing_taken=0;
     std::vector<std::thread> threads;
 
     static void nap(int us) { std::this_thread::sleep_for(std::chrono::microseconds(us)); }
@@ -317,6 +324,9 @@ struct Helix {
     }
     // Only while no lane is live: the draft threads write some of these.
     void report() const {
+        std::cerr<<"helix wing checks="<<checks<<" revisions="<<revisions<<" runners="<<runners
+                           <<" draws="<<wing_draws<<" S0_issued="<<wing_issued<<" taken="<<wing_taken<<std::endl;
+        std::cerr<<"helix crossed="<<crossed<<" copied="<<copied<<std::endl;
         std::cerr<<"helix ballots near="<<ballots[0]<<" wait="<<ballot_ms[0]
                               <<" far="<<ballots[1]<<" wait="<<ballot_ms[1]<<std::endl;
         std::cerr<<helix_hits<<count[0]<<helix_ms<<price[0]/std::max(1l,count[0])
@@ -329,6 +339,7 @@ struct Helix {
                  <<helix_seeds<<children<<helix_seeded<<taken<<helix_resumed<<entries<<" retired_take="<<retired_take[0]<<std::endl;
     }
     void reset_counts() {
+        checks=revisions=runners=wing_draws=wing_issued=wing_taken=0;
         ballot_ms.fill(0); ballots.fill(0);
         count.fill(0); price.fill(0); depths.fill(0); depth_price.fill(0);
         cuts=0; rejected=0; depth=0;
@@ -579,7 +590,7 @@ struct Helix {
                 at+=n;
             }
         }
-        mirrored=hi;
+        copied+=hi-mirrored; mirrored=hi;
     }
     // False: the prefix this proposal was drafted for is gone or complete.
     bool offer(long when,int id,int pos,const engram::Context& path) {
@@ -596,7 +607,9 @@ struct Helix {
     // Lowest priority on GPU 0. It reads the committed bank, so the commit of
     // its parent must already be queued. Null: no longer wanted.
     Ref offer_side(const Sketch& s,int id) {
-        while (!s.lane->certified) {
+        // Extend can leave its last job for certify() instead of waiting
+        // for the verdict. Fresh still needs the branch for its child.
+        while (s.task==Task::Fresh && !s.lane->certified) {
             if (s.epoch!=epoch || failed) return nullptr;
             nap(10);
         }
@@ -605,7 +618,7 @@ struct Helix {
             std::lock_guard<std::mutex> g(lock);
             if (s.epoch!=epoch || quit || current!=s.lane || spare || lanes.empty()) return nullptr;
             side=spare=std::make_shared<Lane>(id,s.pos+1,take_slot(),s.path);
-            push(0,Act::Spare,spare);
+            if (s.lane->certified) push(0,Act::Spare,spare);
         }
         changed.notify_all();
         return side;
@@ -680,6 +693,29 @@ struct Helix {
             if (s.epoch!=epoch || !current || current->pos!=s.pos || int(lanes.size())>=ahead) return;
             for (auto& lane:lanes) chain.push_back(lane->id);
         }
+        // B hit with C and D already in flight. Instead of chaining through
+        // both to buy E, spend that slot on C' from B's real row. No second
+        // projection on the fork path. Keep D: it can still win after C,
+        // and the next Extend refills the shallower chain in that case.
+        // Compare only if C belongs to the compact projection.
+        auto& head=*draft.draft_head;
+        if (chain.size()==2 && chain.front()>=first_text && lexical::competes(head.mini_ids,chain.front())) {
+            ++checks;
+            head.pair=true;
+            const int fresh=draft.pick(s.pos-1);
+            head.pair=false;
+            const bool revision=fresh!=chain.front();
+            const int alt=revision ? fresh : head.runner;
+            if (alt>=first_text && (revision || head.gap<margin)) {
+                // offer_side orders the trial after B's Commit; a rejected
+                // B invalidates the epoch. No new lane or event budget.
+                if (offer_side(s,alt)) {
+                    if (revision) ++revisions;
+                    else ++runners;
+                }
+                return;
+            }
+        }
         static_assert(most<=4); // Lookahead keeps four unfenced chain rows
         auto path=s.path;
         int pos=s.pos;
@@ -688,7 +724,6 @@ struct Helix {
             draft.chain(id,pos++);
             lookup.push(path,id);
         }
-        auto& head=*draft.draft_head;
         for (;;) {
             head.pair=false;
             const int id=draft.pick(pos);
@@ -726,9 +761,15 @@ struct Helix {
             await(g,[&]{ return failed || (sketches[0].size()<5 && sketches[1].size()<5); });
             if (failed) return c;
             closing=false;
+            crossed+=pos>=80000;
             c.offered=!lanes.empty() && lanes.front()->pos==pos;
             if (c.offered) c.proposed=lanes.front()->id;
             c.hit=c.offered && c.proposed==id;
+            if (spare && depth>0 && spare->pos==pos) {
+                ++wing_draws;
+                wing_issued+=spare->issued.load()>0;
+                wing_taken+=spare->id==id;
+            }
             if (c.hit) {
                 current=lanes.front();
                 lanes.pop_front();
@@ -781,6 +822,10 @@ struct Helix {
         {
             std::lock_guard<std::mutex> g(lock);
             for (int d=0;d<4;++d) push(d,Act::Commit);
+            // A Wing fork posted before the verdict is only a reservation.
+            // choose() clears spare on a redraw; otherwise queue it exactly
+            // once under the same lock as offer_side(), behind the Commit.
+            if (spare) push(0,Act::Spare,spare);
             current->certified=true;
             current->paced=false; // until now a rejection could still abandon it
         }
