@@ -46,6 +46,14 @@ struct SplitHead {
         top_detail::Best* picks=nullptr;
         lex_detail::View full, hot;
     } part[4];
+    // Exclusive SwarmFold scope. Indices remain logical quarters, even
+    // when two quarters share one physical device and input stream.
+    using Shards=std::array<cdf_detail::Shard,4>;
+    struct Fold {
+        Shards shards;
+        float* scores[2]{};
+    };
+    const Fold* folded=nullptr;
     std::vector<int> draft_order, cold_order;
     lex_detail::View cold, restart2; // optional overlapping GPU 3 views
     lex_detail::View restart1, joined2, joined3;
@@ -170,9 +178,10 @@ struct SplitHead {
     int unit_projection() {
         constexpr int tiles=rows/unit_draw::size;
         if (tiles*sizeof(*unit)>topk_detail::scratch_bytes(rows)) throw std::runtime_error("unit tile scratch");
+        const auto active=shards();
         for (int d=0;d<4;++d) {
-            HIP_OK(hipSetDevice(d));
-            auto& p=part[d];
+            HIP_OK(hipSetDevice(active[d].device));
+            const auto& p=active[d];
             auto* host=unit+d*tiles;
             auto* out=reinterpret_cast<unit_draw::Tile*>(p.picks);
             unit_draw::reduce<<<tiles/4,256,0,p.stream>>>(p.scores,out,d*rows);
@@ -180,8 +189,8 @@ struct SplitHead {
             HIP_OK(hipMemcpyAsync(host,out,tiles*sizeof(*unit),hipMemcpyDeviceToHost,p.stream));
         }
         for (int d=0;d<4;++d) {
-            HIP_OK(hipSetDevice(d));
-            HIP_OK(hipStreamSynchronize(part[d].stream));
+            HIP_OK(hipSetDevice(active[d].device));
+            HIP_OK(hipStreamSynchronize(active[d].stream));
         }
         int winner=0;
         for (int d=0;d<4;++d) {
@@ -265,15 +274,29 @@ struct SplitHead {
             else q8_plane(p.w,p.input,p.scores,width,rows,p.stream);
             HIP_OK(hipGetLastError());
         };
-        // Start all four long reads before queuing any reductions or receipts.
-        bool all=true;
-        for (int d=0;d<4;++d) {
-            if (!baton || baton->shard[d]) start(d);
-            else all=false;
-        }
-        if (!all) {
-            baton->settle(3);
-            for (int d=0;d<4;++d) if (!baton->shard[d]) start(d);
+        // The restart views have their own canonical permutations. Share
+        // the input DMA, not the output or reduction scratch, on each edge.
+        if (folded) {
+            if (baton) throw std::runtime_error("baton during swarm fold");
+            start(0);
+            start(3);
+            HIP_OK(hipSetDevice(0));
+            restart1.run(part[0].input,folded->scores[0],rows,part[0].stream);
+            HIP_OK(hipGetLastError());
+            HIP_OK(hipSetDevice(3));
+            restart2.run(part[3].input,folded->scores[1],rows,part[3].stream);
+            HIP_OK(hipGetLastError());
+        } else {
+            // Start all four long reads before queuing any reductions or receipts.
+            bool all=true;
+            for (int d=0;d<4;++d) {
+                if (!baton || baton->shard[d]) start(d);
+                else all=false;
+            }
+            if (!all) {
+                baton->settle(3);
+                for (int d=0;d<4;++d) if (!baton->shard[d]) start(d);
+            }
         }
         current=false;
         if (unit && anticipate && !host && !margin_host) {
@@ -310,9 +333,10 @@ struct SplitHead {
                 return winner*rows+best[winner].id;
             }
         }
+        const auto active=shards();
         for (int d=0;d<4;++d) {
-            HIP_OK(hipSetDevice(d));
-            auto& p=part[d];
+            HIP_OK(hipSetDevice(active[d].device));
+            const auto& p=active[d];
             top_detail::reduce<<<rows/1024,256,0,p.stream>>>(p.scores,p.picks);
             HIP_OK(hipGetLastError());
             auto* result=p.picks+rows/256;
@@ -322,15 +346,16 @@ struct SplitHead {
         }
         int winner=0;
         for (int d=0;d<4;++d) {
-            HIP_OK(hipSetDevice(d));
-            HIP_OK(hipStreamSynchronize(part[d].stream));
+            HIP_OK(hipSetDevice(active[d].device));
+            HIP_OK(hipStreamSynchronize(active[d].stream));
             if (best[d].id<0 || best[d].id>=rows) throw std::runtime_error("invalid sharded scores");
             if (best[d].score>best[winner].score) winner=d;
         }
         return winner*rows+best[winner].id;
     }
-    std::array<cdf_detail::Shard,4> shards() const {
-        std::array<cdf_detail::Shard,4> shards;
+    Shards shards() const {
+        if (folded) return folded->shards;
+        Shards shards;
         for (int d=0;d<4;++d) {
             const auto& p=part[d];
             shards[d]={d,p.stream,p.scores,p.picks};
@@ -341,9 +366,10 @@ struct SplitHead {
         return cdf_detail::sample(shards(),best[winner/rows].score,host,temp,seed);
     }
     void gather(float* scores) {
+        const auto active=shards();
         for (int d=0;d<4;++d) {
-            HIP_OK(hipSetDevice(d));
-            HIP_OK(hipMemcpy(scores+d*rows,part[d].scores,rows*4,hipMemcpyDeviceToHost));
+            HIP_OK(hipSetDevice(active[d].device));
+            HIP_OK(hipMemcpy(scores+d*rows,active[d].scores,rows*4,hipMemcpyDeviceToHost));
         }
     }
 };

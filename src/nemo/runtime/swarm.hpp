@@ -3,6 +3,7 @@
 // primary retains its full checkpoint/RAM lineage. A stage only changes view
 // after its previous consumer has fenced; other stages can keep progressing.
 #include "../swarm_loan.hpp"
+#include "../swarm_fold.hpp"
 #include "../swarm_mtp.hpp"
 struct Swarm {
     using Clock=std::chrono::steady_clock;
@@ -14,7 +15,7 @@ struct Swarm {
             HIP_OK(hipMalloc(&p,words*sizeof(float)));
         }
         ~Buffer() { if(p) { (void)hipSetDevice(owner); (void)hipFree(p); } }
-    } kv[2][4];
+    } kv[2][4][2];
     struct Binding {
         Block* b=nullptr;
         float *a,*z;
@@ -35,7 +36,8 @@ struct Swarm {
         std::deque<Checkpoint> snapshots;
         std::string space;
         Tokens pending;
-        int prompt=0, reuse=0;
+        int prompt=0, reuse=0, hits=0;
+        bool args_saved=false;
         bool ready=false;
         std::unique_ptr<SwarmMtp> mtp;
         engram::Context suffix{};
@@ -44,26 +46,57 @@ struct Swarm {
     Session& s;
     int count;
     std::unique_ptr<SwarmLoan> loan;
+    std::unique_ptr<SwarmFold> fold;
+    const bool folding=std::getenv("NEMO_D20_FOLD")!=nullptr;
     static constexpr size_t boundary=327680;
-    // Each compressed table has 500K rows, but the frontier is all that
-    // is live. Keep the two auxiliary indices in dead space while possible.
-    static_assert(boundary*(dsa_detail::row_slots<true>+dsa_detail::index_stride)<=500000ull*dsa_detail::row_slots<true>);
+    static constexpr size_t K=dsa_detail::row_slots<true>, I=dsa_detail::index_stride;
+    static_assert(boundary*(K+I)<=500000ull*K);
+    // One final layer extent initially stores two half-length tables:
+    // K0 K1 I0 I1. K0/I0 already have their final addresses. Grow just
+    // before a write OR a RAM installation, never during a running stage.
+    bool middle(int j,int d) const {return j==2 && (d==1 || d==2);}
+    bool compact(int j,int d) const {return !folding && middle(j,d);}
+    size_t frontier(int j,int d) const {return compact(j,d)?boundary:s.ctx;}
+    size_t extent(int j,int d) const {return size_t(s.ctx)*(compact(j,d)?K:K+I);}
     void ensure(int j,size_t limit) {
-        if(j!=2 || loan || limit<=boundary) return;
+        if(!j) return;
         auto& l=lane[j];
-        need(count==3 && l.ids.size()<=boundary && limit<=size_t(s.ctx));
-        // Called only between jobs. No stage can have a borrowed pointer
-        // outstanding; install(0) below restores the active metadata view.
+        bool grow[4]={}, migrate=!folding && j==2 && !loan && limit>boundary;
+        bool changed=migrate;
+        for(int d=0;d<4;++d) {
+            grow[d]=!(fold && middle(j,d)) && !kv[j-1][d][1].p && limit>frontier(j,d)/2;
+            changed|=grow[d];
+        }
+        if(!changed) return;
+        need(j<count && limit<=size_t(s.ctx));
         for(auto& t:s.stages) {t->select();HIP_OK(hipDeviceSynchronize());}
-        loan=std::make_unique<SwarmLoan>(s);
-        for(int d:{1,2}) {
+        for(int d=0;d<4;++d) if(grow[d] && !(folding && middle(j,d))) {
+            need(l.ids.size()<=frontier(j,d)/2);
+            s.stages[d]->select();kv[j-1][d][1].alloc(d,extent(j,d));
+        }
+        if(folding && j==2 && !fold && limit>size_t(s.ctx/2)) {
+            need(l.ids.size()<=size_t(s.ctx/2));
+            fold=std::make_unique<SwarmFold>(s);
+        }
+        if(migrate) {
+            need(l.ids.size()<=boundary);
+            loan=std::make_unique<SwarmLoan>(s);
+        }
+        for(int d=0;d<4;++d) if(grow[d] || (migrate && compact(j,d))) {
             auto& stage=*s.stages[d];stage.select();
+            auto move=[&](float*& src,float* dst,size_t stride) {
+                if(src==dst) return;
+                if(!l.ids.empty()) HIP_OK(hipMemcpyAsync(dst,src,l.ids.size()*stride*sizeof(float),
+                                                         hipMemcpyDeviceToDevice,stage.stream));
+                src=dst;
+            };
             int i=0;
             for(auto& b:l.view[d]) if(b.b->dsa) {
-                float* dst=loan->index(d,i++);
-                if(!l.ids.empty()) HIP_OK(hipMemcpyAsync(dst,b.z,l.ids.size()*dsa_detail::index_stride*sizeof(float),
-                                                         hipMemcpyDeviceToDevice,stage.stream));
-                b.z=dst;
+                float* table=fold && middle(j,d) && i ? fold->table(d) : kv[j-1][d][i].p;
+                need(table!=nullptr);
+                move(b.a,table,K);
+                move(b.z,(loan && compact(j,d))?loan->index(d,i):table+frontier(j,d)*K,I);
+                ++i;
             }
             need(i==2);
             HIP_OK(hipStreamSynchronize(stage.stream));
@@ -94,14 +127,9 @@ struct Swarm {
         for (int d=0;d<4;++d) {
             auto& stage=*s.stages[d];stage.select();
             for(int j=start;j<c;++j) {
-                // Only the third context needs to borrow the two index tables.
-                size_t words=0;
-                const bool borrow=j==2 && d>0 && d<3;
-                for(auto& b:stage.blocks) if(b->dsa)
-                    for(auto h:b->l.caches) words+=h.count*s.ctx;
-                if(borrow) words-=2*s.ctx*dsa_detail::index_stride;
                 float* ptr=nullptr;
-                if(j) {auto& buf=kv[j-1][d];buf.alloc(d,words); ptr=buf.p;}
+                const size_t cap=frontier(j,d);
+                if(j) {auto& buf=kv[j-1][d][0];buf.alloc(d,extent(j,d));ptr=buf.p;}
                 int attention=0;
                 for(auto& b:stage.blocks) {
                     if (b->gdp) {
@@ -118,18 +146,15 @@ struct Swarm {
                     } else if(b->dsa) {
                         float *a=b->dsa->cache,*z=b->dsa->index;
                         if(j) {
-                            a=ptr;ptr+=b->l.caches[0].count*s.ctx;
-                            if(borrow) {
-                                need(b->l.caches[0].count==dsa_detail::row_slots<true> && b->l.caches[1].count==dsa_detail::index_stride);
-                                z=a+boundary*dsa_detail::row_slots<true>;
-                            }
-                            else {z=ptr;ptr+=b->l.caches[1].count*s.ctx;}
+                            need(b->l.caches[0].count==K && b->l.caches[1].count==I && attention<2);
+                            a=ptr+attention*(cap/2)*K;
+                            z=ptr+cap*K+attention*(cap/2)*I;
                         }
                         ++attention;
                         lane[j].view[d].push_back({b.get(),a,z});
                     }
                 }
-                need(attention==2 && (!j || ptr==kv[j-1][d].p+words));
+                need(attention==2);
             }
             HIP_OK(hipStreamSynchronize(stage.stream));
         }
@@ -165,6 +190,7 @@ struct Swarm {
         s.snapshots.swap(l.snapshots);
         ram.space.swap(l.space);
         std::swap(ram.completed,l.prompt);
+        std::swap(s.draft->hits,l.hits);
         ram.backing=ram.backing ? nullptr : l.mtp->host.get();
     }
     void prompt(int j,RamCache& ram,std::istringstream& in,bool begin) {
@@ -186,7 +212,7 @@ struct Swarm {
         s.anchors.clear();s.early_anchor=0;
         if(begin) {
             if(space!=ram.space) {ram.transition();ram.space=space;}
-            l.reuse=ram.begin(l.pending);ram.completed=0;l.ready=false;
+            l.reuse=ram.begin(l.pending);ram.completed=0;l.ready=false;l.args_saved=false;
             if(j) l.mtp->rows=std::max(0,l.reuse-1);
         }
         need(!l.pending.empty() && end(in));
@@ -230,7 +256,7 @@ struct Swarm {
             swap_meta(keep,ram);ram.backing=nullptr;
             lane[0].ids.swap(from.ids);lane[0].logits.swap(from.logits);
             lane[0].hidden=from.hidden;lane[0].suffix=from.suffix;
-            s.draft->reset_policy();s.anchors.clear();s.early_anchor=0;
+            s.anchors.clear();s.early_anchor=0;
         }
         restore();
     }
@@ -238,7 +264,7 @@ struct Swarm {
         install(0);s.discard();
         s.committed().reset_copy_index();s.committed().lexical_window();
         s.split->ranked=s.split->current=s.split->partial=false;
-        loan.reset();
+        loan.reset();fold.reset();
     }
     void digest(int j) {
         need(j>=0 && j<count && !lane[j].ids.empty());
@@ -273,6 +299,7 @@ struct Swarm {
         struct Row {int j,pos,id; uint64_t next; bool last; double start[4]{},stop[4]{},finish=0;};
         std::vector<Row> work;
         std::vector<uint64_t> seeds[3];
+        bool checkpoint[3]={};
         int longest=0;
         for(int j=0;j<count;++j) {
             int n;
@@ -366,7 +393,15 @@ struct Swarm {
                         auto* host=reinterpret_cast<top_detail::Best*>(s.cdf_host);
                         // This draw is exact and committed. Let the client process
                         // it concurrently with the projection for the next draw.
-                        if(stream) std::cout<<"T "<<j<<' '<<row.id<<std::endl;
+                        if(stream) {
+                            // As in C1, capture the first argument boundary.
+                            // End this lane's issue window here; the other
+                            // streams can finish their remaining draws.
+                            if(row.id==s.args_id && !l.args_saved) {
+                                row.last=true;checkpoint[j]=l.args_saved=true;
+                            }
+                            std::cout<<(checkpoint[j]?"A ":"T ")<<j<<' '<<row.id<<std::endl;
+                        }
                         s.split->project_host(out,host);
                         if(stream) {
                             std::string reply;
@@ -413,6 +448,12 @@ struct Swarm {
         }
         for(int j=0;j<count;++j) if(!seeds[j].empty())
             std::copy_n(hidden(j),width,lane[j].hidden.data());
+        for(int j=0;j<count;++j) if(checkpoint[j]) {
+            install(j);
+            if(j) s.snapshots.swap(lane[j].snapshots);
+            s.save();
+            if(j) s.snapshots.swap(lane[j].snapshots);
+        }
         install(0);
         if(stream) std::cout<<"OK";
         std::cout<<std::endl;

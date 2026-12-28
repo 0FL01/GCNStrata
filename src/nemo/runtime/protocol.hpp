@@ -85,12 +85,19 @@ void serve(Session& session) {
         if(state_test && cmd=="W" && prompt_ready && !swarm) {
             int c; Swarm::need(number(in,c) && end(in));
             swarm=std::make_unique<Swarm>(session,c);
+            swarm->lane[0].args_saved=args_saved;
             std::cout<<"OK"<<std::endl;continue;
         }
         if(swarm && cmd!="E") {
             int j,id;
             if(cmd=="W3" && end(in)) {
                 swarm->reserve(2,3);std::cout<<"OK"<<std::endl;
+            } else if(cmd=="WR" && number(in,j) && number(in,id) && end(in)) {
+                // Pre-grow for a known reservation. Useful for exercising
+                // production extents with short, differential continuations.
+                Swarm::need(j>0 && j<swarm->count && id>0 && id<=session.ctx);
+                swarm->ensure(j,id);
+                std::cout<<"OK"<<std::endl;
             } else if(cmd=="WP" && number(in,j)) {
                 Tokens ids;
                 while(!end(in)) {Swarm::need(number(in,id) && id>=0 && id<vocab && ids.size()<8192);ids.push_back(id);}
@@ -102,7 +109,7 @@ void serve(Session& session) {
             } else if(cmd=="WS") swarm->generate(in,&input);
             else if(cmd=="WG") swarm->generate(in);
             else if(cmd=="WL" && number(in,j) && end(in)) {
-                swarm->collapse(j,ram);swarm.reset();args_saved=false;
+                swarm->collapse(j,ram);args_saved=swarm->lane[j].args_saved;swarm.reset();
                 attempts=session.draft->attempts;accepted=session.draft->accepted;
                 std::cout<<"OK "<<session.tokens.size()<<std::endl;
             }

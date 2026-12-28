@@ -147,32 +147,44 @@ class Coordinator:
                 require(self._line('W 2')=='OK')
                 self.multi=2
                 self.epochs+=1
-            j=self.slot.index(None)
-            if j==2 and self.multi==2:
-                require(self._line('W3')=='OK')
-                self.multi=3
-            cmd=f'WN {j} {l.domain.hex()} '+' '.join(map(str,ids))
-            while True:
-                kind,n=self._line(cmd).split()
-                if kind=='OK':
-                    reused=int(n)
-                    break
-                require(kind=='MORE' and int(n)<len(ids))
-                try:
-                    check()
-                    if progress: progress(int(n))
-                except BaseException:
-                    require(self._line(f'WX {j}')=='OK')
-                    raise
-                # An admitted long prompt must not hold every SSE stream
-                # through its entire prefill. The dormant lane's GDP, KV,
-                # checkpoint list and pending cursor remain its own.
-                if any(peer and peer.call for peer in self.slot):
-                    self._round()
+            # A parked P owns its slot until OK or a drained WX. Yield after
+            # each chunk so departures, new prompts and draws can all run.
+            if l in self.slot:
+                j=self.slot.index(l)
                 cmd=f'WC {j}'
+            else:
+                j=self.slot.index(None)
+                if j==2 and self.multi==2:
+                    require(self._line('W3')=='OK')
+                    self.multi=3
+                check()
+                cmd=f'WN {j} {l.domain.hex()} '+' '.join(map(str,ids))
+            kind,n=self._line(cmd).split()
             self.slot[j]=l
+            if kind=='MORE':
+                require(l.position<int(n)<len(ids))
+                l.position=int(n)
+                check()
+                if progress: progress(l.position)
+                with self.cv:
+                    self.clients.remove(l)
+                    self.clients.append(l)
+                return
+            require(kind=='OK')
+            reused=int(n)
         l.position=len(ids)
         l.complete(reused)
+
+    @staticmethod
+    def _draw(l):
+        if not l or not l.call or l.call[0]!='S':
+            return False
+        try:
+            l.check()
+        except (Cancelled,OSError) as exc:
+            l.complete(exc=exc)
+            return False
+        return True
 
     def _round(self):
         # Fixed-size rendezvous windows bound admission delay. The HTTP parser
@@ -180,13 +192,14 @@ class Coordinator:
         width=[0]*3
         fields=[]
         for j,l in enumerate(self.slot[:self.multi]):
-            if not l or not l.call:
+            if not self._draw(l):
                 fields.append('0')
                 continue
-            require(l.call[0]=='S')
             width[j]=min(16,self.e.ctx-l.position)
             require(width[j]>0)
             fields.append(f'{width[j]} {l.call[1][0]}')
+        if not any(width):
+            return
         cmd='WS '+' '.join(fields)
         while True:
             reply=self._line(cmd)
@@ -195,21 +208,20 @@ class Coordinator:
                 break
             tag,index,token=reply.split()
             j=int(index)
-            require(tag=='T' and 0<=j<3 and width[j] and 0<=int(token)<262144)
+            require(tag in ('T','A') and 0<=j<3 and width[j] and 0<=int(token)<262144)
             self.parallel_rows+=1
             l=self.slot[j]
             l.position+=1
             l.complete(int(token))
-            width[j]-=1
+            width[j]=0 if tag=='A' else width[j]-1
             cmd='-'
             if width[j]:
                 with self.cv:
                     self.cv.wait_for(lambda: l.call or not l.alive,timeout=.002)
-                    if l.call:
-                        require(l.call[0]=='S')
-                        cmd=str(l.call[1][0])
-                    else:
-                        width[j]=0
+                if self._draw(l):
+                    cmd=str(l.call[1][0])
+                else:
+                    width[j]=0
 
     def _serve(self):
         try:
@@ -223,7 +235,8 @@ class Coordinator:
                 with self.e.lock:
                     if leaving:
                         active=[l for l in self.slot if l and l.alive]
-                        if self.multi and len(active)<=1:
+                        parked=any(l.call and l.call[0]=='P' for l in active)
+                        if self.multi and len(active)<=1 and not parked:
                             self._leave()
                         elif not self.multi and self.slot[0] in leaving:
                             # Zenith's T precedes completion of its last GPU
@@ -241,19 +254,19 @@ class Coordinator:
                         try:
                             self._prompt(l)
                         except (Cancelled,OSError) as exc:
+                            if l in self.slot:
+                                j=self.slot.index(l)
+                                require(self._line(f'WX {j}')=='OK')
+                                self.slot[j]=None
                             l.complete(exc=exc)
-                        continue
-                    for client in self.slot:
-                        if client and client.call:
-                            try:
-                                client.check()
-                            except (Cancelled,OSError) as exc:
-                                client.complete(exc=exc)
-                    if not any(client and client.call for client in self.slot):
-                        continue
+                    # A departure can leave just a parked prompt. Promote it
+                    # only after the final WC, before its first solo draw.
+                    if self.multi and len(self.clients)==1 and any(
+                            l and l.call and l.call[0]=='S' for l in self.slot):
+                        self._leave()
                     if self.multi:
                         self._round()
-                    else:
+                    elif self._draw(self.slot[0]):
                         l=self.slot[0]
                         token=self.e.sample(1.,1.,0,l.call[1][0],.005)
                         l.position+=1
