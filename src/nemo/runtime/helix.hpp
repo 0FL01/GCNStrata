@@ -185,6 +185,7 @@ struct Helix {
         long epoch=0,serial=0;
         Clock::time_point born;
         Ref lane;
+        hipEvent_t parent_done=nullptr; // capture before Session lends this slot to Baton
         engram::Context path{};
     };
     struct Choice { bool offered=false, hit=false, side=false; int proposed=-1; };
@@ -226,6 +227,15 @@ struct Helix {
     std::atomic<bool> closing{false}; // a restart is about to be drawn
     std::atomic<long> epoch{0};
     std::atomic<int> extending{0}, rowing{0}; // unfinished Extend, and its real row
+
+    const bool dyad=[] {
+        const char* value=std::getenv("NEMO_D19_DYAD");
+        return value && std::string_view(value)=="1";
+    }();
+    // Near worker only. Not a published row: the very next choice must
+    // match before we relay it or let a proposal depend on it.
+    struct Prime { long serial=0; int pos=0,id=-1; } prime;
+    long primed=0,reused=0;
 
     static constexpr int relay_rows=32;
     static constexpr int relay_words=dsa_detail::kv_stride+dsa_detail::index_stride;
@@ -324,6 +334,7 @@ struct Helix {
     }
     // Only while no lane is live: the draft threads write some of these.
     void report() const {
+        if (dyad) std::cerr<<"helix dyad primed="<<primed<<" reused="<<reused<<std::endl;
         std::cerr<<"helix wing checks="<<checks<<" revisions="<<revisions<<" runners="<<runners
                            <<" draws="<<wing_draws<<" S0_issued="<<wing_issued<<" taken="<<wing_taken<<std::endl;
         std::cerr<<"helix crossed="<<crossed<<" copied="<<copied<<std::endl;
@@ -339,6 +350,7 @@ struct Helix {
                  <<helix_seeds<<children<<helix_seeded<<taken<<helix_resumed<<entries<<" retired_take="<<retired_take[0]<<std::endl;
     }
     void reset_counts() {
+        primed=reused=0;
         checks=revisions=runners=wing_draws=wing_issued=wing_taken=0;
         ballot_ms.fill(0); ballots.fill(0);
         count.fill(0); price.fill(0); depths.fill(0); depth_price.fill(0);
@@ -549,7 +561,16 @@ struct Helix {
                 else if (extends) extend(s);
                 else fresh(s);
             } catch (...) { fail(); }
-            if (extends) --extending;
+            if (extends) {
+                if (!dyad) --extending;
+                else {
+                    // The ballot includes every pick in Extend but never the
+                    // following prediction. idle() still drains both on STOP.
+                    { std::lock_guard<std::mutex> g(lock); --extending; }
+                    changed.notify_all();
+                    if (!failed) try { anticipate(s); } catch (...) { fail(); }
+                }
+            }
             s.lane.reset();
         }
     }
@@ -678,9 +699,37 @@ struct Helix {
             ++children;
         }
     }
+    // After H1 or deeper, this worker has finished the entire ballot.
+    // Start the next shifted row on S3 landing, under the hot target head,
+    // rather than waiting for its receipts, commit, protocol and next draw.
+    // Never gate a GPU queue here: it might be shared with a target stream.
+    void anticipate(const Sketch& s) {
+        while (s.lane->issued.load()<4 || !reached(s.parent_done)) {
+            if (s.epoch!=epoch || failed) return;
+            nap(5);
+        }
+        // Reuse the fenced input slot of *this* Extend. Copy under lock so
+        // that even a descheduled worker cannot read a recycled S3 edge.
+        float* input=hidden+size_t(s.serial%slots)*width;
+        int id;
+        {
+            std::lock_guard<std::mutex> g(lock);
+            if (s.epoch!=epoch || current!=s.lane || lanes.empty() || failed) return;
+            id=lanes.front()->id;
+            if (id<first_text || lanes.front()->pos!=s.pos+1) return;
+            std::copy_n(edge(s.lane->slot,3),width,input);
+        }
+        // Only the speculative tail at row s.pos changes. On a miss Pull
+        // overwrites it on this same stream and fences the staging reads.
+        // On STOP the row is beyond the committed span and stop() fences it.
+        draft.step(input,id,s.pos);
+        prime={s.serial+1,s.pos+1,id};
+        ++primed;
+    }
     // Hit: GPU 3 is busy with the next result, GPU 0 is not.
     void extend(const Sketch& s) {
-        draft.step(hidden+size_t(s.serial%slots)*width,s.id,s.pos-1);
+        if (dyad && prime.serial==s.serial && prime.pos==s.pos && prime.id==s.id) ++reused;
+        else draft.step(hidden+size_t(s.serial%slots)*width,s.id,s.pos-1);
         relay_row(near_draft,s,true);
         // A miss on the next draw needs this row on GPU 3 at once.
         HIP_OK(hipStreamSynchronize(draft.stream));
@@ -811,7 +860,10 @@ struct Helix {
             Sketch copy;
             copy.pos=pos; copy.serial=serial;
             s.task=c.hit ? Task::Extend : Task::Fresh;
-            if (c.hit) { ++extending; ++rowing; }
+            if (c.hit) {
+                if (dyad) s.parent_done=landed[current->slot][3];
+                ++extending; ++rowing;
+            }
             sketches[c.hit ? near_draft : far_draft].push_back(s);
             sketches[c.hit ? far_draft : near_draft].push_back(copy);
         }
@@ -858,9 +910,12 @@ struct Helix {
             // speculative compute. Each sketch writes a real row before
             // producing any tentative children. Its peer pull can overlap.
             const int k=hit ? near_draft : far_draft;
-            if (drawing[k] || !sketches[k].empty()) {
+            auto complete=[&] {
+                return dyad && hit ? extending.load()==0 : !drawing[k] && sketches[k].empty();
+            };
+            if (!complete()) {
                 const auto t=Clock::now();
-                await(g,[&]{ return failed || (!drawing[k] && sketches[k].empty()); });
+                await(g,[&]{ return failed || complete(); });
                 ballot_ms[k]+=std::chrono::duration<double,std::milli>(Clock::now()-t).count();
                 ++ballots[k];
             }
@@ -898,6 +953,7 @@ struct Helix {
         for (auto& t:tag) t=-1;
         // The row of an uncommitted token is not part of the prefix.
         mirrored=error ? 0 : n-1;
+        prime={};
         extending=rowing=0;
         closing=false;
         failed=false;
