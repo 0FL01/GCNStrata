@@ -191,7 +191,11 @@ struct Helix {
     // of whether stage 2 finishes before the last MTP projection.
     std::array<double,2> ballot_ms{};
     std::array<long,2> ballots{};
+    // Host issue times. A consumed lane is read only after the last stage
+    // published issued==S; earlier visits happen-before through that chain.
+    using Tick=Clock::time_point;
     struct Lane {
+        Tick enter[cap], posted[cap];
         const int id,pos,slot;
         const engram::Context path;  // before id, as Stage::step consumes it
         bool successor=false; // immutable after queue publication
@@ -220,7 +224,7 @@ struct Helix {
         Ref lane;
         engram::Context path{};
     };
-    struct Choice { bool offered=false, hit=false, side=false; int proposed=-1; };
+    struct Choice { Tick draw=Clock::now(); bool offered=false, hit=false, side=false; int proposed=-1; };
 
     Stages& stages;
     const int S;    // stage visits: 4, or 8 under burst
@@ -301,6 +305,11 @@ struct Helix {
 
     std::array<long,3> count{};  // hit, alternate, restart
     std::array<double,3> price{};
+    struct Wave {
+        long n=0;
+        double elapsed=0, enter[cap]={}, posted[cap]={};
+    } waves[5]; // R, first H, second H, later H, backup
+
     std::array<long,4> depths{}; // hits by distance from the restart, 4 = more
     std::array<double,4> depth_price{};
     int depth=0;
@@ -390,6 +399,14 @@ struct Helix {
     // Only while no lane is live: the draft threads write some of these.
     void report() const {
         if (S>4 || strand.brisk) std::cerr<<"helix brisk="<<int(strand.brisk)<<" "<<helix_burst<<S<<helix_deep<<deep<<helix_yields<<yields.load()<<helix_bypass<<bypass<<std::endl;
+        for(int i=0;i<5;++i) {
+            const auto& w=waves[i];
+            if(!w.n) continue;
+            std::cerr<<"helix wave="<<i<<" n="<<w.n<<" service_ms="<<w.elapsed/w.n<<" submit_edges_us=";
+            for(int j=0;j<S;++j)
+                std::cerr<<(j ? "," : "")<<long(w.enter[j]/w.n)<<":"<<long(w.posted[j]/w.n);
+            std::cerr<<std::endl;
+        }
         if (crown) std::cerr<<"helix crown early="<<first_race<<" bought="<<ahead_race
                          <<" reached="<<ahead_live<<" chosen="<<ahead_wins
                          <<" ms="<<ahead_cost/std::max(1l,ahead_wins)<<std::endl;
@@ -416,6 +433,7 @@ struct Helix {
         yields=0; bypass=0; first_race=ahead_race=ahead_live=ahead_wins=0; ahead_cost=0;
         checks=revisions=runners=wing_draws=wing_issued=wing_taken=0;
         ballot_ms.fill(0); ballots.fill(0);
+        for(auto& w:waves) w={};
         count.fill(0); price.fill(0); depths.fill(0); depth_price.fill(0);
         cuts=0; rejected=0; depth=0;
         fresh_drafts=children=taken=entries=0;
@@ -425,6 +443,13 @@ struct Helix {
     }
     void account(const Choice& choice,double ms) {
         const int kind=choice.hit ? 0 : choice.side ? 1 : 2;
+        auto& w=waves[choice.side ? 4 : choice.hit ? 1+std::min(depth,2) : 0];
+        ++w.n; w.elapsed+=ms;
+        auto us=[&](Tick t) { return std::chrono::duration<double,std::micro>(t-choice.draw).count(); };
+        for(int d=0;d<S;++d) {
+            w.enter[d]+=us(current->enter[d]);
+            w.posted[d]+=us(current->posted[d]);
+        }
         ++count[kind];
         price[kind]+=ms;
         if (choice.side && current->successor) { ++ahead_wins; ahead_cost+=ms; }
@@ -629,6 +654,7 @@ struct Helix {
             }
         } else if (lane.dead) return;
         wants[d]=rank(lane);
+        lane.enter[d]=Clock::now();
         if (side) {
             shadow(d,lane.pos,false,true);
             if (lane.successor) {
@@ -660,6 +686,7 @@ struct Helix {
             shadow(d,lane.pos,false,false); // also after an abandoned pass
         }
         if (done<0) { ++cuts; return; }
+        lane.posted[d]=Clock::now();
         lane.issued=d+1;
     }
     // Blocks which may wait on the GPU behind the running one. Enough to hide
