@@ -32,6 +32,9 @@ __device__ __forceinline__ void apply(const Stripe& stripe,float (&dot)[4]) {
     }
 }
 
+// Split grids write linear physical intervals. The host restores token IDs
+// only for surviving receipts (or all rows for a dense/terminal gather).
+template<bool physical=false>
 __global__ void __launch_bounds__(256) project(lex_detail::View local,lex_detail::View replica,
         const Inputs* x,float* home,float* away) {
     constexpr int n=width/8, rows=SplitHead::rows;
@@ -42,7 +45,7 @@ __global__ void __launch_bounds__(256) project(lex_detail::View local,lex_detail
     const int row=(blockIdx.x*16)%rows+4*__builtin_amdgcn_readfirstlane(threadIdx.x/64);
     const int lane=threadIdx.x%64;
     uint16_t dst[4];
-    __builtin_memcpy(dst,view.order+row,sizeof(dst));
+    if constexpr (!physical) __builtin_memcpy(dst,view.order+row,sizeof(dst));
     const auto* q=view.q+(row/2)*n;
     const auto* scales=view.scales+(row/2)*(n/4);
     float acc[4]={};
@@ -64,7 +67,14 @@ __global__ void __launch_bounds__(256) project(lex_detail::View local,lex_detail
     for (int r=0;r<4;++r) acc[r]=reduce_first(acc[r]);
     if (!lane) {
 #pragma unroll
-        for (int r=0;r<4;++r) y[dst[r]]=acc[r];
+        for (int r=0;r<4;++r) y[physical ? row+r : dst[r]]=acc[r];
     }
+}
+
+inline lex_detail::View slice(lex_detail::View v,int offset) {
+    v.q+=offset*(width/16);
+    v.scales+=offset*(width/64);
+    v.order+=offset;
+    return v;
 }
 } // namespace swarm_head

@@ -444,9 +444,11 @@ struct Swarm {
                         }
                         const double pick=us(); reply_us+=pick-ack;
                         int id=-1;
-                        if(!row.last && s.split->ranked)
+                        const bool split=fold && fold->split_active();
+                        if(split) id=fold->draw_split(l.logits,row.last,row.next);
+                        else if(!row.last && s.split->ranked)
                             id=topk_detail::sample(s.split->shards(),host,l.logits,1,1,0,row.next,.005,true);
-                        if(id<0) {
+                        if(!split && id<0) {
                             s.split->gather(l.logits.data());
                             if(!row.last) id=sample_cpu(l.logits,1,1,0,row.next,.005);
                         }

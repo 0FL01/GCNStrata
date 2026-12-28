@@ -13,6 +13,73 @@ private:
     SplitHead::Fold fold{};
     std::vector<char,PinnedAlloc<char>> backup[2];
 
+    // Before the KV loan only: move a prefix of each interior full view
+    // onto its edge replica. A single physical index space covers both
+    // score buffers for a quarter: [edge prefix | interior suffix].
+    static constexpr int quarter=SplitHead::rows;
+    int cut=0;
+    lex_detail::View prefix[2]{};
+    std::vector<int> ids;
+    std::vector<float,PinnedAlloc<float>> dense;
+
+    void partition() {
+        std::vector<uint16_t> local(quarter),replica(quarter);
+        ids.resize(vocab);
+        dense.resize(vocab);
+        for (int d=0;d<4;++d) {
+            auto read=[&](int owner,lex_detail::View v,std::vector<uint16_t>& dst) {
+                HIP_OK(hipSetDevice(owner));
+                HIP_OK(hipMemcpy(dst.data(),v.order,quarter*sizeof(uint16_t),hipMemcpyDeviceToHost));
+            };
+            read(d,head.part[d].full,local);
+            for (int i=0;i<quarter;++i) ids[d*quarter+i]=d*quarter+local[i];
+            // Q1 starts at zero on both banks. Q2 hot rows are a suffix
+            // on GPU3, not at the same offset as on GPU2. Prove the whole
+            // moved interval agrees before issuing any shortened grid.
+            if (cut && (d==1 || d==2)) {
+                auto v=d==1 ? head.restart1 : head.restart2;
+                read(DraftHead::host_of[d],v,replica);
+                auto first=std::find(replica.begin(),replica.end(),local.front());
+                if (replica.end()-first<cut || (first-replica.begin())%2 ||
+                    !std::equal(local.begin(),local.begin()+cut,first))
+                    throw std::runtime_error("invalid swarm split replica");
+                prefix[d-1]=swarm_head::slice(v,int(first-replica.begin()));
+            }
+        }
+        HIP_OK(hipSetDevice(3));
+    }
+    void project_split(Session& s,const float* hidden) {
+        head.ranked=head.current=head.partial=false;
+        head.margin=-1;
+        for (int d:{0,3,1,2}) {
+            HIP_OK(hipSetDevice(d));
+            auto& p=head.part[d];
+            const bool edge=d==0 || d==3;
+            const int start=edge ? 0 : cut;
+            const int n=edge ? quarter+cut : quarter-cut;
+            if (d!=3) move_rows(p.input,hidden,width,hipMemcpyHostToDevice,p.stream);
+            const auto* x=d==3 ? s.stages[3]->hidden : p.input;
+            swarm_head::project<true><<<n/16,256,0,p.stream>>>(swarm_head::slice(p.full,start),
+                prefix[d/3],reinterpret_cast<const plane_detail::Inputs*>(x),p.scores,fold.scores[d/3]);
+            HIP_OK(hipGetLastError());
+        }
+        auto rank=[&](int d,const float* scores,int base,int n) {
+            HIP_OK(hipSetDevice(d));
+            topk_detail::shortlist<topk_detail::keep,false,topk_detail::tile,true>
+                <<<n/(4*topk_detail::tile),256,0,head.part[d].stream>>>(scores,
+                    receipt+base/topk_detail::tile*topk_detail::keep,base);
+            HIP_OK(hipGetLastError());
+        };
+        for (int d:{0,3}) {
+            rank(d,head.part[d].scores,d*quarter,quarter);
+            if (cut) rank(d,fold.scores[d/3],(d==0?1:2)*quarter,cut);
+        }
+        for (int d:{1,2}) rank(d,head.part[d].scores,d*quarter+cut,quarter-cut);
+        for (int d=0;d<4;++d) {
+            HIP_OK(hipSetDevice(d));
+            HIP_OK(hipStreamSynchronize(head.part[d].stream));
+        }
+    }
     void locate(DraftHead& draft,int d) {
         constexpr size_t rows=SplitHead::rows;
         const auto& p=head.part[d];
@@ -71,7 +138,18 @@ public:
         fold.shards=head.shards();
         for (int d:{1,2}) locate(*s.draft_head,d);
         const char* flag=std::getenv("NEMO_D21_HEAD");
-        if (flag && !std::strcmp(flag,"1") && s.cold && !s.cold->early.empty() && !head.margin_host)
+        const char* mode=std::getenv("NEMO_D21_SPLIT");
+        if (mode && std::strcmp(mode,"0")) {
+            static_assert(quarter/8%(4*topk_detail::tile)==0);
+            if (!std::strcmp(mode,"1")) cut=quarter/4;
+            else if (!std::strcmp(mode,"eighth")) cut=quarter/8;
+            else if (!std::strcmp(mode,"three-eighths")) cut=3*quarter/8;
+            else if (std::strcmp(mode,"four")) throw std::runtime_error("invalid NEMO_D21_SPLIT");
+            if (!s.cold || s.cold->early.empty() || !s.cold->receipt || head.margin_host)
+                throw std::runtime_error("swarm split requires Sail");
+            partition();
+        }
+        if ((split_active() || (flag && !std::strcmp(flag,"1"))) && s.cold && !s.cold->early.empty() && !head.margin_host)
             receipt=s.cold->receipt; // coherent for Sail; idle until C1 resumes
         head.folded=&fold;
     }
@@ -79,6 +157,7 @@ public:
     // host copy is pinned. Fence both edges before S3 can reuse it. Keep
     // all four canonical score planes for dense retry, STOP and final rows.
     void project(Session& s,const float* hidden,top_detail::Best* host) {
+        if (split_active()) { project_split(s,hidden); return; }
         if (!receipt) { head.project_host(hidden,host); return; }
         constexpr int rows=SplitHead::rows;
         static_assert(ColdHead::entries+ColdHead::middle>=topk_detail::candidates);
@@ -89,7 +168,7 @@ public:
             auto& p=head.part[d];
             if (!d) move_rows(p.input,hidden,width,hipMemcpyHostToDevice,p.stream);
             auto* x=d ? s.stages[3]->hidden : p.input;
-            swarm_head::project<<<2*rows/16,256,0,p.stream>>>(p.full,d ? head.restart2 : head.restart1,
+            swarm_head::project<false><<<2*rows/16,256,0,p.stream>>>(p.full,d ? head.restart2 : head.restart1,
                 reinterpret_cast<const plane_detail::Inputs*>(x),p.scores,fold.scores[d/3]);
             HIP_OK(hipGetLastError());
         }
@@ -113,6 +192,40 @@ public:
         head.ranked=true;
     }
     bool borrowed=false;
+    bool split_active() const { return !borrowed && !ids.empty(); }
+    // Physical tiles still bound every omitted score. A passing fourth
+    // (including ties) requires a dense retry, never ordinary shard
+    // refinement: those shards do not own complete canonical quarters.
+    int draw_split(std::vector<float>& logits,bool last,uint64_t seed) {
+        if (!last) {
+            top_detail::Best items[topk_detail::capacity];
+            int n=cold_draw::unpack<topk_detail::keep>(receipt,topk_detail::candidates,
+                ids.data(),std::log(.005),items,topk_detail::capacity);
+            if (n>0) return cold_draw::draw(items,n,seed);
+        }
+        // Drain all copies before reusing scores. The Swarm worker error
+        // path also fences all devices before releasing this pinned buffer.
+        for (int d:{0,3,1,2}) {
+            HIP_OK(hipSetDevice(d));
+            const auto& p=head.part[d];
+            const bool edge=d==0 || d==3;
+            const int start=edge ? 0 : cut;
+            HIP_OK(hipMemcpyAsync(dense.data()+d*quarter+start,p.scores,(quarter-start)*sizeof(float),
+                                  hipMemcpyDeviceToHost,p.stream));
+            if (edge && cut)
+                HIP_OK(hipMemcpyAsync(dense.data()+(d==0?1:2)*quarter,fold.scores[d/3],cut*sizeof(float),
+                                      hipMemcpyDeviceToHost,p.stream));
+        }
+        for (int d=0;d<4;++d) {
+            HIP_OK(hipSetDevice(d));
+            HIP_OK(hipStreamSynchronize(head.part[d].stream));
+        }
+        for (int i=0;i<vocab;++i) {
+            if (!std::isfinite(dense[i])) throw std::runtime_error("invalid swarm split scores");
+            logits[ids[i]]=dense[i];
+        }
+        return last ? -1 : sample_cpu(logits,1,1,0,seed,.005);
+    }
     void lend() {
         if (borrowed) throw std::logic_error("swarm fold already lent");
         for (auto& b:backup) b.resize(bytes);
