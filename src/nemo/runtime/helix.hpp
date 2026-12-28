@@ -21,6 +21,20 @@
 // Every lane, including the drawn token, is speculative until the exact cold
 // certificate. Commit only renames banks. Target kernels, their inputs and
 // their order within a sequence are those of Stage::step.
+//
+// NEMO_D19_PIVOT (default 0: none of this runs):
+//   1: a hit also buys the runner-up of the next draw on GPU 0, and GPU 2
+//      serves the first five blocks of a restart (porch.hpp) to pay for it.
+//   2: only the runner-up, without the extra weights, for attribution.
+#include "porch.hpp"
+inline constexpr char pivot_hedges[]="helix runners behind hits=";
+inline constexpr char pivot_key[]="NEMO_D19_PIVOT", pivot_bad[]="invalid NEMO_D19_PIVOT";
+inline int helix_pivot() {
+    const char* p=std::getenv(pivot_key);
+    if (!p || !*p) return 0;
+    if (p[1] || *p<48 || *p>50) throw std::runtime_error(pivot_bad);
+    return *p-48;
+}
 inline constexpr char helix_mtp[]="mtp.";
 inline constexpr char helix_embed[]="token_embd.weight", helix_output[]="output.weight";
 inline constexpr char helix_free1[]=" gpu1_free_mib=";
@@ -55,6 +69,9 @@ struct Strand {
     float* pinned=nullptr;
     Best* best=nullptr;
     QBlock* rows=nullptr;
+    Best* tiles=nullptr;     // all tile winners, only with crowd
+    bool crowd=false;        // set before the draft threads start
+    std::vector<int> others; // next candidates of the last pick
 
     static Stage& chosen(Stage& s) { s.select(); return s; }
     Strand(Model& model,int capacity,Stage& stage,const SplitHead& split,const DraftHead& draft):
@@ -79,9 +96,11 @@ struct Strand {
         repack_plane(w,bytes,width,half);
         const auto* q=reinterpret_cast<const plane_detail::Pair*>(w);
         local=lex_detail::View{q,plane_detail::scale_tail(q,half,width/8),nullptr};
-        HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),4*sizeof(Best)+2*row,hipHostMallocPortable));
+        static_assert(2*row%alignof(Best)==0);
+        HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),(4+2*stride)*sizeof(Best)+2*row,hipHostMallocPortable));
         best=reinterpret_cast<Best*>(pinned);
         rows=reinterpret_cast<QBlock*>(best+4);
+        tiles=reinterpret_cast<Best*>(reinterpret_cast<unsigned char*>(rows)+2*row);
     }
     Strand(const Strand&)=delete;
     ~Strand() {
@@ -127,10 +146,29 @@ struct Strand {
             if (pair) top_detail::finish_pair<half><<<1,64,0,stream>>>(y,part,result);
             else top_detail::finish<half><<<1,64,0,stream>>>(part,result);
             HIP_OK(hipGetLastError());
-            HIP_OK(hipMemcpyAsync(best+2*i,result,(pair?2:1)*sizeof(Best),hipMemcpyDeviceToHost,stream));
+            // The result follows the tile winners: same single receipt.
+            if (crowd) HIP_OK(hipMemcpyAsync(tiles+i*stride,part,stride*sizeof(Best),hipMemcpyDeviceToHost,stream));
+            else HIP_OK(hipMemcpyAsync(best+2*i,result,(pair?2:1)*sizeof(Best),hipMemcpyDeviceToHost,stream));
         }
         HIP_OK(hipStreamSynchronize(stream));
-        return lexical::merge<2>(best,half,head.joined_lex.data(),pair,runner,gap);
+        if (crowd) for (int i=0;i<2;++i) std::copy_n(tiles+i*stride+half/256,pair?2:1,best+2*i);
+        const int winner=lexical::merge<2>(best,half,head.joined_lex.data(),pair,runner,gap);
+        if (crowd) rank(winner);
+        return winner;
+    }
+    // Winners of other 256-row tiles. Good enough to guess, not a top-k.
+    void rank(int winner) {
+        std::array<Best,3> top;
+        top.fill(Best{-__builtin_inff(),-1});
+        for (int i=0;i<2;++i) for (int j=0;j<half/256;++j) {
+            Best x=tiles[i*stride+j];
+            if (x.id<0 || x.id>=half) continue;
+            x.id=head.joined_lex[size_t(i)*half+x.id];
+            if (x.id==winner) continue;
+            for (auto& t:top) if (x.score>t.score) std::swap(x,t);
+        }
+        others.clear();
+        for (auto& t:top) if (t.id>=0) others.push_back(t.id);
     }
 };
 
@@ -149,7 +187,7 @@ struct Helix {
     // a provisional miss and its single cold redraw. A dead lane may have
     // passed the dead check and *not yet read its host edge*. Keep its
     // event and edge out of circulation, even on a delayed worker.
-    static constexpr int slots=16;
+    static constexpr int slots=24; // a hit can now name a runner-up as well
     static constexpr int most=3;   // lanes behind the drawn token
     static constexpr int first_text=1000;
     static constexpr float margin=4.f; // draft gap which still buys an alternate
@@ -165,6 +203,10 @@ struct Helix {
         std::atomic<int> issued{0};  // stages whose completion event is recorded
         std::atomic<int> child{-1};  // alternate only: the draft that follows it
         std::atomic<bool> dead{false}, paced{true}, certified{false};
+        // Written before the lane is queued, under lock.
+        Porch::Ref row;    // its prefix on GPU 2: the state for its children
+        bool borrow=false; // stage 0 may continue from row if it has started
+        int rival=-1;      // the close runner-up of this proposal
         Lane(int token,int position,int row,const engram::Context& before):
             id(token),pos(position),slot(row),path(before) {}
     };
@@ -191,6 +233,10 @@ struct Helix {
     Lookahead& draft;
     const engram::Lookup& lookup;
     Strand strand;
+    const int pivot=helix_pivot();
+    std::unique_ptr<Porch> porch;
+    Porch::Ref trunk; // row of the last certified token, session thread only
+    std::atomic<long> hedges{0}; // runners bought behind a hit
     const int capacity;
     static constexpr int ahead=most;
     bool gate[4]={}, marking[4][3]={};
@@ -288,6 +334,10 @@ struct Helix {
         stages[1]->select();
         HIP_OK(hipMemGetInfo(&free,&total));
         std::cerr<<helix_free1<<(free>>20)<<std::endl;
+        if (pivot==1) {
+            strand.crowd=true;
+            porch=std::make_unique<Porch>(model,*all[2],*all[0],head.part[2].stream,[this]{ fail(); });
+        }
         try {
             for (int d=0;d<4;++d) threads.emplace_back([this,d]{ stage_loop(d); });
             for (int k=0;k<2;++k) threads.emplace_back([this,k]{ draft_loop(k); });
@@ -296,6 +346,7 @@ struct Helix {
     Helix(const Helix&)=delete;
     ~Helix() {
         join();
+        porch.reset(); // its thread reports failures here
         for (int d=0;d<4;++d) {
             (void)hipSetDevice(d);
             (void)hipDeviceSynchronize();
@@ -327,6 +378,8 @@ struct Helix {
         for (int i=0;i<4;++i) std::cerr<<depths[i]<<helix_colon<<depth_price[i]/std::max(1l,depths[i])<<helix_space;
         std::cerr<<std::endl<<helix_drafts<<fresh_ms/std::max(1l,fresh_drafts)<<helix_starved<<starved_ms/std::max(1l,count[0])
                  <<helix_seeds<<children<<helix_seeded<<taken<<helix_resumed<<entries<<" retired_take="<<retired_take[0]<<std::endl;
+        if (porch) porch->report();
+        if (pivot) std::cerr<<pivot_hedges<<hedges<<std::endl;
     }
     void reset_counts() {
         ballot_ms.fill(0); ballots.fill(0);
@@ -335,6 +388,8 @@ struct Helix {
         fresh_drafts=children=taken=entries=0;
         for (auto& r:retired_take) r=0;
         fresh_ms=starved_ms=0;
+        if (porch) porch->reset_counts();
+        hedges=0;
     }
     void account(const Choice& choice,double ms) {
         const int kind=choice.hit ? 0 : choice.side ? 1 : 2;
@@ -359,10 +414,17 @@ struct Helix {
         if (spare) spare->dead=true;
         spare.reset();
     }
-    Ref launch(int id,int pos,const engram::Context& path) {
-        auto lane=std::make_shared<Lane>(id,pos,take_slot(),path);
+    Ref enter(Ref lane) {
         for (int d=0;d<4;++d) push(d,Act::Run,lane);
         return lane;
+    }
+    Ref launch(int id,int pos,const engram::Context& path,const Porch::Ref& parent=nullptr,int rival=-1) {
+        auto lane=std::make_shared<Lane>(id,pos,take_slot(),path);
+        lane->rival=rival;
+        // Masked: the Engram read inside the prefix is skipped on both GPUs.
+        if (porch && path.masked) lane->row=porch->ask(id,pos,parent);
+        lane->borrow=bool(lane->row);
+        return enter(std::move(lane));
     }
     bool idle() const {
         for (int d=0;d<4;++d) if (working[d] || !jobs[d].empty()) return false;
@@ -461,14 +523,23 @@ struct Helix {
                 nap(5);
             }
         } else if (lane.dead) return;
+        Porch::Ref front;
+        if (!d && lane.borrow) {
+            // Already running on GPU 2: always sooner than starting here.
+            if (porch->ready(*lane.row,[&]{ return lane.dead || failed; })) front=lane.row;
+            if (lane.dead) return;
+        }
         if (side) {
             shadow(d,lane.pos,false,true);
             stage.attempt(); // reads the committed bank, not the newest lane
         } else stage.speculate();
         auto path=lane.path;
         const std::function<bool(int)> pace=[&](int k) { return paced(d,lane,k); };
-        const int done=stage.step(&lane.id,lane.pos,1,d?edge(lane.slot,d-1):nullptr,edge(lane.slot,d),true,0,nullptr,
-                                  d?nullptr:&path,landed[lane.slot][d],lane.paced?&pace:nullptr);
+        const auto* pacing=lane.paced?&pace:nullptr;
+        const int done=front ? porch->resume(*front,edge(lane.slot,d),landed[lane.slot][d],pacing)
+                             : stage.step(&lane.id,lane.pos,1,d?edge(lane.slot,d-1):nullptr,edge(lane.slot,d),true,0,nullptr,
+                                          d?nullptr:&path,landed[lane.slot][d],pacing);
+        if (front) porch->lend(*front,done>=0);
         stage.settle();
         if (side) {
             if (done>=0) {
@@ -581,17 +652,26 @@ struct Helix {
         }
         mirrored=hi;
     }
-    // False: the prefix this proposal was drafted for is gone or complete.
-    bool offer(long when,int id,int pos,const engram::Context& path) {
+    // Null: the prefix this proposal was drafted for is gone or complete.
+    Ref offer(long when,int id,int pos,const engram::Context& path,int rival=-1) {
+        Ref lane;
         {
             std::lock_guard<std::mutex> g(lock);
-            if (when!=epoch || quit || !current || int(lanes.size())>=ahead || pos+2>=capacity) return false;
-            const int tail=lanes.empty() ? current->pos : lanes.back()->pos;
-            if (pos!=tail+1) return false;
-            lanes.push_back(launch(id,pos,path));
+            if (when!=epoch || quit || !current || int(lanes.size())>=ahead || pos+2>=capacity) return nullptr;
+            const auto& tail=lanes.empty() ? current : lanes.back();
+            if (pos!=tail->pos+1) return nullptr;
+            lane=launch(id,pos,path,tail->row,rival);
+            lanes.push_back(lane);
         }
         changed.notify_all();
-        return true;
+        return lane;
+    }
+    // Another candidate for the token behind parent: only its prefix, and
+    // only while GPU 2 has nothing better to do.
+    void scout(const Sketch& s,const Ref& parent,int id) {
+        if (!porch || id<first_text) return;
+        std::lock_guard<std::mutex> g(lock);
+        if (s.epoch==epoch && !quit && parent->row) (void)porch->ask(id,parent->pos+1,parent->row,true);
     }
     // Lowest priority on GPU 0. It reads the committed bank, so the commit of
     // its parent must already be queued. Null: no longer wanted.
@@ -604,7 +684,10 @@ struct Helix {
         {
             std::lock_guard<std::mutex> g(lock);
             if (s.epoch!=epoch || quit || current!=s.lane || spare || lanes.empty()) return nullptr;
-            side=spare=std::make_shared<Lane>(id,s.pos+1,take_slot(),s.path);
+            side=std::make_shared<Lane>(id,s.pos+1,take_slot(),s.path);
+            if (porch && s.path.masked) side->row=porch->ask(id,s.pos+1,s.lane->row);
+            side->borrow=bool(side->row);
+            spare=side;
             push(0,Act::Spare,spare);
         }
         changed.notify_all();
@@ -627,9 +710,14 @@ struct Helix {
         float gap=0,none=0;
         int b=strand.pick(true,runner,gap); // fences the real row too
         publish(s);
+        const auto others=strand.others;
+        Ref first;
         {
             std::lock_guard<std::mutex> g(lock);
-            if (s.epoch==epoch && !lanes.empty() && lanes.front()->pos==s.pos+1) seeded=lanes.front()->id;
+            if (s.epoch==epoch && !lanes.empty() && lanes.front()->pos==s.pos+1) {
+                first=lanes.front();
+                seeded=first->id;
+            }
         }
         if (seeded>=0) {
             // A recovered alternate brought its own child. Keep that lane; if
@@ -637,7 +725,8 @@ struct Helix {
             if (b!=seeded) { runner=b; gap=0; }
             b=seeded;
         } else {
-            if (!offer(s.epoch,b,s.pos+1,s.path)) return;
+            first=offer(s.epoch,b,s.pos+1,s.path);
+            if (!first) return;
             ++fresh_drafts;
             fresh_ms+=std::chrono::duration<double,std::milli>(Clock::now()-s.born).count();
         }
@@ -645,19 +734,31 @@ struct Helix {
         Ref side;
         int c=-1;
         auto path=s.path;
+        // With pivot every draft keeps its close runner-up: it is the
+        // alternate to buy if the lane before it is accepted.
+        auto choose_next=[&](int& rival) {
+            float near=0;
+            rival=-1;
+            const int id=strand.pick(pivot>0,rival,near);
+            if (rival<first_text || near>=margin) rival=-1;
+            return id;
+        };
+        int rival=-1;
         if (b>=first_text) {
             strand.chain(b,s.pos);
-            c=strand.pick(false,unused,none);
+            c=choose_next(rival);
             lookup.push(path,b);
-            if (!offer(s.epoch,c,s.pos+2,path)) return;
+            if (!offer(s.epoch,c,s.pos+2,path,rival)) return;
+            scout(s,first,rival);
         }
         // Cover the alternate before extending to a third lane.
         if (buys) side=offer_side(s,runner);
+        for (int id:others) if (id!=b && (!buys || id!=runner)) scout(s,s.lane,id);
         if (c>=first_text && !late(s)) {
             strand.chain(c,s.pos+1);
-            const int d=strand.pick(false,unused,none);
+            const int d=choose_next(rival);
             lookup.push(path,c);
-            (void)offer(s.epoch,d,s.pos+3,path);
+            (void)offer(s.epoch,d,s.pos+3,path,rival);
         }
         if (side && !late(s)) {
             strand.chain(runner,s.pos,true);
@@ -673,6 +774,15 @@ struct Helix {
         HIP_OK(hipStreamSynchronize(draft.stream));
         publish(s);
         --rowing;
+        if (pivot) {
+            // Most restarts follow a hit, where nothing covered the runner-up.
+            int rival=-1;
+            {
+                std::lock_guard<std::mutex> g(lock);
+                if (s.epoch==epoch && current==s.lane && !spare && !lanes.empty()) rival=lanes.front()->rival;
+            }
+            if (rival>=first_text && offer_side(s,rival)) ++hedges;
+        }
         std::vector<int> chain;
         {
             std::lock_guard<std::mutex> g(lock);
@@ -690,9 +800,11 @@ struct Helix {
         }
         auto& head=*draft.draft_head;
         for (;;) {
-            head.pair=false;
+            head.pair=pivot>0;
             const int id=draft.pick(pos);
-            if (!offer(s.epoch,id,pos+1,path) || id<first_text) return;
+            const int rival=head.pair && head.gap<margin && head.runner>=first_text ? head.runner : -1;
+            head.pair=false;
+            if (!offer(s.epoch,id,pos+1,path,rival) || id<first_text) return;
             {
                 std::lock_guard<std::mutex> g(lock);
                 if (s.epoch!=epoch || int(lanes.size())>=ahead) return;
@@ -714,6 +826,12 @@ struct Helix {
             live=true;
         }
         changed.notify_all();
+        if (porch) {
+            int device=0;
+            HIP_OK(hipGetDevice(&device));
+            trunk=porch->begin(pos);
+            HIP_OK(hipSetDevice(device));
+        }
     }
     // The drawn token is the oldest lane, the alternate, or new. Nothing is
     // committed here. A rejected draw calls again at the same position with
@@ -738,6 +856,7 @@ struct Helix {
                     push(0,Act::Drop);
                     spare.reset();
                 }
+                if (porch) porch->hit(trunk);
             } else {
                 ++epoch;
                 if (current && !current->certified) current->dead=true;
@@ -749,15 +868,22 @@ struct Helix {
                 for (int d=0;d<4;++d) push(d,d<depth ? Act::Take : Act::Flush,side);
                 if (side) {
                     current=side;
+                    if (porch) porch->recovered();
                     for (int d=depth;d<4;++d) push(d,Act::Run,side);
                     const int child=side->child;
                     if (child>=0) {
                         auto path=prefix;
                         lookup.push(path,id);
-                        lanes.push_back(launch(child,pos+1,path));
+                        lanes.push_back(launch(child,pos+1,path,side->row));
                         ++taken;
                     }
-                } else current=launch(id,pos,prefix);
+                } else {
+                    current=std::make_shared<Lane>(id,pos,take_slot(),prefix);
+                    // Borrow only a started prefix: stage 0 must not wait for
+                    // GPU 2 to begin the token both of them have just seen.
+                    if (porch && prefix.masked) current->row=porch->take(id,pos,trunk,current->borrow);
+                    (void)enter(current);
+                }
             }
             Sketch s;
             s.id=id; s.pos=pos; s.epoch=epoch; s.serial=++serial; s.born=Clock::now();
@@ -782,6 +908,7 @@ struct Helix {
             std::lock_guard<std::mutex> g(lock);
             for (int d=0;d<4;++d) push(d,Act::Commit);
             current->certified=true;
+            trunk=current->row; // children of the next draw continue here
             current->paced=false; // until now a rejection could still abandon it
         }
         changed.notify_all();
@@ -836,10 +963,12 @@ struct Helix {
             changed.notify_all();
             await(g,[&]{ return idle(); }); // includes every row still owed to GPU 0
             current.reset();
+            trunk.reset();
             error=std::exchange(failure,nullptr);
         }
         int before=0;
         HIP_OK(hipGetDevice(&before));
+        if (porch) porch->drain();
         for (auto& stage:stages) {
             stage->select();
             HIP_OK(hipStreamSynchronize(stage->stream));
