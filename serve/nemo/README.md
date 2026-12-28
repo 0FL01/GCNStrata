@@ -218,10 +218,38 @@ lines); inference and cancellation never wait for the operator.
   refreshed at chunk and phase boundaries and every 16 generated tokens.
   `requests` still describes the last completed inference, not live work.
 
+## Native Swarm (D20)
+
+The standalone 500000-token MI50 service with Lite, Engram `content-v3`,
+MTP and 32768 MiB RAM cache probes native support before listening.
+`GET /props` reports three slots, **each** with a 500000-token context
+including output. This is automatic admission of independent requests, not
+a request to launch subagents. A single client keeps the Zenith pipeline.
+
+* Text at `(temperature, top_p, top_k, min_p) = (1, 1, 0, .005)` can
+  share the four GPUs across three simultaneous sequences. The four stages
+  execute successive **independent** rows concurrently. Prompt chunks and
+  membership changes still serialize. More clients can wait in the queue.
+  When competition ends, the survivor resumes speculative decoding in C1.
+* During shared decode the target samples exactly once per authorized draw.
+  No client supplies another's seed or receives a rejected provisional ID.
+  Auxiliary shifted MTP rows live in host memory until promotion. Shared
+  steps append but do not attempt proposals; `draft_n=0` is legitimate.
+* Vision and other sampling settings, including explicit `min_p=0` with
+  forecast, are exclusive. They take the next free engine after active
+  streams drain. Cancellation is cooperative; no other stream is reset.
+* On authenticated `/metrics`, `live.lanes` tracks running requests. Totals
+  `swarm_epochs`, `swarm_joint_rounds` and `swarm_peak_width` count entries,
+  native draw rounds completed with at least two participants, and maximum
+  native draw width, respectively. They are **not** HTTP arrival counts or
+  throughput. Engram counters are process-wide; only isolated requests
+  publish a per-request delta. Use end-to-end time to assess actual work:
+  delegating a task can increase total generation enough to lose to Solo.
+
 ## Admission and recovery
 
 The server accepts up to 32 simultaneous connections (excess connections are
-closed with a best-effort 503). At most two chat requests can read, parse and
+closed with a best-effort 503). Up to three chat requests (two on the serial service) can read, parse and
 tokenize bodies concurrently. At most eight chat requests total can prepare,
 queue or run; excess chat requests get 429. Status and cancellation bypass
 both chat limits, not the connection cap. Use an upstream proxy with request
@@ -315,7 +343,7 @@ R clears the token state, not the binding. Existing text-only clients need no V.
 
 ### Engram L1 V3
 
-This is a fixed optional H5MX1 graph, not a new steering profile. Only `profile=off`, `decode_plan=mi50`, `ram_cache_mib=32768` with the qualified `engram` bundle directory and explicit `engram_scope=content-v3` enable it. Omit the field for ordered OFF Fix. Do not select by environment variable. The release guard pins the read-only bundle including the 104,449,681,792-byte Q8_0 table. The service checks its inventory and requires native confirmation; read failures invalidate the engine. `engram_sha256` on health/status identifies the manifest. Authenticated `/metrics` reports per-request Engram evaluations (including drafts evaluated by the target), gates fired and host reads/bytes/cache hits, not committed-token counts or physical media traffic.
+This is a fixed optional H5MX1 graph, not a new steering profile. Only `profile=off`, `decode_plan=mi50`, `ram_cache_mib=32768` with the qualified `engram` bundle directory and explicit `engram_scope=content-v3` enable it. Omit the field for ordered OFF Fix. Do not select by environment variable. The release guard pins the read-only bundle including the 104,449,681,792-byte Q8_0 table. The service checks its inventory and requires native confirmation; read failures invalidate the engine. `engram_sha256` on health/status identifies the manifest. For isolated requests authenticated `/metrics` reports Engram evaluations (including drafts evaluated by the target), gates fired and host reads/bytes/cache hits, not committed-token counts or physical media traffic.
 
 Use the [native V3 adapter](https://huggingface.co/nxtlvltech/NemoChonk-Nano-95B-A7B-Engram-L1-Graft-V3/tree/7cbec9ba54ddc54c12af7ac3a37396f0bf348a85), not Basalt. Logical layer 1 starts after MC blocks 0 and 1. Normal Tekken bytes advance a causal 256-byte UTF-8 suffix; controls including image delimiters clear it and receive no graft. Query the pinned DS4.1 tokenizer without added controls and hash 2/3/4-grams into 24 absolute rows. A private suffix follows each speculative path. Rewinds derive the suffix from the exact committed prefix; file snapshots are disabled for this graph. The key and value weights are scaled by exact powers of two for FP16 storage; one tiny key term is restored separately in FP32. Inputs and projection results round to BF16 precision. Only stream 2 receives `gamma * g * v` when the sigmoid `g >= 0.705` (no threshold subtraction). Values are projected only for selected rows.
 
