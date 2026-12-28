@@ -90,9 +90,15 @@ struct Strand {
         repack_plane(w,bytes,width,count);
         const auto* q=reinterpret_cast<const plane_detail::Pair*>(w);
         local=lex_detail::View{q,plane_detail::scale_tail(q,count,width/8),nullptr};
-        HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),4*sizeof(Best)+2*row,hipHostMallocPortable));
+        const size_t voted=axis::mode() ? 2*half/topk_detail::tile*topk_detail::keep : 0;
+        HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),(4+voted)*sizeof(Best)+2*row,hipHostMallocPortable));
         best=reinterpret_cast<Best*>(pinned);
         rows=reinterpret_cast<QBlock*>(best+4);
+        if (voted) {
+            static_assert(row%alignof(Best)==0);
+            receipts=reinterpret_cast<Best*>(rows+2*blocks);
+            shortlisted=static_cast<Best*>(layer.reserve(voted*sizeof(Best)));
+        }
     }
     Strand(const Strand&)=delete;
     ~Strand() {
@@ -125,17 +131,39 @@ struct Strand {
     }
     // The complete lexical half on one GPU, in the shard order and with the
     // tie policy of DraftHead::project_joined. Drains the stream.
-    int pick(bool pair,int& runner,float& gap) {
-        if (brisk) return ballot<DraftHead::small>(pair,runner,gap,head.mini_ids.data());
-        return ballot<half>(pair,runner,gap,head.joined_lex.data());
+    // u: the uniform which will draw this token (NEMO_D19_AXIS), or negative.
+    // fresh: mtp.x follows a real hidden row, not a chained estimate.
+    int pick(bool pair,int& runner,float& gap,double u=-1,bool fresh=false) {
+        last=axis::Ballot();
+        if (brisk) return ballot<DraftHead::small>(pair,runner,gap,head.mini_ids.data(),u,fresh);
+        return ballot<half>(pair,runner,gap,head.joined_lex.data(),u,fresh);
     }
-    template<int N> int ballot(bool pair,int& runner,float& gap,const int* ids) {
+    axis::Ballot last;
+    Best *shortlisted=nullptr, *receipts=nullptr;
+    // False: a special tile, or nothing to ask. The scores are untouched.
+    template<int N> bool consult(const int* ids,double u,bool fresh) {
+        constexpr int tile=topk_detail::tile, keep=topk_detail::keep, count=N/tile*keep;
+        static_assert(N%(4*tile)==0);
+        if (u<0 || !receipts) return false;
+        for (int i=0;i<2;++i) {
+            topk_detail::shortlist<keep,false><<<N/(4*tile),256,0,stream>>>(scores+i*N,shortlisted+i*count,i*N);
+            HIP_OK(hipGetLastError());
+        }
+        HIP_OK(hipMemcpyAsync(receipts,shortlisted,2*count*sizeof(Best),hipMemcpyDeviceToHost,stream));
+        HIP_OK(hipStreamSynchronize(stream));
+        Best items[2*count];
+        const int n=axis::roster<keep>(receipts,2*count,ids,items);
+        if (n>0) last=axis::elect(items,n,u,fresh);
+        return n>0;
+    }
+    template<int N> int ballot(bool pair,int& runner,float& gap,const int* ids,double u,bool fresh) {
         const auto* x=reinterpret_cast<const plane_detail::Inputs*>(mtp.x);
         local.run(mtp.x,scores,N,stream);
         if constexpr (N==half)
             lex_detail::joined<true><<<half/16,256,0,stream>>>(target.joined3,target.joined2,x,scores+half);
         else head.mini[1].run(mtp.x,scores+N,N,stream);
         HIP_OK(hipGetLastError());
+        if (consult<N>(ids,u,fresh)) return last.pick(runner,gap);
         for (int i=0;i<2;++i) {
             float* y=scores+i*N;
             Best* part=picks+i*stride;
@@ -207,6 +235,8 @@ struct Helix {
         bool posted=false;
         std::atomic<int> retired{0};
         std::atomic<bool> judged{false};
+        // Counters only. sprout: the ballot of child, written before it.
+        axis::Ballot ballot, sprout;
         Lane(int token,int position,int row,const engram::Context& before,bool alternate=false):
             id(token),pos(position),slot(row),path(before),side(alternate) {}
     };
@@ -226,8 +256,9 @@ struct Helix {
         Clock::time_point born;
         Ref lane;
         engram::Context path{};
+        axis::Draws draws{};
     };
-    struct Choice { bool offered=false, hit=false, side=false; int proposed=-1; };
+    struct Choice { bool offered=false, hit=false, side=false; int proposed=-1; axis::Ballot ballot{}; };
 
     Stages& stages;
     const int S;    // stage visits: 4, or 8 under burst
@@ -319,6 +350,8 @@ struct Helix {
     // Near worker writes checks/forks. Session samples issue progress only
     // for diagnostics, never to decide whether to take a branch.
     long checks=0, revisions=0, runners=0, wing_draws=0, wing_issued=0, wing_taken=0;
+    axis::Draws coming;               // session thread: what the client sent ahead
+    std::array<axis::Tally,2> tally{}; // [chained | fresh], same thread
     std::vector<std::thread> threads;
 
     static void nap(int us) { std::this_thread::sleep_for(std::chrono::microseconds(us)); }
@@ -404,6 +437,11 @@ struct Helix {
                          <<" reached="<<ahead_live<<" chosen="<<ahead_wins
                          <<" ms="<<ahead_cost/std::max(1l,ahead_wins)<<std::endl;
         if (axled) axle_report();
+        if (axis::mode()) for (int f=1;f>=0;--f) {
+            const auto& t=tally[f];
+            std::cerr<<(f ? nemo_axis_fresh : nemo_axis_chained)<<t.n<<nemo_axis_switched<<t.switched
+                     <<nemo_axis_plain<<t.plain<<helix_colon<<t.plain2<<nemo_axis_vote<<t.vote<<helix_colon<<t.vote2<<std::endl;
+        }
         if (cyclic) {
             std::cerr<<"helix cyclic=1 pending_edges_by_visit=";
             for (int d=1;d<S;++d) std::cerr<<(d==1 ? "" : ",")<<late_edges[d];
@@ -425,6 +463,7 @@ struct Helix {
     }
     void reset_counts() {
         yields=0; bypass=0; first_race=ahead_race=ahead_live=ahead_wins=0; ahead_cost=0;
+        tally={};
         checks=revisions=runners=wing_draws=wing_issued=wing_taken=0;
         ballot_ms.fill(0); ballots.fill(0);
         count.fill(0); price.fill(0); depths.fill(0); depth_price.fill(0);
@@ -778,7 +817,8 @@ struct Helix {
         copied+=hi-mirrored; mirrored=hi;
     }
     // False: the prefix this proposal was drafted for is gone or complete.
-    bool offer(long when,int id,int pos,const engram::Context& path,bool strong=false) {
+    bool offer(long when,int id,int pos,const engram::Context& path,bool strong=false,
+               const axis::Ballot* ballot=nullptr) {
         {
             std::lock_guard<std::mutex> g(lock);
             if (when!=epoch || quit || !current || int(lanes.size())>=ahead || pos+2>=capacity) return false;
@@ -786,6 +826,7 @@ struct Helix {
             if (pos!=tail+1) return false;
             lanes.push_back(launch(id,pos,path));
             lanes.back()->strong=strong;
+            if (ballot) lanes.back()->ballot=*ballot;
         }
         changed.notify_all();
         return true;
@@ -830,7 +871,7 @@ struct Helix {
         int runner=-1,unused=-1,seeded=-1;
         float gap=0,none=0;
         bool revision=false;
-        int b=strand.pick(true,runner,gap); // fences the real row too
+        int b=strand.pick(true,runner,gap,s.draws.at(s.pos+1),true); // fences the real row too
         publish(s);
         {
             std::lock_guard<std::mutex> g(lock);
@@ -842,7 +883,7 @@ struct Helix {
             if (b!=seeded) { runner=b; gap=0; revision=true; }
             b=seeded;
         } else {
-            if (!offer(s.epoch,b,s.pos+1,s.path,axled==3 && gap>=margin)) return;
+            if (!offer(s.epoch,b,s.pos+1,s.path,axled==3 && gap>=margin,&strand.last)) return;
             ++fresh_drafts;
             fresh_ms+=std::chrono::duration<double,std::milli>(Clock::now()-s.born).count();
         }
@@ -858,9 +899,9 @@ struct Helix {
         auto path=s.path;
         if (b>=first_text) {
             strand.chain(b,s.pos);
-            c=strand.pick(crown && !buys,other,cgap);
+            c=strand.pick(crown && !buys,other,cgap,s.draws.at(s.pos+2));
             lookup.push(path,b);
-            if (!offer(s.epoch,c,s.pos+2,path)) return;
+            if (!offer(s.epoch,c,s.pos+2,path,false,&strand.last)) return;
         }
         // Cover the alternate before extending to a third lane.
         if (buys && !early) side=offer_side(s,runner,false,axle::appraise(revision,gap));
@@ -869,15 +910,26 @@ struct Helix {
         }
         if (c>=first_text && !late(s)) {
             strand.chain(c,s.pos+1);
-            const int d=strand.pick(false,unused,none);
+            const int d=strand.pick(false,unused,none,s.draws.at(s.pos+3));
             lookup.push(path,c);
-            (void)offer(s.epoch,d,s.pos+3,path);
+            (void)offer(s.epoch,d,s.pos+3,path,false,&strand.last);
         }
         if (side && !late(s)) {
             strand.chain(runner,s.pos,true);
-            side->child=strand.pick(false,unused,none);
+            const int child=strand.pick(false,unused,none,s.draws.at(s.pos+2));
+            side->sprout=strand.last; // before child publishes it
+            side->child=child;
             ++children;
         }
+    }
+    // Project the GPU 0 MTP for the token at target, whose uniform s may
+    // carry. Only this worker uses the compact head while Helix is live.
+    int near_pick(int pos,int target,const Sketch& s) {
+        auto& head=*draft.draft_head;
+        struct Known { DraftHead& h; ~Known() { h.coupled=-1; } } known{head};
+        head.coupled=s.draws.at(target);
+        head.real_row=target==s.pos+1;
+        return draft.pick(pos);
     }
     // Hit: GPU 3 is busy with the next result, GPU 0 is not.
     void extend(const Sketch& s) {
@@ -904,7 +956,7 @@ struct Helix {
         if (chain.size()==2 && chain.front()>=first_text && lexical::competes(head.mini_ids,chain.front())) {
             ++checks;
             head.pair=true;
-            const int fresh=draft.pick(s.pos-1);
+            const int fresh=near_pick(s.pos-1,s.pos+1,s);
             head.pair=false;
             const bool revision=fresh!=chain.front();
             const int alt=revision ? fresh : head.runner;
@@ -937,8 +989,8 @@ struct Helix {
         }
         for (;;) {
             head.pair=false;
-            const int id=draft.pick(pos);
-            if (!offer(s.epoch,id,pos+1,path) || id<first_text) return;
+            const int id=near_pick(pos,pos+1,s);
+            if (!offer(s.epoch,id,pos+1,path,false,&head.ballot) || id<first_text) return;
             // A hit may have freed a slot since this extension took its snapshot.
             if (S>4 && pos+1>=s.pos+ahead) return;
             {
@@ -978,6 +1030,7 @@ struct Helix {
             c.offered=!lanes.empty() && lanes.front()->pos==pos;
             if (c.offered) c.proposed=lanes.front()->id;
             c.hit=c.offered && c.proposed==id;
+            if (c.offered) c.ballot=lanes.front()->ballot;
             if (spare && depth>0 && spare->pos==pos) {
                 if (spare->successor) ++ahead_live;
                 ++wing_draws;
@@ -1010,6 +1063,7 @@ struct Helix {
                         auto path=prefix;
                         lookup.push(path,id);
                         lanes.push_back(launch(child,pos+1,path));
+                        lanes.back()->ballot=side->sprout;
                         ++taken;
                     }
                 } else current=launch(id,pos,prefix);
@@ -1022,6 +1076,7 @@ struct Helix {
             static_assert(slots>6);
             std::copy_n(last,width,hidden+size_t(s.serial%slots)*width);
             s.lane=current; s.path=prefix;
+            s.draws=coming;
             lookup.push(s.path,id);
             Sketch copy;
             copy.pos=pos; copy.serial=serial;

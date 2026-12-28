@@ -267,11 +267,25 @@ void serve(Session& session) {
         const bool hints=cmd=="H" && session.stages[0]->graft;
         if ((cmd=="S" || hints) && prompt_ready && !session.tokens.empty() && int(session.tokens.size())<session.ctx) {
             double temp=1,p=1,min_p=0; int k=0; uint64_t seed,b,c;
+            // NEMO_D19_AXIS only: a .005 draw may name the seeds of the next
+            // positions after its own. Same contract as H: proposals only.
+            axis::Draws coming;
+            coming.first=int(session.tokens.size())+1;
+            auto foresee=[&] {
+                if (!axis::mode() || temp!=1 || p!=1 || k || min_p!=ColdHead::min_p) return false;
+                while (!end(in)) {
+                    uint64_t next;
+                    if (coming.count==axis::most || !number(in,next)) return false;
+                    coming.add(next);
+                }
+                return true;
+            };
             const bool valid=hints ? number(in,seed) && number(in,b) && number(in,c) && end(in)
                 : number(in,temp) && number(in,p) && number(in,k) && number(in,seed) &&
-                  (end(in) || (number(in,min_p) && end(in))) && min_p>=0 && min_p<=1 &&
+                  (end(in) || (number(in,min_p) && (end(in) || foresee()))) && min_p>=0 && min_p<=1 &&
                   std::isfinite(temp) && temp>=0 && p>0 && p<=1 && k>=0 && k<=vocab;
             if (valid) {
+                if (session.helix) session.helix->coming=coming; // always replaced, never carried over
                 if (session.split) session.split->anticipate=temp==1 && p==1 && !k && !min_p;
                 // Reply only after exact sampling. A split draw can already
                 // have reversible GPU work in flight when it becomes final.

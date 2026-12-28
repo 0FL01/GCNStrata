@@ -132,6 +132,8 @@ int Session::helix_open(int id,uint64_t seed,Reply reply,bool drawn) {
         exact=cold->certify(id,seed);
         if (exact<0) exact=sample(1,1,0,seed,ColdHead::min_p); // projects the full vocabulary
     } else ++h.entries;
+    // Price the original offer once, against the cold-certified token.
+    if (choice.ballot.known) h.tally[choice.ballot.fresh].add(choice.ballot,exact);
     if (exact!=id) {
         ++cold->rejected;
         ++h.rejected;

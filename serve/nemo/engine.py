@@ -355,7 +355,14 @@ class Engine:
             self.proc.kill()
             raise EngineError()
 
-    def sample(self, temperature, top_p, top_k, seed, min_p=DEFAULT_MIN_P, hints=None):
+    def sample(self, temperature, top_p, top_k, seed, min_p=DEFAULT_MIN_P, hints=None, ahead=()):
+        # ahead: one to four seeds of the next draws, in order, for an engine
+        # started with NEMO_D19_AXIS. Draft hints only; without that variable
+        # the engine rejects the longer command.
+        if ahead and (hints is not None or len(ahead) > 4 or
+                      not all(type(v) is int and 0 <= v < 2**64 for v in ahead) or
+                      (temperature, top_p, top_k, min_p) != (1, 1, 0, DEFAULT_MIN_P)):
+            raise ValueError('unsupported draft lookahead')
         command = f'S {temperature} {top_p} {top_k} {seed}'
         if hints is not None:
             if (temperature, top_p, top_k, min_p) != (1,1,0,0):
@@ -364,6 +371,8 @@ class Engine:
         else:
             # Always spell out the cutoff: legacy four-field S means unfiltered.
             command += f' {min_p}'
+            if ahead:
+                command += ' ' + ' '.join(map(str, ahead))
         mirror, self._mirror = self._mirror, None
         kind, token = self._exchange(command)
         if kind != 'T' or token >= 262144:

@@ -33,3 +33,14 @@ class ForecastTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 e.sample(t,p,k,27,m,(31,35))
         self.assertEqual(e.position,1)
+
+    def test_lookahead_wire(self):
+        e = Engine.__new__(Engine)
+        e._reset_prompt()
+        e._exchange = Mock(return_value=('T', 1234))
+        e.sample(1, 1, 0, 27, ahead=(31, 35, 39))
+        e._exchange.assert_called_once_with('S 1 1 0 27 0.005 31 35 39')
+        for args, kw in (((.6, 1, 0, 27), dict(ahead=(1,))), ((1, 1, 0, 27, 0), dict(ahead=(1,))),
+                         ((1, 1, 0, 27), dict(ahead=(-1,))), ((1, 1, 0, 27), dict(ahead=(1, 2, 3, 4, 5)))):
+            with self.assertRaises(ValueError):
+                e.sample(*args, **kw)

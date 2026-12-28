@@ -385,6 +385,12 @@ struct DraftHead {
     }
     float gap=0;
     bool pair=false;
+    // NEMO_D19_AXIS: the uniform of the position which the next compact pick
+    // proposes, negative when unknown. Set and cleared by Helix::near_pick.
+    double coupled=-1;
+    bool real_row=false;
+    axis::Ballot ballot;
+    top_detail::Best* receipts=nullptr; // pinned, behind best
     static constexpr int lexical=131072; // steady proposals score this many IDs
     static constexpr int parts=4;
     static constexpr int device[parts]={0,1,2,3};
@@ -494,8 +500,29 @@ struct DraftHead {
                 mini[h]={q,plane_detail::scale_tail(q,small,width/8),nullptr};
             }
         }
-        HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),width*4+2*parts*sizeof(*best),hipHostMallocPortable));
+        const size_t voted=axis::mode() ? 2*mini_receipt : 0;
+        HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),width*4+(2*parts+voted)*sizeof(*best),hipHostMallocPortable));
         best=reinterpret_cast<top_detail::Best*>(pinned+width);
+        if (voted) receipts=best+2*parts;
+    }
+    static constexpr int mini_receipt=small/topk_detail::tile*topk_detail::keep;
+    static_assert(small%(4*topk_detail::tile)==0 && mini_receipt<=65536/256+2); // fits picks
+    // The best rows of one compact shard, for argmax or for a vote. Its
+    // device is selected.
+    void receive(int h,bool vote) {
+        auto& p=part[3*h];
+        if (vote) {
+            topk_detail::shortlist<topk_detail::keep,false><<<small/(4*topk_detail::tile),256,0,p.stream>>>(p.scores,p.picks,h*small);
+            HIP_OK(hipGetLastError());
+            HIP_OK(hipMemcpyAsync(receipts+h*mini_receipt,p.picks,mini_receipt*sizeof(*best),hipMemcpyDeviceToHost,p.stream));
+            return;
+        }
+        top_detail::reduce<<<small/1024,256,0,p.stream>>>(p.scores,p.picks);
+        auto* out=p.picks+small/256;
+        if (pair) top_detail::finish_pair<small><<<1,64,0,p.stream>>>(p.scores,p.picks,out);
+        else top_detail::finish<small><<<1,64,0,p.stream>>>(p.picks,out);
+        HIP_OK(hipGetLastError());
+        HIP_OK(hipMemcpyAsync(best+2*h,out,(pair?2:1)*sizeof(*best),hipMemcpyDeviceToHost,p.stream));
     }
     ~DraftHead() {
         if (mini_calls && std::getenv("NEMO_CHAIN_TIMES")) std::cerr<<"d19 minicalls="<<mini_calls<<"\n";
@@ -533,21 +560,29 @@ struct DraftHead {
         const bool full=restart || (!helix_pick && foreign>0);
         if (compact) {
             if (full || mini_ids.empty()) throw std::runtime_error("mini eligibility");
+            const bool vote=coupled>=0 && receipts;
+            ballot=axis::Ballot();
             for (int h:{1,0}) {
                 HIP_OK(hipSetDevice(3*h));
                 auto& p=part[3*h];
                 if (h) move_rows(p.input,pinned,width,hipMemcpyHostToDevice,p.stream);
                 mini[h].run(h?p.input:hidden,p.scores,small,p.stream);
                 HIP_OK(hipGetLastError());
-                top_detail::reduce<<<small/1024,256,0,p.stream>>>(p.scores,p.picks);
-                auto* out=p.picks+small/256;
-                if (pair) top_detail::finish_pair<small><<<1,64,0,p.stream>>>(p.scores,p.picks,out);
-                else top_detail::finish<small><<<1,64,0,p.stream>>>(p.picks,out);
-                HIP_OK(hipGetLastError());
-                HIP_OK(hipMemcpyAsync(best+2*h,out,(pair?2:1)*sizeof(*best),hipMemcpyDeviceToHost,p.stream));
+                receive(h,vote);
             }
             for(int d:{3,0}) { HIP_OK(hipSetDevice(d)); HIP_OK(hipStreamSynchronize(part[d].stream)); }
             ++mini_calls;
+            if (vote) {
+                top_detail::Best items[2*mini_receipt];
+                const int n=axis::roster<topk_detail::keep>(receipts,2*mini_receipt,mini_ids.data(),items);
+                if (n>0) {
+                    ballot=axis::elect(items,n,coupled,real_row);
+                    return ballot.pick(runner,gap);
+                }
+                // A special tile. The scores are intact: reduce them as usual.
+                for (int h:{1,0}) { HIP_OK(hipSetDevice(3*h)); receive(h,false); }
+                for (int d:{3,0}) { HIP_OK(hipSetDevice(d)); HIP_OK(hipStreamSynchronize(part[d].stream)); }
+            }
             return nemo::lexical::merge<2>(best,small,mini_ids.data(),pair,runner,gap);
         }
         const int n=full ? count[0] : small;

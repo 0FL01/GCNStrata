@@ -350,6 +350,11 @@ struct Session : CommittedState, SpeculativeSlots {
             for (int i=0;i<8 && int(tokens.size())<ctx;++i) {
                 draft_head->foreign=0;
                 const uint64_t seed=4321+i;
+                if (helix && axis::mode()) { // also load the vote kernels
+                    helix->coming=axis::Draws();
+                    helix->coming.first=int(tokens.size())+1;
+                    for (int j=1;j<axis::most;++j) helix->coming.add(seed+j);
+                }
                 const int id=guess(1,1,0,seed,ColdHead::min_p);
                 if (id>=0) (void)decode_open(id,seed,[](int){});
                 else decode(sample(1,1,0,seed,ColdHead::min_p),true);
