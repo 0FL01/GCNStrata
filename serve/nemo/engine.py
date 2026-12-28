@@ -258,7 +258,7 @@ class Engine:
             self.proc.kill()
             raise EngineError()
 
-    def bind_space(self, space):
+    def namespace(self, space):
         if not isinstance(space, bytes) or len(space) != 32:
             raise EngineError()
         if self.profile != 'off':
@@ -269,6 +269,10 @@ class Engine:
             if self._lite:
                 domain += f':lite:{BRIDGE_SHA256}:{PREDICTOR_SHA256}'.encode('ascii')
             space = hashlib.sha256(domain + space).digest()
+        return space
+
+    def bind_space(self, space):
+        space = self.namespace(space)
         if self._space == space:
             return False
         self._replace_binding(b'N ' + space.hex().encode('ascii') + b'\n', 0)

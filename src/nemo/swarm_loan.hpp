@@ -16,7 +16,7 @@ private:
         lex_detail::View* full=nullptr;
         const uint32_t* original=nullptr;
         unsigned char* tail=nullptr;
-        void* backup=nullptr;
+        std::vector<char,PinnedAlloc<char>> backup;
         bool dirty=false;
 
         void locate(SplitHead& head,int d) {
@@ -61,8 +61,8 @@ public:
             for (int d:{1,2}) {
                 auto& b=bank[d-1];
                 HIP_OK(hipSetDevice(d));
-                HIP_OK(hipHostMalloc(&b.backup,saved_bytes,hipHostMallocPortable));
-                HIP_OK(hipMemcpy(b.backup,b.tail,saved_bytes,hipMemcpyDeviceToHost));
+                b.backup.resize(saved_bytes);
+                HIP_OK(hipMemcpy(b.backup.data(),b.tail,saved_bytes,hipMemcpyDeviceToHost));
                 b.dirty=true;
                 HIP_OK(hipMemcpy(b.tail,b.original,scales,hipMemcpyDeviceToDevice));
                 HIP_OK(hipDeviceSynchronize());
@@ -79,7 +79,7 @@ public:
         return reinterpret_cast<float*>(bank[device-1].tail+scales+i*cache_bytes);
     }
     ~SwarmLoan() noexcept {
-        if (!bank[0].backup && !bank[1].backup) return;
+        if (bank[0].backup.empty() && bank[1].backup.empty()) return;
         // A failed fence or restore must never return a damaged session to C1.
         int before;
         HIP_OK(hipGetDevice(&before));
@@ -91,11 +91,10 @@ public:
             auto& b=bank[d-1];
             HIP_OK(hipSetDevice(d));
             if (b.dirty) {
-                HIP_OK(hipMemcpy(b.tail,b.backup,saved_bytes,hipMemcpyHostToDevice));
+                HIP_OK(hipMemcpy(b.tail,b.backup.data(),saved_bytes,hipMemcpyHostToDevice));
                 HIP_OK(hipDeviceSynchronize());
                 b.full->scales=b.original;
             }
-            if (b.backup) HIP_OK(hipHostFree(b.backup));
         }
         HIP_OK(hipSetDevice(before));
     }

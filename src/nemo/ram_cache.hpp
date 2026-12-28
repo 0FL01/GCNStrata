@@ -179,6 +179,8 @@ struct RamCache {
         victims.resize(count);
         return true;
     }
+    // A swarm auxiliary owns packed host MTP rows, never device draft 0.
+    float* backing=nullptr;
     void transfer(Branch& b,int from,int end,bool load,bool serial=false) {
         if(from>=end) return;
         auto copy=[&](int d){
@@ -195,7 +197,13 @@ struct RamCache {
                     if(size_t n=rows.bytes(first,last)) {
                         auto gpu=rows.at(first);
                         auto cpu=p+rows.bytes(r.lo,first);
-                        if(load) { HIP_OK(hipMemcpy(gpu,cpu,n,hipMemcpyHostToDevice)); }
+                        if(backing && rows.shift) {
+                            const auto& kv=s.draft->layer.caches[0];
+                            auto* host=backing+(rows.row.ptr==kv.ptr?0:kv.count*(s.ctx-1))+
+                                       rows.index(first)*rows.row.count;
+                            if(load) std::memcpy(host,cpu,n);
+                            else std::memcpy(cpu,host,n);
+                        } else if(load) { HIP_OK(hipMemcpy(gpu,cpu,n,hipMemcpyHostToDevice)); }
                         else { HIP_OK(hipMemcpy(cpu,gpu,n,hipMemcpyDeviceToHost)); }
                     }
                     p+=rows.bytes(r.lo,r.hi);

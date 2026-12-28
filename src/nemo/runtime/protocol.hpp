@@ -93,7 +93,17 @@ void serve(Session& session) {
                 Tokens ids;
                 while(!end(in)) {Swarm::need(number(in,id) && id>=0 && id<vocab && ids.size()<8192);ids.push_back(id);}
                 swarm->append(j,ids);std::cout<<"OK"<<std::endl;
-            } else if(cmd=="WG") swarm->generate(in);
+            } else if((cmd=="WN" || cmd=="WC") && number(in,j)) swarm->prompt(j,ram,in,cmd=="WN");
+            else if(cmd=="WX" && number(in,j) && end(in)) {
+                Swarm::need(j>=0 && j<swarm->count);swarm->lane[j].pending.clear();
+                std::cout<<"OK"<<std::endl;
+            } else if(cmd=="WS") swarm->generate(in,&input);
+            else if(cmd=="WG") swarm->generate(in);
+            else if(cmd=="WL" && number(in,j) && end(in)) {
+                swarm->collapse(j,ram);swarm.reset();args_saved=false;
+                attempts=session.draft->attempts;accepted=session.draft->accepted;
+                std::cout<<"OK "<<session.tokens.size()<<std::endl;
+            }
             else if(cmd=="WD" && number(in,j) && end(in)) swarm->digest(j);
             else if(cmd=="WQ" && end(in)) {swarm->restore();swarm.reset();std::cout<<"OK"<<std::endl;}
             else throw std::runtime_error("bad swarm command");

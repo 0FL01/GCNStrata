@@ -53,9 +53,17 @@ class Server(ThreadingHTTPServer):
         self.jobs = {}
         self.total = 0
         self.latest = None
-        self.progress = None
+        self.swarm = getattr(engine, 'swarm', None)
+        capacity = 1 if self.swarm is None else self.swarm.capacity
+        if type(capacity) is not int or not 1 <= capacity <= MAX_JOBS:
+            raise ValueError('invalid session capacity')
+        if self.swarm is not None and engine.profile != 'off':
+            raise ValueError('swarm does not support steering')
+        self.active = [None] * capacity
+        self.last_prompt = [0] * capacity
         self.log_progress = None
         self.mutex = threading.Lock()
+        self.drained = threading.Condition(self.mutex)
         self.stopping = threading.Event()
         super().__init__(address, Handler)
 
@@ -69,32 +77,42 @@ class Server(ThreadingHTTPServer):
                 'api_key': bool(self.keys), 'images': self.vision is not None}
 
     @contextmanager
-    def slot(self, check, progress):
-        with self.engine.session(check) as engine:
+    def slot(self, check, progress, space, exclusive):
+        # The coordinator owns admission and the native pipe, including during
+        # exclusive Vision turns. Never race it via a direct engine.session().
+        session = (self.engine.session(check) if self.swarm is None else
+                   self.swarm.session(check, space, exclusive=exclusive))
+        with session as lane:
             with self.mutex:
-                self.progress = progress
+                index = self.active.index(None)
+                self.active[index] = progress
             try:
-                yield engine
+                yield lane
+                with self.mutex:
+                    self.last_prompt[index] = progress.prompt
             finally:
                 with self.mutex:
-                    self.progress = None
+                    self.active[index] = None
 
     def slots(self):
         if not self.health()['loaded']:
             return []
         with self.mutex:
-            size = self.progress.prompt if self.progress else None
-            return [{'id': 0, 'n_ctx': self.engine.ctx, 'is_processing': size is not None,
-                     'n_prompt_tokens': size if size is not None else (self.latest or {}).get('prompt_total', 0)}]
+            return [{'id': i, 'n_ctx': self.engine.ctx, 'is_processing': p is not None,
+                     'n_prompt_tokens': p.prompt if p else self.last_prompt[i]}
+                    for i, p in enumerate(self.active)]
 
     def metrics(self):
         # AgentOps counters only. No prompts, IDs, arguments or output text.
         with self.mutex:
             admitted = len(self.jobs) + self.preparing
-            running = int(self.engine.lock.locked())
+            active = [p.live for p in self.active if p]
+            running = len(active)
             live = {'state': 'busy' if admitted else 'idle', 'running': running, 'queued': admitted - running}
-            if self.progress:
-                live['progress'] = self.progress.live
+            if active:
+                live['progress'] = active[0]
+                if self.swarm is not None:
+                    live['lanes'] = active
             return {'engine': {'context': self.engine.ctx, **self.engine.identity}, 'totals': {'requests': self.total},
                     'live': live,
                     'requests': [self.latest] if self.latest else []}
@@ -130,7 +148,13 @@ class Server(ThreadingHTTPServer):
                     conn.shutdown(socket.SHUT_RD)
         # Let normal cancellation drain first. Don't wait a full IPC deadline
         # on intentional shutdown; service_actions is no longer running here.
-        if self.engine.lock.acquire(timeout=2):
+        if self.swarm is not None:
+            # The pipe lock can be free between two steps of an active lane.
+            with self.drained:
+                drained = self.drained.wait_for(lambda: not self.jobs, timeout=2)
+            if not drained:
+                self.engine.proc.kill()
+        elif self.engine.lock.acquire(timeout=2):
             self.engine.lock.release()
         else:
             self.engine.proc.kill()
@@ -262,7 +286,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not self.server.health()['loaded']:
                     self.error(503, 'the engine is not running')
                     return
-                self.reply({'total_slots': 1, 'model_alias': self.server.model, 'modalities': {'vision': self.server.vision is not None},
+                self.reply({'total_slots': len(self.server.active), 'model_alias': self.server.model,
+                            'modalities': {'vision': self.server.vision is not None},
                             'default_generation_settings': {'n_ctx': self.server.engine.ctx,
                                                             'params': {**self.server.sampling_defaults, 'n_predict': -1}}})
             elif path == '/metrics':
@@ -362,8 +387,10 @@ class Handler(BaseHTTPRequestHandler):
         else:
             progress.end('DONE', f'finish={finish}')
         finally:
-            with self.server.mutex:
+            with self.server.drained:
                 del self.server.jobs[self.job_id]
+                if not self.server.jobs:
+                    self.server.drained.notify_all()
 
     @contextmanager
     def keepalive(self):
@@ -440,19 +467,24 @@ class Handler(BaseHTTPRequestHandler):
             self.streaming = True
             emit({'role': 'assistant'})
         queued_at = time.monotonic()
-        with self.keepalive(), self.server.slot(self.check, progress) as engine:
-            # Snapshot under the engine lock, never the status mutex. Rebase
-            # every request so cancelled sessions cannot pollute the next one.
+        exclusive = bool(self.images) or (temp, top_p, top_k, min_p) != (1, 1, 0, .005)
+        with self.keepalive(), self.server.slot(self.check, progress, self.space, exclusive) as engine:
+            # Snapshot only this lane. Process-wide deltas would include other
+            # requests, including cancelled ones.
             before = engine.engram_stats()
             progress.start(queued_at)
             started = time.monotonic()
             # A single credential is already partitioned by process lifetime.
             # Never silently downgrade multi-key engines to an unscoped pipe.
-            if len(self.server.keys) > 1 or engine.ram_enabled:
+            if self.server.swarm is not None:
+                # The coordinator already bound this credential's namespace.
+                if self.images and len(self.server.keys) > 1:
+                    self.server.vision.clear()
+            elif len(self.server.keys) > 1 or engine.ram_enabled:
                 if engine.bind_space(self.space) and self.server.vision:
                     self.server.vision.clear()
             visual = hits = ms = 0
-            if self.server.vision:
+            if self.server.vision and (self.server.swarm is None or self.images):
                 visual, hits, ms = self.server.vision.bind(engine, self.images, self.check)
             previous = engine.position
             reused = engine.prefill(ids, self.check, progress.more)

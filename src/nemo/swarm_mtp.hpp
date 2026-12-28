@@ -5,7 +5,9 @@ struct SwarmMtp {
     static constexpr size_t kv=dsa_detail::kv_stride, ix=dsa_detail::index_stride;
     Lookahead& draft;
     const int capacity;
-    std::vector<float,PinnedAlloc<float>> host;
+    // Do not register/touch 610 MiB at admission for a small request.
+    std::unique_ptr<float[]> host;
+    std::vector<float,PinnedAlloc<float>> bounce;
     float* tile=nullptr;
     int rows=0;
 
@@ -13,7 +15,8 @@ struct SwarmMtp {
         draft(s.draft && !trace ? *s.draft : throw std::runtime_error("swarm requires non-trace MTP")),
         capacity(s.ctx-1) {
         draft.owner.select();
-        host.resize(capacity*(kv+ix));
+        host.reset(new float[capacity*(kv+ix)]);
+        bounce.resize(tile_rows*(kv+ix));
         HIP_OK(hipMalloc(&tile,tile_rows*(kv+ix)*sizeof(float)));
     }
     SwarmMtp(const SwarmMtp&)=delete;
@@ -69,8 +72,17 @@ private:
             HIP_OK(hipMemcpyAsync(upload?gpu:ram,upload?ram:gpu,n*stride*sizeof(float),
                                   upload?hipMemcpyHostToDevice:hipMemcpyDeviceToHost,draft.stream));
         };
-        copy(device.cache,host.data(),kv);
-        copy(device.index,host.data()+capacity*kv,ix);
-        HIP_OK(hipStreamSynchronize(draft.stream));
+        auto* index=host.get()+capacity*kv;
+        if(!upload && n<=tile_rows) {
+            HIP_OK(hipMemcpyAsync(bounce.data(),device.cache,n*kv*4,hipMemcpyDeviceToHost,draft.stream));
+            HIP_OK(hipMemcpyAsync(bounce.data()+n*kv,device.index,n*ix*4,hipMemcpyDeviceToHost,draft.stream));
+            HIP_OK(hipStreamSynchronize(draft.stream));
+            std::copy_n(bounce.data(),n*kv,host.get()+pos*kv);
+            std::copy_n(bounce.data()+n*kv,n*ix,index+pos*ix);
+        } else {
+            copy(device.cache,host.get(),kv);
+            copy(device.index,index,ix);
+            HIP_OK(hipStreamSynchronize(draft.stream));
+        }
     }
 };

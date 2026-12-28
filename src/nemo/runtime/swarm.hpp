@@ -31,7 +31,12 @@ struct Swarm {
         std::vector<Binding> view[4];
         Tokens ids;
         std::vector<float> logits=std::vector<float>(vocab);
-        std::array<float,width> hidden;
+        std::array<float,width> hidden{};
+        std::deque<Checkpoint> snapshots;
+        std::string space;
+        Tokens pending;
+        int prompt=0, reuse=0;
+        bool ready=false;
         std::unique_ptr<SwarmMtp> mtp;
         engram::Context suffix{};
         void bind(int d) const { for (auto& b:view[d]) b.apply(); }
@@ -115,6 +120,78 @@ struct Swarm {
         std::copy_n(s.previous,width,l.hidden.data());
         install(0);
     }
+    // Exclusive PP, parking and handoff: only here can a secondary borrow
+    // Session metadata, and never its checkpoints or its MTP backing.
+    void swap_meta(int j,RamCache& ram) {
+        if(!j) return;
+        auto& l=lane[j];
+        s.snapshots.swap(l.snapshots);
+        ram.space.swap(l.space);
+        std::swap(ram.completed,l.prompt);
+        ram.backing=ram.backing ? nullptr : l.mtp->host.get();
+    }
+    void prompt(int j,RamCache& ram,std::istringstream& in,bool begin) {
+        need(j>=0 && j<count && ram.limit);
+        auto& l=lane[j];
+        install(j);swap_meta(j,ram);
+        s.anchors.clear();s.early_anchor=0;
+        if(begin) {
+            std::string space;int id;
+            need(l.pending.empty() && bool(in>>space) && snapshot::digest(space));
+            while(!end(in)) {
+                need(number(in,id) && id>=0 && id<vocab && l.pending.size()<size_t(s.ctx));
+                l.pending.push_back(id);
+            }
+            need(!l.pending.empty());
+            if(space!=ram.space) {ram.transition();ram.space=space;}
+            l.reuse=ram.begin(l.pending);ram.completed=0;l.ready=false;
+            if(j) l.mtp->rows=std::max(0,l.reuse-1);
+        }
+        need(!l.pending.empty() && end(in));
+        const int pos=int(s.tokens.size());
+        // Never start Zenith's lead on another lane's GDP bank.
+        if(int(l.pending.size())>pos) {
+            if(j) s.redirect=[&l](const float* h,const int* ids,int start,int n){l.mtp->append(h,ids,start,n);};
+            s.forward(l.pending.data()+pos,std::min(2048,int(l.pending.size())-pos));
+            s.redirect={};
+            if(s.device_winner>=0) s.materialize();
+        }
+        l.ids=s.tokens;l.logits=s.scores;l.suffix=s.committed_suffix();
+        std::copy_n(s.previous,width,l.hidden.data());
+        l.ready=l.ids.size()==l.pending.size();
+        if(l.ready || !(l.ids.size()%16384)) s.save();
+        if(l.ready) {l.pending.clear();ram.completed=int(l.ids.size());}
+        swap_meta(j,ram);install(0);
+        std::cout<<(l.ready?"OK ":"MORE ")<<(l.ready?l.reuse:l.ids.size())<<std::endl;
+    }
+    void collapse(int keep,RamCache& ram) {
+        need(keep>=0 && keep<count && !lane[keep].ids.empty() && lane[keep].pending.empty());
+        for(int j=0;j<count;++j) if(j!=keep && !lane[j].ids.empty()) {
+            install(j);swap_meta(j,ram);
+            if(lane[j].pending.empty()) ram.park({});
+            swap_meta(j,ram);
+        }
+        if(keep) {
+            auto& from=lane[keep];
+            for(int d=0;d<4;++d) {
+                auto& stage=*s.stages[d];stage.select();
+                for(size_t i=0;i<from.view[d].size();++i) {
+                    auto a=lane[0].view[d][i],b=from.view[d][i];
+                    auto& spans=b.b->gdp?b.b->l.states:b.b->l.caches;
+                    size_t rows=b.b->gdp?1:from.ids.size();
+                    HIP_OK(hipMemcpyAsync(a.a,b.a,rows*spans[0].count*4,hipMemcpyDeviceToDevice,stage.stream));
+                    HIP_OK(hipMemcpyAsync(a.z,b.z,rows*spans[1].count*4,hipMemcpyDeviceToDevice,stage.stream));
+                }
+                HIP_OK(hipStreamSynchronize(stage.stream));
+            }
+            from.mtp->upload(int(from.ids.size()));
+            swap_meta(keep,ram);ram.backing=nullptr;
+            lane[0].ids.swap(from.ids);lane[0].logits.swap(from.logits);
+            lane[0].hidden=from.hidden;lane[0].suffix=from.suffix;
+            s.draft->reset_policy();s.anchors.clear();s.early_anchor=0;
+        }
+        restore();
+    }
     void restore() {
         install(0);s.discard();
         s.committed().reset_copy_index();s.committed().lexical_window();
@@ -127,13 +204,13 @@ struct Swarm {
         std::string target=s.state_digest();
         auto* m=lane[j].mtp.get();
         if(m) need(size_t(m->rows+1)==s.tokens.size());
-        std::string draft=s.state_digest(true,m?m->host.data():nullptr);
+        std::string draft=s.state_digest(true,m?m->host.get():nullptr);
         install(0);
         std::cout<<target<<' '<<draft<<std::endl;
     }
     // Each draw binds only to its own row. Overlap the next lane's S0
     // with this S1, not two tokens at two positions of the same GDP state.
-    void generate(std::istringstream& in) {
+    void generate(std::istringstream& in,CommandInput* stream=nullptr) {
         struct Row {int j,pos,id; uint64_t next; bool last; double start[4]{},stop[4]{},finish=0;};
         std::vector<Row> work;
         std::vector<uint64_t> seeds[3];
@@ -142,7 +219,8 @@ struct Swarm {
             int n;
             need(number(in,n) && n>=0 && n<=4096 && (!n || !lane[j].ids.empty()) && lane[j].ids.size()+n<=size_t(s.ctx));
             seeds[j].resize(n);
-            for(auto& x:seeds[j]) need(number(in,x));
+            if(stream) {need(n<=32);if(n) need(number(in,seeds[j][0]));}
+            else for(auto& x:seeds[j]) need(number(in,x));
             longest=std::max(longest,n);
         }
         need(end(in) && longest);
@@ -174,6 +252,11 @@ struct Swarm {
                     auto edge=[&](int p){return s.pinned+(size_t(p)*s.batch+j)*wide;};
                     float* out=s.previous+width*(j+1);
                     if(!d) row.id=next[j];
+                    if(row.id<0) {
+                        // A cancelled or completed peer issues no later work.
+                        {std::lock_guard<std::mutex> g(lock); done[d]=k+1; if(d==3) ++completed[j];}
+                        changed.notify_all();continue;
+                    }
                     stage.step(&row.id,row.pos,1,d?edge(d-1):nullptr,d==3?out:edge(d),true,0,nullptr,d?nullptr:&l.suffix);
                     row.stop[d]=us();
                     if(!d) {
@@ -184,6 +267,16 @@ struct Swarm {
                         std::copy_n(out,width,l.hidden.data());
                         auto* host=reinterpret_cast<top_detail::Best*>(s.cdf_host);
                         s.split->project_host(out,host);
+                        if(stream) {
+                            std::cout<<"T "<<j<<' '<<row.id<<std::endl;
+                            std::string reply;
+                            need(stream->line(reply,[]{}));
+                            if(reply=="-") row.last=true;
+                            else {
+                                std::istringstream ack(reply);
+                                need(!row.last && number(ack,row.next) && end(ack));
+                            }
+                        }
                         int id=-1;
                         if(!row.last && s.split->ranked)
                             id=topk_detail::sample(s.split->shards(),host,l.logits,1,1,0,row.next,.005,true);
@@ -207,13 +300,16 @@ struct Swarm {
         for(auto& t:threads)t.join();
         if(error) std::rethrow_exception(error);
         double elapsed=us();
-        std::cout<<"W "<<long(elapsed);
+        if(!stream) std::cout<<"W "<<long(elapsed);
         for(auto& r:work) {
+            if(r.id<0) continue;
             lane[r.j].ids.push_back(r.id);
+            if(stream) continue;
             std::cout<<' '<<r.id<<' '<<long(r.finish);
             for(int d=0;d<4;++d) std::cout<<' '<<long(r.start[d])<<' '<<long(r.stop[d]);
         }
         install(0);
+        if(stream) std::cout<<"OK";
         std::cout<<std::endl;
     }
 };
