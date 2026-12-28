@@ -4,6 +4,7 @@
 #include <sys/prctl.h>
 #include "../graph.hpp"
 #include "semantic_copy.hpp"
+#include "cascade.hpp"
 #include <fstream>
 namespace nemo {
 #include "../pinned_alloc.hpp"
@@ -176,9 +177,10 @@ struct Session : CommittedState, SpeculativeSlots {
     ~Session() {
         // Unwinding a failed draw can bypass stop(). Worker counters are
         // deliberately non-atomic and may only be inspected after join.
-        if (helix && time_chain) {
+        if (helix && (time_chain || helix->cascade)) {
             helix->join();
-            helix->report();
+            if (time_chain) helix->report();
+            if (helix->cascade) helix->cascade->report();
         }
         helix.reset(); // joins its threads while every stream still exists
         // An engine error can unwind with copies and kernels still queued.

@@ -123,7 +123,7 @@ int Session::helix_open(int id,uint64_t seed,Reply reply,bool drawn) {
         resolve(pos,false,false); // ordinary Pipe3 lanes end here
         h.begin(pos);
     }
-    auto choice=h.choose(id,pos,prefix,previous);
+    auto choice=h.choose(id,pos,prefix,previous,tokens);
     auto surface=[&] { if (h.failed) helix_land(); }; // throws the first worker error
     surface();
     const int proposed=entering ? before : choice.proposed;
@@ -132,6 +132,9 @@ int Session::helix_open(int id,uint64_t seed,Reply reply,bool drawn) {
         exact=cold->certify(id,seed);
         if (exact<0) exact=sample(1,1,0,seed,ColdHead::min_p); // projects the full vocabulary
     } else ++h.entries;
+    // Resolve the original offer once, against the certificate even when a
+    // redraw kills that lane or leaves Helix. Never learn from a provisional ID.
+    if (h.cascade) h.cascade->resolve(choice.trial,choice.proposed,exact);
     if (exact!=id) {
         ++cold->rejected;
         ++h.rejected;
@@ -143,7 +146,7 @@ int Session::helix_open(int id,uint64_t seed,Reply reply,bool drawn) {
             return exact;
         }
         // Same committed prefix, same hidden row: replace the lane in place.
-        choice=h.choose(exact,pos,prefix,previous);
+        choice=h.choose(exact,pos,prefix,previous,tokens);
         surface();
     }
     h.certify();

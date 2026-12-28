@@ -163,6 +163,7 @@ struct Helix {
     std::array<long,2> ballots{};
     struct Lane {
         const int id,pos,slot;
+        Cascade::Trial trial; // published under lock; diagnostics only
         const engram::Context path;  // before id, as Stage::step consumes it
         std::atomic<int> issued{0};  // stages whose completion event is recorded
         std::atomic<int> child{-1};  // alternate only: the draft that follows it
@@ -181,13 +182,15 @@ struct Helix {
     enum class Task { Fresh, Extend, Pull };
     struct Sketch {
         Task task=Task::Pull;
+        std::shared_ptr<Cascade::Window> window; // private to Fresh after submission
         int id=-1,pos=0;
         long epoch=0,serial=0;
         Clock::time_point born;
         Ref lane;
         engram::Context path{};
     };
-    struct Choice { bool offered=false, hit=false, side=false; int proposed=-1; };
+    struct Choice { bool offered=false, hit=false, side=false; int proposed=-1; Cascade::Trial trial; };
+    std::unique_ptr<Cascade> cascade;
 
     Stages& stages;
     Lookahead& draft;
@@ -266,6 +269,10 @@ struct Helix {
     Helix(Model& model,int limit,Stages& all,const SplitHead& split,const DraftHead& head,Lookahead& lookahead,
           const Baton& baton): stages(all),draft(lookahead),lookup(*all[0]->graft),
           strand(model,limit,*all[3],split,head),capacity(limit) {
+        if (Cascade::enabled()) {
+            cascade=std::make_unique<Cascade>();
+            cascade->init(model.pieces);
+        }
         for (auto& t:tag) t=-1;
         // Edges and rows are read by another GPU behind an event.
         HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&edges),slots*(3*size_t(wide)+width)*sizeof(float),
@@ -339,6 +346,10 @@ struct Helix {
                  <<helix_seeds<<children<<helix_seeded<<taken<<helix_resumed<<entries<<" retired_take="<<retired_take[0]<<std::endl;
     }
     void reset_counts() {
+        if (cascade) {
+            cascade->by_rule={}; cascade->by_level={};
+            cascade->starts=cascade->early=cascade->recovered=0;
+        }
         checks=revisions=runners=wing_draws=wing_issued=wing_taken=0;
         ballot_ms.fill(0); ballots.fill(0);
         count.fill(0); price.fill(0); depths.fill(0); depth_price.fill(0);
@@ -642,10 +653,13 @@ struct Helix {
         publish(s);
         {
             std::lock_guard<std::mutex> g(lock);
-            if (s.epoch==epoch && !lanes.empty() && lanes.front()->pos==s.pos+1) seeded=lanes.front()->id;
+            if (s.epoch==epoch && !lanes.empty() && lanes.front()->pos==s.pos+1) {
+                seeded=lanes.front()->id;
+                if (lanes.front()->trial.rule) lanes.front()->trial.mtp=b;
+            }
         }
         if (seeded>=0) {
-            // A recovered alternate brought its own child. Keep that lane; if
+            // A recovered alternate or Cascade supplied B. Keep that lane; if
             // the real hidden row disagrees, its draft is the best alternate.
             if (b!=seeded) { runner=b; gap=0; }
             b=seeded;
@@ -654,23 +668,44 @@ struct Helix {
             ++fresh_drafts;
             fresh_ms+=std::chrono::duration<double,std::milli>(Clock::now()-s.born).count();
         }
+        // Conditional receipts: compare against the real MTP on the SAME
+        // parents, not a fictional chain after a changed B. Charge all picks.
+        auto child=[&](int parent,int level,engram::Context& path) {
+            const int pos=s.pos+level+1;
+            strand.chain(parent,pos-2);
+            Cascade::Pick hint;
+            if (s.window) {
+                s.window->ids.push_back(parent);
+                hint=cascade->predict(*s.window,lookup.model.pieces);
+            }
+            // On support, enqueue behind the parent without waiting for
+            // projection. Still fence the chain embedding on a killed offer.
+            if (hint.rule) {
+                lookup.push(path,parent);
+                bool issued=offer(s.epoch,hint.id,pos,path);
+                int mtp=strand.pick(false,unused,none);
+                std::lock_guard<std::mutex> g(lock);
+                if (!issued || s.epoch!=epoch) return -1;
+                // Fresh is the sole producer until proposal() drains it.
+                lanes.back()->trial={hint.rule,mtp,level};
+                return hint.id;
+            }
+            int mtp=strand.pick(false,unused,none);
+            lookup.push(path,parent);
+            return offer(s.epoch,mtp,pos,path) ? mtp : -1;
+        };
         const bool buys=runner>=first_text && gap<margin;
         Ref side;
         int c=-1;
         auto path=s.path;
         if (b>=first_text) {
-            strand.chain(b,s.pos);
-            c=strand.pick(false,unused,none);
-            lookup.push(path,b);
-            if (!offer(s.epoch,c,s.pos+2,path)) return;
+            c=child(b,1,path);
+            if (c<0) return;
         }
         // Cover the alternate before extending to a third lane.
         if (buys) side=offer_side(s,runner);
         if (c>=first_text && !late(s)) {
-            strand.chain(c,s.pos+1);
-            const int d=strand.pick(false,unused,none);
-            lookup.push(path,c);
-            (void)offer(s.epoch,d,s.pos+3,path);
+            (void)child(c,2,path);
         }
         if (side && !late(s)) {
             strand.chain(runner,s.pos,true);
@@ -753,7 +788,7 @@ struct Helix {
     // The drawn token is the oldest lane, the alternate, or new. Nothing is
     // committed here. A rejected draw calls again at the same position with
     // the exact token: the wrong one, still uncommitted, dies with its lanes.
-    Choice choose(int id,int pos,const engram::Context& prefix,const float* last) {
+    Choice choose(int id,int pos,const engram::Context& prefix,const float* last,const Tokens& history) {
         Choice c;
         {
             std::unique_lock<std::mutex> g(lock);
@@ -763,7 +798,10 @@ struct Helix {
             closing=false;
             crossed+=pos>=80000;
             c.offered=!lanes.empty() && lanes.front()->pos==pos;
-            if (c.offered) c.proposed=lanes.front()->id;
+            if (c.offered) {
+                c.proposed=lanes.front()->id;
+                c.trial=lanes.front()->trial;
+            }
             c.hit=c.offered && c.proposed==id;
             if (spare && depth>0 && spare->pos==pos) {
                 ++wing_draws;
@@ -812,6 +850,22 @@ struct Helix {
             copy.pos=pos; copy.serial=serial;
             s.task=c.hit ? Task::Extend : Task::Fresh;
             if (c.hit) { ++extending; ++rowing; }
+            else if (cascade) {
+                ++cascade->starts;
+                s.window=std::make_shared<Cascade::Window>(history,id);
+                // No new slot: substitute for Fresh's B, never stack a
+                // second B over a recovered child. Even a rejected draw
+                // follows the usual epoch/Flush and shifted-row protocol.
+                if (lanes.empty()) {
+                    auto hint=cascade->predict(*s.window,lookup.model.pieces);
+                    if (hint.rule) {
+                        lanes.push_back(launch(hint.id,pos+1,s.path));
+                        lanes.front()->trial.rule=hint.rule;
+                        ++cascade->early;
+                        cascade->recovered+=c.side;
+                    }
+                }
+            }
             sketches[c.hit ? near_draft : far_draft].push_back(s);
             sketches[c.hit ? far_draft : near_draft].push_back(copy);
         }
