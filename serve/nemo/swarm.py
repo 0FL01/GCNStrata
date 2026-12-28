@@ -147,6 +147,74 @@ class Coordinator:
         self.slot[1:] = [None,None]
         self.multi = False
 
+    def _cancel_prompt(self,l,exc):
+        if l in self.slot:
+            j=self.slot.index(l)
+            require(self._line(f'WX {j}')=='OK')
+            self.slot[j]=None
+        l.complete(exc=exc)
+
+    def _cold_peers(self,primary):
+        # Only at the initial P fence, never after a draw or on a warm
+        # primary. No batching timer: collect arrivals during real C1 work.
+        with self.cv:
+            peers=[l for l in self.clients if l is not primary and l.call and l.call[0]=='P']
+        if len(peers)!=2:
+            return
+        sizes=[len(l.call[1][0]) for l in [primary,*peers]]
+        # At most one checkpoint interval, with similar TTFT budgets. A
+        # short request or a context rebuild belongs on the fair path.
+        if min(sizes)<2048 or max(sizes)>min(16384,2*min(sizes)):
+            return
+        for l in peers:
+            try:
+                l.call[1][1]()
+            except (Cancelled,OSError) as exc:
+                self._cancel_prompt(l,exc)
+                return
+        require(self._line('W 3')=='OK')
+        self.multi=3
+        primary.baseline=None
+        with self.cv:
+            self.epochs+=1
+        cold=True
+        for j,l in enumerate(peers,1):
+            ids=l.call[1][0]
+            tag,n=self._line(f'WB {j} {l.domain.hex()} '+' '.join(map(str,ids))).split()
+            require(tag=='BASE' and n.isdigit() and int(n)<=len(ids))
+            self.slot[j]=l
+            cold &= int(n)==0
+        # A donor, cancellation or shorter peer returns all unfinished
+        # prompts to WC. Never run another bulk wave once anyone can draw.
+        # Limit the primary's extra TTFT to two C1-sized advances.
+        for _ in range(2):
+            if not cold or any(l.ready for l in peers):
+                return
+            primary.call[1][1]()
+            for l in peers:
+                try:
+                    l.call[1][1]()
+                except (Cancelled,OSError) as exc:
+                    self._cancel_prompt(l,exc)
+                    return
+            tag,*counts=self._line('WF').split()
+            require(tag=='PAIR' and len(counts)==2)
+            for l,n in zip(peers,counts):
+                require(n.isdigit() and l.position<int(n)<=len(l.call[1][0]))
+            for l,n in zip(peers,counts):
+                ids,check,progress=l.call[1]
+                l.position=int(n)
+                try:
+                    check()
+                    if l.position==len(ids):
+                        l.ready=True
+                        l.complete(0)
+                    elif progress:
+                        progress(l.position)
+                except (Cancelled,OSError) as exc:
+                    self._cancel_prompt(l,exc)
+                    cold=False
+
     def _prompt(self,l):
         ids,check,progress = l.call[1]
         e=self.e
@@ -160,6 +228,8 @@ class Coordinator:
             reused=e.prefill(ids,check,progress)
             self.slot[0]=l
             l.ram_stats=e.ram_stats
+            if not reused and len(ids)>=2048:
+                self._cold_peers(l)
         else:
             if not self.multi:
                 require(self._line('W 2')=='OK')
@@ -311,11 +381,7 @@ class Coordinator:
                         try:
                             self._prompt(l)
                         except (Cancelled,OSError) as exc:
-                            if l in self.slot:
-                                j=self.slot.index(l)
-                                require(self._line(f'WX {j}')=='OK')
-                                self.slot[j]=None
-                            l.complete(exc=exc)
+                            self._cancel_prompt(l,exc)
                     # A departure can leave just a parked prompt. Promote it
                     # only after the final WC, before its first solo draw.
                     if self.multi and len(self.clients)==1 and any(

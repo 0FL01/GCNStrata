@@ -22,6 +22,9 @@ class Pipe:
         self.rows = {}
         self.bad_fence = False
         self.splits = 0
+        self.donor = {}
+        self.spaces = {}
+        self.cursor = {}
         self.more = {}
         self.args_token = None
         self.queue = []
@@ -56,6 +59,18 @@ class Pipe:
         self.ops.append(command)
         if command in ('W','W3','WX'):
             return 'OK\n'
+        if command == 'WB':
+            i = int(args[0])
+            self.spaces[i] = bytes.fromhex(args[1])
+            self.rows[i] = list(map(int,args[2:]))
+            self.more[i] = 0
+            self.cursor[i] = self.donor.get(i,0)
+            return f'BASE {self.cursor[i]}\n'
+        if command == 'WF':
+            for i in (1,2):
+                assert not self.donor.get(i)
+                self.cursor[i] = min(self.cursor[i]+4096,len(self.rows[i]))
+            return f'PAIR {self.cursor[1]} {self.cursor[2]}\n'
         if command == 'WN':
             i = int(args[0]); self.rows[i] = list(map(int,args[2:]))
             self.more[i] = self.splits
@@ -64,7 +79,7 @@ class Pipe:
             if self.more[i]:
                 self.more[i] -= 1
                 return f'MORE {len(self.rows[i])-self.more[i]-1}\n'
-            return 'OK 0\n'
+            return f'OK {self.donor.get(i,0)}\n'
         if command == 'WL':
             if self.bad_fence:
                 return 'ERR\n'
@@ -93,6 +108,62 @@ class SwarmPipe(unittest.TestCase):
     def setUp(self):
         self.e = Pipe()
         self.co = Coordinator(self.e)
+
+    def cohort(self, cancel=None, lengths=(8192,8192,8192)):
+        # Submit both siblings *during* the first P, not before admission.
+        entered = threading.Event()
+        original = self.e.prefill
+        def prefill(*args):
+            entered.set()
+            with self.co.cv:
+                self.assertTrue(self.co.cv.wait_for(lambda: b.call and c.call,4))
+            return original(*args)
+        seen = [[],[],[]]
+        def run(j,lane):
+            def progress(n):
+                seen[j].append(n)
+                if j==cancel:
+                    raise Cancelled()
+            return lane.prefill([10+j]*lengths[j],lambda: None,progress)
+        with patch.object(self.e,'prefill',prefill), ThreadPoolExecutor(3) as pool, \
+                self.co.session(lambda: None,b'a'*32) as a, self.co.session(lambda: None,b'b'*32) as b, \
+                self.co.session(lambda: None,b'c'*32) as c:
+            fs=[pool.submit(run,0,a)]
+            self.assertTrue(entered.wait(4))
+            fs.extend([pool.submit(run,1,b),pool.submit(run,2,c)])
+            for j,f in enumerate(fs):
+                if j==cancel:
+                    self.assertIsInstance(f.exception(4),Cancelled)
+                else:
+                    self.assertEqual(f.result(4),self.e.donor.get(j,0))
+                    self.assertEqual(self.e.rows[j],[10+j]*lengths[j])
+            self.assertEqual(c.sample(1.,1.,0,123,.005),123)
+        self.co.close()
+        return seen
+
+    def test_joint_cold_arrivals(self):
+        self.assertEqual(self.cohort(),[[],[4096],[4096]])
+        self.assertEqual(self.e.spaces,{1:b'b'*32,2:b'c'*32})
+        self.assertEqual(self.e.ops[:6],['W','WB','WB','WF','WF','WS'])
+
+    def test_donors_resume_without_cold_replay(self):
+        self.e.donor={1:8192,2:3072}
+        self.cohort()
+        self.assertEqual(self.e.ops[:5],['W','WB','WB','WC','WC'])
+        self.assertNotIn('WF',self.e.ops)
+
+    def test_cancel_one_wave_survivor_resumes(self):
+        self.assertEqual(self.cohort(cancel=1),[[],[4096],[4096]])
+        self.assertEqual(self.e.ops[3:7],['WF','WX','WC','WS'])
+
+    def test_shorter_peer_ends_group(self):
+        self.assertEqual(self.cohort(lengths=(6144,4096,8192)),[[],[],[4096]])
+        self.assertEqual(self.e.ops[3:6],['WF','WC','WS'])
+
+    def test_unbalanced_prompts_use_fair_path(self):
+        self.cohort(lengths=(8192,8192,32768))
+        self.assertNotIn('WB',self.e.ops)
+        self.assertEqual(self.e.ops.count('WN'),2)
 
     def test_promote_and_reenter(self):
         # Park a parent, then two children. Drain the parent and the older

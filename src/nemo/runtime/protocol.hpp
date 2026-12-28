@@ -131,6 +131,8 @@ void serve(Session& session) {
                 while(!end(in)) {Swarm::need(number(in,id) && id>=0 && id<vocab && ids.size()<8192);ids.push_back(id);}
                 swarm->append(j,ids);std::cout<<"OK"<<std::endl;
             } else if((cmd=="WN" || cmd=="WC") && number(in,j)) swarm->prompt(j,ram,in,cmd=="WN");
+            else if(cmd=="WB" && number(in,j)) swarm->wave_begin(j,ram,in);
+            else if(cmd=="WF" && end(in)) swarm->wave_pair();
             else if(cmd=="WX" && number(in,j) && end(in)) {
                 swarm->cancel_prompt(j,ram);
                 std::cout<<"OK"<<std::endl;

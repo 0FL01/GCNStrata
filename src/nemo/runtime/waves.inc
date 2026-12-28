@@ -2,19 +2,12 @@
 // The caller supplies lane spaces (primary == ram.space) and sets ram.completed
 // on return. Discard W's bootstrap prompt; never import a donor or a PP lead.
 void waves(const Tokens inputs[3]) {
-    auto* graft=s.stages[0]->graft.get();
-    need(graft && !s.lead && !s.helix->live && !s.redirect);
-    struct Tile { int j,pos,n; bool last; };
-    std::vector<Tile> work;
-    int longest=0;
     for(int j=0;j<count;++j) {
         auto& l=lane[j];
         need(l.pending.empty() && (!j || (l.ids.empty() && !l.mtp->rows)));
         need(!inputs[j].empty() && inputs[j].size()<=size_t(s.ctx));
         for(int id:inputs[j]) need(id>=0 && id<vocab);
-        longest=std::max(longest,int(inputs[j].size()));
     }
-    const auto start=Clock::now();
     for(int j=1;j<count;++j) ensure(j,inputs[j].size());
     install(0);
     s.rewind(0);
@@ -24,11 +17,70 @@ void waves(const Tokens inputs[3]) {
         auto& l=lane[j];
         l.ids=inputs[j];l.suffix={};l.ready=l.args_saved=false;l.reuse=0;
     }
+    wave_span(0,{});
+}
+
+// WB admits a fresh secondary without starting a diagonal. Even a brand
+// new bank may have an authorized RAM donor. Keep its exact installed view
+// and resume via ordinary WC if either peer hits (including a full hit).
+void wave_begin(int j,RamCache& ram,std::istringstream& in) {
+    need(count==3 && (j==1 || j==2) && ram.limit && !ram.backing);
+    auto& l=lane[j];
+    need(l.space.empty() && l.ids.empty() && l.pending.empty() && !l.mtp->rows);
+    need(bool(in>>l.space) && snapshot::digest(l.space));
+    while(!end(in)) {
+        int id;
+        need(number(in,id) && id>=0 && id<vocab && l.pending.size()<16384);
+        l.pending.push_back(id);
+    }
+    need(!l.pending.empty());
+    install(j);swap_meta(j,ram);
+    s.anchors.clear();s.early_anchor=0;
+    l.reuse=ram.begin(l.pending);
+    l.ids=s.tokens;l.logits=s.scores;l.suffix=s.committed_suffix();
+    std::copy_n(s.previous,width,l.hidden.data());
+    l.mtp->rows=std::max(0,l.reuse-1);
+    swap_meta(j,ram);install(0);
+    std::cout<<"BASE "<<l.reuse<<std::endl;
+}
+
+// One C1 chunk of total work per cancellable advance. Boundaries own
+// complete target and shifted draft prefixes, also valid for WX or WC.
+void wave_pair() {
+    need(count==3 && lane[0].ready && lane[0].pending.empty());
+    std::array<int,3> base{};
+    for(int j:{1,2}) {
+        auto& l=lane[j];
+        need(!fill[j].tick && !l.reuse && !l.ready && l.ids.size()<l.pending.size() &&
+             l.pending.size()<=16384 && l.mtp->rows==std::max(0,int(l.ids.size())-1));
+        base[j]=int(l.ids.size());
+        int n=std::min(4096,int(l.pending.size())-base[j]);
+        l.ids.insert(l.ids.end(),l.pending.begin()+base[j],l.pending.begin()+base[j]+n);
+        if(base[j]) {
+            // Pair the preceding span's withheld tip with the new first ID.
+            std::copy_n(l.hidden.data(),width,s.previous);
+            l.mtp->append(s.previous,l.ids.data()+base[j],base[j]-1,1);
+        }
+    }
+    wave_span(1,base);
+    std::cout<<"PAIR "<<lane[1].ids.size()<<' '<<lane[2].ids.size()<<std::endl;
+}
+
+void wave_span(int first,const std::array<int,3>& base) {
+    auto* graft=s.stages[0]->graft.get();
+    need(graft && !s.lead && !s.helix->live && !s.redirect);
+    const auto start=Clock::now();
+    struct Tile { int j,pos,n; bool last; };
+    std::vector<Tile> work;
     // One FIFO across all histories, not a drain per prompt. Each stage
     // changes views only after its own previous step's stream fence.
-    for(int pos=0;pos<longest;pos+=s.micro) for(int j=0;j<count;++j) {
-        int left=int(lane[j].ids.size())-pos;
-        if(left>0) work.push_back({j,pos,std::min(left,s.micro),left<=s.micro});
+    for(int off=0;;off+=s.micro) {
+        size_t before=work.size();
+        for(int j=first;j<count;++j) {
+            int pos=base[j]+off,left=int(lane[j].ids.size())-pos;
+            if(left>0) work.push_back({j,pos,std::min(left,s.micro),left<=s.micro});
+        }
+        if(work.size()==before) break;
     }
     const int tiles=int(work.size()), slots=s.batch/s.micro;
     // Hash -> read -> S0 -> S1 -> S2 -> S3 -> shifted MTP. done[w] is
@@ -108,15 +160,17 @@ void waves(const Tokens inputs[3]) {
         for(auto& stage:s.stages) {stage->select();HIP_OK(hipDeviceSynchronize());}
         std::rethrow_exception(error);
     }
-    for(int j=count-1;j>=0;--j) {
+    for(int j=count-1;j>=first;--j) {
         auto& l=lane[j];
-        l.prompt=int(l.ids.size());l.ready=true;
-        if(j) need(l.mtp->rows==l.prompt-1);
+        if(j) need(l.mtp->rows==int(l.ids.size())-1);
+        if(!l.pending.empty() && l.ids.size()<l.pending.size()) continue;
+        l.pending.clear();l.prompt=int(l.ids.size());l.ready=true;
         install(j);
         if(j) s.snapshots.swap(l.snapshots);
         s.save();
         if(j) s.snapshots.swap(l.snapshots);
     }
+    if(first) install(0);
     if(std::getenv("NEMO_STAGE_STATS")) {
         std::cerr<<"waves tiles="<<tiles<<" seconds="<<std::chrono::duration<double>(Clock::now()-start).count()<<" busy";
         for(double b:busy) std::cerr<<' '<<b;
