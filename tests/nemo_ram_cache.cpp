@@ -270,6 +270,33 @@ int main(){
             int row=i<Session::ctx-1?i:(i-(Session::ctx-1))/2;
             assert(aux[i]==(row>=2050 && row<len-1?saved[i]:-1.f));
         }
+        // A complete, immutable donor can supply either auxiliary RAM planes
+        // or the primary device planes. Exercise a strict subspan inside the
+        // first and final stripes; user-visible rows outside it must survive.
+        if(ramp==6) {
+            auto* owner=store.lookup(prompt).donor;
+            const int lo=1, hi=len-2;
+            std::vector<float> device(aux.size(),-2.f);
+            store.backing=nullptr;
+            test.d.layer.caches={{device.data(),1},{device.data()+Session::ctx-1,2}};
+            for(auto& plane:rows) std::fill(plane.begin(),plane.end(),-2.f);
+            RamCache::Restore plan;
+            plan.arm(store,*owner,lo,hi);
+            plan.install();
+            for(int d=0;d<4;++d) {
+                assert(queued[d].empty());
+                for(int i=0;i<3*len;++i) {
+                    int row=i<2*len?i/2:i-2*len;
+                    assert(rows[d][i]==(row>=lo && row<hi?original[d][i]:-2.f));
+                }
+            }
+            for(size_t i=0;i<device.size();++i) {
+                int row=i<Session::ctx-1?i:(i-(Session::ctx-1))/2;
+                assert(device[i]==(row<hi-1?saved[i]:-2.f));
+            }
+            store.backing=aux.data();
+            test.d.layer.caches={{data,1},{data+1,2}};
+        }
         // A prelaunch abandoned at the mutation barrier must neither
         // write nor strand a future, even if an owner is not yet waiting.
         for (auto& plane: rows) std::fill(plane.begin(),plane.end(),-1.f);
