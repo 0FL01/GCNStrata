@@ -346,13 +346,15 @@ struct GDP : GDPRecurrence {
         scratch = l.workspace(batch_words);
     }
 
+    template<bool Feed=false>
     void run(const float* x, float* y, int /*pos*/, hipStream_t s, d21::Sample* cost=nullptr) {
-        token(x, y, s, slot, false, cost);
+        token<Feed>(x, y, s, slot, false, cost);
     }
 
+    template<bool Feed=false>
     void token(const float* x, float* y, hipStream_t s, float* raw, bool hit, d21::Sample* cost=nullptr) {
         using namespace gdp_detail;
-        if (!hit) project<<<integer_rows / q8i::fused_rows, 512, 0, s>>>(
+        if (!hit) project<Feed><<<integer_rows / q8i::fused_rows, 512, 0, s>>>(
             wq, wk, wv, wd, wb, wg, x, raw, raw + channels, raw + channels + heads, raw + token_words - nv);
         if (cost) cost->mark(d21::Sample::recur,s);
         advance(raw, s);

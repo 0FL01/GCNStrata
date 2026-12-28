@@ -96,6 +96,7 @@ struct Residual {
 // A stage owns a pair of events because it issues blocks in order and joins
 // every branch before beginning the next one.
 struct Fork {
+    bool feed=false;
     d21::Sample* sample=nullptr;
     q8i::BatchStream owner;
     hipStream_t stream{};
@@ -173,8 +174,10 @@ struct Block {
     // into the next norm of the same residual (possibly in the next block).
     void step(float* r, int pos, hipStream_t s, Fork* fork, Pending& p, Stamp* cost=nullptr) {
         if (mixer) {
-            pending_norm(r,p,mixer->read,mixer->gain,x,moe?sc_read:nullptr,moe?sc_gain:nullptr,shortcut,s,
-                         moe ? fork->ready : nullptr);
+            const bool feed=gdp && fork && fork->feed;
+            auto input=feed ? pending_norm<true> : pending_norm<false>;
+            input(r,p,mixer->read,mixer->gain,x,moe?sc_read:nullptr,moe?sc_gain:nullptr,shortcut,s,
+                  moe ? fork->ready : nullptr);
             const bool early=front && pos>=dsa_detail::top;
             if (moe) {
                 fork->start();
@@ -188,7 +191,8 @@ struct Block {
                 if (cost) cost->mark(Stamp::routed,fork->stream);
             }
             if (cost) cost->mark(Stamp::mix,s);
-            if (gdp) gdp->run(x,y,pos,s,cost);
+            if (feed) gdp->run<true>(x,y,pos,s,cost);
+            else if (gdp) gdp->run(x,y,pos,s,cost);
             else if (early) dsa->run_front(x,y,pos,*front,s);
             else dsa->run(x,y,pos,s);
             HIP_OK(hipGetLastError());

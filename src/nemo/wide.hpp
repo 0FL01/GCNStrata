@@ -15,9 +15,32 @@ const float* wide_read(Layer& l, const std::string& key) {
     return read;
 }
 
+// Singleton GDP consumes x once. Reuse its first row for low/high int4
+// planes and FP32 scales. Transpose the norm's 256-stride striping in LDS
+// only after the original FP32 arithmetic, never touching the route row.
+namespace gdp_feed {
+constexpr int groups=96;
+static_assert(width==32*groups && 9*groups<=width);
+__device__ __forceinline__ void pack(float* x, const float (&a)[12]) {
+    __shared__ q8i::F row[width/4];
+    const int tid=threadIdx.x;
+#pragma unroll
+    for (int j=0;j<12;++j) reinterpret_cast<float*>(row)[256*j+tid]=a[j];
+    __syncthreads();
+#pragma unroll
+    for (int i=tid;i<width/4;i+=256) {
+        unsigned h; float scale;
+        q8i::byte_digits(row[i],h,scale);
+        const int group=i/8, plane=(i/4)%2;
+        reinterpret_cast<unsigned*>(x)[4*(plane*groups+group)+i%4]=h;
+        if (!(i%8)) x[8*groups+group]=scale;
+    }
+}
+} // namespace gdp_feed
+
 // One CTA per token. Keep the 256-stride scalar striping: adjacent float4
 // loads per lane would change both the 12-term sum and the wave reduction.
-template<bool Dual>
+template<bool Dual, bool Feed=false>
 __global__ void wide_norm(const float* __restrict__ r, const float* __restrict__ read,
                           const float* __restrict__ gain, float* __restrict__ y,
                           const float* __restrict__ sc_read, const float* __restrict__ sc_gain,
@@ -55,9 +78,11 @@ __global__ void wide_norm(const float* __restrict__ r, const float* __restrict__
 #pragma unroll
     for (int j=0; j<12; ++j) {
         int i = j*256+tid;
-        y[i]=a[j]*inv*gain[i];
+        if constexpr (Feed) a[j]=a[j]*inv*gain[i];
+        else y[i]=a[j]*inv*gain[i];
         if constexpr (Dual) shortcut[i]=b[j]*sc_inv*sc_gain[i];
     }
+    if constexpr (Feed) gdp_feed::pack(y,a);
 }
 
 // Single-token decode: apply a deferred residual update (u, plus an optional
@@ -67,7 +92,7 @@ struct Pending {
     const float *u=nullptr, *routed=nullptr, *write=nullptr, *retain=nullptr;
     explicit operator bool() const { return u; }
 };
-template<bool Dual, bool Route>
+template<bool Dual, bool Route, bool Feed=false>
 __global__ void update_norm(float* __restrict__ r, const float* __restrict__ u, const float* __restrict__ routed,
                             const float* __restrict__ write, const float* __restrict__ retain,
                             const float* __restrict__ read, const float* __restrict__ gain, float* __restrict__ y,
@@ -119,9 +144,11 @@ __global__ void update_norm(float* __restrict__ r, const float* __restrict__ u, 
 #pragma unroll
     for (int j=0; j<12; ++j) {
         int i = j*256+tid;
-        y[i]=a[j]*inv*gain[i];
+        if constexpr (Feed) a[j]=a[j]*inv*gain[i];
+        else y[i]=a[j]*inv*gain[i];
         if constexpr (Dual) shortcut[i]=b[j]*sc_inv*sc_gain[i];
     }
+    if constexpr (Feed) gdp_feed::pack(y,a);
 }
 // Routed rows are added by update_norm or flush; the plain update reads u only.
 __global__ void update_route(float* r, const float* u, const float* routed, const float* write, const float* retain) {
@@ -136,18 +163,19 @@ void flush(float* r, Pending& p, hipStream_t s) {
     p=Pending{};
 }
 // Norm the residual for the next consumer, folding any pending update.
+template<bool Feed=false>
 void pending_norm(float* r, Pending& p, const float* read, const float* gain, float* y,
                   const float* sc_read, const float* sc_gain, float* shortcut, hipStream_t s,
                   hipEvent_t ready=nullptr) {
     const bool dual = sc_read;
     if (!p) {
-        if (ready) publish_kernel(wide_norm<true>,1,256,s,ready,r,read,gain,y,sc_read,sc_gain,shortcut);
-        else if (dual) wide_norm<true><<<1,256,0,s>>>(r,read,gain,y,sc_read,sc_gain,shortcut);
-        else wide_norm<false><<<1,256,0,s>>>(r,read,gain,y,nullptr,nullptr,nullptr);
+        if (ready) publish_kernel(wide_norm<true,Feed>,1,256,s,ready,r,read,gain,y,sc_read,sc_gain,shortcut);
+        else if (dual) wide_norm<true,Feed><<<1,256,0,s>>>(r,read,gain,y,sc_read,sc_gain,shortcut);
+        else wide_norm<false,Feed><<<1,256,0,s>>>(r,read,gain,y,nullptr,nullptr,nullptr);
         return;
     }
-    auto k = dual ? (p.routed ? update_norm<true,true> : update_norm<true,false>)
-                  : (p.routed ? update_norm<false,true> : update_norm<false,false>);
+    auto k = dual ? (p.routed ? update_norm<true,true,Feed> : update_norm<true,false,Feed>)
+                  : (p.routed ? update_norm<false,true,Feed> : update_norm<false,false,Feed>);
     if (ready) publish_kernel(k,1,256,s,ready,r,p.u,p.routed,p.write,p.retain,read,gain,y,sc_read,sc_gain,shortcut);
     else k<<<1,256,0,s>>>(r,p.u,p.routed,p.write,p.retain,read,gain,y,sc_read,sc_gain,shortcut);
     p=Pending{};
