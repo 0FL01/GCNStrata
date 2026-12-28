@@ -161,12 +161,20 @@ struct Helix {
     // of whether stage 2 finishes before the last MTP projection.
     std::array<double,2> ballot_ms{};
     std::array<long,2> ballots{};
+    const bool vista=[] {
+        const char* p=std::getenv("NEMO_D19_VISTA");
+        return p && p[0]=='1' && !p[1];
+    }();
+    long interrupts=0, resumed=0, blocks_left=0, corrected_wins=0, resumed_hits=0;
     struct Lane {
         const int id,pos,slot;
         const engram::Context path;  // before id, as Stage::step consumes it
         std::atomic<int> issued{0};  // stages whose completion event is recorded
         std::atomic<int> child{-1};  // alternate only: the draft that follows it
         std::atomic<bool> dead{false}, paced{true}, certified{false};
+        bool interrupted=false; // under lock; marks both participants for accounting
+        bool correction=false; // under lock; real B disagreed with the old C
+        std::atomic<bool> yield{false}; // D can lend S0 to that correction
         Lane(int token,int position,int row,const engram::Context& before):
             id(token),pos(position),slot(row),path(before) {}
     };
@@ -324,6 +332,9 @@ struct Helix {
     }
     // Only while no lane is live: the draft threads write some of these.
     void report() const {
+        if (vista) std::cerr<<"helix vista interrupts="<<interrupts<<" resumed="<<resumed
+                            <<" blocks_left="<<blocks_left<<" corrected_wins="<<corrected_wins
+                            <<" resumed_hits="<<resumed_hits<<std::endl;
         std::cerr<<"helix wing checks="<<checks<<" revisions="<<revisions<<" runners="<<runners
                            <<" draws="<<wing_draws<<" S0_issued="<<wing_issued<<" taken="<<wing_taken<<std::endl;
         std::cerr<<"helix crossed="<<crossed<<" copied="<<copied<<std::endl;
@@ -339,6 +350,7 @@ struct Helix {
                  <<helix_seeds<<children<<helix_seeded<<taken<<helix_resumed<<entries<<" retired_take="<<retired_take[0]<<std::endl;
     }
     void reset_counts() {
+        interrupts=resumed=blocks_left=corrected_wins=resumed_hits=0;
         checks=revisions=runners=wing_draws=wing_issued=wing_taken=0;
         ballot_ms.fill(0); ballots.fill(0);
         count.fill(0); price.fill(0); depths.fill(0); depth_price.fill(0);
@@ -349,6 +361,10 @@ struct Helix {
     }
     void account(const Choice& choice,double ms) {
         const int kind=choice.hit ? 0 : choice.side ? 1 : 2;
+        if (vista && current->interrupted) {
+            corrected_wins+=choice.side;
+            resumed_hits+=choice.hit;
+        }
         ++count[kind];
         price[kind]+=ms;
         if (!choice.hit) { depth=0; return; }
@@ -363,6 +379,10 @@ struct Helix {
         job.act=act;
         job.lane=std::move(lane);
         jobs[d].push_back(std::move(job));
+    }
+    void queue_spare() {
+        push(0,Act::Spare,spare);
+        if (vista && spare->correction && lanes.size()==2) lanes.back()->yield=true;
     }
     void kill() {
         for (auto& lane:lanes) lane->dead=true;
@@ -457,6 +477,59 @@ struct Helix {
             break;
         }
     }
+    // B hit: D may be midway through S0 when the real B draft revises C.
+    // Service the queued control records and C' *inside* D. Never jump a
+    // Run, Take or Flush; S1 still waits for the original D completion.
+    bool interrupt(Lane& lane,int k) {
+        Ref other;
+        {
+            std::lock_guard<std::mutex> g(lock);
+            lane.yield=false;
+            if (lane.dead) return false;
+            if (!spare || !spare->correction || spare->pos+1!=lane.pos) return true;
+            auto& q=jobs[0];
+            size_t i=0;
+            while (i<q.size() && (q[i].act==Act::Drop || q[i].act==Act::Commit)) ++i;
+            if (i==q.size() || q[i].act!=Act::Spare || q[i].lane!=spare) return true;
+            // Drop and Commit only rename banks. Commit exposes B to
+            // attempt(); C and D stay in spec, including unfinished blocks.
+            for (;i>0;--i) { act(0,q.front()); q.pop_front(); }
+            lane.interrupted=spare->interrupted=true;
+            other=std::move(q.front().lane);
+            q.pop_front();
+        }
+        ++interrupts;
+        auto& stage=*stages[0];
+        blocks_left+=int(stage.blocks.size())-k;
+        // Pipe3's unused slots hold D's residual and pending operands. Don't
+        // flush early: D must consume them in its usual fused update_norm.
+        static_assert(2*width<=wide);
+        auto save=[&](float* dst,const float* src,int n) {
+            move_rows(dst,src,n,hipMemcpyDeviceToDevice,stage.stream);
+        };
+        auto pending=std::exchange(stage.pending,Pending{});
+        auto* slot=stage.slots;
+        save(slot,stage.r,wide);
+        if (pending) {
+            save(slot+wide,pending.u,width);
+            pending.u=slot+wide;
+            if (pending.routed) {
+                save(slot+wide+width,pending.routed,width);
+                pending.routed=slot+wide+width;
+            }
+        }
+        run(0,*other,true); // also puts C's KV back before D can read it
+        if (lane.dead || failed) return false;
+        ++resumed;
+        save(stage.r,slot,wide);
+        stage.pending=pending;
+        for (auto& b:stage.blocks) if (b->gdp) {
+            auto& g=*b->gdp;
+            if (g.spec.size()!=2) throw std::logic_error(Stage::bad_banks);
+            g.ring_open(g.spec.front(),g.spec.back());
+        }
+        return true;
+    }
     void run(int d,Lane& lane,bool side) {
         auto& stage=*stages[d];
         if (d) {
@@ -477,7 +550,10 @@ struct Helix {
             stage.attempt(); // reads the committed bank, not the newest lane
         } else stage.speculate();
         auto path=lane.path;
-        const std::function<bool(int)> pace=[&](int k) { return paced(d,lane,k); };
+        const std::function<bool(int)> pace=[&](int k) {
+            if (vista && !d && !side && lane.yield && !interrupt(lane,k)) return false;
+            return paced(d,lane,k);
+        };
         const int done=stage.step(&lane.id,lane.pos,1,d?edge(lane.slot,d-1):nullptr,edge(lane.slot,d),true,0,nullptr,
                                   d?nullptr:&path,landed[lane.slot][d],lane.paced?&pace:nullptr);
         stage.settle();
@@ -606,7 +682,7 @@ struct Helix {
     }
     // Lowest priority on GPU 0. It reads the committed bank, so the commit of
     // its parent must already be queued. Null: no longer wanted.
-    Ref offer_side(const Sketch& s,int id) {
+    Ref offer_side(const Sketch& s,int id,bool correction=false) {
         // Extend can leave its last job for certify() instead of waiting
         // for the verdict. Fresh still needs the branch for its child.
         while (s.task==Task::Fresh && !s.lane->certified) {
@@ -618,7 +694,8 @@ struct Helix {
             std::lock_guard<std::mutex> g(lock);
             if (s.epoch!=epoch || quit || current!=s.lane || spare || lanes.empty()) return nullptr;
             side=spare=std::make_shared<Lane>(id,s.pos+1,take_slot(),s.path);
-            if (s.lane->certified) push(0,Act::Spare,spare);
+            side->correction=correction;
+            if (s.lane->certified) queue_spare();
         }
         changed.notify_all();
         return side;
@@ -709,7 +786,7 @@ struct Helix {
             if (alt>=first_text && (revision || head.gap<margin)) {
                 // offer_side orders the trial after B's Commit; a rejected
                 // B invalidates the epoch. No new lane or event budget.
-                if (offer_side(s,alt)) {
+                if (offer_side(s,alt,revision)) {
                     if (revision) ++revisions;
                     else ++runners;
                 }
@@ -825,7 +902,7 @@ struct Helix {
             // A Wing fork posted before the verdict is only a reservation.
             // choose() clears spare on a redraw; otherwise queue it exactly
             // once under the same lock as offer_side(), behind the Commit.
-            if (spare) push(0,Act::Spare,spare);
+            if (spare) queue_spare();
             current->certified=true;
             current->paced=false; // until now a rejection could still abandon it
         }
