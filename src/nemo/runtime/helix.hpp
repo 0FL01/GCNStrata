@@ -55,6 +55,7 @@ struct Strand {
     float* pinned=nullptr;
     Best* best=nullptr;
     QBlock* rows=nullptr;
+    std::unique_ptr<lumen::Preview> preview;
 
     static Stage& chosen(Stage& s) { s.select(); return s; }
     Strand(Model& model,int capacity,Stage& stage,const SplitHead& split,const DraftHead& draft):
@@ -79,6 +80,8 @@ struct Strand {
         repack_plane(w,bytes,width,half);
         const auto* q=reinterpret_cast<const plane_detail::Pair*>(w);
         local=lex_detail::View{q,plane_detail::scale_tail(q,half,width/8),nullptr};
+        auto mode=std::getenv("NEMO_D19_LUMEN");
+        if (mode && std::string_view(mode)=="1") preview=std::make_unique<lumen::Preview>(layer,head,local);
         HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),4*sizeof(Best)+2*row,hipHostMallocPortable));
         best=reinterpret_cast<Best*>(pinned);
         rows=reinterpret_cast<QBlock*>(best+4);
@@ -114,11 +117,12 @@ struct Strand {
     }
     // The complete lexical half on one GPU, in the shard order and with the
     // tie policy of DraftHead::project_joined. Drains the stream.
-    int pick(bool pair,int& runner,float& gap) {
+    int pick(bool pair,int& runner,float& gap,int panel=-1) {
         const auto* x=reinterpret_cast<const plane_detail::Inputs*>(mtp.x);
         local.run(mtp.x,scores,half,stream);
         lex_detail::joined<true><<<half/16,256,0,stream>>>(target.joined3,target.joined2,x,scores+half);
         HIP_OK(hipGetLastError());
+        if (preview && panel>=0) preview->select(panel,scores,stream);
         for (int i=0;i<2;++i) {
             float* y=scores+i*half;
             Best* part=picks+i*stride;
@@ -164,6 +168,7 @@ struct Helix {
     struct Lane {
         const int id,pos,slot;
         const engram::Context path;  // before id, as Stage::step consumes it
+        std::atomic<int> panel{-1}; // published after the far draft fenced its shortlist
         std::atomic<int> issued{0};  // stages whose completion event is recorded
         std::atomic<int> child{-1};  // alternate only: the draft that follows it
         std::atomic<bool> dead{false}, paced{true}, certified{false};
@@ -627,6 +632,16 @@ struct Helix {
     bool late(const Sketch& s) const {
         return s.epoch!=epoch || failed;
     }
+    // Panel 0 predicts the draw after X; 1 after B; 2 after C. The
+    // parent may have advanced to current while this draft was running.
+    void publish_panel(const Sketch& s,int index) {
+        if (!strand.preview) return;
+        std::lock_guard<std::mutex> g(lock);
+        if (s.epoch!=epoch || !current) return;
+        const int pos=s.pos+index;
+        if (current->pos==pos) current->panel=index;
+        else for (auto& lane:lanes) if (lane->pos==pos) lane->panel=index;
+    }
     // Restart: GPU 3 has no target work for about three stage times.
     void fresh(const Sketch& s) {
         strand.step(hidden+size_t(s.serial%slots)*width,s.id,s.pos-1);
@@ -638,7 +653,8 @@ struct Helix {
         }
         int runner=-1,unused=-1,seeded=-1;
         float gap=0,none=0;
-        int b=strand.pick(true,runner,gap); // fences the real row too
+        int b=strand.pick(true,runner,gap,0); // fences the real row too
+        publish_panel(s,0);
         publish(s);
         {
             std::lock_guard<std::mutex> g(lock);
@@ -660,7 +676,8 @@ struct Helix {
         auto path=s.path;
         if (b>=first_text) {
             strand.chain(b,s.pos);
-            c=strand.pick(false,unused,none);
+            c=strand.pick(false,unused,none,1);
+            publish_panel(s,1);
             lookup.push(path,b);
             if (!offer(s.epoch,c,s.pos+2,path)) return;
         }
@@ -668,7 +685,8 @@ struct Helix {
         if (buys) side=offer_side(s,runner);
         if (c>=first_text && !late(s)) {
             strand.chain(c,s.pos+1);
-            const int d=strand.pick(false,unused,none);
+            const int d=strand.pick(false,unused,none,2);
+            publish_panel(s,2);
             lookup.push(path,c);
             (void)offer(s.epoch,d,s.pos+3,path);
         }

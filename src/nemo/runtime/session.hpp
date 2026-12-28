@@ -88,6 +88,9 @@ struct Session : CommittedState, SpeculativeSlots {
     template<class Reply> int helix_open(int id,uint64_t seed,Reply reply,bool drawn=false);
     void helix_land() {
         if (!helix || !helix->live) return;
+        // A preview can leave target streams reading the lane edge. Do
+        // not recycle the slot/event or resume Pipe3 until all have read it.
+        if (cold->previewed) (void)cold->finish_hot();
         reset_proposal();
         helix->stop(int(tokens.size())); // rethrows a failed worker
     }
@@ -355,6 +358,7 @@ struct Session : CommittedState, SpeculativeSlots {
             draft_head->foreign=window;
             cold->drawn=cold->clear=cold->merged=cold->dense=cold->rejected=cold->repaired=0;
             cold->wait_ms=0; cold->waits=0;
+            cold->panels=cold->usable=cold->corrected=0; cold->lead_ms=0;
         }
         begin_prompt(short_ids);
         while (!advance(short_ids)) {}

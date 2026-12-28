@@ -46,6 +46,10 @@ struct ColdHead {
     }
     std::vector<unsigned char> early;
     bool pending=false;
+    bool previewed=false; // all four hot receipts still owed
+    long panels=0, usable=0, corrected=0;
+    double lead_ms=0;
+    std::chrono::steady_clock::time_point released;
     long guarded=0, changed=0;
     Best items[topk_detail::capacity];
     int n=0;
@@ -88,6 +92,8 @@ struct ColdHead {
         if (receipt) (void)hipHostFree(receipt);
     }
     void report() const {
+        if (panels) std::cerr<<"lumen panels="<<panels<<" usable="<<usable<<" corrected="<<corrected
+                             <<" to_certify_ms="<<lead_ms/std::max(1l,usable)<<'\n';
         if (!early.empty()) std::cerr<<"head_transit guarded="<<guarded<<" middle_changed="<<changed<<'\n';
         std::cerr<<"head_defer drawn="<<drawn<<" clear="<<clear<<" merged="<<merged<<" dense="<<dense
                  <<" rejected="<<rejected<<" repaired="<<repaired<<" wait_ms="<<wait_ms/std::max(1l,waits)<<'\n';
@@ -107,12 +113,13 @@ struct ColdHead {
         HIP_OK(hipGetLastError());
         HIP_OK(hipEventRecord(d==1 ? halfway : halfway2,p.stream));
     }
-    int transit_project(const float* hidden,const Baton& baton) {
+    int transit_project(const float* hidden,const Baton& baton,lumen::Preview* preview,int panel) {
         auto start=[&](int d) {
             HIP_OK(hipSetDevice(d));
             auto& p=split.part[d];
             baton.follow(3,p.stream);
             move_rows(p.input,hidden,width,hipMemcpyHostToDevice,p.stream);
+            if (d==owner && preview) preview->issue(panel,p);
             const int rows_here=lexical::sail::hot;
             split.transit[d].run(p.input,p.scores,rows_here,p.stream);
             HIP_OK(hipGetLastError());
@@ -141,6 +148,21 @@ struct ColdHead {
         HIP_OK(hipSetDevice(2));
         sail_middle(2);
         stripe(2,lexical::Duet::first);
+        if (preview) {
+            ++panels;
+            n=preview->collect(items,std::log(min_p));
+            if (n>0) {
+                // As with the normal partial head, winner is only a device
+                // ownership marker until whole() or the exact certificate.
+                previewed=true;
+                released=std::chrono::steady_clock::now();
+                return std::max_element(items,items+n,[](Best a,Best b){ return a.score<b.score; })->id;
+            }
+        }
+        return finish_hot();
+    }
+    int finish_hot() {
+        previewed=false;
         for (int d=0;d<4;++d) {
             HIP_OK(hipSetDevice(d));
             if (!d) HIP_OK(hipStreamSynchronize(split.part[d].stream));
@@ -188,11 +210,12 @@ struct ColdHead {
     // Same contract as SplitHead::project_host with a baton: hidden is its
     // coherent row and S3 may still be running. Leaves split.partial set.
     // Negative: a special value, the caller must project the full vocabulary.
-    int project(const float* hidden, Best* host, const Baton& baton) {
+    int project(const float* hidden, Best* host, const Baton& baton,
+                lumen::Preview* preview=nullptr,int panel=-1) {
         split.ranked=split.current=false;
         split.margin=-1;
         split.partial=true;
-        if (!early.empty()) return transit_project(hidden,baton);
+        if (!early.empty()) return transit_project(hidden,baton,preview,panel);
         auto start=[&](int d) {
             HIP_OK(hipSetDevice(d));
             auto& p=split.part[d];
@@ -239,6 +262,12 @@ struct ColdHead {
     int draw(Best* host,uint64_t seed,int proposal) {
         if (!early.empty()) {
             pending=true;
+            if (previewed) {
+                const int id=cold_draw::draw(items,n,seed);
+                // Never send a panel-only control token to the Pipe3 path.
+                if (id>=1000) { ++usable; ++drawn; return id; }
+                if (finish_hot()<0) return -1;
+            }
             n=unpack(fast);
             // A missing primary risks a false miss and a complete S0
             // replay. Buy the middle verdict first in that case, or when
@@ -262,11 +291,19 @@ struct ColdHead {
     // Wait for the cold half. Negative: use the full projection.
     int certify(int id, uint64_t seed) {
         const auto t0=std::chrono::steady_clock::now();
+        const bool panel=previewed;
+        if (panel) {
+            lead_ms+=std::chrono::duration<double,std::milli>(t0-released).count();
+            // Do not settle against the preview survivors. Rebuild the
+            // complete hot + middle set, including any moved peak/ties.
+            if (finish_hot()<0) return -1;
+        }
         int provisional=id;
         if (pending) {
             finish_middle();
             provisional=cold_draw::draw(items,n,seed);
-            changed+=provisional>=0 && provisional!=id;
+            if (panel) corrected+=provisional>=0 && provisional!=id;
+            else changed+=provisional>=0 && provisional!=id;
         }
         if (split.duet) {
             HIP_OK(hipSetDevice(2));

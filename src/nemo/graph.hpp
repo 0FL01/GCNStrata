@@ -11,6 +11,7 @@ namespace nemo {
 #include "unit_draw.hpp"
 #include "baton.hpp"
 #include "head.hpp"
+#include "lumen.hpp"
 #include "cold_head.hpp"
 #include "lookahead.hpp"
 

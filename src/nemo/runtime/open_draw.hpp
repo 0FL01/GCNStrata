@@ -5,7 +5,10 @@
 // Every reader of target scores other than an open draw needs all of them.
 // previous still holds the head input of the last committed token.
 inline void Session::whole() {
-    if (split && split->partial && device_winner>=0) device_winner=split->project_host(previous);
+    if (split && split->partial && device_winner>=0) {
+        if (cold && cold->previewed) (void)cold->finish_hot();
+        device_winner=split->project_host(previous);
+    }
 }
 
 // The provisional ID, or -1 when the ordinary sampler has to run.
@@ -161,7 +164,9 @@ int Session::helix_open(int id,uint64_t seed,Reply reply,bool drawn) {
             Lend(hipEvent_t& x,hipEvent_t& y): a(x),b(y) { std::swap(a,b); }
             ~Lend() { std::swap(a,b); }
         } lend(baton.landed[3],h.landed[slot][3]);
-        winner=cold->project(hidden,reinterpret_cast<top_detail::Best*>(cdf_host),baton);
+        const int panel=h.current->panel;
+        winner=cold->project(hidden,reinterpret_cast<top_detail::Best*>(cdf_host),baton,
+                             panel<0 ? nullptr : h.strand.preview.get(),panel);
         baton.settle(3);
     }
     if (winner<0) winner=split->project_host(hidden); // special value: S3 has landed
