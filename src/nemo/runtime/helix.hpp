@@ -313,6 +313,18 @@ struct Helix {
     std::array<long,4> depths{}; // hits by distance from the restart, 4 = more
     std::array<double,4> depth_price{};
     int depth=0;
+    // Two visits to card 3, not just one final tail. The fourth MTP step
+    // (backup child) is normally in flight as visit 3 needs its bandwidth.
+    // Preserve the sketch but charge the child against the *second* wave,
+    // or omit it as a disproof of that price. No timing-dependent proposals.
+    const int crossing=[] {
+        const char* p=std::getenv("NEMO_D19_CROSSING");
+        if(!p || !*p) return 0;
+        if(p[1] || *p<'0' || *p>'2') throw std::runtime_error("invalid crossing");
+        return int(*p-'0');
+    }();
+    long shifted=0, early_child=0;
+    double crossing_ms=0;
     long fresh_drafts=0, children=0, taken=0, entries=0; // reported while idle
     double fresh_ms=0, starved_ms=0;
     std::atomic<long> cuts{0};
@@ -398,6 +410,8 @@ struct Helix {
     }
     // Only while no lane is live: the draft threads write some of these.
     void report() const {
+        if (crossing) std::cerr<<"helix crossing="<<crossing<<" shifted="<<shifted<<" early="<<early_child
+                              <<" wait_ms="<<crossing_ms<<std::endl;
         if (S>4 || strand.brisk) std::cerr<<"helix brisk="<<int(strand.brisk)<<" "<<helix_burst<<S<<helix_deep<<deep<<helix_yields<<yields.load()<<helix_bypass<<bypass<<std::endl;
         for(int i=0;i<5;++i) {
             const auto& w=waves[i];
@@ -430,6 +444,7 @@ struct Helix {
                  <<helix_seeds<<children<<helix_seeded<<taken<<helix_resumed<<entries<<" retired_take="<<retired_take[0]<<std::endl;
     }
     void reset_counts() {
+        shifted=early_child=0; crossing_ms=0;
         yields=0; bypass=0; first_race=ahead_race=ahead_live=ahead_wins=0; ahead_cost=0;
         checks=revisions=runners=wing_draws=wing_issued=wing_taken=0;
         ballot_ms.fill(0); ballots.fill(0);
@@ -884,6 +899,28 @@ struct Helix {
             (void)offer(s.epoch,d,s.pos+3,path);
         }
         if (side && !late(s)) {
+            if (crossing) {
+                ++shifted;
+                if (crossing==2) return;
+                // Fresh always holds the ballot before the next draw. Wait
+                // for this actual lane's first visit to 3; no future work
+                // can be needed to release that edge. A rejected provisional
+                // or a worker failure must still drain the actual MTP row.
+                const auto t=Clock::now();
+                while(s.lane->issued.load()<4) {
+                    if (late(s)) return;
+                    nap(5);
+                }
+                const hipEvent_t done=landed[s.lane->slot][3];
+                if (!reached(done)) {
+                    ++early_child;
+                    do {
+                        if (late(s)) return;
+                        nap(5);
+                    } while (!reached(done));
+                }
+                crossing_ms+=std::chrono::duration<double,std::milli>(Clock::now()-t).count();
+            }
             strand.chain(runner,s.pos,true);
             side->child=strand.pick(false,unused,none);
             ++children;
@@ -962,6 +999,7 @@ struct Helix {
 
     // Session thread -------------------------------------------------------
     void begin(int pos) {
+        if(crossing && (S!=8 || !cyclic)) throw std::logic_error("crossing requires cyclic burst");
         {
             std::lock_guard<std::mutex> g(lock);
             if (!idle() || failed) throw std::logic_error(helix_busy);
