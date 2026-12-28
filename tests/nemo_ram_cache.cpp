@@ -254,6 +254,25 @@ int main(){
         store.memory_probe=[](){return 40*RamCache::GiB;};
         const Tokens prompt(len,3);
         test.tokens=prompt;std::copy(saved.begin(),saved.end(),aux.begin());store.park({});
+        if (ramp>=5) {
+            // Share only the first, whole immutable fragment. The new
+            // owners begin at index 1, not 0, and a fork in the middle of
+            // fragment 1 cannot expose a sibling's bytes to the DMA reader.
+            auto parent=store.entries.front();
+            auto sibling=prompt;
+            sibling[2051]=42;
+            test.tokens=sibling;
+            test.snapshots.clear();
+            store.park({});
+            auto* child=store.lookup(sibling).donor;
+            assert(child && child!=parent.get() && store.valid(*parent) && store.valid(*child));
+            assert(parent->rows[0]==child->rows[0] && parent->rows[1]!=child->rows[1]);
+            for(int d=0;d<4;++d)for(auto& part:child->rows) {
+                auto bytes=part->offset[d+1]-part->offset[d];
+                assert(store.hash(part->data->p+part->offset[d],bytes)==part->sum[d]);
+            }
+            test.tokens=prompt;
+        }
         for(int d=0;d<4;++d)std::fill(rows[d].begin(),rows[d].end(),-1.f);
         std::fill(aux.begin(),aux.end(),-1.f);
         // A non-aligned shared prefix must never be copied over.
