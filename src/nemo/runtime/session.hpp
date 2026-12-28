@@ -237,9 +237,9 @@ struct Session : CommittedState, SpeculativeSlots {
         return suffix;
     }
     // A P/K may have more input than one cancellable advance can commit.
-    // While S3 drains, S0..2 can compute 3/2/1 tiles of the next advance.
+    // While S3 drains, S0..2 can compute up to 3/2/1 tiles of the next advance.
     // Keep its exact prefix and tile width until the caller sends C or X.
-    int lead=0;
+    int lead=0, lead_count=0;
     size_t lead_issues=0, lead_used=0, lead_drop=0;
     std::array<int,3*tile_rows> predicted;
     void discard_proposals() {

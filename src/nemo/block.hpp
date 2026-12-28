@@ -189,7 +189,8 @@ struct Block {
         // The grouped route owns the entire ordinary stage scratch. GDP and
         // then the shared expert reuse a separate slab on the main stream.
         // Allow a full DSA scratch overlay only when reserved on this stream.
-        if (n!=1 && (n<64 || !moe || !fork || !fork->separate)) fork=nullptr;
+        if (n!=1 && (!moe || !fork || !fork->separate || !moe_detail::grouped(n,moe->up.raw!=nullptr)))
+            fork=nullptr;
         const bool dual = bool(moe);
         if (dual && fork)
             publish_kernel(wide_norm<true>,n,256,s,fork->ready,r,mixer->read,mixer->gain,x,sc_read,sc_gain,shortcut);

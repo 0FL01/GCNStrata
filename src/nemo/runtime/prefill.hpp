@@ -2,15 +2,28 @@
 // ids contains count + following rows. Only the first count may be published.
 inline void Session::forward(const int* ids, int count, int following) {
     static const bool stage_stats=std::getenv("NEMO_STAGE_STATS");
-    const int step=tile_step(count);
+    const int resume=std::exchange(lead,0);
+    const bool can_lead=pipe3 && stages[0]->graft && !trace && profile==Profile::Off &&
+                        chunk==8192 && micro==tile_rows;
+    const bool crest=moe_detail::crest && can_lead;
+    // Reuse the producer's tile geometry on C. In particular, a suffix
+    // shorter than four tiles can arrive with S0 entirely finished.
+    const int step=resume && crest ? resume : tile_step(count);
     int extend=0;
-    if (following && pipe3 && stages[0]->graft && !trace && profile==Profile::Off &&
-        chunk==8192 && micro==tile_rows && count>=1024) {
-        // Use the *next* geometry. Leave at least one real tile for S0
-        // at the next C and never cross a second cancellation point.
+    if (following && can_lead && count>=1024) {
         const int tile=tile_step(following);
         if (following>=4*tile && tile>=32 && tile<=step) extend=tile;
+        if (crest && following>=64 && following<8*micro && tile<=step) {
+            // Pay for the *draining* width, not the next cold-start width.
+            // Spread a ragged suffix over the fewest such tiles (16 rows
+            // per Q8 panel). Never consume input beyond the next quota.
+            const int tiles=(following+step-1)/step;
+            const int panel=16*((following+16*tiles-1)/(16*tiles));
+            // Avoid adding an ungrouped orphan on a narrow drain.
+            if (following-(tiles-1)*panel>=64) extend=panel;
+        }
     }
+    auto carried=[](int d,int width,int rows){return d<3 ? std::min(rows,(3-d)*width) : 0;};
     using Clock=std::chrono::steady_clock;
     std::array<double,5> busy{};
     auto start=stage_stats ? Clock::now() : Clock::time_point{};
@@ -23,15 +36,14 @@ inline void Session::forward(const int* ids, int count, int following) {
     // The following prefix is available only in the same pending P/K.
     // Each GPU owns its future GDP banks; scratch edges wrap to the first
     // rows of that GPU's own pinned stripe after downstream consumption.
-    const int resume=std::exchange(lead,0);
     if (resume) {
-        if (count < 3*resume || step!=resume || !std::equal(predicted.begin(),predicted.begin()+3*resume,ids))
+        if (count!=lead_count || step!=resume ||
+            !std::equal(predicted.begin(),predicted.begin()+carried(0,resume,count),ids))
             throw std::logic_error("unexpected PP edge");
         for (int d=0;d<3;++d) stages[d]->commit_oldest();
         ++lead_used;
     }
-    auto lookahead=[](int d){return d<3?3-d:0;};
-    int done[4]={3*resume,2*resume,resume,0};
+    int done[4]={carried(0,resume,count),carried(1,resume,count),carried(2,resume,count),0};
     const bool overlap=pipe3 && count>step;
     auto append=[&](int i, int n) {
         if (!i && !base) { ++i; --n; }
@@ -44,11 +56,11 @@ inline void Session::forward(const int* ids, int count, int following) {
             if (d<4) stages[d]->select();
             auto* graft=d==0?stages[0]->graft.get():nullptr;
             auto suffix=graft?committed_suffix():engram::Context{};
-            const int begin=lookahead(d)*resume;
-            const int limit=count+lookahead(d)*extend;
+            const int begin=carried(d,resume,count);
+            const int limit=count+carried(d,extend,following);
             // Prefix and extension can be tiled differently. Each load owns
             // one future and alternates hash/read storage by tile ordinal.
-            auto size=[&](int i){return i<count ? std::min(count-i,step) : extend;};
+            auto size=[&](int i){return i<count ? std::min(count-i,step) : std::min(limit-i,extend);};
             auto slot_of=[&](int i){return (i<count ? i/step : (count+step-1)/step+(i-count)/extend)%2;};
             // The Engram context cursor describes committed IDs, not our
             // private rows. Rebuild only the missing suffix for the next hash.
@@ -136,7 +148,8 @@ inline void Session::forward(const int* ids, int count, int following) {
     if (extend) {
         ++lead_issues;
         lead=extend;
-        std::copy_n(ids+count,3*extend,predicted.begin());
+        lead_count=following;
+        std::copy_n(ids+count,carried(0,extend,following),predicted.begin());
     }
     commit(ids,count,-1,step);
     if (stage_stats && count>=32) {
