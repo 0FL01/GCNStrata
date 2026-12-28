@@ -173,7 +173,12 @@ struct Session : CommittedState, SpeculativeSlots {
         if (draft || state_test) previous=pinned+3*batch*wide;
     }
     ~Session() {
-        if (helix && time_chain) helix->report();
+        // Unwinding a failed draw can bypass stop(). Worker counters are
+        // deliberately non-atomic and may only be inspected after join.
+        if (helix && time_chain) {
+            helix->join();
+            helix->report();
+        }
         helix.reset(); // joins its threads while every stream still exists
         // An engine error can unwind with copies and kernels still queued.
         // Paired drafts borrow stage 0's streams, so destroying Lookahead's own
