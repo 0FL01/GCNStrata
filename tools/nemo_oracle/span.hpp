@@ -42,8 +42,10 @@ template<int N> __global__ void recv_row(Mail<N>* m,float* x) {
 struct Planes { const void *q,*k,*v,*d,*b,*g; };
 // Local Q8 planes retain their full strides. Beta and decay round up to
 // whole CTAs; ignored local rows land in unused space, not in the peer slot.
-template<int H> __global__ void project_heads(Planes w,const float* x,float* raw) {
-    constexpr int M=H==local_heads ? heads : H;
+template<int H> constexpr int padded=((H+15)/16)*16;
+template<int H> constexpr int projected_rows=H*(dk+steps*dk+steps*dv+dv)+padded<H>+padded<H*steps>;
+template<int H,int M=H> __global__ void project_heads(Planes w,const float* x,float* raw) {
+    static_assert(M>=H);
     int i=blockIdx.x*q8i::fused_rows;
     const void* p;
     float* y;
@@ -51,16 +53,16 @@ template<int H> __global__ void project_heads(Planes w,const float* x,float* raw
     if(i<H*dk) { p=w.q; y=raw; rows=M*dk; }
     else if((i-=H*dk)<H*steps*dk) { p=w.k; y=raw+nq; rows=M*steps*dk; }
     else if((i-=H*steps*dk)<H*steps*dv) { p=w.v; y=raw+nq+nk; rows=M*steps*dv; }
-    else if((i-=H*steps*dv)<16) { p=w.d; y=raw+channels; rows=M; }
-    else if((i-=16)<((H*steps+15)/16)*16) { p=w.b; y=raw+channels+heads; rows=M*steps; }
-    else { i-=((H*steps+15)/16)*16; p=w.g; y=raw+token_words-nv; rows=M*dv; }
+    else if((i-=H*steps*dv)<padded<H>) { p=w.d; y=raw+channels; rows=M; }
+    else if((i-=padded<H>)<padded<H*steps>) { p=w.b; y=raw+channels+heads; rows=M*steps; }
+    else { i-=padded<H*steps>; p=w.g; y=raw+token_words-nv; rows=M*dv; }
     q8i::fused<true>(p,x,y,rows,i);
 }
 
 template<int H> void part(Planes w,GDPRecurrence& a,float* raw,const float* x,hipStream_t s) {
     static_assert(H==8 || H==16);
-    constexpr int rows=H*(dk+steps*dk+steps*dv+dv)+16+((H*steps+15)/16)*16;
-    project_heads<H><<<rows/16,512,0,s>>>(w,x,raw);
+    constexpr int rows=projected_rows<H>;
+    project_heads<H,(H==local_heads ? heads : H)><<<rows/16,512,0,s>>>(w,x,raw);
     head_step<<<H,1024,0,s>>>(a.matrix,a.matrix,a.history,a.history,raw,a.cq,a.ck,a.cv,
         raw+channels,raw+channels+heads,a.a_log,a.dt_bias,raw+token_words-nv,a.norm,a.output);
 }

@@ -261,14 +261,17 @@ void probe() {
 #include "span.hpp"
 #include "twin.hpp"
 #include "quartet.hpp"
+#include "swarmlet.hpp"
 
 int main(int argc,char** argv) try {
     if(argc==3 && std::string_view(argv[1])=="--quartet") return quartet_probe::run(argv[2]);
     if(argc==5 && std::string_view(argv[1])=="--span")
         return span_probe::run(argv[2],std::stoi(argv[3]),std::stoi(argv[4]));
+    if(argc==5 && std::string_view(argv[1])=="--swarmlet")
+        return swarmlet_probe::run(argv[2],std::stoi(argv[3]),std::stoi(argv[4]));
     if(argc==5 && std::string_view(argv[1])=="--twin")
         return twin_probe::run(argv[2],std::stoi(argv[3]),std::stoi(argv[4]));
-    if(argc!=1) throw std::runtime_error("usage: nemo-route [--span|--twin H5.gguf owner peer | --quartet H5.gguf]");
+    if(argc!=1) throw std::runtime_error("usage: nemo-route [--span|--twin|--swarmlet H5.gguf owner peer | --quartet H5.gguf]");
     probe();
     std::puts("BF16 gate/select + split MX match prior router + raw MX bitwise (10 cases)");
     return 0;
