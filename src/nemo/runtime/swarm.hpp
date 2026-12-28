@@ -329,7 +329,7 @@ struct Swarm {
             ensure(j,lane[j].ids.size()+n);
             seeds[j].resize(n);
             if(stream) {
-                need(n<=32);
+                need(n<=128);
                 if(n) need(lane[j].ready && lane[j].pending.empty() && number(in,seeds[j][0]));
             }
             else for(auto& x:seeds[j]) need(number(in,x));

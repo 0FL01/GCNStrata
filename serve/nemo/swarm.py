@@ -217,7 +217,7 @@ class Coordinator:
         return True
 
     def _round(self):
-        # Fixed-size rendezvous windows bound admission delay. The HTTP parser
+        # End a window at the next ACK if membership changes. The HTTP parser
         # approves every next token. No draws beyond EOS, disconnect or STOP.
         width=[0]*3
         fields=[]
@@ -225,13 +225,15 @@ class Coordinator:
             if not self._draw(l):
                 fields.append('0')
                 continue
-            quota=4 if any(p and not p.ready for p in self.slot) else 32
+            quota=4 if any(p and not p.ready for p in self.slot) else 128
             width[j]=min(quota,self.e.ctx-l.position)
             require(width[j]>0)
             fields.append(f'{width[j]} {l.call[1][0]}')
         if not any(width):
             return
         participants = sum(n > 0 for n in width)
+        active={l for l,w in zip(self.slot,width) if w}
+        draining=False
         cursor = 0
         cmd='WS '+' '.join(fields)
         while True:
@@ -260,13 +262,20 @@ class Coordinator:
             l.complete(int(token))
             width[j]=0 if tag=='A' else width[j]-1
             cmd='-'
-            if width[j]:
+            if not width[j]:
+                draining=True
+            else:
                 with self.cv:
                     self.cv.wait_for(lambda: l.call or not l.alive,timeout=.002)
-                if self._draw(l):
+                    # Never tie admission or C1 hand-back to all 128 steps.
+                    draining |= (any(not x.alive for x in active) or
+                                 any(x.call and x not in active and (x.ready or quota>4)
+                                     for x in self.clients))
+                if not draining and self._draw(l):
                     cmd=str(l.call[1][0])
                 else:
                     width[j]=0
+                    draining=True
 
     def _serve(self):
         try:
