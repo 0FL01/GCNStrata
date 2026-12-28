@@ -50,7 +50,8 @@ struct SplitHead {
     lex_detail::View cold, restart2; // optional overlapping GPU 3 views
     lex_detail::View restart1, joined2, joined3;
     std::vector<int> transit_order;
-    lex_detail::View transit[4];
+    lex_detail::View transit[4], late[3];
+    bool duet=false;
     float* pinned=nullptr;
     top_detail::Best* best=nullptr;
     // DMA certificates are scratch for one projection. The preceding
@@ -72,7 +73,13 @@ struct SplitHead {
                 cold_order=lexical::place_cold(vocab,ids,banks.back());
                 joined_order=lexical::fold_restart(vocab,banks);
                 const char* mode=std::getenv("NEMO_D19_TRANSIT");
-                if (mode && std::strcmp(mode,"1")==0) transit_order=lexical::simplex_order(ids,banks);
+                if (mode && std::strcmp(mode,"1")==0) {
+                    const char* path=std::getenv("NEMO_D19_HELIX");
+                    const char* flag=std::getenv("NEMO_D19_DUET");
+                    duet=flag && !std::strcmp(flag,"1") && path && !std::strcmp(path,"2");
+                    if (duet) lexical::Duet::plan(banks,cold_order);
+                    transit_order=lexical::simplex_order(ids,banks);
+                }
             }
         }
         // Load the Q1 restart replica on GPU 0 through the same packing
@@ -116,8 +123,9 @@ struct SplitHead {
                 // Protect both restart aliases: end is BEFORE the additional target-only rows.
                 const int end=int(length)-(transit_order.empty()?0:lexical::simplex64::part(d).rows);
                 if (!transit_order.empty()) transit[d]=view(end);
+                if (duet && lexical::Duet::rows(d)) late[d]=view(end-lexical::Duet::rows(d));
                 if (d==3 && !cold_order.empty()) {
-                    cold=view(rows/2);
+                    if (!duet) cold=view(rows/2);
                     restart2=view(end-rows-banks[2].spill,2);
                     auto* order=static_cast<uint16_t*>(pool.reserve(rows*sizeof(uint16_t)));
                     HIP_OK(hipMemcpy(order,joined_order.data(),rows*sizeof(uint16_t),hipMemcpyHostToDevice));
@@ -136,7 +144,7 @@ struct SplitHead {
                 repack_plane(p.w,bytes,width,rows);
             }
             p.input=pool.alloc(width);
-            p.scores=pool.alloc(rows);
+            p.scores=pool.alloc(duet ? std::max(rows,lexical::Duet::rows(d)) : rows);
             p.picks=static_cast<top_detail::Best*>(pool.reserve(topk_detail::scratch_bytes(rows)));
             HIP_OK(hipStreamCreateWithFlags(&p.stream,hipStreamNonBlocking));
         };

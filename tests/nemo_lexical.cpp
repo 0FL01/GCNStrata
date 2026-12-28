@@ -98,6 +98,27 @@ int main() {
         assert(scored==priority);
         std::sort(scored.begin(),scored.end());
         assert(scored==x);
+        auto split=layout;
+        auto cold=c;
+        Duet::plan(split,cold);
+        assert(simplex_order(x,split)==priority);
+        std::vector<int> late;
+        for (int j=0;j<4;++j) {
+            canonical(split[j],split[j].spill,j);
+            auto& w=split[j].tokens;
+            const auto stop=w.end()-simplex64::part(j).rows;
+            assert(std::equal(w.begin(),w.begin()+rows/2,layout[j].tokens.begin()));
+            if (j==3) {
+                canonical(split[3],int(stop-w.begin())-rows-q2.spill,2);
+                assert(std::equal(stop-rows/2,stop,v.end()-rows/2));
+            }
+            late.insert(late.end(),stop-Duet::rows(j),stop);
+        }
+        assert(late==cold);
+        std::sort(late.begin(),late.end());
+        auto want=c;
+        std::sort(want.begin(),want.end());
+        assert(late==want);
         c.insert(c.end(),x.begin(),x.end());
         std::sort(c.begin(),c.end());
         for (int i=0;i<n;++i) assert(c[i]==i);

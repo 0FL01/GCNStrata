@@ -44,6 +44,11 @@ struct ColdHead {
     void relocate(Stage& stage,const void* output) {
         if (early.empty() || stage.device!=1 || away) return;
         stage.select();
+        if (split.duet) {
+            HIP_OK(hipEventCreateWithFlags(&halfway,hipEventDisableTiming));
+            away=true;
+            return;
+        }
         auto& pool=stage.global;
         constexpr size_t row=width/32*sizeof(QBlock), bytes=size_t(rows)*row, batch=2048;
         const auto* raw=static_cast<const unsigned char*>(output);
@@ -96,11 +101,11 @@ struct ColdHead {
             (void)hipSetDevice(d);
             (void)hipStreamSynchronize(split.part[d].stream);
             if (release[d]) (void)hipEventDestroy(release[d]);
+            if (d==1 && halfway) (void)hipEventDestroy(halfway);
         }
         (void)hipSetDevice(owner);
         (void)hipStreamSynchronize(split.part[owner].stream);
         if (received) (void)hipEventDestroy(received);
-        if (halfway) (void)hipEventDestroy(halfway);
         if (receipt) (void)hipHostFree(receipt);
     }
     void report() const {
@@ -149,7 +154,13 @@ struct ColdHead {
         collect<256>(1,SplitHead::rows,SplitHead::rows,fast);
         if (away) {
             HIP_OK(hipEventRecord(halfway,split.part[1].stream));
-            queue_cold();
+            if (split.duet) {
+                // Both copies are queued after the corresponding early releases,
+                // before either score buffer can be reused by the next projection.
+                stripe(1,0);
+                HIP_OK(hipSetDevice(2));
+                stripe(2,lexical::Duet::first);
+            } else queue_cold();
         }
         for (int d=0;d<4;++d) {
             HIP_OK(hipSetDevice(d));
@@ -174,6 +185,16 @@ struct ColdHead {
         else HIP_OK(hipStreamSynchronize(split.part[1].stream));
         pending=false;
         n=unpack(middle);
+    }
+    void stripe(int d,int base) {
+        constexpr int tile=topk_detail::tile;
+        static_assert(tile==512 && keep==4);
+        const int nr=lexical::Duet::rows(d);
+        auto& p=split.part[d];
+        split.late[d].run(p.input,p.scores,nr,p.stream);
+        topk_detail::shortlist<keep,false><<<nr/(4*tile),256,0,p.stream>>>(p.scores,p.picks,base);
+        HIP_OK(hipGetLastError());
+        HIP_OK(hipMemcpyAsync(receipt+base/tile*keep,p.picks,nr/tile*keep*sizeof(Best),hipMemcpyDeviceToHost,p.stream));
     }
     void queue_cold() {
         auto& p=split.part[away ? 1 : owner];
@@ -266,6 +287,10 @@ struct ColdHead {
             finish_middle();
             provisional=cold_draw::draw(items,n,seed);
             changed+=provisional>=0 && provisional!=id;
+        }
+        if (split.duet) {
+            HIP_OK(hipSetDevice(2));
+            HIP_OK(hipStreamSynchronize(split.part[2].stream));
         }
         const int from=away ? 1 : owner;
         HIP_OK(hipSetDevice(from));
