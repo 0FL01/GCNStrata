@@ -44,6 +44,32 @@ struct Swarm {
     Session& s;
     int count;
     std::unique_ptr<SwarmLoan> loan;
+    static constexpr size_t boundary=327680;
+    // Each compressed table has 500K rows, but the frontier is all that
+    // is live. Keep the two auxiliary indices in dead space while possible.
+    static_assert(boundary*(dsa_detail::row_slots<true>+dsa_detail::index_stride)<=500000ull*dsa_detail::row_slots<true>);
+    void ensure(int j,size_t limit) {
+        if(j!=2 || loan || limit<=boundary) return;
+        auto& l=lane[j];
+        need(count==3 && l.ids.size()<=boundary && limit<=size_t(s.ctx));
+        // Called only between jobs. No stage can have a borrowed pointer
+        // outstanding; install(0) below restores the active metadata view.
+        for(auto& t:s.stages) {t->select();HIP_OK(hipDeviceSynchronize());}
+        loan=std::make_unique<SwarmLoan>(s);
+        for(int d:{1,2}) {
+            auto& stage=*s.stages[d];stage.select();
+            int i=0;
+            for(auto& b:l.view[d]) if(b.b->dsa) {
+                float* dst=loan->index(d,i++);
+                if(!l.ids.empty()) HIP_OK(hipMemcpyAsync(dst,b.z,l.ids.size()*dsa_detail::index_stride*sizeof(float),
+                                                         hipMemcpyDeviceToDevice,stage.stream));
+                b.z=dst;
+            }
+            need(i==2);
+            HIP_OK(hipStreamSynchronize(stage.stream));
+        }
+        install(0);
+    }
     static void need(bool ok) { if(!ok) throw std::runtime_error("invalid swarm transition"); }
     explicit Swarm(Session& session,int c):s(session),count(c) {
         need((c==2 || c==3) && s.ctx==500000 && s.helix && s.stages[0]->visual.rows.empty() &&
@@ -64,7 +90,6 @@ struct Swarm {
             need(count==2 && c==3 && start==2);
             for(auto& t:s.stages) {t->select();HIP_OK(hipDeviceSynchronize());}
         }
-        if(c==3) loan=std::make_unique<SwarmLoan>(s);
         for (int j=std::max(1,start);j<c;++j) lane[j].mtp=std::make_unique<SwarmMtp>(s);
         for (int d=0;d<4;++d) {
             auto& stage=*s.stages[d];stage.select();
@@ -94,7 +119,10 @@ struct Swarm {
                         float *a=b->dsa->cache,*z=b->dsa->index;
                         if(j) {
                             a=ptr;ptr+=b->l.caches[0].count*s.ctx;
-                            if(borrow) z=loan->index(d,attention);
+                            if(borrow) {
+                                need(b->l.caches[0].count==dsa_detail::row_slots<true> && b->l.caches[1].count==dsa_detail::index_stride);
+                                z=a+boundary*dsa_detail::row_slots<true>;
+                            }
                             else {z=ptr;ptr+=b->l.caches[1].count*s.ctx;}
                         }
                         ++attention;
@@ -117,7 +145,7 @@ struct Swarm {
     }
     void append(int j,const Tokens& prompt) {
         need(j>0 && j<count && !prompt.empty() && prompt.size()+lane[j].ids.size()<=size_t(s.ctx));
-        auto& l=lane[j];install(j);
+        auto& l=lane[j];ensure(j,l.ids.size()+prompt.size());install(j);
         s.redirect=[&l](const float* h,const int* ids,int pos,int n){l.mtp->append(h,ids,pos,n);};
         for(size_t i=0;i<prompt.size();) {
             int n=std::min<size_t>(s.chunk,prompt.size()-i);
@@ -142,16 +170,21 @@ struct Swarm {
     void prompt(int j,RamCache& ram,std::istringstream& in,bool begin) {
         need(j>=0 && j<count && ram.limit);
         auto& l=lane[j];
-        install(j);swap_meta(j,ram);
-        s.anchors.clear();s.early_anchor=0;
+        std::string space;
         if(begin) {
-            std::string space;int id;
+            int id;
             need(l.pending.empty() && bool(in>>space) && snapshot::digest(space));
             while(!end(in)) {
                 need(number(in,id) && id>=0 && id<vocab && l.pending.size()<size_t(s.ctx));
                 l.pending.push_back(id);
             }
             need(!l.pending.empty());
+            // A RAM donor can install the entire prompt before any WC.
+            ensure(j,l.pending.size());
+        }
+        install(j);swap_meta(j,ram);
+        s.anchors.clear();s.early_anchor=0;
+        if(begin) {
             if(space!=ram.space) {ram.transition();ram.space=space;}
             l.reuse=ram.begin(l.pending);ram.completed=0;l.ready=false;
             if(j) l.mtp->rows=std::max(0,l.reuse-1);
@@ -244,6 +277,7 @@ struct Swarm {
         for(int j=0;j<count;++j) {
             int n;
             need(number(in,n) && n>=0 && n<=4096 && (!n || !lane[j].ids.empty()) && lane[j].ids.size()+n<=size_t(s.ctx));
+            ensure(j,lane[j].ids.size()+n);
             seeds[j].resize(n);
             if(stream) {need(n<=32);if(n) need(number(in,seeds[j][0]));}
             else for(auto& x:seeds[j]) need(number(in,x));
