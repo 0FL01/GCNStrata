@@ -694,10 +694,20 @@ struct MoE {
     // A concurrent route is consumed only by add_route.
     // add=false leaves y without the routed row; the caller folds it into the
     // residual update (same float add as add_route). The stream still joins.
-    void finish(const float* normalized_ffn, float* y, hipStream_t s, hipEvent_t ready=nullptr, bool add=true) {
+    void finish(const float* normalized_ffn, float* y, hipStream_t s, hipEvent_t ready=nullptr, bool add=true, bool stage=false) {
         using namespace moe_detail;
-        activated_up(shared_up, normalized_ffn, shared_h, embed, hidden, s);
-        q8(shared_down, shared_h, y, hidden, embed, s);
+        if (stage) {
+            static_assert(embed % q8i::fused_rows == 0 && hidden % q8i::fused_rows == 0);
+            q8i::stage_panel<embed/32, Activated><<<hidden/q8i::fused_rows, q8i::stage_threads, 0, s>>>(
+                shared_up, normalized_ffn, shared_h, hidden);
+            HIP_OK(hipGetLastError());
+            q8i::stage_panel<hidden/32><<<embed/q8i::fused_rows, q8i::stage_threads, 0, s>>>(
+                shared_down, shared_h, y, embed);
+            HIP_OK(hipGetLastError());
+        } else {
+            activated_up(shared_up, normalized_ffn, shared_h, embed, hidden, s);
+            q8(shared_down, shared_h, y, hidden, embed, s);
+        }
         if (ready) HIP_OK(hipStreamWaitEvent(s,ready,0));
         if (!add) return;
         add_route<<<embed/256, 256, 0, s>>>(routed, y);

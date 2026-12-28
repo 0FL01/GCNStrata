@@ -8,6 +8,7 @@ constexpr int beta_span = ((steps * heads + 15) / 16) * 16;
 constexpr int integer_rows = channels + decay_span + beta_span + nv;
 static_assert(nq % 32 == 0 && nk % 32 == 0 && (steps * nv) % 32 == 0 && nv % 32 == 0);
 
+template<bool Stage = false>
 __global__ void project(const void* wq, const void* wk, const void* wv,
                         const void* wd, const void* wb, const void* wg,
                         const float* __restrict__ x,
@@ -30,5 +31,6 @@ __global__ void project(const void* wq, const void* wk, const void* wv,
         w = wg; y = gate; count = nv; base -= channels + decay_span + beta_span;
     }
 
-    q8i::fused<true>(w, x, y, count, base);
+    if constexpr (Stage) q8i::stage_rows<96>(w, x, y, count, base);
+    else q8i::fused<true>(w, x, y, count, base);
 }

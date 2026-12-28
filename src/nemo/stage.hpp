@@ -334,7 +334,7 @@ struct Stage {
     // returns -1, records nothing in landed, and leaves only disposable rows.
     int step(const int* tokens, int pos, int n, float* input, float* output, bool last, int thinking=0,
              const unsigned char* rows=nullptr, engram::Context* single=nullptr, hipEvent_t landed=nullptr,
-             const std::function<bool(int)>* pace=nullptr) {
+             const std::function<bool(int)>* pace=nullptr, bool swarm_panel=false) {
         auto s=stream;
         if (!device) {
             embed(tokens,n);
@@ -368,7 +368,8 @@ struct Stage {
                 if (single) graft->decode(r,*single,*tokens,s);
                 else graft->apply(r,rows,n,s);
             }
-            b->run(r,pos,n,s,fork.get(),n==1 ? fused() : nullptr);
+            if (swarm_panel && n==1 && fuse && !pace) b->step(r,pos,s,fork.get(),pending,true);
+            else b->run(r,pos,n,s,fork.get(),n==1 ? fused() : nullptr);
         }
         flush(r,pending,s);
         if (device!=3) move_rows(output,r,size_t(n)*wide,hipMemcpyDeviceToHost,s);

@@ -223,6 +223,60 @@ __device__ __forceinline__ void fused(const void* w, const void* x, float* y, in
     panel_rows<1, 96, fused_rows / 2, Packed>(static_cast<const I*>(w), static_cast<const F*>(x), y, M, 1, base);
 }
 
+// Swarm singleton: dedicate the last four waves to the entire activation
+// panel. The first eight waves issue the weight reads independently, then
+// consume the panel at one ordinary CTA barrier. No cross-CTA publication.
+constexpr int stage_threads = 512 + 256;
+template<int K, class Op = Plain>
+__device__ __forceinline__ void stage_rows(const void* weights, const float* x, float* y, int m, int base) {
+    static_assert((K == 96 || K == 128) && fused_rows == 512 / 32);
+    constexpr int stripes = K / 32;
+    __shared__ I a[2 * K];
+    __shared__ float sc[K];
+    const int t = threadIdx.x, row = base + t / 32, l = t % 32;
+    const bool consumer = t < 512 && row < m;
+    I lo[stripes], hi[stripes];
+    __half dw[stripes];
+    if (t >= 512) {
+        // Each pass encodes exactly 32 complete G32 blocks. Keep byte_digits'
+        // contiguous octets and the same scale writer as prefetch.
+#pragma unroll
+        for (int p = 0; p < stripes; ++p) {
+            const int i = t - 512 + p * 256;
+            unsigned q; float s;
+            byte_digits(reinterpret_cast<const F*>(x)[i], q, s);
+            reinterpret_cast<unsigned*>(a)[i] = q;
+            if (!(i % 8)) sc[i / 8] = s;
+        }
+    } else if (consumer) {
+        const I* w = static_cast<const I*>(weights);
+        const int span = m * K;
+#pragma unroll
+        for (int p = 0; p < stripes; ++p) {
+            const int j = row * K + l + p * 32;
+            lo[p] = w[j];
+            hi[p] = w[span + j];
+            dw[p] = reinterpret_cast<const __half*>(w + 2 * span)[j];
+        }
+    }
+    __syncthreads();
+    if (!consumer) return;
+    float z = 0;
+#pragma unroll
+    for (int p = 0; p < stripes; ++p) {
+        const int k = l + p * 32;
+        z = update(lo[p], hi[p], __half2float(dw[p]), a[2*k], a[2*k+1], sc[k], z);
+    }
+    z = leader_sum<true>(z);
+    if (!l) y[row] = Op::out(z);
+}
+
+template<int K, class Op = Plain>
+__global__ void __launch_bounds__(stage_threads)
+stage_panel(const void* w, const float* x, float* y, int m) {
+    stage_rows<K, Op>(w, x, y, m, blockIdx.x * fused_rows);
+}
+
 // Batch path: encode once into a per-stream workspace, then 32 lanes x
 // (2 rows x 16 tokens) per row group. Same canonical arithmetic as panel.
 __global__ void encode(const F* __restrict__ x, unsigned* __restrict__ a, int blocks) {

@@ -365,6 +365,8 @@ struct Swarm {
             {std::lock_guard<std::mutex> g(lock);if(!error) error=std::current_exception();}
             changed.notify_all();
         };
+        const char* panel=std::getenv("NEMO_D21_STAGE");
+        const bool swarm_panel=count==3 && panel && std::string_view(panel)=="1";
         auto worker=[&](int d) {
             try {
                 auto& stage=*s.stages[d];stage.select();
@@ -398,7 +400,7 @@ struct Swarm {
                     float* out=d==3?hidden(j):pipe.edge(j,d);
                     meter.start(stage.stream);
                     stage.step(&row.id,row.pos,1,d?pipe.edge(j,d-1):nullptr,out,true,0,nullptr,
-                               d?nullptr:&l.suffix,d<3?events[d]:meter.b);
+                               d?nullptr:&l.suffix,d<3?events[d]:meter.b,nullptr,swarm_panel);
                     if(d<3 && meter.b) HIP_OK(hipEventRecord(meter.b,stage.stream));
                     if(d<3) {
                         // A gated consumer can queue now. The producer still

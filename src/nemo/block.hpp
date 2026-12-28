@@ -155,7 +155,7 @@ struct Block {
     }
     // Single-token path with deferred residual updates: each update is folded
     // into the next norm of the same residual (possibly in the next block).
-    void step(float* r, int pos, hipStream_t s, Fork* fork, Pending& p) {
+    void step(float* r, int pos, hipStream_t s, Fork* fork, Pending& p, bool stage=false) {
         if (mixer) {
             pending_norm(r,p,mixer->read,mixer->gain,x,moe?sc_read:nullptr,moe?sc_gain:nullptr,shortcut,s,
                          moe ? fork->ready : nullptr);
@@ -169,7 +169,7 @@ struct Block {
                 }
                 fork->route(*moe,shortcut);
             }
-            if (gdp) gdp->run(x,y,pos,s);
+            if (gdp) gdp->run(x,y,pos,s,stage);
             else if (early) dsa->run_front(x,y,pos,*front,s);
             else dsa->run(x,y,pos,s);
             HIP_OK(hipGetLastError());
@@ -179,7 +179,7 @@ struct Block {
             pending_norm(r,p,ffn->read,ffn->gain,x,nullptr,nullptr,nullptr,s);
             const float* routed=nullptr;
             if (dense) dense->run(x,y,s);
-            else { moe->finish(x,y,s,fork->done,false); routed=moe->routed; }
+            else { moe->finish(x,y,s,fork->done,false,stage); routed=moe->routed; }
             HIP_OK(hipGetLastError());
             p={y,routed,ffn->write,ffn->retain};
         }
