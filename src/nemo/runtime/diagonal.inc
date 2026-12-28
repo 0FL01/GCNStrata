@@ -60,7 +60,12 @@ bool diagonal(int j) {
 void cancel_prompt(int j,RamCache& ram) {
     need(j>=0 && j<count);
     auto& l=lane[j];
-    if(fill[j].tick) {
+    bool paired=pair && pair->active[j];
+    if(paired) {
+        pair->active[j]=false;
+        if(!pair->active[1] && !pair->active[2]) pair.reset();
+    }
+    if(fill[j].tick || paired) {
         // GDP banks are at different positions. Never allow a partial span
         // to become the active lineage, a parked donor or a rewind source.
         install(j); swap_meta(j,ram); s.rewind(0); ram.completed=0;

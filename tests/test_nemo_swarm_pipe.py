@@ -28,6 +28,8 @@ class Pipe:
         self.more = {}
         self.args_token = None
         self.queue = []
+        self.clock = 0
+        self.cancelled = set()
 
     def namespace(self, space):
         return space
@@ -57,6 +59,8 @@ class Pipe:
     def _round_trip(self, data, timeout):
         command, *args = data.decode().split()
         self.ops.append(command)
+        if command == 'WX':
+            self.cancelled.add(int(args[0]))
         if command in ('W','W3','WX'):
             return 'OK\n'
         if command == 'WB':
@@ -67,9 +71,12 @@ class Pipe:
             self.cursor[i] = self.donor.get(i,0)
             return f'BASE {self.cursor[i]}\n'
         if command == 'WF':
-            for i in (1,2):
+            fifo = [i for pos in range(0,16384,256) for i in (1,2) if pos<len(self.rows[i])]
+            self.clock += 2
+            for i in fifo[max(0,self.clock-8):max(0,self.clock-6)]:
                 assert not self.donor.get(i)
-                self.cursor[i] = min(self.cursor[i]+4096,len(self.rows[i]))
+                if i not in self.cancelled:
+                    self.cursor[i] = min(self.cursor[i]+256,len(self.rows[i]))
             return f'PAIR {self.cursor[1]} {self.cursor[2]}\n'
         if command == 'WN':
             i = int(args[0]); self.rows[i] = list(map(int,args[2:]))
@@ -109,7 +116,8 @@ class SwarmPipe(unittest.TestCase):
         self.e = Pipe()
         self.co = Coordinator(self.e)
 
-    def cohort(self, cancel=None, lengths=(8192,8192,8192)):
+    def cohort(self, cancel=None, lengths=(8192,8192,8192), grouped=True, draws=False):
+        self.co.cold_group=grouped
         # Submit both siblings *during* the first P, not before admission.
         entered = threading.Event()
         original = self.e.prefill
@@ -124,8 +132,19 @@ class SwarmPipe(unittest.TestCase):
                 seen[j].append(n)
                 if j==cancel:
                     raise Cancelled()
-            return lane.prefill([10+j]*lengths[j],lambda: None,progress)
-        with patch.object(self.e,'prefill',prefill), ThreadPoolExecutor(3) as pool, \
+            reused=lane.prefill([10+j]*lengths[j],lambda: None,progress)
+            if draws and not j:
+                for seed in range(101,107):
+                    self.assertEqual(lane.sample(1.,1.,0,seed,.005),seed)
+            return reused
+        original_pipe=self.e._round_trip
+        def reply(data, timeout):
+            if draws and data==b'WF\n' and self.e.clock<4:
+                # Model a ready HTTP consumer during the native advance.
+                with self.co.cv:
+                    self.assertTrue(self.co.cv.wait_for(lambda: a.call,4))
+            return original_pipe(data, timeout)
+        with patch.object(self.e,'_round_trip',reply), patch.object(self.e,'prefill',prefill), ThreadPoolExecutor(3) as pool, \
                 self.co.session(lambda: None,b'a'*32) as a, self.co.session(lambda: None,b'b'*32) as b, \
                 self.co.session(lambda: None,b'c'*32) as c:
             fs=[pool.submit(run,0,a)]
@@ -136,15 +155,32 @@ class SwarmPipe(unittest.TestCase):
                     self.assertIsInstance(f.exception(4),Cancelled)
                 else:
                     self.assertEqual(f.result(4),self.e.donor.get(j,0))
-                    self.assertEqual(self.e.rows[j],[10+j]*lengths[j])
+                    self.assertEqual(self.e.rows[j][:lengths[j]],[10+j]*lengths[j])
             self.assertEqual(c.sample(1.,1.,0,123,.005),123)
         self.co.close()
         return seen
 
     def test_joint_cold_arrivals(self):
-        self.assertEqual(self.cohort(),[[],[4096],[4096]])
+        ticks=list(range(256,8192,256))
+        self.assertEqual(self.cohort(),[[],ticks,ticks])
         self.assertEqual(self.e.spaces,{1:b'b'*32,2:b'c'*32})
-        self.assertEqual(self.e.ops[:6],['W','WB','WB','WF','WF','WS'])
+        self.assertEqual(self.e.ops[:3],['W','WB','WB'])
+        self.assertEqual(self.e.ops.count('WF'),35)
+
+    def test_primary_draws_during_diagonal(self):
+        self.cohort(draws=True)
+        first=self.e.ops.index('WS')
+        self.assertLessEqual(first,4)
+        self.assertIn('WF',self.e.ops[first+1:])
+        self.assertEqual(self.e.rows[0][-6:],list(range(101,107)))
+
+    def test_group_requires_opt_in(self):
+        with patch('serve.nemo.swarm.os.getenv',return_value=None):
+            self.co.close()
+            self.co=Coordinator(self.e)
+        self.assertFalse(self.co.cold_group)
+        self.cohort(grouped=False)
+        self.assertNotIn('WB',self.e.ops)
 
     def test_donors_resume_without_cold_replay(self):
         self.e.donor={1:8192,2:3072}
@@ -153,12 +189,16 @@ class SwarmPipe(unittest.TestCase):
         self.assertNotIn('WF',self.e.ops)
 
     def test_cancel_one_wave_survivor_resumes(self):
-        self.assertEqual(self.cohort(cancel=1),[[],[4096],[4096]])
-        self.assertEqual(self.e.ops[3:7],['WF','WX','WC','WS'])
+        self.assertEqual(self.cohort(cancel=1),[[],[256],list(range(256,8192,256))])
+        self.assertEqual(self.e.ops.count('WX'),1)
+        self.assertIn('WF',self.e.ops[self.e.ops.index('WX')+1:])
+        self.assertNotIn('WC',self.e.ops)
 
-    def test_shorter_peer_ends_group(self):
-        self.assertEqual(self.cohort(lengths=(6144,4096,8192)),[[],[],[4096]])
-        self.assertEqual(self.e.ops[3:6],['WF','WC','WS'])
+    def test_shorter_peer_finishes_without_drain(self):
+        seen=self.cohort(lengths=(6144,4097,8192))
+        self.assertEqual(seen[1][-1],4096)
+        self.assertEqual(seen[2][-1],7936)
+        self.assertNotIn('WC',self.e.ops)
 
     def test_unbalanced_prompts_use_fair_path(self):
         self.cohort(lengths=(8192,8192,32768))

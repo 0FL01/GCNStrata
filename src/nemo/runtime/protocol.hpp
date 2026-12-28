@@ -130,7 +130,10 @@ void serve(Session& session) {
                 Tokens ids;
                 while(!end(in)) {Swarm::need(number(in,id) && id>=0 && id<vocab && ids.size()<8192);ids.push_back(id);}
                 swarm->append(j,ids);std::cout<<"OK"<<std::endl;
-            } else if((cmd=="WN" || cmd=="WC") && number(in,j)) swarm->prompt(j,ram,in,cmd=="WN");
+            } else if((cmd=="WN" || cmd=="WC") && number(in,j)) {
+                Swarm::need(j>=0 && j<swarm->count && !(swarm->pair && swarm->pair->active[j]));
+                swarm->prompt(j,ram,in,cmd=="WN");
+            }
             else if(cmd=="WB" && number(in,j)) swarm->wave_begin(j,ram,in);
             else if(cmd=="WF" && end(in)) swarm->wave_pair();
             else if(cmd=="WX" && number(in,j) && end(in)) {
@@ -139,6 +142,7 @@ void serve(Session& session) {
             } else if(cmd=="WS") swarm->generate(in,&input);
             else if(state_test && cmd=="WG") swarm->generate(in);
             else if(cmd=="WL" && number(in,j) && end(in)) {
+                Swarm::need(!swarm->pair);
                 swarm->collapse(j,ram);
                 prompt_ready=swarm->lane[j].ready;
                 args_saved=swarm->lane[j].args_saved;

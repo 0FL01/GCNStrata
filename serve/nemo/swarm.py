@@ -1,6 +1,7 @@
 """One pipe owner, three HTTP consumers. Never guess a client's seed."""
 from concurrent.futures import Future
 from contextlib import contextmanager
+import os
 import threading
 
 from .engine import COMMAND_TIMEOUT_S, Cancelled, EngineError, ProtocolError
@@ -56,9 +57,11 @@ class Lane:
 class Coordinator:
     capacity = 3
 
-    def __init__(self, engine):
+    def __init__(self, engine, *, cold_group=None):
         require(engine.ram_enabled and engine.profile=='off' and engine._lite and engine.ctx==500000)
         self.e = engine
+        self.cold_group = os.getenv('NEMO_D21_GROUP')=='1' if cold_group is None else cold_group
+        self.pair = []
         self.cv = threading.Condition()
         self.clients = []
         self.waiting = 0
@@ -184,36 +187,56 @@ class Coordinator:
             require(tag=='BASE' and n.isdigit() and int(n)<=len(ids))
             self.slot[j]=l
             cold &= int(n)==0
-        # A donor, cancellation or shorter peer returns all unfinished
-        # prompts to WC. Never run another bulk wave once anyone can draw.
-        # Limit the primary's extra TTFT to two C1-sized advances.
-        for _ in range(2):
-            if not cold or any(l.ready for l in peers):
-                return
-            primary.call[1][1]()
-            for l in peers:
-                try:
-                    l.call[1][1]()
-                except (Cancelled,OSError) as exc:
-                    self._cancel_prompt(l,exc)
-                    return
-            tag,*counts=self._line('WF').split()
-            require(tag=='PAIR' and len(counts)==2)
-            for l,n in zip(peers,counts):
-                require(n.isdigit() and l.position<int(n)<=len(l.call[1][0]))
-            for l,n in zip(peers,counts):
-                ids,check,progress=l.call[1]
-                l.position=int(n)
-                try:
-                    check()
-                    if l.position==len(ids):
-                        l.ready=True
-                        l.complete(0)
-                    elif progress:
-                        progress(l.position)
-                except (Cancelled,OSError) as exc:
-                    self._cancel_prompt(l,exc)
-                    cold=False
+        # Both WB calls retain their RAM views. Even a partial hit on
+        # either side sends both clients back through ordinary WC.
+        if cold:
+            self.pair=peers
+            self.pair_ticks=0
+
+    def _advance_pair(self):
+        # Before the first clock a survivor can still use WC. Afterwards
+        # its in-flight edges belong to WF until completion or WX.
+        for l in self.pair[:]:
+            try:
+                l.call[1][1]()
+            except (Cancelled,OSError) as exc:
+                self._cancel_prompt(l,exc)
+                self.pair.remove(l)
+        if not self.pair_ticks and len(self.pair)<2:
+            self.pair.clear()
+        if not self.pair:
+            return
+        # Two 16K inputs at 256 rows, six pipeline edges, two clocks/WF.
+        # Reject a stuck BUSY cursor rather than polling the pipe forever.
+        self.pair_ticks+=1
+        require(self.pair_ticks<=67)
+        tag,*counts=self._line('WF').split()
+        require(tag=='PAIR' and len(counts)==2 and all(n.isdigit() for n in counts))
+        for l in self.pair:
+            n=int(counts[self.slot.index(l)-1])
+            require(l.position<=n<=len(l.call[1][0]))
+        for l in self.pair[:]:
+            ids,check,progress=l.call[1]
+            n=int(counts[self.slot.index(l)-1])
+            try:
+                check()
+                if n==l.position:
+                    continue
+                l.position=n
+                if n==len(ids):
+                    self.pair.remove(l)
+                    l.ready=True
+                    l.complete(0)
+                elif progress:
+                    progress(n)
+            except (Cancelled,OSError) as exc:
+                self._cancel_prompt(l,exc)
+                self.pair.remove(l)
+        # A newly admitted third prompt gets turns too.
+        with self.cv:
+            for l in self.pair:
+                self.clients.remove(l)
+                self.clients.append(l)
 
     def _prompt(self,l):
         ids,check,progress = l.call[1]
@@ -228,7 +251,7 @@ class Coordinator:
             reused=e.prefill(ids,check,progress)
             self.slot[0]=l
             l.ram_stats=e.ram_stats
-            if not reused and len(ids)>=2048:
+            if self.cold_group and not reused and len(ids)>=2048:
                 self._cold_peers(l)
         else:
             if not self.multi:
@@ -295,7 +318,7 @@ class Coordinator:
             if not self._draw(l):
                 fields.append('0')
                 continue
-            quota=4 if any(p and not p.ready for p in self.slot) else 128
+            quota=2 if self.pair else (4 if any(p and not p.ready for p in self.slot) else 128)
             width[j]=min(quota,self.e.ctx-l.position)
             require(width[j]>0)
             fields.append(f'{width[j]} {l.call[1][0]}')
@@ -376,7 +399,9 @@ class Coordinator:
                                 self.clients.remove(l)
                             self.cv.notify_all()
                         continue
-                    if incoming:
+                    if incoming and incoming[0] in self.pair:
+                        self._advance_pair()
+                    elif incoming:
                         l=incoming[0]
                         try:
                             self._prompt(l)
