@@ -170,7 +170,7 @@ int Session::helix_open(int id,uint64_t seed,Reply reply,bool drawn) {
     std::copy_n(hidden,width,previous+width);
     commit(&exact,1,winner);
     surface();
-    tentative=h.proposal(); // cold->draw guards a primary outside the fast rows
+    tentative=h.proposal(choice.hit); // cold->draw guards a primary outside the fast rows
     observed=false;
     h.account(choice,std::chrono::duration<double,std::milli>(Helix::Clock::now()-start).count());
     return exact;

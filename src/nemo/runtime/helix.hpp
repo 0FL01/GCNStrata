@@ -168,6 +168,16 @@ struct Helix {
     static int banks(int d) { return d==0 || (d==1 && polar_mode()>=2) ? 3+most : 2+most; }
 
     const int polar=polar_mode();
+    // Freeze the lane topology, including unfenced children. A future
+    // proposal must not depend on host scheduling at the last S2 event.
+    const bool settled=[] {
+        const char* p=std::getenv("NEMO_D19_ORDERLY");
+        if (!p) return false;
+        if (wanted()!=2 || p[0]!='1' || p[1]) throw std::runtime_error("invalid Helix Orderly");
+        return true;
+    }();
+    std::array<double,2> ballot_ms{};
+    std::array<long,2> ballots{};
     struct Lane {
         const int id,pos,slot;
         int span=1; // set under lock before publishing the alternate
@@ -322,6 +332,8 @@ struct Helix {
     }
     // Only while no lane is live: the draft threads write some of these.
     void report() const {
+        if (settled) std::cerr<<"helix ballots near="<<ballots[0]<<" wait="<<ballot_ms[0]
+                              <<" far="<<ballots[1]<<" wait="<<ballot_ms[1]<<std::endl;
         std::cerr<<helix_hits<<count[0]<<helix_ms<<price[0]/std::max(1l,count[0])
                  <<helix_sides<<count[1]<<helix_ms<<price[1]/std::max(1l,count[1])
                  <<helix_restarts<<count[2]<<helix_ms<<price[2]/std::max(1l,count[2])
@@ -332,6 +344,7 @@ struct Helix {
                  <<helix_seeds<<children<<helix_seeded<<taken<<helix_resumed<<entries<<" retired_take="<<retired_take[0]<<"/"<<retired_take[1]<<" polar="<<polar<<" double_take="<<double_takes<<std::endl;
     }
     void reset_counts() {
+        ballot_ms.fill(0); ballots.fill(0);
         count.fill(0); price.fill(0); depths.fill(0); depth_price.fill(0);
         cuts=0; rejected=0; depth=0;
         fresh_drafts=children=taken=entries=double_takes=0;
@@ -616,7 +629,7 @@ struct Helix {
     }
     // Stage 3 of this token is next on GPU 3: stop buying drafts there.
     bool late(const Sketch& s) const {
-        return s.epoch!=epoch || failed || (s.lane->issued.load()>=3 && reached(landed[s.lane->slot][2]));
+        return s.epoch!=epoch || failed || (!settled && s.lane->issued.load()>=3 && reached(landed[s.lane->slot][2]));
     }
     // Restart: GPU 3 has no target work for about three stage times.
     void fresh(const Sketch& s) {
@@ -822,8 +835,20 @@ struct Helix {
         if (!hit && mode==2) closing=true;
         return true;
     }
-    int proposal() {
-        std::lock_guard<std::mutex> g(lock);
+    int proposal(bool hit) {
+        std::unique_lock<std::mutex> g(lock);
+        if (settled) {
+            // Demand exactly the available draft generation, not all the
+            // speculative compute. Each sketch writes a real row before
+            // producing any tentative children. Its peer pull can overlap.
+            const int k=hit ? near_draft : far_draft;
+            if (drawing[k] || !sketches[k].empty()) {
+                const auto t=Clock::now();
+                await(g,[&]{ return failed || (!drawing[k] && sketches[k].empty()); });
+                ballot_ms[k]+=std::chrono::duration<double,std::milli>(Clock::now()-t).count();
+                ++ballots[k];
+            }
+        }
         return lanes.empty() ? -1 : lanes.front()->id;
     }
     // Drop every uncommitted lane and hand all four stages, and the complete
