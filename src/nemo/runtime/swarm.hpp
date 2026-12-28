@@ -369,6 +369,15 @@ struct Swarm {
         const auto* fan=std::getenv("NEMO_D21_FAN");
         const bool async=fold && !rush && !s.beam && fan;
         const bool four=async && !fold->borrowed && *fan=='4';
+        bool lens=false;
+        int agree[6]{},direct[6]{},valid=0;
+#ifdef NEMO_HYPERLOOP_LITE
+        auto& last=*s.stages[3];
+        if(state_test && !stream && !async && !rush && last.tail && std::getenv("NEMO_D21_LENS")) {
+            lens=true;last.tail->out_read=last.read;last.tail->out_gain=last.gain;
+            last.tail->preview=last.hidden+width;
+        }
+#endif
         int issued[4]={}, appended=0, completed[3]={};
         auto publish=[&](int& cursor,int value) {
             {std::lock_guard<std::mutex> g(lock);cursor=value;}
@@ -470,6 +479,21 @@ struct Swarm {
                             }
                             std::cout<<(checkpoint[j]?"A ":"T ")<<j<<' '<<row.id<<std::endl;
                         }
+                        int guesses[6],greedy[6];
+                        if(lens && !row.last) {
+                            for(int tap=0;tap<6;++tap) {
+                                HIP_OK(hipSetDevice(3));
+                                auto* pinned=s.previous+width*(6+tap);
+                                HIP_OK(hipMemcpy(pinned,stage.hidden+width*(tap+1),width*sizeof(float),hipMemcpyDeviceToHost));
+                                greedy[tap]=s.split->project_host(pinned,host);
+                                int token=s.split->ranked?topk_detail::sample(s.split->shards(),host,l.logits,1,1,0,row.next,.005,true):-1;
+                                if(token<0) {
+                                    s.split->gather(l.logits.data());
+                                    token=sample_cpu(l.logits,1,1,0,row.next,.005);
+                                }
+                                guesses[tap]=token;
+                            }
+                        }
                         const double h=us();
                         int peak=-1;
                         if(rush && !row.last) {
@@ -508,6 +532,13 @@ struct Swarm {
                             s.split->gather(l.logits.data());
                             if(!row.last) id=sample_cpu(l.logits,1,1,0,row.next,.005);
                         }
+                        if(lens && !row.last) {
+                            ++valid;
+                            for(int tap=0;tap<6;++tap) {
+                                agree[tap]+=guesses[tap]==id;
+                                direct[tap]+=greedy[tap]==id;
+                            }
+                        }
                         row.finish=us(); sample_us+=row.finish-pick;
                         if(rush) {verdict[j]=id;publish(certified[j],turn+1);}
                         if(!early) {next[j]=id;publish(completed[j],turn+1);}
@@ -525,6 +556,15 @@ struct Swarm {
         catch(...) { fail(); }
         for(auto& t:threads)t.join();
         s.split->folded=saved;
+#ifdef NEMO_HYPERLOOP_LITE
+        if(lens){
+            last.tail->preview=nullptr;
+            std::cerr<<"swarm preview n="<<valid;
+            for(int i=0;i<6;i++)std::cerr<<" B"<<38+i<<"="<<agree[i]<<"/"<<direct[i];
+            std::cerr<<std::endl;
+            if(!error)need(valid==agree[5]);
+        }
+#endif
         if(error) {
             // A failed append can leave a producer or a gated consumer in flight.
             for(auto& stage:s.stages) {stage->select();HIP_OK(hipDeviceSynchronize());}
