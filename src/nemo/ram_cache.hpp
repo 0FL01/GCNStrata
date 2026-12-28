@@ -232,11 +232,54 @@ struct RamCache {
             }
         }
     }
+    int ramp=0;
+    int park_probe=-1;
+    // Each copy worker owns two stripes. DMA the target into stripe t
+    // while publishing t-1; MTP is already in RAM, not in this DMA.
+    void park_device(Branch& b,int from,int end,int d) {
+        Rows* last=nullptr;
+        int side=0;
+        auto publish=[&] {
+            if(!last) return;
+            const auto bytes=last->offset[d+1]-last->offset[d];
+            auto* p=last->data->p+last->offset[d];
+            auto* src=staging+(2*d+1-side)*stripe;
+            Layout{s}.rows(d,[&](Layout::Rows rows){
+                size_t n=rows.bytes(last->lo,last->hi);
+                if(backing && rows.shift) {
+                    const auto& kv=s.draft->layer.caches[0];
+                    const auto* host=backing+(rows.row.ptr==kv.ptr?0:kv.count*(s.ctx-1))+
+                                     rows.index(last->lo)*rows.row.count;
+                    if(n) std::memcpy(p,host,n);
+                } else if(n) std::memcpy(p,src,n);
+                p+=n; src+=n;
+            });
+            last->sum[d]=hash(last->data->p+last->offset[d],bytes);
+        };
+        for(auto& block:b.rows) {
+            auto& r=*block;
+            if(r.hi<=from || r.lo>=end) continue;
+            if(r.lo<from || r.hi>end || r.offset[d+1]-r.offset[d]>stripe)
+                throw std::logic_error("partial or oversized park");
+            char* buf=staging+(2*d+side)*stripe;
+            Layout{s}.rows(d,[&](Layout::Rows rows){
+                size_t n=rows.bytes(r.lo,r.hi);
+                if(n && !(backing && rows.shift)) HIP_OK(hipMemcpyAsync(buf,rows.at(r.lo),n,
+                        hipMemcpyDeviceToHost,s.stages[d]->stream));
+                buf+=n;
+            });
+            publish();
+            HIP_OK(hipStreamSynchronize(s.stages[d]->stream));
+            last=&r; side^=1;
+        }
+        publish();
+    }
     void transfer(Branch& b,int from,int end,bool load,bool serial=false) {
         if(from>=end) return;
         if(staging && (load || serial)) return staged(b,from,end,load);
         auto copy=[&](int d){
             HIP_OK(hipSetDevice(d));
+            if(staging && ramp>=2 && !serial && !load) return park_device(b,from,end,d);
             for(auto& block:b.rows) {
                 auto& r=*block;
                 if(r.hi<=from || r.lo>=end) continue;
@@ -357,6 +400,12 @@ struct RamCache {
             for(auto& victim:victims) entries.erase(std::find(entries.begin(),entries.end(),victim));
             evicted+=victims.size(); victims.clear();
         }
+        auto t0=Clock::now();
+        if(staging && ramp>=3) {
+            // Optional host-only THP advice, only on fresh private slabs.
+            for(auto& point:b->points) if(point.data.use_count()==1) (void)madvise(point.data->p,point.data->bytes,MADV_HUGEPAGE);
+            for(auto& r:b->rows) if(r->lo>=start) (void)madvise(r->data->p,r->data->bytes,MADV_HUGEPAGE);
+        }
         for(auto& point:b->points) if(point.data.use_count()==1) {
             auto& cp=*std::find_if(s.snapshots.begin(),s.snapshots.end(),[&](auto& p){return p.pos==point.pos;});
             char* p=point.data->p;
@@ -364,7 +413,12 @@ struct RamCache {
             point.sum=hash(point.data->p,bytes);
         }
         // Avoid allocating async jobs after committing a forced eviction.
+        auto t1=Clock::now();
         transfer(*b,start,b->n,false,replacing);
+        if(std::getenv("NEMO_STAGE_STATS"))
+            std::cerr<<"park ramp="<<ramp<<" backing="<<bool(backing)<<" serial="<<replacing<<" rows="<<b->n-start
+                     <<" size="<<need<<" point_ms="<<std::chrono::duration<double,std::milli>(t1-t0).count()
+                     <<" transfer_ms="<<ms(t1)<<'\n';
         b->seal=identity(*b);
         radix.roots.swap(index.roots);
         entries.swap(next);
