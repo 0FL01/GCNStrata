@@ -317,6 +317,7 @@ struct Swarm {
     };
     #include "waves.inc"
     #include "../swarm_surge.hpp"
+    #include "../swarm_duo.inc"
     void generate(std::istringstream& in,CommandInput* stream=nullptr) {
         struct Row {int j,pos,id; uint64_t next; bool last; double start[4]{},stop[4]{},finish=0;};
         std::vector<Row> work;
@@ -336,6 +337,7 @@ struct Swarm {
             longest=std::max(longest,n);
         }
         need(end(in) && longest);
+        if (duo(longest,seeds,stream)) return;
         if(!stream && generate_surge(longest,seeds)) return;
         auto& pipe=*s.helix;
         need(!pipe.live && count<=Helix::slots);
