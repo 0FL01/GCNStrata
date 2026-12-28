@@ -163,6 +163,7 @@ struct Helix {
     std::array<long,2> ballots{};
     struct Lane {
         const int id,pos,slot;
+        bool root=false; // immutable once released to stage workers
         const engram::Context path;  // before id, as Stage::step consumes it
         std::atomic<int> issued{0};  // stages whose completion event is recorded
         std::atomic<int> child{-1};  // alternate only: the draft that follows it
@@ -189,6 +190,7 @@ struct Helix {
     };
     struct Choice { bool offered=false, hit=false, side=false; int proposed=-1; };
 
+    std::unique_ptr<GdpChord> chord;
     Stages& stages;
     Lookahead& draft;
     const engram::Lookup& lookup;
@@ -266,6 +268,11 @@ struct Helix {
     Helix(Model& model,int limit,Stages& all,const SplitHead& split,const DraftHead& head,Lookahead& lookahead,
           const Baton& baton): stages(all),draft(lookahead),lookup(*all[0]->graft),
           strand(model,limit,*all[3],split,head),capacity(limit) {
+        if (const char* flag=std::getenv("NEMO_D19_CHORD"); flag && std::string_view(flag)=="1") {
+            if (!all[0]->fused()) throw std::runtime_error("Chord requires fused S0");
+            chord=std::make_unique<GdpChord>();
+            chord->open(all[0]->global,all[2]->global,all[2]->stream);
+        }
         for (auto& t:tag) t=-1;
         // Edges and rows are read by another GPU behind an event.
         HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&edges),slots*(3*size_t(wide)+width)*sizeof(float),
@@ -308,6 +315,13 @@ struct Helix {
             (void)hipDeviceSynchronize();
             for (auto& slot:landed) if (slot[d]) (void)hipEventDestroy(slot[d]);
             for (auto e:mark[d]) if (e) (void)hipEventDestroy(e);
+        }
+        if (chord) {
+            unsigned missed=0;
+            (void)hipSetDevice(0);
+            if (hipMemcpy(&missed,chord->missed,sizeof(missed),hipMemcpyDeviceToHost)==hipSuccess)
+                std::cerr<<"d19 chord lifetime projections="<<chord->calls<<" busy_roots="<<chord->busy
+                         <<" local_stripes="<<missed<<'/'<<chord->calls*chord_detail::stripes<<std::endl;
         }
         for (float* p:{edges,hidden,relays,staging}) if (p) (void)hipHostFree(p);
     }
@@ -478,8 +492,13 @@ struct Helix {
         } else stage.speculate();
         auto path=lane.path;
         const std::function<bool(int)> pace=[&](int k) { return paced(d,lane,k); };
+        // S1 can't issue this lane until S0 publishes issued below. Submit
+        // every GPU2 helper first, ahead of the S2 wait on S1. Older lanes
+        // may still occupy S2; a late helper only costs local recomputation.
+        auto* assist=!d && lane.root && lane.path.masked && chord && chord->begin() ? chord.get() : nullptr;
         const int done=stage.step(&lane.id,lane.pos,1,d?edge(lane.slot,d-1):nullptr,edge(lane.slot,d),true,0,nullptr,
-                                  d?nullptr:&path,landed[lane.slot][d],lane.paced?&pace:nullptr);
+                                  d?nullptr:&path,landed[lane.slot][d],lane.paced?&pace:nullptr,assist);
+        if (assist) assist->end(stage.stream);
         stage.settle();
         if (side) {
             if (done>=0) {
@@ -798,7 +817,10 @@ struct Helix {
                         lanes.push_back(launch(child,pos+1,path));
                         ++taken;
                     }
-                } else current=launch(id,pos,prefix);
+                } else {
+                    current=launch(id,pos,prefix);
+                    current->root=true; // still under lock
+                }
             }
             Sketch s;
             s.id=id; s.pos=pos; s.epoch=epoch; s.serial=++serial; s.born=Clock::now();
