@@ -167,21 +167,36 @@ bool duo(int longest,std::vector<uint64_t> seeds[3],CommandInput* stream) {
             }
         } catch(...) { fail(); }
     };
-    // Reorder at the last stage, not on stdout: even when a repair is
-    // late, only the next client-approved row can touch S3 and its head.
+    // A correction in one stream must not strand an already validated peer.
+    // The dynamic wire echoes the exact consumed seed + lane-local ordinal.
+    // Prefer the less advanced lane when both are ready. Each client owns
+    // its next seed throughout, including after a repair and a STOP.
+    const bool flow=std::getenv("NEMO_D21_FLOW") != nullptr;
+    int bypass=0;
     auto emit=[&] {
         auto& stage=*s.stages[3];
-        for(int i=0;i<longest;++i) for(int j=0;j<2;++j) {
-            if(closed[j]) continue;
-            auto& row=draws[2*i+j];
-            Pass* p;
+        int count[2]={};
+        for(;;) {
+            Pass* p=nullptr;
+            int j=0;
             {
                 std::unique_lock<std::mutex> g(lock);
-                changed.wait(g,[&]{return error || (row.chosen && row.chosen->landed && i+1<drafted[j]+8);});
+                auto ready=[&](int lane) {
+                    const int q=count[lane];
+                    if(closed[lane] || q+1>=drafted[lane]+8) return false;
+                    auto* a=draws[2*q+lane].chosen;
+                    return a && a->landed;
+                };
+                if(done()) return;
+                j=closed[0] || (!closed[1] && count[1]<count[0]);
+                changed.wait(g,[&]{return error || ready(j) || (flow && ready(1-j));});
                 if(error) return;
+                if(!ready(j)) { j=1-j; ++bypass; }
+                const auto& row=draws[2*count[j]+j];
                 p=row.chosen;
-                need(p->id==row.exact && known[j]==i+1);
+                need(p->id==row.exact && known[j]==count[j]+1);
             }
+            const int i=count[j]++;
             hits+=p->slot%2;
             auto& l=lane[j];
             stage.select();l.bind(3);
@@ -189,7 +204,9 @@ bool duo(int longest,std::vector<uint64_t> seeds[3],CommandInput* stream) {
             auto* out=hidden(j,i+1);
             stage.step(&p->id,base[j]+i,1,pipe.edge(p->slot,2),out,true);
             checkpoint[j]=p->id==s.args_id && !l.args_saved;
-            std::cout<<(checkpoint[j]?"A ":"T ")<<j<<' '<<p->id<<std::endl;
+            std::cout<<(checkpoint[j]?"A ":"T ")<<j<<' '<<p->id;
+            if(flow) std::cout<<' '<<i<<' '<<seeds[j][i];
+            std::cout<<std::endl;
             auto* host=reinterpret_cast<top_detail::Best*>(s.cdf_host);
             s.split->project_host(out,host);
             std::string reply;
@@ -212,7 +229,7 @@ bool duo(int longest,std::vector<uint64_t> seeds[3],CommandInput* stream) {
                 if(last) closed[j]=true;
                 else {
                     auto& next=draws[2*(i+1)+j];
-                    next.exact=id;++known[j];
+                    next.exact=id;seeds[j][i+1]=seed;++known[j];
                     if(next.chosen && next.chosen->id!=id) {
                         next.chosen=nullptr;
                         --sent[j];
@@ -267,7 +284,7 @@ bool duo(int longest,std::vector<uint64_t> seeds[3],CommandInput* stream) {
     }
     install(0);
     const auto elapsed=std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-started).count();
-    std::cerr<<"swarm duo us="<<elapsed<<" rows="<<known[0]<<','<<known[1]<<" passes="<<used<<" hits="<<hits<<'\n';
+    std::cerr<<"swarm duo us="<<elapsed<<" rows="<<known[0]<<','<<known[1]<<" passes="<<used<<" bypass="<<bypass<<" hits="<<hits<<'\n';
     std::cout<<"OK"<<std::endl;
     return true;
 }

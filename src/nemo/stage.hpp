@@ -334,7 +334,7 @@ struct Stage {
     // returns -1, records nothing in landed, and leaves only disposable rows.
     int step(const int* tokens, int pos, int n, float* input, float* output, bool last, int thinking=0,
              const unsigned char* rows=nullptr, engram::Context* single=nullptr, hipEvent_t landed=nullptr,
-             const std::function<bool(int)>* pace=nullptr, bool tuck=false) {
+             const std::function<bool(int)>* pace=nullptr) {
         auto s=stream;
         if (!device) {
             embed(tokens,n);
@@ -357,7 +357,7 @@ struct Stage {
 #ifdef NEMO_HYPERLOOP_LITE
             if(tail && b->idx==Tail::first) {
                 flush(r,pending,s);
-                tail->run(blocks,r,pos,n,s,fork.get(),n==1 && tuck);
+                tail->run(blocks,r,pos,n,s,fork.get());
                 break;
             }
 #endif

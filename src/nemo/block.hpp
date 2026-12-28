@@ -61,18 +61,6 @@ __global__ void scaled_update(float* r,const float* u,const float* write,const f
         x=scale[k]==1.f ? y : fmaf(scale[k],y-x,x);
     }
 }
-// Only after the route join. Keep the rounded shared+routed addition and
-// scaled_update arithmetic; leave the next wide_norm kernel untouched.
-__global__ void scaled_route(float* r,const float* u,const float* routed,const float* write,
-                             const float* retain,const float* scale) {
-    const int i=blockIdx.x*256+threadIdx.x;
-    const float v=u[i]+routed[i];
-    for(int k=0;k<3;++k) {
-        float& x=r[k*width+i];
-        const float y=blend(x,v,write[k],retain[k]);
-        x=scale[k]==1.f ? y : fmaf(scale[k],y-x,x);
-    }
-}
 // Use the producer dispatch's stop event instead of a separate record.
 // Keep flags zero (ordered launch), never use a start event as a dependency.
 // Deduce the argument storage types from the kernel, including typed nulls.
@@ -196,8 +184,7 @@ struct Block {
             p={y,routed,ffn->write,ffn->retain};
         }
     }
-    void run(float* r, int pos, int n, hipStream_t s, Fork* fork, Pending* p=nullptr, const float* scale=nullptr, bool tuck=false) {
-        const bool early=tuck && n==1 && scale && front && pos>=dsa_detail::top;
+    void run(float* r, int pos, int n, hipStream_t s, Fork* fork, Pending* p=nullptr, const float* scale=nullptr) {
         if (p && n==1) return step(r,pos,s,fork,*p);
         // The grouped route owns the entire ordinary stage scratch. GDP and
         // then the shared expert reuse a separate slab on the main stream.
@@ -210,11 +197,6 @@ struct Block {
         else if (dual) wide_norm<true><<<n,256,0,s>>>(r,mixer->read,mixer->gain,x,sc_read,sc_gain,shortcut);
         if (moe && fork) {
             fork->start();
-            if (early) {
-                ++early_runs;
-                dsa->branch(x,pos,fork->stream,front->cached);
-                HIP_OK(hipGetLastError());
-            }
             if (n==1) fork->route(*moe,shortcut);
             else {
                 moe->batch_route(shortcut,n,fork->stream);
@@ -226,7 +208,6 @@ struct Block {
             if (!dual) mixer->input(r,x,s,n);
             if (n==1) {
                 if (gdp) gdp->run(x,y,pos,s);
-                else if (early) dsa->run_front(x,y,pos,*front,s);
                 else dsa->run(x,y,pos,s);
             } else if (gdp) gdp->batch(x,y,pos,n,s,fork ? fork->separate : nullptr);
             else dsa->batch(x,y,pos,n,s,fork ? fork->separate : nullptr);
@@ -239,14 +220,12 @@ struct Block {
             ffn->input(r,x,s,n);
             if (n==1) {
                 if (dense) dense->run(x,y,s);
-                else moe->finish(x,y,s,fork->done,!tuck);
+                else moe->finish(x,y,s,fork->done);
             } else if (dense) dense->batch(x,y,n,s);
             else if (fork) moe->batch_finish(x,y,n,s,fork->separate,fork->done);
             else moe->batch(shortcut,x,y,n,s);
             HIP_OK(hipGetLastError());
-            if(tuck && moe)
-                scaled_route<<<12,256,0,s>>>(r,y,moe->routed,ffn->write,ffn->retain,scale);
-            else ffn->add(r,y,s,n,scale);
+            ffn->add(r,y,s,n,scale);
         }
         if (trace) for (int t=0;t<n;++t) dump(pos+t,"b",idx,r+t*wide,wide,s);
     }

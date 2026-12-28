@@ -328,6 +328,8 @@ class Coordinator:
         active={l for l,w in zip(self.slot,width) if w}
         draining=False
         cursor = 0
+        flow = self.multi == 2 and participants == 2 and 'NEMO_D21_FLOW' in os.environ
+        received = [0,0]
         cmd='WS '+' '.join(fields)
         while True:
             reply=self._line(cmd)
@@ -339,7 +341,7 @@ class Coordinator:
                     self.joint_rounds += int(participants >= 2)
                     self.peak_width = max(self.peak_width, participants)
                 break
-            tag,index,token=reply.split()
+            tag,index,token,*stamp=reply.split()
             require(index.isdigit() and token.isdigit())
             j=int(index)
             # Native issues rows in round-robin order, skipping stopped
@@ -347,8 +349,14 @@ class Coordinator:
             require(any(width))
             while not width[cursor]:
                 cursor = (cursor + 1) % self.multi
-            require(tag in ('T','A') and j == cursor and int(token) < 262144)
-            cursor = (cursor + 1) % self.multi
+            require(tag in ('T','A') and 0 <= j < self.multi and width[j] and int(token)<262144)
+            if stamp:
+                require(flow and stamp==[str(received[j]),str(self.slot[j].call[1][0])])
+                received[j]+=1
+            else:
+                require(not any(received) and j==cursor)
+                flow=False
+                cursor=(cursor+1)%self.multi
             self.parallel_rows+=1
             l=self.slot[j]
             l.position+=1

@@ -356,7 +356,6 @@ struct Swarm {
         std::mutex lock;std::condition_variable changed;
         std::exception_ptr error;
         double gpu_us[4]={}, project_us=0, reply_us=0, sample_us=0;
-        const bool tuck=count==3 && std::getenv("NEMO_D21_TUCK");
         int issued[3]={}, appended=0, completed[3]={};
         auto publish=[&](int& cursor,int value) {
             {std::lock_guard<std::mutex> g(lock);cursor=value;}
@@ -399,7 +398,7 @@ struct Swarm {
                     float* out=d==3?hidden(j):pipe.edge(j,d);
                     meter.start(stage.stream);
                     stage.step(&row.id,row.pos,1,d?pipe.edge(j,d-1):nullptr,out,true,0,nullptr,
-                               d?nullptr:&l.suffix,d<3?events[d]:meter.b,nullptr,tuck);
+                               d?nullptr:&l.suffix,d<3?events[d]:meter.b);
                     if(d<3 && meter.b) HIP_OK(hipEventRecord(meter.b,stage.stream));
                     if(d<3) {
                         // A gated consumer can queue now. The producer still

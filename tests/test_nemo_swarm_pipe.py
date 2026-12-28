@@ -375,6 +375,23 @@ class SwarmPipe(unittest.TestCase):
         self.assertEqual(self.co.metrics(), dict(swarm_epochs=1, swarm_joint_rounds=1, swarm_peak_width=2))
         self.co.close()
 
+    def test_dynamic_order_ticket(self):
+        from unittest.mock import patch
+        with patch.dict('os.environ',{'NEMO_D21_FLOW':'1'}):
+            with patch.object(self.e,'_round_trip',side_effect=['T 1 98 0 98','T 0 97 0 97','OK']):
+                self.co.multi=2
+                a,b=(Mock(call=('S',(k,),None),position=0) for k in (97,98))
+                self.co.slot[:2]=[a,b]
+                self.e.ctx=1
+                self.co._round()
+                a.complete.assert_called_once_with(97)
+                b.complete.assert_called_once_with(98)
+                for invalid in ['T 0 97 1 97','T 0 97 0 98','T 1 98']:
+                    self.e._round_trip.side_effect=[invalid]
+                    a.position=b.position=0
+                    with self.assertRaises(EngineError): self.co._round()
+        self.co.close()
+
     def test_wrong_order_fails_before_delivery(self):
         with self.assertRaises(EngineError):
             self.joint(swap=True)
