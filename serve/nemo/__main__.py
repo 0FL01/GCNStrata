@@ -30,6 +30,8 @@ def production_policy(env):
 class StrataServer(Server):
     """The standalone service owns its engine and participates in Strata discovery."""
 
+    auto_swarm = True
+
     def health(self):
         return {**super().health(), **self.engine.identity, 'service': 'strata', 'api_monitor': False}
 

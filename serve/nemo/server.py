@@ -16,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from .chat import EngineError, Invalid, Output, dumps, render, require, tool_policy
 from .engine import Cancelled, DEFAULT_MIN_P
 from .progress import Progress
+from .swarm import Coordinator, Lane
 
 
 def forecast_draws(rng):
@@ -37,6 +38,7 @@ SAMPLING_DEFAULTS = {'temperature': 1.0, 'top_p': 1.0, 'top_k': 0, 'min_p': DEFA
 class Server(ThreadingHTTPServer):
     # Drain workers before shutting down the subprocess.
     daemon_threads = False
+    auto_swarm = False
 
     def __init__(self, address, engine, tok, model, keys=()):
         self.vision = None
@@ -55,7 +57,13 @@ class Server(ThreadingHTTPServer):
         self.total = 0
         self.latest = None
         self.swarm = getattr(engine, 'swarm', None)
-        capacity = 1 if self.swarm is None else self.swarm.capacity
+        # A lab may lend a coordinator across listeners. Only probe and
+        # own one when attaching it to a qualified standalone server.
+        attach = self.auto_swarm and self.swarm is None and getattr(engine, 'swarm_eligible', False)
+        if attach:
+            engine.verify_swarm()
+        self.owns_swarm = False
+        capacity = Coordinator.capacity if attach else (1 if self.swarm is None else self.swarm.capacity)
         if type(capacity) is not int or not 1 <= capacity <= MAX_JOBS:
             raise ValueError('invalid session capacity')
         if self.swarm is not None and engine.profile != 'off':
@@ -67,6 +75,13 @@ class Server(ThreadingHTTPServer):
         self.jobs_drained = threading.Condition(self.mutex)
         self.stopping = threading.Event()
         super().__init__(address, Handler)
+        if attach:
+            try:
+                self.swarm = Coordinator(engine)
+                self.owns_swarm = True
+            except BaseException:
+                self.server_close()
+                raise
 
     sampling_defaults = SAMPLING_DEFAULTS
 
@@ -105,6 +120,7 @@ class Server(ThreadingHTTPServer):
 
     def metrics(self):
         # AgentOps counters only. No prompts, IDs, arguments or output text.
+        counters = self.swarm.metrics() if isinstance(self.swarm, Coordinator) else {}
         with self.mutex:
             admitted = len(self.jobs) + self.preparing
             active = [p.live for p in self.active if p]
@@ -114,7 +130,7 @@ class Server(ThreadingHTTPServer):
                 live['progress'] = active[0]
                 if self.swarm is not None:
                     live['lanes'] = active
-            return {'engine': {'context': self.engine.ctx, **self.engine.identity}, 'totals': {'requests': self.total},
+            return {'engine': {'context': self.engine.ctx, **self.engine.identity}, 'totals': {'requests': self.total, **counters},
                     'live': live,
                     'requests': [self.latest] if self.latest else []}
 
@@ -163,6 +179,9 @@ class Server(ThreadingHTTPServer):
         if self.log_progress is not None:
             self.log_progress.close()
             self.log_progress = None
+        if self.owns_swarm:
+            self.owns_swarm = False
+            self.swarm.close()
 
     def handle_error(self, request, client_address):
         # Never dump raw request lines, headers, prompts or backend diagnostics.
@@ -476,7 +495,9 @@ class Handler(BaseHTTPRequestHandler):
         with self.keepalive(), slot as engine:
             # Snapshot only this lane. Process-wide deltas would include other
             # requests, including cancelled ones.
-            before = engine.engram_stats()
+            lane = isinstance(engine, Lane)
+            if not lane:
+                before = engine.engram_stats()
             progress.start(queued_at)
             started = time.monotonic()
             # A single credential is already partitioned by process lifetime.
@@ -497,7 +518,7 @@ class Handler(BaseHTTPRequestHandler):
             previous = engine.position
             reused = engine.prefill(ids, self.check, progress.more)
             prompt_s = time.monotonic() - started
-            progress.prefilled(reused, previous, prompt_s, engine.ram_stats)
+            progress.prefilled(reused, engine.previous if lane else previous, prompt_s, engine.ram_stats)
             # Each P/K resets native Y, also after a cancelled or truncated turn.
             pulse = engine.profile == 't2-think'
             thinking = False
@@ -536,18 +557,25 @@ class Handler(BaseHTTPRequestHandler):
                     emit(delta)
             fresh = len(ids) - reused
             offered, accepted = progress.offered, progress.accepted
-            after = engine.engram_stats()
-            with self.server.mutex:
-                self.server.latest = {'prompt_total': len(ids), 'prompt_read': fresh, 'reused': reused,
-                                      'engine_generated': count, 'output_tokens': count,
-                                      'drafts_offered': offered, 'drafts_accepted': accepted,
-                                      'reasoning_tokens': output.reasoning_tokens, 'reasoning_recoveries': 0}
-                self.server.latest['sampler'] = dict(temperature=temp, top_p=top_p, top_k=top_k,
-                                                     min_p=min_p, forecast=hints is not None)
-                if after:
-                    self.server.latest['engram'] = {k: v - before[k] for k, v in after.items()}
-                if pulse:
-                    self.server.latest.update(y_changes=y_changes, y_draws=y_draws)
+            if not lane:
+                after = engine.engram_stats()
+                delta = {k: v - before[k] for k, v in after.items()}
+        # Session exit drains WS/WL or fences the last solo draw. Never
+        # publish success if that fails, or attribute shared reads to a lane.
+        if lane:
+            delta = engine.engram_delta
+        latest = {'prompt_total': len(ids), 'prompt_read': fresh, 'reused': reused,
+                  'engine_generated': count, 'output_tokens': count,
+                  'drafts_offered': offered, 'drafts_accepted': accepted,
+                  'reasoning_tokens': output.reasoning_tokens, 'reasoning_recoveries': 0,
+                  'sampler': dict(temperature=temp, top_p=top_p, top_k=top_k,
+                                  min_p=min_p, forecast=hints is not None)}
+        if delta:
+            latest['engram'] = delta
+        if pulse:
+            latest.update(y_changes=y_changes, y_draws=y_draws)
+        with self.server.mutex:
+            self.server.latest = latest
         progress.stage = 'response'
         timings = {'prompt_n': fresh, 'cache_n': reused, 'predicted_n': count,
                    'draft_n': offered, 'draft_n_accepted': accepted,

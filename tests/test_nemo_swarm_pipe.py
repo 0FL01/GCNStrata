@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import threading
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from serve.nemo.engine import Cancelled, EngineError
 from serve.nemo.swarm import Coordinator
@@ -18,7 +18,7 @@ class Pipe:
         self.proc = SimpleNamespace(kill=Mock())
         self.lock = threading.Lock()
         self.ops = []
-        self.engram_stats=Mock()
+        self.engram_stats=Mock(return_value={})
         self.rows = {}
         self.bad_fence = False
         self.splits = 0
@@ -34,17 +34,22 @@ class Pipe:
 
     def prefill(self, ids, check, progress):
         check()
+        self._reset_prompt()
         self.position = len(ids)
         self.rows[0] = list(ids)
         return 0
 
     def sample(self, t, p, k, seed, floor):
+        if self.draws:
+            self.drafts_offered += 1
+            self.drafts_accepted += seed % 2
+        self.draws += 1
         self.rows[0].append(seed)
         self.position += 1
         return seed
 
     def _reset_prompt(self):
-        self.position = 0
+        self.position = self.draws = self.drafts_offered = self.drafts_accepted = 0
 
     def _round_trip(self, data, timeout):
         command, *args = data.decode().split()
@@ -116,7 +121,7 @@ class SwarmPipe(unittest.TestCase):
             for i in range(3):
                 release[i].set();fs[i].result(timeout=4)
         self.co.close()
-        self.e.engram_stats.assert_called_once()
+        self.assertEqual(self.e.engram_stats.call_count, 2)
         self.assertEqual(self.e.rows[0],[12]+list(range(300,336)))
         self.assertEqual(self.e._space, bytes([3])*32)
         self.assertEqual((self.e.ops.count('W'),self.e.ops.count('W3'),self.e.ops.count('WL')),(1,1,1))
@@ -208,9 +213,112 @@ class SwarmPipe(unittest.TestCase):
             with self.co.session(check,b'b'*32) as b:
                 with self.assertRaises(Cancelled):
                     b.prefill([2,3,4],check,lambda n: stopped.set())
+                with self.assertRaises(EngineError):
+                    b.sample(1.,1.,0,54,.005)  # MORE followed by WX is not a ready prompt.
                 with self.assertRaises(Cancelled):
                     a.sample(1.,1.,0,55,.005)
             self.assertNotIn('WC',self.e.ops)
             self.assertNotIn('WS',self.e.ops)
             self.assertEqual(self.e.ops.count('WX'),1)
+        self.co.close()
+
+    def test_promoted_counters_and_shared_engram(self):
+        for _ in range(2):
+            with self.co.session(lambda: None, b'a'*32) as a:
+                a.prefill([1], lambda: None)
+                for seed in (2, 3, 4):
+                    a.sample(1., 1., 0, seed, .005)
+                with self.co.session(lambda: None, b'b'*32) as b:
+                    b.prefill([2], lambda: None)
+                    a.sample(1., 1., 0, 5, .005)
+                self.assertEqual((a.drafts_offered, a.drafts_accepted), (2, 1))
+                for seed in (6, 7):
+                    a.sample(1., 1., 0, seed, .005)
+                self.assertEqual((a.drafts_offered, a.drafts_accepted), (3, 2))
+            self.assertIsNone(a.engram_delta)
+            self.assertIsNone(b.engram_delta)
+        self.assertEqual(self.co.metrics(), dict(swarm_epochs=2, swarm_joint_rounds=0, swarm_peak_width=1))
+        self.co.close()
+
+    def joint(self, swap=False):
+        original = self.e._round_trip
+        def reply(data, timeout):
+            token = original(data, timeout)
+            return 'T 1 98\n' if swap and data.startswith(b'WS ') else token
+        with patch.object(self.e, '_round_trip', reply), ThreadPoolExecutor(2) as pool, \
+                self.co.session(lambda: None, b'a'*32) as a, self.co.session(lambda: None, b'b'*32) as b:
+            a.prefill([1], lambda: None)
+            b.prefill([2], lambda: None)
+            with self.e.lock:
+                futures = [pool.submit(l.sample, 1., 1., 0, seed, .005) for l,seed in ((a,97), (b,98))]
+                with self.co.cv:
+                    self.assertTrue(self.co.cv.wait_for(lambda: a.call and b.call, 4))
+            for i, f in enumerate(futures):
+                if swap:
+                    self.assertIsInstance(f.exception(4), EngineError)
+                else:
+                    self.assertEqual(f.result(4), 97+i)
+
+    def test_joint_round(self):
+        self.joint()
+        self.assertEqual(self.co.metrics(), dict(swarm_epochs=1, swarm_joint_rounds=1, swarm_peak_width=2))
+        self.co.close()
+
+    def test_wrong_order_fails_before_delivery(self):
+        with self.assertRaises(EngineError):
+            self.joint(swap=True)
+        self.e.proc.kill.assert_called_once()
+        self.assertEqual(self.co.joint_rounds, 0)
+        with self.assertRaises(EngineError):
+            self.co.close()
+
+    def test_bad_prompt_and_handback(self):
+        self.co.close()
+        for op, value in [('WN', -1), ('WN', 2), ('WL', -1), ('WL', 0), ('WL', 500001)]:
+            e = Pipe()
+            co = Coordinator(e)
+            original = e._round_trip
+            def reply(data, timeout):
+                if data.startswith(op.encode() + b' '):
+                    return f'OK {value}\n'
+                return original(data, timeout)
+            with self.subTest(op=op, value=value), patch.object(e, '_round_trip', reply), \
+                    self.assertRaises(EngineError), co.session(lambda: None, b'a'*32) as a:
+                a.prefill([1], lambda: None)
+                with co.session(lambda: None, b'b'*32) as b:
+                    b.prefill([2], lambda: None)
+            e.proc.kill.assert_called_once()
+            with self.assertRaises(EngineError):
+                co.close()
+
+    def test_cancel_last_parked_prompt_after_parent_left(self):
+        # Parent exits during WN, then the only remaining client cancels
+        # between MORE and WC. A vacant slot zero is not a ready survivor.
+        first = threading.Event()
+        original = self.e._round_trip
+        def reply(data, timeout):
+            if data == b'WL 0\n':
+                self.e.ops.append('WL')
+                return 'OK 0\n'
+            return original(data, timeout)
+        def progress(n):
+            first.set()
+            with self.co.cv:
+                self.assertTrue(self.co.cv.wait_for(lambda: not self.co.slot[0].alive, 4))
+            raise Cancelled()
+        def run():
+            with self.assertRaises(Cancelled), self.co.session(lambda: None, b'b'*32) as b:
+                b.prefill([2, 3], lambda: None, progress)
+        self.e.splits = 1
+        with patch.object(self.e, '_round_trip', reply), ThreadPoolExecutor(1) as pool:
+            with self.co.session(lambda: None, b'a'*32) as a:
+                a.prefill([1], lambda: None)
+                f = pool.submit(run)
+                self.assertTrue(first.wait(4))
+            f.result(4)
+        self.assertIsNone(self.e._space)
+        self.assertEqual(self.e.ops[-2:], ['WX', 'WL'])
+        with self.co.session(lambda: None, b'c'*32) as c:
+            c.prefill([4], lambda: None)
+            self.assertEqual(c.sample(1.,1.,0,8,.005), 8)
         self.co.close()

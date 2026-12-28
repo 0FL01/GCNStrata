@@ -64,6 +64,10 @@ def common_prefix(a, b):
     return lo
 
 
+class ProtocolError(EngineError):
+    """Invalid native response, distinct from a request-local output error."""
+
+
 class Cancelled(Exception):
     pass
 
@@ -91,7 +95,8 @@ class Engine:
         self._reset_prompt()
         self.lock = threading.Lock()
         env = os.environ.copy()
-        self.ram_enabled = bool(int(env.get('NEMO_RAM_MIB', '0')))
+        self.ram_mib = int(env.get('NEMO_RAM_MIB', '0'))
+        self.ram_enabled = bool(self.ram_mib)
         for key in ('STRATA_API_KEY', 'NEMO_PROFILE', 'NEMO_STEER', 'NEMO_DECODE_PLAN', 'NEMO_ENGRAM'):
             env.pop(key, None)
         if profile != 'off':
@@ -117,10 +122,24 @@ class Engine:
             elif actual != ready + '\n':
                 raise EngineError()
             self.engram_stats()
+            # Both READY and E have attested the loaded graph and scope. No
+            # diagnostic protocol or ambient Engram selector is required.
+            self.swarm_eligible = (self._lite and self.ctx == 500000 and self.ram_mib == 32768
+                                   and env.get('NEMO_MTP') == '1')
+            self.require_draft_stats = False
         except BaseException:
             self.proc.kill()
             self.close()
             raise
+
+    def verify_swarm(self):
+        # Probe only when starting the standalone service, not for serial
+        # replays of older Lite releases with the same READY identity.
+        with self.lock:
+            if self._round_trip(b'W?\n', COMMAND_TIMEOUT_S) != 'SWARM 3\n':
+                self.proc.kill()
+                raise EngineError()
+            self.require_draft_stats = True
 
     @property
     def profile(self):
@@ -196,15 +215,15 @@ class Engine:
                 reply.extend(chunk)
                 if b'\n' in chunk:
                     if reply.index(b'\n') != len(reply) - 1:
-                        raise EngineError()
+                        raise ProtocolError()
                     return reply.decode('ascii')
                 if len(reply) == limit:
-                    raise EngineError()
+                    raise ProtocolError()
         except (OSError, EOFError, UnicodeError, EngineError) as exc:
             # Never reuse a possibly desynchronized pipe. Standalone service_actions
             # observes the exit and returns failure to the external supervisor.
             self.proc.kill()
-            raise EngineError() from exc
+            raise ProtocolError() from exc
 
     def _exchange(self, line):
         # Native counters are relative to P, including manually stepped P/C/X.
@@ -215,17 +234,19 @@ class Engine:
         # Legacy engines and non-MTP sessions reply with just T <token>.
         extended = len(fields) == 4 and fields[0] == 'T' and line.startswith(('S ', 'H '))
         if (len(fields) != 2 and not extended) or any(not f.isdigit() or len(f) > 10 for f in fields[1:]):
-            raise EngineError()
+            raise ProtocolError()
         if fields[0] == 'T':
             # None = first sample, False = legacy, True = stats (even 0 0).
             # P discards any proposal, so only later samples can verify one.
             first = self._stats_reply is None
             if not line.startswith(('S ', 'H ')) or (not first and extended != self._stats_reply):
-                raise EngineError()
+                raise ProtocolError()
+            if self.require_draft_stats and not extended:
+                raise ProtocolError()
             if extended:
                 offered, accepted = map(int, fields[2:])
                 if not 0 <= accepted - self.drafts_accepted <= offered - self.drafts_offered <= (0 if first else 1):
-                    raise EngineError()
+                    raise ProtocolError()
                 self.drafts_offered, self.drafts_accepted = offered, accepted
             self._stats_reply = extended
         return fields[0], int(fields[1])
@@ -246,7 +267,7 @@ class Engine:
         # X retains the committed cursor and binding, never the pending suffix.
         try:
             if self._exchange('X') != ('OK', 0):
-                raise EngineError()
+                raise ProtocolError()
         except EngineError:
             self.proc.kill()
             raise
@@ -256,7 +277,7 @@ class Engine:
         self._reset_prompt()
         if self._round_trip(payload, COMMAND_TIMEOUT_S) != f'OK {count}\n':
             self.proc.kill()
-            raise EngineError()
+            raise ProtocolError()
 
     def namespace(self, space):
         if not isinstance(space, bytes) or len(space) != 32:
@@ -293,11 +314,11 @@ class Engine:
                 fields[:3] != ['E', self._engram_sha256, ENGRAM_SCOPE] or
                 not all(v.isdigit() for v in fields[3:])):
             self.proc.kill()
-            raise EngineError()
+            raise ProtocolError()
         stats = dict(zip(ENGRAM_FIELDS, map(int, fields[3:])))
         if any(not self._engram_stats.get(k, 0) <= v < 2**64 for k, v in stats.items()):
             self.proc.kill()
-            raise EngineError()
+            raise ProtocolError()
         self._engram_stats = stats
         return stats
 
@@ -305,11 +326,11 @@ class Engine:
         fields = self._round_trip(b'M\n', COMMAND_TIMEOUT_S).split()
         if (len(fields) != len(RAM_FIELDS) + 1 or fields[0] != 'RAM' or
                 not all(v.isdigit() for v in fields[1:])):
-            raise EngineError()
+            raise ProtocolError()
         stats = dict(zip(RAM_FIELDS, map(int, fields[1:])))
         if (stats['source'] not in (0, 1, 2) or stats['installed'] != reused or
                 stats['computed'] != size - reused):
-            raise EngineError()
+            raise ProtocolError()
         return stats
 
     def _begin(self, ids):
@@ -336,7 +357,7 @@ class Engine:
             # releasing the session, including on disconnect or shutdown.
             try:
                 if not self.position < value < len(ids):
-                    raise EngineError()
+                    raise ProtocolError()
                 self.position = value
                 if progress is not None:
                     progress(value)
@@ -346,7 +367,7 @@ class Engine:
                 raise
             kind, value = self._exchange('C')
         if kind != 'OK' or value > len(ids):
-            raise EngineError()
+            raise ProtocolError()
         if self.ram_enabled:
             self.ram_stats = self._read_ram(value, len(ids))
         self.position = len(ids)
@@ -357,7 +378,7 @@ class Engine:
         command = b'Y 0.5\n' if enabled else b'Y -1\n'
         if self._round_trip(command, 60) != f'OK {self.position}\n':
             self.proc.kill()
-            raise EngineError()
+            raise ProtocolError()
 
     def sample(self, temperature, top_p, top_k, seed, min_p=DEFAULT_MIN_P, hints=None):
         command = f'S {temperature} {top_p} {top_k} {seed}'
@@ -371,7 +392,7 @@ class Engine:
         mirror, self._mirror = self._mirror, None
         kind, token = self._exchange(command)
         if kind != 'T' or token >= 262144:
-            raise EngineError()
+            raise ProtocolError()
         self.position += 1
         if mirror is not None:
             mirror.append(token)
