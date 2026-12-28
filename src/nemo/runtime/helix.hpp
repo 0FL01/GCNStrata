@@ -764,7 +764,10 @@ struct Helix {
         }
         // Cover the alternate before extending to a third lane.
         if (buys && !first) side=offer_side(s,runner);
-        next=offer_heir(s);
+        // One spare on a restart, total. B' if B is contested, otherwise
+        // C' against the soon-to-be committed B. Preserve every D and the
+        // Extend policy, including later heirs. No fifth pick in Fresh.
+        if (!buys) next=offer_heir(s);
         if (c>=first_text && !late(s)) {
             strand.chain(c,s.pos+1);
             int other=-1;
