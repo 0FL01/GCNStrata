@@ -149,7 +149,7 @@ struct Helix {
     // a provisional miss and its single cold redraw. A dead lane may have
     // passed the dead check and *not yet read its host edge*. Keep its
     // event and edge out of circulation, even on a delayed worker.
-    static constexpr int slots=16;
+    static constexpr int slots=20;
     static constexpr int most=3;   // lanes behind the drawn token
     static constexpr int first_text=1000;
     static constexpr float margin=4.f; // draft gap which still buys an alternate
@@ -219,6 +219,16 @@ struct Helix {
         return row;
     }
     long serial=0;
+    // Do not wait for an entire newly drafted third row merely to expose
+    // the already available front. Acknowledgement means the extension
+    // has frozen its dependencies. The worker always issues exactly to
+    // sketch.pos+ahead, even if the session has paid for a hit in between.
+    const bool surge=[] {
+        auto value=std::getenv("NEMO_D19_SURGE");
+        if (value && std::strcmp(value,"1")) throw std::invalid_argument("SURGE value");
+        return value!=nullptr;
+    }();
+    long frozen=0, bypass=0;
     std::exception_ptr failure;
     std::atomic<bool> failed{false};
     std::atomic<bool> closing{false}; // a restart is about to be drawn
@@ -317,6 +327,7 @@ struct Helix {
     }
     // Only while no lane is live: the draft threads write some of these.
     void report() const {
+        std::cerr<<"helix surge="<<surge<<" early="<<bypass<<std::endl;
         std::cerr<<"helix ballots near="<<ballots[0]<<" wait="<<ballot_ms[0]
                               <<" far="<<ballots[1]<<" wait="<<ballot_ms[1]<<std::endl;
         std::cerr<<helix_hits<<count[0]<<helix_ms<<price[0]/std::max(1l,count[0])
@@ -334,7 +345,7 @@ struct Helix {
         cuts=0; rejected=0; depth=0;
         fresh_drafts=children=taken=entries=0;
         for (auto& r:retired_take) r=0;
-        fresh_ms=starved_ms=0;
+        fresh_ms=starved_ms=0; bypass=0;
     }
     void account(const Choice& choice,double ms) {
         const int kind=choice.hit ? 0 : choice.side ? 1 : 2;
@@ -679,6 +690,10 @@ struct Helix {
             // A later hit already queued a sketch with a real hidden row.
             if (s.epoch!=epoch || !current || current->pos!=s.pos || int(lanes.size())>=ahead) return;
             for (auto& lane:lanes) chain.push_back(lane->id);
+            if (surge && !chain.empty()) {
+                frozen=s.serial;
+                changed.notify_all();
+            }
         }
         static_assert(most<=4); // Lookahead keeps four unfenced chain rows
         auto path=s.path;
@@ -693,6 +708,7 @@ struct Helix {
             head.pair=false;
             const int id=draft.pick(pos);
             if (!offer(s.epoch,id,pos+1,path) || id<first_text) return;
+            if (surge && pos+1>=s.pos+ahead) return;
             {
                 std::lock_guard<std::mutex> g(lock);
                 if (s.epoch!=epoch || int(lanes.size())>=ahead) return;
@@ -815,7 +831,8 @@ struct Helix {
             const int k=hit ? near_draft : far_draft;
             if (drawing[k] || !sketches[k].empty()) {
                 const auto t=Clock::now();
-                await(g,[&]{ return failed || (!drawing[k] && sketches[k].empty()); });
+                await(g,[&]{ return failed || (hit && frozen==serial) || (!drawing[k] && sketches[k].empty()); });
+                if (hit && frozen==serial && drawing[k]) ++bypass;
                 ballot_ms[k]+=std::chrono::duration<double,std::milli>(Clock::now()-t).count();
                 ++ballots[k];
             }
