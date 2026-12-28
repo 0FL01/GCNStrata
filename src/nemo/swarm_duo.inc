@@ -1,6 +1,10 @@
 // Inside Swarm. Only S3 talks to the client. A forecast may run through
 // S0..2 but never advances the sampler, S3, or shifted MTP coverage.
+// A mirror is reusable only across adjacent successful Duo calls; every
+// other command (including a partial WC, replacement, or restore) revokes it.
+int duo_rows=-1;
 bool duo(int longest,std::vector<uint64_t> seeds[3],CommandInput* stream) {
+    const int keep=std::exchange(duo_rows,-1);
     const char* flag=std::getenv("NEMO_D21_DUO");
     if(!stream || count!=2 || !flag || std::string(flag)!="1" || longest>128 ||
        fold || !s.helix || s.helix->live || !s.draft_head ||
@@ -17,20 +21,20 @@ bool duo(int longest,std::vector<uint64_t> seeds[3],CommandInput* stream) {
     auto& aux=*lane[1].mtp;
     need(draft.owner.device==0 && aux.rows==base[1]-1 && !pipe.mirrored);
     constexpr size_t k=SwarmMtp::kv,z=SwarmMtp::ix;
-    const size_t cap=(base[1]+limit[1]+255)&~size_t(255);
-    draft.owner.select();
-    size_t free,total;
-    HIP_OK(hipMemGetInfo(&free,&total));
-    if(free<cap*(k+z)*sizeof(float)+(32u<<20)) return false;
-    Buffer backing;
-    backing.owner=0;
-    auto status=hipMalloc(&backing.p,cap*(k+z)*sizeof(float));
-    if(status==hipErrorOutOfMemory) { (void)hipGetLastError();return false; }
-    HIP_OK(status);
-    // Private FP16 planes, not target (compressed) strides. Only the two
-    // pointers change; the sole draft worker owns all MTP decode scratch.
+    // No persistent HBM allocation. In a WS the target and draft both
+    // use singleton kernels: no batched expert, shared FFN or GDP scratch.
+    // The target compressed DSA and Engram share only the low end of the
+    // stage slab. The MTP attention owns its private decode temporaries.
+    // Fork::separate is only live in PP. Never overlap it with WF or WC.
+    constexpr size_t capacity=98304;
+    static_assert(capacity*k<=TargetDSA::work_slots);
+    constexpr size_t offset=scratch_words-capacity*z;
+    static_assert(offset>=tile_rows*(engram::dim+2*width));
+    static_assert(offset>=dsa_detail::heads*(dsa_detail::top/dsa_detail::tile)*dsa_detail::stride+500000+256*256);
     auto second=draft.mtp;
-    second.dsa.cache=backing.p;second.dsa.index=backing.p+cap*k;
+    second.dsa.cache=draft.owner.fork->separate;
+    second.dsa.index=draft.owner.scratch+offset;
+    if(!second.dsa.cache) return false;
     auto transfer=[&](int pos,int rows,bool load) {
         if(!rows) return;
         draft.owner.select();
@@ -42,7 +46,8 @@ bool duo(int longest,std::vector<uint64_t> seeds[3],CommandInput* stream) {
         copy(second.dsa.cache,aux.host.get(),k);
         copy(second.dsa.index,aux.host.get()+aux.capacity*k,z);
     };
-    transfer(0,aux.rows,true);
+    const int uploaded=keep==aux.rows?0:aux.rows;
+    transfer(0,uploaded,true);
 
     struct Pass {
         int j,i,id,slot;
@@ -171,7 +176,8 @@ bool duo(int longest,std::vector<uint64_t> seeds[3],CommandInput* stream) {
     // The dynamic wire echoes the exact consumed seed + lane-local ordinal.
     // Prefer the less advanced lane when both are ready. Each client owns
     // its next seed throughout, including after a repair and a STOP.
-    const bool flow=std::getenv("NEMO_D21_FLOW") != nullptr;
+    const auto env=std::getenv("NEMO_D21_FLOW");
+    const bool flow=env && !std::strcmp(env,"1");
     int bypass=0;
     auto emit=[&] {
         auto& stage=*s.stages[3];
@@ -268,7 +274,7 @@ bool duo(int longest,std::vector<uint64_t> seeds[3],CommandInput* stream) {
         HIP_OK(hipStreamSynchronize(stage.stream));
     }
     transfer(aux.rows,known[1],false);aux.rows+=known[1];
-    HIP_OK(hipFree(backing.p));backing.p=nullptr;
+    duo_rows=aux.rows;
     for(int j=0;j<2;++j) {
         auto& l=lane[j];
         for(int i=0;i<known[j];++i) l.ids.push_back(draws[2*i+j].exact);
@@ -284,7 +290,7 @@ bool duo(int longest,std::vector<uint64_t> seeds[3],CommandInput* stream) {
     }
     install(0);
     const auto elapsed=std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-started).count();
-    std::cerr<<"swarm duo us="<<elapsed<<" rows="<<known[0]<<','<<known[1]<<" passes="<<used<<" bypass="<<bypass<<" hits="<<hits<<'\n';
+    std::cerr<<"swarm duo us="<<elapsed<<" rows="<<known[0]<<','<<known[1]<<" passes="<<used<<" uploaded="<<uploaded<<" bypass="<<bypass<<" hits="<<hits<<'\n';
     std::cout<<"OK"<<std::endl;
     return true;
 }

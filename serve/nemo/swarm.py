@@ -328,7 +328,7 @@ class Coordinator:
         active={l for l,w in zip(self.slot,width) if w}
         draining=False
         cursor = 0
-        flow = self.multi == 2 and participants == 2 and 'NEMO_D21_FLOW' in os.environ
+        flow = self.multi == 2 and participants == 2 and os.getenv('NEMO_D21_FLOW')=='1'
         received = [0,0]
         cmd='WS '+' '.join(fields)
         while True:

@@ -101,6 +101,7 @@ void serve(Session& session) {
             swarm->lane[0].ready=true;
             std::cout<<"OK"<<std::endl;continue;
         }
+        if(swarm && cmd!="WS") swarm->duo_rows=-1;
         if(swarm && cmd!="E") {
             int j,id;
             if (state_test && (cmd=="WV" || cmd=="WP" || cmd=="WQ" || cmd=="WG" || cmd=="WD" || cmd=="WR"))
