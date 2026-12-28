@@ -262,11 +262,30 @@ struct RamCache {
     int park_probe=-1;
     // Each copy worker owns two stripes. DMA the target into stripe t
     // while publishing t-1; MTP is already in RAM, not in this DMA.
-    void park_device(Branch& b,int from,int end,int d) {
-        Rows* last=nullptr;
+    // Each CPU worker owns complete mappings. The owner of a stripe
+    // publishes only after its mapping is ready. This team is local to one
+    // park and joins even when launching DMA owners fails partway through.
+    struct Population {
+        std::mutex lock;
+        std::condition_variable advance;
+        int ready[4]={-1,-1,-1,-1}; // 0: checkpoints, then row.hi
+        std::array<std::future<void>,4> jobs;
+        void publish(int d,int n) {
+            {std::lock_guard<std::mutex> g(lock);ready[d]=n;}
+            advance.notify_all();
+        }
+        void wait(int d,int n) {
+            std::unique_lock<std::mutex> g(lock);
+            advance.wait(g,[&]{return ready[d]>=n;});
+        }
+        void join() { for(auto& job:jobs) if(job.valid()) job.get(); }
+    };
+    void park_device(Branch& b,int from,int end,int d,Population* pop) {
+        Rows* last=nullptr; int owner=0;
         int side=0;
         auto publish=[&] {
             if(!last) return;
+            if(pop) pop->wait(owner,last->hi);
             const auto bytes=last->offset[d+1]-last->offset[d];
             auto* p=last->data->p+last->offset[d];
             auto* src=staging+(2*d+1-side)*stripe;
@@ -296,16 +315,16 @@ struct RamCache {
             });
             publish();
             HIP_OK(hipStreamSynchronize(s.stages[d]->stream));
-            last=&r; side^=1;
+            owner=int(&block-b.rows.data())%4;last=&r; side^=1;
         }
         publish();
     }
-    void transfer(Branch& b,int from,int end,bool load,bool serial=false) {
+    void transfer(Branch& b,int from,int end,bool load,bool serial=false,Population* pop=nullptr) {
         if(from>=end) return;
         if(staging && (load || serial)) return staged(b,from,end,load);
         auto copy=[&](int d){
             HIP_OK(hipSetDevice(d));
-            if(staging && ramp>=2 && !serial && !load) return park_device(b,from,end,d);
+            if(staging && ramp>=2 && !serial && !load) return park_device(b,from,end,d,pop);
             for(auto& block:b.rows) {
                 auto& r=*block;
                 if(r.hi<=from || r.lo>=end) continue;
@@ -426,6 +445,8 @@ struct RamCache {
             for(auto& victim:victims) entries.erase(std::find(entries.begin(),entries.end(),victim));
             evicted+=victims.size(); victims.clear();
         }
+        Population* pop=nullptr;
+        std::unique_ptr<Population> pool;
         auto t0=Clock::now();
 #ifdef MADV_POPULATE_WRITE
         if(staging && ramp>=3 && !replacing && b->n-start>=8192) {
@@ -433,18 +454,26 @@ struct RamCache {
             // Give each fault worker whole distinct mappings, only after
             // admission; no huge-page hint or system compaction request.
             // Unavailable/partial population falls back to normal first touch.
-            std::array<std::future<void>,4> jobs;
-            auto populate=[&](int owner){
+            pool=std::make_unique<Population>();
+            auto populate=[&,team=pool.get()](int owner){
                 auto touch=[](const Memory& data){
                     (void)madvise(data->p,data->bytes,MADV_POPULATE_WRITE);
                 };
                 for(size_t i=owner;i<b->points.size();i+=4)
                     if(b->points[i].data.use_count()==1) touch(b->points[i].data);
-                for(size_t i=owner;i<b->rows.size();i+=4)
-                    if(b->rows[i]->lo>=start) touch(b->rows[i]->data);
+                team->publish(owner,0);
+                for(size_t i=owner;i<b->rows.size();i+=4) {
+                    const auto& row=*b->rows[i];
+                    if(row.lo<start) continue;
+                    touch(row.data);
+                    team->publish(owner,row.hi);
+                }
             };
-            for(int d=0;d<4;++d) jobs[d]=std::async(std::launch::async,populate,d);
-            for(auto& job:jobs) job.get();
+            for(int d=0;d<4;++d) pool->jobs[d]=std::async(std::launch::async,populate,d);
+            if(ramp==5) {
+                pop=pool.get();
+                for(int d=0;d<4;++d) pop->wait(d,0);
+            } else pool->join();
         }
 #endif
         auto populated=Clock::now();
@@ -456,7 +485,8 @@ struct RamCache {
         }
         // Avoid allocating async jobs after committing a forced eviction.
         auto t1=Clock::now();
-        transfer(*b,start,b->n,false,replacing);
+        transfer(*b,start,b->n,false,replacing,pop);
+        if(pop) pop->join();
         if(std::getenv("NEMO_STAGE_STATS"))
             std::cerr<<"park ramp="<<ramp<<" backing="<<bool(backing)<<" serial="<<replacing<<" rows="<<b->n-start
                      <<" size="<<need<<" populate_ms="<<std::chrono::duration<double,std::milli>(populated-t0).count()

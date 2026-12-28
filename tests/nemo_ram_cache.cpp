@@ -250,7 +250,7 @@ int main(){
         }
         std::vector<char> stripes(8*RamCache::stripe);
         emulate=true;
-        RamCache store(test);store.backing=aux.data();store.staging=stripes.data();store.ramp=4;
+        RamCache store(test);store.backing=aux.data();store.staging=stripes.data();store.ramp=5;
         store.memory_probe=[](){return 40*RamCache::GiB;};
         const Tokens prompt(len,3);
         test.tokens=prompt;std::copy(saved.begin(),saved.end(),aux.begin());store.park({});
