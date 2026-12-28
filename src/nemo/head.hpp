@@ -49,6 +49,9 @@ struct SplitHead {
     std::vector<int> draft_order, cold_order;
     lex_detail::View cold, restart2; // optional overlapping GPU 3 views
     lex_detail::View restart1, joined2, joined3;
+    std::vector<int> transit_order;
+    lex_detail::View transit[4], late[3];
+    bool duet=false;
     float* pinned=nullptr;
     top_detail::Best* best=nullptr;
     // DMA certificates are scratch for one projection. The preceding
@@ -56,7 +59,7 @@ struct SplitHead {
     unit_draw::Tile* unit=nullptr;
     bool anticipate=false, current=false;
     long direct=0, fallback=0;
-    SplitHead(Model& model, std::array<std::unique_ptr<Stage>,4>& stages, bool overlap) {
+    SplitHead(Model& model, std::array<std::unique_ptr<Stage>,4>& stages, bool overlap, bool duplex=false) {
         constexpr size_t bytes=size_t(rows)*width/32*sizeof(QBlock);
         if (model.bytes("output.weight")!=4*bytes) throw std::runtime_error("invalid head");
         auto* raw=static_cast<const unsigned char*>(model.data("output.weight"));
@@ -69,6 +72,11 @@ struct SplitHead {
             if (overlap) {
                 cold_order=lexical::place_cold(vocab,ids,banks.back());
                 joined_order=lexical::fold_restart(vocab,banks);
+                if (duplex) {
+                    duet=true;
+                    lexical::Duet::plan(banks,cold_order);
+                    transit_order=lexical::simplex_order(ids,banks);
+                }
             }
         }
         // Load the Q1 restart replica on GPU 0 through the same packing
@@ -80,21 +88,23 @@ struct SplitHead {
                 static_assert(rows==65536 && width==3072);
                 const auto& bank=banks[d];
                 constexpr size_t stride=bytes/rows;
-                const size_t total=bank.tokens.size()*stride;
+                // The Q1 restart replica on GPU 0 needs no transit suffix.
+                const size_t length=device!=d && !transit_order.empty() ? rows : bank.tokens.size();
+                const size_t total=length*stride;
                 // Reuse a small gather tile instead of clearing and touching a
                 // host copy of every quarter before the first DMA can start.
                 constexpr size_t batch=2048;
                 auto data=std::make_unique<unsigned char[]>(stride*batch);
                 p.w=pool.reserve(total);
-                for(size_t i=0;i<bank.tokens.size();i+=batch) {
-                    size_t size=std::min(batch,bank.tokens.size()-i);
+                for(size_t i=0;i<length;i+=batch) {
+                    size_t size=std::min(batch,length-i);
                     for(size_t j=0;j<size;++j)
                         std::memcpy(data.get()+j*stride,raw+size_t(bank.tokens[i+j])*stride,stride);
                     HIP_OK(hipMemcpy(static_cast<unsigned char*>(p.w)+i*stride,data.get(),size*stride,hipMemcpyHostToDevice));
                 }
-                repack_plane(p.w,total,width,bank.tokens.size());
+                repack_plane(p.w,total,width,length);
                 auto* q=static_cast<const plane_detail::Pair*>(p.w);
-                auto* scales=plane_detail::scale_tail(q,bank.tokens.size(),width/8);
+                auto* scales=plane_detail::scale_tail(q,length,width/8);
                 auto view=[&](int offset,int quarter=-1) {
                     uint16_t* order=nullptr;
                     if (quarter>=0) {
@@ -107,9 +117,12 @@ struct SplitHead {
                 p.hot=view(0);
                 p.full=view(bank.spill,d);
                 if (device!=d) { restart1=p.full; return; }
+                // Protect both restart aliases: end is BEFORE the additional target-only rows.
+                const int end=int(length)-(transit_order.empty()?0:lexical::simplex64::part(d).rows);
+                if (!transit_order.empty()) transit[d]=view(end);
+                if (duet && lexical::Duet::rows(d)) late[d]=view(end-lexical::Duet::rows(d));
                 if (d==3 && !cold_order.empty()) {
-                    cold=view(rows/2);
-                    const int end=int(bank.tokens.size());
+                    if (!duet) cold=view(rows/2);
                     restart2=view(end-rows-banks[2].spill,2);
                     auto* order=static_cast<uint16_t*>(pool.reserve(rows*sizeof(uint16_t)));
                     HIP_OK(hipMemcpy(order,joined_order.data(),rows*sizeof(uint16_t),hipMemcpyHostToDevice));
@@ -128,7 +141,7 @@ struct SplitHead {
                 repack_plane(p.w,bytes,width,rows);
             }
             p.input=pool.alloc(width);
-            p.scores=pool.alloc(rows);
+            p.scores=pool.alloc(duet ? std::max(rows,lexical::Duet::rows(d)) : rows);
             p.picks=static_cast<top_detail::Best*>(pool.reserve(topk_detail::scratch_bytes(rows)));
             HIP_OK(hipStreamCreateWithFlags(&p.stream,hipStreamNonBlocking));
         };
@@ -191,7 +204,7 @@ struct SplitHead {
     // Cache the scalar, never the scratch: sampling can reuse it immediately.
     top_detail::Best* margin_host=nullptr;
     double margin=-1;
-    bool partial=false; // only the hot half is scored, in lexical order (ColdHead)
+    bool partial=false; // partial target receipts only (ColdHead)
     template<int K> int measure(top_detail::Best* host) {
         static_assert(K>=2 && K<=topk_detail::keep);
         constexpr int tiles=rows/topk_detail::tile, stride=tiles*(K+1);
@@ -355,6 +368,7 @@ struct DraftHead {
     std::vector<int> mini_ids;
     lex_detail::View mini[2];
     size_t mini_calls=0;
+    bool helix_pick=false;
 
     // Only the proposal changes; target sampling still consumes the original
     // seed once. The B uniform is for pos+1, the C uniform for pos+2.
@@ -453,8 +467,6 @@ struct DraftHead {
             x.scores=stage.global.alloc(count[i]);
             x.picks=static_cast<top_detail::Best*>(stage.global.reserve((count[i]/256+2)*sizeof(top_detail::Best)));
         }
-        // A proposal-only view on the two outer cards. Use the same
-        // ordering and global-ID tie rules as the wider restart projection.
         if (!joined_lex.empty()) {
             std::vector<bool> keep(vocab);
             auto sorted=lex;
@@ -514,10 +526,10 @@ struct DraftHead {
     int project(const float* hidden, hipStream_t source, nemo::lexical::Pick pick) {
         HIP_OK(hipMemcpyAsync(pinned,hidden,width*4,hipMemcpyDeviceToHost,source));
         HIP_OK(hipStreamSynchronize(source));
-        const bool compact=pick==nemo::lexical::Pick::compact;
+        const bool compact=helix_pick || pick==nemo::lexical::Pick::compact;
         const bool restart=!compact && pick!=nemo::lexical::Pick::steady;
         const bool joined=pick==nemo::lexical::Pick::masked;
-        const bool full=restart || foreign>0;
+        const bool full=restart || (!helix_pick && foreign>0);
         if (compact) {
             if (full || mini_ids.empty()) throw std::runtime_error("mini eligibility");
             for (int h:{1,0}) {

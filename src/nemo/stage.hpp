@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 #include "block.hpp"
 #include "depth.hpp"
 #include "first.hpp"
@@ -64,6 +65,9 @@ struct Stage {
     QBlock* device_tile=nullptr;
     struct FreeHost { void operator()(QBlock* p) const { (void)hipHostFree(p); } };
     std::unique_ptr<QBlock,FreeHost> tile;
+    // Passes queued back to back must not share the staging row (Helix).
+    bool rotate=false;
+    int turn=0;
     void load_embedding(Model& model) {
         if (!mi50_plan()) {
             ids=static_cast<int*>(global.reserve(tile_rows*sizeof(int)));
@@ -85,16 +89,21 @@ struct Stage {
             embedding<false><<<dim3(12,n),256,0,stream>>>(table,ids,r);
         } else {
             if (n<1 || n>tile_rows) throw std::runtime_error("invalid embedding tile");
+            QBlock* staged=tile.get();
+            if (rotate && n==1) {
+                turn=(turn+1)%tile_rows;
+                staged+=turn*row_blocks;
+            }
             for (int i=0;i<n;++i) {
                 if (unsigned(tokens[i])>=vocab) throw std::runtime_error("invalid embedding ID");
-                std::memcpy(tile.get()+i*row_blocks,table+size_t(tokens[i])*row_blocks,row_bytes);
+                std::memcpy(staged+i*row_blocks,table+size_t(tokens[i])*row_blocks,row_bytes);
             }
             // Single-token path reads the coherent host tile like relay().
             // For a full tile batch the transfer rather than issuing PCIe
             // reads for every scale and code from the unpack kernel.
             const bool mapped=n==1;
             if (!mapped) HIP_OK(hipMemcpyAsync(device_tile,tile.get(),n*row_bytes,hipMemcpyHostToDevice,stream));
-            embedding<true><<<dim3(12,n),256,0,stream>>>(mapped?tile.get():device_tile,nullptr,r);
+            embedding<true><<<dim3(12,n),256,0,stream>>>(mapped?staged:device_tile,nullptr,r);
         }
         HIP_OK(hipGetLastError());
     }
@@ -321,8 +330,11 @@ struct Stage {
     }
     // Transfer only three 3072-wide vectors per edge. Pinned bounce buffers
     // avoid depending on P2P access across the host's two PCIe switches.
+    // With pace, ask before issuing each block. A refusal abandons the pass:
+    // returns -1, records nothing in landed, and leaves only disposable rows.
     int step(const int* tokens, int pos, int n, float* input, float* output, bool last, int thinking=0,
-             const unsigned char* rows=nullptr, engram::Context* single=nullptr, hipEvent_t landed=nullptr) {
+             const unsigned char* rows=nullptr, engram::Context* single=nullptr, hipEvent_t landed=nullptr,
+             const std::function<bool(int)>* pace=nullptr) {
         auto s=stream;
         if (!device) {
             embed(tokens,n);
@@ -331,6 +343,11 @@ struct Stage {
         } else move_rows(r,input,size_t(n)*wide,hipMemcpyHostToDevice,s);
         if(direction) thinking=adapt(tokens,pos,n,thinking);
         else for (auto& b : blocks) {
+            if (pace && !(*pace)(b->idx-cuts[device])) {
+                pending=Pending();
+                HIP_OK(hipGetLastError());
+                return -1;
+            }
             // embed() still validates the ID and supplies the residual on hits.
             // Never seed from batched prefill or a visual replacement.
             if (memo && !b->idx && n==1 && !visual.rows.count(pos)) {

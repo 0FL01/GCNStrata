@@ -1,4 +1,5 @@
 #pragma once
+#include "mini_c64.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -116,6 +117,79 @@ inline std::vector<uint16_t> fold_restart(int n,std::array<Bank,4>& banks) {
     std::vector<uint16_t> order(rows);
     for (int j=0;j<rows;++j)
         order[j]=uint16_t(std::lower_bound(sorted.begin(),sorted.end(),physical[j])-sorted.begin());
+    return order;
+}
+// Use only with Simplex + Helix2: late target entirely on ranks 1 and 2.
+// First 32768 draft rows of each quarter stay immutable. Quarter remaps
+// restore full canonical order. Pack real Q1/Q2 cold rows first, and add
+// only what is missing. Both cuts must be Q8 pairs and complete cold tiles.
+struct Duet {
+    static constexpr int half=65536, first=44*1024, second=2*half-first;
+    static_assert(first%2048==0 && second%2048==0 && first>0 && second>0);
+    static constexpr int rows(int d) { return d==1?first:d==2?second:0; }
+    static void plan(std::array<Bank,4>& banks, std::vector<int>& cold) {
+        if (cold.size()!=2*half) throw std::runtime_error("Duet expected cold half");
+        std::vector<unsigned char> used(4*half);
+        for (int id:cold) used.at(id)=1;
+        int resident[3]={};
+        for (int d:{1,2}) {
+            auto& v=banks[d].tokens;
+            if (v.size()!=size_t(half+banks[d].spill) || v.size()%2) throw std::runtime_error("Duet quarter");
+            // Unpaired last lexical row may overlap a spill on another rank.
+            auto tail=std::stable_partition(v.begin()+half/2,v.end(),[&](int i){return !used[i];});
+            const int count=std::min(int(v.end()-tail)&~1,rows(d));
+            resident[d]=count;
+            for (auto it=v.end()-count;it!=v.end();++it) used[*it]=0;
+        }
+        // Drop the old cold-only stripe, not Q3.full, Q2 restart, or the two hot banks.
+        auto& v=banks[3].tokens;
+        const int lo=half+banks[3].spill, hi=int(v.size())-half-banks[2].spill;
+        if (hi<lo || (lo|hi)%2) throw std::runtime_error("Duet restart");
+        v.erase(v.begin()+lo,v.begin()+hi);
+        std::vector<int> order;
+        size_t k=0;
+        for (int d:{1,2}) {
+            auto& local=banks[d].tokens;
+            for (int left=rows(d)-resident[d];left;--left) {
+                while (!used.at(cold.at(k))) ++k;
+                local.push_back(cold[k++]);
+            }
+            order.insert(order.end(),local.end()-rows(d),local.end());
+        }
+        auto check=order;
+        std::sort(check.begin(),check.end());
+        std::sort(cold.begin(),cold.end());
+        if (check!=cold) throw std::runtime_error("Duet row cover");
+        cold.swap(order);
+    }
+};
+
+namespace simplex64 {
+constexpr int V=262144,H=65536,keep=4;
+struct Segment { int device,base,rows,tile,first; };
+// first: index in the HOT-THEN-MIDDLE receipt. Cold has its own receipt starting at zero.
+constexpr Segment spans[]={{0,0,22528,128,0},{2,22528,22528,128,704},{3,45056,20480,128,1408},{1,H,H,256,2048}};
+constexpr int fast=2048,through_middle=3072,cold_count=1024;
+constexpr auto part(int d){return spans[d==0 ? 0 : d==1 ? 3 : d-1];}
+inline std::vector<int> layout(const std::vector<int>& sorted){
+    if(sorted.size()!=2*H || sorted.front()<0 || sorted.back()>=V || !std::is_sorted(sorted.begin(),sorted.end()) || std::adjacent_find(sorted.begin(),sorted.end())!=sorted.end())throw std::runtime_error("unexpected hot list");
+    std::array<std::vector<int>,2> halves;
+    for (unsigned i=0;i<sorted.size();++i) halves[!mini_c64::rank(i)].push_back(sorted[i]);
+    std::vector<int> order;order.reserve(2*H);
+    for(const auto& part:halves){
+        if(part.size()!=H)throw std::runtime_error("unexpected early size");
+        for(unsigned j=0;j<H;++j)order.push_back(part[(j*40503u)&65535u]);
+    }
+    return order;
+}
+}
+inline std::vector<int> simplex_order(const std::vector<int>& sorted,std::array<Bank,4>& banks) {
+    auto order = simplex64::layout(sorted);
+    for (auto part : simplex64::spans) {
+        auto& dst=banks[part.device].tokens;
+        if (dst.size()%2) throw std::runtime_error("unaligned transit bank");
+        dst.insert(dst.end(),order.begin()+part.base,order.begin()+part.base+part.rows);
+    }
     return order;
 }
 // A restart can only narrow from a certified, already masked prefix.

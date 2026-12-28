@@ -22,6 +22,27 @@ int main() {
     std::sort(cold.begin(),cold.end());
     // Physical cold order: Q3 tail first, then Q0/Q1 and Q2.
     std::rotate(cold.begin(),std::lower_bound(cold.begin(),cold.end(),3*vocab/4),cold.end());
+    // Transit checks 3/8 of the lexical bank first. The middle check
+    // must rebuild survivors even when the peak changes or ties cross
+    // device boundaries. A crowded first cut can clear at the new peak.
+    auto transit=[&] {
+        Best receipt[8*keep];
+        Best items[24];
+        auto unpack=[&](int tiles,int capacity=24) {
+            return nemo::cold_draw::unpack<keep>(receipt,tiles*keep,hot.data(),level,items,capacity);
+        };
+        for (int i=0;i<8*keep;++i) receipt[i]={float(-20-i%keep),i};
+        for (int j=0;j<keep;++j) receipt[j].score=0;
+        receipt[3*keep].score=8;
+        assert(unpack(3)==-1 && unpack(8)==1 && items[0].id==hot[3*keep]);
+        receipt[3].score=-20;
+        assert(unpack(3)==3 && unpack(3,2)==-1);
+        receipt[3*keep].score=0;
+        assert(unpack(8)==4);
+        receipt[7*keep].id=-1;
+        assert(unpack(8)==-1);
+    };
+    transit();
     int clear=0, merged=0, dense=0, changed=0;
     std::vector<float> logits(vocab);
     auto better=[](Best a,Best b) { return a.score!=b.score ? a.score>b.score : a.id<b.id; };
@@ -31,8 +52,22 @@ int main() {
         float peak=-std::numeric_limits<float>::infinity();
         for (int id:hot) peak=std::max(peak,logits[id]);
         for (int id:hot) if (double(logits[id])-peak>=level) items.push_back({logits[id],id});
+        // Recreate the hot set using striped transit receipts; compare
+        // each successfully proven middle verdict to the ordinary hot CDF.
+        Best first[tiles*keep], rebuilt[tiles*keep];
+        for (int t=0;t<tiles;++t) {
+            std::vector<Best> row;
+            for (int i=t;i<half;i+=tiles) row.push_back({logits[hot[i]],i});
+            std::partial_sort(row.begin(),row.begin()+keep,row.end(),better);
+            std::copy_n(row.begin(),keep,first+t*keep);
+        }
+        const int recovered=nemo::cold_draw::unpack<keep>(first,tiles*keep,hot.data(),level,rebuilt,tiles*keep);
         std::shuffle(items.begin(),items.end(),rng);
         const int n=int(items.size()), drawn=nemo::cold_draw::draw(items.data(),n,seed);
+        if (recovered>=0) {
+            assert(recovered==n && nemo::cold_draw::draw(rebuilt,recovered,seed)==drawn);
+            for (int i=0;i<n;++i) assert(items[i].id==rebuilt[i].id && items[i].score==rebuilt[i].score);
+        }
         std::vector<Best> receipt(tiles*keep);
         for (int t=0;t<tiles;++t) {
             std::vector<Best> row;

@@ -1,6 +1,7 @@
 #pragma once
 // ids contains count + following rows. Only the first count may be published.
 inline void Session::forward(const int* ids, int count, int following) {
+    helix_land();
     static const bool stage_stats=std::getenv("NEMO_STAGE_STATS");
     const int resume=std::exchange(lead,0);
     const bool can_lead=pipe3 && stages[0]->graft && !trace && profile==Profile::Off &&

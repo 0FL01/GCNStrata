@@ -21,18 +21,18 @@ int main() {
         assert(restart(true,true,0,inlex,&controls,stop,31)==Pick::full);
         assert(restart(true,true,0,inlex,&controls,1000,stop)==Pick::full);
     }
-    // The primary can come from the wider restart vocabulary. Neither
-    // shard is allowed to hide it, even where their ID ranges overlap.
-    const std::vector<int> mini{0,7,10,3,6,9};
-    for (int id=-1;id<=11;++id)
-        assert(competes(mini,id)==(std::find(mini.begin(),mini.end(),id)!=mini.end()));
-    assert(!competes({},0));
     std::vector<int> ids;
     int d=0;
     for (int count:{48891,34149,32574,15458}) {
         for (int i=0;i<count;++i) ids.push_back(d*rows+int(int64_t(i)*rows/count));
         ++d;
     }
+    // The primary can come from the wider restart vocabulary. Neither
+    // shard is allowed to hide it, even where their ID ranges overlap.
+    const std::vector<int> mini{0,7,10,3,6,9};
+    for (int id=-1;id<=11;++id)
+        assert(competes(mini,id)==(std::find(mini.begin(),mini.end(),id)!=mini.end()));
+    assert(!competes({},0));
     auto packs=plan(n,ids);
     // Check full coverage, shared Q3 and Q2 restart in physical row order,
     // including the odd split rotation (move a Q2 row to Q1).
@@ -77,6 +77,54 @@ int main() {
         assert(joined==reference && std::is_sorted(joined.begin(),joined.begin()+rows));
         std::sort(joined.begin(),joined.end());
         assert(joined==x);
+        auto extra=layout;
+        auto priority=simplex_order(x,extra);
+        for (int j=0;j<4;++j) {
+            const auto& original=layout[j].tokens;
+            assert(std::equal(original.begin(),original.end(),extra[j].tokens.begin()));
+        }
+        std::vector<int> scored;
+        auto add=[&](int device,int offset,int size) {
+            const auto& plane=extra[device].tokens;
+            if (offset<0) offset+=int(plane.size());
+            assert(offset>=0 && offset%2==0 && offset+size<=int(plane.size()));
+            scored.insert(scored.end(),plane.begin()+offset,plane.begin()+offset+size);
+        };
+        int consumed=0;
+        for (const auto& segment:simplex64::spans) {
+            assert(segment.base==int(scored.size()) && segment.first==consumed);
+            assert(segment.rows%(4*segment.tile)==0);
+            assert(simplex64::part(segment.device).base==segment.base);
+            add(segment.device,-segment.rows,segment.rows);
+            consumed+=segment.rows/segment.tile*simplex64::keep;
+            if (int(scored.size())==rows) assert(consumed==simplex64::fast);
+        }
+        assert(consumed==simplex64::through_middle);
+        canonical(extra[3],int(extra[3].tokens.size())-simplex64::part(3).rows-rows-q2.spill,2);
+        assert(scored==priority);
+        std::sort(scored.begin(),scored.end());
+        assert(scored==x);
+        auto split=layout;
+        auto cold=c;
+        Duet::plan(split,cold);
+        assert(simplex_order(x,split)==priority);
+        std::vector<int> late;
+        for (int j=0;j<4;++j) {
+            canonical(split[j],split[j].spill,j);
+            auto& w=split[j].tokens;
+            const auto stop=w.end()-simplex64::part(j).rows;
+            assert(std::equal(w.begin(),w.begin()+rows/2,layout[j].tokens.begin()));
+            if (j==3) {
+                canonical(split[3],int(stop-w.begin())-rows-q2.spill,2);
+                assert(std::equal(stop-rows/2,stop,v.end()-rows/2));
+            }
+            late.insert(late.end(),stop-Duet::rows(j),stop);
+        }
+        assert(late==cold);
+        std::sort(late.begin(),late.end());
+        auto want=c;
+        std::sort(want.begin(),want.end());
+        assert(late==want);
         c.insert(c.end(),x.begin(),x.end());
         std::sort(c.begin(),c.end());
         for (int i=0;i<n;++i) assert(c[i]==i);

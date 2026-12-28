@@ -77,6 +77,8 @@ void serve(Session& session) {
     CommandInput input(STDIN_FILENO);
     while (input.line(line,[&]{ram.maintain();})) {
         std::istringstream in(line); std::string cmd; in>>cmd;
+        // Only a draw may find lanes of the previous one still in flight.
+        if (cmd!="S") session.helix_land();
         if (cmd=="Q" && end(in)) break;
         if (cmd=="E" && end(in)) {
             if (auto& lookup=session.stages[0]->graft) {
@@ -285,11 +287,14 @@ void serve(Session& session) {
                 else {
                     session.whole();
                     id=sharp.sample(session,temp,p,k,seed,min_p);
-                    session.observe(id);
-                    reply(id);
-                    session.decode(id,topk_detail::supported(temp,p,k,min_p),
-                                   hints ? sampling_detail::uniform(b) : -1,
-                                   hints ? sampling_detail::uniform(c) : -1);
+                    if (!hints && session.helix_resume(id)) session.helix_open(id,seed,reply,true);
+                    else {
+                        session.observe(id);
+                        reply(id);
+                        session.decode(id,topk_detail::supported(temp,p,k,min_p),
+                                       hints ? sampling_detail::uniform(b) : -1,
+                                       hints ? sampling_detail::uniform(c) : -1);
+                    }
                 }
                 if (id==session.args_id && !std::exchange(args_saved,true)) session.save();
                 continue;
@@ -297,5 +302,6 @@ void serve(Session& session) {
         }
         std::cout<<"ERR invalid command or context"<<std::endl;
     }
+    session.helix_land(); // EOF must drain as Q does, including worker failures
 }
 } // namespace nemo
