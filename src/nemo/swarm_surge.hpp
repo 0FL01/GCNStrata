@@ -2,9 +2,11 @@
 // successor. S1 is the certificate boundary. Never guess a hidden row.
 bool generate_surge(int n,const std::vector<uint64_t> seeds[3]) {
     const char* opt=std::getenv("NEMO_D21_SURGE");
-    if(!opt || opt[0]!='1' || opt[1] || count!=3 || n<16 || !fold || !s.helix ||
+    if(!opt || opt[0]<'1' || opt[0]>'3' || opt[1] || count!=3 || n<16 || !fold || !s.helix ||
        s.helix->live || s.helix->mirrored || !s.draft_head || s.draft_head->mini_ids.empty() ||
        !s.stages[0]->visual.rows.empty()) return false;
+    const bool skirt=opt[0]>='2';
+    if(skirt && fold->borrowed) return false;
     const auto started=Clock::now();
     auto us=[&] {return long(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-started).count());};
     int base[3];
@@ -21,18 +23,20 @@ bool generate_surge(int n,const std::vector<uint64_t> seeds[3]) {
     need(draft.owner.device==0);
     constexpr size_t k=SwarmMtp::kv,z=SwarmMtp::ix;
     Buffer backing,mini[2];
-    draft.owner.select();
+    auto& mirror=pipe.strand;
+    const int peer=skirt?3:0;
+    HIP_OK(hipSetDevice(peer));
     size_t free,total;
     HIP_OK(hipMemGetInfo(&free,&total));
     if(free<2*cap*(k+z)*sizeof(float)+(32u<<20)) return false;
-    backing.owner=0;
+    backing.owner=peer;
     auto status=hipMalloc(&backing.p,2*cap*(k+z)*sizeof(float));
     if(status==hipErrorOutOfMemory) { (void)hipGetLastError(); return false; }
     HIP_OK(status);
-    MTP view[3]={draft.mtp,draft.mtp,draft.mtp};
+    MTP view[3]={draft.mtp,skirt?mirror.mtp:draft.mtp,skirt?mirror.mtp:draft.mtp};
     auto transfer=[&](int j,int pos,int rows,bool load) {
         if(!rows) return;
-        draft.owner.select();
+        HIP_OK(hipSetDevice(peer));
         auto& aux=*lane[j].mtp;
         auto copy=[&](float* gpu,float* cpu,size_t stride) {
             gpu+=pos*stride;cpu+=pos*stride;
@@ -52,7 +56,7 @@ bool generate_surge(int n,const std::vector<uint64_t> seeds[3]) {
     for(int h:{0,1}) {s.stages[3*h]->select();mini[h].alloc(3*h,DraftHead::small);}
 
     struct Pass {
-        int j,i,id,slot;
+        int j,i,id,slot; bool spec=false;
         engram::Context path;
         long start[4]{},stop[4]{},finish=0;
     };
@@ -93,15 +97,34 @@ bool generate_surge(int n,const std::vector<uint64_t> seeds[3]) {
                 const int j=ready(),i=drafted[j],r=3*i+j;
                 const bool predict=i+1<n && known[j]==i+1;
                 g.unlock();
-                draft.prepare(hidden(j,i),&exact[r],1,draft.stream);
-                view[j].step(draft.h,draft.e,base[j]+i-1,predict,draft.stream);
+                // Score the secondary offers on the idle GPU3 MTP over
+                // isolated backing. Its original cache holds target rows.
+                auto& graph=view[j];
+                const bool far=skirt && j;
+                auto stream=far?mirror.stream:draft.stream;
+                if(far) {
+                    HIP_OK(hipSetDevice(3));
+                    HIP_OK(hipMemcpyAsync(mirror.h,hidden(j,i),width*sizeof(float),hipMemcpyHostToDevice,stream));
+                    mirror.embed(exact[r],0);
+                    graph.step(mirror.h,mirror.e,base[j]+i-1,predict,stream);
+                } else {
+                    draft.prepare(hidden(j,i),&exact[r],1,stream);
+                    graph.step(draft.h,draft.e,base[j]+i-1,predict,stream);
+                }
                 HIP_OK(hipGetLastError());
                 int id=-1;
                 if(predict) {
-                    id=head.project(view[j].x,draft.stream,lexical::Pick::compact);
-                    id=head.forecast(id,sampling_detail::uniform(seeds[j][i+1]),true);
+                    if(far) {
+                        HIP_OK(hipMemcpyAsync(head.pinned,graph.x,width*4,hipMemcpyDeviceToHost,stream));
+                        HIP_OK(hipStreamSynchronize(stream));
+                        HIP_OK(hipSetDevice(0));
+                        auto& part=head.part[0];
+                        move_rows(part.input,head.pinned,width,hipMemcpyHostToDevice,part.stream);
+                        id=head.project(part.input,part.stream,lexical::Pick::compact);
+                    } else id=head.project(graph.x,stream,lexical::Pick::compact);
+                    if(!skirt) id=head.forecast(id,sampling_detail::uniform(seeds[j][i+1]),true);
                     ++offers;
-                } else HIP_OK(hipStreamSynchronize(draft.stream));
+                } else HIP_OK(hipStreamSynchronize(stream));
                 g.lock();
                 if(predict) {guess[r+3]=id;margin[r+3]=head.gap;}
                 ++drafted[j];
@@ -142,9 +165,9 @@ bool generate_surge(int n,const std::vector<uint64_t> seeds[3]) {
                             if(j>=0 && sent[j]==known[j]) {
                                 const double slack=(due[j]-us())/cost;
                                 const int r=3*sent[j]+j;
-                                if(slack>.56) {
+                                if(slack>(skirt?.27:.56)) {
                                     ask(j);
-                                    if(guess[r]>=0 && (slack>=.90 || margin[r]>=(slack>.72?1.5f:3.f))) break;
+                                    if(guess[r]>=0 && (skirt ? margin[r] >= (opt[0]=='2'?1.5f:0.f) : (slack>=.90 || margin[r]>=(slack>.72?1.5f:3.f)))) break;
                                 } else ++skips;
                             }
                             changed.wait(g);
@@ -153,7 +176,7 @@ bool generate_surge(int n,const std::vector<uint64_t> seeds[3]) {
                         const int i=sent[j]++,r=3*i+j;
                         const bool trial=i==known[j];
                         p=&passes[used++];
-                        p->j=j;p->i=i;p->id=trial?guess[r]:exact[r];
+                        p->j=j;p->i=i;p->spec=trial;p->id=trial?guess[r]:exact[r];
                         // Reusing a rejected event is safe: S1 checks ID
                         // before touching the event or the landing row.
                         p->slot=3*(i%4)+j;
@@ -205,8 +228,22 @@ bool generate_surge(int n,const std::vector<uint64_t> seeds[3]) {
                 if(d) p->start[d]=us();
                 if(d && pipe.gate[d]) HIP_OK(hipStreamWaitEvent(stage.stream,events[d-1],0));
                 meter.start(stage.stream);
-                stage.step(&p->id,base[j]+i,1,d?pipe.edge(p->slot,d-1):nullptr,
-                           d==3?hidden(j,i+1):pipe.edge(p->slot,d),true,0,nullptr,d?nullptr:&p->path,events[d]);
+                // Keep a wrong prediction from monopolizing S0 until the
+                // last block. Never recycle the event before it has landed.
+                const std::function<bool(int)> keep=[&](int b){
+                    if(b<3)return true;
+                    if(b==5 || b==9) HIP_OK(hipStreamSynchronize(stage.stream));
+                    std::lock_guard<std::mutex> g(lock);
+                    return known[j]<=i || p->id==exact[3*i+j];
+                };
+                int ok=stage.step(&p->id,base[j]+i,1,d?pipe.edge(p->slot,d-1):nullptr,
+                           d==3?hidden(j,i+1):pipe.edge(p->slot,d),true,0,nullptr,d?nullptr:&p->path,events[d],
+                           !d && skirt && p->spec ? &keep:nullptr);
+                if(ok<0) {
+                    stage.settle();
+                    HIP_OK(hipEventRecord(meter.b,stage.stream));meter.stop(gpu_us[d]);
+                    continue;
+                }
                 if(!d) stage.settle();
                 HIP_OK(hipEventRecord(meter.b,stage.stream));
                 const bool gated=d<3 && pipe.gate[d+1];
@@ -265,6 +302,8 @@ bool generate_surge(int n,const std::vector<uint64_t> seeds[3]) {
     const bool old_pick=head.helix_pick,old_pair=head.pair;
     head.helix_pick=head.pair=true;
     for(int h:{0,1}) std::swap(head.part[3*h].scores,mini[h].p);
+    auto* const saved=s.split->folded;
+    if(skirt)s.split->folded=nullptr;
     try {
         threads.emplace_back(sketch);
         for(int d=0;d<4;++d) threads.emplace_back(worker,d);
@@ -272,6 +311,7 @@ bool generate_surge(int n,const std::vector<uint64_t> seeds[3]) {
     } catch(...) { fail(); }
     for(auto& t:threads) t.join();
     for(int h:{0,1}) std::swap(head.part[3*h].scores,mini[h].p);
+    s.split->folded=saved;
     head.helix_pick=old_pick;head.pair=old_pair;
     if(error) {
         // A failed launch can leave a DMA into the private buffers.
