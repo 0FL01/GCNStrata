@@ -353,27 +353,16 @@ struct Swarm {
             bool last=i+1==int(seeds[j].size());
             work.push_back({j,int(lane[j].ids.size())+i,-1,last?0:seeds[j][i+1],last});
         }
-        // A lane-local repeated transition is free on the CPU. Issue only
-        // while the preceding draw is unfinished; never issue past S0.
-        const bool echo=count==3 && std::getenv("NEMO_D21_ECHO");
-        struct Recent {
-            static int at(int token){return (unsigned(token)*2654435761u)>>20;}
-            struct Hit {int prev=-1,next=-1;};
-            Hit table[4096]; int last=-1;
-            int push(int token){
-                if(last>=0) table[at(last)]={last,token};
-                last=token;
-                const auto& item=table[at(token)];
-                return item.prev==token && item.next>=1000 ? item.next : -1;
-            }
-        };
-        auto track=echo?std::make_unique<Recent[]>(3):nullptr;
-        int offer[3]={-1,-1,-1},trials=0,hits=0,cuts=0;
-        bool flipped[3]={};
-        if(echo) for(int j=0;j<count;++j) {
-            auto& ids=lane[j].ids;
-            for(int i=std::max(0,int(ids.size())-2048);i<int(ids.size());++i)track[j].push(ids[i]);
-        }
+        // A C3 window has no MTP score consumer until it lands. Stage 0
+        // can just retain each known predecessor, even if WS stops early.
+        const bool ribbon=count==3 && std::getenv("NEMO_D21_RIBBON") &&
+                          longest<=tile_rows*2 && s.batch>=3*longest+8;
+        const bool private_cache=count==3 && std::getenv("NEMO_D21_PRIVATE");
+        if(private_cache) s.stages[0]->clear_tokens();
+        int kept[3]={};
+        Tokens ids[3];
+        auto spool=[&](int j){return s.previous+(8+j*longest)*width;};
+        if(ribbon) for(auto& col:ids) col.reserve(longest);
         std::mutex lock;std::condition_variable changed;
         std::exception_ptr error;
         double gpu_us[4]={}, project_us=0, reply_us=0, sample_us=0;
@@ -394,77 +383,32 @@ struct Swarm {
                     auto& row=work[k]; const int j=row.j;
                     auto& l=lane[j];
                     const int turn=row.pos-int(l.ids.size());
-                    bool predict=false;
                     {
                         std::unique_lock<std::mutex> g(lock);
                         changed.wait(g,[&]{
                             if(error) return true;
-                            if(!d) return completed[j]==turn || (echo && offer[j]>=0);
+                            if(!d) return completed[j]==turn;
                             // S3 replaces the previous hidden and may emit T.
                             return issued[d-1]>k && (d!=3 || appended>k);
                         });
                         if(error) return;
-                        if(!d) {
-                            predict=completed[j]!=turn;
-                            row.id=predict ? offer[j] : next[j];
-                        }
                     }
+                    if(!d) row.id=next[j];
                     if(row.id<0) {
-                        if(!d) offer[j]=-1;
                         if(!d) publish(appended,k+1);
                         if(d<3) publish(issued[d],k+1);
                         else publish(completed[j],turn+1);
                         continue;
                     }
                     stage.select();l.bind(d);
-                    if(!d) switch_memo(l.space);
+                    if(!d && private_cache) stage.partition=j;
+                    else if(!d) switch_memo(l.space);
                     row.start[d]=us();
-                    const int slot=j+(echo ? 3*(turn%2):0);
-                    auto* events=pipe.landed[slot];
+                    auto* events=pipe.landed[j];
                     if(d && pipe.gate[d]) HIP_OK(hipStreamWaitEvent(stage.stream,events[d-1],0));
-                    float* out=d==3?hidden(j):pipe.edge(slot,d);
+                    float* out=d==3?hidden(j):pipe.edge(j,d);
                     meter.start(stage.stream);
-                    if(echo && !d) {
-                        if(predict) ++trials;
-                        for(;;) {
-                            for(auto& b:l.view[0]) if(b.b->gdp) {
-                                auto& a=*b.b->gdp;
-                                const int home=(a.committed+j)%Helix::banks(0);
-                                const int other=(home+3)%Helix::banks(0);
-                                a.ring_open(flipped[j]?other:home,flipped[j]?home:other);
-                            }
-                            auto path=l.suffix;
-                            const std::function<bool(int)> pace=[&](int k) {
-                                if(!k) return true;
-                                { std::lock_guard<std::mutex> g(lock);
-                                  if(error || completed[j]==turn) return !error && row.id==next[j]; }
-                                if(k%2==0) HIP_OK(hipStreamSynchronize(stage.stream));
-                                return true;
-                            };
-                            int ok=stage.step(&row.id,row.pos,1,nullptr,out,true,0,nullptr,&path,events[0],predict?&pace:nullptr);
-                            stage.settle();
-                            if(predict) {
-                                std::unique_lock<std::mutex> g(lock);
-                                changed.wait(g,[&]{return error || completed[j]==turn;});
-                                if(error)return;
-                                if(row.id!=next[j]) {
-                                    row.id=next[j];g.unlock();
-                                    if(ok<0) ++cuts;
-                                    HIP_OK(hipStreamSynchronize(stage.stream));
-                                    predict=false;
-                                    if(row.id<0) break;
-                                    continue;
-                                }
-                                ++hits;
-                            }
-                            l.suffix=path; flipped[j]=!flipped[j];break;
-                        }
-                        if(row.id<0) {
-                            offer[j]=-1;publish(appended,k+1);publish(issued[d],k+1);continue;
-                        }
-                        offer[j]=track[j].push(row.id);
-                        if(!l.suffix.masked || row.id<1000) offer[j]=-1;
-                    } else stage.step(&row.id,row.pos,1,d?pipe.edge(slot,d-1):nullptr,out,true,0,nullptr,
+                    stage.step(&row.id,row.pos,1,d?pipe.edge(j,d-1):nullptr,out,true,0,nullptr,
                                d?nullptr:&l.suffix,d<3?events[d]:meter.b);
                     if(d<3 && meter.b) HIP_OK(hipEventRecord(meter.b,stage.stream));
                     if(d<3) {
@@ -473,7 +417,10 @@ struct Swarm {
                         // single-row MTP path runs during that same interval.
                         if(pipe.gate[d+1]) publish(issued[d],k+1);
                         if(!d) {
-                            if(j) l.mtp->append(hidden(j),&row.id,row.pos-1,1);
+                            if(ribbon) {
+                                std::copy_n(hidden(j),width,spool(j)+width*kept[j]++);
+                                ids[j].push_back(row.id);
+                            } else if(j) l.mtp->append(hidden(j),&row.id,row.pos-1,1);
                             else s.draft->append(hidden(j),&row.id,row.pos-1,1);
                             publish(appended,k+1);
                         }
@@ -532,16 +479,18 @@ struct Swarm {
             for(auto& stage:s.stages) {stage->select();HIP_OK(hipDeviceSynchronize());}
             std::rethrow_exception(error);
         }
-        if(echo) {
-            auto& stage=*s.stages[0];stage.select();
-            for(int j=0;j<count;++j) if(flipped[j]) for(auto& b:lane[j].view[0]) if(b.b->gdp) {
-                auto& a=*b.b->gdp;
-                const int other=(a.committed+j+3)%Helix::banks(0);
-                HIP_OK(hipMemcpyAsync(b.a,a.bank_history[other],4*b.b->l.states[0].count,hipMemcpyDeviceToDevice,stage.stream));
-                HIP_OK(hipMemcpyAsync(b.z,a.bank_matrix[other],4*b.b->l.states[1].count,hipMemcpyDeviceToDevice,stage.stream));
+        if(private_cache) {
+            s.stages[0]->partition=-1;
+            s.stages[0]->clear_tokens();
+        }
+        if(ribbon) {
+            double begin=us();
+            for(int j=0;j<count;++j) for(int i=0;i<kept[j];i+=tile_rows) {
+                int n=std::min(tile_rows,kept[j]-i), pos=int(lane[j].ids.size())-1+i;
+                if(j) lane[j].mtp->append(spool(j)+i*width,ids[j].data()+i,pos,n);
+                else s.draft->append(spool(j)+i*width,ids[j].data()+i,pos,n);
             }
-            HIP_OK(hipStreamSynchronize(stage.stream));
-            std::cerr<<"swarm echo offers="<<trials<<" hits="<<hits<<" cuts="<<cuts<<'\n';
+            if(std::getenv("NEMO_STAGE_STATS")) std::cerr<<"swarm ribbon drain "<<us()-begin<<'\n';
         }
         double elapsed=us();
         if(std::getenv("NEMO_STAGE_STATS"))

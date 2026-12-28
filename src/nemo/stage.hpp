@@ -121,20 +121,22 @@ struct Stage {
             size_t(first::slots)*gdp_detail::token_words*sizeof(float)))) {}
     };
     std::unique_ptr<TokenCache> memo;
+    int partition=-1; // private direct-map in Swarm only
     void clear_tokens() { if (memo) memo->tags.clear(); }
     void first_row(int id) {
         static_assert(architecture::graph.blocks[0].mixer==architecture::Mixer::GDP && !architecture::graph.blocks[0].moe);
         if (pending) throw std::logic_error("pending update before block zero");
         auto& b=*blocks.front(); auto& m=*b.mixer;
         auto& tags=memo->tags;
-        const bool hit=tags.hit(id);
+        const int slot=partition<0?int(tags.index(id)):partition*128+int(tags.index(id)%128);
+        const bool hit=tags.id[slot]==id+1;
         if (!hit) {
-            tags.evict(id);
+            tags.id[slot]=0;
             pending_norm(r,pending,m.read,m.gain,b.x,nullptr,nullptr,nullptr,stream);
         }
-        b.gdp->token(b.x,b.y,stream,memo->bank+size_t(tags.index(id))*gdp_detail::token_words,hit);
+        b.gdp->token(b.x,b.y,stream,memo->bank+size_t(slot)*gdp_detail::token_words,hit);
         HIP_OK(hipGetLastError());
-        if (!hit) tags.publish(id); // ordered before any reuse by the same stream
+        if (!hit) tags.id[slot]=id+1; // ordered before any reuse by the same stream
         ++(hit ? memo->hits : memo->fills);
         pending={b.y,nullptr,m.write,m.retain};
     }
