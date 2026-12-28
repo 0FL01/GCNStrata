@@ -127,7 +127,7 @@ void serve(Session& session) {
                 std::cout<<"OK"<<std::endl;
             } else if(state_test && cmd=="WA" && number(in,j) && end(in)) {
                 // Lab A/B: same resident GPU rows, freshly admitted store each time.
-                Swarm::need(j>=0 && j<=3 && session.batch==8192 && std::getenv("NEMO_D21_RAMP") && !swarm->pair);
+                Swarm::need(j>=0 && j<=4 && session.batch==8192 && std::getenv("NEMO_D21_RAMP") && !swarm->pair);
                 ram.clear();ram.park_probe=j;
                 std::cout<<"OK"<<std::endl;
             } else if(cmd=="W3" && end(in)) {

@@ -250,7 +250,7 @@ int main(){
         }
         std::vector<char> stripes(8*RamCache::stripe);
         emulate=true;
-        RamCache store(test);store.backing=aux.data();store.staging=stripes.data();store.ramp=2;
+        RamCache store(test);store.backing=aux.data();store.staging=stripes.data();store.ramp=4;
         store.memory_probe=[](){return 40*RamCache::GiB;};
         const Tokens prompt(len,3);
         test.tokens=prompt;std::copy(saved.begin(),saved.end(),aux.begin());store.park({});
@@ -270,6 +270,16 @@ int main(){
             int row=i<Session::ctx-1?i:(i-(Session::ctx-1))/2;
             assert(aux[i]==(row>=2050 && row<len-1?saved[i]:-1.f));
         }
+        // A prelaunch abandoned at the mutation barrier must neither
+        // write nor strand a future, even if an owner is not yet waiting.
+        for (auto& plane: rows) std::fill(plane.begin(),plane.end(),-1.f);
+        { RamCache::Restore cancelled; cancelled.arm(store,*store.lookup(prompt).donor,0,len); }
+        for (auto& plane: rows) for(float x:plane) assert(x==-1.f);
+        test.tokens.clear();test.snapshots.clear();
+        store.lookup(prompt).donor->rows[1]->data->p[0]^=1;
+        bool failed=false;
+        try { store.begin(prompt); } catch(const std::runtime_error&) {failed=true;}
+        assert(failed && test.tokens.empty());
         emulate=false;
     }
     s.pipe3=false; bool rejected=false;

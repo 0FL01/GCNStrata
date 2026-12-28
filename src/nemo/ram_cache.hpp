@@ -188,19 +188,20 @@ struct RamCache {
     // target spans on each GPU, plus shifted draft spans on device zero.
     char* staging=nullptr;
     static constexpr size_t stripe=8u<<20;
-    void staged(Branch& b,int from,int end,bool load) {
+    void staged(Branch& b,int from,int end,bool load,int first_gpu=0,int limit_gpu=4) {
         for(auto& block:b.rows) {
             auto& r=*block;
             if(r.hi<=from || r.lo>=end) continue;
             const int first=std::max(r.lo,from),last=std::min(r.hi,end);
-            for(int d=0;d<4;++d) {
+            for(int d=first_gpu;d<limit_gpu;++d) {
                 HIP_OK(hipSetDevice(d));
                 char* base=r.data->p+r.offset[d];
                 size_t bytes=r.offset[d+1]-r.offset[d];
                 if(bytes>stripe || (load && hash(base,bytes)!=r.sum[d]))
                     throw std::runtime_error("RAM stripe size/integrity");
-                char* buf=staging+d*stripe;
-                if(load) std::memcpy(buf,base,bytes);
+                char* buf=staging+d*stripe; auto* slot=buf;
+                const bool direct=load && ramp>=4 && backing && !d;
+                if(load && !direct) std::memcpy(buf,base,bytes);
                 Layout{s}.rows(d,[&](Layout::Rows rows){
                     if(size_t n=rows.bytes(first,last)) {
                         auto gpu=rows.at(first);
@@ -209,16 +210,19 @@ struct RamCache {
                             const auto& kv=s.draft->layer.caches[0];
                             auto* host=backing+(rows.row.ptr==kv.ptr?0:kv.count*(s.ctx-1))+
                                        rows.index(first)*rows.row.count;
-                            if(load) std::memcpy(host,cpu,n);
+                            if(load) std::memcpy(host,direct?base+(cpu-slot):cpu,n);
                             else std::memcpy(cpu,host,n);
-                        } else HIP_OK(hipMemcpyAsync(load?static_cast<void*>(gpu):static_cast<void*>(cpu),
-                            load?static_cast<void*>(cpu):static_cast<void*>(gpu),n,
-                            load?hipMemcpyHostToDevice:hipMemcpyDeviceToHost,s.stages[d]->stream));
+                        } else {
+                            if(direct) std::memcpy(cpu,base+(cpu-slot),n);
+                            HIP_OK(hipMemcpyAsync(load?static_cast<void*>(gpu):static_cast<void*>(cpu),
+                                load?static_cast<void*>(cpu):static_cast<void*>(gpu),n,
+                                load?hipMemcpyHostToDevice:hipMemcpyDeviceToHost,s.stages[d]->stream));
+                        }
                     }
                     buf+=rows.bytes(r.lo,r.hi);
                 });
             }
-            for(int d=0;d<4;++d) {
+            for(int d=first_gpu;d<limit_gpu;++d) {
                 HIP_OK(hipSetDevice(d));
                 HIP_OK(hipStreamSynchronize(s.stages[d]->stream));
                 if(!load) {
@@ -232,6 +236,28 @@ struct RamCache {
             }
         }
     }
+    // Spawn every owner BEFORE parking can displace an entry. Workers cannot
+    // write the active graph before the common release; allocation failure
+    // cancels them all and falls back to the existing protected serial path.
+    struct Restore {
+        std::promise<bool> release;
+        std::array<std::future<void>,4> jobs;
+        bool open=false;
+        void arm(RamCache& ram, Branch& branch,int lo,int hi) {
+            auto gate=release.get_future().share();
+            for(int d=0;d<4;++d) jobs[d]=std::async(std::launch::async,[&,gate,d,lo,hi]{
+                if(gate.get()) ram.staged(branch,lo,hi,true,d,d+1);
+            });
+        }
+        void install() {
+            release.set_value(true);open=true;
+            for(auto& job:jobs) job.get();
+        }
+        ~Restore() {
+            if(!open) release.set_value(false);
+            // async futures join even on partial construction or HIP failure.
+        }
+    };
     int ramp=0;
     int park_probe=-1;
     // Each copy worker owns two stripes. DMA the target into stripe t
@@ -484,6 +510,14 @@ struct RamCache {
         } catch(const std::bad_alloc&) {
             ++alloc_failures; donor.reset(); prepared.reset();
         }
+        std::unique_ptr<Restore> plan;
+        if(donor && staging && ramp>=4 && best.pos-common>=4096) {
+            try {
+                plan=std::make_unique<Restore>();
+                plan->arm(*this,*donor,common,best.pos);
+            } catch(const std::bad_alloc&) { plan.reset(); }
+              catch(const std::system_error&) { plan.reset(); }
+        }
         auto start=Clock::now();
         double prepare_ms=ms(prepare_start);
         // Adapter turns typically rewind the final generated suffix to a
@@ -503,7 +537,10 @@ struct RamCache {
         } else {
             donor->touched=Clock::now(); ++donor->uses;
             s.discard();
-            transfer(*donor,common,best.pos,true);
+            if(plan) plan->install();
+            else transfer(*donor,common,best.pos,true);
+            if(staging && std::getenv("NEMO_STAGE_STATS"))
+                std::cerr<<"restore parallel="<<bool(plan)<<" n="<<best.pos-common<<" ms="<<ms(start)<<'\n';
             s.snapshots.swap(*prepared);
             s.tokens.clear(); // force recurrent restore even at equal lengths
             s.rewind(best.pos);
