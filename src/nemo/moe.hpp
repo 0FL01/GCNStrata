@@ -554,7 +554,6 @@ static_assert(sizeof(BatchScratch) <= scratch_words * sizeof(float));
 #include "mx_batch.hpp"
 } // namespace moe_detail
 
-#include "down21.hpp"
 struct Dense {
     const void *up, *down;
     float *h, *batch_h;
@@ -570,11 +569,10 @@ struct Dense {
         q8_batch(down, batch_h, y, dense, embed, n, s);
     }
 
-    void run(const float* normalized_ffn, float* y, hipStream_t s, bool grouped_down=false) {
+    void run(const float* normalized_ffn, float* y, hipStream_t s) {
         using namespace moe_detail;
         activated_up(up, normalized_ffn, h, embed, dense, s);
-        if(grouped_down) down21::launch<384>(down,h,y,s);
-        else q8(down, h, y, dense, embed, s);
+        q8(down, h, y, dense, embed, s);
     }
 };
 
@@ -696,11 +694,10 @@ struct MoE {
     // A concurrent route is consumed only by add_route.
     // add=false leaves y without the routed row; the caller folds it into the
     // residual update (same float add as add_route). The stream still joins.
-    void finish(const float* normalized_ffn, float* y, hipStream_t s, hipEvent_t ready=nullptr, bool add=true, bool grouped_down=false) {
+    void finish(const float* normalized_ffn, float* y, hipStream_t s, hipEvent_t ready=nullptr, bool add=true) {
         using namespace moe_detail;
         activated_up(shared_up, normalized_ffn, shared_h, embed, hidden, s);
-        if(grouped_down) down21::launch<128>(shared_down,shared_h,y,s);
-        else q8(shared_down, shared_h, y, hidden, embed, s);
+        q8(shared_down, shared_h, y, hidden, embed, s);
         if (ready) HIP_OK(hipStreamWaitEvent(s,ready,0));
         if (!add) return;
         add_route<<<embed/256, 256, 0, s>>>(routed, y);

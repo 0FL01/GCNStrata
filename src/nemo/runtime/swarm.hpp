@@ -337,20 +337,8 @@ struct Swarm {
         }
         need(end(in) && longest);
         if (duo(longest,seeds,stream)) return;
-        if(!stream) for(auto& stage:s.stages) stage->cost_arm();
-        struct FeedScope { Session& s; ~FeedScope(){for(auto& stage:s.stages) { stage->fork->feed=false; stage->fork->down=0; }} } feed_scope{s};
-        if(const auto* down=std::getenv("NEMO_D21_DOWN"); count==3 && down) {
-            need(down[0]>='1' && down[0]<='3' && !down[1]);
-            for(auto& stage:s.stages) stage->fork->down=down[0]-'0';
-        }
-        const char* fed=std::getenv("NEMO_D21_FEED");
-        if(count==3 && fed && !std::strcmp(fed,"1"))
-            for(auto& stage:s.stages) stage->fork->feed=true;
         auto& pipe=*s.helix;
         need(!pipe.live && count<=Helix::slots);
-        // WS only: the current token has already been drawn exactly. Like C1
-        // we may send it while it enters the model, not the next one until ACK.
-        const bool early=stream && fold && fold->prearm(s) && std::getenv("NEMO_D21_ARM");
         const auto started=Clock::now();
         auto us=[&](){return std::chrono::duration<double,std::micro>(Clock::now()-started).count();};
         int next[3]={};
@@ -410,7 +398,7 @@ struct Swarm {
                     float* out=d==3?hidden(j):pipe.edge(j,d);
                     meter.start(stage.stream);
                     stage.step(&row.id,row.pos,1,d?pipe.edge(j,d-1):nullptr,out,true,0,nullptr,
-                               d?nullptr:&l.suffix,(d<3 || early)?events[d]:meter.b);
+                               d?nullptr:&l.suffix,d<3?events[d]:meter.b);
                     if(d<3 && meter.b) HIP_OK(hipEventRecord(meter.b,stage.stream));
                     if(d<3) {
                         // A gated consumer can queue now. The producer still
@@ -442,7 +430,7 @@ struct Swarm {
                             std::cout<<(checkpoint[j]?"A ":"T ")<<j<<' '<<row.id<<std::endl;
                         }
                         const double h=us();
-                        if(fold) fold->project(s,out,host,early?events[3]:nullptr);
+                        if(fold) fold->project(s,out,host);
                         else s.split->project_host(out,host);
                         const double ack=us(); project_us+=ack-h;
                         if(stream) {
@@ -475,13 +463,11 @@ struct Swarm {
         if(error) {
             // A failed append can leave a producer or a gated consumer in flight.
             for(auto& stage:s.stages) {stage->select();HIP_OK(hipDeviceSynchronize());}
-            if(!stream) for(auto& stage:s.stages) stage->cost_disarm();
             std::rethrow_exception(error);
         }
         double elapsed=us();
-        if(!stream) for(auto& stage:s.stages) stage->cost_report();
         if(std::getenv("NEMO_STAGE_STATS"))
-            std::cerr<<"round "<<count<<' '<<bool(stream)<<' '<<work.size()<<' '<<elapsed<<' '<<project_us<<' '<<reply_us<<' '<<sample_us<<" prearm="<<early<<'\n';
+            std::cerr<<"round "<<count<<' '<<bool(stream)<<' '<<work.size()<<' '<<elapsed<<' '<<project_us<<' '<<reply_us<<' '<<sample_us<<'\n';
         if(!stream) {
             std::cout<<"W "<<long(elapsed);
             for(double u:gpu_us) std::cout<<' '<<long(u);

@@ -1,6 +1,5 @@
 #pragma once
 #include "memory.hpp"
-#include "d21_cost.hpp"
 #include <hip/hip_ext.h>
 #include "mx_codec.hpp"
 
@@ -96,9 +95,6 @@ struct Residual {
 // A stage owns a pair of events because it issues blocks in order and joins
 // every branch before beginning the next one.
 struct Fork {
-    bool feed=false;
-    int down=0;
-    d21::Sample* sample=nullptr;
     q8i::BatchStream owner;
     hipStream_t stream{};
     hipEvent_t ready{}, done{};
@@ -157,67 +153,39 @@ struct Block {
         if (dsa && moe && mi50_plan()) front=std::make_unique<dsa_detail::Front>(l);
         if (dense || moe) ffn=std::make_unique<Residual>(l,"ffn");
     }
-    using Stamp=d21::Sample;
-    // Same finish launches and dependency, with markers either side of the
-    // existing wait. Lite uses the explicit add; the fused path defers it.
-    void finish(hipStream_t s,Fork* fork,bool add,Stamp* cost) {
-        if (!cost) return moe->finish(x,y,s,fork->done,add,fork->down&1);
-        moe->finish(x,y,s,nullptr,false,fork->down&1);
-        cost->mark(Stamp::join,s);
-        HIP_OK(hipStreamWaitEvent(s,fork->done,0));
-        cost->mark(Stamp::joined,s);
-        if (add) {
-            moe_detail::add_route<<<moe_detail::embed/256,256,0,s>>>(moe->routed,y);
-            HIP_OK(hipGetLastError());
-        }
-    }
     // Single-token path with deferred residual updates: each update is folded
     // into the next norm of the same residual (possibly in the next block).
-    void step(float* r, int pos, hipStream_t s, Fork* fork, Pending& p, Stamp* cost=nullptr) {
+    void step(float* r, int pos, hipStream_t s, Fork* fork, Pending& p) {
         if (mixer) {
-            const bool feed=gdp && fork && fork->feed;
-            auto input=feed ? pending_norm<true> : pending_norm<false>;
-            input(r,p,mixer->read,mixer->gain,x,moe?sc_read:nullptr,moe?sc_gain:nullptr,shortcut,s,
-                  moe ? fork->ready : nullptr);
+            pending_norm(r,p,mixer->read,mixer->gain,x,moe?sc_read:nullptr,moe?sc_gain:nullptr,shortcut,s,
+                         moe ? fork->ready : nullptr);
             const bool early=front && pos>=dsa_detail::top;
             if (moe) {
                 fork->start();
-                if (cost) cost->mark(Stamp::side,fork->stream);
                 if (early) {
                     ++early_runs;
                     dsa->branch(x,pos,fork->stream,front->cached);
                     HIP_OK(hipGetLastError());
                 }
                 fork->route(*moe,shortcut);
-                if (cost) cost->mark(Stamp::routed,fork->stream);
             }
-            if (cost) cost->mark(Stamp::mix,s);
-            if (feed) gdp->run<true>(x,y,pos,s,cost);
-            else if (gdp) gdp->run(x,y,pos,s,cost);
+            if (gdp) gdp->run(x,y,pos,s);
             else if (early) dsa->run_front(x,y,pos,*front,s);
             else dsa->run(x,y,pos,s);
             HIP_OK(hipGetLastError());
-            if (cost) cost->mark(Stamp::mixed,s);
             p={y,nullptr,mixer->write,mixer->retain};
         }
         if (ffn) {
             pending_norm(r,p,ffn->read,ffn->gain,x,nullptr,nullptr,nullptr,s);
             const float* routed=nullptr;
-            if (cost) cost->mark(Stamp::shared,s);
-            if (dense) dense->run(x,y,s,fork && (fork->down&2));
-            else { finish(s,fork,false,cost); routed=moe->routed; }
+            if (dense) dense->run(x,y,s);
+            else { moe->finish(x,y,s,fork->done,false); routed=moe->routed; }
             HIP_OK(hipGetLastError());
             p={y,routed,ffn->write,ffn->retain};
         }
     }
     void run(float* r, int pos, int n, hipStream_t s, Fork* fork, Pending* p=nullptr, const float* scale=nullptr) {
-        auto* cost=fork && fork->sample && fork->sample->idx==idx ? fork->sample : nullptr;
-        if (cost) cost->mark(Stamp::block,s);
-        if (p && n==1) {
-            step(r,pos,s,fork,*p,cost);
-            if (cost) cost->mark(Stamp::end,s);
-            return;
-        }
+        if (p && n==1) return step(r,pos,s,fork,*p);
         // The grouped route owns the entire ordinary stage scratch. GDP and
         // then the shared expert reuse a separate slab on the main stream.
         // Allow a full DSA scratch overlay only when reserved on this stream.
@@ -229,11 +197,7 @@ struct Block {
         else if (dual) wide_norm<true><<<n,256,0,s>>>(r,mixer->read,mixer->gain,x,sc_read,sc_gain,shortcut);
         if (moe && fork) {
             fork->start();
-            if (n==1) {
-                if (cost) cost->mark(Stamp::side,fork->stream);
-                fork->route(*moe,shortcut);
-                if (cost) cost->mark(Stamp::routed,fork->stream);
-            }
+            if (n==1) fork->route(*moe,shortcut);
             else {
                 moe->batch_route(shortcut,n,fork->stream);
                 HIP_OK(hipGetLastError());
@@ -243,10 +207,8 @@ struct Block {
         if (mixer) {
             if (!dual) mixer->input(r,x,s,n);
             if (n==1) {
-                if (cost) cost->mark(Stamp::mix,s);
-                if (gdp) gdp->run(x,y,pos,s,cost);
+                if (gdp) gdp->run(x,y,pos,s);
                 else dsa->run(x,y,pos,s);
-                if (cost) cost->mark(Stamp::mixed,s);
             } else if (gdp) gdp->batch(x,y,pos,n,s,fork ? fork->separate : nullptr);
             else dsa->batch(x,y,pos,n,s,fork ? fork->separate : nullptr);
             HIP_OK(hipGetLastError());
@@ -257,17 +219,14 @@ struct Block {
         if (ffn) {
             ffn->input(r,x,s,n);
             if (n==1) {
-                if (cost) cost->mark(Stamp::shared,s);
-                if (dense) dense->run(x,y,s,fork && (fork->down&2));
-                else finish(s,fork,true,cost);
-                if (cost && dense) cost->mark(Stamp::joined,s);
+                if (dense) dense->run(x,y,s);
+                else moe->finish(x,y,s,fork->done);
             } else if (dense) dense->batch(x,y,n,s);
             else if (fork) moe->batch_finish(x,y,n,s,fork->separate,fork->done);
             else moe->batch(shortcut,x,y,n,s);
             HIP_OK(hipGetLastError());
             ffn->add(r,y,s,n,scale);
         }
-        if (cost) cost->mark(Stamp::end,s);
         if (trace) for (int t=0;t<n;++t) dump(pos+t,"b",idx,r+t*wide,wide,s);
     }
 };

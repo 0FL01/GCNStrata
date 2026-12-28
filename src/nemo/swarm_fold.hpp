@@ -78,8 +78,7 @@ public:
     // After S3 lands: the stage's device hidden is still live, and the
     // host copy is pinned. Fence both edges before S3 can reuse it. Keep
     // all four canonical score planes for dense retry, STOP and final rows.
-    bool prearm(Session& s) const {return receipt && s.baton.shard[0] && s.baton.shard[3];}
-    void project(Session& s,const float* hidden,top_detail::Best* host,hipEvent_t landed=nullptr) {
+    void project(Session& s,const float* hidden,top_detail::Best* host) {
         if (!receipt) { head.project_host(hidden,host); return; }
         constexpr int rows=SplitHead::rows;
         static_assert(ColdHead::entries+ColdHead::middle>=topk_detail::candidates);
@@ -88,7 +87,6 @@ public:
         for (int d:{0,3}) {
             HIP_OK(hipSetDevice(d));
             auto& p=head.part[d];
-            if (landed) HIP_OK(hipStreamWaitEvent(p.stream,landed,0));
             if (!d) move_rows(p.input,hidden,width,hipMemcpyHostToDevice,p.stream);
             auto* x=d ? s.stages[3]->hidden : p.input;
             swarm_head::project<<<2*rows/16,256,0,p.stream>>>(p.full,d ? head.restart2 : head.restart1,

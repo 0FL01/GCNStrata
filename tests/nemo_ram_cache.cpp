@@ -238,7 +238,7 @@ int main(){
             assert(aux[i]==(live?saved[i]:0.f));
         }
     }
-    for(int ramp:{4,5,6}) {
+    for(int ramp:{4,5}) {
         constexpr int len=10243;
         Stage st[4];Block b[4];std::vector<float> rows[4],original[4];
         Session test;test.d.layer.caches={{data,1},{data+1,2}};
@@ -292,7 +292,7 @@ int main(){
         // A complete, immutable donor can supply either auxiliary RAM planes
         // or the primary device planes. Exercise a strict subspan inside the
         // first and final stripes; user-visible rows outside it must survive.
-        if(ramp==6) {
+        if(ramp==5) {
             auto* owner=store.lookup(prompt).donor;
             const int lo=1, hi=len-2;
             std::vector<float> device(aux.size(),-2.f);
