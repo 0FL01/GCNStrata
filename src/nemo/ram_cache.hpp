@@ -438,12 +438,14 @@ struct RamCache {
             }
             for(auto& cp:parent->points) if(cp.pos<=backed) b->points.push_back(cp);
         }
+        bool prepaid=false;
         if(j && early[j]) {
             auto e=std::move(early[j]);
             // Radix sharing always wins. On overlap or stale owner, fall
             // back to the ordinary D2H path, never stitch partial rows.
             if(!start && backing && e->space==space && e->n<=b->n && valid(*e) &&
                std::equal(s.tokens.begin(),s.tokens.begin()+e->n,e->tokens())) {
+                prepaid=true;
                 start=e->n;
                 b->rows.swap(e->rows);
                 if(std::getenv("NEMO_STAGE_STATS")) std::cerr<<"presealed slot="<<j<<" rows="<<start<<'\n';
@@ -498,7 +500,9 @@ struct RamCache {
         std::unique_ptr<Population> pool;
         auto t0=Clock::now();
 #ifdef MADV_POPULATE_WRITE
-        if(staging && ramp>=3 && !replacing && b->n-start>=8192) {
+        // Presealed cold rows reduce the remaining DMA, not the size of
+        // the checkpoint frontier. Still fault new points concurrently.
+        if(staging && ramp>=3 && !replacing && (b->n-start>=8192 || prepaid)) {
             // Four D2H owners normally fault the SAME new mapping at once.
             // Give each fault worker whole distinct mappings, only after
             // admission; no huge-page hint or system compaction request.
