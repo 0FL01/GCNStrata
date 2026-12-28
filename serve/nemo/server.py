@@ -347,7 +347,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.error(404, 'not found')
                 return
             with self.server.mutex:
-                busy = (self.server.preparing >= MAX_PREPARING or
+                busy = (self.server.preparing >= max(MAX_PREPARING, len(self.server.active)) or
                         len(self.server.jobs) + self.server.preparing >= MAX_JOBS)
                 if not busy:
                     self.server.preparing += 1
