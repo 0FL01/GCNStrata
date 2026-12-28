@@ -149,6 +149,7 @@ int Session::helix_open(int id,uint64_t seed,Reply reply,bool drawn) {
     h.certify();
     if (proposed>=0) draft->observe(proposed==exact);
     reply(exact);
+    if(h.tide) h.watch(choice,start);
     if (!h.approach(choice.hit)) surface();
     // Queue the head on this lane instead of the single Pipe3 row. The baton
     // belongs to this thread, and no other lane uses the slot of current.

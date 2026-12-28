@@ -193,6 +193,39 @@ struct Helix {
     Strand strand;
     const int capacity;
     static constexpr int ahead=most;
+    const int tide=[] {
+        const char* p=std::getenv("NEMO_D19_TIDE");
+        if(!p) return 0;
+        if((*p!='1' && *p!='2') || p[1]) throw std::invalid_argument("expected TIDE=1 or 2");
+        return *p-'0';
+    }();
+    // Provisional descendants can stand down during the last part of the
+    // head. No offer or verdict is made based on wall time. Zero when no
+    // completed predecessor is pending; a new generation releases the stop.
+    std::atomic<long long> guard_until{0};
+    long rests=0;
+    std::array<std::array<double,5>,9> phases{};
+    std::array<long,9> phase_count{};
+    int last_kind=2,phase=0;
+    Clock::time_point start;
+    static long long micros() { return std::chrono::duration_cast<std::chrono::microseconds>(Clock::now().time_since_epoch()).count(); }
+    void checkpoint(int k) { phases[phase][k]+=std::chrono::duration<double,std::milli>(Clock::now()-start).count(); }
+    void watch(const Choice& c,Clock::time_point born) {
+        const int kind=c.hit ? 0 : c.side ? 1 : 2;
+        phase=3*last_kind+kind;
+        last_kind=kind; start=born;
+        ++phase_count[phase];
+        checkpoint(0);
+        if(kind==0) return; // the chain can be in S3 already
+        for(int d=0;d<3;++d) {
+            while(current->issued<=d || !reached(landed[current->slot][d])) {
+                if(failed) return;
+                nap(4);
+            }
+            checkpoint(d+1);
+        }
+        if(tide==2) guard_until=micros()+1780;
+    }
     bool gate[4]={}, marking[4][3]={};
     float *edges=nullptr, *hidden=nullptr, *relays=nullptr, *staging=nullptr;
     hipEvent_t landed[slots][4]={}, mark[4][3]={};
@@ -317,6 +350,11 @@ struct Helix {
     }
     // Only while no lane is live: the draft threads write some of these.
     void report() const {
+        if (tide) for(int i=0;i<9;++i) {
+            std::cerr<<"helix tide="<<tide<<" pair="<<i<<" n="<<phase_count[i]<<" rests="<<rests;
+            for (double t:phases[i]) std::cerr<<' '<<t/std::max(1l,phase_count[i]);
+            std::cerr<<'\n';
+        }
         std::cerr<<"helix ballots near="<<ballots[0]<<" wait="<<ballot_ms[0]
                               <<" far="<<ballots[1]<<" wait="<<ballot_ms[1]<<std::endl;
         std::cerr<<helix_hits<<count[0]<<helix_ms<<price[0]/std::max(1l,count[0])
@@ -337,6 +375,7 @@ struct Helix {
         fresh_ms=starved_ms=0;
     }
     void account(const Choice& choice,double ms) {
+        if(tide) phases[phase][4]+=ms;
         const int kind=choice.hit ? 0 : choice.side ? 1 : 2;
         ++count[kind];
         price[kind]+=ms;
@@ -493,6 +532,14 @@ struct Helix {
         // The last mark of a prior (possibly cut) lane can still be
         // pending. Each stage has one issuing thread. Do not re-record
         // an event until its previous generation has retired.
+        if (!d && tide==2) {
+            auto end=guard_until.load();
+            if(end && micros()>=end) {
+                ++rests;
+                while (guard_until==end && !lane.dead && lane.paced && !failed) nap(5);
+                if(lane.dead || failed) return false;
+            }
+        }
         auto& pending=marking[d][k%3];
         while (pending && !reached(mark[d][k%3])) {
             if (lane.dead || failed) return false;
@@ -725,7 +772,7 @@ struct Helix {
             // relay slots and hidden rows are bounded
             await(g,[&]{ return failed || (sketches[0].size()<5 && sketches[1].size()<5); });
             if (failed) return c;
-            closing=false;
+            guard_until=0; closing=false;
             c.offered=!lanes.empty() && lanes.front()->pos==pos;
             if (c.offered) c.proposed=lanes.front()->id;
             c.hit=c.offered && c.proposed==id;
