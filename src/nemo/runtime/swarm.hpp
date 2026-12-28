@@ -338,6 +338,10 @@ struct Swarm {
         need(end(in) && longest);
         if (duo(longest,seeds,stream)) return;
         if(!stream) for(auto& stage:s.stages) stage->cost_arm();
+        struct FeedScope { Session& s; ~FeedScope(){for(auto& stage:s.stages) stage->fork->feed=false;} } feed_scope{s};
+        const char* fed=std::getenv("NEMO_D21_FEED");
+        if(count==3 && fed && !std::strcmp(fed,"1"))
+            for(auto& stage:s.stages) stage->fork->feed=true;
         auto& pipe=*s.helix;
         need(!pipe.live && count<=Helix::slots);
         // WS only: the current token has already been drawn exactly. Like C1
