@@ -239,6 +239,18 @@ struct Helix {
     std::atomic<long> yields{0};
     long bypass=0;
 
+    // Cyclic: two outstanding target blocks per physical stream, not per
+    // visit or lane. Reuse the first visit's marks; neither twin runs paced().
+    const bool cyclic=S==cap && [] {
+        const char* p=std::getenv("NEMO_D19_CYCLIC");
+        return p && std::string_view(p)=="1";
+    }();
+    struct Window {
+        std::mutex issue;
+        int next=0;
+    } window[4];
+    long late_edges[cap]={};
+
     std::mutex lock;
     std::condition_variable changed;
     std::deque<Job> jobs[cap];
@@ -362,6 +374,11 @@ struct Helix {
     // Only while no lane is live: the draft threads write some of these.
     void report() const {
         if (S>4 || strand.brisk) std::cerr<<"helix brisk="<<int(strand.brisk)<<" "<<helix_burst<<S<<helix_deep<<deep<<helix_yields<<yields.load()<<helix_bypass<<bypass<<std::endl;
+        if (cyclic) {
+            std::cerr<<"helix cyclic=1 pending_edges_by_visit=";
+            for (int d=1;d<S;++d) std::cerr<<(d==1 ? "" : ",")<<late_edges[d];
+            std::cerr<<std::endl;
+        }
         std::cerr<<"helix wing checks="<<checks<<" revisions="<<revisions<<" runners="<<runners
                            <<" draws="<<wing_draws<<" S0_issued="<<wing_issued<<" taken="<<wing_taken<<std::endl;
         std::cerr<<"helix crossed="<<crossed<<" copied="<<copied<<std::endl;
@@ -384,6 +401,7 @@ struct Helix {
         cuts=0; rejected=0; depth=0;
         fresh_drafts=children=taken=entries=0;
         for (auto& r:retired_take) r=0;
+        for (auto& n:late_edges) n=0;
         fresh_ms=starved_ms=0;
     }
     void account(const Choice& choice,double ms) {
@@ -524,6 +542,49 @@ struct Helix {
         if (held) ++yields;
         return true;
     }
+    // A credit covers one Stage::step issue unit (including the entire Lite
+    // tail). Hold admission through its launch, not its execution. The next
+    // callback closes the previous unit before asking for another; the final
+    // one includes edge publication. A cut has no unrecorded launch. Never
+    // hold this lock while awaiting an edge, a credit, or the other visit.
+    using Ticket=std::unique_lock<std::mutex>;
+    void submitted(int d,Ticket& ticket) {
+        if (!ticket.owns_lock()) return;
+        const int gpu=d%4;
+        auto& next=window[gpu].next;
+        HIP_OK(hipEventRecord(mark[gpu][next],stages[d]->stream));
+        marking[gpu][next]=true;
+        next^=1;
+        ticket.unlock();
+    }
+    bool admit(int d,Lane& lane,Ticket& ticket) {
+        submitted(d,ticket);
+        const int gpu=d%4;
+        auto& w=window[gpu];
+        bool held=false;
+        while (!lane.dead && !failed) {
+            const long mine=rank(lane);
+            wants[d]=mine;
+            ticket=Ticket(w.issue);
+            if (lane.dead || failed) {
+                ticket.unlock();
+                return false;
+            }
+            if (wants[d^4].load()<mine) held=true;
+            else {
+                // The next slot is the older completion. Keep the queue
+                // across lane boundaries, including abandoned passes.
+                const int k=w.next;
+                if (!marking[gpu][k] || reached(mark[gpu][k])) {
+                    if (held) ++yields;
+                    return true;
+                }
+            }
+            ticket.unlock();
+            nap(5);
+        }
+        return false;
+    }
     void run(int d,Lane& lane,bool side) {
         auto& stage=*stages[d];
         struct Claim { std::atomic<long>& w; ~Claim() { w=nobody; } } claim{wants[d]};
@@ -533,15 +594,18 @@ struct Helix {
                 nap(5);
             }
             if (lane.dead) return; // a Flush always follows a dead lane
-            // At most two blocks of the producer are left: claim this GPU.
-            wants[d]=rank(lane);
+            // Cyclic publishes no rank and queues nothing until the producer's
+            // system-fenced edge has landed. Even a drawn lane cannot park
+            // the twin's stream behind an unfinished producer.
+            if (!cyclic) wants[d]=rank(lane);
             const auto before=landed[lane.slot][d-1];
-            // A wait in the stream also stops the other visit. Only the drawn
-            // lane may do that, and its producer is already queued: no cycle.
-            if (gate[d] && (S==4 || lane.chosen)) HIP_OK(hipStreamWaitEvent(stage.stream,before,0));
-            else while (!reached(before)) {
-                if (lane.dead || failed) return;
-                nap(5);
+            if (!cyclic && gate[d] && (S==4 || lane.chosen)) HIP_OK(hipStreamWaitEvent(stage.stream,before,0));
+            else if (!reached(before)) {
+                if (cyclic) ++late_edges[d];
+                do {
+                    if (lane.dead || failed) return;
+                    nap(5);
+                } while (!reached(before));
             }
         } else if (lane.dead) return;
         wants[d]=rank(lane);
@@ -550,9 +614,13 @@ struct Helix {
             stage.attempt(); // reads the committed bank, not the newest lane
         } else stage.speculate();
         auto path=lane.path;
-        const std::function<bool(int)> pace=[&](int k) { return paced(d,lane,k); };
+        Ticket ticket;
+        const std::function<bool(int)> pace=[&](int k) {
+            return cyclic ? admit(d,lane,ticket) : paced(d,lane,k);
+        };
         const int done=stage.step(&lane.id,lane.pos,1,d?edge(lane.slot,d-1):nullptr,edge(lane.slot,d),true,0,nullptr,
                                   d?nullptr:&path,landed[lane.slot][d],loose(lane)?nullptr:&pace);
+        submitted(d,ticket);
         stage.settle();
         if (side) {
             if (done>=0) {
