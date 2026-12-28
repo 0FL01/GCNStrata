@@ -46,6 +46,7 @@ struct DraftHead {
 };
 struct Checkpoint {int pos; State state; std::vector<float> scores,hidden;};
 struct Session {
+    static constexpr int ctx=20000;
     bool pipe3=true,observed=false;
     Stage st; Stage* stages[4]={&st,&st,&st,&st};
     Draft d,*draft=&d; DraftHead h,*draft_head=&h;
@@ -205,6 +206,25 @@ int main(){
         auto prompt=s.tokens; prompt.resize(32);
         assert(c.begin(prompt)==32 && s.h.foreign==59);
         s.st.visual.rows.clear();
+    }
+    // A parked auxiliary draft uses its own two host planes, with no row
+    // for the first input ID. Do not copy a partial suffix over their tips.
+    s.tokens.clear(); s.snapshots.clear();
+    s.d.layer.caches={{data,1},{data+1,2}};
+    std::vector<float> aux((Session::ctx-1)*3), saved;
+    std::iota(aux.begin(),aux.end(),1.f); saved=aux;
+    {
+        RamCache aux_cache(s);
+        aux_cache.memory_probe=[](){return 40*RamCache::GiB;};
+        aux_cache.backing=aux.data();
+        Tokens prompt(500,3); s.tokens=prompt; aux_cache.park({});
+        s.tokens.clear(); s.snapshots.clear();
+        std::fill(aux.begin(),aux.end(),0.f);
+        assert(aux_cache.begin(prompt)==500 && aux_cache.source==2);
+        for(size_t i=0;i<aux.size();++i) {
+            bool live=i<499 || (i>=Session::ctx-1 && i<Session::ctx-1+998);
+            assert(aux[i]==(live?saved[i]:0.f));
+        }
     }
     s.pipe3=false; bool rejected=false;
     try {RamCache unsupported(s);} catch(const std::runtime_error&) {rejected=true;}
