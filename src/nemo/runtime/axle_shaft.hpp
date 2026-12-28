@@ -198,7 +198,12 @@ bool axle_parent(int d,const Pass& p,int& from) const {
 int axle_step(int gpu,bool& active) {
     auto& a=shaft[gpu];
     while (!a.flights.empty() && reached(a.flights.front().event)) {
-        a.flights.front().lane->retired=a.flights.front().upto;
+        // Events retire in order on a device; their observers on different
+        // host threads need not. Only advance the lane's global frontier.
+        const auto& f=a.flights.front();
+        auto& frontier=f.lane->retired;
+        int seen=frontier.load();
+        while (seen<f.upto && !frontier.compare_exchange_weak(seen,f.upto)) {}
         a.flights.pop_front();
     }
     for (int v=0;v<2;++v) {
