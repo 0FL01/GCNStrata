@@ -50,7 +50,7 @@ struct Session {
     bool pipe3=true,observed=false;
     Stage st; Stage* stages[4]={&st,&st,&st,&st};
     Draft d,*draft=&d; DraftHead h,*draft_head=&h;
-    struct Split {bool ranked=false,current=false;} sp,*split=&sp;
+    struct Split {bool ranked=false,current=false;struct Part {int stream=0;} part[4];} sp,*split=&sp;
     Tokens tokens; std::deque<Checkpoint> snapshots;
     size_t words=1;
     template<class F> void history(F f){f(Span{nullptr,words});}
@@ -238,12 +238,12 @@ int main(){
             assert(aux[i]==(live?saved[i]:0.f));
         }
     }
-    for(int ramp:{4,5}) {
+    for(int ramp:{4,5,6}) {
         constexpr int len=10243;
         Stage st[4];Block b[4];std::vector<float> rows[4],original[4];
         Session test;test.d.layer.caches={{data,1},{data+1,2}};
         for(int d=0;d<4;++d) {
-            test.stages[d]=&st[d];st[d].stream=d;st[d].blocks={&b[d]};
+            test.sp.part[d].stream=d;test.stages[d]=&st[d];st[d].stream=d;st[d].blocks={&b[d]};
             rows[d].resize(3*len);
             std::iota(rows[d].begin(),rows[d].end(),float(d*100000));original[d]=rows[d];
             b[d].l.caches={{rows[d].data(),2},{rows[d].data()+2*len,1}};
@@ -253,7 +253,26 @@ int main(){
         RamCache store(test);store.backing=aux.data();store.staging=stripes.data();store.ramp=ramp;
         store.memory_probe=[](){return 40*RamCache::GiB;};
         const Tokens prompt(len,3);
-        test.tokens=prompt;std::copy(saved.begin(),saved.end(),aux.begin());store.park({});
+        test.tokens=prompt;std::copy(saved.begin(),saved.end(),aux.begin());
+        if(ramp==6) {
+            // No publication or eviction at capture. Simulate WX and
+            // pressure; partially filled mappings must not survive either.
+            store.preseal(1,prompt,2048);
+            assert(store.used && !store.lookup(prompt).donor);
+            store.early[1].reset(); assert(!store.used);
+            store.preseal(1,prompt,2048);
+            store.memory_probe=[](){return 10*RamCache::GiB;};store.maintain();
+            assert(!store.used && store.paused);
+            store.memory_probe=[](){return 40*RamCache::GiB;};
+            for(int i=2048;i<len;i+=2048)store.preseal(1,prompt,i);
+            store.complete(1);
+            auto* first=store.early[1]->rows.front().get();
+            assert(store.valid(*store.early[1]) && !store.lookup(prompt).donor);
+            store.park({},1);
+            assert(store.lookup(prompt).donor->rows[0].get()==first && !store.early[1]);
+            auto bytes=store.used;
+            store.preseal(2,prompt,2048);assert(store.used==bytes && !store.early[2]);
+        } else store.park({});
         if (ramp>=5) {
             // Share only the first, whole immutable fragment. The new
             // owners begin at index 1, not 0, and a fork in the middle of

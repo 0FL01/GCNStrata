@@ -53,7 +53,9 @@ struct RamCache {
     double save_ms=0,restore_ms=0,transition_ms=0;
     int lcp=0,source=0,completed=0;
     RamRadix<Branch> radix;
-    void clear() { radix.roots.clear(); entries.clear(); }
+    // Private reservations are charged to the same pool, never donor candidates.
+    std::array<Entry,3> early{};
+    void clear() { early={}; radix.roots.clear(); entries.clear(); }
     uint64_t identity(const Branch& b) const {
         uint64_t header[]={uint64_t(b.n),hash(b.space.data(),b.space.size()),
                            hash(b.ids->p,b.ids->bytes),uint64_t(b.hits),b.points.size(),b.rows.size()};
@@ -157,6 +159,8 @@ struct RamCache {
     bool admit(const Entry& b,const Entry& parent,const Entry& donor,size_t need,std::vector<Entry>& victims) {
         if(paused || need>limit || need>headroom) return false;
         if(used+need<=limit) return true;
+        early={}; // do not evict real branches for tentative work
+        if(used+need<=limit) return true;
         auto now=Clock::now();
         auto value=[&](const Entry& e) {
             auto age=std::chrono::duration<double>(now-e->touched).count();
@@ -188,7 +192,7 @@ struct RamCache {
     // target spans on each GPU, plus shifted draft spans on device zero.
     char* staging=nullptr;
     static constexpr size_t stripe=8u<<20;
-    void staged(Branch& b,int from,int end,bool load,int first_gpu=0,int limit_gpu=4) {
+    void staged(Branch& b,int from,int end,bool load,int first_gpu=0,int limit_gpu=4,bool ahead=false) {
         for(auto& block:b.rows) {
             auto& r=*block;
             if(r.hi<=from || r.lo>=end) continue;
@@ -216,7 +220,7 @@ struct RamCache {
                             if(direct) std::memcpy(cpu,base+(cpu-slot),n);
                             HIP_OK(hipMemcpyAsync(load?static_cast<void*>(gpu):static_cast<void*>(cpu),
                                 load?static_cast<void*>(cpu):static_cast<void*>(gpu),n,
-                                load?hipMemcpyHostToDevice:hipMemcpyDeviceToHost,s.stages[d]->stream));
+                                load?hipMemcpyHostToDevice:hipMemcpyDeviceToHost,ahead?s.split->part[d].stream:s.stages[d]->stream));
                         }
                     }
                     buf+=rows.bytes(r.lo,r.hi);
@@ -224,7 +228,7 @@ struct RamCache {
             }
             for(int d=first_gpu;d<limit_gpu;++d) {
                 HIP_OK(hipSetDevice(d));
-                HIP_OK(hipStreamSynchronize(s.stages[d]->stream));
+                HIP_OK(hipStreamSynchronize(ahead?s.split->part[d].stream:s.stages[d]->stream));
                 if(!load) {
                     // Park publishes only complete new fragments.
                     if(r.lo<from || r.hi>end) throw std::logic_error("partial park");
@@ -361,7 +365,47 @@ struct RamCache {
         for(int d=0;d<4;++d) jobs[d]=std::async(std::launch::async,copy,d);
         for(auto& job:jobs) job.get();
     }
-    void park(const Entry& donor) try {
+    std::shared_ptr<Rows> fragment(int lo,int n) {
+        auto r=std::make_shared<Rows>();
+        r->lo=lo; r->hi=std::min(n,(lo/2048+1)*2048);
+        for(int d=0;d<4;++d) {
+            size_t size=0;
+            Layout{s}.rows(d,[&](Layout::Rows rows){size+=rows.bytes(lo,r->hi);});
+            r->offset[d+1]=r->offset[d]+size;
+        }
+        return r;
+    }
+    // Only during an append-only, cold WN. The owning thread captures rows
+    // committed by ALL four stages and shifted MTP at the prior diagonal
+    // fence. Use idle head streams; join before the next command/owner.
+    void preseal(int j,const Tokens& ids,int hi) try {
+        if(!backing || !staging || ramp!=6 || hi<2048 || hi%2048 || hi>=int(ids.size())) return;
+        const int lo=hi-2048;
+        if(lo%16384==0) maintain();
+        auto& b=early[j];
+        if(paused || (!lo && (lcp || lookup(ids).common))) return;
+        if(!lo) {
+            size_t size=rounded(ids.size()*4);
+            if(size+used>limit || size>headroom) return;
+            b=std::make_shared<Branch>(); b->space=space;
+            b->ids=allocate(size);
+            std::memcpy(b->ids->p,ids.data(),ids.size()*4);
+        }
+        if(!b || b->n!=lo || b->space!=space) return;
+        auto r=fragment(lo,hi);
+        const auto size=rounded(r->offset[4]);
+        if(used+size>limit || size>headroom) return;
+        r->data=allocate(size);
+        b->rows.push_back(r);
+        staged(*b,lo,hi,false,0,4,true);
+        b->n=hi;
+        headroom-=size;
+    } catch(const std::bad_alloc&) { early[j].reset(); ++alloc_failures; }
+    void complete(int j) {
+        auto& b=early[j];
+        if(b && b->n) b->seal=identity(*b);
+    }
+    void park(const Entry& donor,int j=0) try {
         maintain();
         if(!limit || paused || s.tokens.empty() || !s.stages[0]->visual.rows.empty()) return;
         auto match=lookup(s.tokens);
@@ -394,6 +438,17 @@ struct RamCache {
             }
             for(auto& cp:parent->points) if(cp.pos<=backed) b->points.push_back(cp);
         }
+        if(j && early[j]) {
+            auto e=std::move(early[j]);
+            // Radix sharing always wins. On overlap or stale owner, fall
+            // back to the ordinary D2H path, never stitch partial rows.
+            if(!start && backing && e->space==space && e->n<=b->n && valid(*e) &&
+               std::equal(s.tokens.begin(),s.tokens.begin()+e->n,e->tokens())) {
+                start=e->n;
+                b->rows.swap(e->rows);
+                if(std::getenv("NEMO_STAGE_STATS")) std::cerr<<"presealed slot="<<j<<" rows="<<start<<'\n';
+            }
+        }
         // A sparse frontier: keep the earliest anchor and recent points.
         // Prefer shared points at equal positions; the tip is mandatory.
         for(auto& cp:s.snapshots) {
@@ -404,13 +459,7 @@ struct RamCache {
         while(b->points.size()>8) b->points.erase(b->points.begin()+1);
         size_t need=rounded(4*b->n),bytes=Layout::point_bytes(words);
         for(int lo=start;lo<b->n;) {
-            auto r=std::make_shared<Rows>();
-            r->lo=lo; r->hi=std::min(b->n,(lo/2048+1)*2048);
-            for(int d=0;d<4;++d) {
-                size_t size=0;
-                Layout{s}.rows(d,[&](Layout::Rows rows){size+=rows.bytes(lo,r->hi);});
-                r->offset[d+1]=r->offset[d]+size;
-            }
+            auto r=fragment(lo,b->n);
             need+=rounded(r->offset[4]);
             b->rows.push_back(r); lo=r->hi;
         }
@@ -470,7 +519,7 @@ struct RamCache {
                 }
             };
             for(int d=0;d<4;++d) pool->jobs[d]=std::async(std::launch::async,populate,d);
-            if(ramp==5) {
+            if(ramp>=5) {
                 pop=pool.get();
                 for(int d=0;d<4;++d) pop->wait(d,0);
             } else pool->join();

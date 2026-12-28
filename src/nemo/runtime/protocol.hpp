@@ -127,7 +127,7 @@ void serve(Session& session) {
                 std::cout<<"OK"<<std::endl;
             } else if(state_test && cmd=="WA" && number(in,j) && end(in)) {
                 // Lab A/B: same resident GPU rows, freshly admitted store each time.
-                Swarm::need(j>=0 && j<=5 && session.batch==8192 && std::getenv("NEMO_D21_RAMP") && !swarm->pair);
+                Swarm::need(j>=0 && j<=6 && session.batch==8192 && std::getenv("NEMO_D21_RAMP") && !swarm->pair);
                 ram.clear();ram.park_probe=j;
                 std::cout<<"OK"<<std::endl;
             } else if(cmd=="W3" && end(in)) {
@@ -158,12 +158,12 @@ void serve(Session& session) {
                 swarm->collapse(j,ram);
                 prompt_ready=swarm->lane[j].ready;
                 args_saved=swarm->lane[j].args_saved;
-                swarm.reset();
+                ram.early={};swarm.reset();
                 attempts=session.draft->attempts;accepted=session.draft->accepted;
                 std::cout<<"OK "<<session.tokens.size()<<std::endl;
             }
             else if(state_test && cmd=="WD" && number(in,j) && end(in)) swarm->digest(j);
-            else if(state_test && cmd=="WQ" && end(in)) {prompt_ready=swarm->lane[0].ready;args_saved=swarm->lane[0].args_saved;swarm->restore();swarm.reset();std::cout<<"OK"<<std::endl;}
+            else if(state_test && cmd=="WQ" && end(in)) {prompt_ready=swarm->lane[0].ready;args_saved=swarm->lane[0].args_saved;swarm->restore();ram.early={};swarm.reset();std::cout<<"OK"<<std::endl;}
             else throw std::runtime_error("bad swarm command");
             continue;
         }

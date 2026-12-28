@@ -10,7 +10,7 @@ static constexpr int panel=256;
 // Four independent streams, ONE position sequence: in clock t, Sd owns
 // tile t-d and consumes the opposite parity. WS rebinds a different set
 // of banks and uses private Helix edges; no GPUpointer survives the tick.
-bool diagonal(int j) {
+bool diagonal(int j,RamCache& ram) {
     auto& l=lane[j]; auto& f=fill[j];
     const int pos=int(s.tokens.size());
     need(s.batch>=6*panel && !s.lead && s.micro==tile_rows && panel<=tile_rows);
@@ -48,6 +48,8 @@ bool diagonal(int j) {
     };
     for(int d=0;d<4;++d) if(f.tick>=d && f.tick<tiles+d)
         jobs[d]=std::async(std::launch::async,run,d);
+    if(j && ram.ramp==6 && f.tick>=3 && l.pending.size()>=32768 && !l.reuse)
+        ram.preseal(j,l.pending,pos+(f.tick-3)*panel);
     for(auto& job:jobs) if(job.valid()) job.get();
     if(++f.tick<tiles+3) return false;
     f.tick=0;
@@ -60,6 +62,7 @@ bool diagonal(int j) {
 void cancel_prompt(int j,RamCache& ram) {
     need(j>=0 && j<count);
     auto& l=lane[j];
+    ram.early[j].reset();
     bool paired=pair && pair->active[j];
     if(paired) {
         pair->active[j]=false;

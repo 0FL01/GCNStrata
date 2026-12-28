@@ -204,6 +204,7 @@ struct Swarm {
         auto& l=lane[j];
         std::string space;
         if(begin) {
+            ram.early[j].reset();
             int id;
             need(l.pending.empty() && bool(in>>space) && snapshot::digest(space));
             while(!end(in)) {
@@ -230,7 +231,7 @@ struct Swarm {
                 l.ids=s.tokens; l.suffix=s.committed_suffix();
                 std::copy_n(s.previous,width,l.hidden.data());
             }
-            if(!diagonal(j)) {
+            if(!diagonal(j,ram)) {
                 swap_meta(j,ram);install(0);
                 if(!j) l.space=ram.space;
                 std::cout<<"BUSY "<<pos<<std::endl;
@@ -246,16 +247,17 @@ struct Swarm {
         std::copy_n(s.previous,width,l.hidden.data());
         l.ready=l.ids.size()==l.pending.size();
         if(l.ready || !(l.ids.size()%16384)) s.save();
-        if(l.ready) {l.pending.clear();ram.completed=int(l.ids.size());}
+        if(l.ready) {ram.complete(j);l.pending.clear();ram.completed=int(l.ids.size());}
         swap_meta(j,ram);install(0);
         if(!j) l.space=ram.space;
         std::cout<<(l.ready?"OK ":"MORE ")<<(l.ready?l.reuse:l.ids.size())<<std::endl;
     }
     void collapse(int keep,RamCache& ram) {
         need(keep>=0 && keep<count && (!lane[keep].ids.empty() || !keep) && lane[keep].pending.empty());
+        ram.early[keep].reset();
         for(int j=0;j<count;++j) if(j!=keep && !lane[j].ids.empty()) {
             install(j);swap_meta(j,ram);
-            if(lane[j].pending.empty()) ram.park({});
+            if(lane[j].pending.empty()) ram.park({},j);
             swap_meta(j,ram);
         }
         if(keep) {
