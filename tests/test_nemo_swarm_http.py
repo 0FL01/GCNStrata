@@ -103,7 +103,7 @@ class Standalone(unittest.TestCase):
         self.ids = {}
         self.ops = []
         self.eval = 0
-        self.probe = 'SWARM 3\n'
+        self.probe = 'SWARM 3 FLOW\n'
         self.tok = SimpleNamespace(count=4, special={'[THINK]': 3}, raw=[None]*4 + [b'a'])
         for p in (patch('http.server.ThreadingHTTPServer.__init__', return_value=None),
                   patch('http.server.ThreadingHTTPServer.server_close'),

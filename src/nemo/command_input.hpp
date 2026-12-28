@@ -31,6 +31,11 @@ public:
             if(pos<end) {++pos; return true;}
         }
     }
+    // A WS ticket is a complete line, never an unterminated partial seed.
+    // The coordinator replies independently of a slow or disconnected SSE peer.
+    bool ack(std::string& out) {
+        return line(out,[]{throw std::runtime_error("swarm ACK timeout");}) && pos && buf[pos-1]=='\n';
+    }
     bool read(char* dst,size_t count) {
         while(count) {
             if(!fill()) return false;

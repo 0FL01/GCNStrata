@@ -59,6 +59,7 @@ class Coordinator:
     def __init__(self, engine):
         require(engine.ram_enabled and engine.profile=='off' and engine._lite and engine.ctx==500000)
         self.e = engine
+        self.pair = []
         self.cv = threading.Condition()
         self.clients = []
         self.waiting = 0
@@ -147,6 +148,94 @@ class Coordinator:
         self.slot[1:] = [None,None]
         self.multi = False
 
+    def _cancel_prompt(self,l,exc):
+        if l in self.slot:
+            j=self.slot.index(l)
+            require(self._line(f'WX {j}')=='OK')
+            self.slot[j]=None
+        l.complete(exc=exc)
+
+    def _cold_peers(self,primary):
+        # Only at the initial P fence, never after a draw or on a warm
+        # primary. No batching timer: collect arrivals during real C1 work.
+        with self.cv:
+            peers=[l for l in self.clients if l is not primary and l.call and l.call[0]=='P']
+        if len(peers)!=2:
+            return
+        sizes=[len(l.call[1][0]) for l in [primary,*peers]]
+        # At most one checkpoint interval, with similar TTFT budgets. A
+        # short request or a context rebuild belongs on the fair path.
+        if min(sizes)<2048 or max(sizes)>min(16384,2*min(sizes)):
+            return
+        for l in peers:
+            try:
+                l.call[1][1]()
+            except (Cancelled,OSError) as exc:
+                self._cancel_prompt(l,exc)
+                return
+        require(self._line('W 3')=='OK')
+        self.multi=3
+        primary.baseline=None
+        with self.cv:
+            self.epochs+=1
+        cold=True
+        for j,l in enumerate(peers,1):
+            ids=l.call[1][0]
+            tag,n=self._line(f'WB {j} {l.domain.hex()} '+' '.join(map(str,ids))).split()
+            require(tag=='BASE' and n.isdigit() and int(n)<=len(ids))
+            self.slot[j]=l
+            cold &= int(n)==0
+        # Both WB calls retain their RAM views. Even a partial hit on
+        # either side sends both clients back through ordinary WC.
+        if cold:
+            self.pair=peers
+            self.pair_ticks=0
+
+    def _advance_pair(self):
+        # Before the first clock a survivor can still use WC. Afterwards
+        # its in-flight edges belong to WF until completion or WX.
+        for l in self.pair[:]:
+            try:
+                l.call[1][1]()
+            except (Cancelled,OSError) as exc:
+                self._cancel_prompt(l,exc)
+                self.pair.remove(l)
+        if not self.pair_ticks and len(self.pair)<2:
+            self.pair.clear()
+        if not self.pair:
+            return
+        # Two 16K inputs at 256 rows, six pipeline edges, two clocks/WF.
+        # Reject a stuck BUSY cursor rather than polling the pipe forever.
+        self.pair_ticks+=1
+        require(self.pair_ticks<=67)
+        tag,*counts=self._line('WF').split()
+        require(tag=='PAIR' and len(counts)==2 and all(n.isdigit() for n in counts))
+        for l in self.pair:
+            n=int(counts[self.slot.index(l)-1])
+            require(l.position<=n<=len(l.call[1][0]))
+        for l in self.pair[:]:
+            ids,check,progress=l.call[1]
+            n=int(counts[self.slot.index(l)-1])
+            try:
+                check()
+                if n==l.position:
+                    continue
+                l.position=n
+                if n==len(ids):
+                    self.pair.remove(l)
+                    l.ready=True
+                    l.complete(0)
+                elif progress:
+                    progress(n)
+            except (Cancelled,OSError) as exc:
+                self._cancel_prompt(l,exc)
+                self.pair.remove(l)
+        # A newly admitted third prompt gets turns too.
+        with self.cv:
+            for l in self.pair:
+                self.clients.remove(l)
+                self.clients.append(l)
+
     def _prompt(self,l):
         ids,check,progress = l.call[1]
         e=self.e
@@ -160,6 +249,8 @@ class Coordinator:
             reused=e.prefill(ids,check,progress)
             self.slot[0]=l
             l.ram_stats=e.ram_stats
+            if not reused and len(ids)>=2048:
+                self._cold_peers(l)
         else:
             if not self.multi:
                 require(self._line('W 2')=='OK')
@@ -183,6 +274,13 @@ class Coordinator:
             kind,n=self._line(cmd).split()
             require(n.isdigit() and int(n) <= len(ids))
             self.slot[j]=l
+            if kind=='BUSY':
+                require(l.position<=int(n)<len(ids))
+                check()
+                with self.cv:
+                    self.clients.remove(l)
+                    self.clients.append(l)
+                return
             if kind=='MORE':
                 require(l.position<int(n)<len(ids))
                 l.position=int(n)
@@ -210,21 +308,28 @@ class Coordinator:
         return True
 
     def _round(self):
-        # Fixed-size rendezvous windows bound admission delay. The HTTP parser
+        # End a window at the next ACK if membership changes. The HTTP parser
         # approves every next token. No draws beyond EOS, disconnect or STOP.
         width=[0]*3
         fields=[]
+        quota=2 if self.pair else (4 if any(p and not p.ready for p in self.slot) else 128)
         for j,l in enumerate(self.slot[:self.multi]):
             if not self._draw(l):
                 fields.append('0')
                 continue
-            width[j]=min(16,self.e.ctx-l.position)
+            width[j]=min(quota,self.e.ctx-l.position)
             require(width[j]>0)
             fields.append(f'{width[j]} {l.call[1][0]}')
         if not any(width):
             return
         participants = sum(n > 0 for n in width)
+        active={l for l,w in zip(self.slot,width) if w}
+        draining=False
         cursor = 0
+        # Native may decline Duo even with two draws (e.g. long context).
+        # The first reply selects ticketed Duo or ordered fallback for all WS rows.
+        flow = self.multi == 2 and participants == 2
+        received = [0,0]
         cmd='WS '+' '.join(fields)
         while True:
             reply=self._line(cmd)
@@ -236,29 +341,41 @@ class Coordinator:
                     self.joint_rounds += int(participants >= 2)
                     self.peak_width = max(self.peak_width, participants)
                 break
-            tag,index,token=reply.split()
+            tag,index,token,*stamp=reply.split()
             require(index.isdigit() and token.isdigit())
             j=int(index)
-            # Native issues rows in round-robin order, skipping stopped
-            # lanes. Reject a misrouted reply before waking any consumer.
+            # Reject a misrouted reply before waking any consumer.
             require(any(width))
-            while not width[cursor]:
-                cursor = (cursor + 1) % self.multi
-            require(tag in ('T','A') and j == cursor and int(token) < 262144)
-            cursor = (cursor + 1) % self.multi
+            require(tag in ('T','A') and 0 <= j < self.multi and width[j] and int(token)<262144)
+            if stamp:
+                require(flow and stamp==[str(received[j]),str(self.slot[j].call[1][0])])
+                received[j]+=1
+            else:
+                while not width[cursor]:
+                    cursor = (cursor + 1) % self.multi
+                require(not any(received) and j==cursor)
+                flow=False
+                cursor=(cursor+1)%self.multi
             self.parallel_rows+=1
             l=self.slot[j]
             l.position+=1
             l.complete(int(token))
             width[j]=0 if tag=='A' else width[j]-1
             cmd='-'
-            if width[j]:
+            if not width[j]:
+                draining=True
+            else:
                 with self.cv:
                     self.cv.wait_for(lambda: l.call or not l.alive,timeout=.002)
-                if self._draw(l):
+                    # Never tie admission or C1 hand-back to all 128 steps.
+                    draining |= (any(not x.alive for x in self.clients) or
+                                 any(x.call and x not in active and (x.ready or quota>4)
+                                     for x in self.clients))
+                if not draining and self._draw(l):
                     cmd=str(l.call[1][0])
                 else:
                     width[j]=0
+                    draining=True
 
     def _serve(self):
         try:
@@ -289,16 +406,14 @@ class Coordinator:
                                 self.clients.remove(l)
                             self.cv.notify_all()
                         continue
-                    if incoming:
+                    if incoming and incoming[0] in self.pair:
+                        self._advance_pair()
+                    elif incoming:
                         l=incoming[0]
                         try:
                             self._prompt(l)
                         except (Cancelled,OSError) as exc:
-                            if l in self.slot:
-                                j=self.slot.index(l)
-                                require(self._line(f'WX {j}')=='OK')
-                                self.slot[j]=None
-                            l.complete(exc=exc)
+                            self._cancel_prompt(l,exc)
                     # A departure can leave just a parked prompt. Promote it
                     # only after the final WC, before its first solo draw.
                     if self.multi and len(self.clients)==1 and any(

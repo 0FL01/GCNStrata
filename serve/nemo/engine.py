@@ -136,7 +136,7 @@ class Engine:
         # Probe only when starting the standalone service, not for serial
         # replays of older Lite releases with the same READY identity.
         with self.lock:
-            if self._round_trip(b'W?\n', COMMAND_TIMEOUT_S) != 'SWARM 3\n':
+            if self._round_trip(b'W?\n', COMMAND_TIMEOUT_S) != 'SWARM 3 FLOW\n':
                 self.proc.kill()
                 raise EngineError()
             self.require_draft_stats = True

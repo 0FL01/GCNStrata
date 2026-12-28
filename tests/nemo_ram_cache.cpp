@@ -35,7 +35,7 @@ constexpr int width=1,vocab=2;
 struct Span {float* ptr; size_t count;};
 struct Layer {std::vector<Span> caches;};
 struct Block {Layer l;};
-struct Stage {std::vector<Block*> blocks; struct {Tokens rows;} visual;};
+struct Stage {int stream=0; std::vector<Block*> blocks; struct {Tokens rows;} visual;};
 struct Draft {Layer layer; int hits=0; void reset_policy(){};};
 struct DraftHead {
     static constexpr int window=64;
@@ -63,7 +63,19 @@ struct Session {
         rewind(n); return n;
     }
 };
-#define HIP_OK(x) ((void)0)
+// Emulate device delivery only at the corresponding stream fence.
+static bool emulate=false;
+static constexpr int hipMemcpyDeviceToHost=0, hipMemcpyHostToDevice=1;
+using Copy=std::tuple<void*,const void*,size_t>;
+static std::vector<Copy> queued[4];
+static void hipMemcpy(void* dst,const void* src,size_t n,int) { std::memcpy(dst,src,n); }
+static void hipMemcpyAsync(void* dst,const void* src,size_t n,int,int d) { queued[d].emplace_back(dst,src,n); }
+static void hipSetDevice(int) {}
+static void hipStreamSynchronize(int d) {
+    for(auto [dst,src,n]:queued[d]) std::memcpy(dst,src,n);
+    queued[d].clear();
+}
+#define HIP_OK(x) do {if(emulate) x;} while(0)
 #include "../src/nemo/ram_cache.hpp"
 static int id_hashes;
 static RamCache::Hash real_hash;
@@ -82,6 +94,9 @@ int main(){
     assert(input.line(cmd,idle,10) && cmd==" C");
     assert(input.line(cmd,idle,10) && cmd=="X");
     close(fds[0]); close(fds[1]);
+    assert(!pipe(fds)); CommandInput ticket(fds[0]);
+    assert(write(fds[1],"13\n-",4)==4); close(fds[1]);
+    assert(ticket.ack(cmd) && cmd=="13" && !ticket.ack(cmd)); close(fds[0]);
     setenv("NEMO_RAM_MIB","65",1);
     Session s; float data[20000]={}; Block block; block.l.caches.push_back({data,1}); s.st.blocks.push_back(&block); RamCache c(s); c.memory_probe=[](){return 40*RamCache::GiB;};
     assert(pinned_calls==8);
@@ -225,6 +240,112 @@ int main(){
             bool live=i<499 || (i>=Session::ctx-1 && i<Session::ctx-1+998);
             assert(aux[i]==(live?saved[i]:0.f));
         }
+    }
+    {
+        constexpr int len=10243;
+        Stage st[4];Block b[4];std::vector<float> rows[4],original[4];
+        Session test;test.d.layer.caches={{data,1},{data+1,2}};
+        for(int d=0;d<4;++d) {
+            test.stages[d]=&st[d];st[d].stream=d;st[d].blocks={&b[d]};
+            rows[d].resize(3*len);
+            std::iota(rows[d].begin(),rows[d].end(),float(d*100000));original[d]=rows[d];
+            b[d].l.caches={{rows[d].data(),2},{rows[d].data()+2*len,1}};
+        }
+        std::vector<char> stripes(8*RamCache::stripe);
+        emulate=true;
+        RamCache store(test);store.backing=aux.data();store.staging=stripes.data();
+        store.memory_probe=[](){return 40*RamCache::GiB;};
+        const Tokens prompt(len,3);
+        test.tokens=prompt;std::copy(saved.begin(),saved.end(),aux.begin());store.park({});
+        {
+            // Share only the first, whole immutable fragment. The new
+            // owners begin at index 1, not 0, and a fork in the middle of
+            // fragment 1 cannot expose a sibling's bytes to the DMA reader.
+            auto parent=store.entries.front();
+            auto sibling=prompt;
+            sibling[2051]=42;
+            test.tokens=sibling;
+            test.snapshots.clear();
+            store.park({});
+            auto* child=store.lookup(sibling).donor;
+            assert(child && child!=parent.get() && store.valid(*parent) && store.valid(*child));
+            assert(parent->rows[0]==child->rows[0] && parent->rows[1]!=child->rows[1]);
+            for(int d=0;d<4;++d)for(auto& part:child->rows) {
+                auto bytes=part->offset[d+1]-part->offset[d];
+                assert(store.hash(part->data->p+part->offset[d],bytes)==part->sum[d]);
+            }
+            test.tokens=prompt;
+        }
+        for(int d=0;d<4;++d)std::fill(rows[d].begin(),rows[d].end(),-1.f);
+        std::fill(aux.begin(),aux.end(),-1.f);
+        // A non-aligned shared prefix must never be copied over.
+        test.tokens.resize(2051);
+        assert(store.begin(prompt)==len && store.source==2);
+        for(int d=0;d<4;++d) {
+            assert(queued[d].empty());
+            for(int i=0;i<3*len;++i) {
+                int row=i<2*len?i/2:i-2*len;
+                assert(rows[d][i]==(row>=2051?original[d][i]:-1.f));
+            }
+        }
+        for(size_t i=0;i<aux.size();++i) {
+            int row=i<Session::ctx-1?i:(i-(Session::ctx-1))/2;
+            assert(aux[i]==(row>=2050 && row<len-1?saved[i]:-1.f));
+        }
+        // A complete, immutable donor can supply either auxiliary RAM planes
+        // or the primary device planes. Exercise a strict subspan inside the
+        // first and final stripes; user-visible rows outside it must survive.
+        {
+            auto* owner=store.lookup(prompt).donor;
+            const int lo=1, hi=len-2;
+            std::vector<float> device(aux.size(),-2.f);
+            store.backing=nullptr;
+            test.d.layer.caches={{device.data(),1},{device.data()+Session::ctx-1,2}};
+            for(auto& plane:rows) std::fill(plane.begin(),plane.end(),-2.f);
+            RamCache::Restore plan;
+            plan.arm(store,*owner,lo,hi);
+            plan.install();
+            for(int d=0;d<4;++d) {
+                assert(queued[d].empty());
+                for(int i=0;i<3*len;++i) {
+                    int row=i<2*len?i/2:i-2*len;
+                    assert(rows[d][i]==(row>=lo && row<hi?original[d][i]:-2.f));
+                }
+            }
+            for(size_t i=0;i<device.size();++i) {
+                int row=i<Session::ctx-1?i:(i-(Session::ctx-1))/2;
+                assert(device[i]==(row<hi-1?saved[i]:-2.f));
+            }
+            store.backing=aux.data();
+            test.d.layer.caches={{data,1},{data+1,2}};
+        }
+        // A prelaunch abandoned at the mutation barrier must neither
+        // write nor strand a future, even if an owner is not yet waiting.
+        for (auto& plane: rows) std::fill(plane.begin(),plane.end(),-1.f);
+        { RamCache::Restore cancelled; cancelled.arm(store,*store.lookup(prompt).donor,0,len); }
+        int failed_arms=0;
+        auto* donor=store.lookup(prompt).donor;
+        for(int i=0;i<32;++i) {
+            fail_at=i;
+            try {
+                RamCache::Restore partial;
+                partial.arm(store,*donor,0,len);
+                fail_at=-1;
+                break;
+            } catch(const std::bad_alloc&) {
+                fail_at=-1;
+                ++failed_arms;
+            }
+        }
+        assert(failed_arms>4 && failed_arms<32);
+        for (auto& plane: rows) for(float x:plane) assert(x==-1.f);
+        test.tokens.clear();test.snapshots.clear();
+        store.lookup(prompt).donor->rows[1]->data->p[0]^=1;
+        bool failed=false;
+        try { store.begin(prompt); } catch(const std::runtime_error&) {failed=true;}
+        assert(failed && test.tokens.empty());
+        for (auto& pending:queued) assert(pending.empty());
+        emulate=false;
     }
     s.pipe3=false; bool rejected=false;
     try {RamCache unsupported(s);} catch(const std::runtime_error&) {rejected=true;}

@@ -91,7 +91,7 @@ void serve(Session& session) {
         if (cmd!="S") session.helix_land();
         if (cmd=="Q" && end(in)) break;
         if(concurrent && !swarm && cmd=="W?" && end(in)) {
-            std::cout<<"SWARM 3"<<std::endl;continue;
+            std::cout<<"SWARM 3 FLOW"<<std::endl;continue;
         }
         if((concurrent || state_test) && cmd=="W" && prompt_ready && !swarm) {
             int c; Swarm::need(number(in,c) && end(in));
@@ -101,9 +101,30 @@ void serve(Session& session) {
             swarm->lane[0].ready=true;
             std::cout<<"OK"<<std::endl;continue;
         }
+        ram.staging=nullptr;
+        if(swarm && session.batch==8192) {
+            static_assert((8192-6*tile_rows)*wide*sizeof(float)>=8*RamCache::stripe);
+            ram.staging=reinterpret_cast<char*>(session.pinned+8192*wide)-8*RamCache::stripe;
+        }
+        if(swarm && cmd!="WS") swarm->duo_rows=-1;
         if(swarm && cmd!="E") {
             int j,id;
-            if(cmd=="W3" && end(in)) {
+            if (state_test && (cmd=="WV" || cmd=="WP" || cmd=="WQ" || cmd=="WG" || cmd=="WD" || cmd=="WR"))
+                for(int i=0;i<swarm->count;++i) Swarm::need(swarm->lane[i].pending.empty());
+            if(state_test && cmd=="WV") {
+                Tokens ids[3];
+                for(int i=0;i<swarm->count;++i) {
+                    int n; std::string space;
+                    Swarm::need(bool(in>>space) && snapshot::digest(space) && number(in,n) && n>0 && n<=session.ctx);
+                    if(!i) Swarm::need(space==ram.space);
+                    swarm->lane[i].space=space;
+                    ids[i].resize(n);
+                    for(int& v:ids[i]) Swarm::need(number(in,v));
+                }
+                Swarm::need(end(in));swarm->waves(ids);
+                ram.completed=swarm->lane[0].prompt;
+                std::cout<<"OK"<<std::endl;
+            } else if(cmd=="W3" && end(in)) {
                 swarm->reserve(2,3);std::cout<<"OK"<<std::endl;
             } else if(state_test && cmd=="WR" && number(in,j) && number(in,id) && end(in)) {
                 // Pre-grow for a known reservation. Useful for exercising
@@ -115,14 +136,19 @@ void serve(Session& session) {
                 Tokens ids;
                 while(!end(in)) {Swarm::need(number(in,id) && id>=0 && id<vocab && ids.size()<8192);ids.push_back(id);}
                 swarm->append(j,ids);std::cout<<"OK"<<std::endl;
-            } else if((cmd=="WN" || cmd=="WC") && number(in,j)) swarm->prompt(j,ram,in,cmd=="WN");
+            } else if((cmd=="WN" || cmd=="WC") && number(in,j)) {
+                Swarm::need(j>=0 && j<swarm->count && !(swarm->pair && swarm->pair->active[j]));
+                swarm->prompt(j,ram,in,cmd=="WN");
+            }
+            else if(cmd=="WB" && number(in,j)) swarm->wave_begin(j,ram,in);
+            else if(cmd=="WF" && end(in)) swarm->wave_pair();
             else if(cmd=="WX" && number(in,j) && end(in)) {
-                Swarm::need(j>=0 && j<swarm->count);swarm->lane[j].pending.clear();
-                swarm->lane[j].ready=false;
+                swarm->cancel_prompt(j,ram);
                 std::cout<<"OK"<<std::endl;
             } else if(cmd=="WS") swarm->generate(in,&input);
             else if(state_test && cmd=="WG") swarm->generate(in);
             else if(cmd=="WL" && number(in,j) && end(in)) {
+                Swarm::need(!swarm->pair);
                 swarm->collapse(j,ram);
                 prompt_ready=swarm->lane[j].ready;
                 args_saved=swarm->lane[j].args_saved;
@@ -131,7 +157,7 @@ void serve(Session& session) {
                 std::cout<<"OK "<<session.tokens.size()<<std::endl;
             }
             else if(state_test && cmd=="WD" && number(in,j) && end(in)) swarm->digest(j);
-            else if(state_test && cmd=="WQ" && end(in)) {swarm->restore();swarm.reset();std::cout<<"OK"<<std::endl;}
+            else if(state_test && cmd=="WQ" && end(in)) {prompt_ready=swarm->lane[0].ready;args_saved=swarm->lane[0].args_saved;swarm->restore();swarm.reset();std::cout<<"OK"<<std::endl;}
             else throw std::runtime_error("bad swarm command");
             continue;
         }

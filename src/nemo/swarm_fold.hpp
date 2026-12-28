@@ -1,4 +1,5 @@
 #pragma once
+#include "swarm_head.hpp"
 
 // Included inside nemo after Session. Project through idle restart replicas
 // during C3 to avoid contending with S1/S2. No weight transfer unless we
@@ -8,6 +9,7 @@ private:
     static constexpr size_t bytes=500000ull*(dsa_detail::row_slots<true>+dsa_detail::index_stride)*sizeof(float);
     static_assert(bytes==392000000 && bytes%256==0);
     SplitHead& head;
+    top_detail::Best* receipt=nullptr;
     SplitHead::Fold fold{};
     std::vector<char,PinnedAlloc<char>> backup[2];
 
@@ -68,7 +70,46 @@ public:
             throw std::runtime_error("swarm fold requires idle Zenith");
         fold.shards=head.shards();
         for (int d:{1,2}) locate(*s.draft_head,d);
+        if (s.cold && !s.cold->early.empty() && !head.margin_host)
+            receipt=s.cold->receipt; // coherent for Sail; idle until C1 resumes
         head.folded=&fold;
+    }
+    // After S3 lands: the stage's device hidden is still live, and the
+    // host copy is pinned. Fence both edges before S3 can reuse it. Keep
+    // all four canonical score planes for dense retry, STOP and final rows.
+    void project(Session& s,const float* hidden,top_detail::Best* host) {
+        if (!receipt) { head.project_host(hidden,host); return; }
+        constexpr int rows=SplitHead::rows;
+        static_assert(ColdHead::entries+ColdHead::middle>=topk_detail::candidates);
+        head.ranked=head.current=head.partial=false;
+        head.margin=-1;
+        for (int d:{0,3}) {
+            HIP_OK(hipSetDevice(d));
+            auto& p=head.part[d];
+            if (!d) move_rows(p.input,hidden,width,hipMemcpyHostToDevice,p.stream);
+            auto* x=d ? s.stages[3]->hidden : p.input;
+            swarm_head::project<<<2*rows/16,256,0,p.stream>>>(p.full,d ? head.restart2 : head.restart1,
+                reinterpret_cast<const plane_detail::Inputs*>(x),p.scores,fold.scores[d/3]);
+            HIP_OK(hipGetLastError());
+        }
+        for (int d:{0,1,3,2}) {
+            const auto& shard=fold.shards[d];
+            HIP_OK(hipSetDevice(shard.device));
+            topk_detail::shortlist<topk_detail::keep,false,topk_detail::tile,true>
+                <<<rows/(4*topk_detail::tile),256,0,shard.stream>>>(shard.scores,receipt+d*SplitHead::count,d*rows);
+            HIP_OK(hipGetLastError());
+        }
+        for (int d:{0,3}) {
+            HIP_OK(hipSetDevice(d));
+            HIP_OK(hipStreamSynchronize(head.part[d].stream));
+        }
+        // sample() needs refinement space after the receipt. Leave the
+        // ColdHead allocation alone beyond the short list. No top-1 user
+        // in Swarm; only exceptional tiles need the ordinary finite check.
+        for (int i=0;i<topk_detail::candidates;i+=topk_detail::keep)
+            if (receipt[i].id<0) { head.project_host(hidden,host); return; }
+        std::copy_n(receipt,topk_detail::candidates,host);
+        head.ranked=true;
     }
     bool borrowed=false;
     void lend() {
