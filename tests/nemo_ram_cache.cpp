@@ -80,7 +80,22 @@ int main(){
     char payload[4]; assert(input.read(payload,4) && !memcmp(payload,"A\0\nB",4));
     assert(input.line(cmd,idle,10) && cmd==" C");
     assert(input.line(cmd,idle,10) && cmd=="X");
-    close(fds[0]); close(fds[1]);
+    // An early look neither waits nor consumes, and line() still sees it all,
+    // including a command that was only half written at the time.
+    const char queued[]="S 1 1 0 7 .005\nC\nP 1";
+    assert(!input.peek(cmd));
+    assert(write(fds[1],queued,sizeof(queued)-1)==sizeof(queued)-1);
+    assert(input.peek(cmd) && cmd=="S 1 1 0 7 .005");
+    assert(input.peek(cmd) && cmd=="S 1 1 0 7 .005");
+    assert(input.line(cmd,idle,10) && cmd=="S 1 1 0 7 .005");
+    assert(input.line(cmd,idle,10) && cmd=="C");
+    assert(!input.peek(cmd));
+    assert(write(fds[1]," 2\n",3)==3);
+    assert(input.peek(cmd) && cmd=="P 1 2");
+    assert(input.line(cmd,idle,10) && cmd=="P 1 2");
+    close(fds[1]);
+    assert(!input.peek(cmd) && !input.line(cmd,idle,10));
+    close(fds[0]);
     setenv("NEMO_RAM_MIB","65",1);
     Session s; float data[20000]={}; Block block; block.l.caches.push_back({data,1}); s.st.blocks.push_back(&block); RamCache c(s); c.memory_probe=[](){return 40*RamCache::GiB;};
     assert(pinned_calls==8);

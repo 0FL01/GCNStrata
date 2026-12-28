@@ -42,6 +42,9 @@ struct Stage {
     std::unique_ptr<Tail> tail;
 #endif
     VisualRows visual;
+    // Alto: where to copy the residual that enters the tail. Set by the thread
+    // issuing this stage, for one pass. The target never reads the copy.
+    struct Exit { float* row=nullptr; hipEvent_t landed=nullptr; } exit;
     int device;
     q8i::BatchStream batch_stream;
     hipStream_t stream{};
@@ -357,6 +360,11 @@ struct Stage {
 #ifdef NEMO_HYPERLOOP_LITE
             if(tail && b->idx==Tail::first) {
                 flush(r,pending,s);
+                tail->enter(r,n,s);
+                if (exit.row && n==1) {
+                    move_rows(exit.row,r,wide,hipMemcpyDeviceToHost,s);
+                    HIP_OK(hipEventRecord(exit.landed,s));
+                }
                 tail->run(blocks,r,pos,n,s,fork.get());
                 break;
             }

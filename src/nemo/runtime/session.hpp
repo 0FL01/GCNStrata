@@ -10,6 +10,7 @@ namespace nemo {
 using Tokens = std::vector<int>;
 #include "../state/checkpoint.hpp"
 #include "speculation.hpp"
+#include "alto.hpp"
 #include "helix.hpp"
 // Lab-only, in-process SHA-256 via Linux AF_ALG. No files or raw state IPC.
 const bool state_test=[] {
@@ -83,6 +84,9 @@ struct Session : CommittedState, SpeculativeSlots {
     // Helix: eligible masked .005 draws run on their
     // own pipeline. All else lands it first and sees ordinary Pipe3 state.
     std::unique_ptr<Helix> helix; // borrows stages, split, draft and baton
+    // The seed of the next draw if its command has already arrived under the
+    // same deferred policy. Proposals only; the command stays queued.
+    std::function<bool(uint64_t&)> upcoming;
     bool helix_ready(int id);
     bool helix_resume(int id);
     template<class Reply> int helix_open(int id,uint64_t seed,Reply reply,bool drawn=false);

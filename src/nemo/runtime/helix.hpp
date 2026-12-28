@@ -34,6 +34,9 @@ inline constexpr char helix_bad_rows[]="Helix MTP geometry", helix_busy[]="Helix
 inline constexpr char helix_gates[]="mi50 helix gates=", helix_span[]=" positions=", helix_free[]=" gpu3_free_mib=";
 inline constexpr char helix_hits[]="helix hit=", helix_sides[]=" alternate=", helix_restarts[]=" restart=";
 inline constexpr char helix_ms[]=" ms=", helix_cuts[]=" cuts=", helix_rejected[]=" rejected=";
+inline constexpr char alto_read_count[]="helix alto read=", alto_match[]=" match=", alto_differ[]=" differ=";
+inline constexpr char alto_rescue[]=" differ_exact=", alto_primary[]=" differ_primary=", alto_starts[]=" started=";
+inline constexpr char alto_wins[]=" won=", alto_forfeits[]=" forfeited=", alto_mute[]=" no_seed=", alto_deaf[]=" late=";
 
 // The GPU 3 draft: same MTP kernels and weights, a private KV and scores.
 struct Strand {
@@ -149,7 +152,9 @@ struct Helix {
     // a provisional miss and its single cold redraw. A dead lane may have
     // passed the dead check and *not yet read its host edge*. Keep its
     // event and edge out of circulation, even on a delayed worker.
-    static constexpr int slots=16;
+    // Alto adds one replacement alternate per generation.
+    static constexpr int slots=24, stock_slots=16;
+    const int ring=Alto::wanted() ? slots : stock_slots;
     static constexpr int most=3;   // lanes behind the drawn token
     static constexpr int first_text=1000;
     static constexpr float margin=4.f; // draft gap which still buys an alternate
@@ -213,11 +218,11 @@ struct Helix {
     std::deque<Ref> lanes;       // proposals behind current, in position order
     Ref current, spare;
     bool live=false, quit=false;
-    static_assert(slots>3*(most+2));
+    static_assert(stock_slots>3*(most+2) && slots>3*(most+3));
     int next_slot=0;
     int take_slot() { // both callers hold lock
         const int row=next_slot;
-        next_slot=(row+1)%slots;
+        next_slot=(row+1)%ring;
         return row;
     }
     long serial=0;
@@ -249,6 +254,13 @@ struct Helix {
     // Near worker writes checks/forks. Session samples issue progress only
     // for diagnostics, never to decide whether to take a branch.
     long checks=0, revisions=0, runners=0, wing_draws=0, wing_issued=0, wing_taken=0;
+    // Only the session thread touches alto and voice while a lane is live.
+    std::unique_ptr<Alto> alto;
+    struct Voice {
+        int id=-1, pos=-1, displaced=-1;
+        bool started=false;
+        long read=0, match=0, differ=0, rescue=0, primary=0, starts=0, wins=0, forfeits=0, mute=0, deaf=0;
+    } voice;
     std::vector<std::thread> threads;
 
     static void nap(int us) { std::this_thread::sleep_for(std::chrono::microseconds(us)); }
@@ -295,6 +307,7 @@ struct Helix {
         stages[1]->select();
         HIP_OK(hipMemGetInfo(&free,&total));
         std::cerr<<helix_free1<<(free>>20)<<std::endl;
+        if (Alto::wanted()) alto=std::make_unique<Alto>(model,stages,split,baton,slots);
         try {
             for (int d=0;d<4;++d) threads.emplace_back([this,d]{ stage_loop(d); });
             for (int k=0;k<2;++k) threads.emplace_back([this,k]{ draft_loop(k); });
@@ -327,6 +340,10 @@ struct Helix {
         std::cerr<<"helix wing checks="<<checks<<" revisions="<<revisions<<" runners="<<runners
                            <<" draws="<<wing_draws<<" S0_issued="<<wing_issued<<" taken="<<wing_taken<<std::endl;
         std::cerr<<"helix crossed="<<crossed<<" copied="<<copied<<std::endl;
+        if (alto) std::cerr<<alto_read_count<<voice.read<<alto_match<<voice.match<<alto_differ<<voice.differ
+                           <<alto_rescue<<voice.rescue<<alto_primary<<voice.primary<<alto_starts<<voice.starts
+                           <<alto_wins<<voice.wins<<alto_forfeits<<voice.forfeits
+                           <<alto_mute<<voice.mute<<alto_deaf<<voice.deaf<<std::endl;
         std::cerr<<"helix ballots near="<<ballots[0]<<" wait="<<ballot_ms[0]
                               <<" far="<<ballots[1]<<" wait="<<ballot_ms[1]<<std::endl;
         std::cerr<<helix_hits<<count[0]<<helix_ms<<price[0]/std::max(1l,count[0])
@@ -346,6 +363,7 @@ struct Helix {
         fresh_drafts=children=taken=entries=0;
         for (auto& r:retired_take) r=0;
         fresh_ms=starved_ms=0;
+        voice=Voice();
     }
     void account(const Choice& choice,double ms) {
         const int kind=choice.hit ? 0 : choice.side ? 1 : 2;
@@ -478,8 +496,10 @@ struct Helix {
         } else stage.speculate();
         auto path=lane.path;
         const std::function<bool(int)> pace=[&](int k) { return paced(d,lane,k); };
+        if (alto && d==3) stage.exit={alto->row(lane.slot),alto->landed[lane.slot]};
         const int done=stage.step(&lane.id,lane.pos,1,d?edge(lane.slot,d-1):nullptr,edge(lane.slot,d),true,0,nullptr,
                                   d?nullptr:&path,landed[lane.slot][d],lane.paced?&pace:nullptr);
+        if (alto && d==3) stage.exit={};
         stage.settle();
         if (side) {
             if (done>=0) {
@@ -672,7 +692,8 @@ struct Helix {
             lookup.push(path,c);
             (void)offer(s.epoch,d,s.pos+3,path);
         }
-        if (side && !late(s)) {
+        // Alto may already have replaced this alternate: spare GPU 3 its child.
+        if (side && !late(s) && !(alto && side->dead)) {
             strand.chain(runner,s.pos,true);
             side->child=strand.pick(false,unused,none);
             ++children;
@@ -746,6 +767,8 @@ struct Helix {
             draft.exclusive=false; // GPU 0 drafts keep their own stream
             base=pos-1;
             mirrored=std::min(mirrored,base);
+            if (alto) alto->reset(); // the same prefix must learn the same shift
+            voice.pos=-1;
             live=true;
         }
         changed.notify_all();
@@ -831,6 +854,86 @@ struct Helix {
         }
         changed.notify_all();
     }
+    // Alto, all on the session thread. After approach(): stage 3 of current is
+    // completely issued, so its exit event is recorded. False: too late.
+    bool listen() {
+        if (!alto) return false;
+        if (reached(landed[current->slot][3])) { alto->last=-1; ++voice.deaf; return false; }
+        alto->listen(current->slot,alto->last<0 ? nullptr : edge(alto->last,3));
+        return true;
+    }
+    // While the exact head is queued behind stage 3, and never beyond the end
+    // of that stage: its receipts have priority. next peeks at the seed.
+    void scout(const std::function<bool(uint64_t&)>& next) {
+        if (!next) return; // warm-up has no client
+        uint64_t seed=0;
+        bool heard=false, known=false;
+        for (;;) {
+            if (!known) known=next(seed);
+            if (!heard) {
+                heard=true;
+                for (auto& p:alto->part) heard=heard && reached(p.seen);
+            }
+            if (heard && known) break;
+            if (failed || reached(landed[current->slot][3])) {
+                ++(known ? voice.deaf : voice.mute);
+                return;
+            }
+            nap(5);
+        }
+        const int id=alto->draw(seed);
+        if (id>=0) nominate(id);
+    }
+    // Current is certified, so its Commit is already queued: the alternate may
+    // go right behind it, ahead of any descendant of the primary (see shadow).
+    // A replaced alternate still in its pass is abandoned at the next block;
+    // a finished one leaves its bank and shadow rows to this one.
+    void nominate(int id) {
+        voice.id=id;
+        voice.pos=current->pos+1;
+        voice.displaced=-1;
+        voice.started=false;
+        if (!alto->live || id<first_text) return;
+        {
+            std::lock_guard<std::mutex> g(lock);
+            if (failed || quit || !current->certified) return;
+            if (!lanes.empty() && lanes.front()->id==id) return;
+            if (spare) {
+                if (spare->id==id) return;
+                spare->dead=true;
+                voice.displaced=spare->id;
+            }
+            auto path=current->path;
+            lookup.push(path,current->id);
+            spare=std::make_shared<Lane>(id,voice.pos,take_slot(),path);
+            Job job;
+            job.act=Act::Spare;
+            job.lane=spare;
+            auto at=jobs[0].end();
+            while (at!=jobs[0].begin()) {
+                const Act before=std::prev(at)->act;
+                if (before!=Act::Run && before!=Act::Spare) break;
+                --at;
+            }
+            jobs[0].insert(at,std::move(job));
+            voice.started=true;
+        }
+        changed.notify_all();
+    }
+    void tally(int exact,int pos,int proposed,bool side) {
+        if (!alto || voice.pos!=pos) return;
+        voice.pos=-1;
+        ++voice.read;
+        voice.match+=voice.id==exact;
+        if (voice.id!=proposed) {
+            ++voice.differ;
+            voice.rescue+=voice.id==exact;
+            voice.primary+=proposed==exact;
+        }
+        voice.starts+=voice.started;
+        voice.wins+=voice.started && side;
+        voice.forfeits+=voice.displaced==exact;
+    }
     // Wait until the head may be queued without parking behind a long gate.
     // False: a worker failed; stop() rethrows its error.
     bool approach(bool hit) {
@@ -894,6 +997,7 @@ struct Helix {
         stages[3]->select();
         HIP_OK(hipStreamSynchronize(strand.stream));
         for (auto& stage:stages) stage->flush_spec(); // also after a failure
+        stages[3]->exit={};
         for (auto& s:saved) s=-1;
         for (auto& t:tag) t=-1;
         // The row of an uncommitted token is not part of the prefix.

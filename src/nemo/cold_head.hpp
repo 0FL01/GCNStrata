@@ -107,7 +107,8 @@ struct ColdHead {
         HIP_OK(hipGetLastError());
         HIP_OK(hipEventRecord(d==1 ? halfway : halfway2,p.stream));
     }
-    int transit_project(const float* hidden,const Baton& baton) {
+    // idle runs once everything is queued, before the first receipt is due.
+    int transit_project(const float* hidden,const Baton& baton,const std::function<void()>* idle) {
         auto start=[&](int d) {
             HIP_OK(hipSetDevice(d));
             auto& p=split.part[d];
@@ -141,6 +142,7 @@ struct ColdHead {
         HIP_OK(hipSetDevice(2));
         sail_middle(2);
         stripe(2,lexical::Duet::first);
+        if (idle) (*idle)();
         for (int d=0;d<4;++d) {
             HIP_OK(hipSetDevice(d));
             if (!d) HIP_OK(hipStreamSynchronize(split.part[d].stream));
@@ -188,11 +190,12 @@ struct ColdHead {
     // Same contract as SplitHead::project_host with a baton: hidden is its
     // coherent row and S3 may still be running. Leaves split.partial set.
     // Negative: a special value, the caller must project the full vocabulary.
-    int project(const float* hidden, Best* host, const Baton& baton) {
+    int project(const float* hidden, Best* host, const Baton& baton,
+                const std::function<void()>* idle=nullptr) {
         split.ranked=split.current=false;
         split.margin=-1;
         split.partial=true;
-        if (!early.empty()) return transit_project(hidden,baton);
+        if (!early.empty()) return transit_project(hidden,baton,idle);
         auto start=[&](int d) {
             HIP_OK(hipSetDevice(d));
             auto& p=split.part[d];

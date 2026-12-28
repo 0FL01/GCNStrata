@@ -147,9 +147,12 @@ int Session::helix_open(int id,uint64_t seed,Reply reply,bool drawn) {
         surface();
     }
     h.certify();
+    h.tally(exact,pos,proposed,choice.side);
     if (proposed>=0) draft->observe(proposed==exact);
     reply(exact);
     if (!h.approach(choice.hit)) surface();
+    const bool early=h.listen();
+    const std::function<void()> idle=[&] { h.scout(upcoming); };
     // Queue the head on this lane instead of the single Pipe3 row. The baton
     // belongs to this thread, and no other lane uses the slot of current.
     const int slot=h.current->slot;
@@ -161,7 +164,7 @@ int Session::helix_open(int id,uint64_t seed,Reply reply,bool drawn) {
             Lend(hipEvent_t& x,hipEvent_t& y): a(x),b(y) { std::swap(a,b); }
             ~Lend() { std::swap(a,b); }
         } lend(baton.landed[3],h.landed[slot][3]);
-        winner=cold->project(hidden,reinterpret_cast<top_detail::Best*>(cdf_host),baton);
+        winner=cold->project(hidden,reinterpret_cast<top_detail::Best*>(cdf_host),baton,early ? &idle : nullptr);
         baton.settle(3);
     }
     if (winner<0) winner=split->project_host(hidden); // special value: S3 has landed

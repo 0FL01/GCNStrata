@@ -51,9 +51,12 @@ struct Tail {
         HIP_OK(hipMemcpy(scales,nemo_loop_data+368+wide*sizeof(float),8*3*sizeof(float),hipMemcpyHostToDevice));
         HIP_OK(hipMemcpy(predictor,nemo_loop_data+bridge,count*sizeof(float),hipMemcpyHostToDevice));
     }
-    void run(std::vector<std::unique_ptr<Block>>& blocks,float* r,int pos,int n,hipStream_t s,Fork* fork) {
+    void enter(float* r,int n,hipStream_t s) {
         hyperloop::amplitude<<<3*n,256,0,s>>>(r,predictor,scores);
         hyperloop::inject<<<dim3(wide/256,n),256,0,s>>>(r,predictor,scores);
+    }
+    // After enter() on the same stream.
+    void run(std::vector<std::unique_ptr<Block>>& blocks,float* r,int pos,int n,hipStream_t s,Fork* fork) {
         // Explicit scaled residual before each subsequent norm, even on single rows.
         int sub=0;
         for(int i=first-architecture::cuts[3];i<int(blocks.size());++i) {

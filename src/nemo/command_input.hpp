@@ -1,5 +1,6 @@
 // A single fd buffer for both ASCII commands and binary visual records.
 // Never poll behind stdio read-ahead: a queued C, X or V may already be here.
+inline constexpr char command_end='\n';
 class CommandInput {
     int fd;
     char buf[65536];
@@ -29,6 +30,21 @@ public:
             out.append(buf+pos,nl);
             pos=nl-buf;
             if(pos<end) {++pos; return true;}
+        }
+    }
+    // Look at a command that is already queued. Never waits, never consumes;
+    // EOF and errors are left for line() to report.
+    bool peek(std::string& out) {
+        for(;;) {
+            const auto nl=std::find(buf+pos,buf+end,command_end);
+            if(nl!=buf+end) {out.assign(buf+pos,nl); return true;}
+            if(pos==end) pos=end=0;
+            if(end==sizeof(buf)) return false;
+            pollfd input{fd,POLLIN,0};
+            if(::poll(&input,1,0)<=0) return false;
+            const ssize_t n=::read(fd,buf+end,sizeof(buf)-end);
+            if(n<=0) return false;
+            end+=n;
         }
     }
     bool read(char* dst,size_t count) {

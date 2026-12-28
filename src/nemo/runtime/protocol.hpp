@@ -75,6 +75,17 @@ void serve(Session& session) {
     uint64_t attempts=0, accepted=0;
     const bool report=session.draft && std::getenv("NEMO_DRAFT_STATS");
     CommandInput input(STDIN_FILENO);
+    // A client answers T with its next S while that token still crosses the
+    // GPUs, so the uniform of the next draw is known one token early.
+    static constexpr char draw_command[]="S";
+    session.upcoming=[&](uint64_t& seed) {
+        std::string text, name;
+        if (!input.peek(text)) return false;
+        std::istringstream next(text);
+        double temp, p, min_p; int k;
+        return (next>>name) && name==draw_command && number(next,temp) && number(next,p) && number(next,k) &&
+               number(next,seed) && number(next,min_p) && end(next) && session.defers(temp,p,k,min_p);
+    };
     while (input.line(line,[&]{ram.maintain();})) {
         std::istringstream in(line); std::string cmd; in>>cmd;
         // Only a draw may find lanes of the previous one still in flight.
