@@ -58,6 +58,19 @@ struct Swarm {
     bool compact(int j,int d) const {return !folding && middle(j,d);}
     size_t frontier(int j,int d) const {return compact(j,d)?boundary:s.ctx;}
     size_t extent(int j,int d) const {return size_t(s.ctx)*(compact(j,d)?K:K+I);}
+    // The GPU3 Strand is a disposable mirror, not the canonical draft.
+    // s.discard() has drained its producer and invalidated every row before
+    // admission; Helix cannot run in W mode. Reuse its first plane for one
+    // complete target layer, and its second plane for the other index on
+    // growth. Do not free, retag or change either allocation's owner.
+    float* mirror(int plane) const {
+        auto& m=*s.helix;
+        auto& layer=m.strand.layer;
+        need(!m.live && !m.mirrored && layer.ctx>=s.ctx && layer.caches.size()==2);
+        const Span row=layer.caches.at(plane);
+        need(row.ptr && row.count>=(plane?I:K+I));
+        return row.ptr;
+    }
     void ensure(int j,size_t limit) {
         if(!j) return;
         auto& l=lane[j];
@@ -72,7 +85,7 @@ struct Swarm {
         for(auto& t:s.stages) {t->select();HIP_OK(hipDeviceSynchronize());}
         for(int d=0;d<4;++d) if(grow[d] && !(folding && middle(j,d))) {
             need(l.ids.size()<=frontier(j,d)/2);
-            s.stages[d]->select();kv[j-1][d][1].alloc(d,extent(j,d));
+            s.stages[d]->select();kv[j-1][d][1].alloc(d,j==1 && d==3 ? size_t(s.ctx)*K : extent(j,d));
         }
         if(folding && j==2 && !fold && limit>size_t(s.ctx/2)) {
             need(l.ids.size()<=size_t(s.ctx/2));
@@ -92,10 +105,15 @@ struct Swarm {
             };
             int i=0;
             for(auto& b:l.view[d]) if(b.b->dsa) {
-                float* table=fold && middle(j,d) && i ? fold->table(d) : kv[j-1][d][i].p;
+                float* table=kv[j-1][d][i].p;
+                if(fold && middle(j,d) && i) table=fold->table(d);
+                if(j==1 && d==3 && !i) table=mirror(0);
                 need(table!=nullptr);
                 move(b.a,table,K);
-                move(b.z,(loan && compact(j,d))?loan->index(d,i):table+frontier(j,d)*K,I);
+                float* index=table+frontier(j,d)*K;
+                if(loan && compact(j,d)) index=loan->index(d,i);
+                if(j==1 && d==3 && i) index=mirror(1);
+                move(b.z,index,I);
                 ++i;
             }
             need(i==2);
@@ -129,7 +147,8 @@ struct Swarm {
             for(int j=start;j<c;++j) {
                 float* ptr=nullptr;
                 const size_t cap=frontier(j,d);
-                if(j) {auto& buf=kv[j-1][d][0];buf.alloc(d,extent(j,d));ptr=buf.p;}
+                if(j==1 && d==3) ptr=mirror(0);
+                else if(j) {auto& buf=kv[j-1][d][0];buf.alloc(d,extent(j,d));ptr=buf.p;}
                 int attention=0;
                 for(auto& b:stage.blocks) {
                     if (b->gdp) {
