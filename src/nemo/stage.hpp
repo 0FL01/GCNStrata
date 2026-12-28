@@ -317,6 +317,7 @@ struct Stage {
         }
     }
     void attempt() { for (auto& b:blocks) if (b->gdp) b->gdp->ring_try(); }
+    void fork_side(int cell,int parent) { for (auto& b:blocks) if (b->gdp) b->gdp->ring_fork(cell,parent); }
     // The certificate named the provisional ID: its banks become committed.
     void adopt() { for (auto& b:blocks) if (b->gdp) { b->gdp->ring_adopt(); publish(*b); } }
     // It named another ID. Undo a held commit and drop everything in flight.

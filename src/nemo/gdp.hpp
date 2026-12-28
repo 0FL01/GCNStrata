@@ -245,12 +245,13 @@ struct GDPRecurrence {
     static constexpr const char* ring_error = "GDP bank ring exhausted";
     static constexpr int max_banks = 6; // Helix; ring_init allocates only what a stage uses
     float *bank_history[max_banks] = {}, *bank_matrix[max_banks] = {};
-    int committed = 0, trial = -1, held = -1;
+    // branch is a second trial: Helix can hold alternates of two positions.
+    int committed = 0, trial = -1, held = -1, branch = -1;
     std::deque<int> spec;
     float *read_history = nullptr, *read_matrix = nullptr;
     int ring_free() const {
         int w = 0;
-        while (w == committed || w == held || w == trial || std::find(spec.begin(), spec.end(), w) != spec.end()) ++w;
+        while (w == committed || w == held || w == trial || w == branch || std::find(spec.begin(), spec.end(), w) != spec.end()) ++w;
         if (w >= max_banks || !bank_history[w]) throw std::runtime_error(ring_error);
         return w;
     }
@@ -279,6 +280,14 @@ struct GDPRecurrence {
         ring_open(committed, w);
         trial = w;
     }
+    int& side(int cell) { return cell ? branch : trial; }
+    // An alternate reads its own parent: the committed bank (-1), or the
+    // in-flight token at that index of spec. Later lanes never read it.
+    void ring_fork(int cell, int parent) {
+        const int r = parent < 0 ? committed : spec.at(parent), w = ring_free();
+        ring_open(r, w);
+        side(cell) = w;
+    }
     void ring_adopt() {
         if (trial >= 0) ring_select(trial);
         trial = -1;
@@ -290,7 +299,7 @@ struct GDPRecurrence {
     void ring_flush() {
         spec.clear();
         speculative = false;
-        trial = held = -1;
+        trial = held = branch = -1;
     }
 
     // Both ordinary projections and first-layer memo slots are immutable
