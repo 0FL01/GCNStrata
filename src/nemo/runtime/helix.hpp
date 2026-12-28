@@ -194,6 +194,7 @@ struct Helix {
     struct Lane {
         const int id,pos,slot;
         const engram::Context path;  // before id, as Stage::step consumes it
+        bool strong=false; // immutable after enqueue; no alternate purchased for B
         bool successor=false; // immutable after queue publication
         const bool side;             // an alternate to the lane at this position
         std::atomic<int> issued{0};  // stages whose completion event is recorded
@@ -777,13 +778,14 @@ struct Helix {
         copied+=hi-mirrored; mirrored=hi;
     }
     // False: the prefix this proposal was drafted for is gone or complete.
-    bool offer(long when,int id,int pos,const engram::Context& path) {
+    bool offer(long when,int id,int pos,const engram::Context& path,bool strong=false) {
         {
             std::lock_guard<std::mutex> g(lock);
             if (when!=epoch || quit || !current || int(lanes.size())>=ahead || pos+2>=capacity) return false;
             const int tail=lanes.empty() ? current->pos : lanes.back()->pos;
             if (pos!=tail+1) return false;
             lanes.push_back(launch(id,pos,path));
+            lanes.back()->strong=strong;
         }
         changed.notify_all();
         return true;
@@ -840,7 +842,7 @@ struct Helix {
             if (b!=seeded) { runner=b; gap=0; revision=true; }
             b=seeded;
         } else {
-            if (!offer(s.epoch,b,s.pos+1,s.path)) return;
+            if (!offer(s.epoch,b,s.pos+1,s.path,axled==3 && gap>=margin)) return;
             ++fresh_drafts;
             fresh_ms+=std::chrono::duration<double,std::milli>(Clock::now()-s.born).count();
         }

@@ -35,7 +35,7 @@ struct Shaft {
     std::deque<Flight> flights;
     int turn=0;
     // Read only at rest or after join.
-    long blocks=0, held=0, gated=0, promoted=0, resumed=0, entries[2]={}, behind[2]={};
+    long borrowed=0, promoted_gates=0, blocks=0, held=0, gated=0, promoted=0, resumed=0, entries[2]={}, behind[2]={};
     double held_ms=0;
 };
 Shaft shaft[4];
@@ -245,7 +245,15 @@ int axle_step(int gpu,bool& active) {
         }
         bids[n].rank=rank(lane);
         bids[n].gap=gap;
-        bids[n].drawn=lane.chosen;
+        // Lending a reservation to a strong primary only when that
+        // visit does not compete with an older unfinished one. The
+        // producer edge has already been submitted (or none is used).
+        bool lend=lane.strong && drawn && lane.pos==drawn->pos+1;
+        if (lend && !v) {
+            const auto& older=a.main[1].lane;
+            if ((older && older->pos<=drawn->pos) || drawn->issued.load()<=gpu+4) lend=false;
+        }
+        bids[n].drawn=lane.chosen || lend;
         bids[n].gate=gate[d];
         ready|=!gap;
         visit[n]=d;
@@ -262,8 +270,12 @@ int axle_step(int gpu,bool& active) {
         else if (!gpu) room=1;
     }
     const int queued=int(a.flights.size());
-    const int k=axle::pick(bids,n,queued,room,axled==1);
+    const int k=axle::pick(bids,n,queued,room,axled!=2);
     if (k<0) return ready && queued<axle::depth ? withheld : nothing;
+    if (bids[k].drawn && passes[k]->lane->strong && !passes[k]->lane->chosen) {
+        ++a.borrowed;
+        if (bids[k].gap) ++a.promoted_gates;
+    }
     if (!passes[k]->entered) {
         ++a.entries[visit[k]/4];
         a.behind[visit[k]/4]+=queued;
@@ -324,7 +336,7 @@ void axle_report() const {
     std::cerr<<nemo_axle_head<<axled<<nemo_axle_parked<<parked<<std::endl;
     for (int g=0;g<4;++g) {
         const auto& a=shaft[g];
-        std::cerr<<nemo_axle_gpu<<g<<nemo_axle_blocks<<a.blocks<<nemo_axle_held<<a.held<<helix_colon<<a.held_ms
+        std::cerr<<nemo_axle_gpu<<g<<nemo_axle_blocks<<a.blocks<<" borrowed:gated="<<a.borrowed<<":"<<a.promoted_gates<<nemo_axle_held<<a.held<<helix_colon<<a.held_ms
                  <<nemo_axle_gated<<a.gated<<nemo_axle_promoted<<a.promoted<<helix_colon<<a.resumed<<nemo_axle_behind;
         for (int v=0;v<2;++v) std::cerr<<double(a.behind[v])/std::max(1l,a.entries[v])<<helix_space;
         std::cerr<<std::endl;
@@ -334,6 +346,7 @@ void axle_report() const {
 void axle_rest() { for (auto& a:shaft) a.committed[0]=a.committed[1]=unknown; }
 void axle_reset() {
     for (auto& a:shaft) {
+        a.borrowed=a.promoted_gates=0;
         a.blocks=a.held=a.gated=a.promoted=a.resumed=0;
         a.held_ms=0;
         for (int v=0;v<2;++v) a.entries[v]=a.behind[v]=0;

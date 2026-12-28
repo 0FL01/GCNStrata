@@ -14,13 +14,16 @@ inline constexpr char nemo_axle_promoted[]=" taken:resumed=", nemo_axle_behind[]
 // learned state, so a decision is a function of queue contents alone.
 //   1: block scheduling, resumable alternates, reservations.
 //   2: the same without reservations, to attribute them.
+//   3: reserve short queues for the current draw and high-confidence B.
+//      A strong B may occupy the head window, but never blocks an earlier
+//      ready token. This changes neither the ballots nor their lifetime.
 namespace nemo::axle {
 inline int mode() {
     static const int value=[] {
         const char* p=std::getenv(nemo_axle_key);
         if (!p || !*p) return 0;
         const int v=int(*p)-48; // ASCII digit
-        if (p[1] || v<0 || v>2) throw std::runtime_error(nemo_axle_bad);
+        if (p[1] || v<0 || v>3) throw std::runtime_error(nemo_axle_bad);
         return v;
     }();
     return value;
