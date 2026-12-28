@@ -145,7 +145,13 @@ struct Strand {
 struct Helix {
     using Clock=std::chrono::steady_clock;
     using Stages=std::array<std::unique_ptr<Stage>,4>;
-    static constexpr int slots=12; // more than the lanes created during one life
+    // A certified target projection drains every older stage issue through
+    // its slot. At most (root, B, C, D, runner) from each of three
+    // generations can overlap before the next fence: the previous draw,
+    // a provisional miss and its single cold redraw. A dead lane may have
+    // passed the dead check and *not yet read its host edge*. Keep its
+    // event and edge out of circulation, even on a delayed worker.
+    static constexpr int slots=16;
     static constexpr int most=3;   // lanes behind the drawn token
     static constexpr int first_text=1000;
     static constexpr float margin=4.f; // draft gap which still buys an alternate
@@ -178,7 +184,38 @@ struct Helix {
     }();
     std::array<double,2> ballot_ms{};
     std::array<long,2> ballots{};
+    // D19 / Scout: count whole *submitted* stages and prefixes of abandoned
+    // stages by origin. An unstarted dead lane submits no blocks. Each worker
+    // is the only writer on its own row. Never read a worker counter in flight.
+    enum Role : unsigned { Replace, Seed, First, Second, Third, Alt, Extend, Roles };
+    struct alignas(64) Issued {
+        long n[Roles][13]={};
+    } issued_by[4];
+    long paid[Roles]={}, spent_depth=0, deferred_depth=0;
+    static int limit_depth() {
+        const char* p=std::getenv("NEMO_D19_SCOUT");
+        if (!p) return 0;
+        if (wanted()!=2 || p[0]<'0' || p[0]>'2' || p[1]) throw std::runtime_error("invalid Helix Scout");
+        return p[0]-'0';
+    }
+    const int scout_gate=limit_depth();
+    void issue_report() const {
+        std::cerr<<"helix scout="<<scout_gate<<" paidD="<<spent_depth<<" holdD="<<deferred_depth<<" commits";
+        for (auto k:paid) std::cerr<<' '<<k;
+        std::cerr<<'\n';
+        for (int d=0;d<4;++d) for (unsigned k=0;k<Roles;++k) {
+            std::cerr<<"helix submitted d="<<d<<" role="<<k;
+            for (auto v:issued_by[d].n[k]) std::cerr<<' '<<v;
+            std::cerr<<'\n';
+        }
+    }
+    void clear_issue() {
+        for (auto& x:issued_by) x=Issued{};
+        for (auto& k:paid) k=0;
+        spent_depth=deferred_depth=0;
+    }
     struct Lane {
+        Role origin=Replace; // assigned before publication under lock
         const int id,pos,slot;
         int span=1; // set under lock before publishing the alternate
         const engram::Context path;  // before id, as Stage::step consumes it
@@ -232,7 +269,13 @@ struct Helix {
     std::deque<Ref> lanes;       // proposals behind current, in position order
     Ref current, spare;
     bool live=false, quit=false;
+    static_assert(slots>3*(most+2));
     int next_slot=0;
+    int take_slot() { // both callers hold lock
+        const int row=next_slot;
+        next_slot=(row+1)%slots;
+        return row;
+    }
     long serial=0;
     std::exception_ptr failure;
     std::atomic<bool> failed{false};
@@ -332,6 +375,7 @@ struct Helix {
     }
     // Only while no lane is live: the draft threads write some of these.
     void report() const {
+        issue_report();
         if (settled) std::cerr<<"helix ballots near="<<ballots[0]<<" wait="<<ballot_ms[0]
                               <<" far="<<ballots[1]<<" wait="<<ballot_ms[1]<<std::endl;
         std::cerr<<helix_hits<<count[0]<<helix_ms<<price[0]/std::max(1l,count[0])
@@ -344,6 +388,7 @@ struct Helix {
                  <<helix_seeds<<children<<helix_seeded<<taken<<helix_resumed<<entries<<" retired_take="<<retired_take[0]<<"/"<<retired_take[1]<<" polar="<<polar<<" double_take="<<double_takes<<std::endl;
     }
     void reset_counts() {
+        clear_issue();
         ballot_ms.fill(0); ballots.fill(0);
         count.fill(0); price.fill(0); depths.fill(0); depth_price.fill(0);
         cuts=0; rejected=0; depth=0;
@@ -374,8 +419,9 @@ struct Helix {
         if (spare) spare->dead=true;
         spare.reset();
     }
-    Ref launch(int id,int pos,const engram::Context& path) {
-        auto lane=std::make_shared<Lane>(id,pos,next_slot++%slots,path);
+    Ref launch(int id,int pos,const engram::Context& path,Role origin=Replace) {
+        auto lane=std::make_shared<Lane>(id,pos,take_slot(),path);
+        lane->origin=origin;
         for (int d=0;d<4;++d) push(d,Act::Run,lane);
         return lane;
     }
@@ -481,7 +527,12 @@ struct Helix {
             stage.attempt(); // reads the committed bank, not the newest lane
         } else stage.speculate();
         auto path=lane.path;
-        const std::function<bool(int)> pace=[&](int k) { return paced(d,lane,k); };
+        const std::function<bool(int)> pace=[&](int k) {
+            if (paced(d,lane,k)) return true;
+            // Refused at block k: the first k blocks were submitted.
+            ++issued_by[d].n[lane.origin][k];
+            return false;
+        };
         const int done=stage.step(&lane.id,lane.pos,1,d?edge(lane.slot,d-1):nullptr,edge(lane.slot,d),true,0,nullptr,
                                   d?nullptr:&path,landed[lane.slot][d],lane.paced?&pace:nullptr);
         stage.settle();
@@ -493,6 +544,7 @@ struct Helix {
             shadow(d,lane.pos,false,false); // also after an abandoned pass
         }
         if (done<0) { ++cuts; return; }
+        ++issued_by[d].n[lane.origin][stage.blocks.size()];
         lane.issued=d+1;
     }
     // Blocks which may wait on the GPU behind the running one. Enough to hide
@@ -598,13 +650,13 @@ struct Helix {
         mirrored=hi;
     }
     // False: the prefix this proposal was drafted for is gone or complete.
-    bool offer(long when,int id,int pos,const engram::Context& path) {
+    bool offer(long when,int id,int pos,const engram::Context& path,Role origin=Extend) {
         {
             std::lock_guard<std::mutex> g(lock);
             if (when!=epoch || quit || !current || int(lanes.size())>=ahead || pos+2>=capacity) return false;
             const int tail=lanes.empty() ? current->pos : lanes.back()->pos;
             if (pos!=tail+1) return false;
-            lanes.push_back(launch(id,pos,path));
+            lanes.push_back(launch(id,pos,path,origin));
         }
         changed.notify_all();
         return true;
@@ -620,7 +672,8 @@ struct Helix {
         {
             std::lock_guard<std::mutex> g(lock);
             if (s.epoch!=epoch || quit || current!=s.lane || spare || lanes.empty()) return nullptr;
-            side=spare=std::make_shared<Lane>(id,s.pos+1,next_slot++%slots,s.path);
+            side=spare=std::make_shared<Lane>(id,s.pos+1,take_slot(),s.path);
+            side->origin=Alt;
             side->span=span;
             for (int d=0;d<span;++d) push(d,Act::Spare,spare);
         }
@@ -654,7 +707,7 @@ struct Helix {
             if (b!=seeded) { runner=b; gap=0; }
             b=seeded;
         } else {
-            if (!offer(s.epoch,b,s.pos+1,s.path)) return;
+            if (!offer(s.epoch,b,s.pos+1,s.path,First)) return;
             ++fresh_drafts;
             fresh_ms+=std::chrono::duration<double,std::milli>(Clock::now()-s.born).count();
         }
@@ -669,17 +722,24 @@ struct Helix {
             strand.chain(b,s.pos);
             c=strand.pick(false,unused,none);
             lookup.push(path,b);
-            if (!offer(s.epoch,c,s.pos+2,path)) return;
+            if (!offer(s.epoch,c,s.pos+2,path,Second)) return;
         }
         // GPU 0 has room for one more pass before the draw. On a close call
         // the runner-up is worth more than a third lane behind two guesses.
         if (!side && buys && (mode==1 || gap<close || polar)) side=offer_side(s,runner);
         if (mode==1) return;
-        if (c>=first_text && !late(s)) {
+        // Preserve the charged B, C, runner and side-child work. On weak
+        // fresh ballots only, leave D for Extend(B) with a newer hidden row.
+        // Never infer confidence from the synthetic zero of a reseed.
+        const bool hold=scout_gate && seeded<0 && buys && gap<float(scout_gate);
+        const bool runway=c>=first_text && !late(s);
+        if (hold && runway) ++deferred_depth;
+        if (!hold && runway) {
+            ++spent_depth;
             strand.chain(c,s.pos+1);
             const int d=strand.pick(false,unused,none);
             lookup.push(path,c);
-            (void)offer(s.epoch,d,s.pos+3,path);
+            (void)offer(s.epoch,d,s.pos+3,path,Third);
         }
         if (buys && !side) side=offer_side(s,runner);
         if (side && !late(s)) {
@@ -780,7 +840,7 @@ struct Helix {
                     if (child>=0) {
                         auto path=prefix;
                         lookup.push(path,id);
-                        lanes.push_back(launch(child,pos+1,path));
+                        lanes.push_back(launch(child,pos+1,path,Seed));
                         ++taken;
                     }
                 } else current=launch(id,pos,prefix);
@@ -810,6 +870,7 @@ struct Helix {
         {
             std::lock_guard<std::mutex> g(lock);
             for (int d=0;d<4;++d) push(d,Act::Commit);
+            ++paid[current->origin];
             current->certified=true;
             current->paced=false; // until now a rejection could still abandon it
         }
