@@ -103,7 +103,20 @@ void serve(Session& session) {
         }
         if(swarm && cmd!="E") {
             int j,id;
-            if(cmd=="W3" && end(in)) {
+            if(state_test && cmd=="WV") {
+                Tokens ids[3];
+                for(int i=0;i<swarm->count;++i) {
+                    int n; std::string space;
+                    Swarm::need(bool(in>>space) && snapshot::digest(space) && number(in,n) && n>0 && n<=session.ctx);
+                    if(!i) Swarm::need(space==ram.space);
+                    swarm->lane[i].space=space;
+                    ids[i].resize(n);
+                    for(int& v:ids[i]) Swarm::need(number(in,v));
+                }
+                Swarm::need(end(in));swarm->waves(ids);
+                ram.completed=swarm->lane[0].prompt;
+                std::cout<<"OK"<<std::endl;
+            } else if(cmd=="W3" && end(in)) {
                 swarm->reserve(2,3);std::cout<<"OK"<<std::endl;
             } else if(state_test && cmd=="WR" && number(in,j) && number(in,id) && end(in)) {
                 // Pre-grow for a known reservation. Useful for exercising

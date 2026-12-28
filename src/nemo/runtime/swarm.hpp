@@ -303,6 +303,7 @@ struct Swarm {
             float dt;HIP_OK(hipEventElapsedTime(&dt,a,b));total+=dt*1000.;
         }
     };
+    #include "waves.inc"
     void generate(std::istringstream& in,CommandInput* stream=nullptr) {
         struct Row {int j,pos,id; uint64_t next; bool last; double start[4]{},stop[4]{},finish=0;};
         std::vector<Row> work;
@@ -340,7 +341,7 @@ struct Swarm {
         }
         std::mutex lock;std::condition_variable changed;
         std::exception_ptr error;
-        double gpu_us[4]={};
+        double gpu_us[4]={}, project_us=0, reply_us=0, sample_us=0;
         int issued[3]={}, appended=0, completed[3]={};
         auto publish=[&](int& cursor,int value) {
             {std::lock_guard<std::mutex> g(lock);cursor=value;}
@@ -414,7 +415,10 @@ struct Swarm {
                             }
                             std::cout<<(checkpoint[j]?"A ":"T ")<<j<<' '<<row.id<<std::endl;
                         }
-                        s.split->project_host(out,host);
+                        const double h=us();
+                        if(fold) fold->project(s,out,host);
+                        else s.split->project_host(out,host);
+                        const double ack=us(); project_us+=ack-h;
                         if(stream) {
                             std::string reply;
                             need(stream->line(reply,[]{}));
@@ -424,6 +428,7 @@ struct Swarm {
                                 need(!row.last && number(ack,row.next) && end(ack));
                             }
                         }
+                        const double pick=us(); reply_us+=pick-ack;
                         int id=-1;
                         if(!row.last && s.split->ranked)
                             id=topk_detail::sample(s.split->shards(),host,l.logits,1,1,0,row.next,.005,true);
@@ -431,7 +436,7 @@ struct Swarm {
                             s.split->gather(l.logits.data());
                             if(!row.last) id=sample_cpu(l.logits,1,1,0,row.next,.005);
                         }
-                        next[j]=id;row.finish=us();
+                        next[j]=id;row.finish=us(); sample_us+=row.finish-pick;
                         publish(completed[j],turn+1);
                     }
                 }
@@ -447,6 +452,8 @@ struct Swarm {
             std::rethrow_exception(error);
         }
         double elapsed=us();
+        if(std::getenv("NEMO_STAGE_STATS"))
+            std::cerr<<"round "<<count<<' '<<bool(stream)<<' '<<work.size()<<' '<<elapsed<<' '<<project_us<<' '<<reply_us<<' '<<sample_us<<'\n';
         if(!stream) {
             std::cout<<"W "<<long(elapsed);
             for(double u:gpu_us) std::cout<<' '<<long(u);
