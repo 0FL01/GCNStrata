@@ -215,6 +215,31 @@ inline std::vector<int> plan(const std::vector<int>& sorted,std::array<Bank,4>& 
     }
     return order;
 }
+// The four early shards are a permutation of the exact 64K compact
+// draft. Restore local scores in ascending *token* order, not physical
+// order: otherwise even a pair of finite equal logits can change a fork.
+inline std::vector<uint16_t> compact_index(const std::vector<int>& transit,
+        const std::vector<int>& sorted,std::vector<int>& ids) {
+    if (transit.size()!=8*hot || sorted.size()!=8*hot || !ids.empty())
+        throw std::runtime_error("invalid deck extent");
+    std::vector<int> expected;
+    for (size_t i=0;i<sorted.size();++i) if (mini_c64::rank(i)) expected.push_back(sorted[i]);
+    auto got=std::vector<int>(transit.begin(),transit.begin()+4*hot);
+    std::sort(got.begin(),got.end());
+    if (expected!=got || std::adjacent_find(got.begin(),got.end())!=got.end())
+        throw std::runtime_error("incomplete deck");
+    std::vector<uint16_t> dst(4*hot);
+    for (int d=0;d<4;++d) {
+        std::vector<int> local(hot);
+        std::iota(local.begin(),local.end(),d*hot);
+        std::sort(local.begin(),local.end(),[&](int a,int b){return transit[a]<transit[b];});
+        for (int r=0;r<hot;++r) {
+            dst[local[r]]=uint16_t(r);
+            ids.push_back(transit[local[r]]);
+        }
+    }
+    return dst;
+}
 } // namespace sail
 inline std::vector<int> simplex_order(const std::vector<int>& sorted,std::array<Bank,4>& banks) {
     auto order = simplex64::layout(sorted);

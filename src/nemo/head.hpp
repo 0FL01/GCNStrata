@@ -368,6 +368,9 @@ template<int Size> __global__ void finish_pair(const float* raw,const Best* part
 struct DraftHead {
     std::vector<int> mini_ids;
     lex_detail::View mini[2];
+    int deck=0;
+    std::vector<int> deck_ids;
+    lex_detail::View borrowed[4];
     size_t mini_calls=0;
     bool helix_pick=false;
 
@@ -473,25 +476,43 @@ struct DraftHead {
             auto sorted=lex;
             std::sort(sorted.begin(),sorted.end());
             for(int i=0;i<lexical;++i) keep[sorted[i]]=mini_c64::rank(i);
+            if (const char* option=std::getenv("NEMO_D19_DECK")) {
+                if (!target->duet || (std::strcmp(option,"1") && std::strcmp(option,"2")))
+                    throw std::runtime_error("need Sail for Deck");
+                deck=option[0]-'0';
+            }
             for(int h:{0,1}) {
-                auto& stage=*stages[3*h]; stage.select();
+                const int device=deck==2 ? 1+h : 3*h;
+                auto& stage=*stages[device]; stage.select();
                 constexpr size_t bytes=small*row;
-                auto temp=std::make_unique<unsigned char[]>(bytes);
+                auto temp=deck==1 ? nullptr : std::make_unique<unsigned char[]>(bytes);
                 size_t used=0;
                 for(int j=0;j<2*small;++j) {
                     const int id=joined_lex[h*2*small+j];
                     if(!keep[id]) continue;
                     if(used==bytes) throw std::runtime_error("too many mini rows");
                     mini_ids.push_back(id);
-                    std::memcpy(temp.get()+used,raw+size_t(id)*row,row);
+                    if (deck!=1) std::memcpy(temp.get()+used,raw+size_t(id)*row,row);
                     used+=row;
                 }
                 if(used!=bytes || !std::is_sorted(mini_ids.end()-small,mini_ids.end())) throw std::runtime_error("invalid mini layout");
+                if (deck==1) continue;
                 void* w=stage.global.reserve(bytes);
                 HIP_OK(hipMemcpy(w,temp.get(),bytes,hipMemcpyHostToDevice));
                 repack_plane(w,bytes,width,small);
                 auto* q=static_cast<const plane_detail::Pair*>(w);
                 mini[h]={q,plane_detail::scale_tail(q,small,width/8),nullptr};
+            }
+            if (deck==1) {
+                constexpr int n=lexical::sail::hot;
+                const auto index=lexical::sail::compact_index(target->transit_order,sorted,deck_ids);
+                for (int d=0;d<4;++d) {
+                    stages[d]->select();
+                    borrowed[d]=target->transit[d];
+                    auto* order=static_cast<uint16_t*>(stages[d]->global.reserve(n*sizeof(uint16_t)));
+                    HIP_OK(hipMemcpy(order,index.data()+d*n,n*sizeof(uint16_t),hipMemcpyHostToDevice));
+                    borrowed[d].order=order;
+                }
             }
         }
         HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),width*4+2*parts*sizeof(*best),hipHostMallocPortable));
@@ -524,6 +545,34 @@ struct DraftHead {
             HIP_OK(hipGetLastError());
         }
     }
+    // Never use a target stream, score buffer or receipt to read the shared
+    // immutable weights. Benchmark both traffic distribution and occupancy.
+    template<int K> int dealt(const float* hidden) {
+        constexpr int n=small*2/K;
+        static_assert(n>=64*256 && n%1024==0);
+        auto gpu=[](int i) { return K==4 ? i : 1+i; };
+        for (int i=K-1;i>=0;--i) {
+            const int d=gpu(i);
+            HIP_OK(hipSetDevice(d));
+            auto& p=part[d];
+            if (d) move_rows(p.input,pinned,width,hipMemcpyHostToDevice,p.stream);
+            const auto& weights=K==4 ? borrowed[i] : mini[i];
+            weights.run(d?p.input:hidden,p.scores,n,p.stream);
+            HIP_OK(hipGetLastError());
+            top_detail::reduce<<<n/1024,256,0,p.stream>>>(p.scores,p.picks);
+            auto* out=p.picks+n/256;
+            if (pair) top_detail::finish_pair<n><<<1,64,0,p.stream>>>(p.scores,p.picks,out);
+            else top_detail::finish<n><<<1,64,0,p.stream>>>(p.picks,out);
+            HIP_OK(hipGetLastError());
+            HIP_OK(hipMemcpyAsync(best+2*i,out,(pair?2:1)*sizeof(*best),hipMemcpyDeviceToHost,p.stream));
+        }
+        for (int i=K-1;i>=0;--i) {
+            HIP_OK(hipSetDevice(gpu(i)));
+            HIP_OK(hipStreamSynchronize(part[gpu(i)].stream));
+        }
+        ++mini_calls;
+        return nemo::lexical::merge<K>(best,n,K==4?deck_ids.data():mini_ids.data(),pair,runner,gap);
+    }
     int project(const float* hidden, hipStream_t source, nemo::lexical::Pick pick) {
         HIP_OK(hipMemcpyAsync(pinned,hidden,width*4,hipMemcpyDeviceToHost,source));
         HIP_OK(hipStreamSynchronize(source));
@@ -533,6 +582,7 @@ struct DraftHead {
         const bool full=restart || (!helix_pick && foreign>0);
         if (compact) {
             if (full || mini_ids.empty()) throw std::runtime_error("mini eligibility");
+            if (deck) return deck==1 ? dealt<4>(hidden) : dealt<2>(hidden);
             for (int h:{1,0}) {
                 HIP_OK(hipSetDevice(3*h));
                 auto& p=part[3*h];

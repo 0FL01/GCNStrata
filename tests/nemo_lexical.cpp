@@ -109,6 +109,20 @@ int main() {
         Duet::plan(split,cold);
         auto sailing=split;
         const auto reordered=sail::plan(x,sailing);
+        std::vector<int> deck;
+        const auto scatter=sail::compact_index(reordered,x,deck);
+        for(int j=0;j<4;++j) {
+            int start=sail::hot*j;
+            assert(std::is_sorted(deck.begin()+start,deck.begin()+start+sail::hot));
+            for(int k=0;k<sail::hot;++k) {
+                assert(scatter[start+k]<sail::hot);
+                assert(deck[start+scatter[start+k]]==reordered[start+k]);
+            }
+        }
+        auto corrupt=reordered;
+        corrupt.front()=corrupt.back();
+        std::vector<int> empty;
+        try { sail::compact_index(corrupt,x,empty); return 1; } catch(const std::runtime_error&) {}
         // Replay shortlist's actual wave indexing, including the tie order
         // of equal scores. Tile boundaries must match at BOTH horizons.
         auto wave_rows=[](const auto& spans,const auto& order) {
