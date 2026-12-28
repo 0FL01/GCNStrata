@@ -338,7 +338,11 @@ struct Swarm {
         need(end(in) && longest);
         if (duo(longest,seeds,stream)) return;
         if(!stream) for(auto& stage:s.stages) stage->cost_arm();
-        struct FeedScope { Session& s; ~FeedScope(){for(auto& stage:s.stages) stage->fork->feed=false;} } feed_scope{s};
+        struct FeedScope { Session& s; ~FeedScope(){for(auto& stage:s.stages) { stage->fork->feed=false; stage->fork->down=0; }} } feed_scope{s};
+        if(const auto* down=std::getenv("NEMO_D21_DOWN"); count==3 && down) {
+            need(down[0]>='1' && down[0]<='3' && !down[1]);
+            for(auto& stage:s.stages) stage->fork->down=down[0]-'0';
+        }
         const char* fed=std::getenv("NEMO_D21_FEED");
         if(count==3 && fed && !std::strcmp(fed,"1"))
             for(auto& stage:s.stages) stage->fork->feed=true;

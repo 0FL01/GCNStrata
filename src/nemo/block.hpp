@@ -97,6 +97,7 @@ struct Residual {
 // every branch before beginning the next one.
 struct Fork {
     bool feed=false;
+    int down=0;
     d21::Sample* sample=nullptr;
     q8i::BatchStream owner;
     hipStream_t stream{};
@@ -160,8 +161,8 @@ struct Block {
     // Same finish launches and dependency, with markers either side of the
     // existing wait. Lite uses the explicit add; the fused path defers it.
     void finish(hipStream_t s,Fork* fork,bool add,Stamp* cost) {
-        if (!cost) return moe->finish(x,y,s,fork->done,add);
-        moe->finish(x,y,s,nullptr,false);
+        if (!cost) return moe->finish(x,y,s,fork->done,add,fork->down&1);
+        moe->finish(x,y,s,nullptr,false,fork->down&1);
         cost->mark(Stamp::join,s);
         HIP_OK(hipStreamWaitEvent(s,fork->done,0));
         cost->mark(Stamp::joined,s);
@@ -203,7 +204,7 @@ struct Block {
             pending_norm(r,p,ffn->read,ffn->gain,x,nullptr,nullptr,nullptr,s);
             const float* routed=nullptr;
             if (cost) cost->mark(Stamp::shared,s);
-            if (dense) dense->run(x,y,s);
+            if (dense) dense->run(x,y,s,fork && (fork->down&2));
             else { finish(s,fork,false,cost); routed=moe->routed; }
             HIP_OK(hipGetLastError());
             p={y,routed,ffn->write,ffn->retain};
@@ -257,7 +258,7 @@ struct Block {
             ffn->input(r,x,s,n);
             if (n==1) {
                 if (cost) cost->mark(Stamp::shared,s);
-                if (dense) dense->run(x,y,s);
+                if (dense) dense->run(x,y,s,fork && (fork->down&2));
                 else finish(s,fork,true,cost);
                 if (cost && dense) cost->mark(Stamp::joined,s);
             } else if (dense) dense->batch(x,y,n,s);
