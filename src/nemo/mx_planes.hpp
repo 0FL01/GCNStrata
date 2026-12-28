@@ -292,7 +292,7 @@ MxBank load_planes(Layer& l, const char* name) {
 
 // mx_single::project_rows with plane exponents, for 1..63 tokens (grid.z).
 // Same tiles, LDS staging, per-lane block order and reductions.
-template<bool Up>
+template<bool Up,int Owner=-1>
 __global__ void project_planes(const Words* __restrict__ bank, const unsigned char* __restrict__ raw,
                                const int* __restrict__ ids, const Packed* __restrict__ packed,
                                float* __restrict__ y, unsigned bias) {
@@ -305,6 +305,10 @@ __global__ void project_planes(const Words* __restrict__ bank, const unsigned ch
     const int lane = t % lanes, row = blockIdx.x*tile + 2*(t / lanes);
     const int wave = blockIdx.x*(threads/64) + __builtin_amdgcn_readfirstlane(threadIdx.x / 64);
     const auto& src = reinterpret_cast<const Panel*>(packed)[Up ? int(blockIdx.z) : k];
+
+    // The static-EP probe has all banks for its single-device control,
+    // but no CTA on this rank may load the opposite half of a bank.
+    if constexpr (Owner>=0) if ((uniform_load(ids+k)&1)!=Owner) return;
 
     // Input loads do not wait for the expert ID.
     Words first, second;

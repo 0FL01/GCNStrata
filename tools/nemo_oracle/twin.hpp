@@ -2,6 +2,8 @@
 // nemo-route --twin: two symmetric T=1 ranks, real B15..18, ideal 5+5 EP.
 // This probe intentionally keeps both expert banks resident on BOTH ranks.
 // It measures the balanced service time, not the memory or skew of PP2xTP2.
+// --owners uses the same allocations but reads expert weights only on
+// their static rank, id mod 2. Same ten picks, now physically skewed.
 namespace twin_probe {
 using namespace nemo;
 using namespace nemo::gdp_detail;
@@ -22,7 +24,38 @@ template<int N,int C> struct alignas(64) Link {
     struct alignas(64) Door { unsigned ready,failed; };
     struct Side { float data[N]; Door door[C]; } side[2];
 };
+struct alignas(64) Owned {
+    struct alignas(64) Ticket { unsigned sender,received,failed; };
+    float data[2*picks][latent];
+    Ticket ticket[2*picks];
+};
+// One writer per whole expert. A 5+5 distribution is neither enforced nor
+// expected. The owner never publishes a partially accumulated expert row.
+__global__ void handoff(Owned* mail,int rank,const int* ids,float* rows) {
+    const int k=blockIdx.x, t=threadIdx.x;
+    auto& q=mail->ticket[k];
+    auto* out=rows+k*latent;
+    const unsigned owner=mx::uniform_load(ids+k)&1;
+    if (owner==unsigned(rank)) {
+        for(int i=t;i<latent;i+=lanes) mail->data[k][i]=out[i];
+        __threadfence_system(); __syncthreads();
+        if(!t) __hip_atomic_store(&q.sender,owner+1,__ATOMIC_RELEASE,__HIP_MEMORY_SCOPE_SYSTEM);
+    } else {
+        __shared__ unsigned seen;
+        if(!t) {
+            unsigned value=0;
+            for(int j=0;j<8192 && !value;++j)
+                value=__hip_atomic_load(&q.sender,__ATOMIC_ACQUIRE,__HIP_MEMORY_SCOPE_SYSTEM);
+            seen=value;
+            if(value!=owner+1) q.failed=1;
+            q.received=unsigned(rank)+1;
+        }
+        __syncthreads();
+        if(seen==owner+1) for(int i=t;i<latent;i+=lanes) out[i]=mail->data[k][i];
+    }
+}
 struct Edge {
+    Owned owned;
     Link<H*dv,2> gate;
     Link<picks*latent,6> experts;
     Link<width,4> shared;
@@ -119,17 +152,31 @@ void five(const mx::MxBank& w,const int* ids,const mx::Packed* p,float* y,hipStr
     mx::project_planes<Up><<<dim3(tiles,picks),mx::mx_single::threads<Up>,0,s>>>(
         static_cast<const mx::Words*>(w.data),w.raw,ids,p,y,w.bias);
 }
-void route(MoE& m,const float* sc,Edge* e,int rank,Fork& f) {
+template<int Rank>
+void stripe_experts(MoE& m,hipStream_t s) {
+    namespace x=mx::mx_single;
+    mx::project_planes<true,Rank><<<dim3(hidden/x::tile<true>,2*picks),x::threads<true>,0,s>>>(
+        static_cast<const mx::Words*>(m.up.data),m.up.raw,m.ids,m.packed,m.h,m.up.bias);
+    mx::pack<hidden/32><<<2*picks*hidden/64,64,0,s>>>(m.h,m.packed);
+    mx::project_planes<false,Rank><<<dim3(latent/x::tile<false>,2*picks),x::threads<false>,0,s>>>(
+        static_cast<const mx::Words*>(m.down.data),m.down.raw,m.ids,m.packed,m.rows,m.down.bias);
+}
+void route(MoE& m,const float* sc,Edge* e,int rank,Fork& f,bool owners) {
     auto s=f.stream;
     const int offset=rank*picks;
     (m.gate_bf16?mx::route_raw<true>:mx::route_raw<false>)<<<mx::experts/4,256,0,s>>>(
         m.gate,sc,m.logits,m.bias,m.ids,m.weights,m.counter);
     q8(m.compress,sc,m.z,width,latent,s);
     mx::pack<latent/32><<<latent/64,64,0,s>>>(m.z,m.packed);
-    five<true>(m.up,m.ids+offset,m.packed,m.h,s);
-    mx::pack<hidden/32><<<picks*hidden/64,64,0,s>>>(m.h,m.packed);
-    five<false>(m.down,m.ids+offset,m.packed,m.rows+offset*latent,s);
-    exchange(&e->experts,rank,m.rows,s);
+    if(owners) {
+        if(rank) stripe_experts<1>(m,s); else stripe_experts<0>(m,s);
+        handoff<<<2*picks,lanes,0,s>>>(&e->owned,rank,m.ids,m.rows);
+    } else {
+        five<true>(m.up,m.ids+offset,m.packed,m.h,s);
+        mx::pack<hidden/32><<<picks*hidden/64,64,0,s>>>(m.h,m.packed);
+        five<false>(m.down,m.ids+offset,m.packed,m.rows+offset*latent,s);
+        exchange(&e->experts,rank,m.rows,s);
+    }
     mx::mix_norm<<<1,256,0,s>>>(m.rows,m.weights,m.norm,m.z);
     publish_kernel(q8i::prefetch<24,16,0>,width/32,1024,s,f.done,
                    static_cast<const q8i::I*>(m.expand),reinterpret_cast<const q8i::F*>(m.z),m.routed,width);
@@ -137,6 +184,7 @@ void route(MoE& m,const float* sc,Edge* e,int rank,Fork& f) {
 }
 
 struct Shard {
+    bool owners=false;
     span_probe::Planes w;
     const q8i::I *up=nullptr,*down=nullptr;
     void load(Block& b,int rank) {
@@ -146,7 +194,7 @@ struct Shard {
     void step(Block& b,int rank,float* r,Pending& p,Fork& f,hipStream_t s,Edge* e) {
         auto& g=*b.gdp;
         pending_norm(r,p,b.mixer->read,b.mixer->gain,b.x,b.sc_read,b.sc_gain,b.shortcut,s,b.moe?f.ready:nullptr);
-        if(b.moe) { f.start(); route(*b.moe,b.shortcut,e,rank,f); }
+        if(b.moe) { f.start(); route(*b.moe,b.shortcut,e,rank,f,owners); }
         // Both ranks use zero-based scratch heads with canonical plane pitches.
         constexpr int rows=H*(dk+steps*dk+steps*dv+dv)+16+48;
         const int o=rank*H;
@@ -242,7 +290,7 @@ void verify(const char* label,const Image& ref,const Image& v) {
     auto diff=std::mismatch(v.begin(),v.end(),ref.begin(),ref.end());
     throw std::runtime_error(std::string(label)+" mismatch at word "+std::to_string(diff.first-v.begin()));
 }
-int run(const char* path,int first,int second) {
+int run(const char* path,int first,int second,bool owners=false) {
     if(first==second || !mi50_plan() || trace) throw std::runtime_error("need distinct ranks, NEMO_DECODE_PLAN=mi50 and no trace");
     Model model(path);
     HIP_OK(hipSetDevice(first));
@@ -254,6 +302,16 @@ int run(const char* path,int first,int second) {
     HIP_OK(hipSetDevice(second));
     Rank b(model,second,1,host);
     Rank* ranks[]={&a,&b};
+    if(owners) for(auto* q:ranks) {
+        HIP_OK(hipSetDevice(q->device));
+        for(int i=0;i<layers;++i) {
+            q->shards[i].owners=true;
+            // pack() also visits the unused half. Never read uninitialized bytes.
+            if(auto& m=q->blocks[i]->moe) HIP_OK(hipMemset(m->h,0,2*picks*hidden*sizeof(float)));
+        }
+        HIP_OK(hipDeviceSynchronize());
+    }
+    std::array<unsigned,2*picks+1> histogram{};
     std::vector<float> input(frames*wide);
     std::mt19937 rng(1937);
     for(float& v:input) v=std::uniform_real_distribution<float>(-1.f,1.f)(rng);
@@ -294,7 +352,15 @@ int run(const char* path,int first,int second) {
             };
             check_link(host[i].gate,"GDP");
             if(a.blocks[i%layers]->moe) {
-                check_link(host[i].experts,"MX");
+                if(owners) {
+                    unsigned n=0;
+                    for(auto& q:host[i].owned.ticket) {
+                        if(q.failed || q.sender<1 || q.sender>2 || q.sender+q.received!=3)
+                            throw std::runtime_error("expert ownership mismatch or missed ticket");
+                        n+=q.sender==1;
+                    }
+                    ++histogram[n];
+                } else check_link(host[i].experts,"MX");
                 check_link(host[i].shared,"shared");
             }
         }
@@ -318,6 +384,11 @@ int run(const char* path,int first,int second) {
     std::sort(times.begin(),times.end());
     std::printf("twin=%d,%d replica_words=%zu x2 state_words=%zu exact median_us=%.2f->%.2f saved_us=%.2f ratio=%.4f\n",
                 first,second,ref.size(),canonical.size(),base[4],times[4],base[4]-times[4],times[4]/base[4]);
+    if(owners) {
+        std::printf("static EP (even experts) counts incl warmup by number of picks on first GPU:");
+        for(auto n:histogram) std::printf(" %u",n);
+        std::printf("\n");
+    }
     return 0;
 }
 } // namespace twin_probe
