@@ -268,7 +268,7 @@ class Coordinator:
                 with self.cv:
                     self.cv.wait_for(lambda: l.call or not l.alive,timeout=.002)
                     # Never tie admission or C1 hand-back to all 128 steps.
-                    draining |= (any(not x.alive for x in active) or
+                    draining |= (any(not x.alive for x in self.clients) or
                                  any(x.call and x not in active and (x.ready or quota>4)
                                      for x in self.clients))
                 if not draining and self._draw(l):

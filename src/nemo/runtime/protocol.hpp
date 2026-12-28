@@ -103,6 +103,8 @@ void serve(Session& session) {
         }
         if(swarm && cmd!="E") {
             int j,id;
+            if (state_test && (cmd=="WV" || cmd=="WP" || cmd=="WQ" || cmd=="WG" || cmd=="WD" || cmd=="WR"))
+                for(int i=0;i<swarm->count;++i) Swarm::need(swarm->lane[i].pending.empty());
             if(state_test && cmd=="WV") {
                 Tokens ids[3];
                 for(int i=0;i<swarm->count;++i) {
@@ -143,7 +145,7 @@ void serve(Session& session) {
                 std::cout<<"OK "<<session.tokens.size()<<std::endl;
             }
             else if(state_test && cmd=="WD" && number(in,j) && end(in)) swarm->digest(j);
-            else if(state_test && cmd=="WQ" && end(in)) {swarm->restore();swarm.reset();std::cout<<"OK"<<std::endl;}
+            else if(state_test && cmd=="WQ" && end(in)) {prompt_ready=swarm->lane[0].ready;args_saved=swarm->lane[0].args_saved;swarm->restore();swarm.reset();std::cout<<"OK"<<std::endl;}
             else throw std::runtime_error("bad swarm command");
             continue;
         }
