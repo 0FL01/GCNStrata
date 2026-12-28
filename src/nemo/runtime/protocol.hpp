@@ -77,44 +77,61 @@ void serve(Session& session) {
     uint64_t attempts=0, accepted=0;
     const bool report=session.draft && std::getenv("NEMO_DRAFT_STATS");
     CommandInput input(STDIN_FILENO);
+    // Only the qualified Zenith layout has both the reversible banks and
+    // the two edge head replicas. This is not the state-test handshake.
+#ifdef NEMO_HYPERLOOP_LITE
+    const bool concurrent=session.helix && session.ctx==500000 && session.batch>=tile_rows &&
+                          ram.limit==(size_t(32768)<<20) && report;
+#else
+    const bool concurrent=false;
+#endif
     while (input.line(line,[&]{ram.maintain();})) {
         std::istringstream in(line); std::string cmd; in>>cmd;
         // Only a draw may find lanes of the previous one still in flight.
         if (cmd!="S") session.helix_land();
         if (cmd=="Q" && end(in)) break;
-        if(state_test && cmd=="W" && prompt_ready && !swarm) {
+        if(concurrent && !swarm && cmd=="W?" && end(in)) {
+            std::cout<<"SWARM 3"<<std::endl;continue;
+        }
+        if((concurrent || state_test) && cmd=="W" && prompt_ready && !swarm) {
             int c; Swarm::need(number(in,c) && end(in));
             swarm=std::make_unique<Swarm>(session,c);
             swarm->lane[0].args_saved=args_saved;
+            swarm->lane[0].space=ram.space;
+            swarm->lane[0].ready=true;
             std::cout<<"OK"<<std::endl;continue;
         }
         if(swarm && cmd!="E") {
             int j,id;
             if(cmd=="W3" && end(in)) {
                 swarm->reserve(2,3);std::cout<<"OK"<<std::endl;
-            } else if(cmd=="WR" && number(in,j) && number(in,id) && end(in)) {
+            } else if(state_test && cmd=="WR" && number(in,j) && number(in,id) && end(in)) {
                 // Pre-grow for a known reservation. Useful for exercising
                 // production extents with short, differential continuations.
                 Swarm::need(j>0 && j<swarm->count && id>0 && id<=session.ctx);
                 swarm->ensure(j,id);
                 std::cout<<"OK"<<std::endl;
-            } else if(cmd=="WP" && number(in,j)) {
+            } else if(state_test && cmd=="WP" && number(in,j)) {
                 Tokens ids;
                 while(!end(in)) {Swarm::need(number(in,id) && id>=0 && id<vocab && ids.size()<8192);ids.push_back(id);}
                 swarm->append(j,ids);std::cout<<"OK"<<std::endl;
             } else if((cmd=="WN" || cmd=="WC") && number(in,j)) swarm->prompt(j,ram,in,cmd=="WN");
             else if(cmd=="WX" && number(in,j) && end(in)) {
                 Swarm::need(j>=0 && j<swarm->count);swarm->lane[j].pending.clear();
+                swarm->lane[j].ready=false;
                 std::cout<<"OK"<<std::endl;
             } else if(cmd=="WS") swarm->generate(in,&input);
-            else if(cmd=="WG") swarm->generate(in);
+            else if(state_test && cmd=="WG") swarm->generate(in);
             else if(cmd=="WL" && number(in,j) && end(in)) {
-                swarm->collapse(j,ram);args_saved=swarm->lane[j].args_saved;swarm.reset();
+                swarm->collapse(j,ram);
+                prompt_ready=swarm->lane[j].ready;
+                args_saved=swarm->lane[j].args_saved;
+                swarm.reset();
                 attempts=session.draft->attempts;accepted=session.draft->accepted;
                 std::cout<<"OK "<<session.tokens.size()<<std::endl;
             }
-            else if(cmd=="WD" && number(in,j) && end(in)) swarm->digest(j);
-            else if(cmd=="WQ" && end(in)) {swarm->restore();swarm.reset();std::cout<<"OK"<<std::endl;}
+            else if(state_test && cmd=="WD" && number(in,j) && end(in)) swarm->digest(j);
+            else if(state_test && cmd=="WQ" && end(in)) {swarm->restore();swarm.reset();std::cout<<"OK"<<std::endl;}
             else throw std::runtime_error("bad swarm command");
             continue;
         }

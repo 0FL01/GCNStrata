@@ -47,17 +47,12 @@ struct SwarmMtp {
         rows+=n;
     }
 
-    // Explicit C1 handoff replaces the resident prefix. Save lane zero with
-    // download first if it will be needed again. No uncommitted tail bytes.
+    // Explicit C1 handoff replaces the resident prefix.
+    // Its previous owner has already been offered to RAM.
     void upload(int tokens) {
         int n=coverage(tokens);
         if (n>rows) throw std::runtime_error("incomplete swarm MTP prefix");
         transfer(draft.mtp.dsa,0,n,true);
-    }
-    void download(int tokens) {
-        int n=coverage(tokens);
-        transfer(draft.mtp.dsa,0,n,false);
-        rows=n;
     }
 private:
     int coverage(int tokens) const {

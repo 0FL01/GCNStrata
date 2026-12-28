@@ -44,6 +44,12 @@ struct Swarm {
     } lane[3];
     Session& s;
     int count;
+    // Block-zero projection tags follow the active credential, including
+    // during PP. Only the S0 worker touches the owner within a decode round.
+    std::string memo_space;
+    void switch_memo(const std::string& space) {
+        if(space!=memo_space) { s.stages[0]->clear_tokens(); memo_space=space; }
+    }
     std::unique_ptr<SwarmFold> fold;
     static constexpr size_t K=dsa_detail::row_slots<true>, I=dsa_detail::index_stride;
     static constexpr size_t half=250000, capacity=2*half, extent=capacity*(K+I);
@@ -108,6 +114,7 @@ struct Swarm {
         s.split->anticipate=false;
         for (auto& t:s.stages) { t->select(); HIP_OK(hipDeviceSynchronize()); need(t->clean()); }
 
+        s.stages[0]->clear_tokens();
         lane[0].ids=s.tokens;
         lane[0].logits=s.scores;
         std::copy_n(s.previous,width,lane[0].hidden.data());
@@ -207,6 +214,7 @@ struct Swarm {
             ensure(j,l.pending.size());
         }
         install(j);swap_meta(j,ram);
+        switch_memo(begin?space:ram.space);
         s.anchors.clear();s.early_anchor=0;
         if(begin) {
             if(space!=ram.space) {ram.transition();ram.space=space;}
@@ -228,6 +236,7 @@ struct Swarm {
         if(l.ready || !(l.ids.size()%16384)) s.save();
         if(l.ready) {l.pending.clear();ram.completed=int(l.ids.size());}
         swap_meta(j,ram);install(0);
+        if(!j) l.space=ram.space;
         std::cout<<(l.ready?"OK ":"MORE ")<<(l.ready?l.reuse:l.ids.size())<<std::endl;
     }
     void collapse(int keep,RamCache& ram) {
@@ -260,6 +269,7 @@ struct Swarm {
     }
     void restore() {
         install(0);s.discard();
+        s.stages[0]->clear_tokens();
         s.committed().reset_copy_index();s.committed().lexical_window();
         s.split->ranked=s.split->current=s.split->partial=false;
         fold.reset();
@@ -293,7 +303,6 @@ struct Swarm {
             float dt;HIP_OK(hipEventElapsedTime(&dt,a,b));total+=dt*1000.;
         }
     };
-#include "../swarm_pair.hpp"
     void generate(std::istringstream& in,CommandInput* stream=nullptr) {
         struct Row {int j,pos,id; uint64_t next; bool last; double start[4]{},stop[4]{},finish=0;};
         std::vector<Row> work;
@@ -305,15 +314,14 @@ struct Swarm {
             need(number(in,n) && n>=0 && n<=4096 && (!n || !lane[j].ids.empty()) && lane[j].ids.size()+n<=size_t(s.ctx));
             ensure(j,lane[j].ids.size()+n);
             seeds[j].resize(n);
-            if(stream) {need(n<=32);if(n) need(number(in,seeds[j][0]));}
+            if(stream) {
+                need(n<=32);
+                if(n) need(lane[j].ready && lane[j].pending.empty() && number(in,seeds[j][0]));
+            }
             else for(auto& x:seeds[j]) need(number(in,x));
             longest=std::max(longest,n);
         }
         need(end(in) && longest);
-        if(!stream && count==2 && std::getenv("NEMO_D20_PAIR")) {
-            need(generate_pair(longest,seeds));
-            return;
-        }
         auto& pipe=*s.helix;
         need(!pipe.live && count<=Helix::slots);
         const auto started=Clock::now();
@@ -368,6 +376,7 @@ struct Swarm {
                         continue;
                     }
                     stage.select();l.bind(d);
+                    if(!d) switch_memo(l.space);
                     row.start[d]=us();
                     auto* events=pipe.landed[j];
                     if(d && pipe.gate[d]) HIP_OK(hipStreamWaitEvent(stage.stream,events[d-1],0));
