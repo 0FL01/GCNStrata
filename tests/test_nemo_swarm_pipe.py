@@ -18,6 +18,7 @@ class Pipe:
         self.proc = SimpleNamespace(kill=Mock())
         self.lock = threading.Lock()
         self.ops = []
+        self.engram_stats=Mock()
         self.rows = {}
         self.bad_fence = False
         self.splits = 0
@@ -111,6 +112,7 @@ class SwarmPipe(unittest.TestCase):
             for i in range(3):
                 release[i].set();fs[i].result(timeout=4)
         self.co.close()
+        self.e.engram_stats.assert_called_once()
         self.assertEqual(self.e.rows[0],[12]+list(range(300,336)))
         self.assertEqual(self.e._space, bytes([3])*32)
         self.assertEqual((self.e.ops.count('W'),self.e.ops.count('W3'),self.e.ops.count('WL')),(1,1,1))

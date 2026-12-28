@@ -225,6 +225,10 @@ class Coordinator:
                         active=[l for l in self.slot if l and l.alive]
                         if self.multi and len(active)<=1:
                             self._leave()
+                        elif not self.multi and self.slot[0] in leaving:
+                            # Zenith's T precedes completion of its last GPU
+                            # step. As on ordinary HTTP, fence before success.
+                            self.e.engram_stats()
                         with self.cv:
                             for l in leaving:
                                 if l in self.slot:
