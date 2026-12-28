@@ -31,6 +31,17 @@ int main(int argc,char** argv) try {
             early+=b->early_runs;
         }
         std::cerr<<"local step="<<local<<" front="<<early<<"\n";
+        if (nemo::nova()) {
+            nemo::Stage::SeamRuns n;
+            for (auto& stage:session.stages) {
+                n.tail+=stage->seam_runs.tail;
+                n.last+=stage->seam_runs.last;
+                n.engram+=stage->seam_runs.engram;
+                n.edge+=stage->seam_runs.edge;
+            }
+            using nemo::nova_sep;
+            std::cerr<<nemo::nova_label<<n.tail<<nova_sep<<n.last<<nova_sep<<n.engram<<nova_sep<<n.edge<<std::endl;
+        }
     }
     // Q answered: release ~15 GiB per GPU and the model mapping through process
     // exit (KFD reclaims them) instead of seconds of explicit frees. Lab timing

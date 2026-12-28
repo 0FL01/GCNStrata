@@ -1,5 +1,6 @@
 #pragma once
 // Included inside nemo, after logistic and update.
+#include "seam.hpp"
 
 __global__ void prepare_wide(float* read) {
     int i = threadIdx.x;
@@ -63,10 +64,20 @@ __global__ void wide_norm(const float* __restrict__ r, const float* __restrict__
 // Single-token decode: apply a deferred residual update (u, plus an optional
 // routed expert row added exactly as add_route does), then the next wide
 // norm(s), in one CTA. Same per-element operations as update + wide_norm.
+// scale (Lite sub-steps) and amplitude (Lite injection, u = adapter) only occur
+// on the tail with NEMO_D19_NOVA=1, where the next norm always consumes them.
 struct Pending {
     const float *u=nullptr, *routed=nullptr, *write=nullptr, *retain=nullptr;
+    const float *scale=nullptr, *amplitude=nullptr;
     explicit operator bool() const { return u; }
 };
+// Stage exit of a single row: write the updated residual straight to its edge.
+void flush_edge(float* edge, const float* r, Pending& p, hipStream_t s) {
+    if (!p || p.scale || p.amplitude) throw std::logic_error(seam_bad);
+    auto k = p.routed ? seam::update_edge<true> : seam::update_edge<false>;
+    k<<<width/256,256,0,s>>>(edge,r,p.u,p.routed,p.write,p.retain);
+    p=Pending{};
+}
 template<bool Dual, bool Route>
 __global__ void update_norm(float* __restrict__ r, const float* __restrict__ u, const float* __restrict__ routed,
                             const float* __restrict__ write, const float* __restrict__ retain,
@@ -131,6 +142,7 @@ __global__ void update_route(float* r, const float* u, const float* routed, cons
 }
 void flush(float* r, Pending& p, hipStream_t s) {
     if (!p) return;
+    if (p.scale || p.amplitude) throw std::logic_error(seam_bad);
     if (p.routed) update_route<<<12,256,0,s>>>(r,p.u,p.routed,p.write,p.retain);
     else update<<<dim3(12,1),256,0,s>>>(r,p.u,p.write,p.retain);
     p=Pending{};
@@ -144,6 +156,14 @@ void pending_norm(float* r, Pending& p, const float* read, const float* gain, fl
         if (ready) publish_kernel(wide_norm<true>,1,256,s,ready,r,read,gain,y,sc_read,sc_gain,shortcut);
         else if (dual) wide_norm<true><<<1,256,0,s>>>(r,read,gain,y,sc_read,sc_gain,shortcut);
         else wide_norm<false><<<1,256,0,s>>>(r,read,gain,y,nullptr,nullptr,nullptr);
+        return;
+    }
+    if (p.scale || p.amplitude) {
+        auto run=[&](auto edit) { seam::launch(edit,r,read,gain,y,sc_read,sc_gain,shortcut,s,ready); };
+        if (p.amplitude) run(seam::Inject{p.u,p.amplitude});
+        else if (p.routed) run(seam::Scaled<true>{p.u,p.routed,p.write,p.retain,p.scale});
+        else run(seam::Scaled<false>{p.u,nullptr,p.write,p.retain,p.scale});
+        p=Pending{};
         return;
     }
     auto k = dual ? (p.routed ? update_norm<true,true> : update_norm<true,false>)

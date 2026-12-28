@@ -155,7 +155,8 @@ struct Block {
     }
     // Single-token path with deferred residual updates: each update is folded
     // into the next norm of the same residual (possibly in the next block).
-    void step(float* r, int pos, hipStream_t s, Fork* fork, Pending& p) {
+    // scale: three factors per residual sub-step, only for the Lite tail.
+    void step(float* r, int pos, hipStream_t s, Fork* fork, Pending& p, const float* scale=nullptr) {
         if (mixer) {
             pending_norm(r,p,mixer->read,mixer->gain,x,moe?sc_read:nullptr,moe?sc_gain:nullptr,shortcut,s,
                          moe ? fork->ready : nullptr);
@@ -173,7 +174,8 @@ struct Block {
             else if (early) dsa->run_front(x,y,pos,*front,s);
             else dsa->run(x,y,pos,s);
             HIP_OK(hipGetLastError());
-            p={y,nullptr,mixer->write,mixer->retain};
+            p={y,nullptr,mixer->write,mixer->retain,scale};
+            if (scale) scale+=3;
         }
         if (ffn) {
             pending_norm(r,p,ffn->read,ffn->gain,x,nullptr,nullptr,nullptr,s);
@@ -181,11 +183,11 @@ struct Block {
             if (dense) dense->run(x,y,s);
             else { moe->finish(x,y,s,fork->done,false); routed=moe->routed; }
             HIP_OK(hipGetLastError());
-            p={y,routed,ffn->write,ffn->retain};
+            p={y,routed,ffn->write,ffn->retain,scale};
         }
     }
     void run(float* r, int pos, int n, hipStream_t s, Fork* fork, Pending* p=nullptr, const float* scale=nullptr) {
-        if (p && n==1) return step(r,pos,s,fork,*p);
+        if (p && n==1) return step(r,pos,s,fork,*p,scale);
         // The grouped route owns the entire ordinary stage scratch. GDP and
         // then the shared expert reuse a separate slab on the main stream.
         // Allow a full DSA scratch overlay only when reserved on this stream.

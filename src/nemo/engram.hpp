@@ -70,6 +70,9 @@ struct Lookup {
         hash(state,ids,n,rows);
         return read(rows,n,slot);
     }
+    // Exactly the tokens for which push() writes no rows. The state is the
+    // one before the token: a control ID below 1000 never has rows itself.
+    static bool mutes(const Context& state,int id) { return id<1000 || state.masked; }
     // A masked token has no rows. Its zero key cannot fire with the pinned
     // bias and threshold. Skip both projections without waiting on the GPU.
     void decode(float* r,Context& branch,int id,hipStream_t stream) {

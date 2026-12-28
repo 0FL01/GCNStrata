@@ -52,6 +52,9 @@ struct Stage {
     const bool fuse=!trace;
     Pending pending;
     Pending* fused() { return fuse ? &pending : nullptr; }
+    // Launch folds of NEMO_D19_NOVA=1. A stage has one writer at a time.
+    const bool seams=fuse && nova();
+    struct SeamRuns { size_t tail=0, last=0, engram=0, edge=0; } seam_runs;
     float *r, *hidden=nullptr, *logits=nullptr;
     float *scratch=nullptr;
     int* ids=nullptr;
@@ -290,8 +293,15 @@ struct Stage {
             b->run(rb,pos,1,stream,fork.get(),fused());
             if ((spec || attempt) && b->gdp) b->gdp->speculative=false;
         }
-        flush(rb,pending,stream);
-        if (last==int(blocks.size())) move_rows(output,rb,wide,hipMemcpyDeviceToHost,stream);
+        const bool leaves=last==int(blocks.size());
+        if (leaves && seams && pending) {
+            flush_edge(output,rb,pending,stream);
+            ++seam_runs.edge;
+        } else {
+            // A partial pass resumes from its slot, which must be complete.
+            flush(rb,pending,stream);
+            if (leaves) move_rows(output,rb,wide,hipMemcpyDeviceToHost,stream);
+        }
         HIP_OK(hipGetLastError());
         HIP_OK(landed ? hipEventRecord(landed,stream) : hipStreamSynchronize(stream));
     }
@@ -339,22 +349,39 @@ struct Stage {
             }
 #ifdef NEMO_HYPERLOOP_LITE
             if(tail && b->idx==Tail::first) {
-                flush(r,pending,s);
-                tail->run(blocks,r,pos,n,s,fork.get());
+                const bool deferred=seams && n==1;
+                if(deferred) ++seam_runs.tail;
+                else flush(r,pending,s);
+                tail->run(blocks,r,pos,n,s,fork.get(),deferred ? &pending : nullptr);
                 break;
             }
 #endif
             // Logical layer zero is GDP + standalone dense in the MC directory.
             if (graft && b->idx==2) {
-                flush(r,pending,s);
-                // On decode, hide the read behind the first two blocks.
-                if (single) graft->decode(r,*single,*tokens,s);
-                else graft->apply(r,rows,n,s);
+                if (seams && single && graft->mutes(*single,*tokens)) {
+                    // Count it as decode() does. Its lookup changes nothing,
+                    // so the update of B1 can wait for the norm of B2.
+                    ++graft->skipped;
+                    ++seam_runs.engram;
+                } else {
+                    flush(r,pending,s);
+                    // On decode, hide the read behind the first two blocks.
+                    if (single) graft->decode(r,*single,*tokens,s);
+                    else graft->apply(r,rows,n,s);
+                }
             }
             b->run(r,pos,n,s,fork.get(),n==1 ? fused() : nullptr);
         }
-        flush(r,pending,s);
-        if (device!=3) move_rows(output,r,size_t(n)*wide,hipMemcpyDeviceToHost,s);
+        const bool deferred=seams && n==1 && pending;
+        if (!deferred) flush(r,pending,s);
+        if (deferred && device!=3) {
+            flush_edge(output,r,pending,s);
+            ++seam_runs.edge;
+        } else if (deferred) {
+            pending_norm(r,pending,read,gain,hidden,nullptr,nullptr,nullptr,s);
+            if (output) move_rows(output,hidden,width,hipMemcpyDeviceToHost,s);
+            ++seam_runs.last;
+        } else if (device!=3) move_rows(output,r,size_t(n)*wide,hipMemcpyDeviceToHost,s);
         else {
             if (output) {
                 wide_input(r,read,gain,hidden,s,n);

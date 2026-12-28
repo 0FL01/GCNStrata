@@ -51,14 +51,27 @@ struct Tail {
         HIP_OK(hipMemcpy(scales,nemo_loop_data+368+wide*sizeof(float),8*3*sizeof(float),hipMemcpyHostToDevice));
         HIP_OK(hipMemcpy(predictor,nemo_loop_data+bridge,count*sizeof(float),hipMemcpyHostToDevice));
     }
-    void run(std::vector<std::unique_ptr<Block>>& blocks,float* r,int pos,int n,hipStream_t s,Fork* fork) {
-        hyperloop::amplitude<<<3*n,256,0,s>>>(r,predictor,scores);
-        hyperloop::inject<<<dim3(wide/256,n),256,0,s>>>(r,predictor,scores);
-        // Explicit scaled residual before each subsequent norm, even on single rows.
+    // With p (single row, NEMO_D19_NOVA=1) the update of B37 is still pending
+    // on entry, and the last scaled one is left in p for the final norm.
+    void run(std::vector<std::unique_ptr<Block>>& blocks,float* r,int pos,int n,hipStream_t s,Fork* fork,
+             Pending* p=nullptr) {
+        if(p) {
+            if(n!=1 || !*p || p->scale || p->amplitude) throw std::logic_error(seam_bad);
+            auto k=p->routed ? seam::update_amplitude<true> : seam::update_amplitude<false>;
+            k<<<3,256,0,s>>>(r,p->u,p->routed,p->write,p->retain,predictor,scores);
+            *p=Pending{};
+            p->u=predictor;
+            p->amplitude=scores;
+        } else {
+            hyperloop::amplitude<<<3*n,256,0,s>>>(r,predictor,scores);
+            hyperloop::inject<<<dim3(wide/256,n),256,0,s>>>(r,predictor,scores);
+        }
+        // Explicit scaled residual before each subsequent norm: a launch of
+        // its own without p, part of that norm with it.
         int sub=0;
         for(int i=first-architecture::cuts[3];i<int(blocks.size());++i) {
             auto& b=*blocks[i];
-            b.run(r,pos,n,s,fork,nullptr,scales+3*sub);
+            b.run(r,pos,n,s,fork,p,scales+3*sub);
             sub+=int(bool(b.mixer))+int(bool(b.ffn));
         }
         HIP_OK(hipGetLastError());
