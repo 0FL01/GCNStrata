@@ -168,7 +168,8 @@ void mx_batch_pair(const MxBank& up, const MxBank& down, BatchScratch& b, int n,
     const int count = n*picks;
     pack<latent/32><<<n*latent/64, 64, 0, s>>>(b.z, b.packed);
     HIP_OK(hipGetLastError());
-    const int glimit = group_bound(count);
+    // Each descriptor owns at least one pick, even on a short final panel.
+    const int glimit = std::min(count, group_bound(count));
     mx_group_tiles<<<1, experts, 0, s>>>(b.ids, b.group_order, b.group_tiles, b.group_counts, count, glimit);
     HIP_OK(hipGetLastError());
     if (up.raw) bulk_up<<<dim3(hidden/32, glimit), 128, 0, s>>>(

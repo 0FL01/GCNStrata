@@ -99,14 +99,14 @@ struct Run {
         const MxBank& u = mode == 2 ? up.planes : up.flat;
         const MxBank& d = mode ? down.planes : down.flat;
         const int* src = ids + size_t(set%sets)*cap*picks;
-        if (n < 64) return project_pair(u, d, src, b->z, b->packed, b->h, b->rows, n, nullptr);
+        if (!grouped(n, u.raw != nullptr)) return project_pair(u, d, src, b->z, b->packed, b->h, b->rows, n, nullptr);
         HIP_OK(hipMemcpyAsync(b->ids, src, n*picks*sizeof(int), hipMemcpyDeviceToDevice, nullptr));
         mx_batch_pair(u, d, *b, n, nullptr);
     }
 };
 
 void bits(const Run& run) {
-    for (int n : {1, 2, 3, 7, 63, 64, 65, 130, 255, 256}) {
+    for (int n : {1, 2, 3, 7, 31, 32, 48, 63, 64, 65, 130, 255, 256}) {
         std::vector<float> want, got;
         for (int mode = 0; mode < 3; ++mode) {
             HIP_OK(hipMemset(run.b->h, 0xff, sizeof(run.b->h)));
@@ -128,7 +128,7 @@ void bits(const Run& run) {
             }
         }
     }
-    std::puts("projections bitwise equal: modes 1,2 vs raw, n=1,2,3,7,63,64,65,130,255,256");
+    std::puts("projections bitwise equal: modes 1,2 vs raw, n=1,2,3,7,31,32,48,63,64,65,130,255,256");
 }
 
 void cost(const Run& run) {

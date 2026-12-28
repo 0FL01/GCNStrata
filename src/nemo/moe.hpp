@@ -4,6 +4,7 @@
 namespace moe_detail {
 constexpr int embed = 3072, dense = 12288, latent = 768, hidden = 4096;
 constexpr int experts = 512, picks = 10, batch_capacity = tile_rows;
+inline bool grouped(int n, bool planes) { return n>=64 || (planes && n>=32); }
 
 __device__ __forceinline__ float sum_wave(float v) {
 #pragma unroll
@@ -640,7 +641,7 @@ struct MoE {
         select_experts<<<n, 64, 0, s>>>(b.logits, bias, b.ids, b.weights);
         HIP_OK(hipGetLastError());
         q8_batch(compress, normalized_shortcut, b.z, embed, latent, n, s);
-        if (n >= 64) mx_batch_pair(up, down, b, n, s);
+        if (grouped(n, up.raw != nullptr)) mx_batch_pair(up, down, b, n, s);
         else project_pair(up, down, b.ids, b.z, b.packed, b.h, b.rows, n, s);
         mix_norm<<<n, 256, 0, s>>>(b.rows, b.weights, norm, b.z);
         HIP_OK(hipGetLastError());
