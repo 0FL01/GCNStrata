@@ -42,8 +42,10 @@ template<class S> struct StateLayout {
     template<class F> void mtp(F f) const {
         for(Span h:s.draft->layer.caches) f(Rows{h,1});
     }
+    // Everything GPU d owns: one visit, or two under NEMO_D19_BURST.
     template<class F> void rows(int d,F f) const {
-        for(auto& b:s.stages[d]->blocks) target(b->l,f);
+        for(size_t i=d;i<std::size(s.stages);i+=4)
+            for(auto& b:s.stages[i]->blocks) target(b->l,f);
         if(!d && s.draft) mtp(f);
     }
 

@@ -59,7 +59,7 @@ struct SplitHead {
     unit_draw::Tile* unit=nullptr;
     bool anticipate=false, current=false;
     long direct=0, fallback=0;
-    SplitHead(Model& model, std::array<std::unique_ptr<Stage>,4>& stages, bool overlap, bool duplex=false) {
+    SplitHead(Model& model, StageList& stages, bool overlap, bool duplex=false) {
         constexpr size_t bytes=size_t(rows)*width/32*sizeof(QBlock);
         if (model.bytes("output.weight")!=4*bytes) throw std::runtime_error("invalid head");
         auto* raw=static_cast<const unsigned char*>(model.data("output.weight"));
@@ -426,7 +426,7 @@ struct DraftHead {
     // `target` (the SplitHead) already holds every full quarter on its own GPU
     // with the identical repack; share those immutable weights (separate
     // streams, inputs, scores and picks) instead of a second 204 MiB copy.
-    DraftHead(Model& model, std::array<std::unique_ptr<Stage>,4>& stages, const SplitHead* target) {
+    DraftHead(Model& model, StageList& stages, const SplitHead* target) {
         if (!target) throw std::runtime_error("missing split head");
         constexpr size_t row=width/32*sizeof(QBlock);
         if (model.bytes("output.weight")!=size_t(vocab)*row) throw std::runtime_error("invalid head");

@@ -43,6 +43,14 @@ inline void Session::resolve(int pos, bool hit, bool recover, bool hold) {
 inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const std::function<bool()>* confirm) {
     helix_land(); // no-op unless Helix owns the stages
     if (!pipe3) { forward(&id,1); return true; } // target oracle or unsplit tracer
+    // The Pipe3 schedule belongs to the contiguous cuts. Outside Helix, burst
+    // verifies one token at a time: the same target kernels, no proposal.
+    if (burst_mode()) {
+        if (confirm) throw std::logic_error(nemo_burst_order);
+        discard_proposals();
+        forward(&id,1);
+        return true;
+    }
     const int pos=int(tokens.size());
     // Only the verified ID and its direct child can enter stage 1 here.
     // Even on a sibling win the rejected primary is not the child's parent.

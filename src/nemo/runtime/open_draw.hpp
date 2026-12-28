@@ -37,7 +37,7 @@ int Session::decode_open(int id,uint64_t seed,Reply reply) {
     const bool masked=forked && defer && stages[0]->graft && committed_suffix().masked;
     const bool refill=masked && hit && id>=1000 && !draft_head->foreign && draft_head->inlex[id]
                       && pos+3<ctx && pos+1<long_gate;
-    const bool ready=baton.on && pos+2<ctx && (forked ? (hit ? refill : masked) :
+    const bool ready=!burst_mode() && baton.on && pos+2<ctx && (forked ? (hit ? refill : masked) :
         sibling<0 && (hit ? tentative2>=0 : !stages[0]->graft || committed_suffix().masked));
     if (ready) {
         const std::function<bool()> confirm=[&] {
@@ -153,14 +153,14 @@ int Session::helix_open(int id,uint64_t seed,Reply reply,bool drawn) {
     // Queue the head on this lane instead of the single Pipe3 row. The baton
     // belongs to this thread, and no other lane uses the slot of current.
     const int slot=h.current->slot;
-    const float* hidden=h.edge(slot,3);
+    const float* hidden=h.edge(slot,h.S-1);
     int winner=-1;
     {
         struct Lend {
             hipEvent_t &a,&b;
             Lend(hipEvent_t& x,hipEvent_t& y): a(x),b(y) { std::swap(a,b); }
             ~Lend() { std::swap(a,b); }
-        } lend(baton.landed[3],h.landed[slot][3]);
+        } lend(baton.landed[3],h.landed[slot][h.S-1]);
         winner=cold->project(hidden,reinterpret_cast<top_detail::Best*>(cdf_host),baton);
         baton.settle(3);
     }

@@ -1,5 +1,6 @@
 #pragma once
 #include <functional>
+#include "burst.hpp"
 #include "block.hpp"
 #include "depth.hpp"
 #include "first.hpp"
@@ -43,10 +44,17 @@ struct Stage {
 #endif
     VisualRows visual;
     int device;
+    const int lo, hi;          // blocks [lo,hi)
+    const bool opens, closes;  // embeds the IDs / owns the head input
+    // Two visits of one GPU share its streams, fork and block scratch. All
+    // scratch dies inside a block, so whole blocks may interleave in issue
+    // order. Residuals and deferred updates stay private to the visit.
+    std::mutex issue;
+    std::mutex* turnstile=nullptr;
     q8i::BatchStream batch_stream;
     hipStream_t stream{};
     Layer global;
-    std::unique_ptr<Fork> fork;
+    std::shared_ptr<Fork> fork;
     std::unique_ptr<engram::Lookup> graft;
     std::vector<std::unique_ptr<Block>> blocks;
     // Deferred single-token residual update (fused into the next norm).
@@ -138,17 +146,23 @@ struct Stage {
         ++(hit ? memo->hits : memo->fills);
         pending={b.y,nullptr,m.write,m.retain};
     }
-    Stage(Model& m, int d, int ctx): device(d), global(m,"",ctx) {
+    Stage(Model& m, int d, int ctx): Stage(m,Visit{d,cuts[d],cuts[d+1]},ctx) {}
+    // host: the first visit of this GPU. It outlives every later one.
+    Stage(Model& m, const Visit& v, int ctx, Stage* host=nullptr):
+        device(v.device), lo(v.first), hi(v.last), opens(!v.first), closes(v.last==cuts.back()), global(m,"",ctx) {
         select();
         hipDeviceProp_t prop{};
-        HIP_OK(hipGetDeviceProperties(&prop,d));
+        HIP_OK(hipGetDeviceProperties(&prop,device));
         if (std::string(prop.gcnArchName).substr(0,6)!="gfx906") throw std::runtime_error("expected gfx906");
-        stream=batch_stream.open();
-        fork=std::make_unique<Fork>(global);
+        // Every visit has its own residual row, mixer/FFN rows and blocks.
+        // A later visit borrows what only one block at a time can use.
+        if (host) turnstile=host->turnstile=&host->issue;
+        stream=host ? host->stream : batch_stream.open();
+        fork=host ? host->fork : std::make_shared<Fork>(global);
         r=global.alloc(tile_rows*wide);
-        global.scratch=scratch=global.alloc(scratch_words);
+        global.scratch=scratch=host ? host->scratch : global.alloc(scratch_words);
         auto* buf=global.alloc(tile_rows*wide);
-        if (!d) {
+        if (opens) {
             load_embedding(m);
             if (auto root=std::getenv("NEMO_ENGRAM")) {
                 if (!mi50_plan() || !*root) throw std::runtime_error("Engram requires mi50 and a bundle");
@@ -156,8 +170,8 @@ struct Stage {
                 if (fuse) memo=std::make_unique<TokenCache>(global);
             }
         }
-        for (int i=cuts[d]; i<cuts[d+1]; ++i) blocks.push_back(std::make_unique<Block>(m,i,ctx,scratch,buf));
-        if (d==3) {
+        for (int i=lo; i<hi; ++i) blocks.push_back(std::make_unique<Block>(m,i,ctx,scratch,buf));
+        if (closes) {
 #ifdef NEMO_HYPERLOOP_LITE
             if(!std::getenv("NEMO_ENGRAM") || !mi50_plan() || trace)
                 throw std::runtime_error("Hyperloop requires MI50 Engram");
@@ -170,7 +184,7 @@ struct Stage {
         HIP_OK(hipDeviceSynchronize());
         size_t free, total;
         HIP_OK(hipMemGetInfo(&free,&total));
-        std::cerr<<"gpu="<<d<<" blocks=["<<cuts[d]<<","<<cuts[d+1]<<") free_mib="<<(free>>20)<<'\n';
+        std::cerr<<"gpu="<<device<<" blocks=["<<lo<<","<<hi<<") free_mib="<<(free>>20)<<'\n';
     }
     void select() { HIP_OK(hipSetDevice(device)); }
     ~Stage() {
@@ -336,18 +350,21 @@ struct Stage {
              const unsigned char* rows=nullptr, engram::Context* single=nullptr, hipEvent_t landed=nullptr,
              const std::function<bool(int)>* pace=nullptr) {
         auto s=stream;
-        if (!device) {
+        if (opens) {
             embed(tokens,n);
             visual.overlay(r,pos,n,3,s);
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"embed",-1,r+t*wide,wide,s);
         } else move_rows(r,input,size_t(n)*wide,hipMemcpyHostToDevice,s);
         if(direction) thinking=adapt(tokens,pos,n,thinking);
         else for (auto& b : blocks) {
-            if (pace && !(*pace)(b->idx-cuts[device])) {
+            if (pace && !(*pace)(b->idx-lo)) {
                 pending=Pending();
                 HIP_OK(hipGetLastError());
                 return -1;
             }
+            // Covers the graft and the tail too. Released per block.
+            std::unique_lock<std::mutex> whole;
+            if (turnstile) whole=std::unique_lock<std::mutex>(*turnstile);
             // embed() still validates the ID and supplies the residual on hits.
             // Never seed from batched prefill or a visual replacement.
             if (memo && !b->idx && n==1 && !visual.rows.count(pos)) {
@@ -371,7 +388,7 @@ struct Stage {
             b->run(r,pos,n,s,fork.get(),n==1 ? fused() : nullptr);
         }
         flush(r,pending,s);
-        if (device!=3) move_rows(output,r,size_t(n)*wide,hipMemcpyDeviceToHost,s);
+        if (!closes) move_rows(output,r,size_t(n)*wide,hipMemcpyDeviceToHost,s);
         else {
             if (output) {
                 wide_input(r,read,gain,hidden,s,n);
@@ -390,6 +407,22 @@ struct Stage {
         HIP_OK(landed ? hipEventRecord(landed,s) : hipStreamSynchronize(s));
         return thinking;
     }
+};
+
+// Visits in logical block order. [0..3] are the first visit of that GPU, the
+// owner of its streams and shared pools; back() feeds the head. Later visits
+// borrow from earlier ones: destroy in reverse, as an array would.
+struct StageList {
+    std::vector<std::unique_ptr<Stage>> all;
+    StageList(): all(visits().size()) {}
+    StageList(const StageList&)=delete;
+    ~StageList() { while (!all.empty()) all.pop_back(); }
+    int size() const { return int(all.size()); }
+    std::unique_ptr<Stage>& operator[](size_t i) { return all.at(i); }
+    const std::unique_ptr<Stage>& operator[](size_t i) const { return all.at(i); }
+    std::unique_ptr<Stage>& back() { return all.back(); }
+    auto begin() { return all.begin(); }
+    auto end() { return all.end(); }
 };
 
 } // namespace nemo

@@ -5,7 +5,7 @@ inline void Session::forward(const int* ids, int count, int following) {
     static const bool stage_stats=std::getenv("NEMO_STAGE_STATS");
     const int resume=std::exchange(lead,0);
     const bool can_lead=pipe3 && stages[0]->graft && !trace && profile==Profile::Off &&
-                        chunk==8192 && micro==tile_rows;
+                        chunk==8192 && micro==tile_rows && stages.size()==4;
     // Reuse the producer's tile geometry on C. In particular, a suffix
     // shorter than four tiles can arrive with S0 entirely finished.
     const int step=resume ? resume : tile_step(count);
@@ -25,7 +25,7 @@ inline void Session::forward(const int* ids, int count, int following) {
     }
     auto carried=[](int d,int width,int rows){return d<3 ? std::min(rows,(3-d)*width) : 0;};
     using Clock=std::chrono::steady_clock;
-    std::array<double,5> busy{};
+    std::vector<double> busy(stages.size()+1);
     auto start=stage_stats ? Clock::now() : Clock::time_point{};
     int base=int(tokens.size());
     const int parent=think_phase();
@@ -43,7 +43,12 @@ inline void Session::forward(const int* ids, int count, int following) {
         for (int d=0;d<3;++d) stages[d]->commit_oldest();
         ++lead_used;
     }
-    int done[4]={carried(0,resume,count),carried(1,resume,count),carried(2,resume,count),0};
+    // Under burst a GPU serves two workers. Batched passes own the scratch
+    // they share and fence the stream, so take the card for a whole tile.
+    const int S=stages.size();
+    std::array<std::mutex,4> cards;
+    std::vector<int> done(S);
+    for (int d=0;d<S;++d) done[d]=carried(d,resume,count);
     const bool overlap=pipe3 && count>step;
     auto append=[&](int i, int n) {
         if (!i && !base) { ++i; --n; }
@@ -53,7 +58,7 @@ inline void Session::forward(const int* ids, int count, int following) {
     auto worker=[&](int d) {
         try {
             int thinking=parent;
-            if (d<4) stages[d]->select();
+            if (d<S) stages[d]->select();
             auto* graft=d==0?stages[0]->graft.get():nullptr;
             auto suffix=graft?committed_suffix():engram::Context{};
             const int begin=carried(d,resume,count);
@@ -96,7 +101,7 @@ inline void Session::forward(const int* ids, int count, int following) {
                 // The hidden[t-1] handoff is already pinned and complete once
                 // stage 3 publishes done. This consumer runs on the draft GPU.
                 const auto begun=stage_stats ? Clock::now() : Clock::time_point{};
-                if (d==4) {
+                if (d==S) {
                     append(i,n);
                     if (stage_stats) busy[d]+=std::chrono::duration<double>(Clock::now()-begun).count();
                     continue;
@@ -109,7 +114,11 @@ inline void Session::forward(const int* ids, int count, int following) {
                     rows=i!=begin?ahead.get():load(i);
                     if (i+n<limit) ahead=std::async(std::launch::async,load,i+n);
                 }
-                thinking=stage.step(ids+i,base+i,n,d?edge(d-1):nullptr,d==3?(draft?previous+(i+1)*width:nullptr):edge(d),i+n==count,thinking,rows);
+                {
+                    std::unique_lock<std::mutex> card;
+                    if (S>4) card=std::unique_lock<std::mutex>(cards[stage.device]);
+                    thinking=stage.step(ids+i,base+i,n,d?edge(d-1):nullptr,d==S-1?(draft?previous+(i+1)*width:nullptr):edge(d),i+n==count,thinking,rows);
+                }
                 if (i>=count && i+n==limit) stage.end_lead();
                 if (stage_stats) busy[d]+=std::chrono::duration<double>(Clock::now()-begun).count();
                 if (count>step) {
@@ -123,13 +132,13 @@ inline void Session::forward(const int* ids, int count, int following) {
         }
     };
     if (count<=step) {
-        for (int d=0;d<4 && !failure;++d) worker(d);
+        for (int d=0;d<S && !failure;++d) worker(d);
     } else {
-        std::array<std::thread,4> workers;
+        std::vector<std::thread> workers(S);
         try {
-            for (int d=0;d<3;++d) workers[d]=std::thread(worker,d);
-            if (overlap) workers[3]=std::thread(worker,4);
-            worker(3);
+            for (int d=0;d<S-1;++d) workers[d]=std::thread(worker,d);
+            if (overlap) workers[S-1]=std::thread(worker,S);
+            worker(S-1);
         } catch (...) {
             { std::lock_guard<std::mutex> g(lock); failure=std::current_exception(); }
             changed.notify_all();

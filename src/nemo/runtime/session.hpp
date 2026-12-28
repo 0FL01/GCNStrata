@@ -63,7 +63,7 @@ struct Session : CommittedState, SpeculativeSlots {
         stages[1]->configure_depth(delta.data(),t2);
     }
     int ctx;
-    std::array<std::unique_ptr<Stage>,4> stages;
+    StageList stages; // one visit per GPU, two under NEMO_D19_BURST
     int chunk=8192, micro=tile_rows;
     double* cdf_host=nullptr;
     std::unique_ptr<SplitHead> split;
@@ -112,6 +112,12 @@ struct Session : CommittedState, SpeculativeSlots {
         int n=0;
         HIP_OK(hipGetDeviceCount(&n));
         if (n!=4) throw std::runtime_error("expected four visible GPUs");
+        // One loader per GPU. A second visit borrows the first one's streams.
+        const auto plan=visits();
+        auto load=[&](int d) {
+            for (size_t i=d;i<plan.size();i+=4)
+                stages[i]=std::make_unique<Stage>(m,plan[i],ctx,i<4 ? nullptr : stages[i-4].get());
+        };
         // TB: NEMO_PAR_LOAD=1 builds the four stages concurrently (one host
         // thread per GPU: independent PCIe links, per-thread device context).
         // Weights and their device layout are identical to the serial path.
@@ -119,31 +125,34 @@ struct Session : CommittedState, SpeculativeSlots {
             std::array<std::exception_ptr,4> err{};
             std::vector<std::thread> threads;
             for (int d=0; d<4; ++d) threads.emplace_back([&,d] {
-                try { stages[d]=std::make_unique<Stage>(m,d,ctx); } catch (...) { err[d]=std::current_exception(); }
+                try { load(d); } catch (...) { err[d]=std::current_exception(); }
             });
             for (auto& t:threads) t.join();
             for (auto& e:err) if (e) std::rethrow_exception(e);
-        } else for (int d=0; d<4; ++d) stages[d]=std::make_unique<Stage>(m,d,ctx);
+        } else for (int d=0; d<4; ++d) load(d);
         if (stages[0]->tile && std::getenv("NEMO_CHAIN_TIMES"))
             std::cerr<<"d13 embed=1 target_bytes="<<tile_rows*Stage::row_bytes<<"\n";
         // Filtered English generation can overlap the exact cold projection
         // only with reversible steps on a masked Engram path.
         const bool overlap=pipe3 && mi50_plan() && stages[0]->graft;
         const bool spiral=overlap && split_head && use_mtp && profile==Profile::Off;
+        // Pipe3 is tied to the contiguous cuts. Burst runs Helix or the plain
+        // serial chain, never a draw which Helix has to hand over in flight.
+        if (burst_mode() && !spiral) throw std::runtime_error(nemo_burst_path);
         if (split_head) split=std::make_unique<SplitHead>(m,stages,overlap,spiral);
         // The draft borrows immutable target planes; Q1 and Q2 also have restart replicas.
         if (split && use_mtp) draft_head=std::make_unique<DraftHead>(m,stages,split.get());
         if (use_mtp) {
             auto& owner=*stages[0];
             owner.select();
-            draft=std::make_unique<Lookahead>(m,ctx,owner,*stages[3],draft_head.get());
+            draft=std::make_unique<Lookahead>(m,ctx,owner,*stages.back(),draft_head.get());
             // Unsplit Lookahead construction finishes on device 3.
             owner.select();
             if (!trace) draft->mtp.work=draft->layer.alloc(tile_rows*3*width);
         }
         if (spiral && !(overlap && split && draft_head && profile==Profile::Off)) throw std::runtime_error(helix_bad_path);
         // A provisional restart needs a spare stage-0 bank beside B and C.
-        if (pipe3) for (int d=0;d<3+int(spiral);++d)
+        if (pipe3) for (int d=0;d<stages.size()-1+int(spiral);++d)
             stages[d]->ring_init(spiral ? Helix::banks(d) : !d && overlap ? 4 : 3);
         if (pipe3 && mi50_plan()) {
             std::array<Baton::Streams,4> streams;
@@ -162,16 +171,17 @@ struct Session : CommittedState, SpeculativeSlots {
         }
         if(profile!=Profile::Off) configure_depth(m.think);
         if (!split) {
-            stages[3]->select();
-            top_buffer=static_cast<top_detail::Best*>(stages[3]->global.reserve(topk_detail::scratch_bytes(vocab)));
+            stages.back()->select();
+            top_buffer=static_cast<top_detail::Best*>(stages.back()->global.reserve(topk_detail::scratch_bytes(vocab)));
         }
         batch=std::max(pipe3 ? 3 : 2,chunk); // slot_edge uses position % 3
-        const size_t words=3*batch*wide+(draft?(batch+1)*width:(state_test?width:0));
+        const size_t edges=size_t(stages.size()-1)*batch*wide;
+        const size_t words=edges+(draft?(batch+1)*width:(state_test?width:0));
         constexpr size_t extra=topk_detail::host_bytes;
         static_assert(topk_detail::host_bytes>=cdf_detail::host_bytes);
         HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),words*4+extra,hipHostMallocPortable));
         cdf_host=reinterpret_cast<double*>(pinned+words);
-        if (draft || state_test) previous=pinned+3*batch*wide;
+        if (draft || state_test) previous=pinned+edges;
     }
     ~Session() {
         // Unwinding a failed draw can bypass stop(). Worker counters are
@@ -274,7 +284,7 @@ struct Session : CommittedState, SpeculativeSlots {
     size_t lead_issues=0, lead_used=0, lead_drop=0;
     std::array<int,3*tile_rows> predicted;
     void discard_proposals() {
-        if (pipe3) for (int d=0;d<3;++d) stages[d]->flush_spec();
+        if (pipe3) for (int d=0;d+1<stages.size();++d) stages[d]->flush_spec();
         reset_proposal();
     }
     void discard(bool same_history=false) {
@@ -293,20 +303,20 @@ struct Session : CommittedState, SpeculativeSlots {
 #include "../state/committed.hpp"
     void materialize() {
         whole();
-        stages[3]->select();
+        stages.back()->select();
         if (split) split->gather(scores.data());
-        else HIP_OK(hipMemcpy(scores.data(),stages[3]->logits,vocab*4,hipMemcpyDeviceToHost));
+        else HIP_OK(hipMemcpy(scores.data(),stages.back()->logits,vocab*4,hipMemcpyDeviceToHost));
         for (float f:scores) if (!std::isfinite(f)) throw std::runtime_error("nonfinite logits");
         device_winner=-1;
     }
     void commit(const int* ids, int count, int projected=-1, int step=1) {
-        stages[3]->select();
+        stages.back()->select();
         if (draft) std::copy_n(previous+count*width,width,previous);
-        else if (state_test) HIP_OK(hipMemcpy(previous,stages[3]->hidden+((count-1)%step)*width,
+        else if (state_test) HIP_OK(hipMemcpy(previous,stages.back()->hidden+((count-1)%step)*width,
                                                width*4,hipMemcpyDeviceToHost));
         if (projected>=0) device_winner=projected;
-        else if (split) device_winner=split->project(stages[3]->hidden+((count-1)%step)*width,stages[3]->stream);
-        else if (top_buffer) device_winner=top_detail::argmax(stages[3]->logits,top_buffer,stages[3]->stream);
+        else if (split) device_winner=split->project(stages.back()->hidden+((count-1)%step)*width,stages.back()->stream);
+        else if (top_buffer) device_winner=top_detail::argmax(stages.back()->logits,top_buffer,stages.back()->stream);
         else materialize();
         tokens.insert(tokens.end(),ids,ids+count);
         if (draft_head) draft_head->note(ids,count);
@@ -424,7 +434,7 @@ struct Session : CommittedState, SpeculativeSlots {
             // projection, including the shared draft/target SplitHead buffers.
             if (topk_detail::supported(temp,p,k,min_p)) {
                 auto* host=reinterpret_cast<top_detail::Best*>(cdf_host);
-                auto& tail=*stages[3];
+                auto& tail=*stages.back();
                 const cdf_detail::Shard shard{tail.device,tail.stream,tail.logits,top_buffer};
                 int id=split ? topk_detail::sample(split->shards(),host,scores,temp,p,k,seed,min_p,ready)
                              : topk_detail::sample(std::array{shard},host,scores,temp,p,k,seed,min_p);
@@ -439,7 +449,7 @@ struct Session : CommittedState, SpeculativeSlots {
                 }
                 if (split) id=split->sample_full(device_winner,cdf_host,temp,seed);
                 else {
-                    auto& tail=*stages[3];
+                    auto& tail=*stages.back();
                     const cdf_detail::Shard shard{tail.device,tail.stream,tail.logits,top_buffer};
                     id=cdf_detail::sample(std::array{shard},0,cdf_host,temp,seed);
                 }
