@@ -337,6 +337,7 @@ struct Swarm {
         }
         need(end(in) && longest);
         if (duo(longest,seeds,stream)) return;
+        if(!stream) for(auto& stage:s.stages) stage->cost_arm();
         auto& pipe=*s.helix;
         need(!pipe.live && count<=Helix::slots);
         // WS only: the current token has already been drawn exactly. Like C1
@@ -466,9 +467,11 @@ struct Swarm {
         if(error) {
             // A failed append can leave a producer or a gated consumer in flight.
             for(auto& stage:s.stages) {stage->select();HIP_OK(hipDeviceSynchronize());}
+            if(!stream) for(auto& stage:s.stages) stage->cost_disarm();
             std::rethrow_exception(error);
         }
         double elapsed=us();
+        if(!stream) for(auto& stage:s.stages) stage->cost_report();
         if(std::getenv("NEMO_STAGE_STATS"))
             std::cerr<<"round "<<count<<' '<<bool(stream)<<' '<<work.size()<<' '<<elapsed<<' '<<project_us<<' '<<reply_us<<' '<<sample_us<<" prearm="<<early<<'\n';
         if(!stream) {

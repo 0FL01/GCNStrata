@@ -47,6 +47,10 @@ struct Stage {
     hipStream_t stream{};
     Layer global;
     std::unique_ptr<Fork> fork;
+    d21::Cost cost;
+    void cost_arm() { cost.arm(device); }
+    void cost_report() { cost.report(device); }
+    void cost_disarm() { if (cost.samples) { d21::OnDevice selected(device); cost.samples.reset(); } }
     std::unique_ptr<engram::Lookup> graft;
     std::vector<std::unique_ptr<Block>> blocks;
     // Deferred single-token residual update (fused into the next norm).
@@ -122,7 +126,8 @@ struct Stage {
     };
     std::unique_ptr<TokenCache> memo;
     void clear_tokens() { if (memo) memo->tags.clear(); }
-    void first_row(int id) {
+    void first_row(int id, d21::Sample* t=nullptr) {
+        if (t) t->mark(d21::Sample::block,stream);
         static_assert(architecture::graph.blocks[0].mixer==architecture::Mixer::GDP && !architecture::graph.blocks[0].moe);
         if (pending) throw std::logic_error("pending update before block zero");
         auto& b=*blocks.front(); auto& m=*b.mixer;
@@ -132,11 +137,14 @@ struct Stage {
             tags.evict(id);
             pending_norm(r,pending,m.read,m.gain,b.x,nullptr,nullptr,nullptr,stream);
         }
-        b.gdp->token(b.x,b.y,stream,memo->bank+size_t(tags.index(id))*gdp_detail::token_words,hit);
+        if (t && !hit) t->mark(d21::Sample::mix,stream);
+        b.gdp->token(b.x,b.y,stream,memo->bank+size_t(tags.index(id))*gdp_detail::token_words,hit,t);
+        if (t) t->mark(d21::Sample::mixed,stream);
         HIP_OK(hipGetLastError());
         if (!hit) tags.publish(id); // ordered before any reuse by the same stream
         ++(hit ? memo->hits : memo->fills);
         pending={b.y,nullptr,m.write,m.retain};
+        if (t) t->mark(d21::Sample::end,stream);
     }
     Stage(Model& m, int d, int ctx): device(d), global(m,"",ctx) {
         select();
@@ -336,6 +344,9 @@ struct Stage {
              const unsigned char* rows=nullptr, engram::Context* single=nullptr, hipEvent_t landed=nullptr,
              const std::function<bool(int)>* pace=nullptr) {
         auto s=stream;
+        auto* sample=n==1 ? cost.begin(device,s) : nullptr;
+        struct Reset { Fork& f; ~Reset() { f.sample=nullptr; } } reset{*fork};
+        fork->sample=sample;
         if (!device) {
             embed(tokens,n);
             visual.overlay(r,pos,n,3,s);
@@ -351,7 +362,7 @@ struct Stage {
             // embed() still validates the ID and supplies the residual on hits.
             // Never seed from batched prefill or a visual replacement.
             if (memo && !b->idx && n==1 && !visual.rows.count(pos)) {
-                first_row(*tokens);
+                first_row(*tokens,sample && sample->idx==0 ? sample : nullptr);
                 continue;
             }
 #ifdef NEMO_HYPERLOOP_LITE
@@ -387,6 +398,7 @@ struct Stage {
             }
         }
         HIP_OK(hipGetLastError());
+        if (sample) sample->mark(d21::Sample::stop,s);
         HIP_OK(landed ? hipEventRecord(landed,s) : hipStreamSynchronize(s));
         return thinking;
     }
