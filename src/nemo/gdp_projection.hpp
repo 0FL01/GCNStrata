@@ -37,3 +37,22 @@ __global__ void project(const void* wq, const void* wk, const void* wv,
                         float* qkv, float* decay, float* beta, float* gate) {
     project_at(blockIdx.x*q8i::fused_rows,wq,wk,wv,wd,wb,wg,x,qkv,decay,beta,gate);
 }
+
+// All six true lengths (including decay and beta) admit an eight-row tile.
+// Do not use integer_rows: its padding is private to the 16-row projection.
+__global__ __launch_bounds__(q8i::quick::threads) void quick_project(
+        const void* wq,const void* wk,const void* wv,const void* wd,const void* wb,const void* wg,
+        const q8i::I* packed,float* raw) {
+    constexpr int rows=q8i::quick::rows;
+    static_assert(nq%rows==0 && nk%rows==0 && nv%rows==0 && heads%rows==0);
+    const int base=blockIdx.x*rows;
+    const void* w;
+    int start,m;
+    if(base<nq) { w=wq; start=0; m=nq; }
+    else if(base<nq+nk) { w=wk; start=nq; m=nk; }
+    else if(base<channels) { w=wv; start=nq+nk; m=steps*nv; }
+    else if(base<channels+heads) { w=wd; start=channels; m=heads; }
+    else if(base<channels+heads*(1+steps)) { w=wb; start=channels+heads; m=heads*steps; }
+    else { w=wg; start=token_words-nv; m=nv; }
+    q8i::quick::pair<96>(w,packed,raw+start,m,base-start);
+}

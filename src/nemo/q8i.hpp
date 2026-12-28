@@ -424,4 +424,5 @@ void project(const void* w, const float* x, float* y, int in, int out, int n, hi
     }
     throw std::runtime_error("unsupported q8i input width " + std::to_string(in));
 }
+#include "quick.hpp"
 } // namespace q8i
