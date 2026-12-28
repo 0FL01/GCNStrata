@@ -45,7 +45,7 @@ __device__ __forceinline__ float bulk_scatter(float* v, int lane) {
 // One pick against R decoded rows. The high-digit chain times 254 seeds the
 // low-digit chain: the same int32 as hi*254 + lo. Digits load just before use
 // to leave the scheduler room below the next VGPR step.
-template<int Lanes, int J, int R, int Blocks>
+template<int Lanes, bool FluxUp = false, int J, int R, int Blocks>
 __device__ __forceinline__ void bulk_pick(const ActivationRow<Blocks>& a, int lane, const unsigned (&q)[J][R][8],
                                           const float (&scale)[J][R], float* v) {
 #pragma unroll
@@ -68,6 +68,11 @@ __device__ __forceinline__ void bulk_pick(const ActivationRow<Blocks>& a, int la
         for (int r = 0; r < R; ++r) {
             const float dot = float(sum[r]) * factor;
             v[r] += scale[j][r] * (0.5f * dot);
+        }
+        if constexpr (FluxUp) {
+            // Retire each stripe before loading the next in the fused path.
+            asm volatile("" :: "v"(v[0]), "v"(v[1]));
+            __builtin_amdgcn_sched_barrier(0);
         }
         if constexpr (Lanes == 64) {
             // Anchor the dots before the next panel write. Otherwise LLVM
@@ -135,9 +140,54 @@ __device__ __forceinline__ void bulk_stage(const Words (&next)[N], int left, int
     }
 }
 
+// Flux owns one 64-byte line per group of 32 hidden values. Keep the
+// scales separate so the next group is aligned. Physical pick i belongs
+// to logical slot group_order[i]; Down scatters only the finished rows.
+struct FluxPanel {
+    Words digit[hidden/32][4];
+    float scale[hidden/32];
+};
+static_assert(sizeof(FluxPanel) == sizeof(ActivationRow<hidden/32>));
+
+__device__ __forceinline__ unsigned flux_byte(float v) {
+    // Same conversion as pack even if the group reciprocal overflows.
+    unsigned i;
+    asm("v_cvt_i32_f32 %0, %1" : "=v"(i) : "v"(v));
+    return i & 255u;
+}
+
+__device__ __forceinline__ void flux_pack(float v, FluxPanel* dst, int left, int t) {
+    // Rematerialize pack-only lane offsets instead of keeping them live
+    // across the entire Up loop (128 VGPR occupancy threshold on gfx906).
+    asm volatile("" : "+v"(t));
+    const int pick = t/32, col = blockIdx.x;
+    float m = fabsf(v);
+#pragma unroll
+    for (int d = 16; d; d >>= 1) m = fmaxf(m, __shfl_xor(m, d, 64));
+    float z = m > 0.f ? v * (127.f / m) : 0.f;
+    float h = nearbyintf(z);
+    int shift = 8 * (t & 3);
+    unsigned a = flux_byte(h) << shift;
+    unsigned b = flux_byte(nearbyintf((z - h) * 254.f)) << shift;
+#pragma unroll
+    for (int d = 2; d; d >>= 1) {
+        a |= __shfl_xor(a, d, 64);
+        b |= __shfl_xor(b, d, 64);
+    }
+    if (pick < left) {
+        auto& row = dst[pick];
+        if (!(t & 2)) {
+            int plane = (t/16)%2 + 2*(t%2);
+            reinterpret_cast<unsigned*>(&row.digit[col][plane])[(t/4)%4] = (t & 1) ? b : a;
+        }
+        if (!(t & 31)) row.scale[col] = m / (127.f * 254.f);
+    }
+}
+
+template<bool Flux>
 __global__ void __launch_bounds__(128)
 bulk_up(const Words* __restrict__ bank, const unsigned* __restrict__ tiles, const int* __restrict__ counts,
-        const int* __restrict__ order, const Packed* __restrict__ packed, float* __restrict__ y) {
+        const int* __restrict__ order, const Packed* __restrict__ packed, void* __restrict__ y) {
     constexpr int rows = hidden, lanes = 8, blocks = latent/32, J = blocks/lanes, R = 2, bundle = bulk_values/R;
     using Panel = ActivationRow<blocks>;
     static_assert(hidden % 32 == 0 && mx_planes::Shape<true>::wave_rows == 16);
@@ -180,15 +230,27 @@ bulk_up(const Words* __restrict__ bank, const unsigned* __restrict__ tiles, cons
         float v[bulk_values] = {};
 #pragma unroll
         for (int i = 0; i < bundle; ++i)
-            if (p + i < live) bulk_pick<lanes>(panel[i], lane, q, scale, v + R*i);
+            if (p + i < live) bulk_pick<lanes, Flux>(panel[i], lane, q, scale, v + R*i);
         // Lane l owns row l%2 of pick l/2.
         const float out = activate(bulk_scatter<lanes, bulk_values>(v, lane));
-        if (p + lane/R < live) y[bulk_slot(slot, lane/R)*rows + row + lane%R] = out;
+        if constexpr (Flux) {
+            // Pair-major to four independent 32-lane groups. The barrier
+            // below before restaging panel also retires these LDS reads.
+            __shared__ float exchange[128];
+            exchange[t] = out;
+            if (p + bundle < live) bulk_fetch(x, ahead, live - p - bundle, t, next);
+            __syncthreads();
+            const int src = ((t%32)/2)*lanes + (t/32)*R + t%R;
+            const int first = tile & ((1u << offset_bits)-1);
+            flux_pack(exchange[src], static_cast<FluxPanel*>(y) + first + p, live - p, t);
+        } else if (p + lane/R < live) {
+            static_cast<float*>(y)[bulk_slot(slot, lane/R)*rows + row + lane%R] = out;
+        }
         p += bundle;
         if (p >= live) break;
 #pragma unroll
         for (int i = 0; i < bundle; ++i) slot[i] = ahead[i];
-        bulk_fetch(x, slot, live - p, t, next);
+        if constexpr (!Flux) bulk_fetch(x, slot, live - p, t, next);
         __syncthreads(); // both waves have consumed the previous bundle
         bulk_stage(next, live - p, t, panel);
         __syncthreads();
@@ -214,30 +276,49 @@ struct DownTransfer {
     }
 };
 
+// Eight waves consume the same pick for 32 rows. One aligned vector per
+// thread; transpose to stock LDS planes as part of the ping-pong write.
+struct FluxTransfer {
+    Words digit;
+    float factor;
+    __device__ __forceinline__ void fetch(const FluxPanel& src, int t) {
+        digit = src.digit[t/4][t%4];
+        if (t < 128) factor = src.scale[t];
+    }
+    __device__ __forceinline__ void stage(DownTransfer::Panel& dst, int t) const {
+        dst.digit[t%4][t/4] = digit;
+        if (t < 128) dst.scale[t] = factor;
+    }
+};
+
 // Four rows halve activation reads per row but use 64 VGPRs for q alone.
-__global__ void __launch_bounds__(256)
+template<bool Flux>
+__global__ void __launch_bounds__(Flux ? 512 : 256)
 bulk_down(const Words* __restrict__ bank, const unsigned char* __restrict__ raw, const unsigned* __restrict__ tiles,
           const int* __restrict__ counts, const int* __restrict__ order, const Packed* __restrict__ packed,
           float* __restrict__ y, unsigned bias) {
     using Shape = mx_planes::Shape<false>;
     constexpr int R = 4, rows = latent, lanes = 64, blocks = hidden/32, J = blocks/lanes, bundle = bulk_values/R;
-    static_assert(Shape::wave_rows == 2 && Shape::steps == J && rows % (4*R) == 0);
+    constexpr int waves = Flux ? 8 : 4;
+    static_assert(Shape::wave_rows == 2 && Shape::steps == J && rows % (waves*R) == 0);
     const unsigned tile = uniform_load(tiles + blockIdx.y);
     if (tile == ~0u) return;
     const int live = uniform_load(counts + blockIdx.y);
     const int* list = order + (tile & ((1u << offset_bits)-1));
     const int expert = tile >> offset_bits;
     const int lane = threadIdx.x % lanes;
-    const int row = blockIdx.x*(4*R) + R*__builtin_amdgcn_readfirstlane(threadIdx.x / lanes);
+    const int row = blockIdx.x*(waves*R) + R*__builtin_amdgcn_readfirstlane(threadIdx.x / lanes);
     const int base = (expert*rows + row)*blocks + lane;
-    const auto* x = reinterpret_cast<const ActivationRow<blocks>*>(packed);
+    using Input = std::conditional_t<Flux, FluxPanel, DownTransfer::Panel>;
+    const auto* x = reinterpret_cast<const Input*>(packed);
+    const int first = tile & ((1u << offset_bits)-1);
 
     int slot[bundle];
     bulk_slots(list, 0, live, slot);
     static_assert(bundle == 2 && blocks == 128);
     __shared__ DownTransfer::Panel panel[bundle];
-    DownTransfer next;
-    next.fetch(x[slot[0]], threadIdx.x);
+    std::conditional_t<Flux, FluxTransfer, DownTransfer> next;
+    next.fetch(x[Flux ? first : slot[0]], threadIdx.x);
     // A mask record covers two rows; its escape stays independent.
     WavePlanes<false> planes[R/2];
 #pragma unroll
@@ -276,7 +357,7 @@ bulk_down(const Words* __restrict__ bank, const unsigned char* __restrict__ raw,
             if (i && p+i >= live) break;
             __syncthreads();
             const bool more = p+i+1 < live;
-            if (more) next.fetch(x[i == 0 ? slot[1] : ahead[0]], threadIdx.x);
+            if (more) next.fetch(x[Flux ? first + p+i+1 : (i == 0 ? slot[1] : ahead[0])], threadIdx.x);
             __builtin_amdgcn_sched_barrier(0);
             bulk_pick<lanes>(panel[i], lane, q, scale, v + R*i);
             if (more) next.stage(panel[1-i], threadIdx.x);

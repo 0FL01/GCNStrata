@@ -108,19 +108,43 @@ struct Run {
 void bits(const Run& run) {
     for (int n : {1, 2, 3, 7, 63, 64, 65, 130, 255, 256}) {
         std::vector<float> want, got;
+        using RawPanel = ActivationRow<hidden/32>;
+        std::vector<RawPanel> packed;
+        const bool flux = flux_enabled() && n >= 64;
         for (int mode = 0; mode < 3; ++mode) {
             HIP_OK(hipMemset(run.b->h, 0xff, sizeof(run.b->h)));
             HIP_OK(hipMemset(run.b->rows, 0xff, sizeof(run.b->rows)));
+            if (flux) HIP_OK(hipMemset(run.b->packed, 0xff, sizeof(run.b->packed)));
             run(mode, n, n == cap ? 0 : n);
             auto& out = mode ? got : want;
             const size_t a = size_t(n)*picks*hidden, c = size_t(n)*picks*latent;
             out.resize(a + c);
-            HIP_OK(hipMemcpy(out.data(), run.b->h, a*4, hipMemcpyDeviceToHost));
+            if (flux && !mode) {
+                packed.resize(n*picks);
+                HIP_OK(hipMemcpy(packed.data(), run.b->packed, packed.size()*sizeof(RawPanel), hipMemcpyDeviceToHost));
+            }
+            // Flux has no hidden FP32 scratch output: check its entire
+            // producer/consumer interface against the raw pack instead.
+            if (flux && mode == 2) {
+                std::vector<FluxPanel> panels(n*picks);
+                std::vector<int> order(n*picks);
+                HIP_OK(hipMemcpy(panels.data(), run.b->packed, panels.size()*sizeof(FluxPanel), hipMemcpyDeviceToHost));
+                HIP_OK(hipMemcpy(order.data(), run.b->group_order, order.size()*sizeof(int), hipMemcpyDeviceToHost));
+                for (int i = 0; i < n*picks; ++i) {
+                    const auto& ref = packed.at(order[i]);
+                    if (std::memcmp(ref.scale, panels[i].scale, sizeof(ref.scale))) throw std::runtime_error("flux scale");
+                    for (int j = 0; j < hidden/32; ++j)
+                        for (int d = 0; d < 4; ++d)
+                            if (std::memcmp(&ref.digit[d][j], &panels[i].digit[j][d], sizeof(Words)))
+                                throw std::runtime_error("flux digits");
+                }
+            } else HIP_OK(hipMemcpy(out.data(), run.b->h, a*4, hipMemcpyDeviceToHost));
             HIP_OK(hipMemcpy(out.data()+a, run.b->rows, c*4, hipMemcpyDeviceToHost));
+            const size_t start = flux && mode == 2 ? a : 0;
             if (!mode) {
                 for (float v : want) if (!std::isfinite(v)) throw std::runtime_error("unwritten output");
-            } else if (std::memcmp(want.data(), got.data(), want.size()*4)) {
-                size_t i = 0;
+            } else if (std::memcmp(want.data()+start, got.data()+start, (want.size()-start)*4)) {
+                size_t i = start;
                 while (!std::memcmp(&want[i], &got[i], 4)) ++i;
                 std::fprintf(stderr, "n=%d mode=%d %s[%zu] raw=%a planes=%a\n", n, mode, i < a ? "h" : "rows",
                              i < a ? i : i-a, want[i], got[i]);
@@ -128,6 +152,7 @@ void bits(const Run& run) {
             }
         }
     }
+    if (flux_enabled()) std::puts("Flux packed digits, scales and Down rows match raw for grouped mode 2");
     std::puts("projections bitwise equal: modes 1,2 vs raw, n=1,2,3,7,63,64,65,130,255,256");
 }
 

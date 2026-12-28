@@ -164,20 +164,43 @@ mx_ws_down(const void* __restrict__ weights, const unsigned* __restrict__ tiles,
 
 #include "mx_bulk.hpp"
 
+bool flux_enabled() {
+    static const bool enabled = [] {
+        const char* p = std::getenv("NEMO_D19_FLUX");
+        return p && p[0] == '1' && !p[1];
+    }();
+    return enabled;
+}
+
 void mx_batch_pair(const MxBank& up, const MxBank& down, BatchScratch& b, int n, hipStream_t s) {
     const int count = n*picks;
-    pack<latent/32><<<n*latent/64, 64, 0, s>>>(b.z, b.packed);
+    const bool flux = up.raw && down.raw && flux_enabled();
+    // Flux writes the final packed rows directly. Park its smaller latent
+    // input in the disjoint, aligned FP32 hidden slab (dead until expand).
+    static_assert(offsetof(BatchScratch, h) % alignof(Words) == 0);
+    static_assert(sizeof(b.h) >= batch_capacity * sizeof(ActivationRow<latent/32>));
+    auto* input = flux ? reinterpret_cast<Packed*>(b.h) : b.packed;
+    pack<latent/32><<<n*latent/64, 64, 0, s>>>(b.z, input);
     HIP_OK(hipGetLastError());
     const int glimit = group_bound(count);
     mx_group_tiles<<<1, experts, 0, s>>>(b.ids, b.group_order, b.group_tiles, b.group_counts, count, glimit);
     HIP_OK(hipGetLastError());
-    if (up.raw) bulk_up<<<dim3(hidden/32, glimit), 128, 0, s>>>(
+    if (flux) {
+        bulk_up<true><<<dim3(hidden/32, glimit), 128, 0, s>>>(
+            static_cast<const Words*>(up.data), b.group_tiles, b.group_counts, b.group_order, input, b.packed);
+        HIP_OK(hipGetLastError());
+        bulk_down<true><<<dim3(latent/32, glimit), 512, 0, s>>>(
+            static_cast<const Words*>(down.data), down.raw, b.group_tiles, b.group_counts, b.group_order, b.packed, b.rows, down.bias);
+        HIP_OK(hipGetLastError());
+        return;
+    }
+    if (up.raw) bulk_up<false><<<dim3(hidden/32, glimit), 128, 0, s>>>(
         static_cast<const Words*>(up.data), b.group_tiles, b.group_counts, b.group_order, b.packed, b.h);
     else mx_ws_up<<<dim3(hidden/32, glimit), 128, 0, s>>>(up.data, b.group_tiles, b.group_counts, b.group_order, b.packed, b.h);
     HIP_OK(hipGetLastError());
     pack<hidden/32><<<count*hidden/64, 64, 0, s>>>(b.h, b.packed);
     HIP_OK(hipGetLastError());
-    if (down.raw) bulk_down<<<dim3(latent/16, glimit), 256, 0, s>>>(
+    if (down.raw) bulk_down<false><<<dim3(latent/16, glimit), 256, 0, s>>>(
         static_cast<const Words*>(down.data), down.raw, b.group_tiles, b.group_counts, b.group_order, b.packed, b.rows, down.bias);
     else mx_ws_down<<<dim3(latent/mx_down_rows, glimit), mx_down_threads, 0, s>>>(
         down.data, b.group_tiles, b.group_counts, b.group_order, b.packed, b.rows);
