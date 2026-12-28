@@ -220,6 +220,9 @@ lines); inference and cancellation never wait for the operator.
 
 ## Native Swarm (D20)
 
+D21 Overdrive uses the `SWARM 3 FLOW` handshake. Install the matching
+server and native binary together. No experiment variables are required.
+
 The standalone 500000-token MI50 service with Lite, Engram `content-v3`,
 MTP and 32768 MiB RAM cache probes native support before listening.
 `GET /props` reports three slots, **each** with a 500000-token context
@@ -228,13 +231,25 @@ a request to launch subagents. A single client keeps the Zenith pipeline.
 
 * Text at `(temperature, top_p, top_k, min_p) = (1, 1, 0, .005)` can
   share the four GPUs across three simultaneous sequences. The four stages
-  execute successive **independent** rows concurrently. Prompt chunks and
-  membership changes still serialize. More clients can wait in the queue.
+  execute successive **independent** rows concurrently. The owner fences
+  membership changes. During a long prefill, decode may resume between
+  pipeline diagonals; on cold admission two comparable new prompts can
+  share a FIFO after the first prompt. More clients can wait in the queue.
   When competition ends, the survivor resumes speculative decoding in C1.
 * During shared decode the target samples exactly once per authorized draw.
   No client supplies another's seed or receives a rejected provisional ID.
-  Auxiliary shifted MTP rows live in host memory until promotion. Shared
-  steps append but do not attempt proposals; `draft_n=0` is legitimate.
+  The adapter grants up to 128 draws but must acknowledge each one. With two
+  active text streams and eligible windows (16–128 draws per lane ending at
+  or below 98304 positions), Duo can attempt MTP through stage 2. Flow lets
+  one lane pass a repair in the other, checking its ordinal and seed before
+  waking a client. Other windows use ordered draws. Auxiliary shifted rows
+  remain host-backed; only adjacent eligible windows reuse a scratch mirror.
+  Shared steps do not report C1 acceptance; `draft_n=0` is legitimate.
+* The third history uses the edge replicas for full vocabulary projection.
+  The interior head banks can still be lent to long prompts. When parking,
+  the coordinator reuses pinned prefill stripes and populates private RAM
+  pages only after admission. The retained lane can resume from a checkpoint
+  without depending on speculative proposals made for any other session.
 * Vision and other sampling settings, including explicit `min_p=0` with
   forecast, are exclusive. They take the next free engine after active
   streams drain. Cancellation is cooperative; no other stream is reset.
