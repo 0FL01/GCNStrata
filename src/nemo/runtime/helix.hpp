@@ -36,6 +36,44 @@ inline constexpr char helix_gates[]="mi50 helix gates=", helix_span[]=" position
 inline constexpr char helix_hits[]="helix hit=", helix_sides[]=" alternate=", helix_restarts[]=" restart=";
 inline constexpr char helix_ms[]=" ms=", helix_cuts[]=" cuts=", helix_rejected[]=" rejected=";
 
+// PEG: carry a small shortlist from a chained lexical projection to the
+// next real hidden row. A wave winner is already available per 256 scores;
+// collisions can omit challengers, never the primary. Nothing here scores
+// the target or replaces a proposal on the primary path.
+struct Peg {
+    using Best=top_detail::Best;
+    std::array<int,12> ids{};
+    void collect(const Best* parts,int stride,const int* lex) {
+        std::array<Best,512> pool;
+        for (int i=0;i<512;++i) {
+            auto b=parts[(i/256)*stride+i%256];
+            if (b.id<0 || b.id>=65536) throw std::runtime_error("invalid PEG wave");
+            pool[i]={b.score,lex[(i/256)*65536+b.id]};
+        }
+        std::partial_sort(pool.begin(),pool.begin()+ids.size(),pool.end(),[](Best a,Best b) {
+            return a.score>b.score || (a.score==b.score && a.id<b.id);
+        });
+        for (size_t i=0;i<ids.size();++i) ids[i]=pool[i].id;
+    }
+    // Host Q8 rows from the same immutable GGUF as Strand. The only extra
+    // hit transfer is the 12 KiB MTP vector, on the mandatory relay fence.
+    int rescore(const QBlock* output,const float* x) const {
+        Best best{-__builtin_inff(),vocab};
+        for (int id:ids) {
+            const auto* row=output+size_t(id)*(width/32);
+            float score=0;
+            for (int i=0;i<width/32;++i) {
+                float dot=0;
+                for (int j=0;j<32;++j) dot+=row[i].q[j]*x[32*i+j];
+                score+=__half2float(row[i].d)*dot;
+            }
+            if (!std::isfinite(score)) throw std::runtime_error("invalid PEG score");
+            if (score>best.score || (score==best.score && id<best.id)) best={score,id};
+        }
+        return best.id;
+    }
+};
+
 // The GPU 3 draft: same MTP kernels and weights, a private KV and scores.
 struct Strand {
     using Best=top_detail::Best;
@@ -80,9 +118,9 @@ struct Strand {
         repack_plane(w,bytes,width,half);
         const auto* q=reinterpret_cast<const plane_detail::Pair*>(w);
         local=lex_detail::View{q,plane_detail::scale_tail(q,half,width/8),nullptr};
-        HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),4*sizeof(Best)+2*row,hipHostMallocPortable));
+        HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&pinned),2*stride*sizeof(Best)+2*row,hipHostMallocPortable));
         best=reinterpret_cast<Best*>(pinned);
-        rows=reinterpret_cast<QBlock*>(best+4);
+        rows=reinterpret_cast<QBlock*>(best+2*stride);
     }
     Strand(const Strand&)=delete;
     ~Strand() {
@@ -115,7 +153,7 @@ struct Strand {
     }
     // The complete lexical half on one GPU, in the shard order and with the
     // tie policy of DraftHead::project_joined. Drains the stream.
-    int pick(bool pair,int& runner,float& gap) {
+    int pick(bool pair,int& runner,float& gap,Peg* peg=nullptr) {
         const auto* x=reinterpret_cast<const plane_detail::Inputs*>(mtp.x);
         local.run(mtp.x,scores,half,stream);
         lex_detail::joined<true><<<half/16,256,0,stream>>>(target.joined3,target.joined2,x,scores+half);
@@ -128,9 +166,17 @@ struct Strand {
             if (pair) top_detail::finish_pair<half><<<1,64,0,stream>>>(y,part,result);
             else top_detail::finish<half><<<1,64,0,stream>>>(part,result);
             HIP_OK(hipGetLastError());
-            HIP_OK(hipMemcpyAsync(best+2*i,result,(pair?2:1)*sizeof(Best),hipMemcpyDeviceToHost,stream));
+            if (peg) HIP_OK(hipMemcpyAsync(best+stride*i,part,(stride-1)*sizeof(Best),hipMemcpyDeviceToHost,stream));
+            else HIP_OK(hipMemcpyAsync(best+2*i,result,(pair?2:1)*sizeof(Best),hipMemcpyDeviceToHost,stream));
         }
         HIP_OK(hipStreamSynchronize(stream));
+        if (peg) {
+            peg->collect(best,stride,head.joined_lex.data());
+            Best winners[4]={best[half/256],{},best[stride+half/256],{}};
+            const int id=lexical::merge<2>(winners,half,head.joined_lex.data(),false,runner,gap);
+            if (peg->ids.front()!=id) throw std::logic_error("PEG primary mismatch");
+            return id;
+        }
         return lexical::merge<2>(best,half,head.joined_lex.data(),pair,runner,gap);
     }
 };
@@ -167,9 +213,19 @@ struct Helix {
     }
     static int banks(int d) { return d==0 || (d==1 && polar_mode()>=2) ? 3+most : 2+most; }
 
+    static bool peg_mode() {
+        const char* p=std::getenv("NEMO_D19_PEG");
+        if (!p) return false;
+        if (wanted()!=2 || std::strcmp(p,"1")) throw std::runtime_error("PEG requires Helix2 and PEG=1");
+        return true;
+    }
+    const bool peg=peg_mode();
+    const QBlock* const output;
     const int polar=polar_mode();
     struct Lane {
         const int id,pos,slot;
+        Peg candidates{}; // ids[0]==0 unless a chained C/D (text IDs only for PEG)
+        bool correction=false; // PEG alternate only, immutable after publication
         int span=1; // set under lock before publishing the alternate
         const engram::Context path;  // before id, as Stage::step consumes it
         std::atomic<int> issued{0};  // stages whose completion event is recorded
@@ -192,10 +248,10 @@ struct Helix {
         int id=-1,pos=0;
         long epoch=0,serial=0;
         Clock::time_point born;
-        Ref lane;
+        Ref lane, challenger;
         engram::Context path{};
     };
-    struct Choice { bool offered=false, hit=false, side=false; int proposed=-1; };
+    struct Choice { bool offered=false, hit=false, side=false, correction=false; int proposed=-1; };
 
     Stages& stages;
     Lookahead& draft;
@@ -247,6 +303,8 @@ struct Helix {
     double fresh_ms=0, starved_ms=0;
     std::atomic<long> cuts{0};
     long rejected=0;
+    long probes=0, conflicts=0, offered_peg=0, won_peg=0, defended=0;
+    double probe_ms=0, launch_ms=0, taken_ms=0;
     std::vector<std::thread> threads;
 
     static void nap(int us) { std::this_thread::sleep_for(std::chrono::microseconds(us)); }
@@ -262,7 +320,8 @@ struct Helix {
     float* edge(int slot,int d) const { return edges+size_t(slot)*(3*size_t(wide)+width)+size_t(d)*wide; }
 
     Helix(Model& model,int limit,Stages& all,const SplitHead& split,const DraftHead& head,Lookahead& lookahead,
-          const Baton& baton): stages(all),draft(lookahead),lookup(*all[0]->graft),
+          const Baton& baton): output(static_cast<const QBlock*>(model.data(helix_output))),
+          stages(all),draft(lookahead),lookup(*all[0]->graft),
           strand(model,limit,*all[3],split,head),capacity(limit) {
         for (auto& t:tag) t=-1;
         // Edges and rows are read by another GPU behind an event.
@@ -322,6 +381,10 @@ struct Helix {
     }
     // Only while no lane is live: the draft threads write some of these.
     void report() const {
+        if (peg) std::cerr<<"helix peg probes="<<probes<<" conflict="<<conflicts<<" offered="<<offered_peg
+                          <<" taken="<<won_peg<<" taken_ms="<<taken_ms/std::max(1l,won_peg)
+                          <<" primary="<<defended<<" cpu_ms="<<probe_ms/std::max(1l,probes)
+                          <<" offer_ms="<<launch_ms/std::max(1l,offered_peg)<<std::endl;
         std::cerr<<helix_hits<<count[0]<<helix_ms<<price[0]/std::max(1l,count[0])
                  <<helix_sides<<count[1]<<helix_ms<<price[1]/std::max(1l,count[1])
                  <<helix_restarts<<count[2]<<helix_ms<<price[2]/std::max(1l,count[2])
@@ -337,9 +400,15 @@ struct Helix {
         fresh_drafts=children=taken=entries=double_takes=0;
         for (auto& r:retired_take) r=0;
         fresh_ms=starved_ms=0;
+        probes=conflicts=offered_peg=won_peg=defended=0;
+        probe_ms=launch_ms=taken_ms=0;
     }
     void account(const Choice& choice,double ms) {
         const int kind=choice.hit ? 0 : choice.side ? 1 : 2;
+        if (choice.correction) {
+            if (choice.side) { ++won_peg; taken_ms+=ms; }
+            else ++defended;
+        }
         ++count[kind];
         price[kind]+=ms;
         if (!choice.hit) { depth=0; return; }
@@ -504,7 +573,9 @@ struct Helix {
         }
         HIP_OK(hipEventRecord(mark[d][k%3],stages[d]->stream));
         pending=true;
-        const int behind=k-backlog(d);
+        // The hit alternate competes with a queued extension on S0. Keep
+        // only the running block when a losing branch can hold up both.
+        const int behind=k-(lane.correction && !d ? 0 : backlog(d));
         if (behind>=0) while (!reached(mark[d][behind%3])) {
             if (lane.dead || failed) return false;
             if (!lane.paced) break;
@@ -543,6 +614,7 @@ struct Helix {
             } catch (...) { fail(); }
             if (extends) --extending;
             s.lane.reset();
+            s.challenger.reset();
         }
     }
     Layer& layer(int who) { return who==far_draft ? strand.layer : draft.layer; }
@@ -585,13 +657,14 @@ struct Helix {
         mirrored=hi;
     }
     // False: the prefix this proposal was drafted for is gone or complete.
-    bool offer(long when,int id,int pos,const engram::Context& path) {
+    bool offer(long when,int id,int pos,const engram::Context& path,const Peg* candidates=nullptr) {
         {
             std::lock_guard<std::mutex> g(lock);
             if (when!=epoch || quit || !current || int(lanes.size())>=ahead || pos+2>=capacity) return false;
             const int tail=lanes.empty() ? current->pos : lanes.back()->pos;
             if (pos!=tail+1) return false;
             lanes.push_back(launch(id,pos,path));
+            if (candidates) lanes.back()->candidates=*candidates;
         }
         changed.notify_all();
         return true;
@@ -609,6 +682,7 @@ struct Helix {
             if (s.epoch!=epoch || quit || current!=s.lane || spare || lanes.empty()) return nullptr;
             side=spare=std::make_shared<Lane>(id,s.pos+1,next_slot++%slots,s.path);
             side->span=span;
+            side->correction=s.task==Task::Extend;
             for (int d=0;d<span;++d) push(d,Act::Spare,spare);
         }
         changed.notify_all();
@@ -650,13 +724,14 @@ struct Helix {
         // The extra lane can use S1 before C on a close call. Each parent
         // must already have queued Commit; retain both independent KV rows.
         if (polar>=2 && buys && gap<close && b>=first_text) side=offer_side(s,runner,2);
+        Peg candidates;
         int c=-1;
         auto path=s.path;
         if (b>=first_text) {
             strand.chain(b,s.pos);
-            c=strand.pick(false,unused,none);
+            c=strand.pick(false,unused,none,peg?&candidates:nullptr);
             lookup.push(path,b);
-            if (!offer(s.epoch,c,s.pos+2,path)) return;
+            if (!offer(s.epoch,c,s.pos+2,path,peg?&candidates:nullptr)) return;
         }
         // GPU 0 has room for one more pass before the draw. On a close call
         // the runner-up is worth more than a third lane behind two guesses.
@@ -664,9 +739,9 @@ struct Helix {
         if (mode==1) return;
         if (c>=first_text && !late(s)) {
             strand.chain(c,s.pos+1);
-            const int d=strand.pick(false,unused,none);
+            const int d=strand.pick(false,unused,none,peg?&candidates:nullptr);
             lookup.push(path,c);
-            (void)offer(s.epoch,d,s.pos+3,path);
+            (void)offer(s.epoch,d,s.pos+3,path,peg?&candidates:nullptr);
         }
         if (buys && !side) side=offer_side(s,runner);
         if (side && !late(s)) {
@@ -679,10 +754,30 @@ struct Helix {
     void extend(const Sketch& s) {
         draft.step(hidden+size_t(s.serial%slots)*width,s.id,s.pos-1);
         relay_row(near_draft,s,true);
+        // Only this worker uses DraftHead's host input while Helix is live.
+        // Strand has private receipts; the later compact pick overwrites it.
+        auto* receipt=draft.draft_head->pinned;
+        if (s.challenger) HIP_OK(hipMemcpyAsync(receipt,draft.mtp.x,width*sizeof(float),hipMemcpyDeviceToHost,draft.stream));
         // A miss on the next draw needs this row on GPU 3 at once.
         HIP_OK(hipStreamSynchronize(draft.stream));
         publish(s);
         --rowing;
+        if (s.challenger && s.epoch==epoch) {
+            const auto start=Clock::now();
+            const int alt=s.challenger->candidates.rescore(output,receipt);
+            ++probes;
+            probe_ms+=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
+            if (alt>=first_text && alt!=s.challenger->id) {
+                ++conflicts;
+                // Behind all already launched lanes. The current lane must
+                // commit before Spare reads its bank; on rejection epoch
+                // changes and no alternate from this sketch can survive.
+                if (offer_side(s,alt)) {
+                    ++offered_peg;
+                    launch_ms+=std::chrono::duration<double,std::milli>(Clock::now()-s.born).count();
+                }
+            }
+        }
         std::vector<int> chain;
         {
             std::lock_guard<std::mutex> g(lock);
@@ -746,6 +841,7 @@ struct Helix {
                 lanes.pop_front();
                 if (mode==2) current->paced=false; // a rejection is rarer than a stall
                 if (spare) {
+                    c.correction=spare->correction;
                     spare->dead=true;
                     for (int d=0;d<spare->span;++d) push(d,Act::Drop);
                     spare.reset();
@@ -761,6 +857,7 @@ struct Helix {
                 double_takes+=depth==2;
                 for (int d=0;d<4;++d) push(d,d<depth ? Act::Take : Act::Flush,side);
                 if (side) {
+                    c.correction=side->correction;
                     current=side;
                     for (int d=depth;d<4;++d) push(d,Act::Run,side);
                     const int child=side->child;
@@ -786,6 +883,11 @@ struct Helix {
             Sketch copy;
             copy.pos=pos; copy.serial=serial;
             s.task=c.hit ? Task::Extend : Task::Fresh;
+            // Snapshot only the immutable shortlist for this exact next
+            // position. Never displace the chain or use worker readiness
+            // to choose between projections.
+            if (peg && c.hit && !lanes.empty() && lanes.front()->pos==pos+1 &&
+                lanes.front()->candidates.ids.front()>=first_text) s.challenger=lanes.front();
             if (c.hit) { ++extending; ++rowing; }
             sketches[c.hit ? near_draft : far_draft].push_back(s);
             sketches[c.hit ? far_draft : near_draft].push_back(copy);
