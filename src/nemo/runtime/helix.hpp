@@ -191,7 +191,13 @@ struct Strand {
 struct Helix {
     using Clock=std::chrono::steady_clock;
     using Stages=std::array<std::unique_ptr<Stage>,4>;
-    static constexpr int slots=12; // more than the lanes created during one life
+    // A certified target projection drains every older stage issue through
+    // its slot. At most (root, B, C, D, runner) from each of three
+    // generations can overlap before the next fence: the previous draw,
+    // a provisional miss and its single cold redraw. A dead lane may have
+    // passed the dead check and *not yet read its host edge*. Keep its
+    // event and edge out of circulation, even on a delayed worker.
+    static constexpr int slots=24;
     static constexpr int most=3;   // lanes behind the drawn token
     static constexpr int first_text=1000;
     static constexpr float margin=4.f; // draft gap which still buys an alternate
@@ -278,7 +284,13 @@ struct Helix {
     std::deque<Ref> lanes;       // proposals behind current, in position order
     Ref current, spare;
     bool live=false, quit=false;
+    static_assert(slots>3*(most+2));
     int next_slot=0;
+    int take_slot() { // both callers hold lock
+        const int row=next_slot;
+        next_slot=(row+1)%slots;
+        return row;
+    }
     long serial=0;
     std::exception_ptr failure;
     std::atomic<bool> failed{false};
@@ -431,7 +443,7 @@ struct Helix {
         spare.reset();
     }
     Ref launch(int id,int pos,const engram::Context& path) {
-        auto lane=std::make_shared<Lane>(id,pos,next_slot++%slots,path);
+        auto lane=std::make_shared<Lane>(id,pos,take_slot(),path);
         for (int d=0;d<4;++d) push(d,Act::Run,lane);
         return lane;
     }
@@ -680,7 +692,7 @@ struct Helix {
         {
             std::lock_guard<std::mutex> g(lock);
             if (s.epoch!=epoch || quit || current!=s.lane || spare || lanes.empty()) return nullptr;
-            side=spare=std::make_shared<Lane>(id,s.pos+1,next_slot++%slots,s.path);
+            side=spare=std::make_shared<Lane>(id,s.pos+1,take_slot(),s.path);
             side->span=span;
             side->correction=s.task==Task::Extend;
             for (int d=0;d<span;++d) push(d,Act::Spare,spare);
