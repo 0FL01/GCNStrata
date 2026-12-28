@@ -165,6 +165,7 @@ struct Helix {
         const int id,pos,slot;
         const engram::Context path;  // before id, as Stage::step consumes it
         std::atomic<int> issued{0};  // stages whose completion event is recorded
+        bool second_chance=false; // published while holding lock
         std::atomic<int> child{-1};  // alternate only: the draft that follows it
         std::atomic<bool> dead{false}, paced{true}, certified{false};
         Lane(int token,int position,int row,const engram::Context& before):
@@ -249,6 +250,16 @@ struct Helix {
     // Near worker writes checks/forks. Session samples issue progress only
     // for diagnostics, never to decide whether to take a branch.
     long checks=0, revisions=0, runners=0, wing_draws=0, wing_issued=0, wing_taken=0;
+    // A hit with only one old descendant has no Wing coverage. Reprice the
+    // old chained D before issuing E, not after extending. Mode 2 pays only
+    // for the ballot. The normal primary chain still gets all three slots.
+    const int rook=[] {
+        const char* e=std::getenv("NEMO_D19_ROOK");
+        if (!e) return 0;
+        if (std::strcmp(e,"1") && std::strcmp(e,"2")) throw std::invalid_argument("rook mode");
+        return e[0]-'0';
+    }();
+    long court=0, revise=0, settled=0, granted=0, ready_spare=0;
     std::vector<std::thread> threads;
 
     static void nap(int us) { std::this_thread::sleep_for(std::chrono::microseconds(us)); }
@@ -324,6 +335,8 @@ struct Helix {
     }
     // Only while no lane is live: the draft threads write some of these.
     void report() const {
+        if (rook) std::cerr<<"helix rook="<<rook<<" probes="<<court<<" conflicts="<<revise
+                           <<" draws="<<settled<<" taken="<<granted<<" S0_issued="<<ready_spare<<std::endl;
         std::cerr<<"helix wing checks="<<checks<<" revisions="<<revisions<<" runners="<<runners
                            <<" draws="<<wing_draws<<" S0_issued="<<wing_issued<<" taken="<<wing_taken<<std::endl;
         std::cerr<<"helix crossed="<<crossed<<" copied="<<copied<<std::endl;
@@ -339,6 +352,7 @@ struct Helix {
                  <<helix_seeds<<children<<helix_seeded<<taken<<helix_resumed<<entries<<" retired_take="<<retired_take[0]<<std::endl;
     }
     void reset_counts() {
+        court=revise=settled=granted=ready_spare=0;
         checks=revisions=runners=wing_draws=wing_issued=wing_taken=0;
         ballot_ms.fill(0); ballots.fill(0);
         count.fill(0); price.fill(0); depths.fill(0); depth_price.fill(0);
@@ -606,7 +620,7 @@ struct Helix {
     }
     // Lowest priority on GPU 0. It reads the committed bank, so the commit of
     // its parent must already be queued. Null: no longer wanted.
-    Ref offer_side(const Sketch& s,int id) {
+    Ref offer_side(const Sketch& s,int id,bool second_chance=false) {
         // Extend can leave its last job for certify() instead of waiting
         // for the verdict. Fresh still needs the branch for its child.
         while (s.task==Task::Fresh && !s.lane->certified) {
@@ -618,6 +632,7 @@ struct Helix {
             std::lock_guard<std::mutex> g(lock);
             if (s.epoch!=epoch || quit || current!=s.lane || spare || lanes.empty()) return nullptr;
             side=spare=std::make_shared<Lane>(id,s.pos+1,take_slot(),s.path);
+            side->second_chance=second_chance;
             if (s.lane->certified) push(0,Act::Spare,spare);
         }
         changed.notify_all();
@@ -716,6 +731,20 @@ struct Helix {
                 return;
             }
         }
+        if (rook && chain.size()==1 && chain.front()>=first_text &&
+            lexical::competes(head.mini_ids,chain.front())) {
+            // Exactly one descendant, no Wing and no chance of replacing
+            // a seeded spare. Use the same S0 trial bank as Fresh. E, F
+            // descend from D, whose KV is restored before they can read it.
+            // As in Fresh, an early cancellation of D' publishes no rows.
+            ++court;
+            head.pair=false;
+            const int revised=draft.pick(s.pos-1);
+            if (revised>=first_text && revised!=chain.front()) {
+                ++revise;
+                if (rook==1) offer_side(s,revised,true);
+            }
+        }
         static_assert(most<=4); // Lookahead keeps four unfenced chain rows
         auto path=s.path;
         int pos=s.pos;
@@ -766,6 +795,11 @@ struct Helix {
             if (c.offered) c.proposed=lanes.front()->id;
             c.hit=c.offered && c.proposed==id;
             if (spare && depth>0 && spare->pos==pos) {
+                if (spare->second_chance) {
+                    ++settled;
+                    granted+=spare->id==id;
+                    ready_spare+=spare->issued.load()>0;
+                }
                 ++wing_draws;
                 wing_issued+=spare->issued.load()>0;
                 wing_taken+=spare->id==id;
