@@ -14,9 +14,12 @@ struct ParentProbe {
         bool full=false;
         int count=0;
         double mass=0;
+        double lens[K][10]={};
+        bool parent=false;
     } primary,child,current;
     cold_draw::Interval label;
     bool active=false,enabled=false;
+    const QBlock* output=nullptr;
     void open() {
         const char* mode=state_test ? std::getenv("NEMO_D19_LOOK") : nullptr;
         enabled=mode && !std::strcmp(mode,"1");
@@ -73,6 +76,34 @@ struct ParentProbe {
         if (f.id[0]!=winner || (head.pair && f.id[1]!=head.runner)) throw std::runtime_error("ballot drift");
         return f;
     }
+    // Retrospective only: all rows are already fenced, including the final
+    // head input (an intentionally unavailable positive control). Measure
+    // each candidate relative to the draft winner. Never export token IDs.
+    void parent(int pos,const float* s1,const float* s2,const float* late,const float* y) {
+        auto& f=primary;
+        if (!enabled || !f.kind) return;
+        if (f.at!=pos+1 || !late || !output) throw std::runtime_error("lens alignment");
+        double norm[9]={};
+        constexpr int blocks=width/32;
+        for (int j=0;j<blocks;++j) {
+            QBlock a[K]; float d[K];
+            for(int i=0;i<K;++i) {
+                a[i]=output[f.id[i]*blocks+j]; d[i]=__half2float(a[i].d);
+            }
+            for (int k=0;k<32;++k) {
+                const int z=j*32+k;
+                const float v[]={s1[z],s1[z+width],s1[z+2*width],s2[z],s2[z+width],s2[z+2*width],
+                                 late[z],late[z+width],late[z+2*width],y[z]};
+                for(int l=0;l<9;++l) norm[l]+=v[l]*v[l];
+                for(int i=1;i<K;++i) {
+                    const float w=d[i]*a[i].q[k]-d[0]*a[0].q[k];
+                    for(int l=0;l<10;++l) f.lens[i][l]+=w*v[l];
+                }
+            }
+        }
+        for(int i=1;i<K;++i) for(int l=0;l<9;++l) f.lens[i][l]/=std::sqrt(norm[l]/width+1.e-6);
+        f.parent=true;
+    }
     void close(int id,uint64_t seed) {
         cold_draw::measure=nullptr;
         if (!active || !current.kind) return;
@@ -95,6 +126,10 @@ struct ParentProbe {
         std::fprintf(stderr,"LOOK %d %c %d %d %.17g %d %.17g",f.at,f.kind,int(f.full),f.count,f.mass,actual,u);
         for (int i=0;i<K;++i) std::fprintf(stderr," %.9g %d %.9g %d %.17g %.17g",f.gap[i],f.seen[i].n,
             f.seen[i].error,label.rank[i],label.lo[i],label.hi[i]);
+        std::fputc('\n',stderr);
+        if (!f.parent) throw std::runtime_error("missing parent");
+        std::fprintf(stderr,"PRISM %d",f.at);
+        for (int i=1;i<K;++i) for (double v:f.lens[i]) std::fprintf(stderr," %.8g",v);
         std::fputc('\n',stderr);
     }
 };

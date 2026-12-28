@@ -164,7 +164,9 @@ struct Stage {
         std::cerr<<"gpu="<<d<<" blocks=["<<cuts[d]<<","<<cuts[d+1]<<") free_mib="<<(free>>20)<<'\n';
     }
     void select() { HIP_OK(hipSetDevice(device)); }
+    float* prism=nullptr;
     ~Stage() {
+        if(prism) { (void)hipSetDevice(device); (void)hipStreamSynchronize(stream); (void)hipHostFree(prism); }
         (void)hipSetDevice(device);
         if (tile) (void)hipStreamSynchronize(stream); // also drain failed steps before releasing staging
     }
@@ -315,6 +317,7 @@ struct Stage {
 #ifdef NEMO_HYPERLOOP_LITE
             if(tail && b->idx==Tail::first) {
                 flush(r,pending,s);
+                if (prism && n==1) move_rows(prism,r,wide,hipMemcpyDeviceToHost,s);
                 tail->run(blocks,r,pos,n,s,fork.get());
                 break;
             }

@@ -121,6 +121,10 @@ struct Session : CommittedState, SpeculativeSlots {
         if (split_head) split=std::make_unique<SplitHead>(m,stages,overlap);
         // The draft borrows immutable target planes; Q1 and Q2 also have restart replicas.
         if (overlap) probe.open();
+        if (probe.enabled) {
+            probe.output=static_cast<const QBlock*>(m.data("output.weight"));
+            HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&stages[3]->prism),wide*4,hipHostMallocPortable));
+        }
         if (split && use_mtp) draft_head=std::make_unique<DraftHead>(m,stages,split.get(),probe.enabled);
         if (use_mtp) {
             auto& owner=*stages[0];
