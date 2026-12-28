@@ -864,7 +864,7 @@ struct Helix {
     }
     // While the exact head is queued behind stage 3, and never beyond the end
     // of that stage: its receipts have priority. next peeks at the seed.
-    void scout(const std::function<bool(uint64_t&)>& next) {
+    void scout(const std::function<bool(uint64_t&)>& next,hipEvent_t final_edge) {
         if (!next) return; // warm-up has no client
         uint64_t seed=0;
         bool heard=false, known=false;
@@ -875,7 +875,7 @@ struct Helix {
                 for (auto& p:alto->part) heard=heard && reached(p.seen);
             }
             if (heard && known) break;
-            if (failed || reached(landed[current->slot][3])) {
+            if (failed || reached(final_edge)) {
                 ++(known ? voice.deaf : voice.mute);
                 return;
             }

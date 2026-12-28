@@ -152,7 +152,10 @@ int Session::helix_open(int id,uint64_t seed,Reply reply,bool drawn) {
     reply(exact);
     if (!h.approach(choice.hit)) surface();
     const bool early=h.listen();
-    const std::function<void()> idle=[&] { h.scout(upcoming); };
+    // Lend temporarily swaps this lane event with the ordinary Baton
+    // event. The launch deadline is the original S3 publication.
+    const auto final_edge=h.landed[h.current->slot][3];
+    const std::function<void()> idle=[&,final_edge] { h.scout(upcoming,final_edge); };
     // Queue the head on this lane instead of the single Pipe3 row. The baton
     // belongs to this thread, and no other lane uses the slot of current.
     const int slot=h.current->slot;
