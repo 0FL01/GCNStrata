@@ -2,7 +2,7 @@
 
 ## Active research
 
-**D20 — Native Swarm, research only.** [Ownership and measured costs](ledger.md#h-nemo-d20-swarm--one-model-independent-state). D19 Zenith is C1 and the LKG; one copy of H5MX1, Lite V1, content-v3, 500K per lane, not per process. Require identical natural MAX IDs and committed D/J per stream. Include prompt time, membership changes and final fences in the economics.
+**D20 — Native Swarm, shipped Dec 28.** [Ownership and measured costs](ledger.md#h-nemo-d20-swarm--one-model-independent-state). D19 Zenith is C1 and the rollback; one copy of H5MX1, Lite V1, content-v3, 500K per lane, not per process. Require identical natural MAX IDs and committed D/J per stream. Include prompt time, membership changes and final fences in the economics.
 
 **D19 — verified MAX throughput and TTCR from D18, shipped Dec 28.** [Current discriminators and evidence](ledger.md#h-nemo-d19-critical--restart-and-grouped-prefill). Preserve exact targets, RNG, D/J; reprice true proposals and the last fence. Keep D18 as control.
 
