@@ -18,7 +18,7 @@ size_t scratch_bytes(int rows) {
 
 // One wave per tile. Also used instead of the target top-1 pass, so
 // signal nonfinite values as well as subnormals (even on FTZ builds).
-template<int K, bool measure, int block=tile, bool post=false>
+template<int K, bool measure, int block=tile, bool post=false, int stripe=64>
 __global__ void shortlist(const float* scores, Best* out, int base) {
     int wave=blockIdx.x*4+threadIdx.x/64, lane=threadIdx.x%64;
     Best items[block/64];
@@ -27,7 +27,8 @@ __global__ void shortlist(const float* scores, Best* out, int base) {
     for (int j=0;j<block/64;++j) {
         // Spread nearby token IDs over tiles while keeping each wave
         // load contiguous. A crowded tile alone can force a dense retry.
-        int i=(j*gridDim.x*4+wave)*64+lane;
+        static_assert(stripe>0 && 64%stripe==0);
+        int i=((j*(64/stripe)+lane/stripe)*gridDim.x*4+wave)*stripe+lane%stripe;
         items[j]={scores[i],base+i};
         unsigned bits=__float_as_uint(items[j].score)&0x7fffffffu;
         special|=bits>=0x7f800000u || (bits && bits<0x00800000u);

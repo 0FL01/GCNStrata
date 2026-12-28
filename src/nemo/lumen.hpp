@@ -5,10 +5,10 @@
 // is not a certificate: Sail/Duet still cover every row in the original order.
 namespace lumen {
 using top_detail::Best;
-constexpr int vocabulary=DraftHead::lexical, tile=256, ranks=2;
+constexpr int vocabulary=DraftHead::lexical, tile=512, ranks=4;
 constexpr int rows=vocabulary/tile*ranks, tiles=rows/64, keep=4;
 struct Row { int physical,id; };
-static_assert(rows==1024 && vocabulary==131072);
+static_assert(rows==1024 && vocabulary==131072 && ranks==4 && tiles==16);
 
 // One wave per selected row. Fetch its aligned pair but accumulate only its
 // own octets. Same 6 x 8 FMA, scale FMA and DPP tree as stream_four_rows.
@@ -17,7 +17,7 @@ __global__ void project(lex_detail::View local,lex_detail::View q3,lex_detail::V
     using namespace plane_detail;
     int i=blockIdx.x*4+threadIdx.x/64, lane=threadIdx.x%64;
     // shortlist marks only the first entry on special tiles.
-    if (panel[i&~1].id<0) {
+    if (panel[i&~(ranks-1)].id<0) {
         if (!lane) y[i]=__builtin_inff();
         return;
     }
@@ -44,7 +44,8 @@ __global__ void project(lex_detail::View local,lex_detail::View q3,lex_detail::V
 __global__ void post(const float* scores,const Row* map,const Best* panel,Best* receipt) {
     // Nearby high-probability token groups should not crowd one receipt.
     int t=blockIdx.x*256+threadIdx.x, lane=t%64;
-    int i=lane*tiles+t/64;
+    // Do not send all rank-zero winners to only four receipt waves.
+    int i=lane*tiles+((t/64)^(lane&(tiles-1)));
     unsigned bits=__float_as_uint(scores[i])&0x7fffffffu;
     if (__any(bits>=0x7f800000u || (bits && bits<0x00800000u))) {
         if (!lane) receipt[t/64*keep].id=-1;
@@ -96,7 +97,8 @@ struct Preview {
         if (receipt) (void)hipHostFree(receipt);
     }
     void select(int depth_index,const float* scores,hipStream_t stream) {
-        topk_detail::shortlist<ranks,false,tile><<<vocabulary/(4*tile),256,0,stream>>>(
+        // Adjacent high-mass terms should not compete in a single draft tile.
+        topk_detail::shortlist<ranks,false,tile,false,16><<<vocabulary/(4*tile),256,0,stream>>>(
             scores,panels+depth_index*rows,0);
         HIP_OK(hipGetLastError());
     }
