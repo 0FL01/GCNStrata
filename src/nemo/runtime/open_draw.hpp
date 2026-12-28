@@ -128,6 +128,7 @@ int Session::helix_open(int id,uint64_t seed,Reply reply,bool drawn) {
     surface();
     const int proposed=entering ? before : choice.proposed;
     int exact=id;
+    const long clear_before=h.fin ? cold->clear : 0;
     if (!drawn) {
         exact=cold->certify(id,seed);
         if (exact<0) exact=sample(1,1,0,seed,ColdHead::min_p); // projects the full vocabulary
@@ -169,6 +170,9 @@ int Session::helix_open(int id,uint64_t seed,Reply reply,bool drawn) {
     commit(&exact,1,winner);
     surface();
     tentative=h.proposal(choice.hit); // cold->draw guards a primary outside the fast rows
+    // project() writes the next receipts, not items. Only after the draft
+    // ballot is closed may this draw train *subsequent* sketches.
+    if (h.fin && !drawn && cold->clear!=clear_before) h.feedback(cold->items,cold->n,exact);
     observed=false;
     h.account(choice,std::chrono::duration<double,std::milli>(Helix::Clock::now()-start).count());
     return exact;

@@ -35,6 +35,8 @@ inline constexpr char helix_gates[]="mi50 helix gates=", helix_span[]=" position
 inline constexpr char helix_hits[]="helix hit=", helix_sides[]=" alternate=", helix_restarts[]=" restart=";
 inline constexpr char helix_ms[]=" ms=", helix_cuts[]=" cuts=", helix_rejected[]=" rejected=";
 
+#include "fin.hpp"
+
 // The GPU 3 draft: same MTP kernels and weights, a private KV and scores.
 struct Strand {
     using Best=top_detail::Best;
@@ -189,6 +191,11 @@ struct Helix {
     };
     struct Choice { bool offered=false, hit=false, side=false; int proposed=-1; };
 
+    struct Feedback : Fin {
+        Ticket offered[slots], pending;
+    };
+    std::unique_ptr<Feedback> fin;
+    const bool use_fin=Fin::enabled();
     Stages& stages;
     Lookahead& draft;
     const engram::Lookup& lookup;
@@ -324,6 +331,7 @@ struct Helix {
     }
     // Only while no lane is live: the draft threads write some of these.
     void report() const {
+        if (fin) fin->report();
         std::cerr<<"helix wing checks="<<checks<<" revisions="<<revisions<<" runners="<<runners
                            <<" draws="<<wing_draws<<" S0_issued="<<wing_issued<<" taken="<<wing_taken<<std::endl;
         std::cerr<<"helix crossed="<<crossed<<" copied="<<copied<<std::endl;
@@ -339,6 +347,7 @@ struct Helix {
                  <<helix_seeds<<children<<helix_seeded<<taken<<helix_resumed<<entries<<" retired_take="<<retired_take[0]<<std::endl;
     }
     void reset_counts() {
+        fin.reset();
         checks=revisions=runners=wing_draws=wing_issued=wing_taken=0;
         ballot_ms.fill(0); ballots.fill(0);
         count.fill(0); price.fill(0); depths.fill(0); depth_price.fill(0);
@@ -592,14 +601,28 @@ struct Helix {
         }
         copied+=hi-mirrored; mirrored=hi;
     }
+    // Rank the four shard finalists already in pinned memory. No extra
+    // projection or fence; chained picks now return pairs. A ticket belongs to the actual issued lane,
+    // never to an unissued revision or a rejected generation.
+    Fin::Ticket rank(int parent,bool far) {
+        std::lock_guard<std::mutex> g(lock);
+        auto& head=*draft.draft_head;
+        return far ? fin->rank(parent,strand.best,Strand::half,head.joined_lex.data())
+                   : fin->rank(parent,head.best,DraftHead::small,head.mini_ids.data());
+    }
+    void feedback(const Fin::Best* rows,int n,int exact) {
+        std::lock_guard<std::mutex> g(lock);
+        fin->learn(fin->pending,rows,n,exact);
+    }
     // False: the prefix this proposal was drafted for is gone or complete.
-    bool offer(long when,int id,int pos,const engram::Context& path) {
+    bool offer(long when,int id,int pos,const engram::Context& path,const Fin::Ticket& ticket) {
         {
             std::lock_guard<std::mutex> g(lock);
             if (when!=epoch || quit || !current || int(lanes.size())>=ahead || pos+2>=capacity) return false;
             const int tail=lanes.empty() ? current->pos : lanes.back()->pos;
             if (pos!=tail+1) return false;
             lanes.push_back(launch(id,pos,path));
+            if (fin) fin->offered[lanes.back()->slot]=ticket;
         }
         changed.notify_all();
         return true;
@@ -644,13 +667,18 @@ struct Helix {
             std::lock_guard<std::mutex> g(lock);
             if (s.epoch==epoch && !lanes.empty() && lanes.front()->pos==s.pos+1) seeded=lanes.front()->id;
         }
+        Fin::Ticket ticket;
+        if (fin) {
+            ticket=rank(s.id,true);
+            b=ticket.pick; runner=ticket.second; gap=ticket.gap;
+        }
         if (seeded>=0) {
             // A recovered alternate brought its own child. Keep that lane; if
             // the real hidden row disagrees, its draft is the best alternate.
             if (b!=seeded) { runner=b; gap=0; }
             b=seeded;
         } else {
-            if (!offer(s.epoch,b,s.pos+1,s.path)) return;
+            if (!offer(s.epoch,b,s.pos+1,s.path,ticket)) return;
             ++fresh_drafts;
             fresh_ms+=std::chrono::duration<double,std::milli>(Clock::now()-s.born).count();
         }
@@ -660,21 +688,30 @@ struct Helix {
         auto path=s.path;
         if (b>=first_text) {
             strand.chain(b,s.pos);
-            c=strand.pick(false,unused,none);
+            c=strand.pick(use_fin,unused,none);
+            if (fin) { ticket=rank(b,true); c=ticket.pick; }
             lookup.push(path,b);
-            if (!offer(s.epoch,c,s.pos+2,path)) return;
+            if (!offer(s.epoch,c,s.pos+2,path,ticket)) return;
         }
         // Cover the alternate before extending to a third lane.
         if (buys) side=offer_side(s,runner);
         if (c>=first_text && !late(s)) {
             strand.chain(c,s.pos+1);
-            const int d=strand.pick(false,unused,none);
+            int d=strand.pick(use_fin,unused,none);
+            if (fin) { ticket=rank(c,true); d=ticket.pick; }
             lookup.push(path,c);
-            (void)offer(s.epoch,d,s.pos+3,path);
+            (void)offer(s.epoch,d,s.pos+3,path,ticket);
         }
         if (side && !late(s)) {
             strand.chain(runner,s.pos,true);
-            side->child=strand.pick(false,unused,none);
+            int child=strand.pick(use_fin,unused,none);
+            if (fin) {
+                ticket=rank(runner,true);
+                child=ticket.pick;
+                std::lock_guard<std::mutex> g(lock);
+                if (s.epoch==epoch) fin->offered[side->slot]=ticket;
+            }
+            side->child=child;
             ++children;
         }
     }
@@ -702,7 +739,11 @@ struct Helix {
         if (chain.size()==2 && chain.front()>=first_text && lexical::competes(head.mini_ids,chain.front())) {
             ++checks;
             head.pair=true;
-            const int fresh=draft.pick(s.pos-1);
+            int fresh=draft.pick(s.pos-1);
+            if (fin) {
+                auto ticket=rank(s.id,false);
+                fresh=ticket.pick; head.runner=ticket.second; head.gap=ticket.gap;
+            }
             head.pair=false;
             const bool revision=fresh!=chain.front();
             const int alt=revision ? fresh : head.runner;
@@ -724,10 +765,14 @@ struct Helix {
             draft.chain(id,pos++);
             lookup.push(path,id);
         }
+        int parent=chain.empty() ? s.id : chain.back();
         for (;;) {
+            head.pair=use_fin;
+            int id=draft.pick(pos);
             head.pair=false;
-            const int id=draft.pick(pos);
-            if (!offer(s.epoch,id,pos+1,path) || id<first_text) return;
+            Fin::Ticket ticket;
+            if (fin) { ticket=rank(parent,false); id=ticket.pick; parent=id; }
+            if (!offer(s.epoch,id,pos+1,path,ticket) || id<first_text) return;
             {
                 std::lock_guard<std::mutex> g(lock);
                 if (s.epoch!=epoch || int(lanes.size())>=ahead) return;
@@ -742,6 +787,8 @@ struct Helix {
         {
             std::lock_guard<std::mutex> g(lock);
             if (!idle() || failed) throw std::logic_error(helix_busy);
+            if (fin) fin->forget(); // aggregate counters only across entries or rewinds
+            else if (use_fin) fin=std::make_unique<Feedback>();
             draft.draft_head->helix_pick=true;
             draft.exclusive=false; // GPU 0 drafts keep their own stream
             base=pos-1;
@@ -764,6 +811,10 @@ struct Helix {
             crossed+=pos>=80000;
             c.offered=!lanes.empty() && lanes.front()->pos==pos;
             if (c.offered) c.proposed=lanes.front()->id;
+            // On a cold redraw keep the original draw's ticket; no training
+            // on a provisional proposal even if its position is reused.
+            if (fin && (!current || current->pos!=pos))
+                fin->pending=c.offered ? fin->offered[lanes.front()->slot] : Fin::Ticket{};
             c.hit=c.offered && c.proposed==id;
             if (spare && depth>0 && spare->pos==pos) {
                 ++wing_draws;
@@ -796,6 +847,7 @@ struct Helix {
                         auto path=prefix;
                         lookup.push(path,id);
                         lanes.push_back(launch(child,pos+1,path));
+                        if (fin) fin->offered[lanes.back()->slot]=fin->offered[side->slot];
                         ++taken;
                     }
                 } else current=launch(id,pos,prefix);
