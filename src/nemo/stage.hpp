@@ -407,6 +407,7 @@ struct Stage {
         HIP_OK(landed ? hipEventRecord(landed,s) : hipStreamSynchronize(s));
         return thinking;
     }
+#include "stage_rows.hpp"
 };
 
 // Visits in logical block order. [0..3] are the first visit of that GPU, the

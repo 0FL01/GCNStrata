@@ -165,6 +165,7 @@ int Session::helix_open(int id,uint64_t seed,Reply reply,bool drawn) {
         baton.settle(3);
     }
     if (winner<0) winner=split->project_host(hidden); // special value: S3 has landed
+    h.current->judged=true; // the followers of this token may use its GPUs again
     std::copy_n(hidden,width,previous+width);
     commit(&exact,1,winner);
     surface();

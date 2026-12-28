@@ -4,6 +4,7 @@
 #include <stdexcept>
 #include <vector>
 #include "architecture.hpp"
+#include "axle.hpp"
 
 inline constexpr char nemo_burst_key[]="NEMO_D19_BURST", nemo_burst_bad[]="invalid NEMO_D19_BURST";
 inline constexpr char nemo_burst_path[]="NEMO_D19_BURST requires masked Helix (mi50 plan, Engram, MTP, split head, profile off)";

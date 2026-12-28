@@ -200,6 +200,12 @@ struct Helix {
         std::atomic<int> child{-1};  // alternate only: the draft that follows it
         std::atomic<bool> dead{false}, paced{true}, certified{false};
         std::atomic<bool> chosen{false}; // drawn, maybe still provisional
+        // Axle. See axle::Bias, set before publication; Spare is queued;
+        // blocks which left a GPU; the hot head of this token has returned.
+        int bias=axle::reserve;
+        bool posted=false;
+        std::atomic<int> retired{0};
+        std::atomic<bool> judged{false};
         Lane(int token,int position,int row,const engram::Context& before,bool alternate=false):
             id(token),pos(position),slot(row),path(before),side(alternate) {}
     };
@@ -255,9 +261,10 @@ struct Helix {
     long first_race=0, ahead_race=0, ahead_live=0, ahead_wins=0;
     double ahead_cost=0;
 
+    const int axled=axle::mode(); // one thread per GPU instead of per visit
     // Cyclic: two outstanding target blocks per physical stream, not per
     // visit or lane. Reuse the first visit's marks; neither twin runs paced().
-    const bool cyclic=S==cap && [] {
+    const bool cyclic=S==cap && !axled && [] {
         const char* p=std::getenv("NEMO_D19_CYCLIC");
         return p && std::string_view(p)=="1";
     }();
@@ -360,8 +367,10 @@ struct Helix {
         stages[1]->select();
         HIP_OK(hipMemGetInfo(&free,&total));
         std::cerr<<helix_free1<<(free>>20)<<std::endl;
+        if (axled) axle_open();
         try {
-            for (int d=0;d<S;++d) threads.emplace_back([this,d]{ stage_loop(d); });
+            if (axled) for (int g=0;g<4;++g) threads.emplace_back([this,g]{ axle_loop(g); });
+            else for (int d=0;d<S;++d) threads.emplace_back([this,d]{ stage_loop(d); });
             for (int k=0;k<2;++k) threads.emplace_back([this,k]{ draft_loop(k); });
         } catch (...) { join(); throw; }
     }
@@ -393,6 +402,7 @@ struct Helix {
         if (crown) std::cerr<<"helix crown early="<<first_race<<" bought="<<ahead_race
                          <<" reached="<<ahead_live<<" chosen="<<ahead_wins
                          <<" ms="<<ahead_cost/std::max(1l,ahead_wins)<<std::endl;
+        if (axled) axle_report();
         if (cyclic) {
             std::cerr<<"helix cyclic=1 pending_edges_by_visit=";
             for (int d=1;d<S;++d) std::cerr<<(d==1 ? "" : ",")<<late_edges[d];
@@ -418,6 +428,7 @@ struct Helix {
         ballot_ms.fill(0); ballots.fill(0);
         count.fill(0); price.fill(0); depths.fill(0); depth_price.fill(0);
         cuts=0; rejected=0; depth=0;
+        if (axled) axle_reset();
         fresh_drafts=children=taken=entries=0;
         for (auto& r:retired_take) r=0;
         for (auto& n:late_edges) n=0;
@@ -538,7 +549,7 @@ struct Helix {
     // them by the use of the result: the drawn lane, then its successors in
     // order, an alternate behind the successor of the lane it competes with.
     static long rank(const Lane& lane) {
-        return 2L*lane.pos+(lane.side && !lane.chosen ? 3 : 0);
+        return 2L*lane.pos+(lane.side && !lane.chosen ? lane.bias : 0);
     }
     // Contiguous: a verified lane owns its GPU and may be queued whole. Burst
     // paces it too. Its next GPU is held for it from the moment it is issued,
@@ -779,10 +790,11 @@ struct Helix {
     }
     // Lowest priority on GPU 0. It reads the committed bank, so the commit of
     // its parent must already be queued. Null: no longer wanted.
-    Ref offer_side(const Sketch& s,int id,bool heir=false) {
+    Ref offer_side(const Sketch& s,int id,bool heir=false,axle::Bias bias=axle::reserve) {
         // Extend can leave its last job for certify() instead of waiting
         // for the verdict. Fresh still needs the branch for its child.
-        while (s.task==Task::Fresh && !s.lane->certified) {
+        // Axle finds the parent bank by position, certified or not.
+        while (!axled && s.task==Task::Fresh && !s.lane->certified) {
             if (s.epoch!=epoch || failed) return nullptr;
             nap(10);
         }
@@ -793,7 +805,9 @@ struct Helix {
             const auto& base=heir ? *lanes.at(1) : *lanes.front();
             side=spare=std::make_shared<Lane>(id,base.pos,take_slot(),base.path,true);
             side->successor=heir;
-            if (s.lane->certified) for (int d=0;d<deep;++d) push(d,Act::Spare,spare);
+            if (axled) side->bias=bias;
+            side->posted=axled || s.lane->certified;
+            if (side->posted) for (int d=0;d<deep;++d) push(d,Act::Spare,spare);
         }
         changed.notify_all();
         return side;
@@ -813,6 +827,7 @@ struct Helix {
         }
         int runner=-1,unused=-1,seeded=-1;
         float gap=0,none=0;
+        bool revision=false;
         int b=strand.pick(true,runner,gap); // fences the real row too
         publish(s);
         {
@@ -822,7 +837,7 @@ struct Helix {
         if (seeded>=0) {
             // A recovered alternate brought its own child. Keep that lane; if
             // the real hidden row disagrees, its draft is the best alternate.
-            if (b!=seeded) { runner=b; gap=0; }
+            if (b!=seeded) { runner=b; gap=0; revision=true; }
             b=seeded;
         } else {
             if (!offer(s.epoch,b,s.pos+1,s.path)) return;
@@ -831,9 +846,9 @@ struct Helix {
         }
         const bool buys=runner>=first_text && gap<margin;
         Ref side;
-        const bool early=crown && buys && gap<1.f;
+        const bool early=(crown || axled) && buys && gap<1.f;
         if (early) {
-            side=offer_side(s,runner);
+            side=offer_side(s,runner,false,axle::appraise(revision,gap));
             if (side) ++first_race;
         }
         int c=-1, other=-1;
@@ -846,9 +861,9 @@ struct Helix {
             if (!offer(s.epoch,c,s.pos+2,path)) return;
         }
         // Cover the alternate before extending to a third lane.
-        if (buys && !early) side=offer_side(s,runner);
+        if (buys && !early) side=offer_side(s,runner,false,axle::appraise(revision,gap));
         if (crown && !buys && c>=first_text && other>=first_text && cgap<margin) {
-            if (offer_side(s,other,true)) ++ahead_race;
+            if (offer_side(s,other,true,axle::appraise(false,cgap))) ++ahead_race;
         }
         if (c>=first_text && !late(s)) {
             strand.chain(c,s.pos+1);
@@ -894,7 +909,7 @@ struct Helix {
             if (alt>=first_text && (revision || head.gap<margin)) {
                 // offer_side orders the trial after B's Commit; a rejected
                 // B invalidates the epoch. No new lane or event budget.
-                if (offer_side(s,alt)) {
+                if (offer_side(s,alt,false,axle::appraise(revision,head.gap))) {
                     if (revision) ++revisions;
                     else ++runners;
                 }
@@ -973,7 +988,7 @@ struct Helix {
                 current->paced=false; // a rejection is rarer than a stall
                 if (spare && spare->pos==pos) {
                     spare->dead=true;
-                    for (int d=0;d<deep;++d) push(d,Act::Drop);
+                    for (int d=0;d<deep;++d) push(d,Act::Drop,spare);
                     spare.reset();
                 }
             } else {
@@ -1023,7 +1038,7 @@ struct Helix {
             // A Wing fork posted before the verdict is only a reservation.
             // choose() clears spare on a redraw; otherwise queue it exactly
             // once under the same lock as offer_side(), behind the Commit.
-            if (spare && !spare->successor) for (int d=0;d<deep;++d) push(d,Act::Spare,spare);
+            if (spare && !spare->successor && !spare->posted) for (int d=0;d<deep;++d) push(d,Act::Spare,spare);
             current->certified=true;
             current->paced=false; // until now a rejection could still abandon it
         }
@@ -1102,6 +1117,7 @@ struct Helix {
         HIP_OK(hipStreamSynchronize(strand.stream));
         for (auto& stage:stages) stage->flush_spec(); // also after a failure
         for (auto& s:saved) s=-1;
+        if (axled) axle_rest();
         for (auto& t:tag) t=-1;
         // The row of an uncommitted token is not part of the prefix.
         mirrored=error ? 0 : n-1;
@@ -1118,4 +1134,5 @@ struct Helix {
     }
     // A rewind or RAM restore can replace rows of GPU 0. Only while stopped.
     void forget() { mirrored=0; }
+#include "axle_shaft.hpp"
 };

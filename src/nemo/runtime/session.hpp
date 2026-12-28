@@ -139,6 +139,7 @@ struct Session : CommittedState, SpeculativeSlots {
         // Pipe3 is tied to the contiguous cuts. Burst runs Helix or the plain
         // serial chain, never a draw which Helix has to hand over in flight.
         if (burst_mode() && !spiral) throw std::runtime_error(nemo_burst_path);
+        if (axle::mode() && !burst_mode()) throw std::runtime_error(nemo_axle_path);
         if (split_head) split=std::make_unique<SplitHead>(m,stages,overlap,spiral);
         // The draft borrows immutable target planes; Q1 and Q2 also have restart replicas.
         if (split && use_mtp) draft_head=std::make_unique<DraftHead>(m,stages,split.get());

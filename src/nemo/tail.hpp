@@ -51,17 +51,26 @@ struct Tail {
         HIP_OK(hipMemcpy(scales,nemo_loop_data+368+wide*sizeof(float),8*3*sizeof(float),hipMemcpyHostToDevice));
         HIP_OK(hipMemcpy(predictor,nemo_loop_data+bridge,count*sizeof(float),hipMemcpyHostToDevice));
     }
-    void run(std::vector<std::unique_ptr<Block>>& blocks,float* r,int pos,int n,hipStream_t s,Fork* fork) {
+    // Same launches as run(), one block per call: the tail is six of the seven
+    // blocks of the last visit, on a GPU with a draft and another visit.
+    void open(float* r,int n,hipStream_t s) {
         hyperloop::amplitude<<<3*n,256,0,s>>>(r,predictor,scores);
         hyperloop::inject<<<dim3(wide/256,n),256,0,s>>>(r,predictor,scores);
-        // Explicit scaled residual before each subsequent norm, even on single rows.
+        HIP_OK(hipGetLastError());
+    }
+    // Explicit scaled residual before each subsequent norm, even on single rows.
+    void one(std::vector<std::unique_ptr<Block>>& blocks,int i,float* r,int pos,int n,hipStream_t s,Fork* fork) {
         int sub=0;
-        for(int i=first-blocks.front()->idx;i<int(blocks.size());++i) {
-            auto& b=*blocks[i];
-            b.run(r,pos,n,s,fork,nullptr,scales+3*sub);
+        for(int j=first-blocks.front()->idx;j<i;++j) {
+            const auto& b=*blocks[j];
             sub+=int(bool(b.mixer))+int(bool(b.ffn));
         }
+        blocks[i]->run(r,pos,n,s,fork,nullptr,scales+3*sub);
         HIP_OK(hipGetLastError());
+    }
+    void run(std::vector<std::unique_ptr<Block>>& blocks,float* r,int pos,int n,hipStream_t s,Fork* fork) {
+        open(r,n,s);
+        for(int i=first-blocks.front()->idx;i<int(blocks.size());++i) one(blocks,i,r,pos,n,s,fork);
     }
 };
 } // namespace nemo
