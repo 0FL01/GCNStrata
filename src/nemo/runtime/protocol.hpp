@@ -101,6 +101,11 @@ void serve(Session& session) {
             swarm->lane[0].ready=true;
             std::cout<<"OK"<<std::endl;continue;
         }
+        ram.staging=nullptr;
+        if(swarm && session.batch==8192 && std::getenv("NEMO_D21_RAMP")) {
+            static_assert((8192-6*tile_rows)*wide*sizeof(float)>=4*RamCache::stripe);
+            ram.staging=reinterpret_cast<char*>(session.pinned+8192*wide)-4*RamCache::stripe;
+        }
         if(swarm && cmd!="WS") swarm->duo_rows=-1;
         if(swarm && cmd!="E") {
             int j,id;

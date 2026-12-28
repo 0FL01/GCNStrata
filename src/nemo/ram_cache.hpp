@@ -181,8 +181,60 @@ struct RamCache {
     }
     // A swarm auxiliary owns packed host MTP rows, never device draft 0.
     float* backing=nullptr;
+    // Swarm only. The caller has fenced all stages and owns the last
+    // 32 MiB of the first pinned PP stripe. Preserve the active diagonal
+    // (six 256-row tiles at its beginning). Never allocate another thread
+    // or pinned slab after admission/eviction. Backing rows include four
+    // target spans on each GPU, plus shifted draft spans on device zero.
+    char* staging=nullptr;
+    static constexpr size_t stripe=8u<<20;
+    void staged(Branch& b,int from,int end,bool load) {
+        for(auto& block:b.rows) {
+            auto& r=*block;
+            if(r.hi<=from || r.lo>=end) continue;
+            const int first=std::max(r.lo,from),last=std::min(r.hi,end);
+            for(int d=0;d<4;++d) {
+                HIP_OK(hipSetDevice(d));
+                char* base=r.data->p+r.offset[d];
+                size_t bytes=r.offset[d+1]-r.offset[d];
+                if(bytes>stripe || (load && hash(base,bytes)!=r.sum[d]))
+                    throw std::runtime_error("RAM stripe size/integrity");
+                char* buf=staging+d*stripe;
+                if(load) std::memcpy(buf,base,bytes);
+                Layout{s}.rows(d,[&](Layout::Rows rows){
+                    if(size_t n=rows.bytes(first,last)) {
+                        auto gpu=rows.at(first);
+                        auto cpu=buf+rows.bytes(r.lo,first);
+                        if(backing && rows.shift) {
+                            const auto& kv=s.draft->layer.caches[0];
+                            auto* host=backing+(rows.row.ptr==kv.ptr?0:kv.count*(s.ctx-1))+
+                                       rows.index(first)*rows.row.count;
+                            if(load) std::memcpy(host,cpu,n);
+                            else std::memcpy(cpu,host,n);
+                        } else HIP_OK(hipMemcpyAsync(load?static_cast<void*>(gpu):static_cast<void*>(cpu),
+                            load?static_cast<void*>(cpu):static_cast<void*>(gpu),n,
+                            load?hipMemcpyHostToDevice:hipMemcpyDeviceToHost,s.stages[d]->stream));
+                    }
+                    buf+=rows.bytes(r.lo,r.hi);
+                });
+            }
+            for(int d=0;d<4;++d) {
+                HIP_OK(hipSetDevice(d));
+                HIP_OK(hipStreamSynchronize(s.stages[d]->stream));
+                if(!load) {
+                    // Park publishes only complete new fragments.
+                    if(r.lo<from || r.hi>end) throw std::logic_error("partial park");
+                    const size_t bytes=r.offset[d+1]-r.offset[d];
+                    char* dst=r.data->p+r.offset[d];
+                    std::memcpy(dst,staging+d*stripe,bytes);
+                    r.sum[d]=hash(dst,bytes);
+                }
+            }
+        }
+    }
     void transfer(Branch& b,int from,int end,bool load,bool serial=false) {
         if(from>=end) return;
+        if(staging && (load || serial)) return staged(b,from,end,load);
         auto copy=[&](int d){
             HIP_OK(hipSetDevice(d));
             for(auto& block:b.rows) {
