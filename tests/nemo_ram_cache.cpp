@@ -274,6 +274,21 @@ int main(){
         // write nor strand a future, even if an owner is not yet waiting.
         for (auto& plane: rows) std::fill(plane.begin(),plane.end(),-1.f);
         { RamCache::Restore cancelled; cancelled.arm(store,*store.lookup(prompt).donor,0,len); }
+        int failed_arms=0;
+        auto* donor=store.lookup(prompt).donor;
+        for(int i=0;i<32;++i) {
+            fail_at=i;
+            try {
+                RamCache::Restore partial;
+                partial.arm(store,*donor,0,len);
+                fail_at=-1;
+                break;
+            } catch(const std::bad_alloc&) {
+                fail_at=-1;
+                ++failed_arms;
+            }
+        }
+        assert(failed_arms>4 && failed_arms<32);
         for (auto& plane: rows) for(float x:plane) assert(x==-1.f);
         test.tokens.clear();test.snapshots.clear();
         store.lookup(prompt).donor->rows[1]->data->p[0]^=1;
