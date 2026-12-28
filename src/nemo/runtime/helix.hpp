@@ -218,10 +218,12 @@ struct Helix {
     const int capacity;
     // 1 pays for the same late choice but keeps the original runner.
     // 2 actually revises the alternate. Nothing here can veto a final token.
+    // 3 = paid null, 4 = real revision, both move the last GPU3 pick
+    // before waiting for S2. Never issue a late replacement pick on S3.
     const int prism=[] {
         const char* p=std::getenv("NEMO_D19_PRISM");
         if (!p) return 0;
-        if ((*p=='1'||*p=='2') && !p[1]) return *p-'0';
+        if ((*p>='1' && *p<='4') && !p[1]) return *p-'0';
         throw std::runtime_error("invalid NEMO_D19_PRISM");
     }();
     const QBlock* rows=nullptr;
@@ -687,7 +689,7 @@ struct Helix {
         ++scored;
         changed_side+=winner!=list[0].id;
         math+=std::chrono::duration<double,std::milli>(Clock::now()-now).count();
-        return prism==1 ? list[0].id : winner;
+        return (prism&1) ? list[0].id : winner;
     }
     // Restart: GPU 3 has no target work for about three stage times.
     void fresh(const Sketch& s) {
@@ -737,6 +739,16 @@ struct Helix {
             lookup.push(path,c);
             later=d;
         }
+        // The last pick otherwise starts exactly as X.S3 starts on GPU 3.
+        // Precompute the seed of the *old* runner during its idle window.
+        // The chain is speculative; the committed relay was published above.
+        const bool early=refine && prism>=3;
+        const int expected=runner;
+        int early_seed=-1;
+        if (early && !late(s)) {
+            strand.chain(expected,s.pos,true);
+            early_seed=strand.pick(false,unused,none);
+        }
         if (refine && !late(s)) {
             runner=revise(s,shortlist);
             if (runner>=first_text) side=offer_side(s,runner);
@@ -745,9 +757,18 @@ struct Helix {
             (void)offer(s.epoch,later,s.pos+3,path);
         }
         if (side && !late(s)) {
-            strand.chain(runner,s.pos,true);
-            side->child=strand.pick(false,unused,none);
-            ++children;
+            if (early) {
+                // A revised alternate with no child gets the normal Fresh
+                // draft on a win. Do not attach a child of a different ID.
+                if (runner==expected && early_seed>=0) {
+                    side->child=early_seed;
+                    ++children;
+                }
+            } else {
+                strand.chain(runner,s.pos,true);
+                side->child=strand.pick(false,unused,none);
+                ++children;
+            }
         }
     }
     // Hit: GPU 3 is busy with the next result, GPU 0 is not.
