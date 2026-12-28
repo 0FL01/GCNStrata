@@ -82,6 +82,11 @@ struct Session : CommittedState, SpeculativeSlots {
     void restore_primary(int id);
     // Helix: masked .005 draws below long_gate run on their
     // own pipeline. All else lands it first and sees ordinary Pipe3 state.
+    const bool horizon=[] {
+        const char* p=std::getenv("NEMO_D19_HORIZON");
+        if (p && std::strcmp(p,"1")) throw std::invalid_argument("expected HORIZON=1");
+        return p!=nullptr;
+    }();
     std::unique_ptr<Helix> helix; // borrows stages, split, draft and baton
     bool helix_ready(int id);
     bool helix_resume(int id);
@@ -156,7 +161,7 @@ struct Session : CommittedState, SpeculativeSlots {
             if (!baton.on) throw std::runtime_error(helix_bad_path);
             cold->relocate(*stages[1]);
             // Only positions below long_gate: the second MTP KV stays small.
-            helix=std::make_unique<Helix>(m,std::min(ctx,int(long_gate)+128),stages,*split,*draft_head,*draft,baton);
+            helix=std::make_unique<Helix>(m,horizon?ctx:std::min(ctx,int(long_gate)+128),stages,*split,*draft_head,*draft,baton);
             stages[0]->rotate=true;
         }
         if(profile!=Profile::Off) configure_depth(m.think);
@@ -276,9 +281,9 @@ struct Session : CommittedState, SpeculativeSlots {
         if (pipe3) for (int d=0;d<3;++d) stages[d]->flush_spec();
         reset_proposal();
     }
-    void discard() {
+    void discard(bool same_history=false) {
         helix_land();
-        if (helix) helix->forget(); // GPU 0 MTP rows may be replaced next
+        if (helix && (!horizon || !same_history)) helix->forget(); // GPU 0 MTP rows may be replaced next
         if (lead) { lead=0; ++lead_drop; }
         if (semantic) semantic->discard();
         suffix={}; suffix_prefix=0;

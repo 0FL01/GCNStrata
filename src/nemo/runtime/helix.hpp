@@ -232,6 +232,8 @@ struct Helix {
     // GPU 3 holds the committed MTP rows [0,mirrored). Below base they come in
     // bulk from GPU 0, which is quiet there; later ones through the relay.
     int mirrored=0, base=0;
+    long crossed=0, copied=0;
+    void truncate(int n) { mirrored=std::min(mirrored,std::max(0,n-1)); }
 
     std::array<long,3> count{};  // hit, alternate, restart
     std::array<double,3> price{};
@@ -317,6 +319,7 @@ struct Helix {
     }
     // Only while no lane is live: the draft threads write some of these.
     void report() const {
+        std::cerr<<"helix crossed="<<crossed<<" copied="<<copied<<std::endl;
         std::cerr<<"helix ballots near="<<ballots[0]<<" wait="<<ballot_ms[0]
                               <<" far="<<ballots[1]<<" wait="<<ballot_ms[1]<<std::endl;
         std::cerr<<helix_hits<<count[0]<<helix_ms<<price[0]/std::max(1l,count[0])
@@ -579,7 +582,7 @@ struct Helix {
                 at+=n;
             }
         }
-        mirrored=hi;
+        copied+=hi-mirrored; mirrored=hi;
     }
     // False: the prefix this proposal was drafted for is gone or complete.
     bool offer(long when,int id,int pos,const engram::Context& path) {
@@ -726,6 +729,7 @@ struct Helix {
             await(g,[&]{ return failed || (sketches[0].size()<5 && sketches[1].size()<5); });
             if (failed) return c;
             closing=false;
+            crossed+=pos>=80000;
             c.offered=!lanes.empty() && lanes.front()->pos==pos;
             if (c.offered) c.proposed=lanes.front()->id;
             c.hit=c.offered && c.proposed==id;

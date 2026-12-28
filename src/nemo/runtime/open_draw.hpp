@@ -100,7 +100,7 @@ inline bool Session::helix_ready(int id) {
         for (int i=pos-n;i<pos;++i) other+=!draft_head->inlex[tokens[i]];
         if (other*4>n) return false;
     }
-    if (pos<2 || pos+4>=std::min(ctx,int(long_gate))) return false;
+    if (pos<2 || pos+4>=(horizon?ctx:std::min(ctx,int(long_gate)))) return false;
     return committed_suffix().masked;
 }
 
