@@ -316,7 +316,6 @@ struct Swarm {
         }
     };
     #include "waves.inc"
-    #include "../swarm_surge.hpp"
     #include "../swarm_duo.inc"
     void generate(std::istringstream& in,CommandInput* stream=nullptr) {
         struct Row {int j,pos,id; uint64_t next; bool last; double start[4]{},stop[4]{},finish=0;};
@@ -338,7 +337,6 @@ struct Swarm {
         }
         need(end(in) && longest);
         if (duo(longest,seeds,stream)) return;
-        if(!stream && generate_surge(longest,seeds)) return;
         auto& pipe=*s.helix;
         need(!pipe.live && count<=Helix::slots);
         const auto started=Clock::now();
@@ -357,28 +355,8 @@ struct Swarm {
         }
         std::mutex lock;std::condition_variable changed;
         std::exception_ptr error;
-        // Open the next S0 as soon as the precise hot shortlist arrives;
-        // S1 only sees a pass certified against the middle and cold stripes.
-        const bool rush=fold && !fold->borrowed && !s.beam && s.cold && !s.cold->early.empty()
-            && std::getenv("NEMO_D21_RUSH");
-        int verdict[3]={}, certified[3]={}, tried=0, repairs=0;
-        bool flipped[3]={};
         double gpu_us[4]={}, project_us=0, reply_us=0, sample_us=0;
-        // The last hidden lives in the lane, not the shared S3 working row.
-        // Issue the next S3 while a separate owner handles projection/ACK.
-        const auto* fan=std::getenv("NEMO_D21_FAN");
-        const bool async=fold && !rush && !s.beam && fan;
-        const bool four=async && !fold->borrowed && *fan=='4';
-        bool lens=false;
-        int agree[6]{},direct[6]{},valid=0;
-#ifdef NEMO_HYPERLOOP_LITE
-        auto& last=*s.stages[3];
-        if(state_test && !stream && !async && !rush && last.tail && std::getenv("NEMO_D21_LENS")) {
-            lens=true;last.tail->out_read=last.read;last.tail->out_gain=last.gain;
-            last.tail->preview=last.hidden+width;
-        }
-#endif
-        int issued[4]={}, appended=0, completed[3]={};
+        int issued[3]={}, appended=0, completed[3]={};
         auto publish=[&](int& cursor,int value) {
             {std::lock_guard<std::mutex> g(lock);cursor=value;}
             changed.notify_all();
@@ -389,8 +367,8 @@ struct Swarm {
         };
         auto worker=[&](int d) {
             try {
-                auto& stage=*s.stages[std::min(d,3)];stage.select();
-                Meter meter(!stream && d<4);
+                auto& stage=*s.stages[d];stage.select();
+                Meter meter(!stream);
                 for(int k=0;k<int(work.size());++k) {
                     auto& row=work[k]; const int j=row.j;
                     auto& l=lane[j];
@@ -408,42 +386,18 @@ struct Swarm {
                     if(!d) row.id=next[j];
                     if(row.id<0) {
                         if(!d) publish(appended,k+1);
-                        if(d<(async?4:3)) publish(issued[d],k+1);
+                        if(d<3) publish(issued[d],k+1);
                         else publish(completed[j],turn+1);
                         continue;
                     }
-                    float* out=d>=3?hidden(j):pipe.edge(j,d);
-                    if(d!=4) {
                     stage.select();l.bind(d);
                     if(!d) switch_memo(l.space);
                     row.start[d]=us();
                     auto* events=pipe.landed[j];
                     if(d && pipe.gate[d]) HIP_OK(hipStreamWaitEvent(stage.stream,events[d-1],0));
-
+                    float* out=d==3?hidden(j):pipe.edge(j,d);
                     meter.start(stage.stream);
-                    if(rush && !d) {
-                        for(;;) {
-                            for(auto& b:l.view[0]) if(b.b->gdp) {
-                                auto& a=*b.b->gdp;
-                                const int home=(a.committed+j)%Helix::banks(0);
-                                const int other=(home+3)%Helix::banks(0);
-                                a.ring_open(flipped[j]?other:home,flipped[j]?home:other);
-                            }
-                            auto path=l.suffix;
-                            stage.step(&row.id,row.pos,1,nullptr,out,true,0,nullptr,&path,events[0]);
-                            stage.settle();
-                            if(turn) {
-                                std::unique_lock<std::mutex> g(lock);
-                                changed.wait(g,[&]{return error || certified[j]==turn;});
-                                if(error)return;
-                                if(row.id!=verdict[j]) {
-                                    g.unlock();HIP_OK(hipEventSynchronize(events[0]));
-                                    ++repairs;row.id=verdict[j];continue;
-                                }
-                            }
-                            l.suffix=path; flipped[j]=!flipped[j];break;
-                        }
-                    } else stage.step(&row.id,row.pos,1,d?pipe.edge(j,d-1):nullptr,out,true,0,nullptr,
+                    stage.step(&row.id,row.pos,1,d?pipe.edge(j,d-1):nullptr,out,true,0,nullptr,
                                d?nullptr:&l.suffix,d<3?events[d]:meter.b);
                     if(d<3 && meter.b) HIP_OK(hipEventRecord(meter.b,stage.stream));
                     if(d<3) {
@@ -463,10 +417,6 @@ struct Swarm {
                     } else {
                         meter.stop(gpu_us[d]);
                         row.stop[d]=us();
-                        if(async) publish(issued[3],k+1);
-                    }
-                    }
-                    if(d==(async?4:3)) {
                         auto* host=reinterpret_cast<top_detail::Best*>(s.cdf_host);
                         // This draw is exact and committed. Let the client process
                         // it concurrently with the projection for the next draw.
@@ -479,27 +429,8 @@ struct Swarm {
                             }
                             std::cout<<(checkpoint[j]?"A ":"T ")<<j<<' '<<row.id<<std::endl;
                         }
-                        int guesses[6],greedy[6];
-                        if(lens && !row.last) {
-                            for(int tap=0;tap<6;++tap) {
-                                HIP_OK(hipSetDevice(3));
-                                auto* pinned=s.previous+width*(6+tap);
-                                HIP_OK(hipMemcpy(pinned,stage.hidden+width*(tap+1),width*sizeof(float),hipMemcpyDeviceToHost));
-                                greedy[tap]=s.split->project_host(pinned,host);
-                                int token=s.split->ranked?topk_detail::sample(s.split->shards(),host,l.logits,1,1,0,row.next,.005,true):-1;
-                                if(token<0) {
-                                    s.split->gather(l.logits.data());
-                                    token=sample_cpu(l.logits,1,1,0,row.next,.005);
-                                }
-                                guesses[tap]=token;
-                            }
-                        }
                         const double h=us();
-                        int peak=-1;
-                        if(rush && !row.last) {
-                            HIP_OK(hipEventRecord(s.baton.landed[3],stage.stream));
-                            peak=s.cold->project(out,host,s.baton);
-                        } else if(fold && !async) fold->project(s,out,host);
+                        if(fold) fold->project(s,out,host);
                         else s.split->project_host(out,host);
                         const double ack=us(); project_us+=ack-h;
                         if(stream) {
@@ -513,73 +444,26 @@ struct Swarm {
                         }
                         const double pick=us(); reply_us+=pick-ack;
                         int id=-1;
-                        bool early=false;
-                        if(rush && !row.last && peak>=0) {
-                            const int first=s.cold->draw(host,row.next,-1);
-                            if(first>=0) {
-                                next[j]=first;publish(completed[j],turn+1);
-                                ++tried;early=true;
-                            }
-                            id=s.cold->certify(first,row.next);
-                        }
-                        if(rush && id<0 && s.split->partial) {
-                            for(int d:{1,2}) {HIP_OK(hipSetDevice(d));HIP_OK(hipStreamSynchronize(s.split->part[d].stream));}
-                            fold->project(s,out,host);
-                        }
-                        if(id<0 && !row.last && s.split->ranked)
+                        if(!row.last && s.split->ranked)
                             id=topk_detail::sample(s.split->shards(),host,l.logits,1,1,0,row.next,.005,true);
                         if(id<0) {
                             s.split->gather(l.logits.data());
                             if(!row.last) id=sample_cpu(l.logits,1,1,0,row.next,.005);
                         }
-                        if(lens && !row.last) {
-                            ++valid;
-                            for(int tap=0;tap<6;++tap) {
-                                agree[tap]+=guesses[tap]==id;
-                                direct[tap]+=greedy[tap]==id;
-                            }
-                        }
-                        row.finish=us(); sample_us+=row.finish-pick;
-                        if(rush) {verdict[j]=id;publish(certified[j],turn+1);}
-                        if(!early) {next[j]=id;publish(completed[j],turn+1);}
+                        next[j]=id;row.finish=us(); sample_us+=row.finish-pick;
+                        publish(completed[j],turn+1);
                     }
                 }
             } catch(...) { fail(); }
         };
-        // The middle target streams are free only under the C3 fold.
-        SwarmBeam::Scope scope(fold && !seeds[0].empty() && !seeds[1].empty() && !seeds[2].empty()
-                               ? s.beam.get() : nullptr);
-        std::vector<std::thread> threads;threads.reserve(4);
-        auto saved=s.split->folded;
-        if(four)s.split->folded=nullptr;
-        try { for(int d=0;d<(async?4:3);++d) threads.emplace_back(worker,d);worker(async?4:3); }
+        std::vector<std::thread> threads;threads.reserve(3);
+        try { for(int d=0;d<3;++d) threads.emplace_back(worker,d);worker(3); }
         catch(...) { fail(); }
         for(auto& t:threads)t.join();
-        s.split->folded=saved;
-#ifdef NEMO_HYPERLOOP_LITE
-        if(lens){
-            last.tail->preview=nullptr;
-            std::cerr<<"swarm preview n="<<valid;
-            for(int i=0;i<6;i++)std::cerr<<" B"<<38+i<<"="<<agree[i]<<"/"<<direct[i];
-            std::cerr<<std::endl;
-            if(!error)need(valid==agree[5]);
-        }
-#endif
         if(error) {
             // A failed append can leave a producer or a gated consumer in flight.
             for(auto& stage:s.stages) {stage->select();HIP_OK(hipDeviceSynchronize());}
             std::rethrow_exception(error);
-        }
-        if(rush) {
-            auto& stage=*s.stages[0];stage.select();
-            for(int j=0;j<count;++j) if(flipped[j]) for(auto& b:lane[j].view[0]) if(b.b->gdp) {
-                auto& a=*b.b->gdp;
-                const int other=(a.committed+j+3)%Helix::banks(0);
-                HIP_OK(hipMemcpyAsync(b.a,a.bank_history[other],4*b.b->l.states[0].count,hipMemcpyDeviceToDevice,stage.stream));
-                HIP_OK(hipMemcpyAsync(b.z,a.bank_matrix[other],4*b.b->l.states[1].count,hipMemcpyDeviceToDevice,stage.stream));
-            }
-            HIP_OK(hipStreamSynchronize(stage.stream));
-            std::cerr<<"rush attempts="<<tried<<" repairs="<<repairs<<'\n';
         }
         double elapsed=us();
         if(std::getenv("NEMO_STAGE_STATS"))

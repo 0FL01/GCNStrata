@@ -18,13 +18,6 @@ __global__ void relay(float4* __restrict__ dst, const float4* __restrict__ src, 
     int i=blockIdx.x*256+threadIdx.x;
     if (i<count) dst[i]=src[i];
 }
-// Only the pinned edge survives a completed singleton stage. Its next
-// invocation replaces r from the predecessor (or the embedding on S0).
-__global__ void relay_update(float* dst,const float* r,Pending p) {
-    const int i=blockIdx.x*256+threadIdx.x;
-    const float v=p.routed ? p.u[i]+p.routed[i] : p.u[i];
-    for(int k=0;k<3;++k) dst[k*width+i]=blend(r[k*width+i],v,p.write[k],p.retain[k]);
-}
 inline void move_rows(float* dst, const float* src, size_t floats, hipMemcpyKind kind, hipStream_t s) {
     if (floats<=size_t(wide) && !(floats%4)) {
         const int count=int(floats/4);
@@ -129,7 +122,7 @@ struct Stage {
     };
     std::unique_ptr<TokenCache> memo;
     void clear_tokens() { if (memo) memo->tags.clear(); }
-    void first_row(int id,q8i::I* panel=nullptr) {
+    void first_row(int id) {
         static_assert(architecture::graph.blocks[0].mixer==architecture::Mixer::GDP && !architecture::graph.blocks[0].moe);
         if (pending) throw std::logic_error("pending update before block zero");
         auto& b=*blocks.front(); auto& m=*b.mixer;
@@ -139,7 +132,7 @@ struct Stage {
             tags.evict(id);
             pending_norm(r,pending,m.read,m.gain,b.x,nullptr,nullptr,nullptr,stream);
         }
-        b.gdp->token(b.x,b.y,stream,memo->bank+size_t(tags.index(id))*gdp_detail::token_words,hit,panel);
+        b.gdp->token(b.x,b.y,stream,memo->bank+size_t(tags.index(id))*gdp_detail::token_words,hit);
         HIP_OK(hipGetLastError());
         if (!hit) tags.publish(id); // ordered before any reuse by the same stream
         ++(hit ? memo->hits : memo->fills);
@@ -348,17 +341,6 @@ struct Stage {
             visual.overlay(r,pos,n,3,s);
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"embed",-1,r+t*wide,wide,s);
         } else move_rows(r,input,size_t(n)*wide,hipMemcpyHostToDevice,s);
-        // Singleton only: use dead x rows 1..2 on the main queue. A route
-        // on the fork consumes shortcut, never this region. No extra HBM,
-        // no reuse of stage scratch that might still hold DSA partials.
-        static_assert(2*width*sizeof(float)>=384*36 && tile_rows>=3);
-        q8i::I* panel=nullptr;
-        if (n==1 && fuse && !direction && !pace && q8i::quick::mode()!=q8i::quick::Mode::off) {
-            for (auto& b:blocks) if (b->gdp) {
-                if (!b->gdp->speculative) panel=reinterpret_cast<q8i::I*>(b->x+width);
-                break;
-            }
-        }
         if(direction) thinking=adapt(tokens,pos,n,thinking);
         else for (auto& b : blocks) {
             if (pace && !(*pace)(b->idx-cuts[device])) {
@@ -369,13 +351,13 @@ struct Stage {
             // embed() still validates the ID and supplies the residual on hits.
             // Never seed from batched prefill or a visual replacement.
             if (memo && !b->idx && n==1 && !visual.rows.count(pos)) {
-                first_row(*tokens,panel);
+                first_row(*tokens);
                 continue;
             }
 #ifdef NEMO_HYPERLOOP_LITE
             if(tail && b->idx==Tail::first) {
                 flush(r,pending,s);
-                tail->run(blocks,r,pos,n,s,fork.get(),panel);
+                tail->run(blocks,r,pos,n,s,fork.get());
                 break;
             }
 #endif
@@ -386,16 +368,11 @@ struct Stage {
                 if (single) graft->decode(r,*single,*tokens,s);
                 else graft->apply(r,rows,n,s);
             }
-            b->run(r,pos,n,s,fork.get(),n==1 ? fused() : nullptr,nullptr,panel);
+            b->run(r,pos,n,s,fork.get(),n==1 ? fused() : nullptr);
         }
-        if (panel && device!=3 && pending) {
-            relay_update<<<width/256,256,0,s>>>(output,r,pending);
-            pending={};
-        } else if (device!=3) {
-            flush(r,pending,s);
-            move_rows(output,r,size_t(n)*wide,hipMemcpyDeviceToHost,s);
-        } else {
-            flush(r,pending,s);
+        flush(r,pending,s);
+        if (device!=3) move_rows(output,r,size_t(n)*wide,hipMemcpyDeviceToHost,s);
+        else {
             if (output) {
                 wide_input(r,read,gain,hidden,s,n);
                 move_rows(output,hidden,size_t(n)*width,hipMemcpyDeviceToHost,s);

@@ -319,11 +319,6 @@ struct GDPRecurrence {
 };
 
 struct GDP : GDPRecurrence {
-    struct Front {
-        virtual ~Front()=default;
-        virtual void project(const float*,float*,hipStream_t)=0;
-    };
-    Front* beam=nullptr;
     const bool local=mi50_plan();
     size_t local_runs=0;
     const void *wq, *wk, *wv, *wd, *wb, *wg, *wo;
@@ -351,19 +346,13 @@ struct GDP : GDPRecurrence {
         scratch = l.workspace(batch_words);
     }
 
-    void run(const float* x, float* y, int /*pos*/, hipStream_t s, q8i::I* packed=nullptr) {
-        token(x, y, s, slot, false, packed);
+    void run(const float* x, float* y, int /*pos*/, hipStream_t s) {
+        token(x, y, s, slot, false);
     }
 
-    void token(const float* x, float* y, hipStream_t s, float* raw, bool hit, q8i::I* packed=nullptr) {
+    void token(const float* x, float* y, hipStream_t s, float* raw, bool hit) {
         using namespace gdp_detail;
-        if (beam && !hit) beam->project(x,raw,s);
-        else if (!hit && packed && q8i::quick::mode()>=q8i::quick::Mode::front) {
-            q8i::quick::pack<96>(x,packed,s);
-            quick_project<<<token_words/q8i::quick::rows,q8i::quick::threads,0,s>>>(
-                wq,wk,wv,wd,wb,wg,packed,raw);
-            HIP_OK(hipGetLastError());
-        } else if (!hit) project<<<integer_rows / q8i::fused_rows, 512, 0, s>>>(
+        if (!hit) project<<<integer_rows / q8i::fused_rows, 512, 0, s>>>(
             wq, wk, wv, wd, wb, wg, x, raw, raw + channels, raw + channels + heads, raw + token_words - nv);
         advance(raw, s);
         if (local) {

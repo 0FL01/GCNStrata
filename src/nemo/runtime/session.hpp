@@ -11,7 +11,6 @@ using Tokens = std::vector<int>;
 #include "../state/checkpoint.hpp"
 #include "speculation.hpp"
 #include "helix.hpp"
-#include "../swarm_beam.hpp"
 // Lab-only, in-process SHA-256 via Linux AF_ALG. No files or raw state IPC.
 const bool state_test=[] {
     const char* p=std::getenv("NEMO_STATE_TEST");
@@ -84,7 +83,6 @@ struct Session : CommittedState, SpeculativeSlots {
     // Helix: eligible masked .005 draws run on their
     // own pipeline. All else lands it first and sees ordinary Pipe3 state.
     std::unique_ptr<Helix> helix; // borrows stages, split, draft and baton
-    std::unique_ptr<SwarmBeam> beam;
     bool helix_ready(int id);
     bool helix_resume(int id);
     template<class Reply> int helix_open(int id,uint64_t seed,Reply reply,bool drawn=false);
@@ -161,9 +159,6 @@ struct Session : CommittedState, SpeculativeSlots {
             // prefix may be reused across a same-lineage active rewind.
             helix=std::make_unique<Helix>(m,ctx,stages,*split,*draft_head,*draft,baton);
             stages[0]->rotate=true;
-            const char* beam_mode=std::getenv("NEMO_D21_BEAM");
-            if (beam_mode && std::string_view(beam_mode)=="1")
-                beam=std::make_unique<SwarmBeam>(stages,*split,baton);
         }
         if(profile!=Profile::Off) configure_depth(m.think);
         if (!split) {
