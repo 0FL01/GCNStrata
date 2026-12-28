@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cmath>
 #include <numeric>
 #include <stdexcept>
 #include <vector>
@@ -241,6 +242,24 @@ inline Pick restart(bool defer,bool masked,int foreign,const std::vector<unsigne
 inline bool competes(const std::vector<int>& mini,int child) {
     auto mid=mini.begin()+mini.size()/2;
     return std::binary_search(mini.begin(),mid,child) || std::binary_search(mid,mini.end(),child);
+}
+// Two [n wave maxima, shard winner] receipts. Preserve the existing
+// single-pick merge layout and fill the hole with the last wave.
+template<class Best>
+inline void unpack_waves(Best* waves,int n,Best* best) {
+    best[0]=waves[n]; best[2]=waves[2*n+1];
+    waves[n]=waves[2*n];
+}
+// Compare P(B')/P(B) = exp(-gap) with P(C|B) under the draft.
+// One winner per disjoint wave undercounts the partition, so this buys
+// the alternate only when it beats even that upper estimate of P(C|B).
+template<class Best>
+inline bool runner_first(float gap,const Best* waves,int n) {
+    float peak=waves[0].score;
+    for (int i=1;i<n;++i) peak=std::max(peak,waves[i].score);
+    double mass=0;
+    for (int i=0;i<n;++i) mass+=std::exp(double(waves[i].score)-peak);
+    return mass>std::exp(double(gap));
 }
 // Each sorted shard returns its local winner and optionally runner-up.
 // A spill can move low IDs to later cards: resolve BOTH ties by global ID.

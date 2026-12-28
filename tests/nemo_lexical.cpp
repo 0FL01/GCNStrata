@@ -2,6 +2,17 @@
 #include <cassert>
 using namespace nemo::lexical;
 int main() {
+    {
+        struct Wave { float score; };
+        Wave diffuse[]={{99},{100},{100},{100},{99},{100}}, best[4];
+        unpack_waves(diffuse,2,best);
+        assert(best[0].score==100 && best[2].score==100 && diffuse[2].score==99);
+        Wave sharp[]={{-100},{-105},{-110},{-115}};
+        assert(runner_first(.8f,diffuse,4)); // both shards contribute
+        assert(!runner_first(1.1f,diffuse,4));
+        assert(!runner_first(.8f,sharp,4));
+        assert(!runner_first(0,sharp,1)); // equal odds retain original order
+    }
     constexpr int n=262144, rows=n/4;
     std::vector<unsigned char> inlex(n,1);
     inlex[1500]=0;
