@@ -8,11 +8,9 @@ constexpr int beta_span = ((steps * heads + 15) / 16) * 16;
 constexpr int integer_rows = channels + decay_span + beta_span + nv;
 static_assert(nq % 32 == 0 && nk % 32 == 0 && (steps * nv) % 32 == 0 && nv % 32 == 0);
 
-__global__ void project(const void* wq, const void* wk, const void* wv,
-                        const void* wd, const void* wb, const void* wg,
-                        const float* __restrict__ x,
-                        float* qkv, float* decay, float* beta, float* gate) {
-    int base = blockIdx.x * q8i::fused_rows;
+__device__ __forceinline__ void project_at(int base, const void* wq, const void* wk, const void* wv,
+                                           const void* wd, const void* wb, const void* wg,
+                                           const float* x, float* qkv, float* decay, float* beta, float* gate) {
     const void* w;
     float* y;
     int count;
@@ -31,4 +29,11 @@ __global__ void project(const void* wq, const void* wk, const void* wv,
     }
 
     q8i::fused<true>(w, x, y, count, base);
+}
+
+__global__ void project(const void* wq, const void* wk, const void* wv,
+                        const void* wd, const void* wb, const void* wg,
+                        const float* __restrict__ x,
+                        float* qkv, float* decay, float* beta, float* gate) {
+    project_at(blockIdx.x*q8i::fused_rows,wq,wk,wv,wd,wb,wg,x,qkv,decay,beta,gate);
 }

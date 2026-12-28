@@ -456,6 +456,9 @@ struct Swarm {
                 }
             } catch(...) { fail(); }
         };
+        // The middle target streams are free only under the C3 fold.
+        SwarmBeam::Scope scope(fold && !seeds[0].empty() && !seeds[1].empty() && !seeds[2].empty()
+                               ? s.beam.get() : nullptr);
         std::vector<std::thread> threads;threads.reserve(3);
         try { for(int d=0;d<3;++d) threads.emplace_back(worker,d);worker(3); }
         catch(...) { fail(); }

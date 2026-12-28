@@ -319,6 +319,11 @@ struct GDPRecurrence {
 };
 
 struct GDP : GDPRecurrence {
+    struct Front {
+        virtual ~Front()=default;
+        virtual void project(const float*,float*,hipStream_t)=0;
+    };
+    Front* beam=nullptr;
     const bool local=mi50_plan();
     size_t local_runs=0;
     const void *wq, *wk, *wv, *wd, *wb, *wg, *wo;
@@ -352,7 +357,8 @@ struct GDP : GDPRecurrence {
 
     void token(const float* x, float* y, hipStream_t s, float* raw, bool hit) {
         using namespace gdp_detail;
-        if (!hit) project<<<integer_rows / q8i::fused_rows, 512, 0, s>>>(
+        if (beam && !hit) beam->project(x,raw,s);
+        else if (!hit) project<<<integer_rows / q8i::fused_rows, 512, 0, s>>>(
             wq, wk, wv, wd, wb, wg, x, raw, raw + channels, raw + channels + heads, raw + token_words - nv);
         advance(raw, s);
         if (local) {
