@@ -53,7 +53,7 @@ void serve(Session& session) {
         int pairs=0;
         for (const auto& stage:session.stages) for (const auto& b:stage->blocks)
             if (b->moe && b->moe->up.raw && b->moe->down.raw) ++pairs;
-        if (!session.stages[0]->tile || pairs!=28 || (session.draft &&
+        if (!session.stages[0]->input_stage().tile || pairs!=28 || (session.draft &&
             (!session.draft->mtp.moe.up.raw || !session.draft->mtp.moe.down.raw)))
             throw std::runtime_error("incomplete H5MX1 layout");
     }
@@ -82,7 +82,7 @@ void serve(Session& session) {
         if (cmd=="Q" && end(in)) break;
         if (cmd=="E" && end(in)) {
             if (auto& lookup=session.stages[0]->graft) {
-                session.stages[0]->select();
+                session.stages[0]->input_stage().select();
                 const auto [eval,fired]=lookup->graft.stats();
                 const auto io=lookup->table.stats();
                 std::cout<<"E "<<engram::manifest<<' '<<engram::scope<<' '<<(eval+lookup->skipped)<<' '<<fired<<' '<<io.reads<<' '<<io.bytes<<' '<<io.cache_hits<<' '<<(io.zeros/24+lookup->skipped)<<std::endl;

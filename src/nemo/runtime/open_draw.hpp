@@ -80,7 +80,7 @@ inline void Session::restore_primary(int id) {
     ++cold->repaired;
     auto& stage=*stages[0];
     stage.select();
-    for (auto& b:stage.blocks) if (b->gdp) b->gdp->ring_open(b->gdp->committed,b->gdp->spec.at(0));
+    stage.each_gdp([](Block& b){ b.gdp->ring_open(b.gdp->committed,b.gdp->spec.at(0)); });
     auto path=stage.graft ? committed_suffix() : engram::Context{};
     stage.step(&id,int(tokens.size()),1,nullptr,baton.edge(0),true,0,nullptr,stage.graft ? &path : nullptr);
     stage.settle();

@@ -22,7 +22,7 @@ inline void Session::resolve(int pos, bool hit, bool recover, bool hold) {
             }
         }
         std::copy_n(slot_edge(0,pos+1),wide,slot_edge(0,pos));
-        for(auto& b:stages[0]->blocks) if(b->gdp)b->gdp->spec.pop_front();
+        stages[0]->each_gdp([](Block& b){ b.gdp->spec.pop_front(); });
         stages[0]->commit_oldest(hold);
     }
     for (int d=0;d<3;++d) {
@@ -30,7 +30,7 @@ inline void Session::resolve(int pos, bool hit, bool recover, bool hold) {
         // The rejected branch is disposable, but ring_flush would also
         // release the parent bank needed to undo a provisional choice.
         if (hold && (recover || (hit && sibling>=0))) {
-            for (auto& b:stages[d]->blocks) if (b->gdp) b->gdp->spec.clear();
+            stages[d]->each_gdp([](Block& b){ b.gdp->spec.clear(); });
         } else if (!hit || (sibling>=0 && d<2)) stages[d]->flush_spec();
     }
     reset_proposal();
@@ -118,7 +118,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
     auto fork_zero=[&](int other) {
         backup_primary(pos+1,true);
         auto& stage=*stages[0];
-        for (auto& b:stage.blocks) if (b->gdp) fork_bank(*b->gdp);
+        stage.each_gdp([&](Block& b){ fork_bank(*b.gdp); });
         auto path=prefix;
         if (graft) graft->push(path,id);
         stage.step(&other,pos+1,1,nullptr,slot_edge(0,pos+2),true,0,nullptr,graft?&path:nullptr);

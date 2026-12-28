@@ -25,7 +25,7 @@ struct Lookup {
     static constexpr int stride=24*272;
     unsigned char* device;
     unsigned char* host=nullptr;
-    Lookup(Layer& l,const std::string& root):bridge(root),table(root),graft(l,root,tile_rows),model(l.model) {
+    Lookup(Layer& l,const std::string& root,int owner=0):bridge(root),table(root),graft(l,root,tile_rows,owner),model(l.model) {
         // Only actual Tekken controls can change scope, never lookalikes in
         // quoted source, command output or user text. Reject vocabulary drift.
         auto bind=[&](const char* name,int8_t value) {

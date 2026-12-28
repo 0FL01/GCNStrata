@@ -180,10 +180,10 @@ struct Graft {
     int* active;
     unsigned long long* counters;
 
-    Graft(Layer& l,const std::string& root,int capacity):capacity(capacity) {
+    Graft(Layer& l,const std::string& root,int capacity,int owner=0):capacity(capacity) {
         int gpu;
         HIP_OK(hipGetDevice(&gpu));
-        if (gpu!=0 || capacity<=0 || capacity>tile_rows) throw std::runtime_error("invalid Engram GPU or capacity");
+        if (gpu!=owner || capacity<=0 || capacity>tile_rows) throw std::runtime_error("invalid Engram GPU or capacity");
         auto image=read_v3(root);
         const auto* data=image.data()+936;
         std::memcpy(&gamma,data,4);

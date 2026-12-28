@@ -164,6 +164,7 @@ struct Helix {
     struct Lane {
         const int id,pos,slot;
         const engram::Context path;  // before id, as Stage::step consumes it
+        std::atomic<bool> prefixed{false}; // Echo event recorded, not necessarily retired
         std::atomic<int> issued{0};  // stages whose completion event is recorded
         std::atomic<int> child{-1};  // alternate only: the draft that follows it
         std::atomic<bool> dead{false}, paced{true}, certified{false};
@@ -190,6 +191,15 @@ struct Helix {
     struct Choice { bool offered=false, hit=false, side=false; int proposed=-1; };
 
     Stages& stages;
+    // Queue 4 precedes queue 0. GPU2 is idle until the restart traverses
+    // both S0 and S1; spend that window on X, B, C and the runner's M-M-.
+    // Never run an S2 gate in front of this producer on a shared HW queue.
+    static constexpr int front=4;
+    Stage* const echo;
+    hipEvent_t prefix_ready[slots]={};
+    float* prefixes=nullptr;
+    Stage& owner(int d) { return d==front ? *echo : *stages[d]; }
+    float* prefix(int slot) const { return prefixes+size_t(slot)*wide; }
     Lookahead& draft;
     const engram::Lookup& lookup;
     Strand strand;
@@ -202,14 +212,14 @@ struct Helix {
     // after the alternate still descend from the primary, so its rows are
     // back in the cache before any other pass; Take installs the others.
     std::vector<float*> shadows[2];
-    long retired_take[4]={};
-    int saved[4]={-1,-1,-1,-1}; // written only by this GPU thread or at rest
+    long retired_take[5]={};
+    int saved[5]={-1,-1,-1,-1,-1}; // written only by this GPU thread or at rest
 
     std::mutex lock;
     std::condition_variable changed;
-    std::deque<Job> jobs[4];
+    std::deque<Job> jobs[5];
     std::deque<Sketch> sketches[2];
-    bool working[4]={}, drawing[2]={};
+    bool working[5]={}, drawing[2]={};
     std::deque<Ref> lanes;       // proposals behind current, in position order
     Ref current, spare;
     bool live=false, quit=false;
@@ -264,7 +274,7 @@ struct Helix {
     float* edge(int slot,int d) const { return edges+size_t(slot)*(3*size_t(wide)+width)+size_t(d)*wide; }
 
     Helix(Model& model,int limit,Stages& all,const SplitHead& split,const DraftHead& head,Lookahead& lookahead,
-          const Baton& baton): stages(all),draft(lookahead),lookup(*all[0]->graft),
+          const Baton& baton): stages(all),echo(all[0]->echo.get()),draft(lookahead),lookup(*all[0]->graft),
           strand(model,limit,*all[3],split,head),capacity(limit) {
         for (auto& t:tag) t=-1;
         // Edges and rows are read by another GPU behind an event.
@@ -289,6 +299,15 @@ struct Helix {
                 shadows[d].push_back(stage.global.alloc(2*(b->l.caches.front().count+dsa_detail::index_stride)));
         }
         size_t free=0,total=0;
+        if (echo) {
+            echo->select();
+            HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&prefixes),slots*wide*sizeof(float),
+                                 hipHostMallocPortable|hipHostMallocCoherent));
+            for (auto& e:prefix_ready) HIP_OK(hipEventCreateWithFlags(&e,hipEventDisableTiming));
+            gate[echo->device]=false;
+            HIP_OK(hipMemGetInfo(&free,&total));
+            std::cerr<<"mi50 echo=[0,4) gpu="<<echo->device<<" free_mib="<<(free>>20)<<std::endl;
+        }
         stages[3]->select();
         HIP_OK(hipMemGetInfo(&free,&total));
         std::cerr<<helix_gates<<gate[1]<<gate[2]<<gate[3]<<helix_span<<capacity<<helix_free<<(free>>20);
@@ -296,7 +315,7 @@ struct Helix {
         HIP_OK(hipMemGetInfo(&free,&total));
         std::cerr<<helix_free1<<(free>>20)<<std::endl;
         try {
-            for (int d=0;d<4;++d) threads.emplace_back([this,d]{ stage_loop(d); });
+            for (int d=0;d<4+int(echo!=nullptr);++d) threads.emplace_back([this,d]{ stage_loop(d); });
             for (int k=0;k<2;++k) threads.emplace_back([this,k]{ draft_loop(k); });
         } catch (...) { join(); throw; }
     }
@@ -308,6 +327,11 @@ struct Helix {
             (void)hipDeviceSynchronize();
             for (auto& slot:landed) if (slot[d]) (void)hipEventDestroy(slot[d]);
             for (auto e:mark[d]) if (e) (void)hipEventDestroy(e);
+        }
+        if (echo) {
+            (void)hipSetDevice(echo->device);
+            for (auto e:prefix_ready) (void)hipEventDestroy(e);
+            (void)hipHostFree(prefixes);
         }
         for (float* p:{edges,hidden,relays,staging}) if (p) (void)hipHostFree(p);
     }
@@ -362,6 +386,9 @@ struct Helix {
         Job job;
         job.act=act;
         job.lane=std::move(lane);
+        // Mirror *commands*, never state. Both writers see exactly the same
+        // order of Run/Spare, verdicts and flushes even on a cold redraw.
+        if (!d && echo) jobs[front].push_back(job);
         jobs[d].push_back(std::move(job));
     }
     void kill() {
@@ -376,7 +403,7 @@ struct Helix {
         return lane;
     }
     bool idle() const {
-        for (int d=0;d<4;++d) if (working[d] || !jobs[d].empty()) return false;
+        for (int d=0;d<4+int(echo!=nullptr);++d) if (working[d] || !jobs[d].empty()) return false;
         return !drawing[0] && !drawing[1] && sketches[0].empty() && sketches[1].empty();
     }
     // ----------------------------------------------------------------------
@@ -411,7 +438,7 @@ struct Helix {
     // Stage threads --------------------------------------------------------
     void stage_loop(int d) {
         (void)::prctl(PR_SET_TIMERSLACK,1000,0,0,0);
-        try { stages[d]->select(); } catch (...) { fail(); }
+        try { owner(d).select(); } catch (...) { fail(); }
         Job job;
         while (fetch(jobs[d],working[d],job)) {
             // After a failure only drain. Session discards and reports it.
@@ -420,7 +447,7 @@ struct Helix {
         }
     }
     void act(int d,const Job& job) {
-        auto& stage=*stages[d];
+        auto& stage=owner(d);
         switch (job.act) {
         case Act::Run: run(d,*job.lane,false); break;
         case Act::Spare: run(d,*job.lane,true); break;
@@ -452,14 +479,31 @@ struct Helix {
                 g.spec.push_back(g.trial);
                 g.trial=-1;
             }
-            shadow(d,saved[d],true,false);
+            if (d!=front) shadow(d,saved[d],true,false);
             saved[d]=-1;
             break;
         }
     }
     void run(int d,Lane& lane,bool side) {
+        if (d==front) {
+            if (lane.dead) return;
+            if (side) echo->attempt(); else echo->speculate();
+            auto path=lane.path;
+            echo->step(&lane.id,lane.pos,1,nullptr,prefix(lane.slot),true,0,nullptr,&path,prefix_ready[lane.slot]);
+            echo->settle();
+            if (side) saved[d]=lane.pos;
+            lane.prefixed=true;
+            return;
+        }
         auto& stage=*stages[d];
-        if (d) {
+        if (!d && echo) {
+            while (!lane.prefixed) {
+                if (lane.dead || failed) return;
+                nap(5);
+            }
+            if (lane.dead) return;
+            HIP_OK(hipStreamWaitEvent(stage.stream,prefix_ready[lane.slot],0));
+        } else if (d) {
             while (lane.issued.load()<d) {
                 if (lane.dead || failed) return;
                 nap(5);
@@ -478,7 +522,8 @@ struct Helix {
         } else stage.speculate();
         auto path=lane.path;
         const std::function<bool(int)> pace=[&](int k) { return paced(d,lane,k); };
-        const int done=stage.step(&lane.id,lane.pos,1,d?edge(lane.slot,d-1):nullptr,edge(lane.slot,d),true,0,nullptr,
+        auto* input=d ? edge(lane.slot,d-1) : echo ? prefix(lane.slot) : nullptr;
+        const int done=stage.step(&lane.id,lane.pos,1,input,edge(lane.slot,d),true,0,nullptr,
                                   d?nullptr:&path,landed[lane.slot][d],lane.paced?&pace:nullptr);
         stage.settle();
         if (side) {
@@ -742,6 +787,7 @@ struct Helix {
         {
             std::lock_guard<std::mutex> g(lock);
             if (!idle() || failed) throw std::logic_error(helix_busy);
+            stages[0]->detached=echo!=nullptr;
             draft.draft_head->helix_pick=true;
             draft.exclusive=false; // GPU 0 drafts keep their own stream
             base=pos-1;
@@ -893,6 +939,11 @@ struct Helix {
         HIP_OK(hipStreamSynchronize(draft.stream));
         stages[3]->select();
         HIP_OK(hipStreamSynchronize(strand.stream));
+        if (echo) {
+            echo->select();
+            HIP_OK(hipStreamSynchronize(echo->stream));
+            stages[0]->detached=false;
+        }
         for (auto& stage:stages) stage->flush_spec(); // also after a failure
         for (auto& s:saved) s=-1;
         for (auto& t:tag) t=-1;

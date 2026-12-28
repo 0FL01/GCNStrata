@@ -17,6 +17,10 @@ template<class S> struct StateLayout {
     }
     template<class F> void history(F f) const {
         for(auto& stage:s.stages) {
+            if (stage->echo) {
+                stage->echo->select();
+                for(auto& b:stage->echo->blocks) recurrent(b->l,f);
+            }
             stage->select();
             for(auto& b:stage->blocks) recurrent(b->l,f);
         }

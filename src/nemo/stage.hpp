@@ -41,13 +41,23 @@ struct Stage {
 #ifdef NEMO_HYPERLOOP_LITE
     std::unique_ptr<Tail> tail;
 #endif
+    // Echo owns [0,4) permanently. Only Helix separates its FIFO from S0;
+    // ordinary Pipe3 and prefill still see one logical stage and bank ring.
+    static constexpr int echo_end=4;
+    static_assert(architecture::pattern.substr(0,echo_end)=="M-M-" && !architecture::graph.blocks[3].moe);
+    std::unique_ptr<Stage> echo;
+    Stage* parent;
+    bool detached=false;
+    Stage& input_stage() { return echo ? *echo : *this; }
+    float* bridge=nullptr;
+    bool bridge_live=false;
     VisualRows visual;
     int device;
     q8i::BatchStream batch_stream;
     hipStream_t stream{};
     Layer global;
     std::unique_ptr<Fork> fork;
-    std::unique_ptr<engram::Lookup> graft;
+    std::shared_ptr<engram::Lookup> graft;
     std::vector<std::unique_ptr<Block>> blocks;
     // Deferred single-token residual update (fused into the next norm).
     const bool fuse=!trace;
@@ -121,7 +131,7 @@ struct Stage {
             size_t(first::slots)*gdp_detail::token_words*sizeof(float)))) {}
     };
     std::unique_ptr<TokenCache> memo;
-    void clear_tokens() { if (memo) memo->tags.clear(); }
+    void clear_tokens() { if (input_stage().memo) input_stage().memo->tags.clear(); }
     void first_row(int id) {
         static_assert(architecture::graph.blocks[0].mixer==architecture::Mixer::GDP && !architecture::graph.blocks[0].moe);
         if (pending) throw std::logic_error("pending update before block zero");
@@ -138,25 +148,36 @@ struct Stage {
         ++(hit ? memo->hits : memo->fills);
         pending={b.y,nullptr,m.write,m.retain};
     }
-    Stage(Model& m, int d, int ctx): device(d), global(m,"",ctx) {
+    Stage(Model& m, int d, int ctx,Stage* host=nullptr): parent(host),device(d),global(m,"",ctx) {
         select();
         hipDeviceProp_t prop{};
         HIP_OK(hipGetDeviceProperties(&prop,d));
         if (std::string(prop.gcnArchName).substr(0,6)!="gfx906") throw std::runtime_error("expected gfx906");
         stream=batch_stream.open();
-        fork=std::make_unique<Fork>(global);
+        if (!parent) fork=std::make_unique<Fork>(global);
         r=global.alloc(tile_rows*wide);
-        global.scratch=scratch=global.alloc(scratch_words);
+        // The prefix never stages a routed bank or a DSA panel.
+        static_assert(gdp_detail::batch_words>=tile_rows*moe_detail::dense &&
+                      gdp_detail::batch_words>=tile_rows*(engram::dim+2*width));
+        global.scratch=scratch=global.alloc(parent ? gdp_detail::batch_words : scratch_words);
         auto* buf=global.alloc(tile_rows*wide);
-        if (!d) {
+        auto flag=std::getenv("NEMO_D19_ECHO");
+        if (!d && flag && std::string_view(flag)=="1" && mi50_plan() && use_mtp && !trace && std::getenv("NEMO_ENGRAM")) {
+            echo=std::make_unique<Stage>(m,2,ctx,this);
+            graft=echo->graft;
+            select();
+            HIP_OK(hipHostMalloc(reinterpret_cast<void**>(&bridge),tile_rows*wide*sizeof(float),hipHostMallocPortable));
+        } else if (!d || parent) {
             load_embedding(m);
             if (auto root=std::getenv("NEMO_ENGRAM")) {
                 if (!mi50_plan() || !*root) throw std::runtime_error("Engram requires mi50 and a bundle");
-                graft=std::make_unique<engram::Lookup>(global,root);
+                graft=std::make_shared<engram::Lookup>(global,root,d);
                 if (fuse) memo=std::make_unique<TokenCache>(global);
             }
         }
-        for (int i=cuts[d]; i<cuts[d+1]; ++i) blocks.push_back(std::make_unique<Block>(m,i,ctx,scratch,buf));
+        const int first=parent ? 0 : echo ? echo_end : cuts[d];
+        const int last=parent ? echo_end : cuts[d+1];
+        for (int i=first; i<last; ++i) blocks.push_back(std::make_unique<Block>(m,i,ctx,scratch,buf));
         if (d==3) {
 #ifdef NEMO_HYPERLOOP_LITE
             if(!std::getenv("NEMO_ENGRAM") || !mi50_plan() || trace)
@@ -170,7 +191,7 @@ struct Stage {
         HIP_OK(hipDeviceSynchronize());
         size_t free, total;
         HIP_OK(hipMemGetInfo(&free,&total));
-        std::cerr<<"gpu="<<d<<" blocks=["<<cuts[d]<<","<<cuts[d+1]<<") free_mib="<<(free>>20)<<'\n';
+        std::cerr<<"gpu="<<d<<" blocks=["<<first<<","<<last<<") free_mib="<<(free>>20)<<'\n';
     }
     void select() { HIP_OK(hipSetDevice(device)); }
     ~Stage() {
@@ -181,11 +202,13 @@ struct Stage {
             (void)hipStreamSynchronize(fork->stream);
             (void)hipStreamSynchronize(stream);
         } else if (tile) (void)hipStreamSynchronize(stream); // also drain failed steps before releasing staging
+        if (bridge) (void)hipHostFree(bridge);
     }
     // Pipelined speculation over GDP bank rings (stages 0..2 only).
     static constexpr const char* bad_state="unexpected GDP state";
     static constexpr const char* bad_banks="verified token over speculative banks";
     void ring_init(int banks=3) {
+        if (echo) echo->ring_init(banks);
         select();
         for (auto& b:blocks) if (b->gdp) {
             auto& g=*b->gdp;
@@ -257,13 +280,22 @@ struct Stage {
             blocks[i]->run(r,pos,n,stream,fork.get(),n==1?fused():nullptr);
         return age;
     }
-    void speculate() { for (auto& b:blocks) if (b->gdp) b->gdp->ring_speculate(); }
+    template<class F> void each_gdp(F f) {
+        if (echo && !detached) echo->each_gdp(f);
+        for (auto& b:blocks) if (b->gdp) f(*b);
+    }
+    void speculate() { each_gdp([](Block& b){ b.gdp->ring_speculate(); }); }
     // Batch GDP advances in place. Seed one spare bank for the whole
     // extension, leaving Layer::states and all committed banks untouched.
     // KV writes beyond the cursor are already outside the committed span.
     void begin_lead() {
         if (!clean()) throw std::logic_error(bad_banks);
-        speculate();
+        if (echo) {
+            echo->select();
+            echo->begin_lead();
+            select();
+        }
+        for (auto& b:blocks) if (b->gdp) b->gdp->ring_speculate();
         for (auto& b:blocks) if (b->gdp) {
             auto& g=*b->gdp;
             HIP_OK(hipMemcpyAsync(g.next_history,g.history,b->l.states[0].count*4,hipMemcpyDeviceToDevice,stream));
@@ -276,6 +308,7 @@ struct Stage {
     // The last step has fenced the stream. C consumes the speculative
     // bank via commit_oldest(), while X just forgets it via flush_spec().
     void end_lead() {
+        if (echo) echo->end_lead();
         for (auto& b:blocks) if (b->gdp) b->gdp->ring_select(b->gdp->committed);
     }
     // Blocks [first,last) of one single-token pass on a slot residual; the
@@ -304,27 +337,29 @@ struct Stage {
         HIP_OK(hipGetLastError());
         HIP_OK(landed ? hipEventRecord(landed,stream) : hipStreamSynchronize(stream));
     }
-    void settle() { for (auto& b:blocks) if (b->gdp) b->gdp->speculative=false; }
+    void settle() { each_gdp([](Block& b){ b.gdp->speculative=false; }); }
     // Checkpoints and digests read the state through these views.
     static void publish(Block& b) {
         b.l.states[0].ptr=b.gdp->history;
         b.l.states[1].ptr=b.gdp->matrix;
     }
     void commit_oldest(bool hold=false) {
+        if (echo && !detached) echo->commit_oldest(hold);
         for (auto& b:blocks) if (b->gdp && !b->gdp->spec.empty()) {
             b->gdp->ring_commit(hold);
             publish(*b);
         }
     }
-    void attempt() { for (auto& b:blocks) if (b->gdp) b->gdp->ring_try(); }
+    void attempt() { each_gdp([](Block& b){ b.gdp->ring_try(); }); }
     // The certificate named the provisional ID: its banks become committed.
-    void adopt() { for (auto& b:blocks) if (b->gdp) { b->gdp->ring_adopt(); publish(*b); } }
+    void adopt() { each_gdp([](Block& b){ b.gdp->ring_adopt(); publish(b); }); }
     // It named another ID. Undo a held commit and drop everything in flight.
-    void revert() { for (auto& b:blocks) if (b->gdp) { b->gdp->ring_revert(); publish(*b); } }
-    void release() { for (auto& b:blocks) if (b->gdp) b->gdp->held=-1; }
-    void abandon() { for (auto& b:blocks) if (b->gdp) b->gdp->trial=-1; }
-    void flush_spec() { for (auto& b:blocks) if (b->gdp) b->gdp->ring_flush(); }
+    void revert() { each_gdp([](Block& b){ b.gdp->ring_revert(); publish(b); }); }
+    void release() { each_gdp([](Block& b){ b.gdp->held=-1; }); }
+    void abandon() { each_gdp([](Block& b){ b.gdp->trial=-1; }); }
+    void flush_spec() { each_gdp([](Block& b){ b.gdp->ring_flush(); }); }
     bool clean() const {
+        if (echo && !detached && !echo->clean()) return false;
         for (auto& b:blocks) if (b->gdp && !b->gdp->spec.empty()) return false;
         return true;
     }
@@ -336,21 +371,32 @@ struct Stage {
              const unsigned char* rows=nullptr, engram::Context* single=nullptr, hipEvent_t landed=nullptr,
              const std::function<bool(int)>* pace=nullptr) {
         auto s=stream;
-        if (!device) {
+        if (echo && !detached) {
+            // Single scratch edge outside Helix. A queued verified pass can
+            // still be consuming it, unlike ordinary fenced prefill steps.
+            if (bridge_live) HIP_OK(hipStreamSynchronize(s));
+            bridge_live=landed!=nullptr;
+            echo->select();
+            echo->step(tokens,pos,n,nullptr,bridge,last,thinking,rows,single);
+            select();
+            input=bridge;
+        }
+        const auto& images=parent ? parent->visual : visual;
+        if ((!device && !echo) || parent) {
             embed(tokens,n);
-            visual.overlay(r,pos,n,3,s);
+            images.overlay(r,pos,n,3,s);
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"embed",-1,r+t*wide,wide,s);
         } else move_rows(r,input,size_t(n)*wide,hipMemcpyHostToDevice,s);
         if(direction) thinking=adapt(tokens,pos,n,thinking);
         else for (auto& b : blocks) {
-            if (pace && !(*pace)(b->idx-cuts[device])) {
+            if (pace && !(*pace)(b->idx-blocks.front()->idx)) {
                 pending=Pending();
                 HIP_OK(hipGetLastError());
                 return -1;
             }
             // embed() still validates the ID and supplies the residual on hits.
             // Never seed from batched prefill or a visual replacement.
-            if (memo && !b->idx && n==1 && !visual.rows.count(pos)) {
+            if (memo && !b->idx && n==1 && !images.rows.count(pos)) {
                 first_row(*tokens);
                 continue;
             }

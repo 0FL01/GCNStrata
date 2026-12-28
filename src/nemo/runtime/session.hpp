@@ -124,7 +124,7 @@ struct Session : CommittedState, SpeculativeSlots {
             for (auto& t:threads) t.join();
             for (auto& e:err) if (e) std::rethrow_exception(e);
         } else for (int d=0; d<4; ++d) stages[d]=std::make_unique<Stage>(m,d,ctx);
-        if (stages[0]->tile && std::getenv("NEMO_CHAIN_TIMES"))
+        if (stages[0]->input_stage().tile && std::getenv("NEMO_CHAIN_TIMES"))
             std::cerr<<"d13 embed=1 target_bytes="<<tile_rows*Stage::row_bytes<<"\n";
         // Filtered English generation can overlap the exact cold projection
         // only with reversible steps on a masked Engram path.
@@ -158,7 +158,7 @@ struct Session : CommittedState, SpeculativeSlots {
             // One exact MTP mirror on the last card; only the common, shifted
             // prefix may be reused across a same-lineage active rewind.
             helix=std::make_unique<Helix>(m,ctx,stages,*split,*draft_head,*draft,baton);
-            stages[0]->rotate=true;
+            stages[0]->input_stage().rotate=true;
         }
         if(profile!=Profile::Off) configure_depth(m.think);
         if (!split) {
@@ -348,7 +348,7 @@ struct Session : CommittedState, SpeculativeSlots {
             defer=false;
             // Observed before the counter reset, not a feature flag. Never
             // log IDs or application traffic, even in a diagnostic build.
-            if (const auto& bank=stages[0]->memo)
+            if (const auto& bank=stages[0]->input_stage().memo)
                 std::cerr<<"mi50 warmup masked_restart="<<int(draft_head->used_joined)
                          <<" gdp_hits="<<bank->hits<<" gdp_fills="<<bank->fills<<'\n';
             draft_head->used_joined=false;

@@ -21,7 +21,7 @@ int main(int argc,char** argv) try {
         std::cerr<<"d19 ledge="<<session.lead_issues<<" used="<<session.lead_used
                  <<" dropped="<<session.lead_drop<<'\n';
     if (session.time_chain) {
-        if (const auto& memo=session.stages[0]->memo)
+        if (const auto& memo=session.stages[0]->input_stage().memo)
             std::cerr<<"GDP token hits="<<memo->hits<<" fills="<<memo->fills<<'\n';
         if (session.draft && session.draft->mtp.forked_runs)
             std::cerr<<"mi50 draft_forks="<<session.draft->mtp.forked_runs<<'\n';
@@ -30,6 +30,8 @@ int main(int argc,char** argv) try {
             if (b->gdp) local+=b->gdp->local_runs;
             early+=b->early_runs;
         }
+        if (auto& echo=session.stages[0]->echo)
+            for (auto& b:echo->blocks) if (b->gdp) local+=b->gdp->local_runs;
         std::cerr<<"local step="<<local<<" front="<<early<<"\n";
     }
     // Q answered: release ~15 GiB per GPU and the model mapping through process
