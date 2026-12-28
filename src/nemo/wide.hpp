@@ -152,18 +152,22 @@ void pending_norm(float* r, Pending& p, const float* read, const float* gain, fl
                   const float* sc_read, const float* sc_gain, float* shortcut, hipStream_t s,
                   hipEvent_t ready=nullptr) {
     const bool dual = sc_read;
-    if (!p) {
-        if (ready) publish_kernel(wide_norm<true>,1,256,s,ready,r,read,gain,y,sc_read,sc_gain,shortcut);
-        else if (dual) wide_norm<true><<<1,256,0,s>>>(r,read,gain,y,sc_read,sc_gain,shortcut);
-        else wide_norm<false><<<1,256,0,s>>>(r,read,gain,y,nullptr,nullptr,nullptr);
-        return;
-    }
     if (p.scale || p.amplitude) {
-        auto run=[&](auto edit) { seam::launch(edit,r,read,gain,y,sc_read,sc_gain,shortcut,s,ready); };
+        // Diagnostic replay: only the replacement norm can release the fork.
+        const bool replay=nova_mode()==Nova::norm;
+        auto run=[&](auto edit) {
+            seam::launch(edit,r,read,gain,y,sc_read,sc_gain,shortcut,s,replay ? nullptr : ready);
+        };
         if (p.amplitude) run(seam::Inject{p.u,p.amplitude});
         else if (p.routed) run(seam::Scaled<true>{p.u,p.routed,p.write,p.retain,p.scale});
         else run(seam::Scaled<false>{p.u,nullptr,p.write,p.retain,p.scale});
         p=Pending{};
+        if (!replay) return;
+    }
+    if (!p) {
+        if (ready) publish_kernel(wide_norm<true>,1,256,s,ready,r,read,gain,y,sc_read,sc_gain,shortcut);
+        else if (dual) wide_norm<true><<<1,256,0,s>>>(r,read,gain,y,sc_read,sc_gain,shortcut);
+        else wide_norm<false><<<1,256,0,s>>>(r,read,gain,y,nullptr,nullptr,nullptr);
         return;
     }
     auto k = dual ? (p.routed ? update_norm<true,true> : update_norm<true,false>)

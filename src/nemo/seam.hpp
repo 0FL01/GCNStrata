@@ -1,6 +1,6 @@
 #pragma once
 inline constexpr char nova_key[]="NEMO_D19_NOVA", nova_on[]="1";
-inline constexpr char nova_bad[]="NEMO_D19_NOVA accepts only 1, on the mi50 plan";
+inline constexpr char nova_bad[]="NEMO_D19_NOVA requires 1, serial, norm or lower on the mi50 plan";
 inline constexpr char nova_label[]="d19 nova tail/last/engram/edge=", nova_sep[]="/";
 inline constexpr char seam_bad[]="unexpected deferred residual update";
 // Included inside namespace nemo at the top of wide.hpp, after blend and
@@ -15,15 +15,25 @@ inline constexpr char seam_bad[]="unexpected deferred residual update";
 //   stage exit    on the GPU, only for relay() to copy it to the host
 // These are the same scalar operations in the same order, on a register
 // instead of a stored and reloaded float. Nothing is predicted or skipped.
-inline bool nova() {
-    static const bool enabled=[] {
+// Cumulative lab controls: serial restores stock B38 DSA dispatch; norm
+// additionally rereads each edited residual with stock wide_norm; lower
+// removes the Lite changes altogether, retaining only S0..2 seams.
+enum class Nova { off, full, serial, norm, lower };
+inline Nova nova_mode() {
+    static const Nova mode=[] {
         const char* p=std::getenv(nova_key);
-        if (!p) return false;
-        if (std::strcmp(p,nova_on) || !mi50_plan()) throw std::runtime_error(nova_bad);
-        return true;
+        if (!p) return Nova::off;
+        if (mi50_plan()) {
+            if (!std::strcmp(p,nova_on)) return Nova::full;
+            if (!std::strcmp(p,"serial")) return Nova::serial;
+            if (!std::strcmp(p,"norm")) return Nova::norm;
+            if (!std::strcmp(p,"lower")) return Nova::lower;
+        }
+        throw std::runtime_error(nova_bad);
     }();
-    return enabled;
+    return mode;
 }
+inline bool nova() { return nova_mode()!=Nova::off; }
 
 namespace seam {
 // An edit is what stock would have stored to the residual before this norm.
@@ -77,6 +87,14 @@ struct Inject {
     }
 };
 
+// gfx906 wide_norm ISA (5537fc2f): which of the first two products
+// rounds before the FMA depends on the unrolled stripe. Don't let the
+// surrounding edit choose a different contraction for either readout.
+__device__ __forceinline__ float dot3(const float* w, float x0, float x1, float x2, int j) {
+    const float pair=j>=4 && !(j&1) ? fmaf(w[1],x1,w[0]*x0) : fmaf(w[0],x0,w[1]*x1);
+    return fmaf(w[2],x2,pair);
+}
+
 // update_norm for any edit: one CTA, 256-stride striping, every load issued
 // before the first store, wave trees and four partials as in wide_norm.
 template<bool Dual, class Edit>
@@ -103,10 +121,10 @@ __global__ void edit_norm(Edit edit, float* __restrict__ r, const float* __restr
         const float x1=edit.apply(fixed,items[j],1,lr[j][1]);
         const float x2=edit.apply(fixed,items[j],2,lr[j][2]);
         r[i]=x0; r[i+width]=x1; r[i+2*width]=x2;
-        a[j]=read[0]*x0+read[1]*x1+read[2]*x2;
+        a[j]=dot3(read,x0,x1,x2,j);
         ss+=a[j]*a[j];
         if constexpr (Dual) {
-            b[j]=sc_read[0]*x0+sc_read[1]*x1+sc_read[2]*x2;
+            b[j]=dot3(sc_read,x0,x1,x2,j);
             sc+=b[j]*b[j];
         }
     }

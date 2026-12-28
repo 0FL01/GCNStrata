@@ -349,7 +349,7 @@ struct Stage {
             }
 #ifdef NEMO_HYPERLOOP_LITE
             if(tail && b->idx==Tail::first) {
-                const bool deferred=seams && n==1;
+                const bool deferred=seams && n==1 && nova_mode()!=Nova::lower;
                 if(deferred) ++seam_runs.tail;
                 else flush(r,pending,s);
                 tail->run(blocks,r,pos,n,s,fork.get(),deferred ? &pending : nullptr);
@@ -359,8 +359,9 @@ struct Stage {
             // Logical layer zero is GDP + standalone dense in the MC directory.
             if (graft && b->idx==2) {
                 if (seams && single && graft->mutes(*single,*tokens)) {
-                    // Count it as decode() does. Its lookup changes nothing,
-                    // so the update of B1 can wait for the norm of B2.
+                    // Skip the projections, not decode's control transition
+                    // and suffix reset. No lookup consumes the B1 residual.
+                    graft->push(*single,*tokens);
                     ++graft->skipped;
                     ++seam_runs.engram;
                 } else {
