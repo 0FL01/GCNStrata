@@ -176,7 +176,14 @@ struct Helix {
     static constexpr int cap=architecture::lap_visits;
     // Visits which an alternate crosses before the draw. Each needs a trial
     // bank next to committed, drawn and three proposals.
-    static int alternates() { return burst_mode()==1 ? cap : 1; }
+    static int alternates() {
+        if (burst_mode()) return burst_mode()==1 ? cap : 1;
+        // Four-stage discriminator: give the spare two full stages when
+        // the first three slots are contended. The original issue order
+        // barely reaches S1 before the provisional draw on this layout.
+        const char* p=std::getenv("NEMO_D19_CROWN");
+        return p && std::string_view(p)=="1" ? 2 : 1;
+    }
     static int banks(int d) { return d<alternates() ? most+3 : most+2; }
     // A hit can substitute a spare for the final successor. It does not
     // increase the number of jobs per generation.
