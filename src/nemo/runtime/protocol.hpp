@@ -89,7 +89,9 @@ void serve(Session& session) {
         }
         if(swarm && cmd!="E") {
             int j,id;
-            if(cmd=="WP" && number(in,j)) {
+            if(cmd=="W3" && end(in)) {
+                swarm->reserve(2,3);std::cout<<"OK"<<std::endl;
+            } else if(cmd=="WP" && number(in,j)) {
                 Tokens ids;
                 while(!end(in)) {Swarm::need(number(in,id) && id>=0 && id<vocab && ids.size()<8192);ids.push_back(id);}
                 swarm->append(j,ids);std::cout<<"OK"<<std::endl;

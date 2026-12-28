@@ -63,7 +63,7 @@ class Server(ThreadingHTTPServer):
         self.last_prompt = [0] * capacity
         self.log_progress = None
         self.mutex = threading.Lock()
-        self.drained = threading.Condition(self.mutex)
+        self.jobs_drained = threading.Condition(self.mutex)
         self.stopping = threading.Event()
         super().__init__(address, Handler)
 
@@ -77,7 +77,7 @@ class Server(ThreadingHTTPServer):
                 'api_key': bool(self.keys), 'images': self.vision is not None}
 
     @contextmanager
-    def slot(self, check, progress, space, exclusive):
+    def slot(self, check, progress, space=None, exclusive=False):
         # The coordinator owns admission and the native pipe, including during
         # exclusive Vision turns. Never race it via a direct engine.session().
         session = (self.engine.session(check) if self.swarm is None else
@@ -150,8 +150,8 @@ class Server(ThreadingHTTPServer):
         # on intentional shutdown; service_actions is no longer running here.
         if self.swarm is not None:
             # The pipe lock can be free between two steps of an active lane.
-            with self.drained:
-                drained = self.drained.wait_for(lambda: not self.jobs, timeout=2)
+            with self.jobs_drained:
+                drained = self.jobs_drained.wait_for(lambda: not self.jobs, timeout=2)
             if not drained:
                 self.engine.proc.kill()
         elif self.engine.lock.acquire(timeout=2):
@@ -335,7 +335,9 @@ class Handler(BaseHTTPRequestHandler):
                 key = self.body(4096).get('id') if path == '/v1/cancel' else path.split('/')[-2]
                 require(isinstance(key, str))
                 with self.server.mutex:
-                    job = self.server.jobs.get(key)
+                    owner, job = self.server.jobs.get(key, (None, None))
+                    if owner != self.space:
+                        job = None
                     if job:
                         job.set()
                 self.reply({'cancelled': bool(job)}, 200 if job else 404)
@@ -365,7 +367,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         with self.server.mutex:
             self.server.preparing -= 1
-            self.server.jobs[self.job_id] = self.cancel
+            self.server.jobs[self.job_id] = self.space, self.cancel
             self.server.total += 1
             number = self.server.total
             pending = len(self.server.jobs) - 1
@@ -387,10 +389,10 @@ class Handler(BaseHTTPRequestHandler):
         else:
             progress.end('DONE', f'finish={finish}')
         finally:
-            with self.server.drained:
+            with self.server.jobs_drained:
                 del self.server.jobs[self.job_id]
                 if not self.server.jobs:
-                    self.server.drained.notify_all()
+                    self.server.jobs_drained.notify_all()
 
     @contextmanager
     def keepalive(self):
@@ -468,7 +470,9 @@ class Handler(BaseHTTPRequestHandler):
             emit({'role': 'assistant'})
         queued_at = time.monotonic()
         exclusive = bool(self.images) or (temp, top_p, top_k, min_p) != (1, 1, 0, .005)
-        with self.keepalive(), self.server.slot(self.check, progress, self.space, exclusive) as engine:
+        slot = (self.server.slot(self.check, progress, self.space, exclusive) if self.server.swarm
+                else self.server.slot(self.check, progress))
+        with self.keepalive(), slot as engine:
             # Snapshot only this lane. Process-wide deltas would include other
             # requests, including cancelled ones.
             before = engine.engram_stats()

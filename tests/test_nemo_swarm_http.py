@@ -68,6 +68,7 @@ class SwarmHTTP(unittest.TestCase):
                 self.assertEqual([s['is_processing'] for s in self.server.slots()], [True, True])
                 if cancel:
                     job = self.ids['first']
+                    self.assertFalse(json.loads(self.request('second', '/v1/cancel', id=job))['cancelled'])
                     self.assertTrue(json.loads(self.request('first', '/v1/cancel', id=job))['cancelled'])
             finally:
                 self.release.set()

@@ -61,6 +61,7 @@ class Coordinator:
         self.e = engine
         self.cv = threading.Condition()
         self.clients = []
+        self.waiting = 0
         self.exclusive = self.failed = self.closed = self.multi = False
         self.slot = [None]*3
         self.epochs = self.parallel_rows = 0
@@ -70,12 +71,21 @@ class Coordinator:
     @contextmanager
     def session(self, check, space, *, exclusive=False):
         with self.cv:
-            while self.exclusive or len(self.clients) >= (1 if exclusive else self.capacity):
-                check()
-                self.cv.wait(.1)
-            require(not self.failed and not self.closed)
+            self.waiting += int(exclusive)
+            try:
+                while True:
+                    require(not self.failed and not self.closed)
+                    check()
+                    if not self.exclusive and (not self.clients if exclusive else
+                                               not self.waiting and len(self.clients)<self.capacity):
+                        break
+                    self.cv.wait(.1)
+            finally:
+                self.waiting -= int(exclusive)
+                self.cv.notify_all()
             self.exclusive = exclusive
             lane = Lane(self,space)
+            lane.check = check
             if not exclusive:
                 self.clients.append(lane)
         try:
@@ -93,6 +103,7 @@ class Coordinator:
                 lane.alive = False
                 self.cv.notify_all()
                 self.cv.wait_for(lambda: self.failed or lane not in self.clients)
+        require(not self.failed)
 
     def close(self):
         with self.cv:
@@ -125,6 +136,7 @@ class Coordinator:
     def _prompt(self,l):
         ids,check,progress = l.call[1]
         e=self.e
+        check()
         if not any(self.slot) and not self.multi:
             e.bind_space(l.space)
             if e.visual:
@@ -134,10 +146,13 @@ class Coordinator:
             l.ram_stats=e.ram_stats
         else:
             if not self.multi:
-                require(self._line('W 3')=='OK')
-                self.multi=True
+                require(self._line('W 2')=='OK')
+                self.multi=2
                 self.epochs+=1
             j=self.slot.index(None)
+            if j==2 and self.multi==2:
+                require(self._line('W3')=='OK')
+                self.multi=3
             cmd=f'WN {j} {l.domain.hex()} '+' '.join(map(str,ids))
             while True:
                 kind,n=self._line(cmd).split()
@@ -161,7 +176,7 @@ class Coordinator:
         # approves every next token. No draws beyond EOS, disconnect or STOP.
         width=[0]*3
         fields=[]
-        for j,l in enumerate(self.slot):
+        for j,l in enumerate(self.slot[:self.multi]):
             if not l or not l.call:
                 fields.append('0')
                 continue
@@ -220,6 +235,14 @@ class Coordinator:
                             self._prompt(l)
                         except (Cancelled,OSError) as exc:
                             l.complete(exc=exc)
+                        continue
+                    for client in self.slot:
+                        if client and client.call:
+                            try:
+                                client.check()
+                            except (Cancelled,OSError) as exc:
+                                client.complete(exc=exc)
+                    if not any(client and client.call for client in self.slot):
                         continue
                     if self.multi:
                         self._round()

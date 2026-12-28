@@ -52,21 +52,29 @@ struct Swarm {
         if(s.device_winner>=0) s.materialize();
         s.split->anticipate=false;
         for (auto& t:s.stages) { t->select(); HIP_OK(hipDeviceSynchronize()); need(t->clean()); }
-        if(c==3) loan=std::make_unique<SwarmLoan>(s);
+
         lane[0].ids=s.tokens;
         lane[0].logits=s.scores;
         std::copy_n(s.previous,width,lane[0].hidden.data());
         lane[0].suffix=s.committed_suffix();
-        for (int j=1;j<c;++j) lane[j].mtp=std::make_unique<SwarmMtp>(s);
+        reserve(0,c);
+    }
+    void reserve(int start,int c) {
+        if(start) {
+            need(count==2 && c==3 && start==2);
+            for(auto& t:s.stages) {t->select();HIP_OK(hipDeviceSynchronize());}
+        }
+        if(c==3) loan=std::make_unique<SwarmLoan>(s);
+        for (int j=std::max(1,start);j<c;++j) lane[j].mtp=std::make_unique<SwarmMtp>(s);
         for (int d=0;d<4;++d) {
             auto& stage=*s.stages[d];stage.select();
-            for(int j=0;j<c;++j) {
-                // On interior GPUs borrow one of two index tables per lane.
+            for(int j=start;j<c;++j) {
+                // Only the third context needs to borrow the two index tables.
                 size_t words=0;
-                const bool borrow=loan && d>0 && d<3;
+                const bool borrow=j==2 && d>0 && d<3;
                 for(auto& b:stage.blocks) if(b->dsa)
                     for(auto h:b->l.caches) words+=h.count*s.ctx;
-                if(borrow) words-=s.ctx*dsa_detail::index_stride;
+                if(borrow) words-=2*s.ctx*dsa_detail::index_stride;
                 float* ptr=nullptr;
                 if(j) {auto& buf=kv[j-1][d];buf.alloc(d,words); ptr=buf.p;}
                 int attention=0;
@@ -86,7 +94,7 @@ struct Swarm {
                         float *a=b->dsa->cache,*z=b->dsa->index;
                         if(j) {
                             a=ptr;ptr+=b->l.caches[0].count*s.ctx;
-                            if(borrow && !attention) z=loan->index(d,j-1);
+                            if(borrow) z=loan->index(d,attention);
                             else {z=ptr;ptr+=b->l.caches[1].count*s.ctx;}
                         }
                         ++attention;
@@ -97,6 +105,7 @@ struct Swarm {
             }
             HIP_OK(hipStreamSynchronize(stage.stream));
         }
+        count=c;
     }
     // At a global boundary install a complete target view for D/J or PP.
     void install(int j) {
@@ -152,7 +161,7 @@ struct Swarm {
         // Never start Zenith's lead on another lane's GDP bank.
         if(int(l.pending.size())>pos) {
             if(j) s.redirect=[&l](const float* h,const int* ids,int start,int n){l.mtp->append(h,ids,start,n);};
-            s.forward(l.pending.data()+pos,std::min(2048,int(l.pending.size())-pos));
+            s.forward(l.pending.data()+pos,std::min({s.chunk,2048,16384-pos%16384,int(l.pending.size())-pos}));
             s.redirect={};
             if(s.device_winner>=0) s.materialize();
         }
