@@ -293,6 +293,7 @@ struct Swarm {
             float dt;HIP_OK(hipEventElapsedTime(&dt,a,b));total+=dt*1000.;
         }
     };
+#include "../swarm_pair.hpp"
     void generate(std::istringstream& in,CommandInput* stream=nullptr) {
         struct Row {int j,pos,id; uint64_t next; bool last; double start[4]{},stop[4]{},finish=0;};
         std::vector<Row> work;
@@ -309,6 +310,10 @@ struct Swarm {
             longest=std::max(longest,n);
         }
         need(end(in) && longest);
+        if(!stream && count==2 && std::getenv("NEMO_D20_PAIR")) {
+            need(generate_pair(longest,seeds));
+            return;
+        }
         auto& pipe=*s.helix;
         need(!pipe.live && count<=Helix::slots);
         const auto started=Clock::now();
