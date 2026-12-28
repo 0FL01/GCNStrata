@@ -219,6 +219,23 @@ struct Swarm {
     }
     // Each draw binds only to its own row. Overlap the next lane's S0
     // with this S1, not two tokens at two positions of the same GDP state.
+    // WG only. Event spans *exclude* predecessor waits. On each GPU only
+    // this worker uses the stage stream; a single history cannot issue its
+    // next token until S3 has consumed the preceding one. Thus sum(span) >
+    // fenced wall proves concurrent stream intervals for distinct histories.
+    struct Meter {
+        hipEvent_t a=nullptr,b=nullptr;
+        explicit Meter(bool enabled) {
+            if(enabled) { HIP_OK(hipEventCreate(&a));HIP_OK(hipEventCreate(&b)); }
+        }
+        ~Meter(){if(a) (void)hipEventDestroy(a);if(b) (void)hipEventDestroy(b);}
+        void start(hipStream_t q) const { if(a) HIP_OK(hipEventRecord(a,q)); }
+        void stop(double& total) const {
+            if(!b) return;
+            HIP_OK(hipEventSynchronize(b));
+            float dt;HIP_OK(hipEventElapsedTime(&dt,a,b));total+=dt*1000.;
+        }
+    };
     void generate(std::istringstream& in,CommandInput* stream=nullptr) {
         struct Row {int j,pos,id; uint64_t next; bool last; double start[4]{},stop[4]{},finish=0;};
         std::vector<Row> work;
@@ -233,51 +250,91 @@ struct Swarm {
             longest=std::max(longest,n);
         }
         need(end(in) && longest);
+        auto& pipe=*s.helix;
+        need(!pipe.live && count<=Helix::slots);
         const auto started=Clock::now();
         auto us=[&](){return std::chrono::duration<double,std::micro>(Clock::now()-started).count();};
         int next[3]={};
-        for(int j=0;j<count;++j) if(!seeds[j].empty())
+        // Keep the shifted MTP source in the pinned S3 landing row. Only
+        // the first draw needs a copy from the lane's pageable hidden.
+        auto hidden=[&](int j){return s.previous+width*(j+1);};
+        for(int j=0;j<count;++j) if(!seeds[j].empty()) {
+            std::copy_n(lane[j].hidden.data(),width,hidden(j));
             next[j]=sample_cpu(lane[j].logits,1.,1.,0,seeds[j][0],.005);
+        }
         for(int i=0;i<longest;++i) for(int j=0;j<count;++j) if(i<int(seeds[j].size())) {
             bool last=i+1==int(seeds[j].size());
             work.push_back({j,int(lane[j].ids.size())+i,-1,last?0:seeds[j][i+1],last});
         }
         std::mutex lock;std::condition_variable changed;
         std::exception_ptr error;
-        int done[4]={}, completed[3]={};
+        double gpu_us[4]={};
+        int issued[3]={}, appended=0, completed[3]={};
+        auto publish=[&](int& cursor,int value) {
+            {std::lock_guard<std::mutex> g(lock);cursor=value;}
+            changed.notify_all();
+        };
+        auto fail=[&] {
+            {std::lock_guard<std::mutex> g(lock);if(!error) error=std::current_exception();}
+            changed.notify_all();
+        };
         auto worker=[&](int d) {
             try {
-                auto& stage=*s.stages[d];
+                auto& stage=*s.stages[d];stage.select();
+                Meter meter(!stream);
                 for(int k=0;k<int(work.size());++k) {
                     auto& row=work[k]; const int j=row.j;
                     auto& l=lane[j];
+                    const int turn=row.pos-int(l.ids.size());
                     {
                         std::unique_lock<std::mutex> g(lock);
-                        changed.wait(g,[&]{return error || (d ? done[d-1]>k : completed[j]==row.pos-int(l.ids.size()));});
+                        changed.wait(g,[&]{
+                            if(error) return true;
+                            if(!d) return completed[j]==turn;
+                            // S3 replaces the previous hidden and may emit T.
+                            return issued[d-1]>k && (d!=3 || appended>k);
+                        });
                         if(error) return;
+                    }
+                    if(!d) row.id=next[j];
+                    if(row.id<0) {
+                        if(!d) publish(appended,k+1);
+                        if(d<3) publish(issued[d],k+1);
+                        else publish(completed[j],turn+1);
+                        continue;
                     }
                     stage.select();l.bind(d);
                     row.start[d]=us();
-                    auto edge=[&](int p){return s.pinned+(size_t(p)*s.batch+j)*wide;};
-                    float* out=s.previous+width*(j+1);
-                    if(!d) row.id=next[j];
-                    if(row.id<0) {
-                        // A cancelled or completed peer issues no later work.
-                        {std::lock_guard<std::mutex> g(lock); done[d]=k+1; if(d==3) ++completed[j];}
-                        changed.notify_all();continue;
-                    }
-                    stage.step(&row.id,row.pos,1,d?edge(d-1):nullptr,d==3?out:edge(d),true,0,nullptr,d?nullptr:&l.suffix);
-                    row.stop[d]=us();
-                    if(!d) {
-                        if(j) l.mtp->append(l.hidden.data(),&row.id,row.pos-1,1);
-                        else s.draft->append(l.hidden.data(),&row.id,row.pos-1,1);
-                    }
-                    if(d==3) {
-                        std::copy_n(out,width,l.hidden.data());
+                    auto* events=pipe.landed[j];
+                    if(d && pipe.gate[d]) HIP_OK(hipStreamWaitEvent(stage.stream,events[d-1],0));
+                    float* out=d==3?hidden(j):pipe.edge(j,d);
+                    meter.start(stage.stream);
+                    stage.step(&row.id,row.pos,1,d?pipe.edge(j,d-1):nullptr,out,true,0,nullptr,
+                               d?nullptr:&l.suffix,d<3?events[d]:meter.b);
+                    if(d<3 && meter.b) HIP_OK(hipEventRecord(meter.b,stage.stream));
+                    if(d<3) {
+                        // A gated consumer can queue now. The producer still
+                        // fences before rebinding its stage. On GPU0 the private
+                        // single-row MTP path runs during that same interval.
+                        if(pipe.gate[d+1]) publish(issued[d],k+1);
+                        if(!d) {
+                            if(j) l.mtp->append(hidden(j),&row.id,row.pos-1,1);
+                            else s.draft->append(hidden(j),&row.id,row.pos-1,1);
+                            publish(appended,k+1);
+                        }
+                        if(meter.b) meter.stop(gpu_us[d]);
+                        else HIP_OK(hipEventSynchronize(events[d]));
+                        row.stop[d]=us();
+                        if(!pipe.gate[d+1]) publish(issued[d],k+1);
+                    } else {
+                        meter.stop(gpu_us[d]);
+                        row.stop[d]=us();
                         auto* host=reinterpret_cast<top_detail::Best*>(s.cdf_host);
+                        // This draw is exact and committed. Let the client process
+                        // it concurrently with the projection for the next draw.
+                        if(stream) std::cout<<"T "<<j<<' '<<row.id<<std::endl;
                         s.split->project_host(out,host);
                         if(stream) {
-                            std::cout<<"T "<<j<<' '<<row.id<<std::endl;
                             std::string reply;
                             need(stream->line(reply,[]{}));
                             if(reply=="-") row.last=true;
@@ -294,22 +351,25 @@ struct Swarm {
                             if(!row.last) id=sample_cpu(l.logits,1,1,0,row.next,.005);
                         }
                         next[j]=id;row.finish=us();
+                        publish(completed[j],turn+1);
                     }
-                    {std::lock_guard<std::mutex> g(lock); done[d]=k+1; if(d==3) ++completed[j];}
-                    changed.notify_all();
                 }
-            } catch(...) {
-                {std::lock_guard<std::mutex> g(lock);error=std::current_exception();}
-                changed.notify_all();
-            }
+            } catch(...) { fail(); }
         };
         std::vector<std::thread> threads;threads.reserve(3);
         try { for(int d=0;d<3;++d) threads.emplace_back(worker,d);worker(3); }
-        catch(...) { {std::lock_guard<std::mutex> g(lock);error=std::current_exception();} changed.notify_all(); }
+        catch(...) { fail(); }
         for(auto& t:threads)t.join();
-        if(error) std::rethrow_exception(error);
+        if(error) {
+            // A failed append can leave a producer or a gated consumer in flight.
+            for(auto& stage:s.stages) {stage->select();HIP_OK(hipDeviceSynchronize());}
+            std::rethrow_exception(error);
+        }
         double elapsed=us();
-        if(!stream) std::cout<<"W "<<long(elapsed);
+        if(!stream) {
+            std::cout<<"W "<<long(elapsed);
+            for(double u:gpu_us) std::cout<<' '<<long(u);
+        }
         for(auto& r:work) {
             if(r.id<0) continue;
             lane[r.j].ids.push_back(r.id);
@@ -317,6 +377,8 @@ struct Swarm {
             std::cout<<' '<<r.id<<' '<<long(r.finish);
             for(int d=0;d<4;++d) std::cout<<' '<<long(r.start[d])<<' '<<long(r.stop[d]);
         }
+        for(int j=0;j<count;++j) if(!seeds[j].empty())
+            std::copy_n(hidden(j),width,lane[j].hidden.data());
         install(0);
         if(stream) std::cout<<"OK";
         std::cout<<std::endl;

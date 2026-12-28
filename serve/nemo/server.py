@@ -40,6 +40,7 @@ class Server(ThreadingHTTPServer):
 
     def __init__(self, address, engine, tok, model, keys=()):
         self.vision = None
+        self.vision_space = None
         self.engine = engine
         self.tok = tok
         self.model = model
@@ -482,8 +483,11 @@ class Handler(BaseHTTPRequestHandler):
             # Never silently downgrade multi-key engines to an unscoped pipe.
             if self.server.swarm is not None:
                 # The coordinator already bound this credential's namespace.
-                if self.images and len(self.server.keys) > 1:
+                if self.images and self.server.vision_space != self.space:
                     self.server.vision.clear()
+                    self.server.vision_space = self.space
+                elif exclusive and not self.images and engine.visual:
+                    engine.bind_visual((), b'V 0\n', 0)
             elif len(self.server.keys) > 1 or engine.ram_enabled:
                 if engine.bind_space(self.space) and self.server.vision:
                     self.server.vision.clear()

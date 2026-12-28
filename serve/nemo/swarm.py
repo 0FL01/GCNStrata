@@ -92,8 +92,6 @@ class Coordinator:
             if exclusive:
                 with self.e.session(check) as engine:
                     engine.bind_space(space)
-                    if engine.visual:
-                        engine.bind_visual((), b'V 0\n', 0)
                     yield engine
             else:
                 yield lane
@@ -166,6 +164,11 @@ class Coordinator:
                 except BaseException:
                     require(self._line(f'WX {j}')=='OK')
                     raise
+                # An admitted long prompt must not hold every SSE stream
+                # through its entire prefill. The dormant lane's GDP, KV,
+                # checkpoint list and pending cursor remain its own.
+                if any(peer and peer.call for peer in self.slot):
+                    self._round()
                 cmd=f'WC {j}'
             self.slot[j]=l
         l.position=len(ids)
