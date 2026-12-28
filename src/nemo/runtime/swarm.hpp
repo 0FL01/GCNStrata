@@ -355,6 +355,12 @@ struct Swarm {
         }
         std::mutex lock;std::condition_variable changed;
         std::exception_ptr error;
+        // Open the next S0 as soon as the precise hot shortlist arrives;
+        // S1 only sees a pass certified against the middle and cold stripes.
+        const bool rush=fold && !fold->borrowed && !s.beam && s.cold && !s.cold->early.empty()
+            && std::getenv("NEMO_D21_RUSH");
+        int verdict[3]={}, certified[3]={}, tried=0, repairs=0;
+        bool flipped[3]={};
         double gpu_us[4]={}, project_us=0, reply_us=0, sample_us=0;
         int issued[3]={}, appended=0, completed[3]={};
         auto publish=[&](int& cursor,int value) {
@@ -397,7 +403,29 @@ struct Swarm {
                     if(d && pipe.gate[d]) HIP_OK(hipStreamWaitEvent(stage.stream,events[d-1],0));
                     float* out=d==3?hidden(j):pipe.edge(j,d);
                     meter.start(stage.stream);
-                    stage.step(&row.id,row.pos,1,d?pipe.edge(j,d-1):nullptr,out,true,0,nullptr,
+                    if(rush && !d) {
+                        for(;;) {
+                            for(auto& b:l.view[0]) if(b.b->gdp) {
+                                auto& a=*b.b->gdp;
+                                const int home=(a.committed+j)%Helix::banks(0);
+                                const int other=(home+3)%Helix::banks(0);
+                                a.ring_open(flipped[j]?other:home,flipped[j]?home:other);
+                            }
+                            auto path=l.suffix;
+                            stage.step(&row.id,row.pos,1,nullptr,out,true,0,nullptr,&path,events[0]);
+                            stage.settle();
+                            if(turn) {
+                                std::unique_lock<std::mutex> g(lock);
+                                changed.wait(g,[&]{return error || certified[j]==turn;});
+                                if(error)return;
+                                if(row.id!=verdict[j]) {
+                                    g.unlock();HIP_OK(hipEventSynchronize(events[0]));
+                                    ++repairs;row.id=verdict[j];continue;
+                                }
+                            }
+                            l.suffix=path; flipped[j]=!flipped[j];break;
+                        }
+                    } else stage.step(&row.id,row.pos,1,d?pipe.edge(j,d-1):nullptr,out,true,0,nullptr,
                                d?nullptr:&l.suffix,d<3?events[d]:meter.b);
                     if(d<3 && meter.b) HIP_OK(hipEventRecord(meter.b,stage.stream));
                     if(d<3) {
@@ -430,7 +458,11 @@ struct Swarm {
                             std::cout<<(checkpoint[j]?"A ":"T ")<<j<<' '<<row.id<<std::endl;
                         }
                         const double h=us();
-                        if(fold) fold->project(s,out,host);
+                        int peak=-1;
+                        if(rush && !row.last) {
+                            HIP_OK(hipEventRecord(s.baton.landed[3],stage.stream));
+                            peak=s.cold->project(out,host,s.baton);
+                        } else if(fold) fold->project(s,out,host);
                         else s.split->project_host(out,host);
                         const double ack=us(); project_us+=ack-h;
                         if(stream) {
@@ -444,14 +476,28 @@ struct Swarm {
                         }
                         const double pick=us(); reply_us+=pick-ack;
                         int id=-1;
-                        if(!row.last && s.split->ranked)
+                        bool early=false;
+                        if(rush && !row.last && peak>=0) {
+                            const int first=s.cold->draw(host,row.next,-1);
+                            if(first>=0) {
+                                next[j]=first;publish(completed[j],turn+1);
+                                ++tried;early=true;
+                            }
+                            id=s.cold->certify(first,row.next);
+                        }
+                        if(rush && id<0 && s.split->partial) {
+                            for(int d:{1,2}) {HIP_OK(hipSetDevice(d));HIP_OK(hipStreamSynchronize(s.split->part[d].stream));}
+                            fold->project(s,out,host);
+                        }
+                        if(id<0 && !row.last && s.split->ranked)
                             id=topk_detail::sample(s.split->shards(),host,l.logits,1,1,0,row.next,.005,true);
                         if(id<0) {
                             s.split->gather(l.logits.data());
                             if(!row.last) id=sample_cpu(l.logits,1,1,0,row.next,.005);
                         }
-                        next[j]=id;row.finish=us(); sample_us+=row.finish-pick;
-                        publish(completed[j],turn+1);
+                        row.finish=us(); sample_us+=row.finish-pick;
+                        if(rush) {verdict[j]=id;publish(certified[j],turn+1);}
+                        if(!early) {next[j]=id;publish(completed[j],turn+1);}
                     }
                 }
             } catch(...) { fail(); }
@@ -467,6 +513,17 @@ struct Swarm {
             // A failed append can leave a producer or a gated consumer in flight.
             for(auto& stage:s.stages) {stage->select();HIP_OK(hipDeviceSynchronize());}
             std::rethrow_exception(error);
+        }
+        if(rush) {
+            auto& stage=*s.stages[0];stage.select();
+            for(int j=0;j<count;++j) if(flipped[j]) for(auto& b:lane[j].view[0]) if(b.b->gdp) {
+                auto& a=*b.b->gdp;
+                const int other=(a.committed+j+3)%Helix::banks(0);
+                HIP_OK(hipMemcpyAsync(b.a,a.bank_history[other],4*b.b->l.states[0].count,hipMemcpyDeviceToDevice,stage.stream));
+                HIP_OK(hipMemcpyAsync(b.z,a.bank_matrix[other],4*b.b->l.states[1].count,hipMemcpyDeviceToDevice,stage.stream));
+            }
+            HIP_OK(hipStreamSynchronize(stage.stream));
+            std::cerr<<"rush attempts="<<tried<<" repairs="<<repairs<<'\n';
         }
         double elapsed=us();
         if(std::getenv("NEMO_STAGE_STATS"))
