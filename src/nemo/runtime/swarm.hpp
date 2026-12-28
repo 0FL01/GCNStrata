@@ -339,6 +339,9 @@ struct Swarm {
         if (duo(longest,seeds,stream)) return;
         auto& pipe=*s.helix;
         need(!pipe.live && count<=Helix::slots);
+        // WS only: the current token has already been drawn exactly. Like C1
+        // we may send it while it enters the model, not the next one until ACK.
+        const bool early=stream && fold && fold->prearm(s) && std::getenv("NEMO_D21_ARM");
         const auto started=Clock::now();
         auto us=[&](){return std::chrono::duration<double,std::micro>(Clock::now()-started).count();};
         int next[3]={};
@@ -398,7 +401,7 @@ struct Swarm {
                     float* out=d==3?hidden(j):pipe.edge(j,d);
                     meter.start(stage.stream);
                     stage.step(&row.id,row.pos,1,d?pipe.edge(j,d-1):nullptr,out,true,0,nullptr,
-                               d?nullptr:&l.suffix,d<3?events[d]:meter.b);
+                               d?nullptr:&l.suffix,(d<3 || early)?events[d]:meter.b);
                     if(d<3 && meter.b) HIP_OK(hipEventRecord(meter.b,stage.stream));
                     if(d<3) {
                         // A gated consumer can queue now. The producer still
@@ -430,7 +433,7 @@ struct Swarm {
                             std::cout<<(checkpoint[j]?"A ":"T ")<<j<<' '<<row.id<<std::endl;
                         }
                         const double h=us();
-                        if(fold) fold->project(s,out,host);
+                        if(fold) fold->project(s,out,host,early?events[3]:nullptr);
                         else s.split->project_host(out,host);
                         const double ack=us(); project_us+=ack-h;
                         if(stream) {
@@ -467,7 +470,7 @@ struct Swarm {
         }
         double elapsed=us();
         if(std::getenv("NEMO_STAGE_STATS"))
-            std::cerr<<"round "<<count<<' '<<bool(stream)<<' '<<work.size()<<' '<<elapsed<<' '<<project_us<<' '<<reply_us<<' '<<sample_us<<'\n';
+            std::cerr<<"round "<<count<<' '<<bool(stream)<<' '<<work.size()<<' '<<elapsed<<' '<<project_us<<' '<<reply_us<<' '<<sample_us<<" prearm="<<early<<'\n';
         if(!stream) {
             std::cout<<"W "<<long(elapsed);
             for(double u:gpu_us) std::cout<<' '<<long(u);
