@@ -31,24 +31,23 @@ template<class T> __device__ __forceinline__ T uniform_load(const T* p) {
     return *(const T __attribute__((address_space(4)))*)p;
 }
 
-template<bool Up>
-__device__ __forceinline__ WavePlanes<Up> wave_planes(const Words* bank, int wave) {
-    constexpr int steps = mx_planes::Shape<Up>::steps;
-    const auto* p = reinterpret_cast<const PlanePair*>(bank + bank_blocks) + wave*steps;
-    WavePlanes<Up> out;
-#pragma unroll
-    for (int i = 0; i < steps; ++i) out.pair[i] = uniform_load(p + i);
-    return out;
-}
-
 // Each Up output row in H5 spans <=4 consecutive positive E8M0 values,
 // including the very small outliers in early banks. Pack 24 two-bit deltas
 // and the FP32 base exponent into two words. One wave consumes 16 rows;
 // each group of eight lanes reads the same pair (128 unique bytes/wave).
 template<> struct WavePlanes<true> { Words rows; };
-template<>
-__device__ __forceinline__ WavePlanes<true> wave_planes<true>(const Words* bank, int wave) {
-    return {bank[bank_blocks + wave*8 + (threadIdx.x%64)/8]};
+template<bool Up, int Count=bank_blocks>
+__device__ __forceinline__ WavePlanes<Up> wave_planes(const Words* bank, int wave) {
+    if constexpr (Up) {
+        return {bank[Count + wave*8 + (threadIdx.x%64)/8]};
+    } else {
+        constexpr int steps = mx_planes::Shape<Up>::steps;
+        const auto* p = reinterpret_cast<const PlanePair*>(bank + Count) + wave*steps;
+        WavePlanes<Up> out;
+#pragma unroll
+        for (int i = 0; i < steps; ++i) out.pair[i] = uniform_load(p + i);
+        return out;
+    }
 }
 
 __global__ void pack_up_rows(const unsigned char* e, Words* pairs, unsigned* tally) {
@@ -188,13 +187,13 @@ __global__ void check_codes(const unsigned char* src, const Words* payload, cons
 
 // Every block scale through the loads, masks and lane geometry of the
 // projection kernels. Distinct E8M0 codes have distinct scale bits.
-template<bool Up>
+template<bool Up, int Count=bank_blocks>
 __global__ void check_scales(const Words* bank, const unsigned char* raw, const unsigned char* exponents,
                              unsigned* tally, unsigned bias) {
     using S = mx_planes::Shape<Up>;
     const int k = threadIdx.x, wave = blockIdx.x;
     float scale[S::steps][2];
-    wave_scales<Up>(wave_planes<Up>(bank, wave), raw, k, bias, scale);
+    wave_scales<Up>(wave_planes<Up, Count>(bank, wave), raw, k, bias, scale);
     const int base = (wave*S::wave_rows + 2*(k/S::lanes))*S::blocks + k%S::lanes;
     unsigned bad = 0;
 #pragma unroll
@@ -211,24 +210,26 @@ __global__ void check_scales(const Words* bank, const unsigned char* raw, const 
 
 // Encode the exponents behind an already stored payload, upload and check.
 // reserve(bytes) returns device memory which outlives the bank.
-template<bool Up, class Reserve>
+template<bool Up, int Count=bank_blocks, class Reserve>
 MxBank attach_planes(Words* words, const unsigned char* exponents, unsigned* tally,
                      MaskStats& image, Reserve reserve) {
+    constexpr int waves=Count/256, page_count=waves/256;
+    static_assert(page_count*256*256 == Count && Count%(64*mx_planes::Shape<Up>::groups)==0);
     unsigned bias = 0;
     unsigned char* raw;
     if constexpr (Up) {
-        static_assert(bank_blocks % (48*256) == 0);
-        raw = reinterpret_cast<unsigned char*>(words + bank_blocks);
-        pack_up_rows<<<bank_blocks/(48*256),256>>>(exponents, words + bank_blocks, tally);
+        static_assert(Count % (48*256) == 0);
+        raw = reinterpret_cast<unsigned char*>(words + Count);
+        pack_up_rows<<<Count/(48*256),256>>>(exponents, words + Count, tally);
         HIP_OK(hipGetLastError());
     } else {
-        auto* masks = reinterpret_cast<PlanePair*>(words + bank_blocks);
+        auto* masks = reinterpret_cast<PlanePair*>(words + Count);
         auto* counts = tally+4;
-        pack_masks<<<down_waves/4,256>>>(exponents,masks,image.base);
+        pack_masks<<<waves/4,256>>>(exponents,masks,image.base);
         HIP_OK(hipGetLastError());
-        rank_masks<<<pages,256>>>(masks,counts);
+        rank_masks<<<page_count,256>>>(masks,counts);
         HIP_OK(hipGetLastError());
-        unsigned offsets[pages];
+        unsigned offsets[page_count];
         HIP_OK(hipMemcpy(offsets,counts,sizeof(offsets),hipMemcpyDeviceToHost));
         for (auto& n:offsets) {
             if (n>256) throw std::runtime_error("invalid MX mask page");
@@ -236,11 +237,11 @@ MxBank attach_planes(Words* words, const unsigned char* exponents, unsigned* tal
         }
         raw = static_cast<unsigned char*>(reserve(std::max<size_t>(image.escapes*256,64)));
         HIP_OK(hipMemcpy(counts,offsets,sizeof(offsets),hipMemcpyHostToDevice));
-        scatter_masks<<<down_waves/4,256>>>(exponents,masks,counts,reinterpret_cast<unsigned*>(raw));
+        scatter_masks<<<waves/4,256>>>(exponents,masks,counts,reinterpret_cast<unsigned*>(raw));
         HIP_OK(hipGetLastError());
         bias = mx_planes::scale_bias(image.base);
     }
-    check_scales<Up><<<bank_groups/mx_planes::Shape<Up>::groups, 64>>>(words, raw, exponents, tally, bias);
+    check_scales<Up, Count><<<(Count/64)/mx_planes::Shape<Up>::groups, 64>>>(words, raw, exponents, tally, bias);
     HIP_OK(hipGetLastError());
     return MxBank(words, raw, bias);
 }
@@ -292,13 +293,16 @@ MxBank load_planes(Layer& l, const char* name) {
 
 // mx_single::project_rows with plane exponents, for 1..63 tokens (grid.z).
 // Same tiles, LDS staging, per-lane block order and reductions.
-template<bool Up>
+template<bool Up, bool Half=false>
 __global__ void project_planes(const Words* __restrict__ bank, const unsigned char* __restrict__ raw,
                                const int* __restrict__ ids, const Packed* __restrict__ packed,
                                float* __restrict__ y, unsigned bias) {
-    constexpr int threads = mx_single::threads<Up>, tile = mx_single::tile<Up>;
-    constexpr int rows = Up ? hidden : latent, blocks = (Up ? latent : hidden)/32;
-    constexpr int lanes = Up ? 8 : 64, steps = blocks/lanes;
+    // Half: compact G32 parity. Each Down wave still reads 256 blocks,
+    // interleaving two rows per 64 lanes. The peer supplies the final XOR1.
+    constexpr int ways = Half ? 2 : 1, count = bank_blocks/ways;
+    constexpr int threads = mx_single::threads<Up>, tile = mx_single::tile<Up>*(Up ? 1 : ways);
+    constexpr int rows = Up ? hidden/ways : latent, blocks = (Up ? latent : hidden/ways)/32;
+    constexpr int lanes = Up ? 8 : 64/ways, steps = blocks/lanes;
     using Panel = ActivationRow<blocks>;
     __shared__ Panel panel;
     const int t = threadIdx.x, k = blockIdx.z*picks + blockIdx.y;
@@ -310,7 +314,7 @@ __global__ void project_planes(const Words* __restrict__ bank, const unsigned ch
     Words first, second;
     float activation_scale;
     const int plane = t/blocks, col = t%blocks;
-    if constexpr (Up) {
+    if constexpr (Up || Half) {
         static_assert(threads >= 4*blocks);
         if (t < 4*blocks) first = src.digit[plane][col];
     } else {
@@ -322,16 +326,18 @@ __global__ void project_planes(const Words* __restrict__ bank, const unsigned ch
 
     // The planes share the HBM latency of the payload; issue them first.
     const int expert = uniform_load(ids + k);
-    const auto planes = wave_planes<Up>(bank, expert*mx_planes::Shape<Up>::waves + wave);
-    const int base = (expert*rows + row)*blocks + lane;
+    const auto planes = wave_planes<Up, count>(bank, expert*(mx_planes::Shape<Up>::waves/ways) + wave);
+    constexpr bool paired = Half && !Up;
+    const int base = paired ? expert*(count/experts) + wave*256 + t%64 : (expert*rows + row)*blocks + lane;
+    constexpr int row_stride = paired ? 128 : blocks, step_stride = paired ? 64 : lanes;
     Words w[steps][2];
 #pragma unroll
     for (int j = 0; j < steps; ++j)
 #pragma unroll
-        for (int r = 0; r < 2; ++r) w[j][r] = bank[base + r*blocks + j*lanes];
+        for (int r = 0; r < 2; ++r) w[j][r] = bank[base + r*row_stride + j*step_stride];
     __builtin_amdgcn_sched_barrier(0);
     if (t < 4*blocks) panel.digit[plane][col] = first;
-    if constexpr (!Up) panel.digit[plane+2][col] = second;
+    if constexpr (!Up && !Half) panel.digit[plane+2][col] = second;
     if (t < blocks) panel.scale[t] = activation_scale;
     __builtin_amdgcn_sched_barrier(0);
     // The barrier drains scalar loads anyway (shared LDS/SMEM counter).
@@ -365,10 +371,16 @@ __global__ void project_planes(const Words* __restrict__ bank, const unsigned ch
         if (j+1 < steps) __builtin_amdgcn_sched_barrier(0);
     }
 #pragma unroll
-    for (int r = 0; r < 2; ++r) v[r] = mx_single::reduce<lanes>(v[r]);
+    for (int r = 0; r < 2; ++r) {
+        if constexpr (paired) v[r] = q8i::leader_sum<true>(v[r]);
+        else v[r] = mx_single::reduce<lanes>(v[r]);
+    }
     if (!lane) {
 #pragma unroll
-        for (int r = 0; r < 2; ++r) y[k*rows + row+r] = Up ? activate(v[r]) : v[r];
+        for (int r = 0; r < 2; ++r) {
+            const int out = paired ? wave*4 + (t%64)/32 + 2*r : row+r;
+            y[k*rows + out] = Up ? activate(v[r]) : v[r];
+        }
     }
 }
 

@@ -278,7 +278,7 @@ __global__ void save(Sample* a,const float* g,const float* y,const float* z,cons
     if(i<mx::picks) { a->weights[i]=weights[i]; a->ids[i]=ids[i]; }
     a->rows[i/mx::latent][i%mx::latent]=rows[i];
 }
-void issue(Rank& q,bool tp,Sample* audit) {
+template<class R> void issue(R& q,bool tp,Sample* audit,int rank) {
     HIP_OK(hipSetDevice(q.device));
     for(int t=0;t<frames;++t) {
         Pending p;
@@ -286,7 +286,7 @@ void issue(Rank& q,bool tp,Sample* audit) {
         for(int j=0;j<layers;++j) {
             auto& b=*q.blocks[j];
             const int i=t*layers+j;
-            if(tp) q.shards[j].step(b,q.device,r,p,q.fork,q.stream,q.mail+i);
+            if(tp) q.shards[j].step(b,rank,r,p,q.fork,q.stream,q.mail+i);
             else b.step(r,t,q.stream,&q.fork,p);
             if(audit) {
                 auto* m=b.moe.get();
@@ -368,7 +368,7 @@ int run(const char* path) {
         auto start=Clock::now();
         std::future<void> workers[ways];
         for(int d=0;d<n;++d) workers[d]=std::async(std::launch::async,[&,d]{
-            issue(*ranks[d],tp,capture?audit[d]:nullptr);
+            issue(*ranks[d],tp,capture?audit[d]:nullptr,d);
         });
         for(int d=0;d<n;++d) workers[d].get();
         double us=std::chrono::duration<double,std::micro>(Clock::now()-start).count()/frames;

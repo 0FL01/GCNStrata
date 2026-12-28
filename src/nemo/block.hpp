@@ -133,7 +133,8 @@ struct Block {
     float *x, *y, *shortcut;
     std::unique_ptr<dsa_detail::Front> front;
     size_t early_runs=0;
-    Block(Model& m, int i, int ctx, float* scratch, float* buf): idx(i), l(m,"blk."+std::to_string(i)+".",ctx,scratch) {
+    template<class Loader=std::nullptr_t>
+    Block(Model& m, int i, int ctx, float* scratch, float* buf, Loader loader=nullptr): idx(i), l(m,"blk."+std::to_string(i)+".",ctx,scratch) {
         x=buf; y=x+tile_rows*width; shortcut=y+tile_rows*width;
         const auto spec=architecture::graph.blocks[i];
         if (spec.mixer==architecture::Mixer::Dense) dense=std::make_unique<Dense>(l);
@@ -142,7 +143,7 @@ struct Block {
             if (spec.mixer==architecture::Mixer::DSA) dsa=std::make_unique<TargetDSA>(l);
             else gdp=std::make_unique<GDP>(l);
             if (spec.moe) {
-                moe=std::make_unique<MoE>(l);
+                moe=std::make_unique<MoE>(l,loader);
                 sc_read=wide_read(l,"moe_sc_read.weight"); sc_gain=l.f32("moe_sc_norm.weight");
             }
         }

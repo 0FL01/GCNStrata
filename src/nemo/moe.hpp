@@ -602,7 +602,8 @@ struct MoE {
     moe_detail::Packed* packed = nullptr;
     moe_detail::BatchScratch* scratch;
 
-    explicit MoE(Layer& l) {
+    template<class Loader=std::nullptr_t>
+    explicit MoE(Layer& l, Loader loader=nullptr) {
         using namespace moe_detail;
         scratch = reinterpret_cast<BatchScratch*>(l.workspace(sizeof(BatchScratch)/sizeof(float)));
         gate = load_gate(l, gate_bf16);
@@ -610,10 +611,12 @@ struct MoE {
         norm = static_cast<const float*>(l.get("moe_up_norm.weight"));
         compress = l.get("moe_down_proj.weight");
         expand = l.get("moe_up_proj.weight");
-        up = mi50_plan() ? load_planes<true>(l, "ffn_up_exps.weight") : MxBank(load_bank(l, "ffn_up_exps.weight"));
-        down = mi50_plan() ? load_planes<false>(l, "ffn_down_exps.weight") : MxBank(load_bank(l, "ffn_down_exps.weight"));
-        shared_up = l.get("ffn_up_shexp.weight");
-        shared_down = l.get("ffn_down_shexp.weight");
+        if constexpr (std::is_same_v<Loader,std::nullptr_t>) {
+            up = mi50_plan() ? load_planes<true>(l, "ffn_up_exps.weight") : MxBank(load_bank(l, "ffn_up_exps.weight"));
+            down = mi50_plan() ? load_planes<false>(l, "ffn_down_exps.weight") : MxBank(load_bank(l, "ffn_down_exps.weight"));
+            shared_up = l.get("ffn_up_shexp.weight");
+            shared_down = l.get("ffn_down_shexp.weight");
+        } else loader(l,*this);
         logits = l.alloc(experts);
         ids = reinterpret_cast<int*>(l.alloc(picks));
         counter = reinterpret_cast<unsigned*>(l.alloc(1));

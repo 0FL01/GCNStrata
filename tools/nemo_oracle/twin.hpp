@@ -143,7 +143,8 @@ struct Shard {
         w=span_probe::slice(b.l,rank*H,H);
         if(b.moe) { up=stripe<2>(b.l,rank,true); down=stripe<2>(b.l,rank,false); }
     }
-    void step(Block& b,int rank,float* r,Pending& p,Fork& f,hipStream_t s,Edge* e) {
+    template<class Mail>
+    void step(Block& b,int rank,float* r,Pending& p,Fork& f,hipStream_t s,Mail* e) {
         auto& g=*b.gdp;
         pending_norm(r,p,b.mixer->read,b.mixer->gain,b.x,b.sc_read,b.sc_gain,b.shortcut,s,b.moe?f.ready:nullptr);
         if(b.moe) { f.start(); route(*b.moe,b.shortcut,e,rank,f); }
@@ -179,7 +180,8 @@ template<class EdgeType,class ShardType> struct SpanRank {
     std::array<std::unique_ptr<Block>,layers> blocks;
     ShardType shards[layers];
     // Caller selects the device before Fork construction.
-    SpanRank(Model& model,int d,int rank,EdgeType* host):device(d),pool(model,"",1) {
+    template<class Loader=std::nullptr_t>
+    SpanRank(Model& model,int d,int rank,EdgeType* host,Loader loader=nullptr):device(d),pool(model,"",1) {
         HIP_OK(hipStreamCreateWithFlags(&stream,hipStreamNonBlocking));
         void* mapped=nullptr;
         HIP_OK(hipHostGetDevicePointer(&mapped,host,0));
@@ -188,7 +190,7 @@ template<class EdgeType,class ShardType> struct SpanRank {
         auto* scratch=pool.alloc(scratch_words);
         auto* buf=pool.alloc(3*tile_rows*width);
         for(int j=0;j<layers;++j) {
-            blocks[j]=std::make_unique<Block>(model,15+j,1,scratch,buf);
+            blocks[j]=std::make_unique<Block>(model,15+j,1,scratch,buf,loader);
             shards[j].load(*blocks[j],rank);
         }
         HIP_OK(hipDeviceSynchronize());
@@ -205,7 +207,7 @@ using Rank=SpanRank<Edge,Shard>;
 using Image=span_probe::Words;
 // Final hidden of ALL frames and the last gated/route intermediates on
 // BOTH replicas. This also catches a damaged exchange masked by later Q8.
-Image replica(Rank& a) {
+template<class R> Image replica(R& a) {
     HIP_OK(hipSetDevice(a.device));
     Image v;
     span_probe::append(v,a.r,frames*wide);
@@ -218,7 +220,7 @@ Image replica(Rank& a) {
     }
     return v;
 }
-Image state(Rank& a,Rank* b) {
+template<class R> Image state(R& a,R* b) {
     Image v;
     for(int j=0;j<layers;++j) {
         auto take=[&](float* GDPRecurrence::*field,int offset,int per) {
