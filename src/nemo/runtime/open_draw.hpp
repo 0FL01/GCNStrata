@@ -123,7 +123,7 @@ int Session::helix_open(int id,uint64_t seed,Reply reply,bool drawn) {
         resolve(pos,false,false); // ordinary Pipe3 lanes end here
         h.begin(pos);
     }
-    auto choice=h.choose(id,pos,prefix,previous);
+    auto choice=h.choose(id,pos,prefix,previous,tokens);
     auto surface=[&] { if (h.failed) helix_land(); }; // throws the first worker error
     surface();
     const int proposed=entering ? before : choice.proposed;
@@ -143,7 +143,7 @@ int Session::helix_open(int id,uint64_t seed,Reply reply,bool drawn) {
             return exact;
         }
         // Same committed prefix, same hidden row: replace the lane in place.
-        choice=h.choose(exact,pos,prefix,previous);
+        choice=h.choose(exact,pos,prefix,previous,tokens);
         surface();
     }
     h.certify();

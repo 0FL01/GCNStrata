@@ -1,4 +1,5 @@
 #pragma once
+#include "quill.hpp"
 // Included inside namespace nemo, before Session. Masked MI50 .005 only.
 //
 // Pipe3 is a barrier: a proposal parks inside stage 2 until the target is
@@ -161,7 +162,16 @@ struct Helix {
     // of whether stage 2 finishes before the last MTP projection.
     std::array<double,2> ballot_ms{};
     std::array<long,2> ballots{};
+    Quill history;
+    const bool quill=[] {
+        const char* v=std::getenv("NEMO_D19_QUILL");
+        if(!v || !std::strcmp(v,"0")) return false;
+        if(std::strcmp(v,"1")) throw std::invalid_argument("invalid quill mode");
+        return true;
+    }();
+    long copied_rows=0, offered_copies=0, reached_copies=0, accepted_copies=0;
     struct Lane {
+        bool copied=false;
         const int id,pos,slot;
         const engram::Context path;  // before id, as Stage::step consumes it
         std::atomic<int> issued{0};  // stages whose completion event is recorded
@@ -185,6 +195,7 @@ struct Helix {
         long epoch=0,serial=0;
         Clock::time_point born;
         Ref lane;
+        Quill::Run continuation{-1,-1,-1};
         engram::Context path{};
     };
     struct Choice { bool offered=false, hit=false, side=false; int proposed=-1; };
@@ -324,6 +335,8 @@ struct Helix {
     }
     // Only while no lane is live: the draft threads write some of these.
     void report() const {
+        if(quill) std::cerr<<"helix quill skipped="<<copied_rows<<" launched="<<offered_copies
+                           <<" reached="<<reached_copies<<" provisional="<<accepted_copies<<std::endl;
         std::cerr<<"helix wing checks="<<checks<<" revisions="<<revisions<<" runners="<<runners
                            <<" draws="<<wing_draws<<" S0_issued="<<wing_issued<<" taken="<<wing_taken<<std::endl;
         std::cerr<<"helix crossed="<<crossed<<" copied="<<copied<<std::endl;
@@ -339,6 +352,7 @@ struct Helix {
                  <<helix_seeds<<children<<helix_seeded<<taken<<helix_resumed<<entries<<" retired_take="<<retired_take[0]<<std::endl;
     }
     void reset_counts() {
+        copied_rows=offered_copies=reached_copies=accepted_copies=0;
         checks=revisions=runners=wing_draws=wing_issued=wing_taken=0;
         ballot_ms.fill(0); ballots.fill(0);
         count.fill(0); price.fill(0); depths.fill(0); depth_price.fill(0);
@@ -593,13 +607,14 @@ struct Helix {
         copied+=hi-mirrored; mirrored=hi;
     }
     // False: the prefix this proposal was drafted for is gone or complete.
-    bool offer(long when,int id,int pos,const engram::Context& path) {
+    bool offer(long when,int id,int pos,const engram::Context& path,bool copied=false) {
         {
             std::lock_guard<std::mutex> g(lock);
             if (when!=epoch || quit || !current || int(lanes.size())>=ahead || pos+2>=capacity) return false;
             const int tail=lanes.empty() ? current->pos : lanes.back()->pos;
             if (pos!=tail+1) return false;
             lanes.push_back(launch(id,pos,path));
+            lanes.back()->copied=copied;
         }
         changed.notify_all();
         return true;
@@ -680,7 +695,13 @@ struct Helix {
     }
     // Hit: GPU 3 is busy with the next result, GPU 0 is not.
     void extend(const Sketch& s) {
-        draft.step(hidden+size_t(s.serial%slots)*width,s.id,s.pos-1);
+        const bool cheap=s.continuation[0]>=first_text;
+        const auto* row=hidden+size_t(s.serial%slots)*width;
+        if (cheap) {
+            ++copied_rows;
+            draft.prepare(row,&s.id,1,draft.stream);
+            draft.mtp.step(draft.h,draft.e,s.pos-1,false,draft.stream);
+        } else draft.step(row,s.id,s.pos-1);
         relay_row(near_draft,s,true);
         // A miss on the next draw needs this row on GPU 3 at once.
         HIP_OK(hipStreamSynchronize(draft.stream));
@@ -692,6 +713,17 @@ struct Helix {
             // A later hit already queued a sketch with a real hidden row.
             if (s.epoch!=epoch || !current || current->pos!=s.pos || int(lanes.size())>=ahead) return;
             for (auto& lane:lanes) chain.push_back(lane->id);
+        }
+        if (cheap) {
+            auto path=s.path;
+            int pos=s.pos;
+            for(int id:chain) { lookup.push(path,id); ++pos; }
+            for(int id:s.continuation) {
+                if(id<first_text || !offer(s.epoch,id,++pos,path,true)) break;
+                ++offered_copies;
+                lookup.push(path,id);
+            }
+            return;
         }
         // B hit with C and D already in flight. Instead of chaining through
         // both to buy E, spend that slot on C' from B's real row. No second
@@ -744,6 +776,7 @@ struct Helix {
             if (!idle() || failed) throw std::logic_error(helix_busy);
             draft.draft_head->helix_pick=true;
             draft.exclusive=false; // GPU 0 drafts keep their own stream
+            history.clear();
             base=pos-1;
             mirrored=std::min(mirrored,base);
             live=true;
@@ -753,7 +786,7 @@ struct Helix {
     // The drawn token is the oldest lane, the alternate, or new. Nothing is
     // committed here. A rejected draw calls again at the same position with
     // the exact token: the wrong one, still uncommitted, dies with its lanes.
-    Choice choose(int id,int pos,const engram::Context& prefix,const float* last) {
+    Choice choose(int id,int pos,const engram::Context& prefix,const float* last,const std::vector<int>& ids) {
         Choice c;
         {
             std::unique_lock<std::mutex> g(lock);
@@ -765,6 +798,7 @@ struct Helix {
             c.offered=!lanes.empty() && lanes.front()->pos==pos;
             if (c.offered) c.proposed=lanes.front()->id;
             c.hit=c.offered && c.proposed==id;
+            if (c.offered && lanes.front()->copied) { ++reached_copies; accepted_copies+=c.hit; }
             if (spare && depth>0 && spare->pos==pos) {
                 ++wing_draws;
                 wing_issued+=spare->issued.load()>0;
@@ -811,7 +845,16 @@ struct Helix {
             Sketch copy;
             copy.pos=pos; copy.serial=serial;
             s.task=c.hit ? Task::Extend : Task::Fresh;
-            if (c.hit) { ++extending; ++rowing; }
+            if (c.hit) {
+                ++extending; ++rowing;
+                if(quill) {
+                    static_assert(ahead==Quill::limit);
+                    Quill::Run chain{};
+                    int n=0;
+                    for (auto& lane:lanes) chain[n++]=lane->id;
+                    s.continuation=history.extend(ids,id,chain,n);
+                }
+            }
             sketches[c.hit ? near_draft : far_draft].push_back(s);
             sketches[c.hit ? far_draft : near_draft].push_back(copy);
         }
