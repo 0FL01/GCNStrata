@@ -31,6 +31,28 @@ public:
             if(pos<end) {++pos; return true;}
         }
     }
+    // The next complete command, if it has already arrived. Never blocks and
+    // consumes nothing: line() still returns the same bytes afterwards.
+    bool peek(std::string& out) {
+        const auto find=[&] { return std::find(buf+pos,buf+end,char(10)); };
+        auto nl=find();
+        if(nl==buf+end) {
+            if(pos) {
+                std::memmove(buf,buf+pos,end-pos);
+                end-=pos; pos=0;
+            }
+            if(end==sizeof(buf)) return false;
+            pollfd input{fd,POLLIN,0};
+            if(::poll(&input,1,0)<1) return false;
+            const ssize_t n=::read(fd,buf+end,sizeof(buf)-end);
+            if(n<1) return false; // line() meets the same EOF or error
+            end+=size_t(n);
+            nl=find();
+            if(nl==buf+end) return false;
+        }
+        out.assign(buf+pos,nl);
+        return true;
+    }
     bool read(char* dst,size_t count) {
         while(count) {
             if(!fill()) return false;

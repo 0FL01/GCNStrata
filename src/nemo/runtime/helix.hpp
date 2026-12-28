@@ -34,6 +34,16 @@ inline constexpr char helix_bad_rows[]="Helix MTP geometry", helix_busy[]="Helix
 inline constexpr char helix_gates[]="mi50 helix gates=", helix_span[]=" positions=", helix_free[]=" gpu3_free_mib=";
 inline constexpr char helix_hits[]="helix hit=", helix_sides[]=" alternate=", helix_restarts[]=" restart=";
 inline constexpr char helix_ms[]=" ms=", helix_cuts[]=" cuts=", helix_rejected[]=" rejected=";
+inline constexpr char eclipse_flag[]="NEMO_D19_ECLIPSE", eclipse_on=49; // ASCII 1
+inline constexpr char eclipse_casts[]="eclipse casts=", eclipse_coupled[]=" coupled=", eclipse_unseen[]=" unseen=";
+inline constexpr char eclipse_lapped[]=" lapped=", eclipse_declined[]=" declined=", eclipse_late[]=" late=";
+inline constexpr char eclipse_deep[]=" deep=", eclipse_taken[]=" taken=", eclipse_z[]=" Z=";
+inline constexpr char eclipse_scored[]="eclipse scored=", eclipse_first[]=" B=", eclipse_runner[]=" runner=";
+inline constexpr char eclipse_shadow[]=" cast=", eclipse_mixed[]=" mixed=", eclipse_split[]=" | disagreed=";
+inline bool eclipse_requested() {
+    const char* p=std::getenv(eclipse_flag);
+    return p && p[0]==eclipse_on && !p[1];
+}
 
 // The GPU 3 draft: same MTP kernels and weights, a private KV and scores.
 struct Strand {
@@ -57,6 +67,11 @@ struct Strand {
     QBlock* rows=nullptr;
 
     static Stage& chosen(Stage& s) { s.select(); return s; }
+    // Four best of every tile of the last pick, straight to coherent memory.
+    void shortlist(Best* host) {
+        topk_detail::shortlist<topk_detail::keep,false,256,true><<<2*half/(4*256),256,0,stream>>>(scores,host,0);
+        HIP_OK(hipGetLastError());
+    }
     Strand(Model& model,int capacity,Stage& stage,const SplitHead& split,const DraftHead& draft):
         owner(chosen(stage)),target(split),head(draft),layer(model,helix_mtp,capacity,stage.scratch),mtp(layer),
         table(static_cast<const QBlock*>(model.data(helix_embed))),stream(draft.part[3].stream) {
@@ -167,13 +182,18 @@ struct Helix {
         std::atomic<int> issued{0};  // stages whose completion event is recorded
         std::atomic<int> child{-1};  // alternate only: the draft that follows it
         std::atomic<bool> dead{false}, paced{true}, certified{false};
+        // Eclipse. Only verdict changes after the lane is queued.
+        long stamp=0;                // this reservation of the slot
+        bool veil=false, deep=false; // restart with a cast; alternate of stages 0 and 1
+        std::atomic<int> verdict{0}; // grandchild: 1 held for the cast, 2 detour first
+        std::shared_ptr<Lane> detour;
         Lane(int token,int position,int row,const engram::Context& before):
             id(token),pos(position),slot(row),path(before) {}
     };
     using Ref=std::shared_ptr<Lane>;
     // One FIFO per stage. Its thread is the only writer of that stage, so a
     // commit or flush lands between exactly the passes it separates.
-    enum class Act { Run, Commit, Flush, Spare, Drop, Take };
+    enum class Act { Run, Commit, Flush, Spare, Drop, Take, Cast };
     struct Job { Act act=Act::Flush; Ref lane; };
     // Every choice makes one real MTP row, pos-1, on one GPU (Fresh or
     // Extend) and copies it to the other (Pull). serial names that row: a
@@ -186,8 +206,10 @@ struct Helix {
         Clock::time_point born;
         Ref lane;
         engram::Context path{};
+        bool veiled=false; // Eclipse: this restart has a cast on stage 3
+        Ref past;          // Eclipse: the verified token before it
     };
-    struct Choice { bool offered=false, hit=false, side=false; int proposed=-1; };
+    struct Choice { bool offered=false, hit=false, side=false, deep=false; int proposed=-1; };
 
     Stages& stages;
     Lookahead& draft;
@@ -218,6 +240,7 @@ struct Helix {
     int take_slot() { // both callers hold lock
         const int row=next_slot;
         next_slot=(row+1)%slots;
+        holder[row]=++stamps;
         return row;
     }
     long serial=0;
@@ -250,6 +273,7 @@ struct Helix {
     // for diagnostics, never to decide whether to take a branch.
     long checks=0, revisions=0, runners=0, wing_draws=0, wing_issued=0, wing_taken=0;
     std::vector<std::thread> threads;
+#include "eclipse.hpp"
 
     static void nap(int us) { std::this_thread::sleep_for(std::chrono::microseconds(us)); }
     static bool reached(hipEvent_t e) {
@@ -288,6 +312,7 @@ struct Helix {
             for (auto& b:stage.blocks) if (b->dsa)
                 shadows[d].push_back(stage.global.alloc(2*(b->l.caches.front().count+dsa_detail::index_stride)));
         }
+        open_eclipse();
         size_t free=0,total=0;
         stages[3]->select();
         HIP_OK(hipMemGetInfo(&free,&total));
@@ -310,6 +335,7 @@ struct Helix {
             for (auto e:mark[d]) if (e) (void)hipEventDestroy(e);
         }
         for (float* p:{edges,hidden,relays,staging}) if (p) (void)hipHostFree(p);
+        close_eclipse();
     }
     void join() {
         {
@@ -327,6 +353,7 @@ struct Helix {
         std::cerr<<"helix wing checks="<<checks<<" revisions="<<revisions<<" runners="<<runners
                            <<" draws="<<wing_draws<<" S0_issued="<<wing_issued<<" taken="<<wing_taken<<std::endl;
         std::cerr<<"helix crossed="<<crossed<<" copied="<<copied<<std::endl;
+        report_eclipse();
         std::cerr<<"helix ballots near="<<ballots[0]<<" wait="<<ballot_ms[0]
                               <<" far="<<ballots[1]<<" wait="<<ballot_ms[1]<<std::endl;
         std::cerr<<helix_hits<<count[0]<<helix_ms<<price[0]/std::max(1l,count[0])
@@ -340,6 +367,7 @@ struct Helix {
     }
     void reset_counts() {
         checks=revisions=runners=wing_draws=wing_issued=wing_taken=0;
+        tally=Tally();
         ballot_ms.fill(0); ballots.fill(0);
         count.fill(0); price.fill(0); depths.fill(0); depth_price.fill(0);
         cuts=0; rejected=0; depth=0;
@@ -351,6 +379,7 @@ struct Helix {
         const int kind=choice.hit ? 0 : choice.side ? 1 : 2;
         ++count[kind];
         price[kind]+=ms;
+        if (choice.deep) { ++tally.taken; tally.taken_ms+=ms; }
         if (!choice.hit) { depth=0; return; }
         ++depths[std::min(depth,3)];
         depth_price[std::min(depth,3)]+=ms;
@@ -370,9 +399,14 @@ struct Helix {
         if (spare) spare->dead=true;
         spare.reset();
     }
-    Ref launch(int id,int pos,const engram::Context& path) {
+    Ref launch(int id,int pos,const engram::Context& path,bool veil=false) {
         auto lane=std::make_shared<Lane>(id,pos,take_slot(),path);
-        for (int d=0;d<4;++d) push(d,Act::Run,lane);
+        lane->stamp=stamps;
+        lane->veil=veil;
+        for (int d=0;d<4;++d) {
+            if (veil && d==3) push(d,Act::Cast,lane);
+            push(d,Act::Run,lane);
+        }
         return lane;
     }
     bool idle() const {
@@ -422,7 +456,11 @@ struct Helix {
     void act(int d,const Job& job) {
         auto& stage=*stages[d];
         switch (job.act) {
-        case Act::Run: run(d,*job.lane,false); break;
+        case Act::Run:
+            if (d<2 && job.lane->verdict.load()) divert(d,*job.lane);
+            run(d,*job.lane,false);
+            break;
+        case Act::Cast: cast(*job.lane); break;
         case Act::Spare: run(d,*job.lane,true); break;
         case Act::Commit: stage.commit_oldest(); break;
         case Act::Flush:
@@ -442,6 +480,13 @@ struct Helix {
                 ++retired_take[d];
                 stage.flush_spec();
                 saved[d]=-1;
+                break;
+            }
+            // The draw can overtake a stage which had not reached its detour.
+            if (job.lane->deep && saved[d]!=job.lane->pos) {
+                stage.flush_spec();
+                saved[d]=-1;
+                run(d,*job.lane,false);
                 break;
             }
             if (saved[d]!=job.lane->pos) throw std::logic_error(helix_no_side);
@@ -545,8 +590,10 @@ struct Helix {
             const bool extends=s.task==Task::Extend;
             if (!failed) try {
                 if (who==far_draft && mirrored<base) copy_rows(mirrored,base);
+                if (who==far_draft && eclipse) follow(s);
                 if (s.task==Task::Pull) pull(who,s);
                 else if (extends) extend(s);
+                else if (s.veiled) fresh_veiled(s);
                 else fresh(s);
             } catch (...) { fail(); }
             if (extends) --extending;
@@ -593,13 +640,16 @@ struct Helix {
         copied+=hi-mirrored; mirrored=hi;
     }
     // False: the prefix this proposal was drafted for is gone or complete.
-    bool offer(long when,int id,int pos,const engram::Context& path) {
+    // held: a grandchild which stages 0 and 1 keep back for the cast. Only
+    // behind a certificate, so that their detour finds the committed parent.
+    bool offer(long when,int id,int pos,const engram::Context& path,bool held=false) {
         {
             std::lock_guard<std::mutex> g(lock);
             if (when!=epoch || quit || !current || int(lanes.size())>=ahead || pos+2>=capacity) return false;
             const int tail=lanes.empty() ? current->pos : lanes.back()->pos;
             if (pos!=tail+1) return false;
             lanes.push_back(launch(id,pos,path));
+            if (held && current->certified) lanes.back()->verdict=1;
         }
         changed.notify_all();
         return true;
@@ -618,6 +668,7 @@ struct Helix {
             std::lock_guard<std::mutex> g(lock);
             if (s.epoch!=epoch || quit || current!=s.lane || spare || lanes.empty()) return nullptr;
             side=spare=std::make_shared<Lane>(id,s.pos+1,take_slot(),s.path);
+            side->stamp=stamps;
             if (s.lane->certified) push(0,Act::Spare,spare);
         }
         changed.notify_all();
@@ -744,6 +795,12 @@ struct Helix {
             if (!idle() || failed) throw std::logic_error(helix_busy);
             draft.draft_head->helix_pick=true;
             draft.exclusive=false; // GPU 0 drafts keep their own stream
+            // This laboratory learner has no cross-prefix persistence.
+            if (eclipse) {
+                bridge->clear();
+                arm.fill(.3);
+                odds={.3,.2,.25};
+            }
             base=pos-1;
             mirrored=std::min(mirrored,base);
             live=true;
@@ -777,6 +834,7 @@ struct Helix {
                 if (spare) {
                     spare->dead=true;
                     push(0,Act::Drop);
+                    if (spare->deep) push(1,Act::Drop);
                     spare.reset();
                 }
             } else {
@@ -786,7 +844,8 @@ struct Helix {
                 if (spare && spare->id==id && spare->pos==pos) side.swap(spare); // out of reach of kill()
                 kill();
                 c.side=bool(side);
-                const int depth=int(bool(side));
+                c.deep=side && side->deep;
+                const int depth=side ? 1+int(side->deep) : 0; // stages which hold it
                 for (int d=0;d<4;++d) push(d,d<depth ? Act::Take : Act::Flush,side);
                 if (side) {
                     current=side;
@@ -798,7 +857,7 @@ struct Helix {
                         lanes.push_back(launch(child,pos+1,path));
                         ++taken;
                     }
-                } else current=launch(id,pos,prefix);
+                } else current=launch(id,pos,prefix,eclipse);
             }
             Sketch s;
             s.id=id; s.pos=pos; s.epoch=epoch; s.serial=++serial; s.born=Clock::now();
@@ -807,9 +866,11 @@ struct Helix {
             static_assert(slots>6);
             std::copy_n(last,width,hidden+size_t(s.serial%slots)*width);
             s.lane=current; s.path=prefix;
+            s.veiled=current->veil;
             lookup.push(s.path,id);
             Sketch copy;
             copy.pos=pos; copy.serial=serial;
+            if (eclipse && settled && settled->pos==pos-1) s.past=copy.past=settled;
             s.task=c.hit ? Task::Extend : Task::Fresh;
             if (c.hit) { ++extending; ++rowing; }
             sketches[c.hit ? near_draft : far_draft].push_back(s);
@@ -822,6 +883,7 @@ struct Helix {
         {
             std::lock_guard<std::mutex> g(lock);
             for (int d=0;d<4;++d) push(d,Act::Commit);
+            if (eclipse) { score(current->id,current->pos); settled=current; }
             // A Wing fork posted before the verdict is only a reservation.
             // choose() clears spare on a redraw; otherwise queue it exactly
             // once under the same lock as offer_side(), behind the Commit.
@@ -833,10 +895,13 @@ struct Helix {
     }
     // Wait until the head may be queued without parking behind a long gate.
     // False: a worker failed; stop() rethrows its error.
-    bool approach(bool hit) {
+    // foresee: the seed of the next draw, once its command is in the pipe.
+    bool approach(bool hit,const std::function<bool(uint64_t&)>* foresee=nullptr) {
         const auto& lane=*current;
         const auto from=Clock::now();
+        bool wanted=foresee && *foresee && lane.veil;
         while (lane.issued.load()<4) {
+            if (wanted) wanted=!foretell(*foresee,lane.stamp);
             if (failed) return false;
             nap(5);
         }
@@ -881,6 +946,9 @@ struct Helix {
             changed.notify_all();
             await(g,[&]{ return idle(); }); // includes every row still owed to GPU 0
             current.reset();
+            settled.reset();
+            guess=Guess();
+            seeded=0;
             error=std::exchange(failure,nullptr);
         }
         int before=0;

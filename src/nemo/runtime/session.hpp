@@ -4,6 +4,7 @@
 #include <sys/prctl.h>
 #include "../graph.hpp"
 #include "semantic_copy.hpp"
+#include "umbra.hpp"
 #include <fstream>
 namespace nemo {
 #include "../pinned_alloc.hpp"
@@ -83,6 +84,8 @@ struct Session : CommittedState, SpeculativeSlots {
     // Helix: eligible masked .005 draws run on their
     // own pipeline. All else lands it first and sees ordinary Pipe3 state.
     std::unique_ptr<Helix> helix; // borrows stages, split, draft and baton
+    // Set by the command loop only: the seed of a queued deferred draw.
+    std::function<bool(uint64_t&)> foresee;
     bool helix_ready(int id);
     bool helix_resume(int id);
     template<class Reply> int helix_open(int id,uint64_t seed,Reply reply,bool drawn=false);

@@ -1,6 +1,7 @@
 #pragma once
 #include "session.hpp"
 namespace nemo {
+inline constexpr char draw_command[]="S";
 // zlib-compatible checksums of the engine's kept token prefix (int32 LE bytes),
 // matching zlib.crc32/zlib.adler32 in the adapter's K command.
 static_assert(sizeof(int)==4, "K checksums hash int32 token IDs");
@@ -75,6 +76,21 @@ void serve(Session& session) {
     uint64_t attempts=0, accepted=0;
     const bool report=session.draft && std::getenv("NEMO_DRAFT_STATS");
     CommandInput input(STDIN_FILENO);
+    // Eclipse drafts with the seed of the next draw when its command is already
+    // here. Read-only: the loop below parses, validates and executes it as ever.
+    session.foresee=[&](uint64_t& seed) {
+        std::string next,name;
+        if (!input.peek(next)) return false;
+        std::istringstream in(next);
+        double temp=0,p=0,min_p=0;
+        int k=-1;
+        uint64_t value=0;
+        in>>name;
+        if (name!=draw_command || !number(in,temp) || !number(in,p) || !number(in,k) || !number(in,value) ||
+            !number(in,min_p) || !end(in) || !session.defers(temp,p,k,min_p)) return false;
+        seed=value;
+        return true;
+    };
     while (input.line(line,[&]{ram.maintain();})) {
         std::istringstream in(line); std::string cmd; in>>cmd;
         // Only a draw may find lanes of the previous one still in flight.
@@ -303,5 +319,6 @@ void serve(Session& session) {
         std::cout<<"ERR invalid command or context"<<std::endl;
     }
     session.helix_land(); // EOF must drain as Q does, including worker failures
+    session.foresee=nullptr; // it borrows input
 }
 } // namespace nemo
