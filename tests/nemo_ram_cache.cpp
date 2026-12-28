@@ -238,7 +238,7 @@ int main(){
             assert(aux[i]==(live?saved[i]:0.f));
         }
     }
-    {
+    for(int ramp:{4,5,6}) {
         constexpr int len=10243;
         Stage st[4];Block b[4];std::vector<float> rows[4],original[4];
         Session test;test.d.layer.caches={{data,1},{data+1,2}};
@@ -250,7 +250,7 @@ int main(){
         }
         std::vector<char> stripes(8*RamCache::stripe);
         emulate=true;
-        RamCache store(test);store.backing=aux.data();store.staging=stripes.data();store.ramp=5;
+        RamCache store(test);store.backing=aux.data();store.staging=stripes.data();store.ramp=ramp;
         store.memory_probe=[](){return 40*RamCache::GiB;};
         const Tokens prompt(len,3);
         test.tokens=prompt;std::copy(saved.begin(),saved.end(),aux.begin());store.park({});
@@ -295,6 +295,7 @@ int main(){
         bool failed=false;
         try { store.begin(prompt); } catch(const std::runtime_error&) {failed=true;}
         assert(failed && test.tokens.empty());
+        for (auto& pending:queued) assert(pending.empty());
         emulate=false;
     }
     s.pipe3=false; bool rejected=false;

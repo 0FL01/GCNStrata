@@ -236,6 +236,53 @@ struct RamCache {
             }
         }
     }
+    // Each pre-armed worker owns a stream and two stripes. Hash the next
+    // immutable fragment and populate the other stripe during the preceding
+    // H2D. Even the error path drains the stripe before releasing the team.
+    void incoming(Branch& b,int from,int end,int d) {
+        HIP_OK(hipSetDevice(d));
+        auto stream=s.stages[d]->stream;
+        int side=0;
+        try {
+            for(auto& block:b.rows) {
+                auto& r=*block;
+                if(r.hi<=from || r.lo>=end) continue;
+                const int first=std::max(r.lo,from), last=std::min(r.hi,end);
+                auto* base=r.data->p+r.offset[d];
+                const size_t bytes=r.offset[d+1]-r.offset[d];
+                if(bytes>stripe || hash(base,bytes)!=r.sum[d])
+                    throw std::runtime_error("RAM stripe size/integrity");
+                auto* buf=staging+(2*d+side)*stripe;
+                // Shifted host MTP is not part of this device's stream.
+                Layout{s}.rows(d,[&](Layout::Rows rows){
+                    if(size_t n=rows.bytes(first,last)) {
+                        auto off=rows.bytes(r.lo,first);
+                        auto* dst=buf+off;
+                        if(backing && rows.shift) {
+                            const auto& kv=s.draft->layer.caches[0];
+                            dst=reinterpret_cast<char*>(backing+(rows.row.ptr==kv.ptr?0:kv.count*(s.ctx-1))+
+                                                        rows.index(first)*rows.row.count);
+                        }
+                        std::memcpy(dst,base+off,n);
+                    }
+                    size_t size=rows.bytes(r.lo,r.hi);base+=size;buf+=size;
+                });
+                HIP_OK(hipStreamSynchronize(stream));
+                buf=staging+(2*d+side)*stripe;
+                Layout{s}.rows(d,[&](Layout::Rows rows){
+                    auto n=rows.bytes(first,last);
+                    if(n && !(backing && rows.shift))
+                        HIP_OK(hipMemcpyAsync(rows.at(first),buf+rows.bytes(r.lo,first),n,hipMemcpyHostToDevice,stream));
+                    buf+=rows.bytes(r.lo,r.hi);
+                });
+                side^=1;
+            }
+        } catch(...) {
+            HIP_OK(hipStreamSynchronize(stream));
+            throw;
+        }
+        HIP_OK(hipStreamSynchronize(stream));
+    }
     // Spawn every owner BEFORE parking can displace an entry. Workers cannot
     // write the active graph before the common release; allocation failure
     // cancels them all and falls back to the existing protected serial path.
@@ -246,7 +293,9 @@ struct RamCache {
         void arm(RamCache& ram, Branch& branch,int lo,int hi) {
             auto gate=release.get_future().share();
             for(int d=0;d<4;++d) jobs[d]=std::async(std::launch::async,[&,gate,d,lo,hi]{
-                if(gate.get()) ram.staged(branch,lo,hi,true,d,d+1);
+                if(!gate.get()) return;
+                if(ram.ramp==6) ram.incoming(branch,lo,hi,d);
+                else ram.staged(branch,lo,hi,true,d,d+1);
             });
         }
         void install() {
@@ -470,7 +519,7 @@ struct RamCache {
                 }
             };
             for(int d=0;d<4;++d) pool->jobs[d]=std::async(std::launch::async,populate,d);
-            if(ramp==5) {
+            if(ramp>=5) {
                 pop=pool.get();
                 for(int d=0;d<4;++d) pop->wait(d,0);
             } else pool->join();
