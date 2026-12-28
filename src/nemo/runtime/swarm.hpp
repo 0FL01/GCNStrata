@@ -364,7 +364,12 @@ struct Swarm {
         int verdict[3]={}, certified[3]={}, tried=0, repairs=0;
         bool flipped[3]={};
         double gpu_us[4]={}, project_us=0, reply_us=0, sample_us=0;
-        int issued[3]={}, appended=0, completed[3]={};
+        // The last hidden lives in the lane, not the shared S3 working row.
+        // Issue the next S3 while a separate owner handles projection/ACK.
+        const auto* fan=std::getenv("NEMO_D21_FAN");
+        const bool async=fold && !rush && !s.beam && fan;
+        const bool four=async && !fold->borrowed && *fan=='4';
+        int issued[4]={}, appended=0, completed[3]={};
         auto publish=[&](int& cursor,int value) {
             {std::lock_guard<std::mutex> g(lock);cursor=value;}
             changed.notify_all();
@@ -375,8 +380,8 @@ struct Swarm {
         };
         auto worker=[&](int d) {
             try {
-                auto& stage=*s.stages[d];stage.select();
-                Meter meter(!stream);
+                auto& stage=*s.stages[std::min(d,3)];stage.select();
+                Meter meter(!stream && d<4);
                 for(int k=0;k<int(work.size());++k) {
                     auto& row=work[k]; const int j=row.j;
                     auto& l=lane[j];
@@ -394,16 +399,18 @@ struct Swarm {
                     if(!d) row.id=next[j];
                     if(row.id<0) {
                         if(!d) publish(appended,k+1);
-                        if(d<3) publish(issued[d],k+1);
+                        if(d<(async?4:3)) publish(issued[d],k+1);
                         else publish(completed[j],turn+1);
                         continue;
                     }
+                    float* out=d>=3?hidden(j):pipe.edge(j,d);
+                    if(d!=4) {
                     stage.select();l.bind(d);
                     if(!d) switch_memo(l.space);
                     row.start[d]=us();
                     auto* events=pipe.landed[j];
                     if(d && pipe.gate[d]) HIP_OK(hipStreamWaitEvent(stage.stream,events[d-1],0));
-                    float* out=d==3?hidden(j):pipe.edge(j,d);
+
                     meter.start(stage.stream);
                     if(rush && !d) {
                         for(;;) {
@@ -447,6 +454,10 @@ struct Swarm {
                     } else {
                         meter.stop(gpu_us[d]);
                         row.stop[d]=us();
+                        if(async) publish(issued[3],k+1);
+                    }
+                    }
+                    if(d==(async?4:3)) {
                         auto* host=reinterpret_cast<top_detail::Best*>(s.cdf_host);
                         // This draw is exact and committed. Let the client process
                         // it concurrently with the projection for the next draw.
@@ -464,7 +475,7 @@ struct Swarm {
                         if(rush && !row.last) {
                             HIP_OK(hipEventRecord(s.baton.landed[3],stage.stream));
                             peak=s.cold->project(out,host,s.baton);
-                        } else if(fold) fold->project(s,out,host);
+                        } else if(fold && !async) fold->project(s,out,host);
                         else s.split->project_host(out,host);
                         const double ack=us(); project_us+=ack-h;
                         if(stream) {
@@ -507,10 +518,13 @@ struct Swarm {
         // The middle target streams are free only under the C3 fold.
         SwarmBeam::Scope scope(fold && !seeds[0].empty() && !seeds[1].empty() && !seeds[2].empty()
                                ? s.beam.get() : nullptr);
-        std::vector<std::thread> threads;threads.reserve(3);
-        try { for(int d=0;d<3;++d) threads.emplace_back(worker,d);worker(3); }
+        std::vector<std::thread> threads;threads.reserve(4);
+        auto saved=s.split->folded;
+        if(four)s.split->folded=nullptr;
+        try { for(int d=0;d<(async?4:3);++d) threads.emplace_back(worker,d);worker(async?4:3); }
         catch(...) { fail(); }
         for(auto& t:threads)t.join();
+        s.split->folded=saved;
         if(error) {
             // A failed append can leave a producer or a gated consumer in flight.
             for(auto& stage:s.stages) {stage->select();HIP_OK(hipDeviceSynchronize());}
