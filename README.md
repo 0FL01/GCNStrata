@@ -4,7 +4,7 @@ GCNStrata runs **Mistral 5 NemoChonk Nano 95B-A7B** on four AMD Instinct MI50 GP
 
 Start with [Nemo architecture, gates and results](docs/goals/2026-12-17-nemo-gfx906.md), [HTTP API](serve/nemo/README.md), [D10 graph and qualification](docs/goals/2026-12-20-nemo-d10.md) and [decision ledger](docs/goals/ledger.md). [Swift Qwen4 35B-A3B Horizon61](docs/goals/2026-12-16-flow61.md) is the separate multimodal fallback. Check [deployment and rollback](docs/OPERATIONS.md) against the host; a source revision alone does not identify the running service.
 
-**amude snapshot, 2026-12-27 13:37 UTC:** [D18 on Hyperloop Lite V1 + Engram L1 V3](docs/OPERATIONS.md#current-production), H5MX1 ordered DSA, `content-v3`, `profile=off`, MI50, 500K, MTP, 32768 MiB RAM cache, Pixtral GPU. On paired MAX `min_p=0.005` runs: [5.9–6.7% less decode wall at 8K, 37K and 90K](https://github.com/0FL01/strata-mi50-lain/blob/9462f3d28293f576398be2956772e885a5b0eb1d/artifacts/nemo-d18-20261227/README.md), same sampled IDs, MTP verdicts and D/J as D16. This is not a blanket claim about unseeded agent wall time.
+**amude snapshot, 2026-12-28 06:37 UTC:** [D19 Zenith](docs/OPERATIONS.md#current-production), H5MX1 ordered DSA, Hyperloop Lite V1, Engram L1 V3 `content-v3`, `profile=off`, MI50, 500K, MTP, 32768 MiB RAM cache, Pixtral GPU. On paired MAX `min_p=0.005` continuous THINK at 36,997 + 4,096: [156.03→182.27 IDs/s vs D18](https://github.com/0FL01/strata-mi50-lain/blob/2204b0367c73a6b3458c7ac21b8528cda39d8212/artifacts/nemo-d19-20261227/README.md), identical target IDs and committed D/J. The filtered drafter changes acceptance. Matched OpenCode replay saved 14.66% of native time, not necessarily the same fraction of live task time.
 
 ## NemoChonk Nano H5 on 4× MI50
 

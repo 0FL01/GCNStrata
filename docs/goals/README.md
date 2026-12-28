@@ -2,7 +2,7 @@
 
 ## Active research
 
-**D19 — verified MAX throughput and TTCR from D18.** [Current discriminators and evidence](ledger.md#h-nemo-d19-critical--restart-and-grouped-prefill). Preserve exact targets, RNG, D/J; reprice true proposals and the last fence. Keep D18 as control.
+**D19 — verified MAX throughput and TTCR from D18, shipped Dec 28.** [Current discriminators and evidence](ledger.md#h-nemo-d19-critical--restart-and-grouped-prefill). Preserve exact targets, RNG, D/J; reprice true proposals and the last fence. Keep D18 as control.
 
 **D18 — MAX time to correct result, shipped Dec 27.** [Production](https://github.com/0FL01/strata-mi50-lain/blob/9462f3d28293f576398be2956772e885a5b0eb1d/artifacts/nemo-d18-20261227/production.json). [Measurements and mechanism limits](ledger.md#h-nemo-d18-critical--pay-for-the-last-lane). Compared against D16 Engram/Lite on the same MAX draws: identical target IDs, D/J and MTP verdicts. Installed OpenCode Solo timings include changes in the generated work. 500K reconstruction, RAM return, STOP, SSE, tools and GPU Vision passed. D17 precision/loop work stays on research refs.
 
@@ -18,7 +18,7 @@
 
 ## Nemo baseline
 
-[D10 — NemoChonk Nano on four gfx906](2026-12-20-nemo-d10.md) is complete. D11 recurrence is a separate research branch, not a release. Consult the [ledger](ledger.md) before repeating experiments. [Production and rollback](../OPERATIONS.md) track deployments separately: the 2026-12-27 13:37 UTC snapshot is `d13-d18rc3.engram` on unmodified H5, with `d13-d16rc1.engram` as recovery.
+[D10 — NemoChonk Nano on four gfx906](2026-12-20-nemo-d10.md) is complete. D11 recurrence is a separate research branch, not a release. Consult the [ledger](ledger.md) before repeating experiments. [Production and rollback](../OPERATIONS.md) track deployments separately: the 2026-12-28 06:37 UTC snapshot is `d13-d19zen1.engram` on unmodified H5, with `d13-d18rc3.engram` as recovery.
 
 ## Nemo history
 
