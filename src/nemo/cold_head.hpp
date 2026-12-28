@@ -107,11 +107,11 @@ struct ColdHead {
         HIP_OK(hipGetLastError());
         HIP_OK(hipEventRecord(d==1 ? halfway : halfway2,p.stream));
     }
-    int transit_project(const float* hidden,const Baton& baton) {
+    int transit_project(const float* hidden,const Baton& baton,bool deferred=false) {
         auto start=[&](int d) {
             HIP_OK(hipSetDevice(d));
             auto& p=split.part[d];
-            baton.follow(3,p.stream);
+            if(!deferred) baton.follow(3,p.stream);
             move_rows(p.input,hidden,width,hipMemcpyHostToDevice,p.stream);
             const int rows_here=lexical::sail::hot;
             split.transit[d].run(p.input,p.scores,rows_here,p.stream);
@@ -135,12 +135,14 @@ struct ColdHead {
             HIP_OK(hipGetLastError());
             if (d) HIP_OK(hipEventRecord(d==owner ? received : release[d],split.part[d].stream));
         }
-        HIP_OK(hipSetDevice(1));
-        sail_middle(1);
-        stripe(1,0);
-        HIP_OK(hipSetDevice(2));
-        sail_middle(2);
-        stripe(2,lexical::Duet::first);
+        if(!deferred) {
+            HIP_OK(hipSetDevice(1));
+            sail_middle(1);
+            stripe(1,0);
+            HIP_OK(hipSetDevice(2));
+            sail_middle(2);
+            stripe(2,lexical::Duet::first);
+        }
         for (int d=0;d<4;++d) {
             HIP_OK(hipSetDevice(d));
             if (!d) HIP_OK(hipStreamSynchronize(split.part[d].stream));
