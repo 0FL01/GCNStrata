@@ -3,7 +3,6 @@
 // primary retains its full checkpoint/RAM lineage. A stage only changes view
 // after its previous consumer has fenced; other stages can keep progressing.
 #include "../swarm_fold.hpp"
-#include "../swarm_peek.hpp"
 #include "../swarm_mtp.hpp"
 struct Swarm {
     using Clock=std::chrono::steady_clock;
@@ -354,29 +353,10 @@ struct Swarm {
             bool last=i+1==int(seeds[j].size());
             work.push_back({j,int(lane[j].ids.size())+i,-1,last?0:seeds[j][i+1],last});
         }
-        // A C3 window has no MTP score consumer until it lands. Stage 0
-        // can just retain each known predecessor, even if WS stops early.
-        const bool ribbon=count==3 && std::getenv("NEMO_D21_RIBBON") &&
-                          longest<=tile_rows*2 && s.batch>=3*longest+8;
-        const bool private_cache=count==3 && std::getenv("NEMO_D21_PRIVATE");
-        if(private_cache) s.stages[0]->clear_tokens();
-        int kept[3]={};
-        Tokens ids[3];
-        auto spool=[&](int j){return s.previous+(8+j*longest)*width;};
-        if(ribbon) for(auto& col:ids) col.reserve(longest);
-        // Cheap upper bound: can a lens see the next winner before S0
-        // becomes free? Copy ONLY the preceding hidden while it is private.
-        const bool audit=!stream && count==3 && std::getenv("NEMO_D21_PEEK");
-        std::unique_ptr<SwarmPeek> peek[3];
-        std::vector<SwarmPeek::Offer> offers;
-        std::vector<double> stamp,free;
-        if(audit) {
-            for(int j=0;j<count;++j) peek[j]=std::make_unique<SwarmPeek>(s.stages[0]->global.model,lane[j].ids);
-            offers.resize(work.size()); stamp.resize(work.size()); free.resize(work.size());
-        }
         std::mutex lock;std::condition_variable changed;
         std::exception_ptr error;
         double gpu_us[4]={}, project_us=0, reply_us=0, sample_us=0;
+        const bool tuck=count==3 && std::getenv("NEMO_D21_TUCK");
         int issued[3]={}, appended=0, completed[3]={};
         auto publish=[&](int& cursor,int value) {
             {std::lock_guard<std::mutex> g(lock);cursor=value;}
@@ -394,7 +374,6 @@ struct Swarm {
                     auto& row=work[k]; const int j=row.j;
                     auto& l=lane[j];
                     const int turn=row.pos-int(l.ids.size());
-                    if(audit && !d) free[k]=us();
                     {
                         std::unique_lock<std::mutex> g(lock);
                         changed.wait(g,[&]{
@@ -413,17 +392,14 @@ struct Swarm {
                         continue;
                     }
                     stage.select();l.bind(d);
-                    if(!d && private_cache) stage.partition=j;
-                    else if(!d) switch_memo(l.space);
+                    if(!d) switch_memo(l.space);
                     row.start[d]=us();
                     auto* events=pipe.landed[j];
-                    std::array<float,width> preceding;
-                    if(audit && d==2) std::copy_n(hidden(j),width,preceding.data());
                     if(d && pipe.gate[d]) HIP_OK(hipStreamWaitEvent(stage.stream,events[d-1],0));
                     float* out=d==3?hidden(j):pipe.edge(j,d);
                     meter.start(stage.stream);
                     stage.step(&row.id,row.pos,1,d?pipe.edge(j,d-1):nullptr,out,true,0,nullptr,
-                               d?nullptr:&l.suffix,d<3?events[d]:meter.b);
+                               d?nullptr:&l.suffix,d<3?events[d]:meter.b,nullptr,tuck);
                     if(d<3 && meter.b) HIP_OK(hipEventRecord(meter.b,stage.stream));
                     if(d<3) {
                         // A gated consumer can queue now. The producer still
@@ -431,10 +407,7 @@ struct Swarm {
                         // single-row MTP path runs during that same interval.
                         if(pipe.gate[d+1]) publish(issued[d],k+1);
                         if(!d) {
-                            if(ribbon) {
-                                std::copy_n(hidden(j),width,spool(j)+width*kept[j]++);
-                                ids[j].push_back(row.id);
-                            } else if(j) l.mtp->append(hidden(j),&row.id,row.pos-1,1);
+                            if(j) l.mtp->append(hidden(j),&row.id,row.pos-1,1);
                             else s.draft->append(hidden(j),&row.id,row.pos-1,1);
                             publish(appended,k+1);
                         }
@@ -442,10 +415,6 @@ struct Swarm {
                         else HIP_OK(hipEventSynchronize(events[d]));
                         row.stop[d]=us();
                         if(!pipe.gate[d+1]) publish(issued[d],k+1);
-                        if(audit && d==2 && !row.last) {
-                            offers[k]=(*peek[j])(row.id,pipe.edge(j,2),preceding.data());
-                            stamp[k]=us();
-                        }
                     } else {
                         meter.stop(gpu_us[d]);
                         row.stop[d]=us();
@@ -496,34 +465,6 @@ struct Swarm {
             // A failed append can leave a producer or a gated consumer in flight.
             for(auto& stage:s.stages) {stage->select();HIP_OK(hipDeviceSynchronize());}
             std::rethrow_exception(error);
-        }
-        if(audit) for(float gap:{0.f,1.f,2.f,4.f}) {
-            int hit=0,n=0;double opportunity=0,net=0;
-            for(int k=count;k<int(work.size());++k) {
-                const int prev=k-count;
-                const auto& offer=offers[prev];
-                need(work[k].j==work[prev].j);
-                if(offer.id<1000 || offer.gap<gap) continue;
-                const double saving=std::min(1900.,work[prev].finish-std::max(free[k],stamp[prev]));
-                if(saving<=0) continue;
-                n++;
-                if(offer.id==work[k].id) {++hit;opportunity+=saving;net+=saving;}
-                else net-=200.;
-            }
-            std::cerr<<"swarm peek "<<gap<<" "<<hit<<"/"<<n<<" upper_us="<<opportunity<<" priced_us="<<net<<'\n';
-        }
-        if(private_cache) {
-            s.stages[0]->partition=-1;
-            s.stages[0]->clear_tokens();
-        }
-        if(ribbon) {
-            double begin=us();
-            for(int j=0;j<count;++j) for(int i=0;i<kept[j];i+=tile_rows) {
-                int n=std::min(tile_rows,kept[j]-i), pos=int(lane[j].ids.size())-1+i;
-                if(j) lane[j].mtp->append(spool(j)+i*width,ids[j].data()+i,pos,n);
-                else s.draft->append(spool(j)+i*width,ids[j].data()+i,pos,n);
-            }
-            if(std::getenv("NEMO_STAGE_STATS")) std::cerr<<"swarm ribbon drain "<<us()-begin<<'\n';
         }
         double elapsed=us();
         if(std::getenv("NEMO_STAGE_STATS"))
