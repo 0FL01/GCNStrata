@@ -45,6 +45,7 @@ bool number(std::istringstream& in, T& value) {
 #include "latent.hpp"
 void serve(Session& session) {
     LatentExperiment experiment;
+    bool one_draw=false;
     RamCache ram(session);
     std::unique_ptr<Swarm> swarm;
     d12::Sharpen sharp;
@@ -101,6 +102,7 @@ void serve(Session& session) {
             // Cancel or next request: invalidate adapter mirror (K -> STALE)
             // as well as recurrent banks before allowing any cache operation.
             pending.clear(); prompt_ready=args_saved=experiment.transient=false;
+            one_draw=false;
             session.rewind(experiment.clean); // checkpoint before intervention only
             ram.completed=std::min(ram.completed,int(session.tokens.size()));
             if(session.draft_head) session.committed().lexical_window();
@@ -136,6 +138,14 @@ void serve(Session& session) {
         if(state_test && !swarm && cmd=="L22" && prompt_ready && pending.empty()) {
             int mode;
             if(!number(in,mode) || !end(in)) throw std::runtime_error("bad L22");
+            // State-test only. Use E for one ordinary draw, not for writing
+            // this token's KV/GDP/MTP state. No change to textual P/K.
+            if(mode==11) {
+                if(!session.draft || session.profile!=Profile::Off || !mi50_plan() || !ram.limit)
+                    throw std::runtime_error("one draw requires D21 C1");
+                one_draw=true;
+                mode=9; // E with an exact committed checkpoint before K
+            }
             experiment.apply(session,mode);continue;
         }
         if(concurrent && !swarm && cmd=="W?" && end(in)) {
@@ -424,11 +434,21 @@ void serve(Session& session) {
                     std::cout<<std::endl;
                 };
                 session.defer=session.defers(temp,p,k,min_p);
-                int id=session.guess(temp,p,k,seed,min_p);
+                int id=one_draw ? -1 : session.guess(temp,p,k,seed,min_p);
                 if (id>=0) id=session.decode_open(id,seed,reply);
                 else {
                     session.whole();
                     id=sharp.sample(session,temp,p,k,seed,min_p);
+                    if(one_draw) {
+                        if(!experiment.transient || hints || !session.defer)
+                            throw std::runtime_error("one draw requires .005");
+                        session.rewind(experiment.clean);
+                        if(int(session.tokens.size())!=experiment.clean)
+                            throw std::runtime_error("lost pre-impulse checkpoint");
+                        session.committed().lexical_window();
+                        session.stages[0]->clear_tokens();
+                        experiment.transient=one_draw=false;
+                    }
                     if (!hints && session.helix_resume(id)) session.helix_open(id,seed,reply,true);
                     else {
                         session.observe(id);
