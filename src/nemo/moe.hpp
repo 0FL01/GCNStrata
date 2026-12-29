@@ -577,7 +577,7 @@ struct Dense {
 };
 
 struct MoE {
-    flex::Writer delta;
+    flex::Writer delta,shared_delta; // main and route streams overlap
     bool gate_bf16 = false;
     // Raw router rows as BF16 high halves when every low half is zero.
     static const float* load_gate(Layer& l, bool& bf16) {
@@ -613,6 +613,7 @@ struct MoE {
         compress = l.get("moe_down_proj.weight");
         expand = l.get("moe_up_proj.weight");
         delta.load(l,true);
+        shared_delta.load_shared(l);
         up = mi50_plan() ? load_planes<true>(l, "ffn_up_exps.weight") : MxBank(load_bank(l, "ffn_up_exps.weight"));
         down = mi50_plan() ? load_planes<false>(l, "ffn_down_exps.weight") : MxBank(load_bank(l, "ffn_down_exps.weight"));
         shared_up = l.get("ffn_up_shexp.weight");
@@ -669,6 +670,7 @@ struct MoE {
         activate_rows<<<n*hidden/256, 256, 0, s>>>(shared);
         HIP_OK(hipGetLastError());
         q8_batch(shared_down, shared, y, hidden, embed, n, s);
+        shared_delta.apply(shared,y,n,s);
         if (ready) {
             HIP_OK(hipGetLastError());
             HIP_OK(hipStreamWaitEvent(s,ready,0));
@@ -704,6 +706,7 @@ struct MoE {
         using namespace moe_detail;
         activated_up(shared_up, normalized_ffn, shared_h, embed, hidden, s);
         q8(shared_down, shared_h, y, hidden, embed, s);
+        shared_delta.apply(shared_h,y,1,s);
         if (ready) HIP_OK(hipStreamWaitEvent(s,ready,0));
         if (!add) return;
         add_route<<<embed/256, 256, 0, s>>>(routed, y);

@@ -2,17 +2,34 @@
 // Inside nemo. State-test-only D22 donor experiment. Never merge delta into
 // the MC Q8 codes: use the same normalized x for a second exact G32 project.
 namespace flex {
-__global__ void sum(const float* delta,float* y) {
+__global__ void sum(const float* delta,float* y,float inverse) {
     const int i=blockDim.x*blockIdx.x+threadIdx.x;
-    y[i]+=delta[i]*0x1p-20f;
+    y[i]+=delta[i]*inverse;
 }
 struct Writer {
     int in=0;
+    float inverse=0x1p-20f;
     void* weight=nullptr;
     float* tmp=nullptr;
     static constexpr int out=3072;
     static constexpr size_t extent=337575936;
     static bool enabled(){return std::getenv("NEMO_D22_FLEX")!=nullptr;}
+    static bool shared(){return std::getenv("NEMO_D22_SHARED")!=nullptr;}
+    void load_shared(Layer& l) {
+        if(!shared() || l.prefix=="mtp.")return;
+        if(!enabled())throw std::runtime_error("shared delta requires mixer and latent");
+        constexpr size_t row=size_t(out)*128*34;
+        size_t offset=0;int index=0;
+        for(auto b:architecture::graph.blocks) {
+            if(l.prefix=="blk."+std::to_string(index++)+"." && b.moe) {
+                in=4096;inverse=0x1p-25f;
+                install(l,std::getenv("NEMO_D22_SHARED"),offset,28*row);
+                return;
+            }
+            if(b.moe)offset+=row;
+        }
+        throw std::runtime_error("unexpected shared delta layer");
+    }
     void load(Layer& l,bool latent=false) {
         if(!enabled() || l.prefix=="mtp.")return;
         auto test=std::getenv("NEMO_STATE_TEST");
@@ -31,10 +48,14 @@ struct Writer {
                 off+=size_t(out)*24*34;
             }
         }
+        if(off!=extent)throw std::runtime_error("D22 delta coverage");
+        install(l,std::getenv("NEMO_D22_FLEX"),base,extent);
+    }
+    void install(Layer& l,const char* path,size_t base,size_t off) {
         size_t n=size_t(out)*(in/32)*34;
-        std::ifstream f(std::getenv("NEMO_D22_FLEX"),std::ios::binary|std::ios::ate);
+        std::ifstream f(path,std::ios::binary|std::ios::ate);
         std::vector<unsigned char> data(n);
-        if(!n || off!=extent || base+n>off || f.tellg()!=std::streamoff(extent) ||
+        if(!n || base+n>off || f.tellg()!=std::streamoff(extent) ||
            !f.seekg(base).read(reinterpret_cast<char*>(data.data()),n))throw std::runtime_error("bad D22 delta");
         auto packed=q8i::convert(data.data(),n,in,out);
         weight=l.reserve(n);
@@ -45,8 +66,8 @@ struct Writer {
         if(!weight)return;
         if(n<1 || n>tile_rows)throw std::runtime_error("D22 delta size");
         q8i::project(weight,x,tmp,in,out,n,s);
-        if(done)publish_kernel(sum,n*out/256,256,s,done,static_cast<const float*>(tmp),y);
-        else sum<<<n*out/256,256,0,s>>>(tmp,y);
+        if(done)publish_kernel(sum,n*out/256,256,s,done,static_cast<const float*>(tmp),y,inverse);
+        else sum<<<n*out/256,256,0,s>>>(tmp,y,inverse);
         HIP_OK(hipGetLastError());
     }
     // Synthetic identity of all singleton and panel outputs. No user rows.

@@ -120,6 +120,16 @@ void serve(Session& session) {
                 for(auto& b:d->blocks){proof(b->gdp);proof(b->dsa);proof(b->moe);}
             }
             if(count!=68)throw std::runtime_error("F22 incomplete");
+            if(flex::Writer::shared()) {
+                count=0;
+                for(auto& d:session.stages){
+                    d->select();
+                    for(auto& b:d->blocks)if(b->moe){
+                        b->moe->shared_delta.proof(d->scratch,d->scratch+16*4096,d->stream);++count;
+                    }
+                }
+                if(count!=28)throw std::runtime_error("F22 shared coverage");
+            }
             std::cout.flush();continue;
         }
         if(cmd=="W" && flex::Writer::enabled())throw std::runtime_error("F22 C1 only");
