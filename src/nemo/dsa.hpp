@@ -848,9 +848,11 @@ struct BasicDSA {
             attend<false,compressed><<<dim3(tiles,heads),64,0,s>>>(q, cache, count, partial, o);
             if (tiles > 1) merge<<<heads,256,0,s>>>(partial, tiles, o, count);
         }
-        q8(wo, o, y, heads*dim, 3072, s);
-        delta.apply(o,y,1,s);
-        adapter[bread::O].apply(o,y,1,s);
+        if (adapter[bread::O].w) adapter[bread::O].combine<128>(wo,o,y,s);
+        else {
+            q8(wo, o, y, heads*dim, 3072, s);
+            delta.apply(o,y,1,s);
+        }
     }
 
     // One radix/compaction launch sequence for the entire sparse suffix.

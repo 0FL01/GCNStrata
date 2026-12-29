@@ -46,12 +46,31 @@ __global__ void squeeze(const float* __restrict__ w,const float* __restrict__ x,
 
 // The second contraction has exactly two products per lane. Its inputs
 // are written by squeeze, never from a previous token or another op.
+template<class Finish=q8i::Plain>
 __global__ void expand(const float* __restrict__ w,const float* __restrict__ z,float* y){
     const int row=blockIdx.x*8+threadIdx.x/32,lane=threadIdx.x%32;
     const float* p=w+row*64+lane;
     float a=fmaf(p[32],z[lane+32],fmaf(p[0],z[lane],0.f));
     for(int d=16;d;d/=2)a+=__shfl_xor(a,d,64);
-    if(!lane)y[row]+=ldexpf(a,4);
+    if(!lane)y[row]=Finish::out(y[row]+ldexpf(a,4));
+}
+// Single dispatch, disjoint outputs. A and the Q8 base consume the same
+// immutable row. No ordering between CTAs; expand is the joining launch.
+template<int K>
+__global__ void __launch_bounds__(256) joint(const q8i::I* base, const float* x,
+                                              float* y, int m, const float* w, float* z) {
+    if (blockIdx.x >= 8) {
+        q8i::prefetch_rows<K,4,K/32>(blockIdx.x-8,base,reinterpret_cast<const q8i::F*>(x),y,m);
+        return;
+    }
+    const int row=blockIdx.x*8+threadIdx.x/32,lane=threadIdx.x%32;
+    w+=row*K*32+lane;
+    x+=lane;
+    float a=0;
+    #pragma unroll 16
+    for(int j=0;j<K;j++) a=fmaf(w[j*32],x[j*32],a);
+    a=q8i::leader_sum<true>(a);
+    if (!lane) z[row]=a;
 }
 struct Op {
     float *w=nullptr,*z=nullptr;
@@ -80,12 +99,20 @@ struct Op {
             if(k==3072)squeeze<3072><<<32,64,0,s>>>(w,x,z);
             else if(k==4096)squeeze<4096><<<32,64,0,s>>>(w,x,z);
             else throw std::runtime_error("unexpected Bread input width");
-            expand<<<m/8,256,0,s>>>(w+64*k,z,y);
+            expand<><<<m/8,256,0,s>>>(w+64*k,z,y);
             HIP_OK(hipGetLastError());
             return;
         }
         dank::dot<false><<<dim3(8,n),256,0,s>>>(w,x,z,k,64);
         dank::dot<true,4><<<dim3(m/8,n),256,0,s>>>(w+64*k,z,y,64,m);
+        HIP_OK(hipGetLastError());
+    }
+    template<int K,class Finish=q8i::Plain>
+    void combine(const void* base,const float* x,float* y,hipStream_t s) const {
+        static_assert(K==96 || K==128);
+        if(k!=K*32 || (K==96 ? m!=4096 : m!=3072))throw std::runtime_error("unexpected joint shape");
+        joint<K><<<m/8+8,256,0,s>>>(static_cast<const q8i::I*>(base),x,y,m,w,z);
+        expand<Finish><<<m/8,256,0,s>>>(w+64*k,z,y);
         HIP_OK(hipGetLastError());
     }
     void proof(float* x,float* y,hipStream_t s) const {

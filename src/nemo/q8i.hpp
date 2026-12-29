@@ -169,12 +169,11 @@ struct Plain {
     __device__ static float out(float v) { return v; }
 };
 template<int K, int W, int P, class Op = Plain>
-__global__ void __launch_bounds__(64 * W)
-prefetch(const I* __restrict__ w, const F* __restrict__ x, float* __restrict__ y, int M) {
+__device__ __forceinline__ void prefetch_rows(int cta, const I* __restrict__ w, const F* __restrict__ x, float* __restrict__ y, int M) {
     constexpr int N = 64 * W, H = (8 * K + N - 1) / N;
     __shared__ I a[2 * K];
     __shared__ float sc[K];
-    const int id = threadIdx.x, l = id % 32, row = blockIdx.x * 2 * W + id / 32, S = M * K;
+    const int id = threadIdx.x, l = id % 32, row = cta * 2 * W + id / 32, S = M * K;
     F v[H];
     I lo[P + 1], hi[P + 1];
     __half ds[P + 1];
@@ -209,6 +208,11 @@ prefetch(const I* __restrict__ w, const F* __restrict__ x, float* __restrict__ y
     }
     z = leader_sum<true>(z);
     if (!l) y[row] = Op::out(z);
+}
+template<int K, int W, int P, class Op = Plain>
+__global__ void __launch_bounds__(64 * W)
+prefetch(const I* __restrict__ w, const F* __restrict__ x, float* __restrict__ y, int M) {
+    prefetch_rows<K,W,P,Op>(blockIdx.x,w,x,y,M);
 }
 template<int K, int W, int P, class Op = Plain>
 void launch_prefetch(const void* w, const float* x, float* y, int out, hipStream_t s) {
