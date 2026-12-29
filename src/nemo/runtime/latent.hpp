@@ -80,6 +80,8 @@ struct LatentExperiment {
         // 1/2 retain the original exit experiment. 3/4 yield back to S
         // immediately after K; no control token, RNG advance or forced tool.
         const bool soft=mode==5, probe=soft || mode==6;
+        const bool clean_checkpoint=mode==9;
+        if(clean_checkpoint) mode=8;
         const bool phased=mode==7 || mode==8;
         const int offset=mode==8 ? 16 : 0;
         const bool resume=mode==3 || mode==4 || probe || phased;
@@ -98,6 +100,11 @@ struct LatentExperiment {
         if(phased) load_phases();
         clean=int(s.tokens.size());
         s.discard(); // Helix drained, release any tentative Pipe3 descendants
+        // Auxiliary cost experiment only: save the *text* tip before any
+        // private input. This is an ordinary bounded active checkpoint:
+        // P still validates LCP and drops it on a shorter prefix. A shifted
+        // MTP append will overwrite row clean-1 on the canonical replay.
+        if(clean_checkpoint) s.save();
         transient=true;
         Row x{},prev{}; double cosmin=1,cosmax=-1,sum=0;
         // 1000 only occupies a private position in the masked suffix. No
