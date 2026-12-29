@@ -290,6 +290,10 @@ struct Session : CommittedState, SpeculativeSlots {
     void resolve(int pos, bool hit, bool recover, bool hold=false);
     bool decode(int id,bool ranked,double hint_b=-1,double hint_c=-1,const std::function<bool()>* confirm=nullptr);
     std::function<void(const float*,const int*,int,int)> redirect;
+    // Read-only, TRAIN-only probe. Edges are host-complete before each
+    // worker announces done. A carried tile is already recorded by producer.
+    std::vector<int> study;
+    std::vector<float> samples[2];
     void forward(const int* ids,int count,int following=0);
 #include "../state/committed.hpp"
     void materialize() {

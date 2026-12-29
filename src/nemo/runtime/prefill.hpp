@@ -111,6 +111,12 @@ inline void Session::forward(const int* ids, int count, int following) {
                     if (i+n<limit) ahead=std::async(std::launch::async,load,i+n);
                 }
                 thinking=stage.step(ids+i,base+i,n,d?edge(d-1):nullptr,d==3?(draft?previous+(i+1)*width:nullptr):edge(d),i+n==count,thinking,rows);
+                if (d<2 && !study.empty()) {
+                    auto a=std::lower_bound(study.begin(),study.end(),base+i);
+                    for(;a!=study.end() && *a<base+i+n;++a)
+                        std::copy_n(edge(d)+size_t(*a-base-i)*wide,wide,
+                                    samples[d].data()+size_t(a-study.begin())*wide);
+                }
                 if (i>=count && i+n==limit) stage.end_lead();
                 if (stage_stats) busy[d]+=std::chrono::duration<double>(Clock::now()-begun).count();
                 if (count>step) {

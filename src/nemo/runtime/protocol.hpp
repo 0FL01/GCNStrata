@@ -106,6 +106,31 @@ void serve(Session& session) {
             if(session.draft_head) session.committed().lexical_window();
             session.stages[0]->clear_tokens();
         }
+        if(state_test && !swarm && cmd=="T22" && pending.empty()) {
+            if(session.study.empty()) {
+                int p;
+                if(!session.tokens.empty()) throw std::runtime_error("T22 requires reset");
+                while(!end(in)) {
+                    if(!number(in,p) || p<0 || p>=session.ctx || session.study.size()>=1024 ||
+                       (!session.study.empty() && p<=session.study.back())) throw std::runtime_error("T22 positions");
+                    session.study.push_back(p);
+                }
+                if(session.study.empty()) throw std::runtime_error("empty T22");
+                for(auto& x:session.samples) x.assign(session.study.size()*wide,NAN);
+                std::cout<<"TAP "<<session.study.size()<<std::endl;
+            } else {
+                if(!end(in) || !prompt_ready || session.study.back()>=int(session.tokens.size()))
+                    throw std::runtime_error("incomplete T22");
+                for(auto& x:session.samples) {
+                    for(float v:x) if(!std::isfinite(v)) throw std::runtime_error("invalid tap");
+                    std::cout.write(reinterpret_cast<const char*>(x.data()),x.size()*sizeof(float));
+                    x.clear();
+                }
+                session.study.clear();
+                std::cout.flush();
+            }
+            continue;
+        }
         if(state_test && !swarm && cmd=="L22" && prompt_ready && pending.empty()) {
             int mode;
             if(!number(in,mode) || !end(in)) throw std::runtime_error("bad L22");
