@@ -131,13 +131,13 @@ void serve(Session& session) {
             }
             continue;
         }
+        if(session.stages[0]->progress && (cmd=="W" || cmd=="L22" || cmd=="Z22"))
+            throw std::runtime_error("interior requires canonical C1");
         if(state_test && !swarm && cmd=="L22" && prompt_ready && pending.empty()) {
             int mode;
             if(!number(in,mode) || !end(in)) throw std::runtime_error("bad L22");
             experiment.apply(session,mode);continue;
         }
-        if(session.stages[0]->progress && (cmd=="W" || cmd=="L22" || cmd=="Z22"))
-            throw std::runtime_error("interior requires canonical C1");
         if(concurrent && !swarm && cmd=="W?" && end(in)) {
             std::cout<<"SWARM 3 FLOW"<<std::endl;continue;
         }
