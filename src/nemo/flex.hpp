@@ -55,7 +55,7 @@ struct Writer {
         size_t n=size_t(out)*(in/32)*34;
         std::ifstream f(path,std::ios::binary|std::ios::ate);
         std::vector<unsigned char> data(n);
-        if(!n || base+n>off || f.tellg()!=std::streamoff(extent) ||
+        if(!n || base+n>off || f.tellg()!=std::streamoff(off) ||
            !f.seekg(base).read(reinterpret_cast<char*>(data.data()),n))throw std::runtime_error("bad D22 delta");
         auto packed=q8i::convert(data.data(),n,in,out);
         weight=l.reserve(n);
