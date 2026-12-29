@@ -776,16 +776,31 @@ struct BasicDSA {
     }
 
     template<bool append_only>
+    void project_one(const float* x,int count,hipStream_t s) {
+        using namespace dsa_detail;
+        if constexpr(!append_only && compressed) {
+            if (adapter[bread::K].w && bread::live()) {
+                auto& k=adapter[bread::K];
+                auto& v=adapter[bread::V];
+                auto& a=adapter[bread::Q];
+                BreadQkv factors{{k.w,v.w,a.w},{k.z,v.z,a.z}};
+                project<false,true><<<12+(count+15)/16,512,0,s>>>(
+                    wk,wv,wik,wq,wiq,wiw,x,qin,kv,ik,q,iq,iw,factors);
+                finish_qkv<<<(2+heads)*dim/8,256,0,s>>>(factors,kv,q);
+                return;
+            }
+        }
+        project<append_only><<<(count+15)/16,512,0,s>>>(
+            wk,wv,wik,wq,wiq,wiw,x,qin,kv,ik,q,iq,iw,BreadQkv{});
+    }
+
+    template<bool append_only>
     void project_cache(const float* x, int pos, hipStream_t s) {
         using namespace dsa_detail;
         const bool sparse = !append_only && pos >= top;
         if (sparse) norm_query<<<1,256,0,s>>>(x, qn, qb, qin);
         const int count = append_only ? cache_rows : dense_rows + (sparse ? ih*idim + ih : 0);
-        project<append_only><<<(count+15)/16,512,0,s>>>(
-            wk, wv, wik, wq, wiq, wiw, x, qin, kv, ik, q, iq, iw);
-        adapter[bread::K].apply(x,kv,1,s);
-        adapter[bread::V].apply(x,kv+dim,1,s);
-        if(!append_only)adapter[bread::Q].apply(x,q,1,s);
+        project_one<append_only>(x,count,s);
         store<compressed><<<5,64,0,s>>>(kv, kv+dim, ik, kn, kb, cache + pos*row_slots<compressed>, index + pos*index_stride);
     }
 
@@ -813,11 +828,7 @@ struct BasicDSA {
     // writes its four K/V groups without the index one.
     void branch(const float* x, int pos, hipStream_t side, hipEvent_t cached=nullptr) {
         using namespace dsa_detail;
-        project<false><<<dense_rows/16,512,0,side>>>(
-            wk, wv, wik, wq, wiq, wiw, x, qin, kv, ik, q, iq, iw);
-        adapter[bread::K].apply(x,kv,1,side);
-        adapter[bread::V].apply(x,kv+dim,1,side);
-        adapter[bread::Q].apply(x,q,1,side);
+        project_one<false>(x,dense_rows,side);
         float* row=cache + pos*row_slots<compressed>;
         if (cached) {
             HIP_OK(hipGetLastError());
