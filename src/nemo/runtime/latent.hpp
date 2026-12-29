@@ -75,7 +75,60 @@ struct LatentExperiment {
             if(mixture) for(int j=0;j<width;j++) (*mixture)[j]=float(acc[j]/sum);
         }
     };
-    void apply(Session& s,int mode) {
+    // A mixed history is an active-only C1 namespace. No RAM donor or
+    // textual checksum is allowed to stand for a sequence with private rows.
+    std::vector<int> marks;
+    bool mixed=false;
+    void reset(Session& s) {
+        marks.clear(); mixed=false; s.rewind(0);
+        if(s.draft_head) s.committed().lexical_window();
+        s.stages[0]->clear_tokens();
+    }
+    void begin(Session& s, RamCache& ram, std::istringstream& in, Tokens& ids) {
+        if(!s.stages[0]->visual.rows.empty() || !s.draft || !s.stages[0]->graft)
+            throw std::runtime_error("invalid mixed scope");
+        std::vector<int> next;
+        int id;
+        while(!end(in)) {
+            if(!number(in,id) || id< -1 || id>=vocab || ids.size()+(id==-1?16:1)>size_t(s.ctx))
+                throw std::runtime_error("invalid Z22");
+            if(id==-1) {
+                next.push_back(int(ids.size()));
+                ids.insert(ids.end(),16,1000);
+            } else ids.push_back(id);
+        }
+        if(ids.empty()) throw std::runtime_error("empty Z22");
+        // A genuine text 1000 and a private row are different even when
+        // their numeric carrier happens to match. Never split a K block.
+        int common=int(std::mismatch(s.tokens.begin(),s.tokens.end(),ids.begin(),ids.end()).first-s.tokens.begin());
+        auto diff=std::mismatch(marks.begin(),marks.end(),next.begin(),next.end());
+        if(diff.first!=marks.end()) common=std::min(common,*diff.first);
+        if(diff.second!=next.end()) common=std::min(common,*diff.second);
+        s.rewind(common);
+        s.committed().lexical_window();
+        ram.lcp=common; ram.source=s.tokens.empty()?0:1;
+        ram.save_ms=ram.restore_ms=0; ram.completed=0;
+        marks=std::move(next); mixed=true; s.anchors.clear();
+    }
+    bool advance(Session& s,const Tokens& ids) {
+        const int pos=int(s.tokens.size());
+        auto it=std::lower_bound(marks.begin(),marks.end(),pos);
+        if(it==marks.end()) return s.advance(ids);
+        if(*it==pos) apply(s,10,true);
+        else {
+            // No PP lead across a phase boundary. All other tiles use
+            // D21's cancellation quota, including the 16K frontier.
+            int n=s.quota(pos,*it-pos);
+            int after=*it-pos-n;
+            s.forward(ids.data()+pos,n,after?s.quota(pos+n,after):0);
+            if(s.tokens.size()%16384==0) s.save();
+        }
+        return s.tokens.size()==ids.size() && s.advance(ids);
+    }
+    void apply(Session& s,int mode,bool replay=false) {
+        const bool durable=mode==10;
+        if(durable) mode=8;
+        if(mixed!=durable) throw std::runtime_error("incompatible D22 history");
         auto& first=*s.stages[0];auto t=first.global.model.think;
         // 1/2 retain the original exit experiment. 3/4 yield back to S
         // immediately after K; no control token, RNG advance or forced tool.
@@ -94,7 +147,7 @@ struct LatentExperiment {
             else if(id>=1000) ++payload;
         }
         if(!state_test || s.redirect || !first.graft || !open || payload<256 || transient ||
-           !s.committed_suffix().masked || s.tokens.size()+16+!resume>=size_t(s.ctx) ||
+           !s.committed_suffix().masked || s.tokens.size()+16+!resume+!replay>size_t(s.ctx) ||
            !first.visual.rows.empty() || mode<1 || mode>2) throw std::runtime_error("bad D22 fork");
         load(s);
         if(phased) load_phases();
@@ -105,7 +158,8 @@ struct LatentExperiment {
         // P still validates LCP and drops it on a shorter prefix. A shifted
         // MTP append will overwrite row clean-1 on the canonical replay.
         if(clean_checkpoint) s.save();
-        transient=true;
+        transient=!durable;
+        if(durable && !replay) marks.push_back(clean);
         Row x{},prev{}; double cosmin=1,cosmax=-1,sum=0;
         // 1000 only occupies a private position in the masked suffix. No
         // embedding lookup or block-zero memo. Never reused by P/K.
@@ -140,6 +194,7 @@ struct LatentExperiment {
             first.latent=x.data(); s.forward(&occupied,1); first.latent=nullptr;
         }
         if(!resume) s.forward(&t.close,1);
+        if(replay) return;
         std::cout<<"LATENT 16 "<<s.tokens.size()<<' '<<payload<<' '<<cosmin<<' '<<sum/15<<' '<<cosmax;
         if(probe) std::cout<<' '<<stats.entropy/16<<' '<<stats.peak/16<<' '<<stats.controls/16
                            <<' '<<stats.singleton<<' '<<stats.repeats<<' '<<stats.norm_ratio/16;

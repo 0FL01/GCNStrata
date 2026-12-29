@@ -92,6 +92,11 @@ void serve(Session& session) {
         // Only a draw may find lanes of the previous one still in flight.
         if (cmd!="S") session.helix_land();
         if (cmd=="Q" && end(in)) break;
+        if(experiment.mixed && cmd!="S" && cmd!="D" && cmd!="J" && cmd!="E" && cmd!="M" &&
+           cmd!="C" && cmd!="L22" && cmd!="Z22") {
+            experiment.reset(session); ram.completed=0;
+            pending.clear(); prompt_ready=args_saved=false;
+        }
         if(experiment.transient && cmd!="S" && cmd!="D" && cmd!="J" && cmd!="E" && cmd!="M") {
             // Cancel or next request: invalidate adapter mirror (K -> STALE)
             // as well as recurrent banks before allowing any cache operation.
@@ -302,6 +307,13 @@ void serve(Session& session) {
             delta_keep=keep;
             cmd="P";
         }
+        if (state_test && !swarm && cmd=="Z22") {
+            prompt_ready=args_saved=false; pending.clear();
+            experiment.begin(session,ram,in,pending);
+            reused=int(session.tokens.size()); replay_ms=0;
+            attempts=session.draft->attempts; accepted=session.draft->accepted;
+            cmd="C";
+        }
         if (cmd=="P") {
             Tokens ids; int id;
             if (delta_keep) ids.assign(session.tokens.begin(),session.tokens.begin()+delta_keep);
@@ -349,7 +361,7 @@ void serve(Session& session) {
         }
         if (cmd=="C" && end(in) && !pending.empty()) {
             auto start=snapshot::Clock::now();
-            bool finished=session.advance(pending);
+            bool finished=experiment.mixed ? experiment.advance(session,pending) : session.advance(pending);
             replay_ms+=1000*snapshot::elapsed(start);
             if (finished) {
                 ram.completed=int(pending.size());
