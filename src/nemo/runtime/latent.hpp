@@ -94,6 +94,11 @@ struct LatentExperiment {
     // textual checksum is allowed to stand for a sequence with private rows.
     std::vector<int> marks;
     bool mixed=false;
+    // K as a recurrent micro-step: keep the post-K GDP state and decision,
+    // but no externally addressable K keys in subsequent causal attention.
+    // Like soft transport this is fixed over the isolated state-test process.
+    const bool fold=state_test && std::getenv("NEMO_D22_FOLD") &&
+                    std::string(std::getenv("NEMO_D22_FOLD"))=="1";
     // Fixed over this state-test process. Text and legacy transient E
     // never receive a delta. Z22 replays the same feedback on cold fill.
     const bool transport=state_test && std::getenv("NEMO_D22_DELTA");
@@ -111,11 +116,18 @@ struct LatentExperiment {
             if(!number(in,id) || id< -1 || id>=vocab || ids.size()+(id==-1?16:1)>size_t(s.ctx))
                 throw std::runtime_error("invalid Z22");
             if(id==-1) {
+                if(fold && (transport || ids.empty() || (!next.empty() && next.back()==int(ids.size()))))
+                    throw std::runtime_error("invalid recurrent marker");
                 next.push_back(int(ids.size()));
-                ids.insert(ids.end(),16,1000);
+                if(!fold) ids.insert(ids.end(),16,1000);
             } else ids.push_back(id);
         }
-        if(ids.empty()) throw std::runtime_error("empty Z22");
+        if(ids.empty() || (fold && !next.empty() && next.back()==int(ids.size())))
+            throw std::runtime_error("empty or dangling Z22");
+        // Never reuse a post-impulse tip as an unmodified prefix. Snapshots
+        // at the exact marker are always the pre-impulse state. A live pulse
+        // which did not receive any subsequent S must be abandoned first.
+        if(fold && !marks.empty() && marks.back()==int(s.tokens.size())) reset(s);
         // A genuine text 1000 and a private row are different even when
         // their numeric carrier happens to match. Never split a K block.
         int common=int(std::mismatch(s.tokens.begin(),s.tokens.end(),ids.begin(),ids.end()).first-s.tokens.begin());
@@ -132,8 +144,14 @@ struct LatentExperiment {
         const int pos=int(s.tokens.size());
         auto it=std::lower_bound(marks.begin(),marks.end(),pos);
         if(it==marks.end()) return s.advance(ids);
-        if(*it==pos) apply(s,10,true);
-        else {
+        if(*it==pos) {
+            apply(s,10,true);
+            if(!fold) return s.tokens.size()==ids.size() && s.advance(ids);
+            // A zero-width transition always consumes at least one following
+            // ordinary row before returning MORE. Bound lead at the next mark.
+            if(++it==marks.end()) return s.advance(ids);
+        }
+        {
             // No PP lead across a phase boundary. All other tiles use
             // D21's cancellation quota, including the 16K frontier.
             int n=s.quota(pos,*it-pos);
@@ -179,7 +197,11 @@ struct LatentExperiment {
         // MTP append will overwrite row clean-1 on the canonical replay.
         if(clean_checkpoint) s.save();
         transient=!durable;
-        if(durable && !replay) marks.push_back(clean);
+        if(durable && !replay) {
+            if(fold && (transport || (!marks.empty() && marks.back()>=clean)))
+                throw std::runtime_error("duplicate recurrent pulse");
+            marks.push_back(clean);
+        }
         Row x{},prev{}; double cosmin=1,cosmax=-1,sum=0;
         // 1000 only occupies a private position in the masked suffix. No
         // embedding lookup or block-zero memo. Never reused by P/K.
@@ -216,6 +238,17 @@ struct LatentExperiment {
             }
             prev=x;
             first.latent=x.data(); s.forward(&occupied,1); first.latent=nullptr;
+        }
+        if(durable && fold) {
+            // No rewind: it would overwrite the new recurrent matrices. K
+            // used temporary target rows [clean,clean+16), shifted draft rows
+            // [clean-1,clean+15). The next real ID overwrites each first row;
+            // neither cache is read beyond its new frontier. `previous` is
+            // intentionally the final pulse hidden consumed by that draft.
+            s.discard();
+            s.tokens.resize(clean);
+            s.committed().lexical_window();
+            first.clear_tokens();
         }
         if(!resume) s.forward(&t.close,1);
         if(replay) return;
