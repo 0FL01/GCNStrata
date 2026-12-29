@@ -47,7 +47,11 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
     // Only the verified ID and its direct child can enter stage 1 here.
     // Even on a sibling win the rejected primary is not the child's parent.
     const int parent=think_phase();
-    const int child=(profile!=Profile::Off || stages[0]->progress) ? stages[1]->global.model.think.age(parent,id) : 0;
+    const int child=(profile!=Profile::Off || stages[0]->progress || bread::focused()) ? stages[1]->global.model.think.age(parent,id) : 0;
+    // Also cover partial Stage::range calls, which bypass Stage::step.
+    int phase_before=parent;
+    const auto& control=stages[0]->global.model.think;
+    bread::SpanMask current_draw(phase_before,control,&id,1);
     const bool hit=tentative>=0 && tentative==id;
     if (tentative>=0 && !confirm && !std::exchange(observed,false)) draft->observe(hit);
     const int resume=split2()+int(primed);
@@ -87,6 +91,8 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
     // Queue one stage of the verified token behind its predecessor's event.
     // Only a winning sibling's S0 output arrives through the ordinary edge.
     auto pass=[&](int d,const unsigned char* staged=nullptr) {
+        int age=parent;
+        bread::SpanMask verified(age,control,&id,1);
         auto& stage=*stages[d];
         const bool sibling_edge=d==1 && recover;
         float* input=!d ? nullptr : sibling_edge ? slot_edge(0,pos) : baton.edge(d-1);
@@ -125,7 +131,9 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
         stage.step(&other,pos+1,1,nullptr,slot_edge(0,pos+2),true,child,nullptr,graft?&path:nullptr);
         stage.settle();
     };
-    auto lead_one=[&](bool fork) {
+    auto lead_one=[&](bool fork,int candidate) {
+        int age=child;
+        bread::SpanMask lead(age,control,&candidate,1);
         auto& mid=*stages[1];
         mid.select();
         auto* rb=mid.slots+size_t((pos+1)%3)*wide;
@@ -190,7 +198,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
             picked=true;
             if (cancelled) return -1;
             run(0,g,pos+1,true);
-            if (!cancelled) lead_one(false);
+            if (!cancelled) lead_one(false,g);
             return g;
         });
         try {
@@ -249,6 +257,8 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
                 if (confirm) stages[1]->release();
                 vacant=true;
             }
+            int age=child;
+            bread::SpanMask ahead(age,control,&next,1);
             stages[2]->range(pos+1,slot_edge(1,pos+1),nullptr,0,split2(),true);
             tb2=since();
         });
@@ -275,7 +285,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
                         tc1=since();
                         picked=true;
                         fork_zero(alt);
-                        if (branch && vacant.load()) lead_one(true);
+                        if (branch && vacant.load()) lead_one(true,alt);
                         tc2=since();sibling=alt;
                         return -1;
                     }
@@ -444,6 +454,8 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
             }
             for (int d=0;d<3;++d) {
                 if (!wait([&]{return done>d;})) return;
+                int age=child;
+                bread::SpanMask ahead(age,control,&g,1);
                 if (d==2) stages[2]->range(pos+1,slot_edge(1,pos+1),nullptr,0,split2()+int(push),true);
                 else run(d,g,pos+1,true,-1,d?nullptr:rows);
                 mark([&]{ b_done=d+1; });
@@ -460,7 +472,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
                 mark([&]{ picked=true; });
                 fork_zero(other);
                 if (!wait([&]{return b_done>=2;})) return -1;
-                lead_one(true);
+                lead_one(true,other);
                 return -1;
             }
             // Fresh B already wrote the committed MTP row. Only the

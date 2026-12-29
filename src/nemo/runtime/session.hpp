@@ -160,6 +160,9 @@ struct Session : CommittedState, SpeculativeSlots {
             helix=std::make_unique<Helix>(m,ctx,stages,*split,*draft_head,*draft,baton);
             stages[0]->rotate=true;
         }
+        if (bread::focused() && (!spiral || !state_test || stages[0]->progress ||
+            m.think.open<0 || m.think.close<0 || m.think.tools<0))
+            throw std::runtime_error("invalid D22 phase target");
         if(profile!=Profile::Off) configure_depth(m.think);
         if(const char* rule=std::getenv("NEMO_D22_INTERIOR")) {
             if(!state_test || !spiral || !stages[0]->graft) throw std::runtime_error("invalid interior graph");
@@ -264,7 +267,7 @@ struct Session : CommittedState, SpeculativeSlots {
     size_t phase_prefix=0;
     int phase=0;
     int think_phase() {
-        if(profile==Profile::Off && !stages[0]->progress) return 0;
+        if(profile==Profile::Off && !stages[0]->progress && !bread::focused()) return 0;
         const auto& ids=stages[1]->global.model.think;
         while(phase_prefix<tokens.size()) phase=ids.age(phase,tokens[phase_prefix++]);
         return phase;

@@ -351,6 +351,7 @@ struct Stage {
             }
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"embed",-1,r+t*wide,wide,s);
         } else move_rows(r,input,size_t(n)*wide,hipMemcpyHostToDevice,s);
+        bread::SpanMask scope(thinking,global.model.think,tokens,n);
         if(direction) thinking=adapt(tokens,pos,n,thinking);
         else for (auto& b : blocks) {
             if (pace && !(*pace)(b->idx-cuts[device])) {

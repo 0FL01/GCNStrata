@@ -709,7 +709,7 @@ struct MoE {
     // residual update (same float add as add_route). The stream still joins.
     void finish(const float* normalized_ffn, float* y, hipStream_t s, hipEvent_t ready=nullptr, bool add=true) {
         using namespace moe_detail;
-        if (adapter[0].w) {
+        if (adapter[0].w && bread::live()) {
             adapter[0].combine<96,Activated>(shared_up, normalized_ffn, shared_h, s);
             adapter[1].combine<128>(shared_down, shared_h, y, s);
         } else {

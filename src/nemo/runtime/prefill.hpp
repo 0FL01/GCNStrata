@@ -58,7 +58,7 @@ inline void Session::forward(const int* ids, int count, int following) {
             auto* graft=d==0?stages[0]->graft.get():nullptr;
             auto suffix=graft?committed_suffix():engram::Context{};
             const int begin=carried(d,resume,count);
-            if(!d && stages[0]->progress)
+            if((!d && stages[0]->progress) || (d<4 && bread::focused()))
                 for(int i=0;i<begin;i++) thinking=stages[0]->global.model.think.age(thinking,ids[i]);
             const int limit=count+carried(d,extend,following);
             // Prefix and extension can be tiled differently. Each load owns

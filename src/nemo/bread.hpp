@@ -3,6 +3,38 @@
 // adjacent A,B pairs in lexicographic layer order, not execution order.
 namespace bread {
 inline bool enabled(){return std::getenv("NEMO_D22_BREAD")!=nullptr;}
+// C1 research only. Partition the actual token IDs, never the number of
+// rows in a call. A launch scope is local to the submitting worker. GPU
+// code consumes only offsets, never a pointer back into that worker.
+inline int focused() {
+    static const int mode=[] {
+        const auto* name=std::getenv("NEMO_D22_FOCUS");
+        if(!name)return 0;
+        if(enabled() && !std::getenv("NEMO_D22_SECTION")) {
+            if(std::string_view(name)=="inside")return 1;
+            if(std::string_view(name)=="outside")return 2;
+        }
+        throw std::runtime_error("invalid D22 phase");
+    }();
+    return mode;
+}
+struct SpanMask {
+    static inline thread_local const SpanMask* current=nullptr;
+    const SpanMask* prev=nullptr;
+    int count;
+    bool active[tile_rows];
+    SpanMask(int& age,const ThinkTokens& controls,const int* ids,int n) : count(n) {
+        if(!focused())return;
+        if(n<1 || n>tile_rows)throw std::logic_error("D22 focus extent");
+        for(int i=0;i<n;++i){
+            age=controls.age(age,ids[i]);
+            active[i]=(age!=0)==(focused()==1);
+        }
+        prev=current;current=this;
+    }
+    ~SpanMask(){if(focused())current=prev;}
+};
+inline bool live(){return !SpanMask::current || SpanMask::current->active[0];}
 enum Key { K,O,Q,V,Up,Down };
 struct Pair { int idx,k,m;Key key; size_t off; };
 inline const std::vector<Pair>& table(){
@@ -104,6 +136,16 @@ struct Op {
         throw std::runtime_error("missing D22 pair");
     }
     void apply(const float* x,float* y,int n,hipStream_t s) const {
+        if(!w)return;
+        if (auto* mask=SpanMask::current) {
+            if(n!=mask->count)throw std::logic_error("D22 mask extent");
+            for(int i=0,j;i<n;i=j) {
+                for(j=i+1;j<n && mask->active[i]==mask->active[j];j++){}
+                if(mask->active[i])rows(x+i*k,y+i*m,j-i,s);
+            }
+        } else rows(x,y,n,s);
+    }
+    void rows(const float* x,float* y,int n,hipStream_t s) const {
         if(!w)return;
         if(n<1||n>tile_rows)throw std::runtime_error("bad D22 extent");
         if(n==1){
