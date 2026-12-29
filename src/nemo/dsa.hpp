@@ -724,6 +724,7 @@ __global__ void merge(const float* partial, int max_tiles, float* out, int count
 
 template<bool compressed>
 struct BasicDSA {
+    flex::Writer delta;
     const void *wq, *wk, *wv, *wo, *wiq, *wik, *wiw;
     const float *qn, *qb, *kn, *kb;
     float *q, *kv, *o, *qin, *iq, *ik, *iw, *cache, *index, *partial;
@@ -739,6 +740,7 @@ struct BasicDSA {
         wk = l.get("attn_k.weight");
         wv = l.get("attn_v.weight");
         wo = l.get("attn_output.weight");
+        delta.load(l);
         wiq = l.get("idx_wq_b.weight");
         wik = l.get("idx_wk.weight");
         wiw = l.get("idx_weights.weight");
@@ -840,6 +842,7 @@ struct BasicDSA {
             if (tiles > 1) merge<<<heads,256,0,s>>>(partial, tiles, o, count);
         }
         q8(wo, o, y, heads*dim, 3072, s);
+        delta.apply(o,y,1,s);
     }
 
     // One radix/compaction launch sequence for the entire sparse suffix.
@@ -979,6 +982,7 @@ struct BasicDSA {
                         bo + size_t(plan.dense)*heads*dim, pos+plan.dense+1,
                         plan.sparse, parts, int(plan.attn_avail), s);
         q8_batch(wo, bo, y, heads*dim, 3072, n, s);
+        delta.apply(bo,y,n,s);
     }
 };
 

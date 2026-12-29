@@ -85,6 +85,7 @@ struct Residual {
     }
 };
 
+#include "flex.hpp"
 #include "gdp.hpp"
 #include "dsa.hpp"
 #include "moe.hpp"

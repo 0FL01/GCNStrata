@@ -321,6 +321,7 @@ struct GDPRecurrence {
 struct GDP : GDPRecurrence {
     const bool local=mi50_plan();
     size_t local_runs=0;
+    flex::Writer delta;
     const void *wq, *wk, *wv, *wd, *wb, *wg, *wo;
     float *slot, *scratch;
 
@@ -333,6 +334,7 @@ struct GDP : GDPRecurrence {
         wb = l.get("gdp_beta.weight");
         wg = l.get("gdp_gate.weight");
         wo = l.get("gdp_out.weight");
+        delta.load(l);
         cq = static_cast<const float*>(l.get("gdp_q_conv.weight"));
         ck = static_cast<const float*>(l.get("gdp_k_conv.weight"));
         cv = static_cast<const float*>(l.get("gdp_v_conv.weight"));
@@ -361,6 +363,7 @@ struct GDP : GDPRecurrence {
         } else {
             q8(wo, output, y, nv, 3072, s);
         }
+        delta.apply(output,y,1,s);
     }
 
     void batch(const float* x, float* y, int /*pos*/, int n, hipStream_t s, float* separate=nullptr) {
@@ -379,5 +382,6 @@ struct GDP : GDPRecurrence {
         q8_batch(wg, x, g, 3072, nv, n, s);
         advance_batch(raw, prepared, d, b, g, n, s);
         q8_batch(wo, raw, y, nv, 3072, n, s);
+        delta.apply(raw,y,n,s);
     }
 };

@@ -108,6 +108,21 @@ void serve(Session& session) {
             if(session.draft_head) session.committed().lexical_window();
             session.stages[0]->clear_tokens();
         }
+        if(state_test && !swarm && cmd=="F22" && flex::Writer::enabled() && end(in)) {
+            if(!session.tokens.empty() || !pending.empty() || !session.draft || !session.stages[0]->graft)
+                throw std::runtime_error("F22 requires empty C1");
+            int count=0;
+            for(auto& d:session.stages){
+                d->select(); HIP_OK(hipDeviceSynchronize());
+                auto proof=[&](auto& m){
+                    if(m){m->delta.proof(d->scratch,d->scratch+16*4096,d->stream);++count;}
+                };
+                for(auto& b:d->blocks){proof(b->gdp);proof(b->dsa);proof(b->moe);}
+            }
+            if(count!=68)throw std::runtime_error("F22 incomplete");
+            std::cout.flush();continue;
+        }
+        if(cmd=="W" && flex::Writer::enabled())throw std::runtime_error("F22 C1 only");
         if(state_test && !swarm && cmd=="T22" && pending.empty()) {
             if(session.study.empty()) {
                 int p;

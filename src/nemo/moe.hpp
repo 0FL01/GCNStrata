@@ -577,6 +577,7 @@ struct Dense {
 };
 
 struct MoE {
+    flex::Writer delta;
     bool gate_bf16 = false;
     // Raw router rows as BF16 high halves when every low half is zero.
     static const float* load_gate(Layer& l, bool& bf16) {
@@ -611,6 +612,7 @@ struct MoE {
         norm = static_cast<const float*>(l.get("moe_up_norm.weight"));
         compress = l.get("moe_down_proj.weight");
         expand = l.get("moe_up_proj.weight");
+        delta.load(l,true);
         up = mi50_plan() ? load_planes<true>(l, "ffn_up_exps.weight") : MxBank(load_bank(l, "ffn_up_exps.weight"));
         down = mi50_plan() ? load_planes<false>(l, "ffn_down_exps.weight") : MxBank(load_bank(l, "ffn_down_exps.weight"));
         shared_up = l.get("ffn_up_shexp.weight");
@@ -648,6 +650,7 @@ struct MoE {
 
         // The expert hidden rows are dead; publish the expanded route here.
         q8_batch(expand, b.z, b.h, latent, embed, n, s);
+        delta.apply(b.z,b.h,n,s);
     }
 
     void batch(const float* normalized_shortcut, const float* normalized_ffn, float* y,
@@ -683,7 +686,10 @@ struct MoE {
         project_pair(up, down, ids, z, packed, h, rows, 1, s);
         mix_norm<<<1, 256, 0, s>>>(rows, weights, norm, z);
         HIP_OK(hipGetLastError());
-        if (done) {
+        if (delta.weight) {
+            q8(expand,z,routed,latent,embed,s);
+            delta.apply(z,routed,1,s,done);
+        } else if (done) {
             // Exactly q8i::project's B=24 singleton specialization and grid.
             static_assert(latent==24*32 && embed%32==0);
             publish_kernel(q8i::prefetch<24,16,0>,embed/32,1024,s,done,
