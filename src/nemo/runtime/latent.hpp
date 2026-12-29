@@ -112,12 +112,17 @@ struct LatentExperiment {
     // two *conditional* means instead, not sampled or prescribed tokens.
     const bool hinge=state_test && std::getenv("NEMO_D22_HINGE") &&
                      std::string(std::getenv("NEMO_D22_HINGE"))=="1";
+    // A second intervention WITHIN a decision replaces, never stacks
+    // onto, its predecessor. Typed event boundaries are part of the key.
+    const bool relay=state_test && std::getenv("NEMO_D22_RELAY") &&
+                     std::string(std::getenv("NEMO_D22_RELAY"))=="1";
     bool window=false; // a live E span with 16 extra physical positions
     int cursor(const Session& s) const {return int(s.tokens.size())-(window?16:0);}
-    // A natural control has been committed. No earlier checkpoint can refer
+    // Natural control or explicit phase replacement. No earlier checkpoint can refer
     // to the private interval. Retain all ordinary rows, not their addresses.
-    void close_window(Session& s) {
-        if(!window || cursor(s)<=clean || s.tokens.back()>=1000 || s.lead ||
+    void close_window(Session& s,bool replacing=false) {
+        if(!window || cursor(s)<=clean || s.lead ||
+           (replacing ? (!relay || !seal || cursor(s)-clean<256 || s.tokens.back()<1000) : s.tokens.back()>=1000) ||
            (!s.snapshots.empty() && s.snapshots.back().pos>clean))
             throw std::runtime_error("invalid D22 phase retirement");
         s.discard(); // land the target and the shifted draft; forget the mirror
@@ -166,6 +171,7 @@ struct LatentExperiment {
         if(seal) for(size_t j=0;j<next.size();++j) {
             int limit=j+1<next.size()?next[j+1]:int(ids.size());
             auto end=std::find_if(ids.begin()+next[j],ids.begin()+limit,[](int t){return t<1000;});
+            if(end==ids.begin()+limit && relay && j+1<next.size() && limit-next[j]>=256)continue;
             if(end==ids.begin()+limit || end-ids.begin()+1+16>s.ctx)
                 throw std::runtime_error("missing or overflowing D22 closure");
         }
@@ -187,11 +193,14 @@ struct LatentExperiment {
     }
     bool advance_window(Session& s,const Tokens& ids) {
         const int pos=cursor(s);
-        const int count=s.quota(int(s.tokens.size()),int(ids.size())-pos);
+        auto next=std::upper_bound(marks.begin(),marks.end(),pos);
+        const int limit=next==marks.end()?int(ids.size()):*next;
+        const int count=s.quota(int(s.tokens.size()),limit-pos);
         int n=0;
         while(n<count && ids[pos+n++]>=1000) {}
         s.forward(ids.data()+pos,n);
         if(s.tokens.back()<1000) close_window(s);
+        else if(pos+n==limit) close_window(s,true);
         return !window && s.tokens.size()==ids.size() && s.advance(ids);
     }
     bool advance(Session& s,const Tokens& ids) {
@@ -221,6 +230,11 @@ struct LatentExperiment {
         // Second-chance test on a protected turn. No target seed or draw
         // is available to this decision. Reject the entire phase if even
         // one control is in its full-vocabulary ranked .005 support.
+        if(mode==14) {
+            if(replay || !mixed || hinge)throw std::runtime_error("unexpected relay");
+            close_window(s,true);
+            mode=10;
+        }
         const bool review=mode==13;
         if(review) {
             if(!seal || replay) throw std::runtime_error("review requires live seal");
