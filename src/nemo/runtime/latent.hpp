@@ -213,6 +213,14 @@ struct LatentExperiment {
         return s.tokens.size()==ids.size() && s.advance(ids);
     }
     void apply(Session& s,int mode,bool replay=false) {
+        // Second-chance test on a protected turn. No target seed or draw
+        // is available to this decision. Reject the entire phase if even
+        // one control is in its full-vocabulary ranked .005 support.
+        const bool review=mode==13;
+        if(review) {
+            if(!seal || replay) throw std::runtime_error("review requires live seal");
+            mode=10;
+        }
         const bool durable=mode==10;
         if(durable) mode=8;
         if(window || mixed!=durable) throw std::runtime_error("incompatible D22 history");
@@ -247,6 +255,8 @@ struct LatentExperiment {
         // P still validates LCP and drops it on a shorter prefix. A shifted
         // MTP append will overwrite row clean-1 on the canonical replay.
         if(clean_checkpoint) s.save();
+        const size_t snapshots=s.snapshots.size();
+        if(review) s.save(true); // reversible, may not evict an active checkpoint
         transient=!durable;
         if(durable && !replay) {
             if((fold || seal) && (transport || (!marks.empty() && marks.back()>=clean)))
@@ -290,7 +300,24 @@ struct LatentExperiment {
             prev=x;
             first.latent=x.data(); s.forward(&occupied,1); first.latent=nullptr;
         }
-        if(durable && seal) window=true;
+        bool accepted=true;
+        if(review) {
+            if(s.device_winner>=0) s.materialize();
+            auto a=s.scores.begin();
+            const double controls=*std::max_element(a,a+1000);
+            const double peak=*std::max_element(a,s.scores.end());
+            accepted=controls-peak<std::log(.005);
+            if(!accepted) {
+                s.rewind(clean);
+                if(int(s.tokens.size())!=clean || marks.empty() || marks.back()!=clean)
+                    throw std::runtime_error("lost pre-review checkpoint");
+                marks.pop_back();
+                s.committed().lexical_window();
+                first.clear_tokens();
+            }
+            if(s.snapshots.size()>snapshots) s.snapshots.pop_back();
+        }
+        if(durable && seal) window=accepted;
         if(durable && fold) {
             // No rewind: it would overwrite the new recurrent matrices. K
             // used temporary target rows [clean,clean+16), shifted draft rows
@@ -305,6 +332,7 @@ struct LatentExperiment {
         if(!resume) s.forward(&t.close,1);
         if(replay) return;
         std::cout<<"LATENT 16 "<<s.tokens.size()<<' '<<payload<<' '<<cosmin<<' '<<sum/15<<' '<<cosmax;
+        if(review) std::cout<<' '<<int(accepted);
         if(probe) std::cout<<' '<<stats.entropy/16<<' '<<stats.peak/16<<' '<<stats.controls/16
                            <<' '<<stats.singleton<<' '<<stats.repeats<<' '<<stats.norm_ratio/16;
         std::cout<<std::endl;
