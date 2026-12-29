@@ -411,7 +411,7 @@ void serve(Session& session) {
                 prompt_ready=true;
                 pending.clear();
                 std::cout<<"OK "<<reused<<std::endl;
-            } else std::cout<<"MORE "<<session.tokens.size()<<std::endl;
+            } else std::cout<<"MORE "<<experiment.cursor(session)<<std::endl;
             continue;
         }
         // H is the unit sampler plus two proposal-only lookahead seeds. They
@@ -470,6 +470,7 @@ void serve(Session& session) {
                                        hints ? sampling_detail::uniform(c) : -1);
                     }
                 }
+                if(experiment.window && id<1000) experiment.close_window(session);
                 if (!experiment.transient && id==session.args_id && !std::exchange(args_saved,true)) session.save();
                 continue;
             }

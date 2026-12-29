@@ -7,6 +7,12 @@ __global__ void realign(const float* h,const float* a,float* x) {
     for(int i=0;i<width;i++) z=fmaf(h[i],a[i*width+j],z);
     x[j]=z;
 }
+// Disjoint stripes, *not* an overlapping hipMemcpy. Each lane moves
+// its own column in ascending order, preserving every FP32/packed bit.
+__global__ void retract_phase(unsigned* base, size_t gap, size_t words) {
+    size_t i=blockIdx.x*blockDim.x+threadIdx.x;
+    if(i<gap) for(;i<words;i+=gap) base[i]=base[i+gap];
+}
 struct LatentExperiment {
     using Row=std::array<float,width>;
     float norm=0,*matrix=nullptr,*hidden=nullptr,*projected=nullptr;
@@ -99,15 +105,43 @@ struct LatentExperiment {
     // Like soft transport this is fixed over the isolated state-test process.
     const bool fold=state_test && std::getenv("NEMO_D22_FOLD") &&
                     std::string(std::getenv("NEMO_D22_FOLD"))=="1";
+    const bool seal=state_test && std::getenv("NEMO_D22_FOLD") &&
+                    std::string(std::getenv("NEMO_D22_FOLD"))=="2";
+    bool window=false; // a live E span with 16 extra physical positions
+    int cursor(const Session& s) const {return int(s.tokens.size())-(window?16:0);}
+    // A natural control has been committed. No earlier checkpoint can refer
+    // to the private interval. Retain all ordinary rows, not their addresses.
+    void close_window(Session& s) {
+        if(!window || cursor(s)<=clean || s.tokens.back()>=1000 || s.lead ||
+           (!s.snapshots.empty() && s.snapshots.back().pos>clean))
+            throw std::runtime_error("invalid D22 phase retirement");
+        s.discard(); // land the target and the shifted draft; forget the mirror
+        int n=cursor(s);
+        for(int d=0;d<4;++d) {
+            s.stages[d]->select();
+            s.committed().rows(d,[&](auto r){
+                size_t gap=r.bytes(clean,clean+16)/4, count=r.bytes(clean,n)/4;
+                retract_phase<<<(gap+255)/256,256>>>(reinterpret_cast<unsigned*>(r.at(clean)),gap,count);
+                HIP_OK(hipGetLastError());
+            });
+            HIP_OK(hipDeviceSynchronize());
+        }
+        s.tokens.erase(s.tokens.begin()+clean,s.tokens.begin()+clean+16);
+        s.committed().lexical_window();
+        s.committed().reset_copy_index();
+        s.stages[0]->clear_tokens();
+        window=false;
+    }
     // Fixed over this state-test process. Text and legacy transient E
     // never receive a delta. Z22 replays the same feedback on cold fill.
     const bool transport=state_test && std::getenv("NEMO_D22_DELTA");
     void reset(Session& s) {
-        marks.clear(); mixed=false; s.rewind(0);
+        marks.clear(); mixed=false; window=false; s.rewind(0);
         if(s.draft_head) s.committed().lexical_window();
         s.stages[0]->clear_tokens();
     }
     void begin(Session& s, RamCache& ram, std::istringstream& in, Tokens& ids) {
+        if(window) reset(s);
         if(!s.stages[0]->visual.rows.empty() || !s.draft || !s.stages[0]->graft)
             throw std::runtime_error("invalid mixed scope");
         std::vector<int> next;
@@ -116,14 +150,20 @@ struct LatentExperiment {
             if(!number(in,id) || id< -1 || id>=vocab || ids.size()+(id==-1?16:1)>size_t(s.ctx))
                 throw std::runtime_error("invalid Z22");
             if(id==-1) {
-                if(fold && (transport || ids.empty() || (!next.empty() && next.back()==int(ids.size()))))
+                if((fold || seal) && (transport || ids.empty() || (!next.empty() && next.back()==int(ids.size()))))
                     throw std::runtime_error("invalid recurrent marker");
                 next.push_back(int(ids.size()));
-                if(!fold) ids.insert(ids.end(),16,1000);
+                if(!fold && !seal) ids.insert(ids.end(),16,1000);
             } else ids.push_back(id);
         }
-        if(ids.empty() || (fold && !next.empty() && next.back()==int(ids.size())))
+        if(ids.empty() || ((fold || seal) && !next.empty() && next.back()==int(ids.size())))
             throw std::runtime_error("empty or dangling Z22");
+        if(seal) for(size_t j=0;j<next.size();++j) {
+            int limit=j+1<next.size()?next[j+1]:int(ids.size());
+            auto end=std::find_if(ids.begin()+next[j],ids.begin()+limit,[](int t){return t<1000;});
+            if(end==ids.begin()+limit || end-ids.begin()+1+16>s.ctx)
+                throw std::runtime_error("missing or overflowing D22 closure");
+        }
         // Never reuse a post-impulse tip as an unmodified prefix. Snapshots
         // at the exact marker are always the pre-impulse state. A live pulse
         // which did not receive any subsequent S must be abandoned first.
@@ -140,12 +180,23 @@ struct LatentExperiment {
         ram.save_ms=ram.restore_ms=0; ram.completed=0;
         marks=std::move(next); mixed=true; s.anchors.clear();
     }
+    bool advance_window(Session& s,const Tokens& ids) {
+        const int pos=cursor(s);
+        const int count=s.quota(int(s.tokens.size()),int(ids.size())-pos);
+        int n=0;
+        while(n<count && ids[pos+n++]>=1000) {}
+        s.forward(ids.data()+pos,n);
+        if(s.tokens.back()<1000) close_window(s);
+        return !window && s.tokens.size()==ids.size() && s.advance(ids);
+    }
     bool advance(Session& s,const Tokens& ids) {
+        if(window) return advance_window(s,ids);
         const int pos=int(s.tokens.size());
         auto it=std::lower_bound(marks.begin(),marks.end(),pos);
         if(it==marks.end()) return s.advance(ids);
         if(*it==pos) {
             apply(s,10,true);
+            if(window) return advance_window(s,ids);
             if(!fold) return s.tokens.size()==ids.size() && s.advance(ids);
             // A zero-width transition always consumes at least one following
             // ordinary row before returning MORE. Bound lead at the next mark.
@@ -164,7 +215,7 @@ struct LatentExperiment {
     void apply(Session& s,int mode,bool replay=false) {
         const bool durable=mode==10;
         if(durable) mode=8;
-        if(mixed!=durable) throw std::runtime_error("incompatible D22 history");
+        if(window || mixed!=durable) throw std::runtime_error("incompatible D22 history");
         auto& first=*s.stages[0];auto t=first.global.model.think;
         // 1/2 retain the original exit experiment. 3/4 yield back to S
         // immediately after K; no control token, RNG advance or forced tool.
@@ -198,7 +249,7 @@ struct LatentExperiment {
         if(clean_checkpoint) s.save();
         transient=!durable;
         if(durable && !replay) {
-            if(fold && (transport || (!marks.empty() && marks.back()>=clean)))
+            if((fold || seal) && (transport || (!marks.empty() && marks.back()>=clean)))
                 throw std::runtime_error("duplicate recurrent pulse");
             marks.push_back(clean);
         }
@@ -239,6 +290,7 @@ struct LatentExperiment {
             prev=x;
             first.latent=x.data(); s.forward(&occupied,1); first.latent=nullptr;
         }
+        if(durable && seal) window=true;
         if(durable && fold) {
             // No rewind: it would overwrite the new recurrent matrices. K
             // used temporary target rows [clean,clean+16), shifted draft rows
