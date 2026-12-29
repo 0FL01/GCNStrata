@@ -27,6 +27,10 @@ struct LatentExperiment {
     }
     void apply(Session& s,int mode) {
         auto& first=*s.stages[0];auto t=first.global.model.think;
+        // 1/2 retain the original exit experiment. 3/4 yield back to S
+        // immediately after K; no control token, RNG advance or forced tool.
+        const bool resume=mode==3 || mode==4;
+        if(resume) mode-=2;
         int payload=0;bool open=false;
         for(int id:s.tokens) {
             if(id==t.open) { open=true;payload=0; }
@@ -34,7 +38,7 @@ struct LatentExperiment {
             else if(id>=1000) ++payload;
         }
         if(!state_test || s.redirect || !first.graft || !open || payload<256 || transient ||
-           !s.committed_suffix().masked || s.tokens.size()+17>=size_t(s.ctx) ||
+           !s.committed_suffix().masked || s.tokens.size()+16+!resume>=size_t(s.ctx) ||
            !first.visual.rows.empty() || mode<1 || mode>2) throw std::runtime_error("bad D22 fork");
         load(s);
         clean=int(s.tokens.size());
@@ -66,7 +70,7 @@ struct LatentExperiment {
             prev=x;
             first.latent=x.data(); s.forward(&occupied,1); first.latent=nullptr;
         }
-        s.forward(&t.close,1);
+        if(!resume) s.forward(&t.close,1);
         std::cout<<"LATENT 16 "<<s.tokens.size()<<' '<<payload<<' '<<cosmin<<' '<<sum/15<<' '<<cosmax<<std::endl;
     }
 };
