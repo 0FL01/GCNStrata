@@ -136,6 +136,8 @@ void serve(Session& session) {
             if(!number(in,mode) || !end(in)) throw std::runtime_error("bad L22");
             experiment.apply(session,mode);continue;
         }
+        if(session.stages[0]->progress && (cmd=="W" || cmd=="L22" || cmd=="Z22"))
+            throw std::runtime_error("interior requires canonical C1");
         if(concurrent && !swarm && cmd=="W?" && end(in)) {
             std::cout<<"SWARM 3 FLOW"<<std::endl;continue;
         }
@@ -286,6 +288,12 @@ void serve(Session& session) {
             }
             std::cout<<(ok?"OK ":"MISS ")<<session.tokens.size()<<std::endl;
             continue;
+        }
+        // One-way retirement for the post-client matched shadow. Requires
+        // a full reset and can never reuse a treated cache or pending lead.
+        if(state_test && cmd=="R22" && end(in) && !swarm && session.stages[0]->progress) {
+            session.stages[0]->progress=nullptr;
+            cmd="R";
         }
         if (cmd=="R" && end(in)) {
             ram.clear(); ram.completed=0;

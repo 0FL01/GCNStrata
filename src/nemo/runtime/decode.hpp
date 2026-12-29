@@ -47,7 +47,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
     // Only the verified ID and its direct child can enter stage 1 here.
     // Even on a sibling win the rejected primary is not the child's parent.
     const int parent=think_phase();
-    const int child=profile!=Profile::Off ? stages[1]->global.model.think.age(parent,id) : 0;
+    const int child=(profile!=Profile::Off || stages[0]->progress) ? stages[1]->global.model.think.age(parent,id) : 0;
     const bool hit=tentative>=0 && tentative==id;
     if (tentative>=0 && !confirm && !std::exchange(observed,false)) draft->observe(hit);
     const int resume=split2()+int(primed);
@@ -79,7 +79,8 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
             if (position>pos+1) graft->push(path,second);
         }
         stages[d]->step(&token,position,1,d?slot_edge(d-1,position):nullptr,
-                        d==3?previous+width:slot_edge(d,position),true,position==pos?parent:child,
+                        d==3?previous+width:slot_edge(d,position),true,position==pos?parent:
+                        position==pos+1?child:stages[0]->global.model.think.age(child,second),
                         staged,!d && graft && !staged ? &path : nullptr);
         if (spec) stages[d]->settle();
     };
@@ -121,7 +122,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
         for (auto& b:stage.blocks) if (b->gdp) fork_bank(*b->gdp);
         auto path=prefix;
         if (graft) graft->push(path,id);
-        stage.step(&other,pos+1,1,nullptr,slot_edge(0,pos+2),true,0,nullptr,graft?&path:nullptr);
+        stage.step(&other,pos+1,1,nullptr,slot_edge(0,pos+2),true,child,nullptr,graft?&path:nullptr);
         stage.settle();
     };
     auto lead_one=[&](bool fork) {

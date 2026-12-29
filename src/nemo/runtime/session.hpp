@@ -161,6 +161,19 @@ struct Session : CommittedState, SpeculativeSlots {
             stages[0]->rotate=true;
         }
         if(profile!=Profile::Off) configure_depth(m.think);
+        if(const char* rule=std::getenv("NEMO_D22_INTERIOR")) {
+            if(!state_test || !spiral || !stages[0]->graft) throw std::runtime_error("invalid interior graph");
+            drift::Rule r{};
+            std::ifstream f(rule,std::ios::binary);
+            if(!f.read((char*)&r,sizeof r) || f.peek()!=EOF) throw std::runtime_error("invalid interior file");
+            double n=0;
+            for(float v:r.axis) n+=double(v)*v;
+            if(!(fabs(n-1.)<1e-5 && fabs(r.late)<1 && r.gap>0 && r.gap<.5f))
+                throw std::runtime_error("invalid interior calibration");
+            auto& stage=*stages[0]; stage.select();
+            stage.progress=static_cast<drift::Rule*>(stage.global.reserve(sizeof r));
+            HIP_OK(hipMemcpy(stage.progress,&r,sizeof r,hipMemcpyHostToDevice));
+        }
         if (!split) {
             stages[3]->select();
             top_buffer=static_cast<top_detail::Best*>(stages[3]->global.reserve(topk_detail::scratch_bytes(vocab)));
@@ -251,7 +264,7 @@ struct Session : CommittedState, SpeculativeSlots {
     size_t phase_prefix=0;
     int phase=0;
     int think_phase() {
-        if(profile==Profile::Off) return 0;
+        if(profile==Profile::Off && !stages[0]->progress) return 0;
         const auto& ids=stages[1]->global.model.think;
         while(phase_prefix<tokens.size()) phase=ids.age(phase,tokens[phase_prefix++]);
         return phase;

@@ -2,6 +2,7 @@
 #include <functional>
 #include "block.hpp"
 #include "depth.hpp"
+#include "drift.hpp"
 #include "first.hpp"
 #include "engram.hpp"
 #ifdef NEMO_HYPERLOOP_LITE
@@ -42,6 +43,7 @@ struct Stage {
     std::unique_ptr<Tail> tail;
 #endif
     VisualRows visual;
+    drift::Rule* progress=nullptr; // lab C1, only on the edge after S0
     const float* latent=nullptr; // transient one-row input, never a vocabulary ID
     int device;
     q8i::BatchStream batch_stream;
@@ -377,6 +379,7 @@ struct Stage {
             b->run(r,pos,n,s,fork.get(),n==1 ? fused() : nullptr);
         }
         flush(r,pending,s);
+        if (progress) thinking=drift::run(progress,r,tokens,n,thinking,global.model.think,s);
         if (device!=3) move_rows(output,r,size_t(n)*wide,hipMemcpyDeviceToHost,s);
         else {
             if (output) {
