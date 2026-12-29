@@ -28,6 +28,21 @@ struct LatentExperiment {
         if(f.peek()!=EOF || f.bad()) throw std::runtime_error("long D22 phases");
         phases=std::move(data);
     }
+    std::vector<Row> delta;
+    void load_delta() {
+        if(!delta.empty()) return;
+        auto path=std::getenv("NEMO_D22_DELTA");
+        std::ifstream f(path?path:"",std::ios::binary);
+        std::vector<Row> data(16);
+        for(auto& row:data) {
+            if(!f.read((char*)row.data(),width*4)) throw std::runtime_error("short D22 delta");
+            double sq=0;
+            for(float v:row) sq+=double(v)*v;
+            if(!(sq>0 && sq<double(norm)*norm)) throw std::runtime_error("bad D22 delta");
+        }
+        if(f.peek()!=EOF || f.bad()) throw std::runtime_error("long D22 delta");
+        delta=std::move(data);
+    }
     bool transient=false;
     int clean=0;
     void load(Session& s) {
@@ -79,6 +94,9 @@ struct LatentExperiment {
     // textual checksum is allowed to stand for a sequence with private rows.
     std::vector<int> marks;
     bool mixed=false;
+    // Fixed over this state-test process. Text and legacy transient E
+    // never receive a delta. Z22 replays the same feedback on cold fill.
+    const bool transport=state_test && std::getenv("NEMO_D22_DELTA");
     void reset(Session& s) {
         marks.clear(); mixed=false; s.rewind(0);
         if(s.draft_head) s.committed().lexical_window();
@@ -132,10 +150,11 @@ struct LatentExperiment {
         auto& first=*s.stages[0];auto t=first.global.model.think;
         // 1/2 retain the original exit experiment. 3/4 yield back to S
         // immediately after K; no control token, RNG advance or forced tool.
-        const bool soft=mode==5, probe=soft || mode==6;
+        const bool shift=durable && transport;
+        const bool soft=mode==5 || shift, probe=soft || mode==6;
         const bool clean_checkpoint=mode==9;
         if(clean_checkpoint) mode=8;
-        const bool phased=mode==7 || mode==8;
+        const bool phased=!shift && (mode==7 || mode==8);
         const int offset=mode==8 ? 16 : 0;
         const bool resume=mode==3 || mode==4 || probe || phased;
         if(resume) mode=phased ? 1 : probe ? 2 : mode-2;
@@ -151,6 +170,7 @@ struct LatentExperiment {
            !first.visual.rows.empty() || mode<1 || mode>2) throw std::runtime_error("bad D22 fork");
         load(s);
         if(phased) load_phases();
+        if(shift) load_delta();
         clean=int(s.tokens.size());
         s.discard(); // Helix drained, release any tentative Pipe3 descendants
         // Auxiliary cost experiment only: save the *text* tip before any
@@ -166,6 +186,10 @@ struct LatentExperiment {
         const int occupied=1000;
         for(int k=0;k<16;k++) {
             if(probe) stats.measure(s,soft?&x:nullptr);
+            // Preserve the model's own conditional mean input. Translate
+            // by the paired TRAIN end-minus-midpoint mean, not a unit
+            // direction or a prescribed confidence. No token is selected.
+            if(shift) for(int j=0;j<width;++j) x[j]+=delta[k][j];
             if(mode==1) x=phased ? phases[offset+k] : pause;
             else if(!soft) {
                 s.stages[3]->select();
