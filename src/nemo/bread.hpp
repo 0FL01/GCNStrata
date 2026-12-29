@@ -74,6 +74,7 @@ __global__ void __launch_bounds__(256) joint(const q8i::I* base, const float* x,
 }
 struct Op {
     float *w=nullptr,*z=nullptr;
+    bool skipped=false;
     int k=0,m=0;
     void load(Layer& l,int idx,Key key){
         if(!enabled())return;
@@ -82,6 +83,16 @@ struct Op {
             throw std::runtime_error("D22 rsLoRA: isolated process required");
         for(auto p:table())if(p.idx==idx && p.key==key){
             k=p.k;m=p.m;
+            // Whole blocks only. In particular W1 and W2 are either both
+            // present or both absent. Probe output for a bypass is the identity.
+            if (const char* mask=std::getenv("NEMO_D22_SECTION")) {
+                const std::string_view mode(mask);
+                if(mode!="early" && mode!="late") throw std::runtime_error("invalid D22 section");
+                if ((mode=="late")!=(idx>=architecture::cuts[2])) {
+                    skipped=true;
+                    return;
+                }
+            }
             std::ifstream f(std::getenv("NEMO_D22_BREAD"),std::ios::binary|std::ios::ate);
             std::vector<float> v(64*(k+m));
             if(f.tellg()!=std::streamoff(145774672) || !f.seekg(p.off).read(reinterpret_cast<char*>(v.data()),4*v.size()) ||
@@ -117,7 +128,7 @@ struct Op {
     }
     void proof(float* x,float* y,hipStream_t s) const {
         constexpr int n=16;
-        if(!w)throw std::runtime_error("inactive D22 pair");
+        if(!w && !skipped)throw std::runtime_error("inactive D22 pair");
         std::vector<float> in(n*k),base(n*m),a(n*m),one(m);
         for(auto* u:{&in,&base})for(int t=0;t<n;t++){
             int cols=int(u->size())/n;
