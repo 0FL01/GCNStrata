@@ -86,6 +86,7 @@ struct Residual {
 };
 
 #include "flex.hpp"
+#include "dank.hpp"
 #include "gdp.hpp"
 #include "dsa.hpp"
 #include "moe.hpp"
@@ -137,6 +138,7 @@ struct Block {
     const float *sc_read=nullptr, *sc_gain=nullptr;
     float *x, *y, *shortcut;
     std::unique_ptr<dsa_detail::Front> front;
+    dank::Op ff_in;
     size_t early_runs=0;
     Block(Model& m, int i, int ctx, float* scratch, float* buf): idx(i), l(m,"blk."+std::to_string(i)+".",ctx,scratch) {
         x=buf; y=x+tile_rows*width; shortcut=y+tile_rows*width;
@@ -152,6 +154,8 @@ struct Block {
             }
         }
         if (dsa && moe && mi50_plan()) front=std::make_unique<dsa_detail::Front>(l);
+        ff_in.load(l,i);
+        if(moe)moe->ff_out.load(l,i,true);
         if (dense || moe) ffn=std::make_unique<Residual>(l,"ffn");
     }
     // Single-token path with deferred residual updates: each update is folded
@@ -178,6 +182,7 @@ struct Block {
         }
         if (ffn) {
             pending_norm(r,p,ffn->read,ffn->gain,x,nullptr,nullptr,nullptr,s);
+            ff_in.apply(x,x,1,s);
             const float* routed=nullptr;
             if (dense) dense->run(x,y,s);
             else { moe->finish(x,y,s,fork->done,false); routed=moe->routed; }
@@ -219,6 +224,7 @@ struct Block {
         }
         if (ffn) {
             ffn->input(r,x,s,n);
+            ff_in.apply(x,x,n,s);
             if (n==1) {
                 if (dense) dense->run(x,y,s);
                 else moe->finish(x,y,s,fork->done);

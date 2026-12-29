@@ -108,6 +108,21 @@ void serve(Session& session) {
             if(session.draft_head) session.committed().lexical_window();
             session.stages[0]->clear_tokens();
         }
+        if(dank::enabled() && (cmd=="W" || cmd=="L22" || cmd=="Z22"))
+            throw std::runtime_error("standalone D22 adapter only");
+        if(state_test && !swarm && cmd=="K22" && dank::enabled() && end(in)) {
+            if(!session.tokens.empty() || !pending.empty() || !session.draft || !session.stages[0]->graft)
+                throw std::runtime_error("K22 requires empty C1");
+            auto& d=*session.stages[3];d.select();HIP_OK(hipDeviceSynchronize());
+            int count=0;
+            auto proof=[&](auto& op){
+                if(op.w){op.proof(d.scratch,d.scratch+16*4096,d.stream);++count;}
+            };
+            for(auto& b:d.blocks){proof(b->ff_in);if(b->moe)proof(b->moe->ff_out);}
+            proof(d.readout);
+            if(count!=13)throw std::runtime_error("D22 rank coverage");
+            std::cout.flush();continue;
+        }
         if(state_test && !swarm && cmd=="F22" && flex::Writer::enabled() && end(in)) {
             if(!session.tokens.empty() || !pending.empty() || !session.draft || !session.stages[0]->graft)
                 throw std::runtime_error("F22 requires empty C1");

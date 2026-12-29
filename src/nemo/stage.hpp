@@ -50,6 +50,7 @@ struct Stage {
     hipStream_t stream{};
     Layer global;
     std::unique_ptr<Fork> fork;
+    dank::Op readout;
     std::unique_ptr<engram::Lookup> graft;
     std::vector<std::unique_ptr<Block>> blocks;
     // Deferred single-token residual update (fused into the next norm).
@@ -161,6 +162,7 @@ struct Stage {
         }
         for (int i=cuts[d]; i<cuts[d+1]; ++i) blocks.push_back(std::make_unique<Block>(m,i,ctx,scratch,buf));
         if (d==3) {
+            readout.load(global,44);
 #ifdef NEMO_HYPERLOOP_LITE
             if(!std::getenv("NEMO_ENGRAM") || !mi50_plan() || trace)
                 throw std::runtime_error("Hyperloop requires MI50 Engram");
@@ -384,11 +386,15 @@ struct Stage {
         else {
             if (output) {
                 wide_input(r,read,gain,hidden,s,n);
+                readout.apply(hidden,hidden,n,s);
                 move_rows(output,hidden,size_t(n)*width,hipMemcpyDeviceToHost,s);
             }
             for (int t=trace?0:(last?n-1:n);t<n;++t) {
                 float* row=hidden+t*width;
-                if (!output) wide_input(r+t*wide,read,gain,row,s,1);
+                if (!output) {
+                    wide_input(r+t*wide,read,gain,row,s,1);
+                    readout.apply(row,row,1,s);
+                }
                 dump(pos+t,"norm",-1,row,width,s);
                 if (split_head) continue;
                 q8_plane(head,row,logits,width,vocab,s);
