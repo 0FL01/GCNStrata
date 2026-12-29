@@ -85,9 +85,8 @@ struct LatentExperiment {
         const int occupied=1000;
         for(int k=0;k<16;k++) {
             if(probe) stats.measure(s,soft?&x:nullptr);
-            if(!soft && mode==1) x=pause;
-            else if(mode==1) x=pause;
-            else {
+            if(mode==1) x=pause;
+            else if(!soft) {
                 s.stages[3]->select();
                 HIP_OK(hipMemcpy(hidden,s.previous,width*4,hipMemcpyHostToDevice));
                 realign<<<width/256,256>>>(hidden,matrix,projected);
