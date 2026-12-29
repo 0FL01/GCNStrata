@@ -45,7 +45,7 @@ bool number(std::istringstream& in, T& value) {
 #include "latent.hpp"
 void serve(Session& session) {
     LatentExperiment experiment;
-    bool one_draw=false;
+    int private_left=0;
     RamCache ram(session);
     std::unique_ptr<Swarm> swarm;
     d12::Sharpen sharp;
@@ -91,7 +91,7 @@ void serve(Session& session) {
     while (input.line(line,[&]{ram.maintain();})) {
         std::istringstream in(line); std::string cmd; in>>cmd;
         // Only a draw may find lanes of the previous one still in flight.
-        if (cmd!="S") session.helix_land();
+        if (cmd!="S" || private_left) session.helix_land();
         if (cmd=="Q" && end(in)) break;
         if(experiment.mixed && cmd!="S" && cmd!="D" && cmd!="J" && cmd!="E" && cmd!="M" &&
            cmd!="C" && cmd!="L22" && cmd!="Z22") {
@@ -102,7 +102,7 @@ void serve(Session& session) {
             // Cancel or next request: invalidate adapter mirror (K -> STALE)
             // as well as recurrent banks before allowing any cache operation.
             pending.clear(); prompt_ready=args_saved=experiment.transient=false;
-            one_draw=false;
+            private_left=0;
             session.rewind(experiment.clean); // checkpoint before intervention only
             ram.completed=std::min(ram.completed,int(session.tokens.size()));
             if(session.draft_head) session.committed().lexical_window();
@@ -140,10 +140,10 @@ void serve(Session& session) {
             if(!number(in,mode) || !end(in)) throw std::runtime_error("bad L22");
             // State-test only. Use E for one ordinary draw, not for writing
             // this token's KV/GDP/MTP state. No change to textual P/K.
-            if(mode==11) {
+            if(mode==11 || mode==12) {
                 if(!session.draft || session.profile!=Profile::Off || !mi50_plan() || !ram.limit)
-                    throw std::runtime_error("one draw requires D21 C1");
-                one_draw=true;
+                    throw std::runtime_error("phase window requires D21 C1");
+                private_left=mode==11?1:64;
                 mode=9; // E with an exact committed checkpoint before K
             }
             experiment.apply(session,mode);continue;
@@ -434,20 +434,32 @@ void serve(Session& session) {
                     std::cout<<std::endl;
                 };
                 session.defer=session.defers(temp,p,k,min_p);
-                int id=one_draw ? -1 : session.guess(temp,p,k,seed,min_p);
+                int id=private_left ? -1 : session.guess(temp,p,k,seed,min_p);
                 if (id>=0) id=session.decode_open(id,seed,reply);
                 else {
                     session.whole();
                     id=sharp.sample(session,temp,p,k,seed,min_p);
-                    if(one_draw) {
+                    if(private_left) {
                         if(!experiment.transient || hints || !session.defer)
-                            throw std::runtime_error("one draw requires .005");
-                        session.rewind(experiment.clean);
-                        if(int(session.tokens.size())!=experiment.clean)
-                            throw std::runtime_error("lost pre-impulse checkpoint");
-                        session.committed().lexical_window();
-                        session.stages[0]->clear_tokens();
-                        experiment.transient=one_draw=false;
+                            throw std::runtime_error("phase window requires .005");
+                        // Only the lifetime of the intervention is bounded. An
+                        // ordinary control returns immediately; at most 63
+                        // previously sampled text rows are re-evaluated. Keep
+                        // the current exact draw and never forward it twice.
+                        if(--private_left==0 || id<1000) {
+                            const auto first=experiment.clean+16;
+                            if(int(session.tokens.size())<first || int(session.tokens.size())>first+63)
+                                throw std::runtime_error("unexpected private extent");
+                            Tokens replay(session.tokens.begin()+first,session.tokens.end());
+                            session.rewind(experiment.clean);
+                            if(int(session.tokens.size())!=experiment.clean)
+                                throw std::runtime_error("lost pre-impulse checkpoint");
+                            session.committed().lexical_window();
+                            session.stages[0]->clear_tokens();
+                            if(!replay.empty()) session.forward(replay.data(),int(replay.size()));
+                            experiment.transient=false;
+                            private_left=0;
+                        }
                     }
                     if (!hints && session.helix_resume(id)) session.helix_open(id,seed,reply,true);
                     else {
