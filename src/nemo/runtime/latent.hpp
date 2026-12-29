@@ -227,6 +227,16 @@ struct LatentExperiment {
         return s.tokens.size()==ids.size() && s.advance(ids);
     }
     void apply(Session& s,int mode,bool replay=false) {
+        // A TRAIN-only pre-draw diagnostic for delayed interventions. Do not
+        // filter an ID or advance RNG. Compare the full-vocabulary transition
+        // at the original text frontier and at the two endpoint rows. Return
+        // the transient state untouched so it can also be replayed as mode 8.
+        const bool audit=mode==15;
+        if(audit) {
+            if(replay || mixed || !s.draft || seal || fold || relay || transport || hinge)
+                throw std::runtime_error("unexpected endpoint probe");
+            mode=8;
+        }
         // Second-chance test on a protected turn. No target seed or draw
         // is available to this decision. Reject the entire phase if even
         // one control is in its full-vocabulary ranked .005 support.
@@ -273,6 +283,16 @@ struct LatentExperiment {
         // private input. This is an ordinary bounded active checkpoint:
         // P still validates LCP and drops it on a shorter prefix. A shifted
         // MTP append will overwrite row clean-1 on the canonical replay.
+        std::array<double,4> mass{},margin{};
+        auto boundary=[&](int i) {
+            Probe p;
+            p.measure(s,nullptr);
+            auto begin=s.scores.begin();
+            mass[i]=p.controls;
+            margin[i]=double(*std::max_element(begin,begin+1000))-
+                      *std::max_element(begin+1000,s.scores.end());
+        };
+        if(audit) boundary(0);
         if(clean_checkpoint) s.save();
         const size_t snapshots=s.snapshots.size();
         if(review) s.save(true); // reversible, may not evict an active checkpoint
@@ -325,6 +345,7 @@ struct LatentExperiment {
             }
             prev=x;
             first.latent=x.data(); s.forward(&occupied,1); first.latent=nullptr;
+            if(audit && k>=13) boundary(k-12);
         }
         bool accepted=true;
         if(review) {
@@ -359,6 +380,7 @@ struct LatentExperiment {
         if(replay) return;
         std::cout<<"LATENT 16 "<<s.tokens.size()<<' '<<payload<<' '<<cosmin<<' '<<sum/15<<' '<<cosmax;
         if(hinge) std::cout<<' '<<int(conditional)<<' '<<stats.controls;
+        if(audit) for(int i=0;i<4;i++) std::cout<<' '<<mass[i]<<' '<<margin[i];
         if(review) std::cout<<' '<<int(accepted);
         if(probe) std::cout<<' '<<stats.entropy/16<<' '<<stats.peak/16<<' '<<stats.controls/16
                            <<' '<<stats.singleton<<' '<<stats.repeats<<' '<<stats.norm_ratio/16;
