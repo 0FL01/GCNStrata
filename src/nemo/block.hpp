@@ -88,6 +88,7 @@ struct Residual {
 #include "flex.hpp"
 #include "dank.hpp"
 #include "bread.hpp"
+#include "halfwit.hpp"
 #include "gdp.hpp"
 #include "dsa.hpp"
 #include "moe.hpp"
@@ -159,6 +160,7 @@ struct Block {
             if(dsa)for(int j=0;j<4;j++) dsa->adapter[j].load(l,i,bread::Key(j));
             if(moe)for(int j=0;j<2;j++) moe->adapter[j].load(l,i,bread::Key(j+bread::Up));
         }
+        if(moe)moe->wit_down.load(l,i);
         ff_in.load(l,i);
         if(moe)moe->ff_out.load(l,i,true);
         if (dense || moe) ffn=std::make_unique<Residual>(l,"ffn");

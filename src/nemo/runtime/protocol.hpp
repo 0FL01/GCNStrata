@@ -120,7 +120,21 @@ void serve(Session& session) {
             }
             std::cout.flush();continue;
         }
-        if((bread::enabled() || dank::enabled()) && (cmd=="W" || cmd=="L22" || cmd=="Z22"))
+        if(state_test && !swarm && cmd=="W22" && wit::enabled() && end(in)) {
+            if(!session.tokens.empty() || !pending.empty() || !session.draft || !session.stages[0]->graft)
+                throw std::runtime_error("W22 requires empty C1");
+            int count=0;
+            for(auto& d:session.stages){
+                d->select();HIP_OK(hipDeviceSynchronize());
+                for(auto& b:d->blocks)if(b->moe && b->moe->wit_down.w){
+                    if(count>=11 || b->idx!=wit::blocks[count++])throw std::runtime_error("W22 order");
+                    b->moe->wit_down.proof(d->scratch,d->scratch+16*4096,d->stream);
+                }
+            }
+            if(count!=11)throw std::runtime_error("W22 missing block");
+            std::cout.flush();continue;
+        }
+        if((wit::enabled() || bread::enabled() || dank::enabled()) && (cmd=="W" || cmd=="L22" || cmd=="Z22"))
             throw std::runtime_error("standalone D22 adapter only");
         if(state_test && !swarm && cmd=="K22" && dank::enabled() && end(in)) {
             if(!session.tokens.empty() || !pending.empty() || !session.draft || !session.stages[0]->graft)
