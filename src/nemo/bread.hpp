@@ -29,6 +29,30 @@ inline const std::vector<Pair>& table(){
     }();
     return pairs;
 }
+// A has just 64 output rows. One wave per two rows, rather than
+// pinning eight rows to one CU; keep several input stripes in flight.
+// Preserve all lane FMA and reduction order for the 16-row B22 witness.
+template<int K>
+__global__ void squeeze(const float* __restrict__ w,const float* __restrict__ x,float* __restrict__ z){
+    const int row=blockIdx.x*2+threadIdx.x/32,lane=threadIdx.x%32;
+    const float* p=w+row*K+lane;
+    const float* v=x+lane;
+    float a=0;
+    #pragma unroll 16
+    for(int j=0;j<K/32;++j)a=fmaf(p[j*32],v[j*32],a);
+    for(int d=16;d;d/=2)a+=__shfl_xor(a,d,64);
+    if(!lane)z[row]=a;
+}
+
+// The second contraction has exactly two products per lane. Its inputs
+// are written by squeeze, never from a previous token or another op.
+__global__ void expand(const float* __restrict__ w,const float* __restrict__ z,float* y){
+    const int row=blockIdx.x*8+threadIdx.x/32,lane=threadIdx.x%32;
+    const float* p=w+row*64+lane;
+    float a=fmaf(p[32],z[lane+32],fmaf(p[0],z[lane],0.f));
+    for(int d=16;d;d/=2)a+=__shfl_xor(a,d,64);
+    if(!lane)y[row]+=ldexpf(a,4);
+}
 struct Op {
     float *w=nullptr,*z=nullptr;
     int k=0,m=0;
@@ -52,6 +76,14 @@ struct Op {
     void apply(const float* x,float* y,int n,hipStream_t s) const {
         if(!w)return;
         if(n<1||n>tile_rows)throw std::runtime_error("bad D22 extent");
+        if(n==1){
+            if(k==3072)squeeze<3072><<<32,64,0,s>>>(w,x,z);
+            else if(k==4096)squeeze<4096><<<32,64,0,s>>>(w,x,z);
+            else throw std::runtime_error("unexpected Bread input width");
+            expand<<<m/8,256,0,s>>>(w+64*k,z,y);
+            HIP_OK(hipGetLastError());
+            return;
+        }
         dank::dot<false><<<dim3(8,n),256,0,s>>>(w,x,z,k,64);
         dank::dot<true,4><<<dim3(m/8,n),256,0,s>>>(w+64*k,z,y,64,m);
         HIP_OK(hipGetLastError());
