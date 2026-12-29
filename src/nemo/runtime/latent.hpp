@@ -11,6 +11,23 @@ struct LatentExperiment {
     using Row=std::array<float,width>;
     float norm=0,*matrix=nullptr,*hidden=nullptr,*projected=nullptr;
     Row pause{};
+    // Frozen position-wise pauses, fitted on disjoint successful TRAIN
+    // traces. No hidden control IDs, learned stopping rule or sampler edits.
+    std::vector<Row> phases;
+    void load_phases() {
+        if(!phases.empty()) return;
+        auto path=std::getenv("NEMO_D22_PHASES");
+        std::ifstream f(path?path:"",std::ios::binary);
+        std::vector<Row> data(32);
+        for(auto& row:data) {
+            if(!f.read((char*)row.data(),width*4)) throw std::runtime_error("short D22 phases");
+            double sq=0;
+            for(float v:row) sq+=double(v)*v;
+            if(!(std::abs(std::sqrt(sq)/norm-1.)<1e-5)) throw std::runtime_error("invalid D22 phase norm");
+        }
+        if(f.peek()!=EOF || f.bad()) throw std::runtime_error("long D22 phases");
+        phases=std::move(data);
+    }
     bool transient=false;
     int clean=0;
     void load(Session& s) {
@@ -63,8 +80,10 @@ struct LatentExperiment {
         // 1/2 retain the original exit experiment. 3/4 yield back to S
         // immediately after K; no control token, RNG advance or forced tool.
         const bool soft=mode==5, probe=soft || mode==6;
-        const bool resume=mode==3 || mode==4 || probe;
-        if(resume) mode=probe ? 2 : mode-2;
+        const bool phased=mode==7 || mode==8;
+        const int offset=mode==8 ? 16 : 0;
+        const bool resume=mode==3 || mode==4 || probe || phased;
+        if(resume) mode=phased ? 1 : probe ? 2 : mode-2;
         Probe stats;
         int payload=0;bool open=false;
         for(int id:s.tokens) {
@@ -76,6 +95,7 @@ struct LatentExperiment {
            !s.committed_suffix().masked || s.tokens.size()+16+!resume>=size_t(s.ctx) ||
            !first.visual.rows.empty() || mode<1 || mode>2) throw std::runtime_error("bad D22 fork");
         load(s);
+        if(phased) load_phases();
         clean=int(s.tokens.size());
         s.discard(); // Helix drained, release any tentative Pipe3 descendants
         transient=true;
@@ -85,7 +105,7 @@ struct LatentExperiment {
         const int occupied=1000;
         for(int k=0;k<16;k++) {
             if(probe) stats.measure(s,soft?&x:nullptr);
-            if(mode==1) x=pause;
+            if(mode==1) x=phased ? phases[offset+k] : pause;
             else if(!soft) {
                 s.stages[3]->select();
                 HIP_OK(hipMemcpy(hidden,s.previous,width*4,hipMemcpyHostToDevice));
