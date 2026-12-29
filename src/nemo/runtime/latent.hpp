@@ -107,6 +107,11 @@ struct LatentExperiment {
                     std::string(std::getenv("NEMO_D22_FOLD"))=="1";
     const bool seal=state_test && std::getenv("NEMO_D22_FOLD") &&
                     std::string(std::getenv("NEMO_D22_FOLD"))=="2";
+    // After an earlier sealed decision, never replay the formatting pair
+    // from the training answers into the new one. Close the bridge with
+    // two *conditional* means instead, not sampled or prescribed tokens.
+    const bool hinge=state_test && std::getenv("NEMO_D22_HINGE") &&
+                     std::string(std::getenv("NEMO_D22_HINGE"))=="1";
     bool window=false; // a live E span with 16 extra physical positions
     int cursor(const Session& s) const {return int(s.tokens.size())-(window?16:0);}
     // A natural control has been committed. No earlier checkpoint can refer
@@ -263,6 +268,11 @@ struct LatentExperiment {
                 throw std::runtime_error("duplicate recurrent pulse");
             marks.push_back(clean);
         }
+        if(hinge && (!seal || !durable || review || transport || marks.empty()))
+            throw std::runtime_error("hinge requires sealed spans");
+        // In replay marks includes future events. Only a strictly earlier
+        // retained marker may change the policy at this position.
+        const bool conditional=hinge && marks.front()<clean;
         Row x{},prev{}; double cosmin=1,cosmax=-1,sum=0;
         // 1000 only occupies a private position in the masked suffix. No
         // embedding lookup or block-zero memo. Never reused by P/K.
@@ -273,7 +283,9 @@ struct LatentExperiment {
             // by the paired TRAIN end-minus-midpoint mean, not a unit
             // direction or a prescribed confidence. No token is selected.
             if(shift) for(int j=0;j<width;++j) x[j]+=delta[k][j];
-            if(mode==1) x=phased ? phases[offset+k] : pause;
+            const bool bridge=conditional && k>=14;
+            if(bridge) stats.measure(s,&x);
+            else if(mode==1) x=phased ? phases[offset+k] : pause;
             else if(!soft) {
                 s.stages[3]->select();
                 HIP_OK(hipMemcpy(hidden,s.previous,width*4,hipMemcpyHostToDevice));
@@ -290,7 +302,7 @@ struct LatentExperiment {
                 double dot=0;
                 for(int i=0;i<width;i++) dot+=double(x[i])*prev[i];
                 double sim=dot/(double(norm)*norm);
-                if(soft) {
+                if(soft || bridge) {
                     double previous_sq=0;
                     for(float v:prev) previous_sq+=double(v)*v;
                     sim=dot/std::sqrt(sq*previous_sq);
@@ -332,6 +344,7 @@ struct LatentExperiment {
         if(!resume) s.forward(&t.close,1);
         if(replay) return;
         std::cout<<"LATENT 16 "<<s.tokens.size()<<' '<<payload<<' '<<cosmin<<' '<<sum/15<<' '<<cosmax;
+        if(hinge) std::cout<<' '<<int(conditional)<<' '<<stats.controls;
         if(review) std::cout<<' '<<int(accepted);
         if(probe) std::cout<<' '<<stats.entropy/16<<' '<<stats.peak/16<<' '<<stats.controls/16
                            <<' '<<stats.singleton<<' '<<stats.repeats<<' '<<stats.norm_ratio/16;
