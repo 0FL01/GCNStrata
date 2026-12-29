@@ -5,14 +5,14 @@ namespace dank {
 inline bool enabled(){return std::getenv("NEMO_D22_DANK")!=nullptr;}
 constexpr int ids[]={34,35,36,38,39,41,43,44}; // 44 = readout, not MTP
 // Lane order is the same at each n, including the tail of a cancelled prefill.
-template<bool Add>
+template<bool Add,int Shift=0>
 __global__ void dot(const float* w,const float* x,float* y,int k,int m){
     const int row=blockIdx.x*8+threadIdx.x/32,lane=threadIdx.x%32;
     w+=row*k;x+=blockIdx.y*k;y+=blockIdx.y*m;
     float a=0;
     for(int i=lane;i<k;i+=32)a=fmaf(w[i],x[i],a);
     for(int d=16;d;d/=2)a+=__shfl_xor(a,d,64);
-    if(!lane)y[row]=Add ? y[row]+a : a;
+    if(!lane)y[row]=Add ? y[row]+(Shift ? ldexpf(a,Shift) : a) : a;
 }
 struct Op {
     int k=0,r=0;

@@ -108,7 +108,19 @@ void serve(Session& session) {
             if(session.draft_head) session.committed().lexical_window();
             session.stages[0]->clear_tokens();
         }
-        if(dank::enabled() && (cmd=="W" || cmd=="L22" || cmd=="Z22"))
+        if(state_test && !swarm && cmd=="B22" && bread::enabled() && end(in)) {
+            if(!session.tokens.empty() || !pending.empty() || !session.draft || !session.stages[0]->graft)
+                throw std::runtime_error("B22 requires empty C1");
+            for(auto p:bread::table()){
+                int gpu=architecture::graph.blocks[p.idx].device;
+                auto& d=*session.stages[gpu];d.select();
+                auto& b=*d.blocks.at(p.idx-architecture::cuts[gpu]);
+                auto& op=p.key<bread::Up?b.dsa->adapter[p.key]:b.moe->adapter[p.key-bread::Up];
+                op.proof(d.scratch,d.scratch+16*4096,d.stream);
+            }
+            std::cout.flush();continue;
+        }
+        if((bread::enabled() || dank::enabled()) && (cmd=="W" || cmd=="L22" || cmd=="Z22"))
             throw std::runtime_error("standalone D22 adapter only");
         if(state_test && !swarm && cmd=="K22" && dank::enabled() && end(in)) {
             if(!session.tokens.empty() || !pending.empty() || !session.draft || !session.stages[0]->graft)

@@ -725,6 +725,7 @@ __global__ void merge(const float* partial, int max_tiles, float* out, int count
 template<bool compressed>
 struct BasicDSA {
     flex::Writer delta;
+    bread::Op adapter[4];
     const void *wq, *wk, *wv, *wo, *wiq, *wik, *wiw;
     const float *qn, *qb, *kn, *kb;
     float *q, *kv, *o, *qin, *iq, *ik, *iw, *cache, *index, *partial;
@@ -782,6 +783,9 @@ struct BasicDSA {
         const int count = append_only ? cache_rows : dense_rows + (sparse ? ih*idim + ih : 0);
         project<append_only><<<(count+15)/16,512,0,s>>>(
             wk, wv, wik, wq, wiq, wiw, x, qin, kv, ik, q, iq, iw);
+        adapter[bread::K].apply(x,kv,1,s);
+        adapter[bread::V].apply(x,kv+dim,1,s);
+        if(!append_only)adapter[bread::Q].apply(x,q,1,s);
         store<compressed><<<5,64,0,s>>>(kv, kv+dim, ik, kn, kb, cache + pos*row_slots<compressed>, index + pos*index_stride);
     }
 
@@ -811,6 +815,9 @@ struct BasicDSA {
         using namespace dsa_detail;
         project<false><<<dense_rows/16,512,0,side>>>(
             wk, wv, wik, wq, wiq, wiw, x, qin, kv, ik, q, iq, iw);
+        adapter[bread::K].apply(x,kv,1,side);
+        adapter[bread::V].apply(x,kv+dim,1,side);
+        adapter[bread::Q].apply(x,q,1,side);
         float* row=cache + pos*row_slots<compressed>;
         if (cached) {
             HIP_OK(hipGetLastError());
@@ -843,6 +850,7 @@ struct BasicDSA {
         }
         q8(wo, o, y, heads*dim, 3072, s);
         delta.apply(o,y,1,s);
+        adapter[bread::O].apply(o,y,1,s);
     }
 
     // One radix/compaction launch sequence for the entire sparse suffix.
@@ -937,6 +945,8 @@ struct BasicDSA {
         q8_batch(wk, x, bk, 3072, dim, n, s);
         q8_batch(wv, x, bv, 3072, dim, n, s);
         q8_batch(wik, x, bik, 3072, idim, n, s);
+        adapter[bread::K].apply(x,bk,n,s);
+        adapter[bread::V].apply(x,bv,n,s);
         store<compressed><<<dim3(5,n),64,0,s>>>(bk, bv, bik, kn, kb,
             cache + size_t(pos)*row_slots<compressed>, index + size_t(pos)*index_stride);
 
@@ -975,6 +985,7 @@ struct BasicDSA {
         float* bo = work + plan.bo;
         float* parts = work + plan.parts;
         q8_batch(wq, x, bq, 3072, heads*dim, n, s);
+        adapter[bread::Q].apply(x,bq,n,s);
         if (plan.dense)
             attend_rows(bq, cache, nullptr, bo, pos+1, plan.dense, parts, int(plan.attn_avail), s);
         if (plan.sparse)
@@ -983,6 +994,7 @@ struct BasicDSA {
                         plan.sparse, parts, int(plan.attn_avail), s);
         q8_batch(wo, bo, y, heads*dim, 3072, n, s);
         delta.apply(bo,y,n,s);
+        adapter[bread::O].apply(bo,y,n,s);
     }
 };
 

@@ -1,0 +1,80 @@
+#pragma once
+// Research only. Fixed rsLoRA file 80c157a3...; the pinned payload contains
+// adjacent A,B pairs in lexicographic layer order, not execution order.
+namespace bread {
+inline bool enabled(){return std::getenv("NEMO_D22_BREAD")!=nullptr;}
+enum Key { K,O,Q,V,Up,Down };
+struct Pair { int idx,k,m;Key key; size_t off; };
+inline const std::vector<Pair>& table(){
+    static const auto pairs=[] {
+        std::vector<Pair> v;
+        int idx=0,hf=0;
+        std::array<std::string,44> key;
+        for(auto b:architecture::graph.blocks){
+            key[idx]=std::to_string(hf);
+            if(b.mixer==architecture::Mixer::DSA) {
+                v.push_back({idx,width,256,K});v.push_back({idx,4096,width,O});
+                v.push_back({idx,width,4096,Q});v.push_back({idx,width,256,V});
+            }
+            if(b.moe){v.push_back({idx,width,4096,Up});v.push_back({idx,4096,width,Down});}
+            ++idx;hf+=1+int(b.moe);
+        }
+        std::sort(v.begin(),v.end(),[&](auto a,auto b){
+            return a.idx==b.idx ? a.key<b.key : key[a.idx]<key[b.idx];
+        });
+        size_t off=22608;
+        for(auto& p:v){p.off=off;off+=64*(p.k+p.m)*sizeof(float);}
+        if(off!=145774672 || v.size()!=88)throw std::runtime_error("invalid D22 packing");
+        return v;
+    }();
+    return pairs;
+}
+struct Op {
+    float *w=nullptr,*z=nullptr;
+    int k=0,m=0;
+    void load(Layer& l,int idx,Key key){
+        if(!enabled())return;
+        auto test=std::getenv("NEMO_STATE_TEST");
+        if(!test || std::string_view(test)!="1" || dank::enabled() || flex::Writer::enabled() || flex::Writer::shared())
+            throw std::runtime_error("D22 rsLoRA: isolated process required");
+        for(auto p:table())if(p.idx==idx && p.key==key){
+            k=p.k;m=p.m;
+            std::ifstream f(std::getenv("NEMO_D22_BREAD"),std::ios::binary|std::ios::ate);
+            std::vector<float> v(64*(k+m));
+            if(f.tellg()!=std::streamoff(145774672) || !f.seekg(p.off).read(reinterpret_cast<char*>(v.data()),4*v.size()) ||
+               !std::all_of(v.begin(),v.end(),[](float t){return std::isfinite(t);}))throw std::runtime_error("invalid D22 weights");
+            w=l.alloc(v.size());z=l.alloc(tile_rows*64);
+            HIP_OK(hipMemcpy(w,v.data(),4*v.size(),hipMemcpyHostToDevice));
+            return;
+        }
+        throw std::runtime_error("missing D22 pair");
+    }
+    void apply(const float* x,float* y,int n,hipStream_t s) const {
+        if(!w)return;
+        if(n<1||n>tile_rows)throw std::runtime_error("bad D22 extent");
+        dank::dot<false><<<dim3(8,n),256,0,s>>>(w,x,z,k,64);
+        dank::dot<true,4><<<dim3(m/8,n),256,0,s>>>(w+64*k,z,y,64,m);
+        HIP_OK(hipGetLastError());
+    }
+    void proof(float* x,float* y,hipStream_t s) const {
+        constexpr int n=16;
+        if(!w)throw std::runtime_error("inactive D22 pair");
+        std::vector<float> in(n*k),base(n*m),a(n*m),one(m);
+        for(auto* u:{&in,&base})for(int t=0;t<n;t++){
+            int cols=int(u->size())/n;
+            for(int j=0;j<cols;j++)(*u)[t*cols+j]=float((17*j+13*t+7)%251-125)/128.f;
+        }
+        HIP_OK(hipMemcpy(x,in.data(),4*n*k,hipMemcpyHostToDevice));
+        HIP_OK(hipMemcpy(y,base.data(),4*n*m,hipMemcpyHostToDevice));
+        apply(x,y,n,s);
+        HIP_OK(hipStreamSynchronize(s));HIP_OK(hipMemcpy(a.data(),y,a.size()*4,hipMemcpyDeviceToHost));
+        for(int t=0;t<n;t++){
+            HIP_OK(hipMemcpy(y,base.data()+t*m,m*4,hipMemcpyHostToDevice));
+            apply(x+t*k,y,1,s);
+            HIP_OK(hipStreamSynchronize(s));HIP_OK(hipMemcpy(one.data(),y,m*4,hipMemcpyDeviceToHost));
+            if(std::memcmp(a.data()+t*m,one.data(),m*4))throw std::runtime_error("D22 pair parity");
+        }
+        std::cout.write(reinterpret_cast<const char*>(a.data()),a.size()*4);
+    }
+};
+}
