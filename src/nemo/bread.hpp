@@ -16,6 +16,7 @@ inline int focused() {
             // the full v5 graph. Prefix decisions follow the committed IDs.
             if(std::string_view(name)=="after256")return 3;
             if(std::string_view(name)=="commit")return 5;
+            if(std::string_view(name)=="dispatch")return 6;
             if(std::string_view(name)=="inside")return 1;
             if(std::string_view(name)=="outside")return 2;
             // All DSA writes; shared FFN only outside THINK. Distinct from
@@ -32,7 +33,20 @@ inline int focused() {
 // Derived entirely from the ID prefix. 1 = opening, 2..257 count
 // ordinary thought positions. 258 latches; no separate mutable flag.
 // A Helix epoch contains ordinary IDs only, so it may supply >258.
+// READY survives a close and ordinary commentary, but not a fresh
+// opener. ON survives subsequent calls until EOS. Positive sentinels
+// are spaced by more than Helix can add in a 500K ordinary-ID epoch.
+constexpr int ready=1<<20, on=1<<22;
 inline int next(const ThinkTokens& controls,int parent,int id){
+    if(focused()==6){
+        if(id==2)return 0;
+        if(parent>=on)return on;
+        if(id==controls.open)return 1;
+        if(id==controls.tools)return parent>=258 ? on : 0;
+        if(id==controls.close)return parent>=258 ? ready : 0;
+        if(parent>=ready)return ready;
+        return parent ? std::min(258,parent+int(id>=1000)) : 0;
+    }
     if(focused()!=5)return controls.age(parent,id);
     if(parent>=258)return 258;
     if(id==controls.open)return 1;
@@ -48,6 +62,7 @@ struct SpanMask {
         if(n<1 || n>tile_rows)throw std::logic_error("D22 focus extent");
         for(int i=0;i<n;++i){
             age=next(controls,age,ids[i]);
+            if(focused()==6){active[i]=age>=on;continue;}
             if(focused()==5){active[i]=age>=258;continue;}
             // The marker is age 1. Leave the first 256 payload rows and
             // non-text controls unchanged. Never change sampling or force exit.

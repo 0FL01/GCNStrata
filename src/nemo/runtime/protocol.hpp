@@ -108,6 +108,18 @@ void serve(Session& session) {
             if(session.draft_head) session.committed().lexical_window();
             session.stages[0]->clear_tokens();
         }
+        // Post-fence audit over committed IDs only, never speculative rows.
+        if(state_test && !swarm && cmd=="D22SPAN" && bread::focused()==6 && end(in)) {
+            int age=0, first=-1, count=0;
+            const auto& ids=session.tokens;
+            for(int i=0;i<int(ids.size());++i) {
+                age=bread::next(session.stages[0]->global.model.think,age,ids[i]);
+                if(age>=bread::on){if(!count)first=i;++count;}
+            }
+            if(age!=session.think_phase())throw std::runtime_error("D22 dispatch prefix drift");
+            std::cout<<ids.size()<<' '<<first<<' '<<count<<std::endl;
+            continue;
+        }
         if(state_test && !swarm && cmd=="B22" && bread::enabled() && end(in)) {
             if(!session.tokens.empty() || !pending.empty() || !session.draft || !session.stages[0]->graft)
                 throw std::runtime_error("B22 requires empty C1");
