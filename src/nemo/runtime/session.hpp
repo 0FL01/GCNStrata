@@ -91,6 +91,19 @@ struct Session : CommittedState, SpeculativeSlots {
         reset_proposal();
         helix->stop(int(tokens.size())); // rethrows a failed worker
     }
+    // Resize only at a drained command boundary. On expansion preserve even
+    // staged Pipe3 rows. Shrink only after a short P has finished donor
+    // selection and rewound to a committed prefix, not on every rewind.
+    bool primary_room(size_t limit,bool trim=false) {
+        const auto& home=*stages[0];
+        const bool grow=limit>Stage::half_rows;
+        if (!home.second_table || grow==bool(home.extension) ||
+            (!grow && (!trim || limit>Stage::half_rows/2))) return false;
+        if (!grow && tokens.size()>limit) throw std::logic_error("primary shrink before rewind");
+        helix_land();
+        for (auto& stage:stages) stage->resize_primary(grow,grow ? Stage::half_rows : tokens.size());
+        return true;
+    }
     top_detail::Best* top_buffer=nullptr;
     // Tool-call arguments are where agent clients re-serialize the model's
     // output (compact JSON). The first [ARGS] of a reply gets a checkpoint so

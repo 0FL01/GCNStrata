@@ -138,6 +138,34 @@ struct Stage {
         ++(hit ? memo->hits : memo->fills);
         pending={b.y,nullptr,m.write,m.retain};
     }
+    // Two target tables share their first layer's planes until the primary
+    // outgrows half depth. Never alias the two independent MTP writers.
+    static constexpr size_t half_rows=250000;
+    struct FreePlane { void operator()(float* p) const { (void)hipFree(p); } };
+    std::unique_ptr<float,FreePlane> extension;
+    Block *first_table=nullptr, *second_table=nullptr;
+    void resize_primary(bool grow,size_t rows) {
+        constexpr size_t k=dsa_detail::row_slots<true>, i=dsa_detail::index_stride;
+        auto& b=*second_table;
+        auto& home=*first_table->dsa;
+        if (rows>half_rows || grow==bool(extension) || b.dsa->cache!=
+                (grow ? home.cache+half_rows*k : extension.get()))
+            throw std::logic_error("primary DSA not installed");
+        select();
+        HIP_OK(hipDeviceSynchronize());
+        if (grow) {
+            float* dst=nullptr;
+            HIP_OK(hipMalloc(&dst,2*half_rows*(k+i)*sizeof(float)));
+            extension.reset(dst);
+        }
+        auto move=[&](float*& plane,Span& span,float* dst) {
+            if (rows) HIP_OK(hipMemcpy(dst,plane,rows*span.count*sizeof(float),hipMemcpyDeviceToDevice));
+            plane=span.ptr=dst;
+        };
+        move(b.dsa->cache,b.l.caches[0],grow ? extension.get() : home.cache+half_rows*k);
+        move(b.dsa->index,b.l.caches[1],grow ? extension.get()+2*half_rows*k : home.index+half_rows*i);
+        if (!grow) extension.reset();
+    }
     Stage(Model& m, int d, int ctx): device(d), global(m,"",ctx) {
         select();
         hipDeviceProp_t prop{};
@@ -156,7 +184,16 @@ struct Stage {
                 if (fuse) memo=std::make_unique<TokenCache>(global);
             }
         }
-        for (int i=cuts[d]; i<cuts[d+1]; ++i) blocks.push_back(std::make_unique<Block>(m,i,ctx,scratch,buf));
+        const bool pair=ctx==2*half_rows && mi50_plan() && !trace && std::getenv("NEMO_ENGRAM");
+        for (int i=cuts[d]; i<cuts[d+1]; ++i) {
+            auto* lender=first_table ? first_table->dsa.get() : nullptr;
+            auto& block=blocks.emplace_back(std::make_unique<Block>(m,i,ctx,scratch,buf,lender));
+            if (pair && block->dsa) {
+                if (second_table) throw std::logic_error("unexpected third DSA");
+                (first_table ? second_table : first_table)=block.get();
+            }
+        }
+        if (pair && !second_table) throw std::logic_error("expected paired DSA");
         if (d==3) {
 #ifdef NEMO_HYPERLOOP_LITE
             if(!std::getenv("NEMO_ENGRAM") || !mi50_plan() || trace)

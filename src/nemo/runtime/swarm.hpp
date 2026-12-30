@@ -54,6 +54,7 @@ struct Swarm {
     std::unique_ptr<SwarmFold> fold;
     static constexpr size_t K=dsa_detail::row_slots<true>, I=dsa_detail::index_stride;
     static constexpr size_t half=250000, capacity=2*half, extent=capacity*(K+I);
+    static_assert(half==Stage::half_rows);
     // One final layer extent initially stores two half-length tables:
     // K0 K1 I0 I1. K0/I0 already have their final addresses. Grow just
     // before a write OR a RAM installation, never during a running stage.
@@ -72,7 +73,17 @@ struct Swarm {
         return row.ptr;
     }
     void ensure(int j,size_t limit) {
-        if(!j) return;
+        if (!j) {
+            if (limit<=half || s.stages[0]->extension) return;
+            install(0);
+            if (s.primary_room(limit)) {
+                for (auto& view:lane[0].view) for (auto& entry:view) if (auto& m=entry.b->dsa) {
+                    entry.a=m->cache;
+                    entry.z=m->index;
+                }
+            }
+            return;
+        }
         auto& l=lane[j];
         if(limit<=half || kv[j-1][0][1].p) return;
         need(j<count && limit<=capacity && l.ids.size()<=half);
@@ -252,6 +263,7 @@ struct Swarm {
     }
     void collapse(int keep,RamCache& ram) {
         need(keep>=0 && keep<count && (!lane[keep].ids.empty() || !keep) && lane[keep].pending.empty());
+        if (keep) ensure(0,lane[keep].ids.size());
         for(int j=0;j<count;++j) if(j!=keep && !lane[j].ids.empty()) {
             install(j);swap_meta(j,ram);
             if(lane[j].pending.empty()) ram.park({});
@@ -327,7 +339,6 @@ struct Swarm {
             int n;
             need(number(in,n) && n>=0 && n<=4096 && (!n || !lane[j].ids.empty()) && lane[j].ids.size()+n<=size_t(s.ctx));
             if(memory && n) need(n==1 && number(in,heads[j]) && heads[j]>=0 && heads[j]<=2);
-            ensure(j,lane[j].ids.size()+n);
             seeds[j].resize(n);
             if(stream) {
                 need(n<=128);
@@ -337,6 +348,7 @@ struct Swarm {
             longest=std::max(longest,n);
         }
         need(end(in) && longest);
+        for (int j=0;j<count;++j) ensure(j,lane[j].ids.size()+seeds[j].size());
         if (!memory && duo(longest,seeds,stream)) return;
         auto& pipe=*s.helix;
         need(!pipe.live && count<=Helix::slots);

@@ -138,13 +138,13 @@ struct Block {
     float *x, *y, *shortcut;
     std::unique_ptr<dsa_detail::Front> front;
     size_t early_runs=0;
-    Block(Model& m, int i, int ctx, float* scratch, float* buf): idx(i), l(m,"blk."+std::to_string(i)+".",ctx,scratch) {
+    Block(Model& m, int i, int ctx, float* scratch, float* buf, const TargetDSA* first=nullptr): idx(i), l(m,"blk."+std::to_string(i)+".",ctx,scratch) {
         x=buf; y=x+tile_rows*width; shortcut=y+tile_rows*width;
         const auto spec=architecture::graph.blocks[i];
         if (spec.mixer==architecture::Mixer::Dense) dense=std::make_unique<Dense>(l);
         else {
             mixer=std::make_unique<Residual>(l,"attn");
-            if (spec.mixer==architecture::Mixer::DSA) dsa=std::make_unique<TargetDSA>(l);
+            if (spec.mixer==architecture::Mixer::DSA) dsa=std::make_unique<TargetDSA>(l,first);
             else gdp=std::make_unique<GDP>(l);
             if (spec.moe) {
                 moe=std::make_unique<MoE>(l);

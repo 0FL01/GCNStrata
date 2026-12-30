@@ -8,7 +8,7 @@ void waves(const Tokens inputs[3]) {
         need(!inputs[j].empty() && inputs[j].size()<=size_t(s.ctx));
         for(int id:inputs[j]) need(id>=0 && id<vocab);
     }
-    for(int j=1;j<count;++j) ensure(j,inputs[j].size());
+    for(int j=0;j<count;++j) ensure(j,inputs[j].size());
     install(0);
     s.rewind(0);
     s.anchors.clear();s.early_anchor=0;

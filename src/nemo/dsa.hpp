@@ -734,7 +734,7 @@ struct BasicDSA {
     static constexpr size_t work_slots = scratch_words;
     static_assert(work_slots <= size_t(INT_MAX));
 
-    explicit BasicDSA(Layer& l) {
+    explicit BasicDSA(Layer& l, const BasicDSA* first=nullptr) {
         using namespace dsa_detail;
         wq = l.get("attn_q.weight");
         wk = l.get("attn_k.weight");
@@ -754,8 +754,16 @@ struct BasicDSA {
         iq = l.alloc(ih*idim);
         ik = l.alloc(idim);
         iw = l.alloc(ih);
-        cache = l.cache(row_slots<compressed>);
-        index = l.cache(index_stride);
+        if (first) {
+            // Primary target only. The first layer owns both allocations;
+            // expose ordinary row strides to checkpoints and the RAM cache.
+            cache=first->cache+size_t(l.ctx/2)*row_slots<compressed>;
+            index=first->index+size_t(l.ctx/2)*index_stride;
+            l.caches={{cache,row_slots<compressed>},{index,index_stride}};
+        } else {
+            cache = l.cache(row_slots<compressed>);
+            index = l.cache(index_stride);
+        }
         work = l.workspace(work_slots);
         // A target block consumes scores on its stage stream before the next
         // block can start. The early side stream touches only Q/K/V and ik;

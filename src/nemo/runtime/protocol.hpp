@@ -129,6 +129,7 @@ void serve(Session& session) {
            !session.tokens.empty() && int(session.tokens.size())<session.ctx) {
             int head; uint64_t seed;
             Swarm::need(number(in,head) && (head==1 || head==2) && number(in,seed) && end(in));
+            session.primary_room(session.tokens.size()+Helix::slots);
             if(session.device_winner>=0) session.materialize();
             auto scores=session.scores;
             memory23::apply(session.previous,head,scores.data());
@@ -165,7 +166,7 @@ void serve(Session& session) {
             } else if(state_test && cmd=="WR" && number(in,j) && number(in,id) && end(in)) {
                 // Pre-grow for a known reservation. Useful for exercising
                 // production extents with short, differential continuations.
-                Swarm::need(j>0 && j<swarm->count && id>0 && id<=session.ctx);
+                Swarm::need(j>=0 && j<swarm->count && id>0 && id<=session.ctx);
                 swarm->ensure(j,id);
                 std::cout<<"OK"<<std::endl;
             } else if(state_test && cmd=="WP" && number(in,j)) {
@@ -336,7 +337,9 @@ void serve(Session& session) {
             if (!ids.empty()) {
                 prompt_ready=false;
                 args_saved=false;
+                session.primary_room(ids.size()); // before any donor overwrites either plane
                 reused=ram.begin(ids);
+                session.primary_room(ids.size(),true);
                 ram.completed=0; // partial P/C and X never imply generated output
                 replay_ms=0;
                 session.anchors.clear();
@@ -389,6 +392,9 @@ void serve(Session& session) {
                   (end(in) || (number(in,min_p) && end(in))) && min_p>=0 && min_p<=1 &&
                   std::isfinite(temp) && temp>=0 && p>0 && p<=1 && k>=0 && k<=vocab;
             if (valid) {
+                // Allow the whole Helix lead or a Pipe3 fork and its backup
+                // to land before we can reserve again on the next command.
+                session.primary_room(session.tokens.size()+Helix::slots);
                 if (session.split) session.split->anticipate=temp==1 && p==1 && !k && !min_p;
                 // Reply only after exact sampling. A split draw can already
                 // have reversible GPU work in flight when it becomes final.
