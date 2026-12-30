@@ -14,7 +14,8 @@ inline int focused() {
             if(std::string_view(name)=="inside")return 1;
             if(std::string_view(name)=="outside")return 2;
         }
-        if(!enabled() && std::getenv("NEMO_D22_WIT") && !std::getenv("NEMO_D22_SECTION") &&
+        if(!enabled() && (std::getenv("NEMO_D22_WIT") || std::getenv("NEMO_D22_BASALT")) &&
+           !std::getenv("NEMO_D22_SECTION") &&
            std::string_view(name)=="after256")return 3;
         throw std::runtime_error("invalid D22 phase");
     }();

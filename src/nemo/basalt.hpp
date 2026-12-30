@@ -79,8 +79,19 @@ struct Op {
     void apply(const float* x,float* y,int n,hipStream_t s) const {
         if(!w)return;
         if(n<1||n>tile_rows)throw std::runtime_error("W2-E extent");
-        dank::dot<false><<<dim3(r/8,n),256,0,s>>>(w,x,z,k,r);
-        dank::dot<true><<<dim3(m/8,n),256,0,s>>>(w+r*k,z,y,r,m);
+        // A span is scoped to the current issuing thread. Do not mask R22,
+        // which tests every coefficient with no tokens or live model state.
+        const auto* mask=bread::SpanMask::current;
+        if(mask && mask->count!=n) throw std::logic_error("W2-E phase extent");
+        for(int i=0,end;i<n;i=end){
+            end=n;
+            if(mask){
+                for(end=i+1;end<n && mask->active[end]==mask->active[i];++end){}
+                if(!mask->active[i])continue;
+            }
+            dank::dot<false><<<dim3(r/8,end-i),256,0,s>>>(w,x+i*k,z,k,r);
+            dank::dot<true><<<dim3(m/8,end-i),256,0,s>>>(w+r*k,z,y+i*m,r,m);
+        }
         HIP_OK(hipGetLastError());
     }
     void proof(float* x,float* y,hipStream_t s) const {
