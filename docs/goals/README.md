@@ -2,6 +2,8 @@
 
 ## Active research
 
+**D24 — 500K HBM, research on D23 RC2.** [Measurements and limits](ledger.md#h-nemo-d24-hbm). Free actual VRAM without cutting 500K per lane, quality, reasoning budget or time to correct result. Prefer Pareto-efficient changes; report any degradation, repeat surprising outcomes on both sides and isolate D23 defects before attributing drift. Keep the 12-bit index experiment separate from the exact layout. No agent, OCM, prompt or production changes.
+
 **D23 — working memory M3.1 RC2, shipped 2026-12-30.** D22 retained for rollback. [Evidence and failure conditions](ledger.md#h-nemo-d23-memory--autonomous-working-set). Teach H5 to avoid irrelevant input, release completed work before forced compaction and recover precise facts on demand. Prioritize solved tasks, preserved facts and reduced forced compaction over prefix hits. No changes to the agent, OCM, their instructions or configuration. Compare matched stochastic controls; neither a cheaper first action nor a valid draft constitutes a solved task.
 
 **D22 — Bread Commit, shipped 2026-12-30.** [Outcomes and limits](ledger.md#h-nemo-d22-commit--tool-conditioned-release). D21 retained for rollback.
