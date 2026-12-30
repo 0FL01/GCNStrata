@@ -10,8 +10,7 @@ using namespace nemo::dsa_detail;
 
 // Check the actual kernel extents independently of the planner. Positions
 // are zero based, the last attended position passed to the kernels is not.
-static void check(int pos,int n) {
-    constexpr size_t capacity = size_t(25) << 20;
+static void check(int pos,int n,size_t capacity) {
     auto p = BatchLayout::make(pos,n,capacity);
     assert(p.dense == std::clamp(top-pos,0,n) && p.sparse+p.dense==n);
     assert(p.bk+n*dim<=p.bv && p.bv+n*dim<=p.bik && p.bik+n*idim<=capacity);
@@ -47,10 +46,10 @@ static void check(int pos,int n) {
 }
 
 int main() {
-    for (int n=2;n<=256;++n) {
-        for (int pos=0;pos<=500000-n;pos+=256) check(pos,n);
-        for (int edge : {2048,16384,65536,131072,262144,500000})
-            for (int pos=edge-n-1;pos<=std::min(edge+1,500000-n);++pos) check(pos,n);
+    for (size_t capacity : {16ull<<20,25ull<<20}) for (int n=2;n<=256;++n) {
+        for (int pos=0;pos<=500000-n;pos+=256) check(pos,n,capacity);
+        for (int edge : {2048,16384,65536,131072,250000,262144,500000})
+            for (int pos=edge-n-1;pos<=std::min(edge+1,500000-n);++pos) check(pos,n,capacity);
     }
     // Crossing 65536 can make a *smaller* group cost more. Neither
     // the last group's layout nor a multi-row plan bounds a singleton.
