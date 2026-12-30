@@ -2,6 +2,10 @@
 
 ## Active research
 
+**D23 — autonomous working memory (research only).** [Evidence and failure conditions](ledger.md#h-nemo-d23-memory--autonomous-working-set). Teach H5 to avoid irrelevant input, release completed work before forced compaction and recover precise facts on demand. Prioritize solved tasks, preserved facts and reduced forced compaction over prefix hits. No changes to the agent, OCM, their instructions or configuration. Compare matched stochastic controls; neither a cheaper first action nor a valid draft constitutes a solved task.
+
+**D22 — Bread Commit, shipped 2026-12-30.** [Outcomes and limits](ledger.md#h-nemo-d22-commit--tool-conditioned-release). D21 retained for rollback.
+
 **D21 — Swarm Overdrive, shipped 2026-12-28.** [Results and rejected paths](ledger.md#h-nemo-d21-overdrive). D20 is the rollback. Preserve ID and D/J equivalence, real 3×500K, C1 Zenith, and measure both tail stalls and ordinary inter-token latency under mixed workloads.
 
 **D20 — Native Swarm, shipped Dec 28.** [Ownership and measured costs](ledger.md#h-nemo-d20-swarm--one-model-independent-state). D19 Zenith is C1 and was the D20 rollback; one copy of H5MX1, Lite V1, content-v3, 500K per lane, not per process. Require identical natural MAX IDs and committed D/J per stream. Include prompt time, membership changes and final fences in the economics.
