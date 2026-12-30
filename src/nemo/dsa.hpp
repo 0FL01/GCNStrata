@@ -725,6 +725,7 @@ __global__ void merge(const float* partial, int max_tiles, float* out, int count
 template<bool compressed>
 struct BasicDSA {
     flex::Writer delta;
+    basalt::Op ba_k,ba_v,ba_q,ba_o;
     bread::Op adapter[4];
     const void *wq, *wk, *wv, *wo, *wiq, *wik, *wiw;
     const float *qn, *qb, *kn, *kb;
@@ -792,6 +793,9 @@ struct BasicDSA {
         }
         project<append_only><<<(count+15)/16,512,0,s>>>(
             wk,wv,wik,wq,wiq,wiw,x,qin,kv,ik,q,iq,iw,BreadQkv{});
+        ba_k.apply(x,kv,1,s);
+        ba_v.apply(x,kv+dim,1,s);
+        if constexpr(!append_only)ba_q.apply(x,q,1,s);
     }
 
     template<bool append_only>
@@ -863,6 +867,7 @@ struct BasicDSA {
         else {
             q8(wo, o, y, heads*dim, 3072, s);
             delta.apply(o,y,1,s);
+            ba_o.apply(o,y,1,s);
         }
     }
 
@@ -959,7 +964,9 @@ struct BasicDSA {
         q8_batch(wv, x, bv, 3072, dim, n, s);
         q8_batch(wik, x, bik, 3072, idim, n, s);
         adapter[bread::K].apply(x,bk,n,s);
+        ba_k.apply(x,bk,n,s);
         adapter[bread::V].apply(x,bv,n,s);
+        ba_v.apply(x,bv,n,s);
         store<compressed><<<dim3(5,n),64,0,s>>>(bk, bv, bik, kn, kb,
             cache + size_t(pos)*row_slots<compressed>, index + size_t(pos)*index_stride);
 
@@ -999,6 +1006,7 @@ struct BasicDSA {
         float* parts = work + plan.parts;
         q8_batch(wq, x, bq, 3072, heads*dim, n, s);
         adapter[bread::Q].apply(x,bq,n,s);
+        ba_q.apply(x,bq,n,s);
         if (plan.dense)
             attend_rows(bq, cache, nullptr, bo, pos+1, plan.dense, parts, int(plan.attn_avail), s);
         if (plan.sparse)
@@ -1008,6 +1016,7 @@ struct BasicDSA {
         q8_batch(wo, bo, y, heads*dim, 3072, n, s);
         delta.apply(bo,y,n,s);
         adapter[bread::O].apply(bo,y,n,s);
+        ba_o.apply(bo,y,n,s);
     }
 };
 

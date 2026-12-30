@@ -134,7 +134,19 @@ void serve(Session& session) {
             if(count!=11)throw std::runtime_error("W22 missing block");
             std::cout.flush();continue;
         }
-        if((wit::enabled() || bread::enabled() || dank::enabled()) && (cmd=="W" || cmd=="L22" || cmd=="Z22"))
+        if(state_test && !swarm && cmd=="R22" && basalt::enabled() && end(in)) {
+            if(!session.tokens.empty() || !pending.empty() || !session.draft || !session.stages[0]->graft)
+                throw std::runtime_error("R22 requires empty C1");
+            static_assert(2*16*12288<=scratch_words);
+            for(auto p:basalt::pairs){
+                int gpu=architecture::graph.blocks[p.idx].device;
+                auto& d=*session.stages[gpu];d.select();
+                auto& b=*d.blocks.at(p.idx-architecture::cuts[gpu]);
+                b.site(p).proof(d.scratch,d.scratch+16*12288,d.stream);
+            }
+            std::cout.flush();continue;
+        }
+        if((basalt::enabled() || wit::enabled() || bread::enabled() || dank::enabled()) && (cmd=="W" || cmd=="L22" || cmd=="Z22"))
             throw std::runtime_error("standalone D22 adapter only");
         if(state_test && !swarm && cmd=="K22" && dank::enabled() && end(in)) {
             if(!session.tokens.empty() || !pending.empty() || !session.draft || !session.stages[0]->graft)

@@ -108,6 +108,26 @@ __global__ void __launch_bounds__(256) joint(const q8i::I* base, const float* x,
     a=q8i::leader_sum<true>(a);
     if (!lane) z[row]=a;
 }
+template<class Adapter>
+void verify_rows(const Adapter& op,int k,int m,float* x,float* y,hipStream_t s) {
+    constexpr int n=16;
+    std::vector<float> in(n*k),base(n*m),a(n*m),one(m);
+    for(auto* u:{&in,&base})for(int t=0;t<n;t++){
+        int cols=int(u->size())/n;
+        for(int j=0;j<cols;j++)(*u)[t*cols+j]=float((17*j+13*t+7)%251-125)/128.f;
+    }
+    HIP_OK(hipMemcpy(x,in.data(),4*n*k,hipMemcpyHostToDevice));
+    HIP_OK(hipMemcpy(y,base.data(),4*n*m,hipMemcpyHostToDevice));
+    op.apply(x,y,n,s);
+    HIP_OK(hipStreamSynchronize(s));HIP_OK(hipMemcpy(a.data(),y,a.size()*4,hipMemcpyDeviceToHost));
+    for(int t=0;t<n;t++){
+        HIP_OK(hipMemcpy(y,base.data()+t*m,m*4,hipMemcpyHostToDevice));
+        op.apply(x+t*k,y,1,s);
+        HIP_OK(hipStreamSynchronize(s));HIP_OK(hipMemcpy(one.data(),y,m*4,hipMemcpyDeviceToHost));
+        if(std::memcmp(a.data()+t*m,one.data(),m*4))throw std::runtime_error("D22 pair parity");
+    }
+    std::cout.write(reinterpret_cast<const char*>(a.data()),a.size()*4);
+}
 struct Op {
     float *w=nullptr,*z=nullptr;
     bool skipped=false;
@@ -173,24 +193,8 @@ struct Op {
         HIP_OK(hipGetLastError());
     }
     void proof(float* x,float* y,hipStream_t s) const {
-        constexpr int n=16;
         if(!w && !skipped)throw std::runtime_error("inactive D22 pair");
-        std::vector<float> in(n*k),base(n*m),a(n*m),one(m);
-        for(auto* u:{&in,&base})for(int t=0;t<n;t++){
-            int cols=int(u->size())/n;
-            for(int j=0;j<cols;j++)(*u)[t*cols+j]=float((17*j+13*t+7)%251-125)/128.f;
-        }
-        HIP_OK(hipMemcpy(x,in.data(),4*n*k,hipMemcpyHostToDevice));
-        HIP_OK(hipMemcpy(y,base.data(),4*n*m,hipMemcpyHostToDevice));
-        apply(x,y,n,s);
-        HIP_OK(hipStreamSynchronize(s));HIP_OK(hipMemcpy(a.data(),y,a.size()*4,hipMemcpyDeviceToHost));
-        for(int t=0;t<n;t++){
-            HIP_OK(hipMemcpy(y,base.data()+t*m,m*4,hipMemcpyHostToDevice));
-            apply(x+t*k,y,1,s);
-            HIP_OK(hipStreamSynchronize(s));HIP_OK(hipMemcpy(one.data(),y,m*4,hipMemcpyDeviceToHost));
-            if(std::memcmp(a.data()+t*m,one.data(),m*4))throw std::runtime_error("D22 pair parity");
-        }
-        std::cout.write(reinterpret_cast<const char*>(a.data()),a.size()*4);
+        verify_rows(*this,k,m,x,y,s);
     }
 };
 }

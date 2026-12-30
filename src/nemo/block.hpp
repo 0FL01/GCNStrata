@@ -89,6 +89,7 @@ struct Residual {
 #include "dank.hpp"
 #include "bread.hpp"
 #include "halfwit.hpp"
+#include "basalt.hpp"
 #include "gdp.hpp"
 #include "dsa.hpp"
 #include "moe.hpp"
@@ -142,6 +143,27 @@ struct Block {
     std::unique_ptr<dsa_detail::Front> front;
     dank::Op ff_in;
     size_t early_runs=0;
+    basalt::Op& site(basalt::Pair p) {
+        auto n=p.name;
+        if(gdp && n=="gdp_out")return gdp->out_delta;
+        if(dense){
+            if(n=="ffn_up")return dense->ba_up;
+            if(n=="ffn_down")return dense->ba_down;
+        }
+        if(dsa){
+            if(n=="attn_k")return dsa->ba_k;
+            if(n=="attn_v")return dsa->ba_v;
+            if(n=="attn_q")return dsa->ba_q;
+            if(n=="attn_output")return dsa->ba_o;
+        }
+        if(moe){
+            if(n=="ffn_up_shexp")return moe->ba_up;
+            if(n=="ffn_down_shexp")return moe->ba_down;
+            if(n=="moe_down_proj")return moe->ba_compress;
+            if(n=="moe_up_proj")return moe->ba_expand;
+        }
+        throw std::runtime_error("bad W2-E site");
+    }
     Block(Model& m, int i, int ctx, float* scratch, float* buf): idx(i), l(m,"blk."+std::to_string(i)+".",ctx,scratch) {
         x=buf; y=x+tile_rows*width; shortcut=y+tile_rows*width;
         const auto spec=architecture::graph.blocks[i];
@@ -156,6 +178,12 @@ struct Block {
             }
         }
         if (dsa && moe && mi50_plan()) front=std::make_unique<dsa_detail::Front>(l);
+        if(basalt::enabled()) {
+            auto t=std::getenv("NEMO_STATE_TEST");
+            if(!t || std::string_view(t)!="1" || wit::enabled() || bread::enabled() || dank::enabled() ||
+               flex::Writer::enabled() || flex::Writer::shared())throw std::runtime_error("W2-E requires isolated C1");
+            for(auto p:basalt::pairs)if(p.idx==i)site(p).load(l,p);
+        }
         if(bread::enabled()) {
             if(dsa)for(int j=0;j<4;j++) dsa->adapter[j].load(l,i,bread::Key(j));
             if(moe)for(int j=0;j<2;j++) moe->adapter[j].load(l,i,bread::Key(j+bread::Up));

@@ -555,6 +555,7 @@ static_assert(sizeof(BatchScratch) <= scratch_words * sizeof(float));
 } // namespace moe_detail
 
 struct Dense {
+    basalt::Op ba_up,ba_down;
     const void *up, *down;
     float *h, *batch_h;
     explicit Dense(Layer& l) : up(l.get("ffn_up.weight")), down(l.get("ffn_down.weight")),
@@ -564,15 +565,23 @@ struct Dense {
     void batch(const float* x, float* y, int n, hipStream_t s) {
         using namespace moe_detail;
         q8_batch(up, x, batch_h, embed, dense, n, s);
+        ba_up.apply(x,batch_h,n,s);
         activate_rows<<<n*dense/256, 256, 0, s>>>(batch_h);
         HIP_OK(hipGetLastError());
         q8_batch(down, batch_h, y, dense, embed, n, s);
+        ba_down.apply(batch_h,y,n,s);
     }
 
     void run(const float* normalized_ffn, float* y, hipStream_t s) {
         using namespace moe_detail;
-        activated_up(up, normalized_ffn, h, embed, dense, s);
+        if (ba_up.w) {
+            q8(up,normalized_ffn,h,embed,dense,s);
+            ba_up.apply(normalized_ffn,h,1,s);
+            activate_rows<<<dense/256,256,0,s>>>(h);
+            HIP_OK(hipGetLastError());
+        } else activated_up(up, normalized_ffn, h, embed, dense, s);
         q8(down, h, y, dense, embed, s);
+        ba_down.apply(h,y,1,s);
     }
 };
 
@@ -580,6 +589,7 @@ struct MoE {
     dank::Op ff_out;
     bread::Op adapter[2];
     wit::Op wit_down;
+    basalt::Op ba_up,ba_down,ba_compress,ba_expand;
     flex::Writer delta,shared_delta; // main and route streams overlap
     bool gate_bf16 = false;
     // Raw router rows as BF16 high halves when every low half is zero.
@@ -647,6 +657,7 @@ struct MoE {
         select_experts<<<n, 64, 0, s>>>(b.logits, bias, b.ids, b.weights);
         HIP_OK(hipGetLastError());
         q8_batch(compress, normalized_shortcut, b.z, embed, latent, n, s);
+        ba_compress.apply(normalized_shortcut,b.z,n,s);
         if (grouped(n, up.raw != nullptr)) mx_batch_pair(up, down, b, n, s);
         else project_pair(up, down, b.ids, b.z, b.packed, b.h, b.rows, n, s);
         mix_norm<<<n, 256, 0, s>>>(b.rows, b.weights, norm, b.z);
@@ -655,6 +666,7 @@ struct MoE {
         // The expert hidden rows are dead; publish the expanded route here.
         q8_batch(expand, b.z, b.h, latent, embed, n, s);
         delta.apply(b.z,b.h,n,s);
+        ba_expand.apply(b.z,b.h,n,s);
     }
 
     void batch(const float* normalized_shortcut, const float* normalized_ffn, float* y,
@@ -671,6 +683,7 @@ struct MoE {
         using namespace moe_detail;
         q8_batch(shared_up, normalized_ffn, shared, embed, hidden, n, s);
         adapter[0].apply(normalized_ffn,shared,n,s);
+        ba_up.apply(normalized_ffn,shared,n,s);
         activate_rows<<<n*hidden/256, 256, 0, s>>>(shared);
         HIP_OK(hipGetLastError());
         q8_batch(shared_down, shared, y, hidden, embed, n, s);
@@ -678,6 +691,7 @@ struct MoE {
         ff_out.apply(shared,y,n,s);
         adapter[1].apply(shared,y,n,s);
         wit_down.apply(shared,y,n,s);
+        ba_down.apply(shared,y,n,s);
         if (ready) {
             HIP_OK(hipGetLastError());
             HIP_OK(hipStreamWaitEvent(s,ready,0));
@@ -692,10 +706,15 @@ struct MoE {
         (gate_bf16 ? route_raw<true> : route_raw<false>)<<<experts/4, 256, 0, s>>>(gate, normalized_shortcut, logits, bias, ids, weights, counter);
         HIP_OK(hipGetLastError());
         q8(compress, normalized_shortcut, z, embed, latent, s);
+        ba_compress.apply(normalized_shortcut,z,1,s);
         project_pair(up, down, ids, z, packed, h, rows, 1, s);
         mix_norm<<<1, 256, 0, s>>>(rows, weights, norm, z);
         HIP_OK(hipGetLastError());
-        if (delta.weight) {
+        if (ba_expand.w) {
+            q8(expand,z,routed,latent,embed,s);
+            ba_expand.apply(z,routed,1,s);
+            if(done) HIP_OK(hipEventRecord(done,s));
+        } else if (delta.weight) {
             q8(expand,z,routed,latent,embed,s);
             delta.apply(z,routed,1,s,done);
         } else if (done) {
@@ -715,11 +734,17 @@ struct MoE {
             adapter[0].combine<96,Activated>(shared_up, normalized_ffn, shared_h, s);
             adapter[1].combine<128>(shared_down, shared_h, y, s);
         } else {
-            activated_up(shared_up, normalized_ffn, shared_h, embed, hidden, s);
+            if (ba_up.w) {
+                q8(shared_up,normalized_ffn,shared_h,embed,hidden,s);
+                ba_up.apply(normalized_ffn,shared_h,1,s);
+                activate_rows<<<hidden/256,256,0,s>>>(shared_h);
+                HIP_OK(hipGetLastError());
+            } else activated_up(shared_up, normalized_ffn, shared_h, embed, hidden, s);
             q8(shared_down, shared_h, y, hidden, embed, s);
             shared_delta.apply(shared_h,y,1,s);
             ff_out.apply(shared_h,y,1,s);
             wit_down.apply(shared_h,y,1,s);
+            ba_down.apply(shared_h,y,1,s);
         }
         if (ready) HIP_OK(hipStreamWaitEvent(s,ready,0));
         if (!add) return;
