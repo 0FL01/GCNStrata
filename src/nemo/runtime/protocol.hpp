@@ -267,6 +267,49 @@ void serve(Session& session) {
             std::cout<<session.state_digest(true)<<std::endl;
             continue;
         }
+        // C1 lab only. Collect the *pre*-target feature for supervised learning,
+        // or sample an ephemeral readout delta. Never modify checkpoint scores.
+        if (state_test && (cmd=="F23" || cmd=="S23") && prompt_ready && pending.empty() &&
+            !session.tokens.empty() && int(session.tokens.size())<session.ctx &&
+            session.profile==Profile::Off && session.draft) {
+            if(session.device_winner>=0) session.materialize();
+            int id=-1;
+            if(cmd=="F23") {
+                Swarm::need(number(in,id) && end(in) && id>=-1 && id<vocab);
+                const auto& logits=session.scores;
+                const auto peak=std::max_element(logits.begin(),logits.end());
+                std::cout<<"F "<<(peak-logits.begin())<<' '<<(id<0 ? 0.f : *peak-logits[id])<<' ';
+                // Raw little-endian FP32 as hex fits the existing line protocol.
+                const auto* data=reinterpret_cast<const unsigned char*>(session.previous);
+                constexpr char hex[]="0123456789abcdef";
+                std::string row(8*width,'0');
+                for(int i=0;i<4*width;++i) {
+                    row[2*i]=hex[data[i]>>4]; row[2*i+1]=hex[data[i]&15];
+                }
+                std::cout<<row<<std::endl;
+                if(id<0) continue;
+            } else {
+                uint64_t seed;
+                Swarm::need(number(in,seed));
+                auto logits=session.scores;
+                int last=-1, count=0;
+                while(!end(in)) {
+                    int token; float change;
+                    Swarm::need(number(in,token) && number(in,change) && token>last && token<vocab &&
+                                std::isfinite(change) && std::abs(change)<=64 && ++count<=4096);
+                    logits[token]+=change;
+                    last=token;
+                }
+                id=sample_cpu(logits,1.,1.,0,seed,.005);
+                std::cout<<"T "<<id<<std::endl;
+            }
+            if(session.split) session.split->anticipate=false;
+            session.defer=false;
+            session.observe(id);
+            session.decode(id,false);
+            if(id==session.args_id && !std::exchange(args_saved,true)) session.save();
+            continue;
+        }
         // K keep crc32 adler32 [ids...]: the prompt is the first `keep` tokens
         // of the engine's own list plus the given suffix. Both checksums of the
         // kept prefix must match, else STALE <tokens> and the adapter resends P.
