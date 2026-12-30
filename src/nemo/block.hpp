@@ -145,7 +145,15 @@ struct Block {
     size_t early_runs=0;
     basalt::Op& site(basalt::Pair p) {
         auto n=p.name;
-        if(gdp && n=="gdp_out")return gdp->out_delta;
+        if(gdp){
+            if(n=="gdp_out")return gdp->out_delta;
+            if(n=="gdp_q")return gdp->dq;
+            if(n=="gdp_k")return gdp->dk_;
+            if(n=="gdp_v")return gdp->dv_;
+            if(n=="gdp_decay")return gdp->dd;
+            if(n=="gdp_beta")return gdp->db;
+            if(n=="gdp_gate")return gdp->dg;
+        }
         if(dense){
             if(n=="ffn_up")return dense->ba_up;
             if(n=="ffn_down")return dense->ba_down;
@@ -182,7 +190,10 @@ struct Block {
             auto t=std::getenv("NEMO_STATE_TEST");
             if(!t || std::string_view(t)!="1" || wit::enabled() || bread::enabled() || dank::enabled() ||
                flex::Writer::enabled() || flex::Writer::shared())throw std::runtime_error("W2-E requires isolated C1");
-            for(auto p:basalt::pairs)if(p.idx==i)site(p).load(l,p);
+            if(basalt::xray() && (std::getenv("NEMO_D22_BASALT") || std::getenv("NEMO_D22_FOCUS") ||
+                                  std::getenv("NEMO_D22_SECTION")))throw std::runtime_error("mixed X65");
+            auto [begin,end]=basalt::sites();
+            for(auto p=begin;p!=end;++p)if(p->idx==i)site(*p).load(l,*p);
         }
         if(bread::enabled()) {
             if(dsa)for(int j=0;j<4;j++) dsa->adapter[j].load(l,i,bread::Key(j));

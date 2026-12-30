@@ -134,11 +134,13 @@ void serve(Session& session) {
             if(count!=11)throw std::runtime_error("W22 missing block");
             std::cout.flush();continue;
         }
-        if(state_test && !swarm && cmd=="R22" && basalt::enabled() && end(in)) {
+        if(state_test && !swarm && cmd==(basalt::xray()?"X22":"R22") && basalt::enabled() && end(in)) {
             if(!session.tokens.empty() || !pending.empty() || !session.draft || !session.stages[0]->graft)
                 throw std::runtime_error("R22 requires empty C1");
             static_assert(2*16*12288<=scratch_words);
-            for(auto p:basalt::pairs){
+            auto [begin,last]=basalt::sites();
+            for(auto it=begin;it!=last;++it){
+                auto p=*it;
                 int gpu=architecture::graph.blocks[p.idx].device;
                 auto& d=*session.stages[gpu];d.select();
                 auto& b=*d.blocks.at(p.idx-architecture::cuts[gpu]);

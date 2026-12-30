@@ -321,7 +321,17 @@ struct GDPRecurrence {
 struct GDP : GDPRecurrence {
     const bool local=mi50_plan();
     size_t local_runs=0;
-    basalt::Op out_delta;
+    basalt::Op out_delta,dq,dk_,dv_,dd,db,dg;
+    // Correct before conv/history. Batch keeps a second channels plane
+    // between raw QKV and decay, unlike the singleton memo slot.
+    void input_delta(const float* x,float* raw,float* d,float* b,float* g,int n,hipStream_t s) const {
+        using namespace gdp_detail;
+        if(!dq.w)return;
+        dq.apply(x,raw,n,s);
+        dk_.apply(x,raw+n*nq,n,s);
+        dv_.apply(x,raw+n*(nq+nk),n,s);
+        dd.apply(x,d,n,s);db.apply(x,b,n,s);dg.apply(x,g,n,s);
+    }
     flex::Writer delta;
     const void *wq, *wk, *wv, *wd, *wb, *wg, *wo;
     float *slot, *scratch;
@@ -357,6 +367,7 @@ struct GDP : GDPRecurrence {
         using namespace gdp_detail;
         if (!hit) project<<<integer_rows / q8i::fused_rows, 512, 0, s>>>(
             wq, wk, wv, wd, wb, wg, x, raw, raw + channels, raw + channels + heads, raw + token_words - nv);
+        if(!hit)input_delta(x,raw,raw+channels,raw+channels+heads,raw+token_words-nv,1,s);
         advance(raw, s);
         if (local) {
             ++local_runs;
@@ -382,6 +393,7 @@ struct GDP : GDPRecurrence {
         q8_batch(wd, x, d, 3072, heads, n, s);
         q8_batch(wb, x, b, 3072, steps * heads, n, s);
         q8_batch(wg, x, g, 3072, nv, n, s);
+        input_delta(x,raw,d,b,g,n,s);
         advance_batch(raw, prepared, d, b, g, n, s);
         q8_batch(wo, raw, y, nv, 3072, n, s);
         delta.apply(raw,y,n,s);
