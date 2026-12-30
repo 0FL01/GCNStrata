@@ -11,6 +11,10 @@ inline int focused() {
         const auto* name=std::getenv("NEMO_D22_FOCUS");
         if(!name)return 0;
         if(enabled() && !std::getenv("NEMO_D22_SECTION")) {
+            // Keep the entire prompt, tool payloads and short decisions on
+            // D21. Only ordinary rows of an already long thought may enter
+            // the full v5 graph. Prefix decisions follow the committed IDs.
+            if(std::string_view(name)=="after256")return 3;
             if(std::string_view(name)=="inside")return 1;
             if(std::string_view(name)=="outside")return 2;
             // All DSA writes; shared FFN only outside THINK. Distinct from
