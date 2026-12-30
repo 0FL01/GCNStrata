@@ -2,7 +2,7 @@
 
 ## Active research
 
-**D23 — autonomous working memory (research only).** [Evidence and failure conditions](ledger.md#h-nemo-d23-memory--autonomous-working-set). Teach H5 to avoid irrelevant input, release completed work before forced compaction and recover precise facts on demand. Prioritize solved tasks, preserved facts and reduced forced compaction over prefix hits. No changes to the agent, OCM, their instructions or configuration. Compare matched stochastic controls; neither a cheaper first action nor a valid draft constitutes a solved task.
+**D23 — working memory M3.1 RC2, shipped 2026-12-30.** D22 retained for rollback. [Evidence and failure conditions](ledger.md#h-nemo-d23-memory--autonomous-working-set). Teach H5 to avoid irrelevant input, release completed work before forced compaction and recover precise facts on demand. Prioritize solved tasks, preserved facts and reduced forced compaction over prefix hits. No changes to the agent, OCM, their instructions or configuration. Compare matched stochastic controls; neither a cheaper first action nor a valid draft constitutes a solved task.
 
 **D22 — Bread Commit, shipped 2026-12-30.** [Outcomes and limits](ledger.md#h-nemo-d22-commit--tool-conditioned-release). D21 retained for rollback.
 
