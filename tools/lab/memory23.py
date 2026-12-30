@@ -7,8 +7,8 @@ import tempfile
 
 import numpy as np
 
-# D23 refit1.jsonl, stage=fit (weights_b3, late_b3).
-STORE = '1d0b1a1a38484e0628c17f87647649961185938b665b3bd57e00a4844c5c1753'
+# D24 train24.jsonl, stage=fit: new writer only. SELECT remains D23 RC2.
+STORE = 'd70c842eaea743e67be72cfeb39764b1aae68e49ffd7093d46a014ae5879db8c'
 SELECT = '32fcc06b29c402ec02ee81dd28f9733ad1b18ff0d9ad3e746a04b88e7f987a06'
 
 
