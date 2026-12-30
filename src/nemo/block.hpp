@@ -100,10 +100,17 @@ struct Fork {
     hipStream_t stream{};
     hipEvent_t ready{}, done{};
     float* separate=nullptr;
+    // Only BatchScratch competes with the mixer for the main slab. Serial
+    // batch, model conversion and Engram may still use all 100 MiB.
+    static constexpr size_t route_slots=18ull<<20; // 72 MiB
+    static constexpr size_t total=route_slots+TargetDSA::parallel_slots;
     explicit Fork(Layer& global) {
-        static_assert(TargetDSA::work_slots>=gdp_detail::batch_words);
+        static_assert(sizeof(moe_detail::BatchScratch)<=route_slots*sizeof(float));
+        static_assert(total>=scratch_words && TargetDSA::parallel_slots>=gdp_detail::batch_words);
         static_assert(gdp_detail::batch_words>=tile_rows*moe_detail::hidden);
-        if (mi50_plan() && !trace) separate=global.alloc(TargetDSA::work_slots);
+        const bool overlap=mi50_plan() && !trace;
+        global.scratch=global.alloc(overlap ? total : scratch_words);
+        if (overlap) separate=global.scratch+route_slots;
         stream=owner.open(separate!=nullptr);
         HIP_OK(hipEventCreateWithFlags(&ready,hipEventDisableTiming | hipEventDisableSystemFence));
         HIP_OK(hipEventCreateWithFlags(&done,hipEventDisableTiming | hipEventDisableSystemFence));

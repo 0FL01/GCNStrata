@@ -732,6 +732,9 @@ struct BasicDSA {
     int* selected;
     float* work;
     static constexpr size_t work_slots = scratch_words;
+    // While the expert route is in flight, balance selection and attention
+    // in the smaller, independent mixer panel. No change within a query.
+    static constexpr size_t parallel_slots = 16ull << 20; // 64 MiB
     static_assert(work_slots <= size_t(INT_MAX));
 
     explicit BasicDSA(Layer& l, const BasicDSA* first=nullptr) {
@@ -953,7 +956,7 @@ struct BasicDSA {
         if (!n) return;
         if (n == 1) return run(x, y, pos, s);
         float* work=separate ? separate : this->work;
-        const auto plan = BatchLayout::make(pos, n, work_slots);
+        const auto plan = BatchLayout::make(pos, n, separate ? parallel_slots : work_slots);
 
         // Phase 0: project K, V and index-K into the front of work and write
         // cache/index. bk, bv and bik are dead once store completes on stream s.

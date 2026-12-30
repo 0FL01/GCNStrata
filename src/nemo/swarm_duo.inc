@@ -26,14 +26,15 @@ bool duo(int longest,std::vector<uint64_t> seeds[3],CommandInput* stream) {
     // stage slab. The MTP attention owns its private decode temporaries.
     // Fork::separate is only live in PP. Never overlap it with WF or WC.
     constexpr size_t capacity=98304;
-    static_assert(capacity*k<=TargetDSA::work_slots);
-    constexpr size_t offset=scratch_words-capacity*z;
+    // Duo owns the contiguous high end across both serial and fork slabs.
+    static_assert(Fork::total>=capacity*(k+z));
+    constexpr size_t offset=Fork::total-capacity*(k+z);
     static_assert(offset>=tile_rows*(engram::dim+2*width));
     static_assert(offset>=dsa_detail::heads*(dsa_detail::top/dsa_detail::tile)*dsa_detail::stride+500000+256*256);
     auto second=draft.mtp;
-    second.dsa.cache=draft.owner.fork->separate;
+    if(!draft.owner.fork->separate) return false;
     second.dsa.index=draft.owner.scratch+offset;
-    if(!second.dsa.cache) return false;
+    second.dsa.cache=second.dsa.index+capacity*z;
     auto transfer=[&](int pos,int rows,bool load) {
         if(!rows) return;
         draft.owner.select();

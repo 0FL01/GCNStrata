@@ -174,7 +174,7 @@ struct Stage {
         stream=batch_stream.open();
         fork=std::make_unique<Fork>(global);
         r=global.alloc(tile_rows*wide);
-        global.scratch=scratch=global.alloc(scratch_words);
+        scratch=global.scratch;
         auto* buf=global.alloc(tile_rows*wide);
         if (!d) {
             load_embedding(m);
