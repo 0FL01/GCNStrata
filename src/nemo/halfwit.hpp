@@ -51,7 +51,17 @@ struct Op {
     }
     void apply(const float* x,float* y,int n,hipStream_t s) const {
         if(!w)return;
-        apply_one<<<dim3(6,n),64,0,s>>>(w,x,y);
+        // W22 has no SpanMask: it verifies all coefficients, not exposure.
+        const auto* mask=bread::SpanMask::current;
+        if(mask && mask->count!=n) throw std::logic_error("WSP phase extent");
+        for(int i=0,j;i<n;i=j) {
+            j=n;
+            if(mask){
+                for(j=i+1;j<n && mask->active[i]==mask->active[j];j++){}
+                if(!mask->active[i])continue;
+            }
+            apply_one<<<dim3(6,j-i),64,0,s>>>(w,x+i*4096,y+i*3072);
+        }
         HIP_OK(hipGetLastError());
     }
     void proof(float* x,float* y,hipStream_t s) const {

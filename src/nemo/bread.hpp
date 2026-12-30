@@ -14,6 +14,8 @@ inline int focused() {
             if(std::string_view(name)=="inside")return 1;
             if(std::string_view(name)=="outside")return 2;
         }
+        if(!enabled() && std::getenv("NEMO_D22_WIT") && !std::getenv("NEMO_D22_SECTION") &&
+           std::string_view(name)=="after256")return 3;
         throw std::runtime_error("invalid D22 phase");
     }();
     return mode;
@@ -28,7 +30,9 @@ struct SpanMask {
         if(n<1 || n>tile_rows)throw std::logic_error("D22 focus extent");
         for(int i=0;i<n;++i){
             age=controls.age(age,ids[i]);
-            active[i]=(age!=0)==(focused()==1);
+            // The marker is age 1. Leave the first 256 payload rows and
+            // non-text controls unchanged. Never change sampling or force exit.
+            active[i]=focused()==3 ? age>257 && ids[i]>=1000 : (age!=0)==(focused()==1);
         }
         prev=current;current=this;
     }
