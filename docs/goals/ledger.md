@@ -1396,3 +1396,11 @@ Real Solo #6/8 output −25.89% at matching entry, one client isolation failure 
 #### D22 phase vs exact Triple
 
 [ΔLab and transfer](https://github.com/0FL01/strata-mi50-lain/tree/8cf9ccb1/artifacts/nemo-d22-20261228/bread): `6e962a30` +2000 TRAIN Inside 4/6 with multi-wrap loss, Outside 6/6 vs A 4/6 but **58938** vs **40379** generated. The adapter applied outside THINK does not recover the Schedule peer edge on its first installed-client check. Orthogonal to this: `32085b5b` keeps ordering of each Q8 G32 output and each v5 rank product. On full v5 4×MI50 C1 MAX .005 (including cold/warm D and J, final fence), 8K+1024 122.73→140.38, 36997+866 129.48→144.33 ID/s compared with Joint. Keep both optimizations for future laboratory work. Not proof of quality, no deployment.
+
+#### Outside and independent shared Down signals
+
+`6e962a30` Outside earned one net additional tool-contract pass on 8 new roots. The seven rejected submissions all had passing module contents; not evidence of more algorithmic solves. On real Schedule/Cachetools/Pointer it preserved strict delivery at +36.64% G. Keep for wire quality; not for efficiency. [Receipts](https://github.com/0FL01/strata-mi50-lain/tree/c7038259/artifacts/nemo-d22-20261228/bread).
+
+`6594fa99` unmodified HalfWit 11×rank-one after shared Down only; no Bread88/latent, same D21 H5MAX Engram. 540672 FP32 results vs CPU, D/J cold & bulk/single passed. Lower G but genuine multi-wrap loss at 227900; 3/6 instead of 4/6. [Three actual input-matched Solo pairs](https://github.com/0FL01/strata-mi50-lain/tree/fde9572e/artifacts/nemo-d22-20261228/bread/day2): 3/3→2/3 (aborted read turn not silently excused), G/strict solve 53033→66497, active old Cachetools generation adopted a newer result. Lower p95 THINK need not lower total. No promotion.
+
+Changed premise: zeroing the last two output factors reinstated 4/6 on the six draws for 8747 vs 40379 G; shorter reasoning appears possible without either exit site. The nine remaining writes also missed the old-generation edge on live transfer. `e60bfe48` isolates direct influence on *later reasoning* only. Reconstruct from canonical IDs, no replay tax or output limits; downstream state can still change. Test ordinary actions and natural costs, not just close probability or style.
