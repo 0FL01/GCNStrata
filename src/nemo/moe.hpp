@@ -577,6 +577,7 @@ struct Dense {
 };
 
 struct MoE {
+    bread::Op adapter[2];
     bool gate_bf16 = false;
     // Raw router rows as BF16 high halves when every low half is zero.
     static const float* load_gate(Layer& l, bool& bf16) {
@@ -663,9 +664,11 @@ struct MoE {
                       float* shared, hipEvent_t ready) {
         using namespace moe_detail;
         q8_batch(shared_up, normalized_ffn, shared, embed, hidden, n, s);
+        adapter[0].apply(normalized_ffn,shared,n,s);
         activate_rows<<<n*hidden/256, 256, 0, s>>>(shared);
         HIP_OK(hipGetLastError());
         q8_batch(shared_down, shared, y, hidden, embed, n, s);
+        adapter[1].apply(shared,y,n,s);
         if (ready) {
             HIP_OK(hipGetLastError());
             HIP_OK(hipStreamWaitEvent(s,ready,0));
@@ -696,8 +699,13 @@ struct MoE {
     // residual update (same float add as add_route). The stream still joins.
     void finish(const float* normalized_ffn, float* y, hipStream_t s, hipEvent_t ready=nullptr, bool add=true) {
         using namespace moe_detail;
-        activated_up(shared_up, normalized_ffn, shared_h, embed, hidden, s);
-        q8(shared_down, shared_h, y, hidden, embed, s);
+        if (adapter[0].w && bread::live()) {
+            adapter[0].combine<96,Activated>(shared_up, normalized_ffn, shared_h, s);
+            adapter[1].combine<128>(shared_down, shared_h, y, s);
+        } else {
+            activated_up(shared_up, normalized_ffn, shared_h, embed, hidden, s);
+            q8(shared_down, shared_h, y, hidden, embed, s);
+        }
         if (ready) HIP_OK(hipStreamWaitEvent(s,ready,0));
         if (!add) return;
         add_route<<<embed/256, 256, 0, s>>>(routed, y);

@@ -49,7 +49,7 @@ bool duo(int longest,std::vector<uint64_t> seeds[3],CommandInput* stream) {
     transfer(0,uploaded,true);
 
     struct Pass {
-        int j,i,id,slot;
+        int j,i,id,slot,parent,child;
         engram::Context path;
         bool landed=false;
     };
@@ -129,6 +129,8 @@ bool duo(int longest,std::vector<uint64_t> seeds[3],CommandInput* stream) {
                         p=&passes[used++];
                         p->j=j;p->i=i;p->id=trial?draws[r].guess:draws[r].exact;
                         p->slot=4*(i%4)+2*j+int(trial);
+                        // A repair branches from the same accepted predecessor, not the miss.
+                        p->parent=i?draws[r-2].chosen->child:lane[j].phase;
                         p->path=i?draws[r-2].chosen->path:lane[j].suffix;
                         draws[r].chosen=p;
                     } else {
@@ -154,8 +156,9 @@ bool duo(int longest,std::vector<uint64_t> seeds[3],CommandInput* stream) {
                 }
                 auto* events=pipe.landed[p->slot];
                 if(d && pipe.gate[d]) HIP_OK(hipStreamWaitEvent(stage.stream,events[d-1],0));
-                stage.step(&p->id,base[j]+i,1,d?pipe.edge(p->slot,d-1):nullptr,pipe.edge(p->slot,d),
-                           true,0,nullptr,d?nullptr:&p->path,events[d]);
+                const int child=stage.step(&p->id,base[j]+i,1,d?pipe.edge(p->slot,d-1):nullptr,
+                                           pipe.edge(p->slot,d),true,p->parent,nullptr,d?nullptr:&p->path,events[d]);
+                if(!d) p->child=child;
                 stage.settle();
                 auto forward=[&] {
                     {
@@ -205,7 +208,7 @@ bool duo(int longest,std::vector<uint64_t> seeds[3],CommandInput* stream) {
             stage.select();l.bind(3);
             if(pipe.gate[3]) HIP_OK(hipStreamWaitEvent(stage.stream,pipe.landed[p->slot][2],0));
             auto* out=hidden(j,i+1);
-            stage.step(&p->id,base[j]+i,1,pipe.edge(p->slot,2),out,true);
+            stage.step(&p->id,base[j]+i,1,pipe.edge(p->slot,2),out,true,p->parent);
             checkpoint[j]=p->id==s.args_id && !l.args_saved;
             std::cout<<(checkpoint[j]?"A ":"T ")<<j<<' '<<p->id;
             std::cout<<' '<<i<<' '<<seeds[j][i];
@@ -275,7 +278,8 @@ bool duo(int longest,std::vector<uint64_t> seeds[3],CommandInput* stream) {
     for(int j=0;j<2;++j) {
         auto& l=lane[j];
         for(int i=0;i<known[j];++i) l.ids.push_back(draws[2*i+j].exact);
-        l.suffix=draws[2*(known[j]-1)+j].chosen->path;
+        const auto* tip=draws[2*(known[j]-1)+j].chosen;
+        l.suffix=tip->path;l.phase=tip->child;
         std::copy_n(hidden(j,known[j]),width,l.hidden.data());
         if(checkpoint[j]) {
             l.args_saved=true;

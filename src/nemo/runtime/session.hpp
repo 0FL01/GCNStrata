@@ -160,6 +160,8 @@ struct Session : CommittedState, SpeculativeSlots {
             helix=std::make_unique<Helix>(m,ctx,stages,*split,*draft_head,*draft,baton);
             stages[0]->rotate=true;
         }
+        if (bread::enabled() && (profile!=Profile::Off || m.tool_end()!=8 || m.think.open!=34 ||
+            m.think.close!=35 || m.think.tools!=9)) throw std::runtime_error("unexpected Commit vocabulary or profile");
         if(profile!=Profile::Off) configure_depth(m.think);
         if (!split) {
             stages[3]->select();
@@ -251,9 +253,9 @@ struct Session : CommittedState, SpeculativeSlots {
     size_t phase_prefix=0;
     int phase=0;
     int think_phase() {
-        if(profile==Profile::Off) return 0;
+        if(profile==Profile::Off && !bread::enabled()) return 0;
         const auto& ids=stages[1]->global.model.think;
-        while(phase_prefix<tokens.size()) phase=ids.age(phase,tokens[phase_prefix++]);
+        while(phase_prefix<tokens.size()) phase=bread::next(ids,phase,tokens[phase_prefix++]);
         return phase;
     }
     // Derived exclusively from committed IDs. Never advance this cursor

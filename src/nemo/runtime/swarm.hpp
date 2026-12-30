@@ -30,6 +30,7 @@ struct Swarm {
     struct Lane {
         std::vector<Binding> view[4];
         Tokens ids;
+        int phase=0; // after exactly ids, never an unfinished PP or trial
         std::vector<float> logits=std::vector<float>(vocab);
         std::array<float,width> hidden{};
         std::deque<Checkpoint> snapshots;
@@ -115,10 +116,9 @@ struct Swarm {
         for (auto& t:s.stages) { t->select(); HIP_OK(hipDeviceSynchronize()); need(t->clean()); }
 
         s.stages[0]->clear_tokens();
-        lane[0].ids=s.tokens;
+        capture_prefix(lane[0]);
         lane[0].logits=s.scores;
         std::copy_n(s.previous,width,lane[0].hidden.data());
-        lane[0].suffix=s.committed_suffix();
         reserve(0,c);
     }
     void reserve(int start,int c) {
@@ -165,11 +165,15 @@ struct Swarm {
         if(c==3) fold=std::make_unique<SwarmFold>(s);
         count=c;
     }
+    void capture_prefix(Lane& l) {
+        l.ids=s.tokens; l.suffix=s.committed_suffix(); l.phase=s.think_phase();
+    }
     // At a global boundary install a complete target view for D/J or PP.
     void install(int j) {
         auto& l=lane[j];
         for(int d=0;d<4;++d) l.bind(d);
         s.tokens=l.ids; s.scores=l.logits; s.device_winner=-1;
+        s.phase=l.phase; s.phase_prefix=l.ids.size();
         s.suffix=l.suffix; s.suffix_prefix=l.ids.size();
         std::copy_n(l.hidden.data(),width,s.previous);
     }
@@ -183,7 +187,7 @@ struct Swarm {
             i+=n;
         }
         s.redirect={};s.materialize();
-        l.logits=s.scores;l.ids=s.tokens;l.suffix=s.committed_suffix();
+        l.logits=s.scores;capture_prefix(l);
         std::copy_n(s.previous,width,l.hidden.data());
         install(0);
     }
@@ -227,7 +231,7 @@ struct Swarm {
         // Never start Zenith's lead on another lane's GDP bank.
         if(int(l.pending.size())>pos) {
             if(begin) {
-                l.ids=s.tokens; l.suffix=s.committed_suffix();
+                capture_prefix(l);
                 std::copy_n(s.previous,width,l.hidden.data());
             }
             if(!diagonal(j)) {
@@ -237,7 +241,7 @@ struct Swarm {
                 return;
             }
         }
-        l.ids=s.tokens;l.logits=s.scores;l.suffix=s.committed_suffix();
+        capture_prefix(l);l.logits=s.scores;
         std::copy_n(s.previous,width,l.hidden.data());
         l.ready=l.ids.size()==l.pending.size();
         if(l.ready || !(l.ids.size()%16384)) s.save();
@@ -269,7 +273,7 @@ struct Swarm {
             from.mtp->upload(int(from.ids.size()));
             swap_meta(keep,ram);ram.backing=nullptr;
             lane[0].ids.swap(from.ids);lane[0].logits.swap(from.logits);
-            lane[0].hidden=from.hidden;lane[0].suffix=from.suffix;
+            lane[0].hidden=from.hidden;lane[0].suffix=from.suffix;lane[0].phase=from.phase;
             s.anchors.clear();s.early_anchor=0;
         }
         restore();
@@ -313,7 +317,7 @@ struct Swarm {
     #include "waves.inc"
     #include "../swarm_duo.inc"
     void generate(std::istringstream& in,CommandInput* stream=nullptr) {
-        struct Row {int j,pos,id; uint64_t next; bool last; double start[4]{},stop[4]{},finish=0;};
+        struct Row {int j,pos,id; uint64_t next; bool last; int parent=0; double start[4]{},stop[4]{},finish=0;};
         std::vector<Row> work;
         std::vector<uint64_t> seeds[3];
         bool checkpoint[3]={};
@@ -378,7 +382,7 @@ struct Swarm {
                         });
                         if(error) return;
                     }
-                    if(!d) row.id=next[j];
+                    if(!d) {row.id=next[j];row.parent=l.phase;}
                     if(row.id<0) {
                         if(!d) publish(appended,k+1);
                         if(d<3) publish(issued[d],k+1);
@@ -392,8 +396,8 @@ struct Swarm {
                     if(d && pipe.gate[d]) HIP_OK(hipStreamWaitEvent(stage.stream,events[d-1],0));
                     float* out=d==3?hidden(j):pipe.edge(j,d);
                     meter.start(stage.stream);
-                    stage.step(&row.id,row.pos,1,d?pipe.edge(j,d-1):nullptr,out,true,0,nullptr,
-                               d?nullptr:&l.suffix,d<3?events[d]:meter.b);
+                    const int child=stage.step(&row.id,row.pos,1,d?pipe.edge(j,d-1):nullptr,out,true,
+                                               row.parent,nullptr,d?nullptr:&l.suffix,d<3?events[d]:meter.b);
                     if(d<3 && meter.b) HIP_OK(hipEventRecord(meter.b,stage.stream));
                     if(d<3) {
                         // A gated consumer can queue now. The producer still
@@ -445,6 +449,7 @@ struct Swarm {
                             s.split->gather(l.logits.data());
                             if(!row.last) id=sample_cpu(l.logits,1,1,0,row.next,.005);
                         }
+                        l.phase=child;
                         next[j]=id;row.finish=us(); sample_us+=row.finish-pick;
                         publish(completed[j],turn+1);
                     }

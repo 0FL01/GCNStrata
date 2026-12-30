@@ -233,7 +233,7 @@ struct Helix {
     std::array<std::atomic<long>,relay_rows> tag; // serial of the published row
     // GPU 3 holds the committed MTP rows [0,mirrored). Below base they come in
     // bulk from GPU 0, which is quiet there; later ones through the relay.
-    int mirrored=0, base=0;
+    int mirrored=0, base=0, entering_age=0;
     long crossed=0, copied=0;
     void truncate(int n) { mirrored=std::min(mirrored,std::max(0,n-1)); }
 
@@ -478,7 +478,10 @@ struct Helix {
         } else stage.speculate();
         auto path=lane.path;
         const std::function<bool(int)> pace=[&](int k) { return paced(d,lane,k); };
-        const int done=stage.step(&lane.id,lane.pos,1,d?edge(lane.slot,d-1):nullptr,edge(lane.slot,d),true,0,nullptr,
+        // Committed Helix lanes are all ordinary IDs. A control ends
+        // this epoch and re-enters the ordinary path from committed IDs.
+        const int parent=entering_age ? entering_age+lane.pos-base-1 : 0;
+        const int done=stage.step(&lane.id,lane.pos,1,d?edge(lane.slot,d-1):nullptr,edge(lane.slot,d),true,parent,nullptr,
                                   d?nullptr:&path,landed[lane.slot][d],lane.paced?&pace:nullptr);
         stage.settle();
         if (side) {
@@ -738,13 +741,13 @@ struct Helix {
     }
 
     // Session thread -------------------------------------------------------
-    void begin(int pos) {
+    void begin(int pos,int age) {
         {
             std::lock_guard<std::mutex> g(lock);
             if (!idle() || failed) throw std::logic_error(helix_busy);
             draft.draft_head->helix_pick=true;
             draft.exclusive=false; // GPU 0 drafts keep their own stream
-            base=pos-1;
+            base=pos-1; entering_age=age;
             mirrored=std::min(mirrored,base);
             live=true;
         }

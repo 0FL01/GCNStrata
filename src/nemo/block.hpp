@@ -85,6 +85,7 @@ struct Residual {
     }
 };
 
+#include "bread.hpp"
 #include "gdp.hpp"
 #include "dsa.hpp"
 #include "moe.hpp"
@@ -149,6 +150,10 @@ struct Block {
                 moe=std::make_unique<MoE>(l);
                 sc_read=wide_read(l,"moe_sc_read.weight"); sc_gain=l.f32("moe_sc_norm.weight");
             }
+        }
+        if (bread::enabled()) {
+            if(dsa)for(int j=0;j<4;j++) dsa->adapter[j].load(l,i,bread::Key(j));
+            if(moe)for(int j=0;j<2;j++) moe->adapter[j].load(l,i,bread::Key(j+bread::Up));
         }
         if (dsa && moe && mi50_plan()) front=std::make_unique<dsa_detail::Front>(l);
         if (dense || moe) ffn=std::make_unique<Residual>(l,"ffn");

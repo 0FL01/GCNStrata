@@ -724,6 +724,7 @@ __global__ void merge(const float* partial, int max_tiles, float* out, int count
 
 template<bool compressed>
 struct BasicDSA {
+    bread::Op adapter[4];
     const void *wq, *wk, *wv, *wo, *wiq, *wik, *wiw;
     const float *qn, *qb, *kn, *kb;
     float *q, *kv, *o, *qin, *iq, *ik, *iw, *cache, *index, *partial;
@@ -773,13 +774,31 @@ struct BasicDSA {
     }
 
     template<bool append_only>
+    void project_one(const float* x,int count,hipStream_t s) {
+        using namespace dsa_detail;
+        if constexpr(!append_only && compressed) {
+            if (adapter[bread::K].w && bread::live()) {
+                auto& k=adapter[bread::K];
+                auto& v=adapter[bread::V];
+                auto& a=adapter[bread::Q];
+                BreadQkv factors{{k.w,v.w,a.w},{k.z,v.z,a.z}};
+                project<false,true><<<12+(count+15)/16,512,0,s>>>(
+                    wk,wv,wik,wq,wiq,wiw,x,qin,kv,ik,q,iq,iw,factors);
+                finish_qkv<<<(2+heads)*dim/8,256,0,s>>>(factors,kv,q);
+                return;
+            }
+        }
+        project<append_only><<<(count+15)/16,512,0,s>>>(
+            wk,wv,wik,wq,wiq,wiw,x,qin,kv,ik,q,iq,iw,BreadQkv{});
+    }
+
+    template<bool append_only>
     void project_cache(const float* x, int pos, hipStream_t s) {
         using namespace dsa_detail;
         const bool sparse = !append_only && pos >= top;
         if (sparse) norm_query<<<1,256,0,s>>>(x, qn, qb, qin);
         const int count = append_only ? cache_rows : dense_rows + (sparse ? ih*idim + ih : 0);
-        project<append_only><<<(count+15)/16,512,0,s>>>(
-            wk, wv, wik, wq, wiq, wiw, x, qin, kv, ik, q, iq, iw);
+        project_one<append_only>(x,count,s);
         store<compressed><<<5,64,0,s>>>(kv, kv+dim, ik, kn, kb, cache + pos*row_slots<compressed>, index + pos*index_stride);
     }
 
@@ -807,8 +826,7 @@ struct BasicDSA {
     // writes its four K/V groups without the index one.
     void branch(const float* x, int pos, hipStream_t side, hipEvent_t cached=nullptr) {
         using namespace dsa_detail;
-        project<false><<<dense_rows/16,512,0,side>>>(
-            wk, wv, wik, wq, wiq, wiw, x, qin, kv, ik, q, iq, iw);
+        project_one<false>(x,dense_rows,side);
         float* row=cache + pos*row_slots<compressed>;
         if (cached) {
             HIP_OK(hipGetLastError());
@@ -839,7 +857,10 @@ struct BasicDSA {
             attend<false,compressed><<<dim3(tiles,heads),64,0,s>>>(q, cache, count, partial, o);
             if (tiles > 1) merge<<<heads,256,0,s>>>(partial, tiles, o, count);
         }
-        q8(wo, o, y, heads*dim, 3072, s);
+        if (adapter[bread::O].w && bread::live()) adapter[bread::O].combine<128>(wo,o,y,s);
+        else {
+            q8(wo, o, y, heads*dim, 3072, s);
+        }
     }
 
     // One radix/compaction launch sequence for the entire sparse suffix.
@@ -934,6 +955,8 @@ struct BasicDSA {
         q8_batch(wk, x, bk, 3072, dim, n, s);
         q8_batch(wv, x, bv, 3072, dim, n, s);
         q8_batch(wik, x, bik, 3072, idim, n, s);
+        adapter[bread::K].apply(x,bk,n,s);
+        adapter[bread::V].apply(x,bv,n,s);
         store<compressed><<<dim3(5,n),64,0,s>>>(bk, bv, bik, kn, kb,
             cache + size_t(pos)*row_slots<compressed>, index + size_t(pos)*index_stride);
 
@@ -972,6 +995,7 @@ struct BasicDSA {
         float* bo = work + plan.bo;
         float* parts = work + plan.parts;
         q8_batch(wq, x, bq, 3072, heads*dim, n, s);
+        adapter[bread::Q].apply(x,bq,n,s);
         if (plan.dense)
             attend_rows(bq, cache, nullptr, bo, pos+1, plan.dense, parts, int(plan.attn_avail), s);
         if (plan.sparse)
@@ -979,6 +1003,7 @@ struct BasicDSA {
                         bo + size_t(plan.dense)*heads*dim, pos+plan.dense+1,
                         plan.sparse, parts, int(plan.attn_avail), s);
         q8_batch(wo, bo, y, heads*dim, 3072, n, s);
+        adapter[bread::O].apply(bo,y,n,s);
     }
 };
 

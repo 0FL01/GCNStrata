@@ -15,7 +15,7 @@ void waves(const Tokens inputs[3]) {
     s.draft->reset_policy();
     for(int j=0;j<count;++j) {
         auto& l=lane[j];
-        l.ids=inputs[j];l.suffix={};l.ready=l.args_saved=false;l.reuse=0;
+        l.ids=inputs[j];l.phase=0;l.suffix={};l.ready=l.args_saved=false;l.reuse=0;
     }
     wave_span(0);
 }
@@ -37,7 +37,7 @@ void wave_begin(int j,RamCache& ram,std::istringstream& in) {
     install(j);swap_meta(j,ram);
     s.anchors.clear();s.early_anchor=0;
     l.reuse=ram.begin(l.pending);
-    l.ids=s.tokens;l.logits=s.scores;l.suffix=s.committed_suffix();
+    capture_prefix(l);l.logits=s.scores;
     std::copy_n(s.previous,width,l.hidden.data());
     l.mtp->rows=std::max(0,l.reuse-1);
     swap_meta(j,ram);install(0);
@@ -55,6 +55,7 @@ struct Pair {
     std::vector<unsigned char,PinnedAlloc<unsigned char>> rows;
     uint32_t index[ring][panel*24];
     int clock=0, progress[3]={};
+    int phase[4][3]={};
     bool active[3]={false,true,true};
 };
 std::unique_ptr<Pair> pair;
@@ -82,6 +83,9 @@ void wave_span(int first) {
     const auto start=Clock::now();
     std::vector<WaveTile> local;
     auto& work=first?pair->fifo:local;
+    // Both FIFO modes start cold. Each stage resumes its own per-lane cursor.
+    int cold[4][3]={};
+    auto& phase=first?pair->phase:cold;
     auto input=[&](int j)->const Tokens& {return first?lane[j].pending:lane[j].ids;};
     // One FIFO across all histories, not a drain per prompt. Each stage
     // changes views only after its own previous step's stream fence.
@@ -167,8 +171,9 @@ void wave_span(int first) {
                         std::copy_n(batch,engram::Lookup::stride,graft->host);
                         lookup=graft->host;
                     }
-                    s.stages[d]->step(ids,pos,n,d?edge(d-1):nullptr,d==3?hidden:edge(d),
-                                      last,0,lookup);
+                    auto& cursor=phase[d][j];
+                    cursor=s.stages[d]->step(ids,pos,n,d?edge(d-1):nullptr,d==3?hidden:edge(d),
+                                             last,cursor,lookup);
                     if(d==3 && last) {
                         auto* tip=hidden+(n-1)*width;
                         std::copy_n(tip,width,l.hidden.data());
@@ -203,6 +208,7 @@ void wave_span(int first) {
             l.ids.swap(l.pending);
         }
         if(j) need(l.mtp->rows==int(l.ids.size())-1);
+        l.phase=phase[3][j];
         l.pending.clear();l.prompt=int(l.ids.size());l.ready=true;
         install(j);
         if(j) s.snapshots.swap(l.snapshots);

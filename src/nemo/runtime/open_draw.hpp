@@ -82,7 +82,7 @@ inline void Session::restore_primary(int id) {
     stage.select();
     for (auto& b:stage.blocks) if (b->gdp) b->gdp->ring_open(b->gdp->committed,b->gdp->spec.at(0));
     auto path=stage.graft ? committed_suffix() : engram::Context{};
-    stage.step(&id,int(tokens.size()),1,nullptr,baton.edge(0),true,0,nullptr,stage.graft ? &path : nullptr);
+    stage.step(&id,int(tokens.size()),1,nullptr,baton.edge(0),true,think_phase(),nullptr,stage.graft ? &path : nullptr);
     stage.settle();
 }
 
@@ -121,7 +121,7 @@ int Session::helix_open(int id,uint64_t seed,Reply reply,bool drawn) {
     const bool entering=!h.live;
     if (entering) {
         resolve(pos,false,false); // ordinary Pipe3 lanes end here
-        h.begin(pos);
+        h.begin(pos,think_phase());
     }
     auto choice=h.choose(id,pos,prefix,previous);
     auto surface=[&] { if (h.failed) helix_land(); }; // throws the first worker error
