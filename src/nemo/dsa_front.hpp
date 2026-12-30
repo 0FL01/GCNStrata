@@ -149,7 +149,7 @@ __global__ void __launch_bounds__(512) index_front(
         a -= mean;
         c -= mean;
         const float inv = rsqrtf(sum<64>(a*a + c*c) / idim + 1e-6f);
-        pack(index + t * pair_slots, a * inv * kn[i] + kb[i], c * inv * kn[i+1] + kb[i+1]);
+        pack_index(index, t, a * inv * kn[i] + kb[i], c * inv * kn[i+1] + kb[i+1]);
     }
     if (!t) *counter = 0;
 }
