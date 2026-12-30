@@ -10,7 +10,7 @@ class TestMemory(unittest.TestCase):
         self.messages = [dict(role='system',content='/opencode/context/$OPENCODE_SESSION_ID index.jsonl '
                               'memory.json archive/blocks baseRevision Only edit your own session'),
                          dict(role='user',content=MARK+'cost=9'),dict(role='user',content='what cost?')]
-        shell = dict(name='shell',parameters=dict(properties=dict(command={},description={})))
+        shell = dict(name='shell',parameters=dict(properties=dict(command={'type':'string'}),required=['command'],additionalProperties=False))
         self.req = dict(messages=self.messages,reasoning_effort='max',tools=[dict(type='function',function=shell)])
 
     def policy(self):
@@ -28,11 +28,21 @@ class TestMemory(unittest.TestCase):
         self.messages[0]['role']='user'
         self.assertIsNone(self.policy())
 
+    def test_stock_wire(self):
+        self.messages[1]['content']='[OCM prev 79% 338000/430000 cache 0%]\n'+MARK+'cost=9'
+        self.assertEqual(self.policy().flags,3)
+        self.req['tools'][0]['function']['parameters']['required'].append('description')
+        self.assertIsNone(self.policy())
+
     def test_pressure(self):
         self.messages[1]['content']='[OCM prev 72%]'
         self.assertIsNone(self.policy())
         self.messages[1:1]=[dict(role='assistant',tool_calls=[dict(id='x',function=dict(name='shell',arguments='{}'))]),
-                            dict(role='tool',tool_call_id='x',content='p'*70000)]+[self.messages[1]]*8
+                            dict(role='tool',tool_call_id='x',content='p'*10071)]
+        self.assertIsNone(self.policy())
+        for i in range(4):
+            self.messages[3:3]=[dict(role='assistant',tool_calls=[dict(id=str(i),function=dict(name='shell',arguments='{}'))]),
+                                 dict(role='tool',tool_call_id=str(i),content='ok')]
         m=self.policy()
         lane=Mock(); lane.memory.return_value=1
         m.start(lane)

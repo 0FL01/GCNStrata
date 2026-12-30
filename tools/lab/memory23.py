@@ -7,9 +7,9 @@ import tempfile
 
 import numpy as np
 
-# D23 select2.jsonl, stage=fit (weights_b3, late_b3).
-STORE = '07b7d550bd62606fe7a19e6c400dc8bb9256cf236750fc0b931c748739fd755d'
-SELECT = 'ea833f72a16eed2389010378ef94e085e35250e31ffa8ad42d4666aa0b4411f1'
+# D23 refit1.jsonl, stage=fit (weights_b3, late_b3).
+STORE = '1d0b1a1a38484e0628c17f87647649961185938b665b3bd57e00a4844c5c1753'
+SELECT = '32fcc06b29c402ec02ee81dd28f9733ad1b18ff0d9ad3e746a04b88e7f987a06'
 
 
 def verified(folder, tmp, name, pin):
@@ -49,10 +49,10 @@ def generate(folder, output):
             emit(out, 'router', store['router'], (3076, 3), np.float64)
             emit(out, 'center', late['center'], (3072,), np.float64)
             emit(out, 'direction', late['direction'], (3072,), np.float64)
-            emit(out, 'write_ids', store['write_ids'], (151,), np.int64)
-            emit(out, 'write_weights', store['write'], (3072, 151), np.float32)
-            emit(out, 'recall_ids', late['ids'], (52,), np.int64)
-            emit(out, 'recall_weights', late['readout'], (3072, 52), np.float32)
+            emit(out, 'write_ids', store['write_ids'], (142,), np.int64)
+            emit(out, 'write_weights', store['write'], (3072, 142), np.float32)
+            emit(out, 'recall_ids', late['ids'], (42,), np.int64)
+            emit(out, 'recall_weights', late['readout'], (3072, 42), np.float32)
         inc.chmod(0o600)
         inc.replace(output)
 

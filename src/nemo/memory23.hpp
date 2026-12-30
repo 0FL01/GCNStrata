@@ -39,7 +39,9 @@ inline void residual(const double* x, const int (&ids)[N], const float (&weights
 
 inline int route(const float* hidden, int size, bool notes, bool linked) {
     double x[3072];
-    if (size<=0 || size>=430000 || !detail::unit(hidden,x)) return 0;
+    if (size<=0 || !detail::unit(hidden,x)) return 0;
+    // Saturate on the final trained pressure axis, not a bypass above it.
+    size=std::min(size,429999);
     const auto* w=detail::router;
     double score[3]={};
     for (int i=0;i<3072;++i)

@@ -22,8 +22,9 @@ def eligible(request, settings):
     schema = shell.get('parameters') or {}
     fields = schema.get('properties')
     required = schema.get('required',[])
-    if (not isinstance(fields,dict) or not {'command','description'} <= fields.keys() or
-            not isinstance(required,list) or any(x not in ('command','description') for x in required)):
+    if (not isinstance(fields,dict) or not isinstance(fields.get('command'),dict) or
+            fields['command'].get('type')!='string' or not isinstance(required,list) or
+            any(x!='command' for x in required)):
         return None
     messages = request['messages']
     if messages[-1]['role']=='assistant':
@@ -41,33 +42,49 @@ def eligible(request, settings):
                 notes.append(value)
             elif value.startswith('[OCM prev '):
                 meter=True
+                # The stock shell-first client can coalesce its step meter
+                # and the notes into one user part. Do not treat quoted text
+                # or occurrences elsewhere as metadata.
+                rest = value.partition('\n')[2]
+                if rest.startswith(MARK):
+                    notes.append(rest)
             else:
                 last=i
                 if RESTRICT.search(value):
                     return None
     if last < 0 or not (meter or notes):
         return None
-    # At most one assisted action before the next task. Also avoid repeated
-    # no-op consolidation when the source was recent, small or already hidden.
-    large = False
-    shell_ids = set()
+    # A session can cross the boundary repeatedly in one task. Only re-arm
+    # write after new large results have aged out of the last four groups.
+    # Do not keep nudging retrieval once an archive action has been taken.
+    shell_ids = {}
+    groups = 0
+    large = None
+    recalled = False
     for i,m in enumerate(messages):
         if m['role']=='assistant':
-            for call in m.get('tool_calls') or ():
+            entries = m.get('tool_calls') or ()
+            groups += bool(entries)
+            for call in entries:
                 fn = call['function']
                 if fn['name']!='shell':
                     continue
-                shell_ids.add(call['id'])
+                if len(entries)==1:
+                    shell_ids[call['id']] = groups
                 args = fn['arguments']
                 if 'OPENCODE_SESSION_ID' in str(args) or 'archive/blocks' in str(args):
-                    if i>last:
-                        return None
-                    large=False
-        elif (m['role']=='tool' and i<len(messages)-8 and
-              (m.get('tool_call_id') or m.get('call_id')) in shell_ids and len(text(m).encode())>65536):
-            large=True
+                    recalled |= i>last
+                    large = None
+        elif m['role']=='tool' and large is None:
+            group = shell_ids.get(m.get('tool_call_id') or m.get('call_id'))
+            if group and len(text(m).encode(errors='replace'))>8192:
+                large = group
     restrictions = system.replace('Read-only roles may edit that file only, not project files.', '')
-    write = large and meter and not re.search(r'\bread[- ]only\b', restrictions, re.I)
+    write = meter and large is not None and groups-large>=4
+    if re.search(r'\bread[- ]only\b', restrictions, re.I):
+        write = False
+    if recalled:
+        notes = []
     if not (write or notes):
         return None
     keys = set(re.findall(r'\w+',text(messages[last]).casefold()))
