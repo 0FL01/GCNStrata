@@ -140,15 +140,16 @@ struct Op {
             throw std::runtime_error("D22 rsLoRA: isolated process required");
         for(auto p:table())if(p.idx==idx && p.key==key){
             k=p.k;m=p.m;
-            // Whole blocks only. In particular W1 and W2 are either both
+            // Whole families only. In particular W1 and W2 are either both
             // present or both absent. Probe output for a bypass is the identity.
             if (const char* mask=std::getenv("NEMO_D22_SECTION")) {
                 const std::string_view mode(mask);
-                if(mode!="early" && mode!="late") throw std::runtime_error("invalid D22 section");
-                if ((mode=="late")!=(idx>=architecture::cuts[2])) {
-                    skipped=true;
-                    return;
-                }
+                if (mode=="early" || mode=="late")
+                    skipped=(mode=="late")!=(idx>=architecture::cuts[2]);
+                else if (mode=="attn" || mode=="shared")
+                    skipped=(mode=="shared")!=(key>=Up);
+                else throw std::runtime_error("invalid D22 section");
+                if(skipped)return;
             }
             std::ifstream f(std::getenv("NEMO_D22_BREAD"),std::ios::binary|std::ios::ate);
             std::vector<float> v(64*(k+m));

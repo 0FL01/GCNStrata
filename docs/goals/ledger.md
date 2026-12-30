@@ -1412,3 +1412,7 @@ Changed premise: zeroing the last two output factors reinstated 4/6 on the six d
 #### H-Nemo-d22-basalt — W2-E R4 internal transfer
 
 `605a60d5` on D21, lab only. [Control and oracle](https://github.com/0FL01/strata-mi50-lain/tree/33ccaa4a/artifacts/nemo-d22-20261228/bread): 40 independent FP32 sites, R22 1863680/1863680 words, two DSA boundaries, cold replay D/J pass. 4/6 each, 40379→6612 G, **two losses** (format, algorithm) and two strict file gains. A donor trained elsewhere is not evidence for this workload; test delivery separately from module correctness and long-history retention. No deployment.
+
+#### H-Nemo-d22-family — physical separation, not another phase switch
+
+Four MI50s, [CP train and C1](https://github.com/0FL01/strata-mi50-lain/tree/fe8a8901/artifacts/nemo-d22-20261228/bread): unmodified W2-E collapsed in the tool loop and lost file correctness on the independent wires. No transfer of the vendor's small greedy result. The v5 adapter retains 5/5 primary solves but loses some edge behavior, and its K/V and first/last-half ablations did not retain all direct programs. Those ablations left the other attention deltas paired with FFN deltas. Separate **all 32 target attention** and **all 56 shared** maps on the same +2000 starts. Keep joint QKV and W1/W2 intact within each arm, retaining the faster fused singleton path. No new weights, mixed reward or tuning on Solo. A shorter failed program is still a failure.
