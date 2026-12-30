@@ -47,7 +47,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
     // Only the verified ID and its direct child can enter stage 1 here.
     // Even on a sibling win the rejected primary is not the child's parent.
     const int parent=think_phase();
-    const int child=(profile!=Profile::Off || stages[0]->progress || bread::focused()) ? stages[1]->global.model.think.age(parent,id) : 0;
+    const int child=(profile!=Profile::Off || stages[0]->progress || bread::focused()) ? bread::next(stages[1]->global.model.think,parent,id) : 0;
     // Also cover partial Stage::range calls, which bypass Stage::step.
     int phase_before=parent;
     const auto& control=stages[0]->global.model.think;
@@ -84,7 +84,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
         }
         stages[d]->step(&token,position,1,d?slot_edge(d-1,position):nullptr,
                         d==3?previous+width:slot_edge(d,position),true,position==pos?parent:
-                        position==pos+1?child:stages[0]->global.model.think.age(child,second),
+                        position==pos+1?child:bread::next(stages[0]->global.model.think,child,second),
                         staged,!d && graft && !staged ? &path : nullptr);
         if (spec) stages[d]->settle();
     };

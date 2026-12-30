@@ -269,7 +269,7 @@ struct Session : CommittedState, SpeculativeSlots {
     int think_phase() {
         if(profile==Profile::Off && !stages[0]->progress && !bread::focused()) return 0;
         const auto& ids=stages[1]->global.model.think;
-        while(phase_prefix<tokens.size()) phase=ids.age(phase,tokens[phase_prefix++]);
+        while(phase_prefix<tokens.size()) phase=bread::next(ids,phase,tokens[phase_prefix++]);
         return phase;
     }
     // Derived exclusively from committed IDs. Never advance this cursor
