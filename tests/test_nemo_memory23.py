@@ -1,0 +1,55 @@
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock
+from serve.nemo.memory23 import eligible, MARK
+from serve.nemo.server import options
+
+
+class TestMemory(unittest.TestCase):
+    def setUp(self):
+        self.messages = [dict(role='system',content='/opencode/context/$OPENCODE_SESSION_ID index.jsonl '
+                              'memory.json archive/blocks baseRevision Only edit your own session'),
+                         dict(role='user',content=MARK+'cost=9'),dict(role='user',content='what cost?')]
+        shell = dict(name='shell',parameters=dict(properties=dict(command={},description={})))
+        self.req = dict(messages=self.messages,reasoning_effort='max',tools=[dict(type='function',function=shell)])
+
+    def policy(self):
+        return eligible(self.req,options(self.req,500000,20000))
+
+    def test_scoped(self):
+        self.assertEqual(self.policy().flags,3)
+        for k,v in [('min_p',0),('tool_choice','none'),('stop','x'),('max_tokens',240)]:
+            self.req[k]=v
+            self.assertIsNone(self.policy())
+            del self.req[k]
+        self.messages.append(dict(role='user',content='no shell'))
+        self.assertIsNone(self.policy())
+        self.messages.pop()
+        self.messages[0]['role']='user'
+        self.assertIsNone(self.policy())
+
+    def test_pressure(self):
+        self.messages[1]['content']='[OCM prev 72%]'
+        self.assertIsNone(self.policy())
+        self.messages[1:1]=[dict(role='assistant',tool_calls=[dict(id='x',function=dict(name='shell',arguments='{}'))]),
+                            dict(role='tool',tool_call_id='x',content='p'*70000)]+[self.messages[1]]*8
+        m=self.policy()
+        lane=Mock(); lane.memory.return_value=1
+        m.start(lane)
+        self.assertEqual(m.head,1)
+        self.messages.extend([dict(role='assistant',tool_calls=[dict(id='y',function=dict(name='shell',arguments='OPENCODE_SESSION_ID'))])])
+        self.messages.append(dict(role='tool',tool_call_id='y',content='ok'))
+        self.assertIsNone(self.policy())
+
+    def test_two_votes_and_free_query(self):
+        lane=Mock(); lane.memory.side_effect=[2,2]
+        m=self.policy(); m.start(lane)
+        out=SimpleNamespace(done=False,has_content=False,index=-1,tok=SimpleNamespace(special={'[/THINK]':1}))
+        self.assertEqual(m.head,0)
+        m.advance(lane,out,1,[])
+        self.assertEqual(m.head,2)
+        out.index=0
+        for x in ('rg -','e ',"'"):
+            m.advance(lane,out,2,[dict(tool_calls=[dict(function=dict(arguments=x))])])
+        self.assertEqual(m.head,0)
+        self.assertEqual([x.args for x in lane.memory.call_args_list],[(3,),(4,)])

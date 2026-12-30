@@ -415,10 +415,10 @@ class SwarmPipe(unittest.TestCase):
 
     def test_dynamic_order_ticket(self):
         self.co.multi=2
-        a,b=(Mock(call=('S',(k,),None),position=0) for k in (97,98))
+        a,b=(Mock(call=('S',(k,0),None),position=0) for k in (97,98))
         self.co.slot[:2]=[a,b]
         # Lane 1 supplies its next seed before lane 0 finishes its first draw.
-        b.complete.side_effect=lambda token: setattr(b,'call',('S',(99,),None))
+        b.complete.side_effect=lambda token: setattr(b,'call',('S',(99,0),None))
         with patch.object(self.e,'_round_trip',side_effect=[
                 'T 1 98 0 98','A 1 99 1 99','T 0 97 0 97','OK']) as pipe:
             self.co._round()

@@ -1,5 +1,6 @@
 #pragma once
 #include "session.hpp"
+#include "../memory23.hpp"
 namespace nemo {
 // zlib-compatible checksums of the engine's kept token prefix (int32 LE bytes),
 // matching zlib.crc32/zlib.adler32 in the adapter's K command.
@@ -91,7 +92,11 @@ void serve(Session& session) {
         if (cmd!="S") session.helix_land();
         if (cmd=="Q" && end(in)) break;
         if(concurrent && !swarm && cmd=="W?" && end(in)) {
-            std::cout<<"SWARM 3 FLOW"<<std::endl;continue;
+            std::cout<<"SWARM 3 FLOW"
+#ifdef STRATA_NEMO_MEMORY23
+                     <<" M31"
+#endif
+                     <<std::endl;continue;
         }
         if((concurrent || state_test) && cmd=="W" && prompt_ready && !swarm) {
             int c; Swarm::need(number(in,c) && end(in));
@@ -107,6 +112,37 @@ void serve(Session& session) {
             ram.staging=reinterpret_cast<char*>(session.pinned+8192*wide)-8*RamCache::stripe;
         }
         if(swarm && cmd!="WS") swarm->duo_rows=-1;
+#ifdef STRATA_NEMO_MEMORY23
+        // Pure read of the committed tip. Head choice and lifetime belong to
+        // the HTTP request, never to the prefix, checkpoint or lane slot.
+        if(cmd=="M23" && concurrent) {
+            int j,flags;
+            Swarm::need(number(in,j) && number(in,flags) && end(in) && flags>=0 && flags<=4);
+            if(swarm) Swarm::need(j>=0 && j<swarm->count && swarm->lane[j].ready);
+            else Swarm::need(!j && prompt_ready && pending.empty());
+            const auto* h=swarm ? swarm->lane[j].hidden.data() : session.previous;
+            const int n=swarm ? int(swarm->lane[j].ids.size()) : int(session.tokens.size());
+            const int choice=flags==4 ? int(memory23::approve(h))*2 : memory23::route(h,n,flags&1,flags&2);
+            std::cout<<"M "<<choice<<std::endl;continue;
+        }
+        if(cmd=="B23" && concurrent && !swarm && prompt_ready && pending.empty() &&
+           !session.tokens.empty() && int(session.tokens.size())<session.ctx) {
+            int head; uint64_t seed;
+            Swarm::need(number(in,head) && (head==1 || head==2) && number(in,seed) && end(in));
+            if(session.device_winner>=0) session.materialize();
+            auto scores=session.scores;
+            memory23::apply(session.previous,head,scores.data());
+            int id=sample_cpu(scores,1.,1.,0,seed,.005);
+            session.split->anticipate=session.defer=false;
+            session.observe(id);
+            std::cout<<"T "<<id<<' '<<(session.draft->attempts-attempts)<<' '
+                     <<(session.draft->accepted-accepted)<<std::endl;
+            session.decode(id,false);
+            if(id==session.args_id && !std::exchange(args_saved,true)) session.save();
+            continue;
+        }
+        if(cmd=="WM23" && concurrent && swarm) { swarm->generate(in,&input,true);continue; }
+#endif
         if(swarm && cmd!="E") {
             int j,id;
             if (state_test && (cmd=="WV" || cmd=="WP" || cmd=="WQ" || cmd=="WG" || cmd=="WD" || cmd=="WR"))
@@ -265,49 +301,6 @@ void serve(Session& session) {
         }
         if (state_test && cmd=="J" && session.draft && end(in) && pending.empty() && !session.tokens.empty()) {
             std::cout<<session.state_digest(true)<<std::endl;
-            continue;
-        }
-        // C1 lab only. Collect the *pre*-target feature for supervised learning,
-        // or sample an ephemeral readout delta. Never modify checkpoint scores.
-        if (state_test && (cmd=="F23" || cmd=="S23") && prompt_ready && pending.empty() &&
-            !session.tokens.empty() && int(session.tokens.size())<session.ctx &&
-            session.profile==Profile::Off && session.draft) {
-            if(session.device_winner>=0) session.materialize();
-            int id=-1;
-            if(cmd=="F23") {
-                Swarm::need(number(in,id) && end(in) && id>=-1 && id<vocab);
-                const auto& logits=session.scores;
-                const auto peak=std::max_element(logits.begin(),logits.end());
-                std::cout<<"F "<<(peak-logits.begin())<<' '<<(id<0 ? 0.f : *peak-logits[id])<<' ';
-                // Raw little-endian FP32 as hex fits the existing line protocol.
-                const auto* data=reinterpret_cast<const unsigned char*>(session.previous);
-                constexpr char hex[]="0123456789abcdef";
-                std::string row(8*width,'0');
-                for(int i=0;i<4*width;++i) {
-                    row[2*i]=hex[data[i]>>4]; row[2*i+1]=hex[data[i]&15];
-                }
-                std::cout<<row<<std::endl;
-                if(id<0) continue;
-            } else {
-                uint64_t seed;
-                Swarm::need(number(in,seed));
-                auto logits=session.scores;
-                int last=-1, count=0;
-                while(!end(in)) {
-                    int token; float change;
-                    Swarm::need(number(in,token) && number(in,change) && token>last && token<vocab &&
-                                std::isfinite(change) && std::abs(change)<=64 && ++count<=4096);
-                    logits[token]+=change;
-                    last=token;
-                }
-                id=sample_cpu(logits,1.,1.,0,seed,.005);
-                std::cout<<"T "<<id<<std::endl;
-            }
-            if(session.split) session.split->anticipate=false;
-            session.defer=false;
-            session.observe(id);
-            session.decode(id,false);
-            if(id==session.args_id && !std::exchange(args_saved,true)) session.save();
             continue;
         }
         // K keep crc32 adler32 [ids...]: the prompt is the first `keep` tokens

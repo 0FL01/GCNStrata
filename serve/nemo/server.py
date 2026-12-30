@@ -16,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from .chat import EngineError, Invalid, Output, dumps, render, require, tool_policy
 from .engine import Cancelled, DEFAULT_MIN_P
 from .progress import Progress
+from .memory23 import eligible
 from .swarm import Coordinator, Lane
 
 
@@ -339,6 +340,8 @@ class Handler(BaseHTTPRequestHandler):
         self.images = [] if self.server.vision else None
         ids = render(self.server.tok, request, self.server.engine.ctx, self.images)
         settings = options(request, self.server.engine.ctx, len(ids), self.server.sampling_defaults)
+        self.memory = (eligible(request, settings) if not self.images and
+                       getattr(self.server.engine, 'memory23', False) else None)
         self.job_id = 'chatcmpl-' + uuid.uuid4().hex
         self.cancel = threading.Event()
         self.peer = select.poll()
@@ -527,6 +530,9 @@ class Handler(BaseHTTPRequestHandler):
             hints = None
             if (temp, top_p, top_k, min_p) == (1, 1, 0, 0) and engine.identity.get('engram_scope') == 'content-v3':
                 hints = forecast_draws(rng)
+            memory = self.memory if lane else None
+            if memory:
+                memory.start(engine)
             for count in range(1, limit + 1):
                 self.check()
                 started = time.monotonic()
@@ -537,7 +543,9 @@ class Handler(BaseHTTPRequestHandler):
                         thinking = wanted
                         y_changes += 1
                     y_draws += thinking
-                if hints is None:
+                if memory and memory.head:
+                    token = engine.sample(temp, top_p, top_k, rng.getrandbits(63), min_p, head=memory.head)
+                elif hints is None:
                     token = engine.sample(temp, top_p, top_k, rng.getrandbits(63), min_p)
                 else:
                     seed, future = next(hints)
@@ -547,6 +555,8 @@ class Handler(BaseHTTPRequestHandler):
                 progress.sampled(count, decode_s, now, engine)
                 self.check()
                 deltas = output.feed(token)
+                if memory:
+                    memory.advance(engine, output, token, deltas)
                 progress.decoded(output.mode == 'reasoning', output.reasoning_tokens, now)
                 for delta in deltas:
                     emit(delta)

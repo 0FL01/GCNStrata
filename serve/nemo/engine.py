@@ -136,7 +136,9 @@ class Engine:
         # Probe only when starting the standalone service, not for serial
         # replays of older Lite releases with the same READY identity.
         with self.lock:
-            if self._round_trip(b'W?\n', COMMAND_TIMEOUT_S) != 'SWARM 3 FLOW\n':
+            reply = self._round_trip(b'W?\n', COMMAND_TIMEOUT_S)
+            self.memory23 = reply == 'SWARM 3 FLOW M31\n'
+            if not self.memory23 and reply != 'SWARM 3 FLOW\n':
                 self.proc.kill()
                 raise EngineError()
             self.require_draft_stats = True
@@ -232,14 +234,14 @@ class Engine:
         answer = self._round_trip((line + '\n').encode('ascii'), COMMAND_TIMEOUT_S)
         fields = answer.split()
         # Legacy engines and non-MTP sessions reply with just T <token>.
-        extended = len(fields) == 4 and fields[0] == 'T' and line.startswith(('S ', 'H '))
+        extended = len(fields) == 4 and fields[0] == 'T' and line.startswith(('S ', 'H ', 'B23 '))
         if (len(fields) != 2 and not extended) or any(not f.isdigit() or len(f) > 10 for f in fields[1:]):
             raise ProtocolError()
         if fields[0] == 'T':
             # None = first sample, False = legacy, True = stats (even 0 0).
             # P discards any proposal, so only later samples can verify one.
             first = self._stats_reply is None
-            if not line.startswith(('S ', 'H ')) or (not first and extended != self._stats_reply):
+            if not line.startswith(('S ', 'H ', 'B23 ')) or (not first and extended != self._stats_reply):
                 raise ProtocolError()
             if self.require_draft_stats and not extended:
                 raise ProtocolError()
@@ -380,9 +382,13 @@ class Engine:
             self.proc.kill()
             raise ProtocolError()
 
-    def sample(self, temperature, top_p, top_k, seed, min_p=DEFAULT_MIN_P, hints=None):
+    def sample(self, temperature, top_p, top_k, seed, min_p=DEFAULT_MIN_P, hints=None, *, head=0):
         command = f'S {temperature} {top_p} {top_k} {seed}'
-        if hints is not None:
+        if head:
+            if head not in (1,2) or (temperature, top_p, top_k, min_p, hints) != (1,1,0,.005,None):
+                raise ValueError('unsupported memory draw')
+            command = f'B23 {head} {seed}'
+        elif hints is not None:
             if (temperature, top_p, top_k, min_p) != (1,1,0,0):
                 raise ValueError('unsupported draft hint')
             command = f'H {seed} {hints[0]} {hints[1]}'

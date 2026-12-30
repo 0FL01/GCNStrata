@@ -316,7 +316,8 @@ struct Swarm {
     };
     #include "waves.inc"
     #include "../swarm_duo.inc"
-    void generate(std::istringstream& in,CommandInput* stream=nullptr) {
+    void generate(std::istringstream& in,CommandInput* stream=nullptr,bool memory=false) {
+        int heads[3]={};
         struct Row {int j,pos,id; uint64_t next; bool last; int parent=0; double start[4]{},stop[4]{},finish=0;};
         std::vector<Row> work;
         std::vector<uint64_t> seeds[3];
@@ -325,6 +326,7 @@ struct Swarm {
         for(int j=0;j<count;++j) {
             int n;
             need(number(in,n) && n>=0 && n<=4096 && (!n || !lane[j].ids.empty()) && lane[j].ids.size()+n<=size_t(s.ctx));
+            if(memory && n) need(n==1 && number(in,heads[j]) && heads[j]>=0 && heads[j]<=2);
             ensure(j,lane[j].ids.size()+n);
             seeds[j].resize(n);
             if(stream) {
@@ -335,7 +337,7 @@ struct Swarm {
             longest=std::max(longest,n);
         }
         need(end(in) && longest);
-        if (duo(longest,seeds,stream)) return;
+        if (!memory && duo(longest,seeds,stream)) return;
         auto& pipe=*s.helix;
         need(!pipe.live && count<=Helix::slots);
         const auto started=Clock::now();
@@ -346,7 +348,11 @@ struct Swarm {
         auto hidden=[&](int j){return s.previous+width*(j+1);};
         for(int j=0;j<count;++j) if(!seeds[j].empty()) {
             std::copy_n(lane[j].hidden.data(),width,hidden(j));
-            next[j]=sample_cpu(lane[j].logits,1.,1.,0,seeds[j][0],.005);
+            if(heads[j]) {
+                auto scores=lane[j].logits;
+                memory23::apply(hidden(j),heads[j],scores.data());
+                next[j]=sample_cpu(scores,1.,1.,0,seeds[j][0],.005);
+            } else next[j]=sample_cpu(lane[j].logits,1.,1.,0,seeds[j][0],.005);
         }
         for(int i=0;i<longest;++i) for(int j=0;j<count;++j) if(i<int(seeds[j].size())) {
             bool last=i+1==int(seeds[j].size());

@@ -48,9 +48,13 @@ class Lane:
         require(not self.position and 0 < len(ids) < self.owner.e.ctx)
         return self.submit('P', ids, check, progress)
 
-    def sample(self, temperature, p, k, seed, min_p):
+    def memory(self, flags):
+        require(self.ready and self.owner.e.memory23)
+        return self.submit('M', flags)
+
+    def sample(self, temperature, p, k, seed, min_p, *, head=0):
         require(self.ready and self.position < self.owner.e.ctx and (temperature,p,k,min_p)==(1,1,0,.005))
-        return self.submit('S', seed)
+        return self.submit('S', seed, head)
 
 
 class Coordinator:
@@ -313,13 +317,23 @@ class Coordinator:
         width=[0]*3
         fields=[]
         quota=2 if self.pair else (4 if any(p and not p.ready for p in self.slot) else 128)
+        # A corrected draw needs full logits. Drain WS at its preceding ACK;
+        # execute just one row for each ready participant, then resume WS.
+        with self.cv:
+            memory = any(l and l.call and l.call[0]=='S' and l.call[1][1] for l in self.slot)
+        if memory:
+            quota = 1
         for j,l in enumerate(self.slot[:self.multi]):
             if not self._draw(l):
                 fields.append('0')
                 continue
+            if l.call[1][1] and not memory:  # arrived after the snapshot
+                fields.append('0')
+                continue
             width[j]=min(quota,self.e.ctx-l.position)
             require(width[j]>0)
-            fields.append(f'{width[j]} {l.call[1][0]}')
+            mode = f'{l.call[1][1]} ' if memory else ''
+            fields.append(f'{width[j]} {mode}{l.call[1][0]}')
         if not any(width):
             return
         participants = sum(n > 0 for n in width)
@@ -330,7 +344,7 @@ class Coordinator:
         # The first reply selects ticketed Duo or ordered fallback for all WS rows.
         flow = self.multi == 2 and participants == 2
         received = [0,0]
-        cmd='WS '+' '.join(fields)
+        cmd=('WM23 ' if memory else 'WS ')+' '.join(fields)
         while True:
             reply=self._line(cmd)
             if reply=='OK':
@@ -371,7 +385,7 @@ class Coordinator:
                     draining |= (any(not x.alive for x in self.clients) or
                                  any(x.call and x not in active and (x.ready or quota>4)
                                      for x in self.clients))
-                if not draining and self._draw(l):
+                if not draining and self._draw(l) and not l.call[1][1]:
                     cmd=str(l.call[1][0])
                 else:
                     width[j]=0
@@ -414,6 +428,11 @@ class Coordinator:
                             self._prompt(l)
                         except (Cancelled,OSError) as exc:
                             self._cancel_prompt(l,exc)
+                    for j,l in enumerate(self.slot):
+                        if l and l.call and l.call[0]=='M':
+                            reply=self._line(f'M23 {j} {l.call[1][0]}')
+                            require(reply in ('M 0','M 1','M 2'))
+                            l.complete(int(reply[-1]))
                     # A departure can leave just a parked prompt. Promote it
                     # only after the final WC, before its first solo draw.
                     if self.multi and len(self.clients)==1 and any(
@@ -423,7 +442,9 @@ class Coordinator:
                         self._round()
                     elif self._draw(self.slot[0]):
                         l=self.slot[0]
-                        token=self.e.sample(1.,1.,0,l.call[1][0],.005)
+                        seed,head=l.call[1]
+                        token=(self.e.sample(1.,1.,0,seed,.005,head=head) if head else
+                               self.e.sample(1.,1.,0,seed,.005))
                         l.position+=1
                         l.drafts_offered+=self.e.drafts_offered-l.offered
                         l.drafts_accepted+=self.e.drafts_accepted-l.accepted
