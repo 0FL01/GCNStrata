@@ -20,8 +20,8 @@ __device__ __forceinline__ void pack(float* out, float a, float b) {
     __builtin_memcpy(out, pair, sizeof(pair));
 }
 
-// Two disjoint planes per row: first 16 then 8 bits per pair. Consecutive
-// lanes own consecutive pairs on write; each reader fetches 4+2 bytes.
+// Two disjoint planes per row, transposed into the octet reader's order.
+// Each thread loads its four float4 stripes with a 16 + 8 byte transfer.
 // Keep the binary16 exponent, rounding its magnitude to six fraction bits.
 __device__ __forceinline__ unsigned index_code(float x) {
     Element h = Element(x);
@@ -32,24 +32,34 @@ __device__ __forceinline__ unsigned index_code(float x) {
 }
 
 __device__ __forceinline__ void pack_index(float* row, int lane, float a, float b) {
-    unsigned code = index_code(a) | (index_code(b) << 12);
-    auto* data = reinterpret_cast<unsigned char*>(row);
-    __builtin_memcpy(data + 2*lane, &code, 2);
-    data[idim + lane] = code >> 16;
+    const unsigned x=index_code(a), y=index_code(b);
+    // Pair lane 2*g + j: octet reader g%8, stripe g/8, half j.
+    const int dst=(lane&14)*4 + (lane>>4)*2 + (lane&1);
+    auto* data=reinterpret_cast<unsigned char*>(row);
+    const unsigned short upper=(x>>4) | ((y>>4)<<8);
+    __builtin_memcpy(data+2*dst,&upper,2);
+    data[idim+dst]=((x&15)<<4) | (y&15);
 }
 
-__device__ __forceinline__ H4 index4(const float* row, int group) {
-    const auto* data = reinterpret_cast<const unsigned char*>(row);
-    unsigned lo;
-    unsigned short hi;
-    __builtin_memcpy(&lo, data + 4*group, 4);
-    __builtin_memcpy(&hi, data + idim + 2*group, 2);
-    const unsigned pair[2] = {((lo << 4) & 0xfff0u) | (lo & 0xf000u) << 8 | (hi & 255u) << 24,
-                              ((lo >> 12) & 0xfff0u) | ((lo >> 8) & 0xf00000u) | unsigned(hi >> 8) << 24};
-    H4 v;
-    __builtin_memcpy(&v, pair, sizeof(v));
-    return v;
-}
+struct IndexBlock {
+    unsigned upper[4], tail[2];
+    __device__ __forceinline__ IndexBlock(const float* row,int lane) {
+        static_assert(idim==128 && index_stride==48);
+        __builtin_memcpy(upper,row+4*lane,sizeof(upper));
+        __builtin_memcpy(tail,row+32+2*lane,sizeof(tail));
+    }
+    __device__ __forceinline__ H4 stripe(int i) const {
+        const unsigned u=upper[i], t=tail[i/2]>>((i&1)*16);
+        // Tail bytes hold AB and CD. Expand to A0,C0,B0,D0, then
+        // interleave with the four high bytes to recover binary16.
+        const unsigned low=(t&0xf0f0u) | ((t&0x0f0fu)<<20);
+        const unsigned pair[2]={__builtin_amdgcn_perm(u,low,0x05020400u),
+                                __builtin_amdgcn_perm(u,low,0x07030601u)};
+        H4 v;
+        __builtin_memcpy(&v,pair,sizeof(v));
+        return v;
+    }
+};
 
 template<int width>
 __device__ __forceinline__ float sum(float v) {
@@ -168,10 +178,11 @@ __global__ __launch_bounds__(256) void score(const float* index, const float* q,
     keys += blockIdx.x * gridDim.y * 32;
     n += blockIdx.x;
     const int t = blockIdx.y * 256 + threadIdx.x, row = t / 8, lane = t & 7;
+    const IndexBlock key(index + (row<n ? row : n-1)*index_stride,lane);
     float dot[ih] = {};
 #pragma unroll
     for (int i = lane * 4; i < idim; i += 32) {
-        const H4 k = row < n ? index4(index + row * index_stride, i/4) : H4{};
+        const H4 k = key.stripe(i/32);
 #pragma unroll
         for (int h = 0; h < ih; ++h) {
 #pragma unroll
@@ -231,9 +242,9 @@ __global__ __launch_bounds__(256) void score_tiled(const float* __restrict__ ind
 #pragma unroll
     for (int r = 0; r < 2; ++r) {
         const int row = base + 8*r;
-        const auto* k = index + (row < last ? row : last)*index_stride;
+        const IndexBlock key(index + (row < last ? row : last)*index_stride,sw);
 #pragma unroll
-        for (int i = 0; i < stripes; ++i) packed[i][r] = index4(k, sw + 8*i);
+        for (int i = 0; i < stripes; ++i) packed[i][r] = key.stripe(i);
     }
 #pragma unroll
     for (int i = 0; i < 2; ++i)

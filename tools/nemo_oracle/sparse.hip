@@ -39,9 +39,10 @@ std::vector<unsigned char> encode(const std::vector<Element>& keys) {
             packed |= (std::min(rounded,1983u) + (bits>=32768 ? 2048 : 0)) << (12*j);
         }
         auto* p=bytes.data()+i/idim*index_stride*4;
-        p[i%idim]=packed;
-        p[i%idim+1]=packed>>8;
-        p[idim+(i%idim)/2]=packed>>16;
+        const size_t base=((i/4)%8)*16 + ((i%idim)/32)*4 + i%4;
+        p[base]=(packed>>4)&255;
+        p[base+1]=packed>>16;
+        p[idim+base/2]=((packed&15)<<4) | ((packed>>12)&15);
     }
     return bytes;
 }

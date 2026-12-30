@@ -43,9 +43,9 @@ __global__ __launch_bounds__(exchange ? 512 : 128) void score_long(const float* 
         if (blockIdx.x<(count ? 3 : 8)) hist[blockIdx.x*128+t] = 0;
     }
     H4 packed[4];
-    const float* k = index + (row < n ? row : n-1)*index_stride;
+    const IndexBlock key(index + (row < n ? row : n-1)*index_stride,lane);
 #pragma unroll
-    for (int i=0; i<4; ++i) packed[i] = index4(k, lane+8*i);
+    for (int i=0; i<4; ++i) packed[i] = key.stripe(i);
     if constexpr (exchange) {
         __builtin_amdgcn_sched_barrier(0);
         reinterpret_cast<float*>(panel)[t] = component;
