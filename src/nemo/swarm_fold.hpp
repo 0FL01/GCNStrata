@@ -7,7 +7,7 @@
 struct SwarmFold {
 private:
     static constexpr size_t bytes=500000ull*(dsa_detail::row_slots<true>+dsa_detail::index_stride)*sizeof(float);
-    static_assert(bytes==392000000 && bytes%256==0);
+    static_assert(bytes==360000000 && bytes%256==0);
     SplitHead& head;
     top_detail::Best* receipt=nullptr;
     SplitHead::Fold fold{};

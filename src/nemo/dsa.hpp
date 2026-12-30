@@ -1,13 +1,13 @@
 #pragma once
 
 // Included inside namespace nemo. Mistral 5 Nano: NoPE MQA and an independent
-// four-head indexer. Index and MTP KV store two binary16s per float slot.
+// four-head indexer. MTP KV remains binary16; both index tables use 12-bit keys.
 namespace dsa_detail {
 #include "dsa_plan.hpp"
 using Element = _Float16;
 using H4 = Element __attribute__((ext_vector_type(4)));
 constexpr int pair_slots = 2 * sizeof(Element) / sizeof(float);
-constexpr int kv_stride = dim * pair_slots, index_stride = idim/2 * pair_slots;
+constexpr int kv_stride = dim * pair_slots, index_stride = idim * 12 / 32;
 
 __device__ __forceinline__ H4 load4(const float* p) {
     H4 v;
@@ -18,6 +18,37 @@ __device__ __forceinline__ H4 load4(const float* p) {
 __device__ __forceinline__ void pack(float* out, float a, float b) {
     const Element pair[2] = {Element(a), Element(b)};
     __builtin_memcpy(out, pair, sizeof(pair));
+}
+
+// Two disjoint planes per row: first 16 then 8 bits per pair. Consecutive
+// lanes own consecutive pairs on write; each reader fetches 4+2 bytes.
+// Keep the binary16 exponent, rounding its magnitude to six fraction bits.
+__device__ __forceinline__ unsigned index_code(float x) {
+    Element h = Element(x);
+    unsigned short bits;
+    __builtin_memcpy(&bits, &h, 2);
+    const unsigned mag = bits & 0x7fff;
+    return ((bits & 0x8000) >> 4) | min(0x7bfu, (mag + 7 + ((mag >> 4)&1)) >> 4);
+}
+
+__device__ __forceinline__ void pack_index(float* row, int lane, float a, float b) {
+    unsigned code = index_code(a) | (index_code(b) << 12);
+    auto* data = reinterpret_cast<unsigned char*>(row);
+    __builtin_memcpy(data + 2*lane, &code, 2);
+    data[idim + lane] = code >> 16;
+}
+
+__device__ __forceinline__ H4 index4(const float* row, int group) {
+    const auto* data = reinterpret_cast<const unsigned char*>(row);
+    unsigned lo;
+    unsigned short hi;
+    __builtin_memcpy(&lo, data + 4*group, 4);
+    __builtin_memcpy(&hi, data + idim + 2*group, 2);
+    const unsigned pair[2] = {((lo << 4) & 0xfff0u) | (lo & 0xf000u) << 8 | (hi & 255u) << 24,
+                              ((lo >> 12) & 0xfff0u) | ((lo >> 8) & 0xf00000u) | unsigned(hi >> 8) << 24};
+    H4 v;
+    __builtin_memcpy(&v, pair, sizeof(v));
+    return v;
 }
 
 template<int width>
@@ -94,7 +125,7 @@ __global__ void store(const float* k, const float* v, const float* raw, const fl
     a -= mean;
     c -= mean;
     const float inv = rsqrtf(sum<64>(a*a + c*c) / idim + 1e-6f);
-    pack(index + blockIdx.y * index_stride + lane * pair_slots, a * inv * w[i] + b[i], c * inv * w[i+1] + b[i+1]);
+    pack_index(index + blockIdx.y * index_stride, lane, a * inv * w[i] + b[i], c * inv * w[i+1] + b[i+1]);
 }
 
 __device__ __forceinline__ float sum256(float x, float* shared) {
@@ -140,7 +171,7 @@ __global__ __launch_bounds__(256) void score(const float* index, const float* q,
     float dot[ih] = {};
 #pragma unroll
     for (int i = lane * 4; i < idim; i += 32) {
-        const H4 k = row < n ? load4(index + row * index_stride + i/2 * pair_slots) : H4{};
+        const H4 k = row < n ? index4(index + row * index_stride, i/4) : H4{};
 #pragma unroll
         for (int h = 0; h < ih; ++h) {
 #pragma unroll
@@ -200,12 +231,9 @@ __global__ __launch_bounds__(256) void score_tiled(const float* __restrict__ ind
 #pragma unroll
     for (int r = 0; r < 2; ++r) {
         const int row = base + 8*r;
-        const unsigned ofs = unsigned(row < last ? row : last)*index_stride*4 + unsigned(sw)*8;
-        const auto* k = reinterpret_cast<const unsigned char*>(index)+ofs;
-        // Same aligned 64-byte segments; map channels to logical lanes.
+        const auto* k = index + (row < last ? row : last)*index_stride;
 #pragma unroll
-        for (int i = 0; i < stripes; ++i)
-            __builtin_memcpy(&packed[i][r],k+8*i*sizeof(H4),sizeof(H4));
+        for (int i = 0; i < stripes; ++i) packed[i][r] = index4(k, sw + 8*i);
     }
 #pragma unroll
     for (int i = 0; i < 2; ++i)

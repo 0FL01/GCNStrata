@@ -26,6 +26,26 @@ struct Device {
     }
 };
 
+// Keep the host reference independent of the production bit shuffles.
+std::vector<unsigned char> encode(const std::vector<Element>& keys) {
+    std::vector<unsigned char> bytes(keys.size()*3/2);
+    for (size_t i=0; i<keys.size(); i+=2) {
+        unsigned packed=0;
+        for (int j=0; j<2; ++j) {
+            unsigned short bits;
+            std::memcpy(&bits, &keys[i+j], 2);
+            unsigned mag=bits & 32767;
+            unsigned rounded=mag/16 + (mag%16>8 || (mag%16==8 && (mag/16)%2));
+            packed |= (std::min(rounded,1983u) + (bits>=32768 ? 2048 : 0)) << (12*j);
+        }
+        auto* p=bytes.data()+i/idim*index_stride*4;
+        p[i%idim]=packed;
+        p[i%idim+1]=packed>>8;
+        p[idim+(i%idim)/2]=packed>>16;
+    }
+    return bytes;
+}
+
 // Exercise the actual MI50 front, upstream of score selection. Opposite
 // values cancel the mean. Columns 0 and 256 are the first two squares
 // accumulated in one lane; swapping which is rounded first changes the
@@ -143,7 +163,7 @@ void probe(int first, int dense) {
 
     Device dev;
     auto* kv = populate<compressed>(dev, last, keys, values);
-    auto* idx = reinterpret_cast<float*>(dev.upload(index));
+    auto* idx = reinterpret_cast<float*>(dev.upload(encode(index)));
     auto* query = dev.upload(q);
     auto* out = dev.alloc<float>(q.size());
     auto* ids = dev.alloc<int>(sparse*top);
@@ -221,7 +241,7 @@ void stream_probe(int n) {
     std::vector<float> q(ih*idim), weights(ih);
     for (auto& x : k) x = sample();
     for (auto& x : q) x = sample();
-    auto* idx = reinterpret_cast<float*>(dev.upload(k));
+    auto* idx = reinterpret_cast<float*>(dev.upload(encode(k)));
     auto* iq = dev.upload(q);
     auto* iw = dev.alloc<float>(ih);
     const bool exchange = stream_select::exchange_enabled();
@@ -276,7 +296,8 @@ void stream_probe(int n) {
                 }
             }
             HIP_OK(hipMemcpy(iq,q.data(),q.size()*sizeof(float),hipMemcpyHostToDevice));
-            HIP_OK(hipMemcpy(idx,k.data(),k.size()*sizeof(Element),hipMemcpyHostToDevice));
+            auto bytes=encode(k);
+            HIP_OK(hipMemcpy(idx,bytes.data(),bytes.size(),hipMemcpyHostToDevice));
         }
         HIP_OK(hipMemcpy(iw,weights.data(),ih*sizeof(float),hipMemcpyHostToDevice));
         unsigned info[4] = {};
@@ -371,7 +392,7 @@ template<int rows, int last> void benchmark() {
         for (int i = 0; i < last; ++i) index[i*idim] = i%13 == 0 ? 2 : i%2;
     }
     Device dev;
-    auto* idx = reinterpret_cast<float*>(dev.upload(index));
+    auto* idx = reinterpret_cast<float*>(dev.upload(encode(index)));
     auto* iq = dev.upload(q);
     auto* iw = dev.upload(weights);
     auto* keys = dev.alloc<unsigned>(rows*pitch);
