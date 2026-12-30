@@ -13,6 +13,9 @@ inline int focused() {
         if(enabled() && !std::getenv("NEMO_D22_SECTION")) {
             if(std::string_view(name)=="inside")return 1;
             if(std::string_view(name)=="outside")return 2;
+            // All DSA writes; shared FFN only outside THINK. Distinct from
+            // Outside: do not switch the attention basis at reasoning edges.
+            if(std::string_view(name)=="continuous")return 4;
         }
         if(!enabled() && (std::getenv("NEMO_D22_WIT") || std::getenv("NEMO_D22_BASALT")) &&
            !std::getenv("NEMO_D22_SECTION") &&
@@ -39,7 +42,9 @@ struct SpanMask {
     }
     ~SpanMask(){if(focused())current=prev;}
 };
-inline bool live(){return !SpanMask::current || SpanMask::current->active[0];}
+inline bool live(bool attention=false){
+    return !SpanMask::current || (attention && focused()==4) || SpanMask::current->active[0];
+}
 enum Key { K,O,Q,V,Up,Down };
 struct Pair { int idx,k,m;Key key; size_t off; };
 inline const std::vector<Pair>& table(){
@@ -131,7 +136,7 @@ void verify_rows(const Adapter& op,int k,int m,float* x,float* y,hipStream_t s) 
 }
 struct Op {
     float *w=nullptr,*z=nullptr;
-    bool skipped=false;
+    bool skipped=false,attention=false;
     int k=0,m=0;
     void load(Layer& l,int idx,Key key){
         if(!enabled())return;
@@ -139,7 +144,7 @@ struct Op {
         if(!test || std::string_view(test)!="1" || dank::enabled() || flex::Writer::enabled() || flex::Writer::shared())
             throw std::runtime_error("D22 rsLoRA: isolated process required");
         for(auto p:table())if(p.idx==idx && p.key==key){
-            k=p.k;m=p.m;
+            k=p.k;m=p.m;attention=key<Up;
             // Whole families only. In particular W1 and W2 are either both
             // present or both absent. Probe output for a bypass is the identity.
             if (const char* mask=std::getenv("NEMO_D22_SECTION")) {
@@ -163,7 +168,7 @@ struct Op {
     }
     void apply(const float* x,float* y,int n,hipStream_t s) const {
         if(!w)return;
-        if (auto* mask=SpanMask::current) {
+        if (auto* mask=SpanMask::current; mask && !(attention && focused()==4)) {
             if(n!=mask->count)throw std::logic_error("D22 mask extent");
             for(int i=0,j;i<n;i=j) {
                 for(j=i+1;j<n && mask->active[i]==mask->active[j];j++){}

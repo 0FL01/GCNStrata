@@ -780,7 +780,7 @@ struct BasicDSA {
     void project_one(const float* x,int count,hipStream_t s) {
         using namespace dsa_detail;
         if constexpr(!append_only && compressed) {
-            if (adapter[bread::K].w && bread::live()) {
+            if (adapter[bread::K].w && bread::live(true)) {
                 auto& k=adapter[bread::K];
                 auto& v=adapter[bread::V];
                 auto& a=adapter[bread::Q];
@@ -863,7 +863,7 @@ struct BasicDSA {
             attend<false,compressed><<<dim3(tiles,heads),64,0,s>>>(q, cache, count, partial, o);
             if (tiles > 1) merge<<<heads,256,0,s>>>(partial, tiles, o, count);
         }
-        if (adapter[bread::O].w && bread::live()) adapter[bread::O].combine<128>(wo,o,y,s);
+        if (adapter[bread::O].w && bread::live(true)) adapter[bread::O].combine<128>(wo,o,y,s);
         else {
             q8(wo, o, y, heads*dim, 3072, s);
             delta.apply(o,y,1,s);
