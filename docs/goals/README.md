@@ -2,7 +2,7 @@
 
 ## Active research
 
-**D25 — autonomous memory and agent efficiency.** [Current hypothesis](ledger.md#h-nemo-d25-memory). Compare D24 S1R to isolated changes on the same MAX .005 client. Recover evidence before increasing compression; charge every attempt. Keep 3×500K, current tools, permissions and native V15. Vibe text is a separate lab hypothesis. Do not edit OpenCode or OCM.
+**D25 — [RC4 shipped](https://github.com/0FL01/strata-mi50-lain/blob/c1f94f21e8266299f3c947cb564c7c030ee00e5c/artifacts/nemo-d25-20261231/README.md) 2026-12-31 22:15:20 UTC.** D24 S1R retained for rollback. [Outcome and limits](ledger.md#h-nemo-d25-memory). Improved completion on the Fleet pressure test, not a general speed or recall claim. Two paired ordinary projects with two seeds: 4/4 each, +8.72% observed CLI time. The additional revision vote and Vibe text are **not** installed. Keep 3×500K, current tools, permissions and native V15. No changes to OpenCode or OCM.
 
 **D24 — S1R shipped 2026-12-31, D23 RC2 retained for rollback.** [Measurements and limits](ledger.md#h-nemo-d24-hbm). HBM objective met at 3×500K; **not** a TTCR or quality non-regression claim. The user prioritized the striped S1 candidate and accepted Pareto tradeoffs. Report the +17.75% paired Solo elapsed time alongside 1948 MiB lower measured live VRAM. Keep compressed-index and exact-layout evidence separate. No client, OCM, prompt or base model changes in this release.
 

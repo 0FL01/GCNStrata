@@ -4,6 +4,12 @@ Installed control plane on amude: `/home/radneon/strata/stratactl`. Source main 
 
 ## Current production
 
+**amude snapshot — 2026-12-31 22:15:20 UTC: [D25 RC4](https://github.com/0FL01/strata-mi50-lain/blob/c1f94f21e8266299f3c947cb564c7c030ee00e5c/artifacts/nemo-d25-20261231/README.md)**. Guard verified `d13-d25rc4.engram`, source `efe7ddbd`, ELF `5b354590090d…` (B3 `0d681623e98b…`), `serve/nemo/memory23.py` B3 `339d6967d1ce…`. RC3 shares that ELF, not the policy. Require the exact versioned release and live selection, not just the hash of the binary. Three independent 500000-token slots, D24 striped index, same adapter protocol `SWARM 3 FLOW M31`. [Memory action limits](../serve/nemo/README.md#d23-working-memory-draws). Guard previous: `d13-d24s1r.engram`; use the [control-plane runbook](https://github.com/0FL01/strata-mi50-lain/blob/c1f94f21e8266299f3c947cb564c7c030ee00e5c/docs/RUNBOOK.md) to verify idle and rollback. D24 can read the notes, but did not reliably handle compaction requests. Do not transfer engine state across releases.
+
+### Previous — D24 and D23
+
+**[D24 S1R](https://github.com/0FL01/strata-mi50-lain/blob/c1f94f21e8266299f3c947cb564c7c030ee00e5c/artifacts/nemo-d24-20261230/README.md)**. Source `bf58ccd0`, ELF `758f4c387545…`, separate selection with identical JSON bytes. Preserved as recovery for D25.
+
 **amude snapshot — 2026-12-30 15:06 UTC: [D23 M3.1 RC2](https://github.com/0FL01/strata-mi50-lain/tree/9e443a56b1a21ed4f93b1d18d29cf2f06674ea14/artifacts/nemo-d23-release-20261230)**. Guard verified `d13-d23rc2.engram`, source `3b7b0c8b`, live ELF `cc3a75a9a4d0…` (B3 `6782eefe2d90…`). Same JSON bytes as D22, new versioned config. Use the paired `SWARM 3 FLOW M31` release; see [private readout and action limits](../serve/nemo/README.md#d23-working-memory-draws). Guard previous `d13-d22rc1.engram`; use the [control-plane runbook](https://github.com/0FL01/strata-mi50-lain/blob/9e443a56/docs/RUNBOOK.md), not older rollback commands.
 
 ### Previous — D22 and D21
