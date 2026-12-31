@@ -8,6 +8,7 @@ struct Plan {
     int begin, end, passes;
     Rule rule;
     double first=0;
+    bool endpoint=false;
     bool covers(int i) const {return begin<=i && i<end;}
     bool cross() const {return begin==11;}
     bool active() const {return passes>0;}
@@ -20,7 +21,8 @@ inline const Plan& plan() {
                     Plan{"s2",11,33,2,delta},Plan{"s2m",11,33,2,matched},
                     Plan{"a3",16,20,3,delta},Plan{"a3w",16,20,3,projection},
                     Plan{"a3m",16,20,3,matched},Plan{"a2m",16,20,2,matched},
-                    Plan{"a3q",16,20,3,matched,.75},Plan{"s2q",11,33,2,matched,.75}})
+                    Plan{"a3q",16,20,3,matched,.75},Plan{"s2q",11,33,2,matched,.75},
+                    Plan{"s2b",11,33,2,matched,.75,true},Plan{"a3b",16,20,3,matched,.75,true}})
             if(a.name==std::string_view(key)) return a;
         throw std::runtime_error("unknown D26 graph");
     }();
@@ -32,7 +34,7 @@ struct Gains {float keep[3],write[3];};
 // w_i*S_i is partitioned as a telescoping geometric sum across visits.
 inline Gains gains(Model& model,int idx,bool ffn,int visit) {
     const auto& p=plan();
-    const double share=p.first ? (visit ? (1-p.first)/(p.passes-1) : p.first) : 1./p.passes;
+    const double weight=p.first ? (visit ? (1-p.first)/(p.passes-1) : p.first) : 1./p.passes;
     Gains out{};
     for(int lane=0;lane<3;++lane) {
         double product=1,suffix=1,rho=0,w=0;
@@ -53,6 +55,16 @@ inline Gains gains(Model& model,int idx,bool ffn,int visit) {
             }
         }
         if(!(rho>0 && product>0 && product<=1 && std::isfinite(w))) throw std::logic_error("D26 gates");
+        // For long spans, a small step can still dominate the final sum.
+        // Bound its weight in the frozen-response basis instead. The direct
+        // transmission through the *later* visits is 1-(1-R)*later. Solve
+        // R^share for this visit per stream before applying the same rule.
+        double share=weight;
+        if(p.endpoint && product!=1) {
+            const double later=(p.passes-visit-1)*(1-p.first)/(p.passes-1);
+            share=std::log1p(-weight*(1-product)/(1-later*(1-product)))/std::log(product);
+            if(!(share>0 && share<1)) throw std::logic_error("D26 schedule");
+        }
         const double z=product==1 ? share : -std::expm1(share*std::log(product))/(1-product);
         out.keep[lane]=p.rule==projection ? rho : std::pow(rho,share);
         out.write[lane]=p.rule==projection ? w*share : w*std::pow(suffix,1-share)*z;
