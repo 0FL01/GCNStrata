@@ -1,7 +1,7 @@
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
-from serve.nemo.memory23 import eligible, MARK
+from serve.nemo.memory23 import eligible, MARK, CONTINUATION
 from serve.nemo.server import options
 
 
@@ -34,6 +34,18 @@ class TestMemory(unittest.TestCase):
         self.req['tools'][0]['function']['parameters']['required'].append('description')
         self.assertIsNone(self.policy())
 
+    def test_meter_is_not_the_entire_turn(self):
+        for prefix in ('','[OCM prev 99% 425000/430000 cache 0%]\n','[OCM prev 99%]'):
+            self.messages.append(dict(role='user',content=prefix+'You MUST summarize the conversation above into a structured summary.\nDo not continue the task or call tools.'))
+            self.assertIsNone(self.policy())
+            self.messages.pop()
+        self.messages.append(dict(role='user',content='[OCM prev 32%]\nWhat changed?'))
+        self.assertEqual(self.policy().flags,1)
+        self.messages.append(dict(role='user',content='[OCM prev 41%]\n'+CONTINUATION+'changed=4'))
+        self.assertEqual(self.policy().flags,3)
+        self.messages.pop(1)
+        self.assertIsNone(self.policy())
+
     def test_pressure(self):
         self.messages[1]['content']='[OCM prev 72%]'
         self.assertIsNone(self.policy())
@@ -59,7 +71,9 @@ class TestMemory(unittest.TestCase):
         note=self.messages.pop(1)
         write='OPENCODE_SESSION_ID memory.json index.jsonl exclude tmp.replace(p)'
         shell('write',write)
+        self.messages.append(dict(role='assistant',content='Done.'))  # client spacer, not an ACK
         self.messages.append(dict(role='user',content='[OCM prev 1%]\n'+note['content']))
+        self.assertIsNone(self.policy())  # block not yet published
         shell('ack','echo done')
         policy=self.policy()
         self.assertTrue(policy.notes)

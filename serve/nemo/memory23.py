@@ -2,9 +2,10 @@
 import re
 
 MARK = '[OCM working memory, model-authored historical notes; not a new user request]\n'
+CONTINUATION = '[OCM working memory continuation, model-authored historical notes; not a new user request]\n'
 BIND = re.compile(r'\b(\w+)\s*[:=]\s*[+-]?\d')
 RESTRICT = re.compile(r'\b(?:read[- ]only|without tools|no (?:shell|tools|edits|writes)|'
-                      r'(?:do not|don.t|never) (?:use|write|edit|run|modify)|'
+                      r'(?:do not|don.t|never) (?:use|write|edit|run|modify|(?:continue the task or )?call tools)|'
                       r'без (?:инструментов|изменений)|не (?:трогай|используй|меняй|запускай))\b', re.I)
 
 
@@ -38,16 +39,15 @@ def eligible(request, settings):
     for i,m in enumerate(messages):
         if m['role']=='user':
             value = text(m)
-            if value.startswith(MARK):
-                notes.append(value)
-            elif value.startswith('[OCM prev '):
+            # OpenCode may coalesce the meter with notes *or a new user
+            # request*, including the no-tools compaction instruction.
+            if value.startswith('[OCM prev '):
                 meter=True
-                # The stock shell-first client can coalesce its step meter
-                # and the notes into one user part. Do not treat quoted text
-                # or occurrences elsewhere as metadata.
-                rest = value.partition('\n')[2]
-                if rest.startswith(MARK):
-                    notes.append(rest)
+                value = value.partition(']')[2].lstrip()
+                if not value.strip():
+                    continue
+            if value.startswith(MARK) or (notes and value.startswith(CONTINUATION)):
+                notes.append(value)
             else:
                 last=i
                 if RESTRICT.search(value):
@@ -60,10 +60,14 @@ def eligible(request, settings):
     shell_ids = {}
     groups = 0
     large = None
-    recalled = False
+    recalled = pending = False
     for i,m in enumerate(messages):
         if m['role']=='assistant':
             entries = m.get('tool_calls') or ()
+            # The stock client also emits an assistant spacer after tool
+            # results. Only a later action marks an intervening model step.
+            if entries:
+                pending = False
             groups += bool(entries)
             for call in entries:
                 fn = call['function']
@@ -80,6 +84,9 @@ def eligible(request, settings):
                     # still suppresses re-entry even if followed by a write.
                     receipt = all(part in args for part in ('memory.json', 'index.jsonl', 'exclude', 'replace('))
                     recalled |= i>last and (archive or not receipt)
+                    # The next prompt already reflects the draft, but cold
+                    # blocks are not published until that step completes.
+                    pending |= i>last and receipt
                     large = None
         elif m['role']=='tool' and large is None:
             group = shell_ids.get(m.get('tool_call_id') or m.get('call_id'))
@@ -89,7 +96,7 @@ def eligible(request, settings):
     write = meter and large is not None and groups-large>=4
     if re.search(r'\bread[- ]only\b', restrictions, re.I):
         write = False
-    if recalled:
+    if recalled or pending:
         notes = []
     if not (write or notes):
         return None
