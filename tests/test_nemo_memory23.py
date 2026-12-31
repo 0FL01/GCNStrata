@@ -98,6 +98,58 @@ class TestMemory(unittest.TestCase):
             self.assertEqual((m.head,m.late),(head,choice==2))
             self.messages.pop()
 
+    def test_repeated_bulk_write(self):
+        meters = []
+        def shell(i, payload, pos, *, command='cat', spacer=True):
+            self.messages.extend([
+                dict(role='assistant',tool_calls=[dict(id=str(i),function=dict(name='shell',arguments=command))]),
+                dict(role='tool',tool_call_id=str(i),content=payload)])
+            if spacer:
+                self.messages.append(dict(role='assistant',content='Done.'))
+            meters.append(dict(role='user',content=f'[OCM prev 70% {pos}/430000]'))
+            self.messages.append(meters[-1])
+
+        def selected(n, choice=1):
+            g = self.policy()
+            lane = Mock(position=n)
+            lane.memory.return_value = choice
+            g.start(lane)
+            lane.memory.assert_called_once_with(g.flags)
+            return g.head, g.late
+
+        for i in range(5):
+            shell(i,'x'*8500,258000+12000*i,spacer=bool(i%2))
+        self.assertEqual(self.policy().burst,12000)
+        self.assertEqual(selected(313999),(0,False))
+        self.assertEqual(selected(314000),(1,False))
+        self.assertEqual(selected(313999,2),(0,True))
+        self.assertEqual(selected(390000,0),(0,False))
+        # A previous large jump prevents delay even on a smaller final step.
+        meters[2]['content']='[OCM prev 64% 273000/430000]'
+        self.assertEqual(self.policy().burst,21000)
+        self.assertEqual(selected(313999),(1,False))
+        meters[2]['content']='[OCM prev 66% 282000/430000]'
+        note = self.messages.pop(1)
+        self.assertEqual(selected(313999),(1,False))  # first write
+        self.messages.insert(1,note)
+        self.messages[-2]['content']='short'
+        self.assertEqual(selected(313999),(1,False))
+        self.messages[-2]['content']='z'*8200
+        self.messages[-1]['content']='[OCM prev 75% 306000/500000]'
+        self.assertEqual(selected(313999),(1,False))
+        self.messages[-1]['content']='[OCM prev 75% 306000/430000]'
+        self.messages[-2]['tool_call_id']='other'
+        self.assertIsNone(self.policy().burst)
+        self.messages[-2]['tool_call_id']='4'
+        self.assertEqual(self.policy().burst,12000)
+        self.messages.append(dict(role='user',content='Switch tasks now.'))
+        self.assertEqual(selected(313999),(1,False))
+        shell(5,'ok',200000,command='rg archive/blocks')
+        for i in range(5):
+            shell(i+6,'x'*8500,258000+12000*i)
+        self.assertFalse(self.policy().notes)  # search disarms recall only
+        self.assertEqual(selected(313999),(0,False))
+
     def test_projection_is_not_recall(self):
         def shell(key,command):
             self.messages.extend([

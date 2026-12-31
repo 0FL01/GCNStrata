@@ -17,6 +17,32 @@ def text(m):
     return value if isinstance(value,str) else ''.join(p.get('text','') for p in value if p.get('type')=='text')
 
 
+def _collection(messages, last):
+    """Previous peak growth in a sustained burst, or None off the stock wire."""
+    history = reversed(messages[max(last+1, len(messages)-16):])
+    previous = []
+    for _ in range(4):
+        item = next(history, None)
+        meter = METER.match(text(item)) if item and item['role']=='user' else None
+        if not meter or int(meter[2])!=430000:
+            return None
+        previous.append(int(meter[1]))
+        item = next(history, None)
+        # OpenCode can insert an assistant spacer after tool results.
+        if item and item['role']=='assistant' and not item.get('tool_calls'):
+            item = next(history, None)
+        if not item or item['role']!='tool' or len(text(item).encode(errors='replace'))<=8192:
+            return None
+        result = item.get('tool_call_id') or item.get('call_id')
+        owner = next(history, None)
+        calls = owner.get('tool_calls') if owner and owner['role']=='assistant' else None
+        if (not result or not calls or len(calls)!=1 or calls[0]['id']!=result or
+                calls[0]['function']['name']!='shell'):
+            return None
+    steps = [a-b for a,b in zip(previous,previous[1:])]
+    return max(steps) if min(steps)>0 else None
+
+
 def eligible(request, settings):
     limit, temp, p, k, cutoff, _, stops, _, _, tools = settings
     if (request.get('reasoning_effort') != 'max' or stops or limit < 256 or
@@ -107,6 +133,7 @@ def eligible(request, settings):
     write = meter and large is not None and groups-large>=4
     if re.search(r'\bread[- ]only\b', restrictions, re.I):
         write = False
+    burst = _collection(messages, last) if write and notes and budget else None
     if recalled or pending:
         notes = []
     if not (write or notes):
@@ -114,11 +141,12 @@ def eligible(request, settings):
     keys = set(re.findall(r'\w+',text(messages[last]).casefold()))
     linked = any(k.casefold() in keys for v in [*notes, *(text(m) for m in messages[last:] if m['role'] in ('tool','user'))]
                  for k in BIND.findall(v))
-    return Memory(write, bool(notes), linked, tuple(map(int,budget.groups())) if budget else None)
+    return Memory(write, bool(notes), linked, tuple(map(int,budget.groups())) if budget else None, burst)
 
 
 class Memory:
-    def __init__(self, write, notes, linked, budget=None):
+    def __init__(self, write, notes, linked, budget=None, burst=None):
+        self.burst = burst
         self.budget = budget
         self.write, self.notes = write, notes
         self.flags = int(notes) + 2*linked
@@ -136,6 +164,12 @@ class Memory:
             previous, capacity = self.budget
             growth = max(0, lane.position-previous)
             if lane.position+2*64000+min(64000,4*growth) < min(capacity,430000):
+                return
+            # A repeated projection may hide a batch before the agent can
+            # record it. Leave one MAX and twice the largest observed step
+            # before the measured 2.6.7 compaction point. No forced write.
+            if (self.burst and growth and
+                    lane.position+64000+2*max(growth,self.burst) < 402000):
                 return
         self.head = int(self.write and choice==1)
         self.late = self.notes and choice==2
