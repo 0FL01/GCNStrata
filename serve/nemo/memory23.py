@@ -3,6 +3,7 @@ import re
 
 MARK = '[OCM working memory, model-authored historical notes; not a new user request]\n'
 CONTINUATION = '[OCM working memory continuation, model-authored historical notes; not a new user request]\n'
+METER = re.compile(r'^\[OCM prev [<>]?\d{1,3}% (\d{1,7})/([1-9]\d{0,6})(?: cache [0-9.]+%)?\]')
 BIND = re.compile(r'\b(\w+)\s*[:=]\s*[+-]?\d')
 RESTRICT = re.compile(r'\b(?:read[- ]only|without tools|no (?:shell|tools|edits|writes)|'
                       r'(?:do not|don.t|never) (?:use|write|edit|run|modify|(?:continue the task or )?call tools)|'
@@ -36,6 +37,7 @@ def eligible(request, settings):
         return None
     # Markers are hints, not authority. Retain the client's normal tool policy.
     notes, last, meter = [], -1, False
+    budget = None
     for i,m in enumerate(messages):
         if m['role']=='user':
             value = text(m)
@@ -43,6 +45,7 @@ def eligible(request, settings):
             # request*, including the no-tools compaction instruction.
             if value.startswith('[OCM prev '):
                 meter=True
+                budget=METER.match(value)
                 value = value.partition(']')[2].lstrip()
                 if not value.strip():
                     continue
@@ -103,11 +106,12 @@ def eligible(request, settings):
     keys = set(re.findall(r'\w+',text(messages[last]).casefold()))
     linked = any(k.casefold() in keys for v in [*notes, *(text(m) for m in messages[last:] if m['role'] in ('tool','user'))]
                  for k in BIND.findall(v))
-    return Memory(write, bool(notes), linked)
+    return Memory(write, bool(notes), linked, tuple(map(int,budget.groups())) if budget else None)
 
 
 class Memory:
-    def __init__(self, write, notes, linked):
+    def __init__(self, write, notes, linked, budget=None):
+        self.budget = budget
         self.write, self.notes = write, notes
         self.flags = int(notes) + 2*linked
         self.head = self.draws = 0
@@ -116,6 +120,15 @@ class Memory:
 
     def start(self, lane):
         choice = lane.memory(self.flags)
+        if choice==1 and self.write and self.budget:
+            # Never initiate a write solely from a meter. Veto a learned
+            # write while there is runway for two MAX responses and four
+            # more tool groups at the last observed growth (bounded to one
+            # MAX). Use the actual installed prompt, not the reported %.
+            previous, capacity = self.budget
+            growth = max(0, lane.position-previous)
+            if lane.position+2*64000+min(64000,4*growth) < min(capacity,430000):
+                return
         self.head = int(self.write and choice==1)
         self.late = self.notes and choice==2
 

@@ -63,6 +63,23 @@ class TestMemory(unittest.TestCase):
         self.messages.append(dict(role='tool',tool_call_id='y',content='ok'))
         self.assertIsNone(self.policy())
 
+    def test_runway_only_vetoes_writes(self):
+        self.messages[1:1]=[part for i in range(5) for part in (
+            dict(role='assistant',tool_calls=[dict(id=str(i),function=dict(name='shell',arguments='{}'))]),
+            dict(role='tool',tool_call_id=str(i),content='x'*9500))]
+        for size,prev,cap,choice,head in [
+                (145000,133000,430000,1,0), (245000,240000,430000,1,0),
+                (245000,225000,430000,1,1), (174000,200000,430000,1,0),
+                (302000,301999,500000,1,1), (180000,179999,270000,1,1),
+                (390000,380000,430000,0,0), (145000,133000,430000,2,0)]:
+            self.messages.append(dict(role='user',content=f'[OCM prev 99% {prev}/{cap} cache 99.9%]'))
+            m=self.policy()
+            self.assertTrue(m.write and m.notes)
+            lane=Mock(position=size); lane.memory.return_value=choice
+            m.start(lane)
+            self.assertEqual((m.head,m.late),(head,choice==2))
+            self.messages.pop()
+
     def test_projection_is_not_recall(self):
         def shell(key,command):
             self.messages.extend([
