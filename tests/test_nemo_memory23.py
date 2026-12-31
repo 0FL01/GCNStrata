@@ -51,6 +51,30 @@ class TestMemory(unittest.TestCase):
         self.messages.append(dict(role='tool',tool_call_id='y',content='ok'))
         self.assertIsNone(self.policy())
 
+    def test_projection_is_not_recall(self):
+        def shell(key,command):
+            self.messages.extend([
+                dict(role='assistant',tool_calls=[dict(id=key,function=dict(name='shell',arguments={'command':command}))]),
+                dict(role='tool',tool_call_id=key,content='done')])
+        note=self.messages.pop(1)
+        write='OPENCODE_SESSION_ID memory.json index.jsonl exclude tmp.replace(p)'
+        shell('write',write)
+        self.messages.append(dict(role='user',content='[OCM prev 1%]\n'+note['content']))
+        shell('ack','echo done')
+        policy=self.policy()
+        self.assertTrue(policy.notes)
+        self.assertFalse(policy.write)
+        lane=Mock(); lane.memory.return_value=0
+        policy.start(lane)
+        self.assertFalse(policy.late)
+        shell('search','rg cost archive/blocks')
+        self.assertIsNone(self.policy())
+        shell('again',write)
+        self.assertIsNone(self.policy())
+        self.messages.append(dict(role='user',content='what cost?'))
+        shell('mixed',write+'; rg cost archive/blocks')
+        self.assertIsNone(self.policy())
+
     def test_two_votes_and_free_query(self):
         lane=Mock(); lane.memory.side_effect=[2,2]
         m=self.policy(); m.start(lane)

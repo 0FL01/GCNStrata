@@ -71,9 +71,15 @@ def eligible(request, settings):
                     continue
                 if len(entries)==1:
                     shell_ids[call['id']] = groups
-                args = fn['arguments']
-                if 'OPENCODE_SESSION_ID' in str(args) or 'archive/blocks' in str(args):
-                    recalled |= i>last
+                args = str(fn['arguments'])
+                archive = 'archive/blocks' in args
+                if 'OPENCODE_SESSION_ID' in args or archive:
+                    # Publishing a new projection is not a lookup. It resets
+                    # write pressure but leaves both learned recall votes
+                    # available for the unfinished user task. A prior search
+                    # still suppresses re-entry even if followed by a write.
+                    receipt = all(part in args for part in ('memory.json', 'index.jsonl', 'exclude', 'replace('))
+                    recalled |= i>last and (archive or not receipt)
                     large = None
         elif m['role']=='tool' and large is None:
             group = shell_ids.get(m.get('tool_call_id') or m.get('call_id'))

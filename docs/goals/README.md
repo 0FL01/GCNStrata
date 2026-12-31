@@ -2,6 +2,8 @@
 
 ## Active research
 
+**D25 — autonomous memory and agent efficiency.** [Current hypothesis](ledger.md#h-nemo-d25-memory). Compare D24 S1R to isolated changes on the same MAX .005 client. Recover evidence before increasing compression; charge every attempt. Keep 3×500K, current tools, permissions and native V15. Vibe text is a separate lab hypothesis. Do not edit OpenCode or OCM.
+
 **D24 — S1R shipped 2026-12-31, D23 RC2 retained for rollback.** [Measurements and limits](ledger.md#h-nemo-d24-hbm). HBM objective met at 3×500K; **not** a TTCR or quality non-regression claim. The user prioritized the striped S1 candidate and accepted Pareto tradeoffs. Report the +17.75% paired Solo elapsed time alongside 1948 MiB lower measured live VRAM. Keep compressed-index and exact-layout evidence separate. No client, OCM, prompt or base model changes in this release.
 
 **D23 — working memory M3.1 RC2, shipped 2026-12-30.** D22 retained for rollback. [Evidence and failure conditions](ledger.md#h-nemo-d23-memory--autonomous-working-set). Teach H5 to avoid irrelevant input, release completed work before forced compaction and recover precise facts on demand. Prioritize solved tasks, preserved facts and reduced forced compaction over prefix hits. No changes to the agent, OCM, their instructions or configuration. Compare matched stochastic controls; neither a cheaper first action nor a valid draft constitutes a solved task.
