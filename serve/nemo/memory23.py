@@ -182,7 +182,9 @@ class Memory:
                 self.late = False
             elif token==output.tok.special['[/THINK]']:
                 self.late = False
-                self.head = lane.memory(4)
+                # Preserve the original approval for visible numeric evidence.
+                # Only unlinked requests may use the additional late vote.
+                self.head = lane.memory(5 if self.flags==1 else 4)
         elif self.head:
             self.draws += 1
             for delta in deltas:

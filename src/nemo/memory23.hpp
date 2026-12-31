@@ -60,12 +60,16 @@ inline int route(const float* hidden, int size, bool notes, bool linked) {
     return score[2]>score[0] ? 2 : 0;
 }
 
-inline bool approve(const float* hidden) {
+inline bool approve(const float* hidden, bool revision) {
     double x[3072];
     if (!detail::unit(hidden,x)) return false;
     double margin=0;
     for (int i=0;i<3072;++i) margin+=(x[i]-detail::center[i])*detail::direction[i];
-    return std::isfinite(margin) && margin>0;
+    if (!std::isfinite(margin)) return false;
+    if (margin>0 || !revision) return margin>0;
+    double extra=0;
+    for (int i=0;i<3072;++i) extra+=(x[i]-detail::revision_center[i])*detail::revision_direction[i];
+    return std::isfinite(extra) && extra>.2;
 }
 
 inline void apply(const float* hidden, int head, float* scores) {
@@ -78,7 +82,7 @@ inline void apply(const float* hidden, int head, float* scores) {
 #else
 namespace nemo::memory23 {
 inline int route(const float*, int, bool, bool) { return 0; }
-inline bool approve(const float*) { return false; }
+inline bool approve(const float*, bool) { return false; }
 inline void apply(const float*, int, float*) {}
 } // namespace nemo::memory23
 #endif

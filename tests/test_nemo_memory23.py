@@ -176,6 +176,19 @@ class TestMemory(unittest.TestCase):
         shell('mixed',write+'; rg cost archive/blocks')
         self.assertIsNone(self.policy())
 
+    def test_revision_requires_unlinked_early_recall(self):
+        self.messages[1]['content']=MARK+'previous measurement omitted'
+        self.assertEqual(self.policy().flags,1)
+        for choice in (0,1,2):
+            lane=Mock(); lane.memory.side_effect=[choice,2]
+            m=self.policy(); m.start(lane)
+            out=SimpleNamespace(done=False,has_content=False,index=-1,tok=SimpleNamespace(special={'[/THINK]':1}))
+            m.advance(lane,out,3,[])
+            self.assertEqual(m.head,0)
+            m.advance(lane,out,1,[])
+            self.assertEqual([x.args for x in lane.memory.call_args_list],[(1,),(5,)] if choice==2 else [(1,)])
+            self.assertEqual(m.head,2 if choice==2 else 0)
+
     def test_two_votes_and_free_query(self):
         lane=Mock(); lane.memory.side_effect=[2,2]
         m=self.policy(); m.start(lane)

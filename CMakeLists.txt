@@ -65,7 +65,8 @@ function(strata_nemo_targets)
     set(inc "${CMAKE_CURRENT_BINARY_DIR}/memory23.inc")
     add_custom_command(OUTPUT "${inc}"
       COMMAND python3 "${embed}" "${memory23}" "${inc}"
-      DEPENDS "${embed}" "${memory23}/store1.npz" "${memory23}/select2.npz" VERBATIM)
+      DEPENDS "${embed}" "${memory23}/store1.npz" "${memory23}/select2.npz"
+              "${memory23}/../revision25.npz" VERBATIM)
     target_sources(strata-nemo PRIVATE "${inc}")
     target_compile_definitions(strata-nemo PRIVATE STRATA_NEMO_MEMORY23="${inc}")
   endif()

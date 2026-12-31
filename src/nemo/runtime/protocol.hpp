@@ -94,7 +94,7 @@ void serve(Session& session) {
         if(concurrent && !swarm && cmd=="W?" && end(in)) {
             std::cout<<"SWARM 3 FLOW"
 #ifdef STRATA_NEMO_MEMORY23
-                     <<" M31"
+                     <<" M32"
 #endif
                      <<std::endl;continue;
         }
@@ -117,12 +117,13 @@ void serve(Session& session) {
         // the HTTP request, never to the prefix, checkpoint or lane slot.
         if(cmd=="M23" && concurrent) {
             int j,flags;
-            Swarm::need(number(in,j) && number(in,flags) && end(in) && flags>=0 && flags<=4);
+            Swarm::need(number(in,j) && number(in,flags) && end(in) && flags>=0 && flags<=5);
             if(swarm) Swarm::need(j>=0 && j<swarm->count && swarm->lane[j].ready);
             else Swarm::need(!j && prompt_ready && pending.empty());
             const auto* h=swarm ? swarm->lane[j].hidden.data() : session.previous;
             const int n=swarm ? int(swarm->lane[j].ids.size()) : int(session.tokens.size());
-            const int choice=flags==4 ? int(memory23::approve(h))*2 : memory23::route(h,n,flags&1,flags&2);
+            const int choice=flags>=4 ? int(memory23::approve(h,flags==5))*2
+                                      : memory23::route(h,n,flags&1,flags&2);
             std::cout<<"M "<<choice<<std::endl;continue;
         }
         if(cmd=="B23" && concurrent && !swarm && prompt_ready && pending.empty() &&
