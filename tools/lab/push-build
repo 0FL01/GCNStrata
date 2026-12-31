@@ -14,7 +14,7 @@ for arg in "$@"; do
   case $arg in
     --replace) replace=--replace;;
     --probes) probes=--probes;;
-    --memory23) memory='STRATA_MEMORY23=$HOME/strata-rd/exp/nemo-d24/evidence/heads24';;
+    --memory23) memory='STRATA_MEMORY23=$HOME/strata-rd/exp/nemo-d25/evidence/heads25';;
     --bread-commit) bread='STRATA_BREAD_COMMIT=$HOME/strata-rd/exp/nemo-d22/scratch/bread1';;
     --hyperloop-lite) hyperloop=--hyperloop-lite;;
     *) echo "unexpected argument: $arg" >&2; exit 2;;

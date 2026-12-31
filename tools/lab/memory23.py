@@ -7,8 +7,8 @@ import tempfile
 
 import numpy as np
 
-# D24 train24.jsonl, stage=fit: new writer only. SELECT remains D23 RC2.
-STORE = 'd70c842eaea743e67be72cfeb39764b1aae68e49ffd7093d46a014ae5879db8c'
+# D25 train25.jsonl, stage=fit: new writer only. SELECT remains D23 RC2.
+STORE = '8ce5d0fc0a7c11d4cea828ec97e8cca80b4347e48667e2979a7d20cfd80a57ae'
 SELECT = '32fcc06b29c402ec02ee81dd28f9733ad1b18ff0d9ad3e746a04b88e7f987a06'
 
 
