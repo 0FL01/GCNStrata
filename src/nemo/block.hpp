@@ -171,7 +171,7 @@ struct Block {
     }
     // A repeat aliases only weights and scratch serialized by the stage.
     // Clone before ring_init. Layer owns new histories, not virtual weights.
-    int visit=0;
+    int visit=0,last_single=-1;
     const float* damping=nullptr;
     size_t singles=0,batch_rows=0,sparse=0;
     Block(const Block& b,int pass): idx(b.idx), l(b.l.model,b.l.prefix,b.l.ctx,b.l.scratch),
@@ -183,10 +183,16 @@ struct Block {
         }
         if(b.dsa) {
             dsa=std::make_unique<TargetDSA>(*b.dsa);
+            dsa->q=l.alloc(dsa_detail::heads*dsa_detail::dim);
+            dsa->selected=reinterpret_cast<int*>(l.alloc(dsa_detail::top));
             dsa->cache=l.cache(b.l.caches.at(0).count);
             dsa->index=l.cache(b.l.caches.at(1).count);
         }
-        if(b.moe) moe=std::make_unique<MoE>(*b.moe);
+        if(b.moe) {
+            moe=std::make_unique<MoE>(*b.moe);
+            moe->ids=reinterpret_cast<int*>(l.alloc(moe_detail::picks));
+            moe->routed=l.alloc(width);
+        }
         if(b.dense) dense=std::make_unique<Dense>(*b.dense);
         if(b.mixer) mixer=std::make_unique<Residual>(*b.mixer);
         if(b.ffn) ffn=std::make_unique<Residual>(*b.ffn);
@@ -241,6 +247,7 @@ struct Block {
             if(p) flush(r,*p,s);
             p=nullptr; // do not let the fused decode path bypass the rule
             scale=damping;
+            last_single=n==1 ? pos : -1;
             if(n==1) ++singles; else batch_rows+=n;
             if(dsa) sparse+=std::max(0,pos+n-std::max(pos,dsa_detail::top));
         }

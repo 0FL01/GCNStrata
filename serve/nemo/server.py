@@ -64,7 +64,9 @@ class Server(ThreadingHTTPServer):
         if attach:
             engine.verify_swarm()
         self.owns_swarm = False
-        capacity = Coordinator.capacity if attach else (1 if self.swarm is None else self.swarm.capacity)
+        capacity = 1 if self.swarm is None else self.swarm.capacity
+        if attach and not getattr(engine, 'solo_depth', False):
+            capacity = Coordinator.capacity
         if type(capacity) is not int or not 1 <= capacity <= MAX_JOBS:
             raise ValueError('invalid session capacity')
         if self.swarm is not None and engine.profile != 'off':

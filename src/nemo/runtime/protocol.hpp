@@ -39,6 +39,7 @@ bool number(std::istringstream& in, T& value) {
     return (in>>value) && (in.eof() || std::isspace(char(in.peek()),in.getloc()));
 }
 #include "../diagnostics/snapshot.hpp"
+#include "../diagnostics/visits.hpp"
 #include "../ram_cache.hpp"
 #include "../command_input.hpp"
 #include "sharpen.hpp"
@@ -92,13 +93,19 @@ void serve(Session& session) {
         if (cmd!="S") session.helix_land();
         if (cmd=="Q" && end(in)) break;
         if(concurrent && !swarm && cmd=="W?" && end(in)) {
-            std::cout<<"SWARM 3 FLOW"
+            std::cout<<(repeat::plan().active()?"SWARM 1 FLOW":"SWARM 3 FLOW")
 #ifdef STRATA_NEMO_MEMORY23
                      <<" M31"
 #endif
                      <<std::endl;continue;
         }
         if(repeat::plan().active() && cmd=="W") throw std::logic_error("D26: Solo only");
+        if(state_test && cmd=="D26X" && prompt_ready && !swarm) {
+            int lo,hi;
+            if(!number(in,lo) || !number(in,hi) || !end(in)) throw std::logic_error("D26 coords");
+            visits::report(session,lo,hi);
+            continue;
+        }
         if(cmd=="D26" && end(in)) {
             std::cout<<"DEPTH "<<repeat::plan().name;
             for(auto& stage:session.stages) for(auto& b:stage->blocks) if(repeat::plan().covers(b->idx))

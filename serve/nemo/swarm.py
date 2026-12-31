@@ -63,6 +63,8 @@ class Coordinator:
     def __init__(self, engine):
         require(engine.ram_enabled and engine.profile=='off' and engine._lite and engine.ctx==500000)
         self.e = engine
+        if getattr(engine, 'solo_depth', False):
+            self.capacity = 1
         self.pair = []
         self.cv = threading.Condition()
         self.clients = []

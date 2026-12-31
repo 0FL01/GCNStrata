@@ -137,7 +137,8 @@ class Engine:
         # replays of older Lite releases with the same READY identity.
         with self.lock:
             reply = self._round_trip(b'W?\n', COMMAND_TIMEOUT_S)
-            self.memory23 = reply == 'SWARM 3 FLOW M31\n'
+            self.solo_depth = reply == 'SWARM 1 FLOW M31\n' and bool(os.getenv('NEMO_D26'))
+            self.memory23 = self.solo_depth or reply == 'SWARM 3 FLOW M31\n'
             if not self.memory23 and reply != 'SWARM 3 FLOW\n':
                 self.proc.kill()
                 raise EngineError()
