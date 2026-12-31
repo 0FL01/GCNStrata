@@ -9,6 +9,8 @@ struct Plan {
     Rule rule;
     double first=0;
     bool endpoint=false;
+    int after=0; // conditional visits only: age in a committed, tool-armed THINK
+    bool serial() const {return cross() || after;}
     bool covers(int i) const {return begin<=i && i<end;}
     bool cross() const {return begin==11;}
     bool active() const {return passes>0;}
@@ -22,7 +24,9 @@ inline const Plan& plan() {
                     Plan{"a3",16,20,3,delta},Plan{"a3w",16,20,3,projection},
                     Plan{"a3m",16,20,3,matched},Plan{"a2m",16,20,2,matched},
                     Plan{"a3q",16,20,3,matched,.75},Plan{"s2q",11,33,2,matched,.75},
-                    Plan{"s2b",11,33,2,matched,.75,true},Plan{"a3b",16,20,3,matched,.75,true}})
+                    Plan{"s2b",11,33,2,matched,.75,true},Plan{"a3b",16,20,3,matched,.75,true},
+                    Plan{"a3t",16,20,3,matched,0,false,256},Plan{"a2t",16,20,2,matched,0,false,256},
+                    Plan{"a3u",16,20,3,matched,0,false,500000}})
             if(a.name==std::string_view(key)) return a;
         throw std::runtime_error("unknown D26 graph");
     }();

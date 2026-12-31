@@ -42,7 +42,7 @@ inline void Session::resolve(int pos, bool hit, bool recover, bool hold) {
 // proposals (see decode_open). Never publish before the verdict.
 inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const std::function<bool()>* confirm) {
     helix_land(); // no-op unless Helix owns the stages
-    if (!pipe3 || repeat::plan().cross()) { forward(&id,1); return true; } // target oracle or unsplit tracer
+    if (!pipe3 || repeat::plan().serial()) { forward(&id,1); return true; } // target oracle or unsplit tracer
     const int pos=int(tokens.size());
     // Only the verified ID and its direct child can enter stage 1 here.
     // Even on a sibling win the rejected primary is not the child's parent.

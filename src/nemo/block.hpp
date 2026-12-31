@@ -82,8 +82,8 @@ struct Residual {
     repeat::Gains gains{};
     bool adjusted=false;
     void input(const float* r, float* x, hipStream_t s, int n) { wide_input(r,read,gain,x,s,n); }
-    void add(float* r, const float* y, hipStream_t s, int n, const float* scale=nullptr) {
-        if(adjusted) repeat::apply<<<dim3(12,n),256,0,s>>>(r,y,gains);
+    void add(float* r, const float* y, hipStream_t s, int n, const float* scale=nullptr, bool ordinary=false) {
+        if(adjusted && !ordinary) repeat::apply<<<dim3(12,n),256,0,s>>>(r,y,gains);
         else if(scale) scaled_update<<<dim3(12,n),256,0,s>>>(r,y,write,retain,scale);
         else update<<<dim3(12,n),256,0,s>>>(r,y,write,retain);
     }
@@ -242,7 +242,7 @@ struct Block {
             p={y,routed,ffn->write,ffn->retain};
         }
     }
-    void run(float* r, int pos, int n, hipStream_t s, Fork* fork, Pending* p=nullptr, const float* scale=nullptr) {
+    void run(float* r, int pos, int n, hipStream_t s, Fork* fork, Pending* p=nullptr, const float* scale=nullptr, bool ordinary=false) {
         if (damping || (mixer && mixer->adjusted) || (ffn && ffn->adjusted)) {
             if(p) flush(r,*p,s);
             p=nullptr; // do not let the fused decode path bypass the rule
@@ -278,7 +278,7 @@ struct Block {
             } else if (gdp) gdp->batch(x,y,pos,n,s,fork ? fork->separate : nullptr);
             else dsa->batch(x,y,pos,n,s,fork ? fork->separate : nullptr);
             HIP_OK(hipGetLastError());
-            mixer->add(r,y,s,n,scale);
+            mixer->add(r,y,s,n,scale,ordinary);
             if(scale) scale+=3;
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"mix",idx,r+t*wide,wide,s);
         }
@@ -291,7 +291,7 @@ struct Block {
             else if (fork) moe->batch_finish(x,y,n,s,fork->separate,fork->done);
             else moe->batch(shortcut,x,y,n,s);
             HIP_OK(hipGetLastError());
-            ffn->add(r,y,s,n,scale);
+            ffn->add(r,y,s,n,scale,ordinary);
         }
         if (trace) for (int t=0;t<n;++t) dump(pos+t,"b",idx,r+t*wide,wide,s);
     }

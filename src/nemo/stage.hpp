@@ -166,6 +166,7 @@ struct Stage {
         move(b.dsa->index,b.l.caches[1],grow ? extension.get()+2*half_rows*k : home.index+half_rows*i);
         if (!grow) extension.reset();
     }
+    size_t joined=0, bypassed=0;
     Stage(Model& m, int d, int ctx): device(d), global(m,"",ctx) {
         select();
         hipDeviceProp_t prop{};
@@ -195,6 +196,12 @@ struct Stage {
         }
         if (pair && !second_table) throw std::logic_error("expected paired DSA");
         const auto& plan=repeat::plan();
+        if(plan.after && d==1) {
+            // D25 excludes the legacy direction probe. Borrow its two scratch names.
+            if(plan.begin<cuts[d] || plan.end>cuts[d+1]) throw std::logic_error("D26 conditional range");
+            entry=global.alloc(tile_rows*wide);
+            first_out=global.alloc(tile_rows*wide);
+        }
         if(plan.active()) {
             if(!pair || !bread::enabled() || !use_mtp) throw std::logic_error("D26 requires D25");
             const int lo=std::max(plan.begin,cuts[d]), hi=std::min(plan.end,cuts[d+1]);
@@ -380,7 +387,7 @@ struct Stage {
     // returns -1, records nothing in landed, and leaves only disposable rows.
     int step(const int* tokens, int pos, int n, float* input, float* output, bool last, int thinking=0,
              const unsigned char* rows=nullptr, engram::Context* single=nullptr, hipEvent_t landed=nullptr,
-             const std::function<bool(int)>* pace=nullptr, int sweep=0) {
+             const std::function<bool(int)>* pace=nullptr, int sweep=0, bool join=false) {
         auto s=stream;
         const auto& plan=repeat::plan();
         const bool returning=plan.cross() && sweep>0;
@@ -391,6 +398,9 @@ struct Stage {
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"embed",-1,r+t*wide,wide,s);
         } else move_rows(r,input,size_t(n)*wide,hipMemcpyHostToDevice,s);
         bread::SpanMask scope(thinking,global.model.think,tokens,n);
+        const bool conditional=plan.after && device==1;
+        const bool parallel=conditional && !join;
+        if(conditional) (join ? joined : bypassed)+=n;
         int ordinal=0;
         if(direction) thinking=adapt(tokens,pos,n,thinking);
         else for (auto& b : blocks) {
@@ -421,7 +431,21 @@ struct Stage {
                 if (single) graft->decode(r,*single,*tokens,s);
                 else graft->apply(r,rows,n,s);
             }
-            b->run(r,pos,n,s,fork.get(),n==1 ? fused() : nullptr);
+            // Outside deep THINK each visit sees the original span input and
+            // advances its OWN history with ordinary weights. Only the first
+            // result escapes. Inside THINK chain the same calibrated visits as
+            // a3m/a2m. Mixed tiles were split before entering the stage.
+            const bool independent=parallel && plan.covers(b->idx);
+            if(independent && b->idx==plan.begin) {
+                flush(r,pending,s);
+                if(!b->visit) move_rows(entry,r,size_t(n)*wide,hipMemcpyDeviceToDevice,s);
+                else move_rows(r,entry,size_t(n)*wide,hipMemcpyDeviceToDevice,s);
+            }
+            b->run(r,pos,n,s,fork.get(),n==1 ? fused() : nullptr,nullptr,independent);
+            if(independent && b->idx==plan.end-1) {
+                if(!b->visit) move_rows(first_out,r,size_t(n)*wide,hipMemcpyDeviceToDevice,s);
+                if(b->visit+1==plan.passes) move_rows(r,first_out,size_t(n)*wide,hipMemcpyDeviceToDevice,s);
+            }
         }
         flush(r,pending,s);
         if (device!=3 || outbound) move_rows(output,r,size_t(n)*wide,hipMemcpyDeviceToHost,s);

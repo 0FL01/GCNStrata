@@ -74,7 +74,7 @@ struct Session : CommittedState, SpeculativeSlots {
     bool defer=false;               // the current command uses the deferred policy
     bool defers(double temp,double p,int k,double min_p) const {
         // The sharpened profile needs the full projection's margin.
-        return !repeat::plan().cross() && cold && !split->margin_host && temp==1 && p==1 && !k && min_p==ColdHead::min_p;
+        return !repeat::plan().serial() && cold && !split->margin_host && temp==1 && p==1 && !k && min_p==ColdHead::min_p;
     }
     void whole();
     int guess(double temp,double p,int k,uint64_t seed,double min_p);
@@ -264,11 +264,15 @@ struct Session : CommittedState, SpeculativeSlots {
     // Derived only from committed IDs. Rewind invalidates before RAM can
     // replace even an equal-length prefix with an interior donor endpoint.
     size_t phase_prefix=0;
-    int phase=0;
+    int phase=0, think_age=0;
     int think_phase() {
         if(profile==Profile::Off && !bread::enabled()) return 0;
         const auto& ids=stages[1]->global.model.think;
-        while(phase_prefix<tokens.size()) phase=bread::next(ids,phase,tokens[phase_prefix++]);
+        while(phase_prefix<tokens.size()) {
+            int id=tokens[phase_prefix++];
+            phase=bread::next(ids,phase,id);
+            if(repeat::plan().after) think_age=ids.age(think_age,id);
+        }
         return phase;
     }
     // Derived exclusively from committed IDs. Never advance this cursor
@@ -299,7 +303,7 @@ struct Session : CommittedState, SpeculativeSlots {
         if (semantic) semantic->discard();
         suffix={}; suffix_prefix=0;
         phase_prefix=0;
-        phase=0;
+        phase=think_age=0;
         discard_proposals();
     }
     void resolve(int pos, bool hit, bool recover, bool hold=false);
@@ -341,7 +345,7 @@ struct Session : CommittedState, SpeculativeSlots {
             decode(id,topk_detail::supported(0.6,0.95,32,0.02));
         }
         Tokens short_ids(ids.begin(),ids.begin()+42);
-        if (cold) {
+        if (cold && !repeat::plan().after) {
             // First use of the deferred kernels. Warm-up text is mostly
             // foreign: open the lexical window by hand, then restore it.
             const int window=draft_head->foreign;

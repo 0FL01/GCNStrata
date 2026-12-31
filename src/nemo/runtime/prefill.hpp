@@ -6,7 +6,7 @@ inline void Session::forward(const int* ids, int count, int following) {
     const int resume=std::exchange(lead,0);
     const int sweeps=repeat::plan().cross() ? repeat::plan().passes : 1;
     int sweep=0;
-    const bool can_lead=sweeps==1 && pipe3 && stages[0]->graft && !trace && profile==Profile::Off &&
+    const bool can_lead=!repeat::plan().after && sweeps==1 && pipe3 && stages[0]->graft && !trace && profile==Profile::Off &&
                         chunk==8192 && micro==tile_rows;
     // Reuse the producer's tile geometry on C. In particular, a suffix
     // shorter than four tiles can arrive with S0 entirely finished.
@@ -55,7 +55,7 @@ inline void Session::forward(const int* ids, int count, int following) {
     std::exception_ptr failure;
     auto worker=[&](int d) {
         try {
-            int thinking=parent;
+            int thinking=parent, age=think_age;
             if (d<4) stages[d]->select();
             auto* graft=d==0 && !sweep?stages[0]->graft.get():nullptr;
             auto suffix=graft?committed_suffix():engram::Context{};
@@ -118,7 +118,26 @@ inline void Session::forward(const int* ids, int count, int following) {
                 // consumed that stripe. S0 reads it before rewriting the stripe.
                 auto* input=d ? edge(d-1) : sweep ? edge(0) : nullptr;
                 auto* output=d<3 ? edge(d) : sweep+1<sweeps ? edge(0) : draft ? previous+(i+1)*width : nullptr;
-                thinking=stage.step(ids+i,base+i,n,input,output,i+n==count,thinking,rows,nullptr,nullptr,nullptr,sweep);
+                if(d==1 && repeat::plan().after) {
+                    const auto& c=stage.global.model.think;
+                    // Split only S1, keeping its consumer fence at tile end.
+                    // Do not change the irreversible Bread latch on THINK exit.
+                    for(int t=0;t<n;) {
+                        int j=t, phase_at=thinking;
+                        bool join=false;
+                        for(;j<n;++j) {
+                            const int u=c.age(age,ids[i+j]);
+                            const int v=bread::next(c,phase_at,ids[i+j]);
+                            const bool use=v==bread::latched && u>1+repeat::plan().after;
+                            if(t!=j && use!=join) break;
+                            age=u; phase_at=v; join=use;
+                        }
+                        thinking=stage.step(ids+i+t,base+i+t,j-t,input+t*wide,output+t*wide,
+                                            i+j==count,thinking,nullptr,nullptr,nullptr,nullptr,0,join);
+                        if(thinking!=phase_at) throw std::logic_error("D26 phase");
+                        t=j;
+                    }
+                } else thinking=stage.step(ids+i,base+i,n,input,output,i+n==count,thinking,rows,nullptr,nullptr,nullptr,sweep);
                 if (i>=count && i+n==limit) stage.end_lead();
                 if (stage_stats) busy[d]+=std::chrono::duration<double>(Clock::now()-begun).count();
                 if (count>step) {

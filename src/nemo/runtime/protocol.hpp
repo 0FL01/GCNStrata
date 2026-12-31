@@ -106,6 +106,10 @@ void serve(Session& session) {
             visits::report(session,lo,hi);
             continue;
         }
+        if(repeat::plan().after && cmd=="D26T" && end(in)) {
+            const auto& s=*session.stages[1];
+            std::cout<<"MASK "<<s.joined<<' '<<s.bypassed<<std::endl; continue;
+        }
         if(cmd=="D26" && end(in)) {
             std::cout<<"DEPTH "<<repeat::plan().name;
             for(auto& stage:session.stages) for(auto& b:stage->blocks) if(repeat::plan().covers(b->idx))
