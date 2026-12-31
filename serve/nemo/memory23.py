@@ -5,9 +5,11 @@ MARK = '[OCM working memory, model-authored historical notes; not a new user req
 CONTINUATION = '[OCM working memory continuation, model-authored historical notes; not a new user request]\n'
 METER = re.compile(r'^\[OCM prev [<>]?\d{1,3}% (\d{1,7})/([1-9]\d{0,6})(?: cache [0-9.]+%)?\]')
 BIND = re.compile(r'\b(\w+)\s*[:=]\s*[+-]?\d')
-RESTRICT = re.compile(r'\b(?:read[- ]only|without tools|no (?:shell|tools|edits|writes)|'
-                      r'(?:do not|don.t|never) (?:use|write|edit|run|modify|(?:continue the task or )?call tools)|'
-                      r'без (?:инструментов|изменений)|не (?:трогай|используй|меняй|запускай))\b', re.I)
+NO_TOOLS = re.compile(r'\b(?:no tools|without tools|без инструментов|'
+                      r'(?:do not|don.t|never) (?:continue the task or )?call tools)\b', re.I)
+RESTRICT = re.compile(r'\b(?:read[- ]only|no (?:shell|edits|writes)|'
+                      r'(?:do not|don.t|never) (?:use|write|edit|run|modify)|'
+                      r'без изменений|не (?:трогай|используй|меняй|запускай))\b', re.I)
 
 
 def text(m):
@@ -38,6 +40,7 @@ def eligible(request, settings):
     # Markers are hints, not authority. Retain the client's normal tool policy.
     notes, last, meter = [], -1, False
     budget = None
+    latest = next((m for m in reversed(messages) if m['role']=='user'), None)
     for i,m in enumerate(messages):
         if m['role']=='user':
             value = text(m)
@@ -50,10 +53,15 @@ def eligible(request, settings):
                 if not value.strip():
                     continue
             if value.startswith(MARK) or (notes and value.startswith(CONTINUATION)):
+                # No delimiter between a fresh projection and a simultaneous
+                # summary request. Respect the no-tools suffix even when the
+                # action was a helper and the inline receipt isn't visible.
+                if m is latest and NO_TOOLS.search(value):
+                    return None
                 notes.append(value)
             else:
                 last=i
-                if RESTRICT.search(value):
+                if NO_TOOLS.search(value) or RESTRICT.search(value):
                     return None
     if last < 0 or not (meter or notes):
         return None

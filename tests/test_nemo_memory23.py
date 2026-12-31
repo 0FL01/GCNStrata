@@ -46,6 +46,24 @@ class TestMemory(unittest.TestCase):
         self.messages.pop(1)
         self.assertIsNone(self.policy())
 
+    def test_compaction_appended_to_projection(self):
+        # A helper performed the exclusion: its internals are not on the wire.
+        self.messages.extend([dict(role='assistant',tool_calls=[dict(id='x',function=dict(
+            name='shell',arguments={'command':'sh save.sh'}))]),dict(role='tool',tool_call_id='x',content='ok')])
+        summary = '\nYou MUST summarize the conversation above into a structured summary.\nDo not continue the task or call tools.'
+        for mark in (MARK, CONTINUATION):
+            last = '[OCM prev 99% 425000/430000 cache 98%]\n'+mark+'read-only example'
+            self.messages.append(dict(role='user',content=last))
+            self.assertTrue(self.policy().notes)
+            self.messages[-1]['content'] += summary
+            self.assertIsNone(self.policy())
+            self.messages.extend([dict(role='assistant',tool_calls=[dict(id='y',function=dict(
+                name='shell',arguments={'command':'echo ok'}))]),dict(role='tool',tool_call_id='y',content='ok')])
+            self.assertIsNone(self.policy())
+            self.messages.append(dict(role='user',content='What changed?'))
+            self.assertTrue(self.policy().notes)
+            del self.messages[-4:]
+
     def test_pressure(self):
         self.messages[1]['content']='[OCM prev 72%]'
         self.assertIsNone(self.policy())
