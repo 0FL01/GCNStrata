@@ -55,7 +55,7 @@ void serve(Session& session) {
         // Attest the loaded banks, not just the requested decode plan.
         int pairs=0;
         for (const auto& stage:session.stages) for (const auto& b:stage->blocks)
-            if (b->moe && b->moe->up.raw && b->moe->down.raw) ++pairs;
+            if (!b->visit && b->moe && b->moe->up.raw && b->moe->down.raw) ++pairs;
         if (!session.stages[0]->tile || pairs!=28 || (session.draft &&
             (!session.draft->mtp.moe.up.raw || !session.draft->mtp.moe.down.raw)))
             throw std::runtime_error("incomplete H5MX1 layout");
@@ -97,6 +97,13 @@ void serve(Session& session) {
                      <<" M31"
 #endif
                      <<std::endl;continue;
+        }
+        if(repeat::plan().active() && cmd=="W") throw std::logic_error("D26: Solo only");
+        if(cmd=="D26" && end(in)) {
+            std::cout<<"DEPTH "<<repeat::plan().name;
+            for(auto& stage:session.stages) for(auto& b:stage->blocks) if(repeat::plan().covers(b->idx))
+                std::cout<<' '<<b->idx<<':'<<b->visit<<':'<<b->singles<<':'<<b->batch_rows<<':'<<b->sparse;
+            std::cout<<std::endl; continue;
         }
         if((concurrent || state_test) && cmd=="W" && prompt_ready && !swarm) {
             int c; Swarm::need(number(in,c) && end(in));

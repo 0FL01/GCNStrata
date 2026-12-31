@@ -56,7 +56,7 @@ struct Tail {
         hyperloop::inject<<<dim3(wide/256,n),256,0,s>>>(r,predictor,scores);
         // Explicit scaled residual before each subsequent norm, even on single rows.
         int sub=0;
-        for(int i=first-architecture::cuts[3];i<int(blocks.size());++i) {
+        for(int i=int(blocks.size())-(architecture::cuts[4]-first);i<int(blocks.size());++i) {
             auto& b=*blocks[i];
             b.run(r,pos,n,s,fork,nullptr,scales+3*sub);
             sub+=int(bool(b.mixer))+int(bool(b.ffn));

@@ -1,0 +1,70 @@
+#pragma once
+// Private C1 experiments. Read once before any stage is built, never switch
+// a graph underneath the caller's tokens, checkpoints, drafts or RAM donors.
+namespace nemo::repeat {
+enum Rule { identity, delta, matched, projection };
+struct Plan {
+    const char* name;
+    int begin, end, passes;
+    Rule rule;
+    double first=0;
+    bool covers(int i) const {return begin<=i && i<end;}
+    bool cross() const {return begin==11;}
+    bool active() const {return passes>0;}
+};
+inline const Plan& plan() {
+    static const Plan p=[]() -> Plan {
+        const auto* key=std::getenv("NEMO_D26");
+        if(!key) return {"off",0,0,0,identity};
+        for(auto a: {Plan{"t1",16,20,1,identity},Plan{"s1",11,33,1,identity},
+                    Plan{"s2",11,33,2,delta},Plan{"s2m",11,33,2,matched},
+                    Plan{"a3",16,20,3,delta},Plan{"a3w",16,20,3,projection},
+                    Plan{"a3m",16,20,3,matched},Plan{"a2m",16,20,2,matched},
+                    Plan{"a3q",16,20,3,matched,.75},Plan{"s2q",11,33,2,matched,.75}})
+            if(a.name==std::string_view(key)) return a;
+        throw std::runtime_error("unknown D26 graph");
+    }();
+    return p;
+}
+struct Gains {float keep[3],write[3];};
+// Compute from the mapped F32 logits, not the file name or a donor model.
+// A visit with fraction f keeps R^f. For frozen u the output coefficient
+// w_i*S_i is partitioned as a telescoping geometric sum across visits.
+inline Gains gains(Model& model,int idx,bool ffn,int visit) {
+    const auto& p=plan();
+    const double share=p.first ? (visit ? (1-p.first)/(p.passes-1) : p.first) : 1./p.passes;
+    Gains out{};
+    for(int lane=0;lane<3;++lane) {
+        double product=1,suffix=1,rho=0,w=0;
+        for(int i=p.begin;i<p.end;++i) {
+            auto spec=architecture::graph.blocks[i];
+            for(int j=0;j<2;++j) {
+                const bool dense=spec.mixer==architecture::Mixer::Dense;
+                if(j ? !dense&&!spec.moe : dense) continue;
+                const auto base="blk."+std::to_string(i)+(j?".ffn_":".attn_");
+                auto value=[&](const char* key) {
+                    return double(static_cast<const float*>(model.data(base+key))[lane]);
+                };
+                const double r=1-.1/(1+std::exp(value("retain.weight")));
+                product*=r;
+                if(i==idx && j==int(ffn)) {
+                    rho=r; w=2/(1+std::exp(-value("write.weight")));
+                } else if(rho) suffix*=r;
+            }
+        }
+        if(!(rho>0 && product>0 && product<=1 && std::isfinite(w))) throw std::logic_error("D26 gates");
+        const double z=product==1 ? share : -std::expm1(share*std::log(product))/(1-product);
+        out.keep[lane]=p.rule==projection ? rho : std::pow(rho,share);
+        out.write[lane]=p.rule==projection ? w*share : w*std::pow(suffix,1-share)*z;
+    }
+    return out;
+}
+__global__ void apply(float* r,const float* u,Gains g) {
+    const int i=blockIdx.x*256+threadIdx.x;
+    r+=blockIdx.y*wide;
+    for(int k=0;k<3;++k) {
+        float& x=r[k*width+i];
+        x=fmaf(x,g.keep[k],u[blockIdx.y*width+i]*g.write[k]);
+    }
+}
+} // namespace nemo::repeat

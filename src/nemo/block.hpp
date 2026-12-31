@@ -1,5 +1,6 @@
 #pragma once
 #include "memory.hpp"
+#include "repeat.hpp"
 #include <hip/hip_ext.h>
 #include "mx_codec.hpp"
 
@@ -78,9 +79,12 @@ struct Residual {
     Residual(Layer& l, const std::string& stem):
         read(wide_read(l,stem+"_read.weight")), gain(l.f32(stem+"_norm.weight")),
         write(l.f32(stem+"_write.weight")), retain(l.f32(stem+"_retain.weight")) {}
+    repeat::Gains gains{};
+    bool adjusted=false;
     void input(const float* r, float* x, hipStream_t s, int n) { wide_input(r,read,gain,x,s,n); }
     void add(float* r, const float* y, hipStream_t s, int n, const float* scale=nullptr) {
-        if(scale) scaled_update<<<dim3(12,n),256,0,s>>>(r,y,write,retain,scale);
+        if(adjusted) repeat::apply<<<dim3(12,n),256,0,s>>>(r,y,gains);
+        else if(scale) scaled_update<<<dim3(12,n),256,0,s>>>(r,y,write,retain,scale);
         else update<<<dim3(12,n),256,0,s>>>(r,y,write,retain);
     }
 };
@@ -165,6 +169,42 @@ struct Block {
         if (dsa && moe && mi50_plan()) front=std::make_unique<dsa_detail::Front>(l);
         if (dense || moe) ffn=std::make_unique<Residual>(l,"ffn");
     }
+    // A repeat aliases only weights and scratch serialized by the stage.
+    // Clone before ring_init. Layer owns new histories, not virtual weights.
+    int visit=0;
+    const float* damping=nullptr;
+    size_t singles=0,batch_rows=0,sparse=0;
+    Block(const Block& b,int pass): idx(b.idx), l(b.l.model,b.l.prefix,b.l.ctx,b.l.scratch),
+        sc_read(b.sc_read), sc_gain(b.sc_gain), x(b.x), y(b.y), shortcut(b.shortcut), visit(pass) {
+        if(b.gdp) {
+            gdp=std::make_unique<GDP>(*b.gdp);
+            gdp->history=l.state(b.l.states.at(0).count);
+            gdp->matrix=l.state(b.l.states.at(1).count);
+        }
+        if(b.dsa) {
+            dsa=std::make_unique<TargetDSA>(*b.dsa);
+            dsa->cache=l.cache(b.l.caches.at(0).count);
+            dsa->index=l.cache(b.l.caches.at(1).count);
+        }
+        if(b.moe) moe=std::make_unique<MoE>(*b.moe);
+        if(b.dense) dense=std::make_unique<Dense>(*b.dense);
+        if(b.mixer) mixer=std::make_unique<Residual>(*b.mixer);
+        if(b.ffn) ffn=std::make_unique<Residual>(*b.ffn);
+    }
+    void damp() {
+        const auto& p=repeat::plan();
+        if(p.rule==repeat::matched || p.rule==repeat::projection) {
+            for(auto* u:{mixer.get(),ffn.get()}) if(u) {
+                u->gains=repeat::gains(l.model,idx,u==ffn.get(),visit);
+                u->adjusted=true;
+            }
+        } else {
+            float gain[6]; std::fill_n(gain,6,1.f/p.passes);
+            auto* table=l.alloc(6);
+            HIP_OK(hipMemcpy(table,gain,sizeof(gain),hipMemcpyHostToDevice));
+            damping=table;
+        }
+    }
     // Single-token path with deferred residual updates: each update is folded
     // into the next norm of the same residual (possibly in the next block).
     void step(float* r, int pos, hipStream_t s, Fork* fork, Pending& p) {
@@ -197,6 +237,13 @@ struct Block {
         }
     }
     void run(float* r, int pos, int n, hipStream_t s, Fork* fork, Pending* p=nullptr, const float* scale=nullptr) {
+        if (damping || (mixer && mixer->adjusted) || (ffn && ffn->adjusted)) {
+            if(p) flush(r,*p,s);
+            p=nullptr; // do not let the fused decode path bypass the rule
+            scale=damping;
+            if(n==1) ++singles; else batch_rows+=n;
+            if(dsa) sparse+=std::max(0,pos+n-std::max(pos,dsa_detail::top));
+        }
         if (p && n==1) return step(r,pos,s,fork,*p);
         // The grouped route owns the entire ordinary stage scratch. GDP and
         // then the shared expert reuse a separate slab on the main stream.

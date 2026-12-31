@@ -74,7 +74,7 @@ struct Session : CommittedState, SpeculativeSlots {
     bool defer=false;               // the current command uses the deferred policy
     bool defers(double temp,double p,int k,double min_p) const {
         // The sharpened profile needs the full projection's margin.
-        return cold && !split->margin_host && temp==1 && p==1 && !k && min_p==ColdHead::min_p;
+        return !repeat::plan().cross() && cold && !split->margin_host && temp==1 && p==1 && !k && min_p==ColdHead::min_p;
     }
     void whole();
     int guess(double temp,double p,int k,uint64_t seed,double min_p);

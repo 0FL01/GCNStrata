@@ -194,6 +194,15 @@ struct Stage {
             }
         }
         if (pair && !second_table) throw std::logic_error("expected paired DSA");
+        const auto& plan=repeat::plan();
+        if(plan.active()) {
+            if(!pair || !bread::enabled() || !use_mtp) throw std::logic_error("D26 requires D25");
+            const int lo=std::max(plan.begin,cuts[d]), hi=std::min(plan.end,cuts[d+1]);
+            for(int v=1;v<plan.passes;++v) for(int i=lo;i<hi;++i)
+                blocks.insert(blocks.begin()+(hi-cuts[d]+(v-1)*(hi-lo)+i-lo),
+                              std::make_unique<Block>(*blocks[i-cuts[d]],v));
+            for(auto& b:blocks) if(plan.covers(b->idx)) b->damp();
+        }
         if (d==3) {
 #ifdef NEMO_HYPERLOOP_LITE
             if(!std::getenv("NEMO_ENGRAM") || !mi50_plan() || trace)
@@ -371,17 +380,23 @@ struct Stage {
     // returns -1, records nothing in landed, and leaves only disposable rows.
     int step(const int* tokens, int pos, int n, float* input, float* output, bool last, int thinking=0,
              const unsigned char* rows=nullptr, engram::Context* single=nullptr, hipEvent_t landed=nullptr,
-             const std::function<bool(int)>* pace=nullptr) {
+             const std::function<bool(int)>* pace=nullptr, int sweep=0) {
         auto s=stream;
-        if (!device) {
+        const auto& plan=repeat::plan();
+        const bool returning=plan.cross() && sweep>0;
+        const bool outbound=plan.cross() && sweep+1<plan.passes;
+        if (!device && !returning) {
             embed(tokens,n);
             visual.overlay(r,pos,n,3,s);
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"embed",-1,r+t*wide,wide,s);
         } else move_rows(r,input,size_t(n)*wide,hipMemcpyHostToDevice,s);
         bread::SpanMask scope(thinking,global.model.think,tokens,n);
+        int ordinal=0;
         if(direction) thinking=adapt(tokens,pos,n,thinking);
         else for (auto& b : blocks) {
-            if (pace && !(*pace)(b->idx-cuts[device])) {
+            if (plan.cross() && (plan.covers(b->idx) ? b->visit!=sweep :
+                (b->idx<plan.begin ? returning : outbound))) continue;
+            if (pace && !(*pace)(ordinal++)) {
                 pending=Pending();
                 HIP_OK(hipGetLastError());
                 return -1;
@@ -409,7 +424,7 @@ struct Stage {
             b->run(r,pos,n,s,fork.get(),n==1 ? fused() : nullptr);
         }
         flush(r,pending,s);
-        if (device!=3) move_rows(output,r,size_t(n)*wide,hipMemcpyDeviceToHost,s);
+        if (device!=3 || outbound) move_rows(output,r,size_t(n)*wide,hipMemcpyDeviceToHost,s);
         else {
             if (output) {
                 wide_input(r,read,gain,hidden,s,n);

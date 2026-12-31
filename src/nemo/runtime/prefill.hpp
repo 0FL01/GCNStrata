@@ -4,7 +4,9 @@ inline void Session::forward(const int* ids, int count, int following) {
     helix_land();
     static const bool stage_stats=std::getenv("NEMO_STAGE_STATS");
     const int resume=std::exchange(lead,0);
-    const bool can_lead=pipe3 && stages[0]->graft && !trace && profile==Profile::Off &&
+    const int sweeps=repeat::plan().cross() ? repeat::plan().passes : 1;
+    int sweep=0;
+    const bool can_lead=sweeps==1 && pipe3 && stages[0]->graft && !trace && profile==Profile::Off &&
                         chunk==8192 && micro==tile_rows;
     // Reuse the producer's tile geometry on C. In particular, a suffix
     // shorter than four tiles can arrive with S0 entirely finished.
@@ -55,7 +57,7 @@ inline void Session::forward(const int* ids, int count, int following) {
         try {
             int thinking=parent;
             if (d<4) stages[d]->select();
-            auto* graft=d==0?stages[0]->graft.get():nullptr;
+            auto* graft=d==0 && !sweep?stages[0]->graft.get():nullptr;
             auto suffix=graft?committed_suffix():engram::Context{};
             const int begin=carried(d,resume,count);
             if (d<4 && bread::enabled())
@@ -112,7 +114,11 @@ inline void Session::forward(const int* ids, int count, int following) {
                     rows=i!=begin?ahead.get():load(i);
                     if (i+n<limit) ahead=std::async(std::launch::async,load,i+n);
                 }
-                thinking=stage.step(ids+i,base+i,n,d?edge(d-1):nullptr,d==3?(draft?previous+(i+1)*width:nullptr):edge(d),i+n==count,thinking,rows);
+                // S3 on sweep 0 returns its residual over edge 0 after S1 has
+                // consumed that stripe. S0 reads it before rewriting the stripe.
+                auto* input=d ? edge(d-1) : sweep ? edge(0) : nullptr;
+                auto* output=d<3 ? edge(d) : sweep+1<sweeps ? edge(0) : draft ? previous+(i+1)*width : nullptr;
+                thinking=stage.step(ids+i,base+i,n,input,output,i+n==count,thinking,rows,nullptr,nullptr,nullptr,sweep);
                 if (i>=count && i+n==limit) stage.end_lead();
                 if (stage_stats) busy[d]+=std::chrono::duration<double>(Clock::now()-begun).count();
                 if (count>step) {
@@ -125,21 +131,24 @@ inline void Session::forward(const int* ids, int count, int following) {
             changed.notify_all();
         }
     };
-    if (count<=step) {
-        for (int d=0;d<4 && !failure;++d) worker(d);
-    } else {
-        std::array<std::thread,4> workers;
-        try {
-            for (int d=0;d<3;++d) workers[d]=std::thread(worker,d);
-            if (overlap) workers[3]=std::thread(worker,4);
-            worker(3);
-        } catch (...) {
-            { std::lock_guard<std::mutex> g(lock); failure=std::current_exception(); }
-            changed.notify_all();
+    for(;sweep<sweeps;++sweep) {
+        if(sweep) std::fill_n(done,4,0);
+        if (count<=step) {
+            for (int d=0;d<4 && !failure;++d) worker(d);
+        } else {
+            std::array<std::thread,4> workers;
+            try {
+                for (int d=0;d<3;++d) workers[d]=std::thread(worker,d);
+                if (overlap && sweep+1==sweeps) workers[3]=std::thread(worker,4);
+                worker(3);
+            } catch (...) {
+                { std::lock_guard<std::mutex> g(lock); failure=std::current_exception(); }
+                changed.notify_all();
+            }
+            for (auto& thread:workers) if (thread.joinable()) thread.join();
         }
-        for (auto& thread:workers) if (thread.joinable()) thread.join();
+        if (failure) std::rethrow_exception(failure);
     }
-    if (failure) std::rethrow_exception(failure);
     if (draft && !overlap) {
         // hidden[t-1] and embed[t] produce MTP cache row t-1; no BOS pair.
         for (int i=base?0:1;i<count;) {
