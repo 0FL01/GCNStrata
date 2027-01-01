@@ -79,7 +79,9 @@ class VisionTest(fixtures.HttpFixture):
         v.cache, v.used = OrderedDict(), 0
         v.encode = Mock(return_value=np.zeros((4, 3072), np.float32))
         image = fixtures.chat([{'type': 'image_url', 'image_url': part('red')}], max_tokens=1)
-        with patch.object(engine, '_round_trip', wraps=engine._round_trip) as ipc:
+        logs = []
+        with patch.object(self.server, 'log_progress', logs.append), \
+                patch.object(engine, '_round_trip', wraps=engine._round_trip) as ipc:
             for key, hits in [('fixture', 0), ('fixture', 1), ('other', 0), ('fixture', 0)]:
                 body = json.load(self.request(image, auth={'X-Api-Key': key}))
                 self.assertEqual(body['timings']['vision_cache_hits'], hits)
@@ -93,3 +95,7 @@ class VisionTest(fixtures.HttpFixture):
             self.assertEqual(namespaces[0], namespaces[2])
             self.assertEqual(commands[-4], b'V 0\n')
             self.assertEqual(v.encode.call_count, 3)
+        seen = [line for line in logs if line.startswith('[VISION]')]
+        self.assertEqual(len(seen), 4)
+        for hit, line in zip([0, 1, 0, 0], seen):
+            self.assertRegex(line, rf'^\[VISION\] #\d+ images=1 rows=4 hits={hit} encode_ms=\d+\.\d$')

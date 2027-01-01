@@ -195,6 +195,8 @@ lines); inference and cancellation never wait for the operator.
 - `[REQ] #N` is an admitted chat, with a process-local number (not an API ID).
   `pending` counts other admitted jobs, including any running one. `[START]`
   marks slot acquisition; `queue_s` excludes body parsing and tokenization.
+- `[VISION]` reports image count, projected rows, embedding hits and encoding
+  time on requests with images. A hit is not a token-cache hit.
 - `[PP] pos=X/Y` is the committed cursor at a native chunk boundary, **not**
   fresh work. `chunk_tps` uses consecutive cursors. The engine first reports
   exact reuse on completion: `[CACHE] mode=cold|continue|restore|ram` and final
@@ -320,9 +322,13 @@ and `vision_cache_hits` (includes a retained native binding).
 
 A 64 MiB embedding LRU is keyed by source bytes, weights and preprocessing profile.
 The adapter also compares the ordered grid positions and digests before each P/K.
-A changed binding sends V (including V 0 on return to text), which discards the
-old native prefix, checkpoints and tentative proposals; unchanged images allow
-normal snapshot and delta reuse. Image data remains process-local in RAM.
+A changed binding sends V (including V 0 on return to text). It drops proposals
+and caps active reuse at the first added, removed, moved or byte-different
+projected row. P still checks the token prefix. An appended image can therefore
+keep an entire text turn or earlier images; replacing an image with identical
+placeholder IDs cannot reuse state past a changed embedding. Reuse requires a
+committed tip or surviving checkpoint. No visual branch enters the text RAM
+donor pool. N still resets the active prefix unconditionally.
 
 ### Streamed GPU tower and engine protocol
 
@@ -350,8 +356,8 @@ Private engine pipe: `V count\n` followed immediately by `count` binary records
 (no final newline). Each is one signed little-endian int32 absolute zero-based
 prompt position followed by 3072 little-endian FP32 elements. Positions must be
 unique, non-BOS, inside context, and correspond to token 10 on the next P/K.
-Maximum count 16384. `OK count\n` acknowledges atomic replacement and full
-rewind. Malformed binary framing terminates the child. `V 0\n` clears all rows.
+Maximum count 16384. `OK count\n` acknowledges atomic replacement and safe
+rewind, not a reuse count. Malformed binary framing terminates the child. `V 0\n` clears all rows.
 The adapter owns digest identity; it never sends K across a binding change.
 Unchanged bindings persist through P/K, C/X, snapshot recovery and decoding;
 R clears the token state, not the binding. Existing text-only clients need no V.

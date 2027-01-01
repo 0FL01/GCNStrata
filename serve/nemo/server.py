@@ -503,6 +503,7 @@ class Handler(BaseHTTPRequestHandler):
                 before = engine.engram_stats()
             progress.start(queued_at)
             started = time.monotonic()
+            previous = engine.position
             # A single credential is already partitioned by process lifetime.
             # Never silently downgrade multi-key engines to an unscoped pipe.
             if self.server.swarm is not None:
@@ -518,7 +519,8 @@ class Handler(BaseHTTPRequestHandler):
             visual = hits = ms = 0
             if self.server.vision and (self.server.swarm is None or self.images):
                 visual, hits, ms = self.server.vision.bind(engine, self.images, self.check)
-            previous = engine.position
+            if visual:
+                progress.log('VISION', f'images={len(self.images)} rows={visual} hits={hits} encode_ms={ms:.1f}')
             reused = engine.prefill(ids, self.check, progress.more)
             prompt_s = time.monotonic() - started
             progress.prefilled(reused, engine.previous if lane else previous, prompt_s, engine.ram_stats)

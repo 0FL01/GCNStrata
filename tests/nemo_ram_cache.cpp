@@ -35,7 +35,8 @@ constexpr int width=1,vocab=2;
 struct Span {float* ptr; size_t count;};
 struct Layer {std::vector<Span> caches;};
 struct Block {Layer l;};
-struct Stage {int stream=0; std::vector<Block*> blocks; struct {Tokens rows;} visual;};
+struct VisualRows {std::map<int,std::array<float,width>> rows;};
+struct Stage {int stream=0; std::vector<Block*> blocks; VisualRows visual;};
 struct Draft {Layer layer; int hits=0; void reset_policy(){};};
 struct DraftHead {
     static constexpr int window=64;
@@ -197,7 +198,7 @@ int main(){
     c.park({}); size_t retained=c.used; assert(retained>64*1024*1024);
     s.tokens.push_back(1); c.park({}); assert(c.used==retained && c.entries.size()==1);
     s.snapshots.clear(); s.tokens.assign(100,33); c.park({}); assert(c.used==retained);
-    c.clear(); s.tokens.assign(500,11); s.st.visual.rows={1};
+    c.clear(); s.tokens.assign(500,11); s.st.visual.rows[1]={1};
     c.transition_ms=12; assert(c.begin(s.tokens)==500 && c.source==1 && c.lcp==500 && c.save_ms==12);
     s.st.visual.rows.clear(); c.transition(); assert(c.transition_ms>0);
     c.entries.front()->touched-=std::chrono::hours(3); c.maintain(); assert(!c.used);
@@ -216,11 +217,41 @@ int main(){
     // and a five-token local tail. Simulate both RAM bypass paths.
     for(int visual:{0,1}) {
         c.limit=visual ? size_t(65)<<20 : 0;
-        if(visual)s.st.visual.rows={1};
+        if(visual)s.st.visual.rows[1]={1};
         s.tokens.assign(96,1); s.tokens[26]=17; s.h.foreign=0;
         auto prompt=s.tokens; prompt.resize(32);
         assert(c.begin(prompt)==32 && s.h.foreign==59);
         s.st.visual.rows.clear();
+    }
+    // V clips the active cursor before the next P intersects text. The
+    // double rewinds to the exact cap; native may need an earlier snapshot.
+    {
+        Session v; v.st.blocks.push_back(&block);
+        RamCache cache(v); cache.memory_probe=[](){return 40*RamCache::GiB;};
+        v.tokens.assign(96,10); v.tokens[26]=17;
+        cache.completed=96;
+        VisualRows rows;
+        rows.rows[96]={1};
+        cache.bind_visual(rows);
+        assert(!cache.completed && cache.entries.size()==1 && v.tokens.size()==96);
+        v.tokens.resize(160,10); rows.rows[180]={2}; cache.bind_visual(rows);
+        assert(v.tokens.size()==160); // appended image; keep the first one
+        v.tokens.resize(240,10); rows.rows[180]={-0.f}; cache.bind_visual(rows);
+        assert(v.tokens.size()==180 && cache.entries.size()==1);
+        v.tokens.resize(240,10); rows.rows[180]={0.f}; cache.bind_visual(rows);
+        assert(v.tokens.size()==180); // compare bytes, not float equality
+        v.tokens.resize(240,10); rows.rows.erase(180); rows.rows[200]={3}; cache.bind_visual(rows);
+        assert(v.tokens.size()==180);
+        v.tokens.resize(240,10); rows.rows[128]={4}; cache.bind_visual(rows);
+        assert(v.tokens.size()==128);
+        auto fork=v.tokens; fork[64]=12;
+        assert(cache.begin(fork)==64 && cache.source==1); // earlier token change
+        v.tokens.resize(128,10); rows.rows[32]={5}; cache.bind_visual(rows);
+        v.tokens.resize(128,10); v.h.foreign=0; cache.bind_visual({});
+        assert(v.tokens.size()==32 && v.h.foreign==59 && cache.entries.size()==1);
+        auto text=v.tokens;
+        assert(cache.begin(text)==32 && cache.source==1 && v.h.foreign==59);
+        cache.transition(); assert(v.tokens.empty()); // N still resets
     }
     // A parked auxiliary draft uses its own two host planes, with no row
     // for the first input ID. Do not copy a partial suffix over their tips.

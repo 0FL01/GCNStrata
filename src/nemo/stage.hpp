@@ -25,8 +25,7 @@ inline void move_rows(float* dst, const float* src, size_t floats, hipMemcpyKind
         HIP_OK(hipGetLastError());
     } else HIP_OK(hipMemcpyAsync(dst,src,floats*4,kind,s));
 }
-// Absolute prompt positions only. V replaces the entire binding after a
-// canonical rewind, so no snapshot can cross image identities.
+// Absolute prompt positions. V rewinds before the first changed overlay.
 struct VisualRows {
     std::map<int,std::array<float,width>> rows;
     void overlay(float* dst,int pos,int n,int streams,hipStream_t stream) const {

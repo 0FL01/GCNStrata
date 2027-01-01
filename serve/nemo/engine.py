@@ -275,7 +275,8 @@ class Engine:
             raise
 
     def _replace_binding(self, payload, count):
-        # N and V both discard the outgoing prompt, not just its token mirror.
+        # N resets native state. V may retain a safe ancestor; send a full P
+        # so native also checks the ID prefix against the new prompt.
         self._reset_prompt()
         if self._round_trip(payload, COMMAND_TIMEOUT_S) != f'OK {count}\n':
             self.proc.kill()

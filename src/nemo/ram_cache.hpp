@@ -494,11 +494,31 @@ struct RamCache {
     } catch(const std::bad_alloc&) {
         ++alloc_failures;
     }
-    void transition() {
+    void transition(int keep=0) {
         auto start=Clock::now();
-        park({});
-        s.rewind(0); completed=0;
+        park({}); // outgoing binding: only text can become a RAM donor
+        s.rewind(keep); completed=0;
         transition_ms+=ms(start);
+    }
+    void bind_visual(VisualRows next) {
+        // P compares IDs, but every projected patch has the same ID. Limit
+        // active reuse first, while both absolute embedding maps are known.
+        auto& current=s.stages[0]->visual;
+        const auto& a=current.rows;
+        const auto& b=next.rows;
+        auto [old_row,new_row]=std::mismatch(a.begin(),a.end(),b.begin(),b.end(),
+            [](const auto& x,const auto& y) {
+                return x.first==y.first && !std::memcmp(x.second.data(),y.second.data(),width*sizeof(float));
+            });
+        // Position p is zero-based: [0,p) is still causal. The normal
+        // checkpoint rewind also clips shifted MTP to max(0,retained-1).
+        int keep=int(s.tokens.size());
+        if(old_row!=a.end()) keep=std::min(keep,old_row->first);
+        if(new_row!=b.end()) keep=std::min(keep,new_row->first);
+        transition(keep);
+        current=std::move(next);
+        // V 0 can be followed by the exact-tip text shortcut in begin().
+        if(s.draft_head) Layout{s}.lexical_window();
     }
     int begin(const Tokens& ids) {
         maintain();
