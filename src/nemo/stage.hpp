@@ -199,8 +199,11 @@ struct Stage {
         if(plan.after && d==1) {
             // D25 excludes the legacy direction probe. Borrow its two scratch names.
             if(plan.begin<cuts[d] || plan.end>cuts[d+1]) throw std::logic_error("D26 conditional range");
-            entry=global.alloc(tile_rows*wide);
-            first_out=global.alloc(tile_rows*wide);
+            if(plan.rule==repeat::feedback) first_out=global.alloc(tile_rows*width);
+            else {
+                entry=global.alloc(tile_rows*wide);
+                first_out=global.alloc(tile_rows*wide);
+            }
         }
         if(plan.active()) {
             if(!pair || !bread::enabled() || !use_mtp) throw std::logic_error("D26 requires D25");
@@ -399,7 +402,8 @@ struct Stage {
         } else move_rows(r,input,size_t(n)*wide,hipMemcpyHostToDevice,s);
         bread::SpanMask scope(thinking,global.model.think,tokens,n);
         const bool conditional=plan.after && device==1;
-        const bool parallel=conditional && !join;
+        const bool reroute=conditional && join && plan.rule==repeat::feedback;
+        const bool parallel=conditional && !join && plan.rule!=repeat::feedback;
         if(conditional) (join ? joined : bypassed)+=n;
         int ordinal=0;
         if(direction) thinking=adapt(tokens,pos,n,thinking);
@@ -441,7 +445,17 @@ struct Stage {
                 if(!b->visit) move_rows(entry,r,size_t(n)*wide,hipMemcpyDeviceToDevice,s);
                 else move_rows(r,entry,size_t(n)*wide,hipMemcpyDeviceToDevice,s);
             }
-            b->run(r,pos,n,s,fork.get(),n==1 ? fused() : nullptr,nullptr,independent);
+            // Capture before the route normalizes. The primary add joins
+            // fork.done before we touch either branch's output or scratch.
+            if(reroute && b->edge) {
+                flush(r,pending,s);
+                move_rows(b->pre,r,size_t(n)*wide,hipMemcpyDeviceToDevice,s);
+            }
+            const bool feedback_end=reroute && b->idx==19;
+            b->run(r,pos,n,s,fork.get(),n==1 ? fused() : nullptr,nullptr,independent,feedback_end ? first_out : nullptr);
+            if(reroute && b->edge)
+                move_rows(b->route0,b->routed(n),size_t(n)*width,hipMemcpyDeviceToDevice,s);
+            if(feedback_end) for(auto& c:blocks) if(c->edge) c->revise(r,first_out,n,s);
             if(independent && b->idx==plan.end-1) {
                 if(!b->visit) move_rows(first_out,r,size_t(n)*wide,hipMemcpyDeviceToDevice,s);
                 if(b->visit+1==plan.passes) move_rows(r,first_out,size_t(n)*wide,hipMemcpyDeviceToDevice,s);

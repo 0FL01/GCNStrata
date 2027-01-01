@@ -2,7 +2,7 @@
 // Private C1 experiments. Read once before any stage is built, never switch
 // a graph underneath the caller's tokens, checkpoints, drafts or RAM donors.
 namespace nemo::repeat {
-enum Rule { identity, delta, matched, projection };
+enum Rule { identity, delta, matched, projection, feedback };
 struct Plan {
     const char* name;
     int begin, end, passes;
@@ -10,6 +10,7 @@ struct Plan {
     double first=0;
     bool endpoint=false;
     int after=0; // conditional visits only: age in a committed, tool-armed THINK
+    int echo=0; // sign of the DSA response in the routing counterfactual
     bool serial() const {return cross() || after;}
     bool covers(int i) const {return begin<=i && i<end;}
     bool cross() const {return begin==11;}
@@ -26,7 +27,9 @@ inline const Plan& plan() {
                     Plan{"a3q",16,20,3,matched,.75},Plan{"s2q",11,33,2,matched,.75},
                     Plan{"s2b",11,33,2,matched,.75,true},Plan{"a3b",16,20,3,matched,.75,true},
                     Plan{"a3t",16,20,3,matched,0,false,256},Plan{"a2t",16,20,2,matched,0,false,256},
-                    Plan{"a3u",16,20,3,matched,0,false,500000}})
+                    Plan{"a3u",16,20,3,matched,0,false,500000},
+                    Plan{"r1t",16,20,1,feedback,0,false,256,1},Plan{"r1u",16,20,1,feedback,0,false,256,0},
+                    Plan{"r1d",16,20,1,feedback,0,false,256,-1}})
             if(a.name==std::string_view(key)) return a;
         throw std::runtime_error("unknown D26 graph");
     }();
@@ -81,6 +84,46 @@ __global__ void apply(float* r,const float* u,Gains g) {
     for(int k=0;k<3;++k) {
         float& x=r[k*width+i];
         x=fmaf(x,g.keep[k],u[blockIdx.y*width+i]*g.write[k]);
+    }
+}
+
+// Backward edge within ONE position. Pull just the DSA19 write back
+// through the linear residual path to the *pre*-mixer shortcut. The MoE
+// branch is stateless; don't run GDP, attention or the shared FFN twice.
+// This is an additive path calculation, NOT inversion of the network.
+struct Edge {
+    float pull[3],push[3];
+    Edge(Model& model,int idx,int sign) {
+        for(int k=0;k<3;++k) {
+            double carry=1,tail=1;
+            auto value=[&](int i,const std::string& key) {
+                const auto name="blk."+std::to_string(i)+"."+key+".weight";
+                return double(static_cast<const float*>(model.data(name))[k]);
+            };
+            for(int i=idx;i<=19;++i) {
+                const double a=1-.1/(1+std::exp(value(i,"attn_retain")));
+                const double b=i==18 ? 1 : 1-.1/(1+std::exp(value(i,"ffn_retain")));
+                carry*=a*(i==19 ? 1 : b);
+                if(i!=idx) tail*=a*b;
+            }
+            pull[k]=sign*2/((1+std::exp(-value(19,"attn_write")))*carry);
+            push[k]=tail/(1+std::exp(-value(idx,"ffn_write"))); // half replacement
+        }
+    }
+};
+__global__ void feedback_input(float* saved,const float* signal,Edge e) {
+    int i=blockIdx.x*256+threadIdx.x;
+    for(int k=0;k<3;++k) {
+        auto& x=saved[blockIdx.y*wide+k*width+i];
+        x=fmaf(e.pull[k],signal[blockIdx.y*width+i],x);
+    }
+}
+__global__ void correct(float* r,const float* current,const float* old,Edge e) {
+    int i=blockIdx.x*256+threadIdx.x;
+    int j=blockIdx.y*width+i;
+    for(int k=0;k<3;++k) {
+        auto& x=r[blockIdx.y*wide+k*width+i];
+        x=fmaf(e.push[k],current[j]-old[j],x);
     }
 }
 } // namespace nemo::repeat

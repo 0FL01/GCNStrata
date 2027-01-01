@@ -197,9 +197,29 @@ struct Block {
         if(b.mixer) mixer=std::make_unique<Residual>(*b.mixer);
         if(b.ffn) ffn=std::make_unique<Residual>(*b.ffn);
     }
+    std::unique_ptr<repeat::Edge> edge;
+    float *pre=nullptr, *route0=nullptr;
+    size_t corrections=0;
+    const float* routed(int n) const {return n==1 ? moe->routed : moe->scratch->h;}
+    void revise(float* r,const float* write,int n,hipStream_t s) {
+        repeat::feedback_input<<<dim3(12,n),256,0,s>>>(pre,write,*edge);
+        wide_input(pre,sc_read,sc_gain,shortcut,s,n);
+        if(n==1) moe->route(shortcut,s);
+        else moe->batch_route(shortcut,n,s);
+        repeat::correct<<<dim3(12,n),256,0,s>>>(r,routed(n),route0,*edge);
+        HIP_OK(hipGetLastError());
+        corrections+=n;
+    }
     void damp() {
         const auto& p=repeat::plan();
-        if(p.rule==repeat::matched || p.rule==repeat::projection) {
+        if(p.rule==repeat::feedback) {
+            if(!mixer || visit || bool(moe)!=(idx!=18)) throw std::logic_error("D26 edge layout");
+            if(moe) {
+                edge=std::make_unique<repeat::Edge>(l.model,idx,p.echo);
+                pre=l.alloc(tile_rows*wide);
+                route0=l.alloc(tile_rows*width);
+            }
+        } else if(p.rule==repeat::matched || p.rule==repeat::projection) {
             for(auto* u:{mixer.get(),ffn.get()}) if(u) {
                 u->gains=repeat::gains(l.model,idx,u==ffn.get(),visit);
                 u->adjusted=true;
@@ -242,8 +262,9 @@ struct Block {
             p={y,routed,ffn->write,ffn->retain};
         }
     }
-    void run(float* r, int pos, int n, hipStream_t s, Fork* fork, Pending* p=nullptr, const float* scale=nullptr, bool ordinary=false) {
-        if (damping || (mixer && mixer->adjusted) || (ffn && ffn->adjusted)) {
+    void run(float* r, int pos, int n, hipStream_t s, Fork* fork, Pending* p=nullptr, const float* scale=nullptr, bool ordinary=false, float* tapped=nullptr) {
+        if (damping || (mixer && mixer->adjusted) || (ffn && ffn->adjusted) ||
+            (repeat::plan().rule==repeat::feedback && repeat::plan().covers(idx))) {
             if(p) flush(r,*p,s);
             p=nullptr; // do not let the fused decode path bypass the rule
             scale=damping;
@@ -278,6 +299,7 @@ struct Block {
             } else if (gdp) gdp->batch(x,y,pos,n,s,fork ? fork->separate : nullptr);
             else dsa->batch(x,y,pos,n,s,fork ? fork->separate : nullptr);
             HIP_OK(hipGetLastError());
+            if(tapped) HIP_OK(hipMemcpyAsync(tapped,y,n*width*sizeof(float),hipMemcpyDeviceToDevice,s));
             mixer->add(r,y,s,n,scale,ordinary);
             if(scale) scale+=3;
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"mix",idx,r+t*wide,wide,s);
