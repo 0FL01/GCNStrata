@@ -2,6 +2,8 @@
 
 ## Active research
 
+**D26 — [frozen middle recurrence](2026-12-31-nemo-d26.md), comparison complete; R1 follow-up active 2027-01-01. No deployment.** SMELT T2 and Agnes T3 adaptations did not transfer at preserved quality. Keep only the expert-feedback hypothesis for study: [R1T vs D25](https://github.com/0FL01/strata-mi50-lain/blob/a8baba78/artifacts/nemo-d26-20261231/README.md#r1t-final-paired-bill) 6/6 vs 5/6 strict, −11.26% generated per delivery but +6.49% per attempt. [Evidence, limits and reopen criteria](ledger.md#h-nemo-d26-depth).
+
 **D25 — [RC4 shipped](https://github.com/0FL01/strata-mi50-lain/blob/c1f94f21e8266299f3c947cb564c7c030ee00e5c/artifacts/nemo-d25-20261231/README.md) 2026-12-31 22:15:20 UTC.** D24 S1R retained for rollback. [Outcome and limits](ledger.md#h-nemo-d25-memory). Improved completion on the Fleet pressure test, not a general speed or recall claim. Two paired ordinary projects with two seeds: 4/4 each, +8.72% observed CLI time. The additional revision vote and Vibe text are **not** installed. Keep 3×500K, current tools, permissions and native V15. No changes to OpenCode or OCM.
 
 **D24 — S1R shipped 2026-12-31, D23 RC2 retained for rollback.** [Measurements and limits](ledger.md#h-nemo-d24-hbm). HBM objective met at 3×500K; **not** a TTCR or quality non-regression claim. The user prioritized the striped S1 candidate and accepted Pareto tradeoffs. Report the +17.75% paired Solo elapsed time alongside 1948 MiB lower measured live VRAM. Keep compressed-index and exact-layout evidence separate. No client, OCM, prompt or base model changes in this release.
