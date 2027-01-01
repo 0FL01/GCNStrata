@@ -871,6 +871,21 @@ struct BasicDSA {
         attention(y, n, s);
     }
 
+    // Second read of the already published keys. Fused projection also
+    // produces throwaway K/V in scratch; never store them in the history.
+    void reread(const float* x,float* y,int pos,int n,hipStream_t s,float* separate) {
+        using namespace dsa_detail;
+        if(n==1) {
+            if(pos>=top) norm_query<<<1,256,0,s>>>(x,qn,qb,qin);
+            project_one<false>(x,dense_rows+(pos>=top ? ih*idim+ih : 0),s);
+            if(pos>=top) select_decode(pos+1,s);
+            attention(y,pos+1,s);
+        } else {
+            float* buf=separate ? separate : work;
+            read_rows(x,y,pos,n,s,buf,BatchLayout::make(pos,n,separate ? parallel_slots : work_slots));
+        }
+    }
+
     // MI50 decode plan, pos >= top only. The stock dense grid projects K, V
     // and Q (its spare index K lands in ik, unused here), and the stock store
     // writes its four K/V groups without the index one.
@@ -1010,6 +1025,12 @@ struct BasicDSA {
         store<compressed><<<dim3(5,n),64,0,s>>>(bk, bv, bik, kn, kb,
             cache + size_t(pos)*row_slots<compressed>, index + size_t(pos)*index_stride);
 
+        read_rows(x,y,pos,n,s,work,plan);
+    }
+
+    void read_rows(const float* x,float* y,int pos,int n,hipStream_t s,float* work,
+                   const dsa_detail::BatchLayout& plan) {
+        using namespace dsa_detail;
         // Phase 1: select all top-k IDs for the sparse suffix into work[0..sparse*top).
         // biq, biw, bin, scores, histograms and state live above ids and die before Phase 2.
         int* ids = reinterpret_cast<int*>(work + plan.ids);

@@ -2,7 +2,7 @@
 // Private C1 experiments. Read once before any stage is built, never switch
 // a graph underneath the caller's tokens, checkpoints, drafts or RAM donors.
 namespace nemo::repeat {
-enum Rule { identity, delta, matched, projection, feedback };
+enum Rule { identity, delta, matched, projection, feedback, query };
 struct Plan {
     const char* name;
     int begin, end, passes;
@@ -11,6 +11,7 @@ struct Plan {
     bool endpoint=false;
     int after=0; // conditional visits only: age in a committed, tool-armed THINK
     int echo=0; // sign of the DSA response in the routing counterfactual
+    bool corrector() const {return rule==feedback || rule==query;}
     bool serial() const {return cross() || after;}
     bool covers(int i) const {return begin<=i && i<end;}
     bool cross() const {return begin==11;}
@@ -29,7 +30,9 @@ inline const Plan& plan() {
                     Plan{"a3t",16,20,3,matched,0,false,256},Plan{"a2t",16,20,2,matched,0,false,256},
                     Plan{"a3u",16,20,3,matched,0,false,500000},
                     Plan{"r1t",16,20,1,feedback,0,false,256,1},Plan{"r1u",16,20,1,feedback,0,false,256,0},
-                    Plan{"r1d",16,20,1,feedback,0,false,256,-1}})
+                    Plan{"r1d",16,20,1,feedback,0,false,256,-1},
+                    Plan{"q1t",16,20,1,query,0,false,256,1},Plan{"q1u",16,20,1,query,0,false,256,0},
+                    Plan{"q1d",16,20,1,query,0,false,256,-1}})
             if(a.name==std::string_view(key)) return a;
         throw std::runtime_error("unknown D26 graph");
     }();
@@ -125,5 +128,10 @@ __global__ void correct(float* r,const float* current,const float* old,Edge e) {
         auto& x=r[blockIdx.y*wide+k*width+i];
         x=fmaf(e.push[k],current[j]-old[j],x);
     }
+}
+// An explicit trapezoid on the response only. Do not retain twice.
+__global__ void midpoint(float* y,const float* second,int sign) {
+    const int j=blockIdx.x*256+threadIdx.x;
+    y[j]=fmaf(.5f*sign,second[j]-y[j],y[j]);
 }
 } // namespace nemo::repeat

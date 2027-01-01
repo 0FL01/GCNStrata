@@ -101,7 +101,7 @@ void serve(Session& session) {
         }
         if(repeat::plan().active() && cmd=="W") throw std::logic_error("D26: Solo only");
         if(state_test && cmd=="D26X" && prompt_ready && !swarm) {
-            if(repeat::plan().rule==repeat::feedback) throw std::logic_error("no route witness on corrected scratch");
+            if(repeat::plan().corrector()) throw std::logic_error("no route witness on corrected scratch");
             // KV/GDP can come from RAM, but routes, Q and selected rows
             // are scratch. last_single alone can match a stale same-size tip.
             if(ram.completed!=int(session.tokens.size()) || reused+1!=ram.completed) {
@@ -112,9 +112,9 @@ void serve(Session& session) {
             visits::report(session,lo,hi);
             continue;
         }
-        if(repeat::plan().rule==repeat::feedback && cmd=="D26E" && end(in)) {
+        if(repeat::plan().corrector() && cmd=="D26E" && end(in)) {
             std::cout<<"EDGES";
-            for(auto& b:session.stages[1]->blocks) if(b->edge)
+            for(auto& b:session.stages[1]->blocks) if(b->edge || b->second)
                 std::cout<<' '<<b->idx<<':'<<b->corrections;
             std::cout<<std::endl; continue;
         }

@@ -200,7 +200,7 @@ struct Stage {
             // D25 excludes the legacy direction probe. Borrow its two scratch names.
             if(plan.begin<cuts[d] || plan.end>cuts[d+1]) throw std::logic_error("D26 conditional range");
             if(plan.rule==repeat::feedback) first_out=global.alloc(tile_rows*width);
-            else {
+            else if(!plan.corrector()) {
                 entry=global.alloc(tile_rows*wide);
                 first_out=global.alloc(tile_rows*wide);
             }
@@ -403,7 +403,7 @@ struct Stage {
         bread::SpanMask scope(thinking,global.model.think,tokens,n);
         const bool conditional=plan.after && device==1;
         const bool reroute=conditional && join && plan.rule==repeat::feedback;
-        const bool parallel=conditional && !join && plan.rule!=repeat::feedback;
+        const bool parallel=conditional && !join && !plan.corrector();
         if(conditional) (join ? joined : bypassed)+=n;
         int ordinal=0;
         if(direction) thinking=adapt(tokens,pos,n,thinking);
@@ -452,7 +452,8 @@ struct Stage {
                 move_rows(b->pre,r,size_t(n)*wide,hipMemcpyDeviceToDevice,s);
             }
             const bool feedback_end=reroute && b->idx==19;
-            b->run(r,pos,n,s,fork.get(),n==1 ? fused() : nullptr,nullptr,independent,feedback_end ? first_out : nullptr);
+            auto* tap=feedback_end ? first_out : (join ? b->second : nullptr);
+            b->run(r,pos,n,s,fork.get(),n==1 ? fused() : nullptr,nullptr,independent,tap);
             if(reroute && b->edge)
                 move_rows(b->route0,b->routed(n),size_t(n)*width,hipMemcpyDeviceToDevice,s);
             if(feedback_end) for(auto& c:blocks) if(c->edge) c->revise(r,first_out,n,s);

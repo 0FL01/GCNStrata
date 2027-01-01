@@ -200,6 +200,7 @@ struct Block {
     std::unique_ptr<repeat::Edge> edge;
     float *pre=nullptr, *route0=nullptr;
     size_t corrections=0;
+    float* second=nullptr;
     const float* routed(int n) const {return n==1 ? moe->routed : moe->scratch->h;}
     void revise(float* r,const float* write,int n,hipStream_t s) {
         repeat::feedback_input<<<dim3(12,n),256,0,s>>>(pre,write,*edge);
@@ -212,7 +213,13 @@ struct Block {
     }
     void damp() {
         const auto& p=repeat::plan();
-        if(p.rule==repeat::feedback) {
+        if(p.rule==repeat::query) {
+            if(visit || bool(dsa)!=(idx==19)) throw std::logic_error("D26 query layout");
+            if(dsa) {
+                pre=l.alloc(tile_rows*wide);
+                second=l.alloc(tile_rows*width);
+            }
+        } else if(p.rule==repeat::feedback) {
             if(!mixer || visit || bool(moe)!=(idx!=18)) throw std::logic_error("D26 edge layout");
             if(moe) {
                 edge=std::make_unique<repeat::Edge>(l.model,idx,p.echo);
@@ -264,7 +271,7 @@ struct Block {
     }
     void run(float* r, int pos, int n, hipStream_t s, Fork* fork, Pending* p=nullptr, const float* scale=nullptr, bool ordinary=false, float* tapped=nullptr) {
         if (damping || (mixer && mixer->adjusted) || (ffn && ffn->adjusted) ||
-            (repeat::plan().rule==repeat::feedback && repeat::plan().covers(idx))) {
+            (repeat::plan().corrector() && repeat::plan().covers(idx))) {
             if(p) flush(r,*p,s);
             p=nullptr; // do not let the fused decode path bypass the rule
             scale=damping;
@@ -299,7 +306,18 @@ struct Block {
             } else if (gdp) gdp->batch(x,y,pos,n,s,fork ? fork->separate : nullptr);
             else dsa->batch(x,y,pos,n,s,fork ? fork->separate : nullptr);
             HIP_OK(hipGetLastError());
-            if(tapped) HIP_OK(hipMemcpyAsync(tapped,y,n*width*sizeof(float),hipMemcpyDeviceToDevice,s));
+            if(tapped && second) {
+                // Probe from the provisional post-attention residual, but
+                // commit a single write to the original input. The shortcut
+                // and all keys (including this row) stay on the native path.
+                HIP_OK(hipMemcpyAsync(pre,r,n*wide*sizeof(float),hipMemcpyDeviceToDevice,s));
+                mixer->add(pre,y,s,n);
+                mixer->input(pre,x,s,n);
+                dsa->reread(x,second,pos,n,s,fork ? fork->separate : nullptr);
+                repeat::midpoint<<<12*n,256,0,s>>>(y,second,repeat::plan().echo);
+                HIP_OK(hipGetLastError());
+                corrections+=n;
+            } else if(tapped) HIP_OK(hipMemcpyAsync(tapped,y,n*width*sizeof(float),hipMemcpyDeviceToDevice,s));
             mixer->add(r,y,s,n,scale,ordinary);
             if(scale) scale+=3;
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"mix",idx,r+t*wide,wide,s);
