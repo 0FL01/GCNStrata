@@ -98,6 +98,23 @@ void serve(Session& session) {
 #endif
                      <<std::endl;continue;
         }
+#ifdef NEMO_R1P
+        // Native counters for the private harness. No routes, IDs or data
+        // leave the process. The target is fixed at build time.
+        if((cmd=="D26" || cmd=="D26T" || cmd=="D26E") && end(in)) {
+            const auto& stage=*session.stages[1];
+            if(cmd=="D26T") std::cout<<"MASK "<<stage.joined<<' '<<stage.bypassed;
+            else if(cmd=="D26E") {
+                std::cout<<"EDGES";
+                for(auto& b:stage.blocks) if(b->edge)std::cout<<' '<<b->idx<<':'<<b->corrections;
+            } else {
+                std::cout<<"DEPTH r1p";
+                for(auto& b:stage.blocks) if(b->idx>=16 && b->idx<=19)
+                    std::cout<<' '<<b->idx<<":0:"<<b->singles<<':'<<b->batch_rows<<':'<<b->sparse;
+            }
+            std::cout<<std::endl;continue;
+        }
+#endif
         if((concurrent || state_test) && cmd=="W" && prompt_ready && !swarm) {
             int c; Swarm::need(number(in,c) && end(in));
             swarm=std::make_unique<Swarm>(session,c);

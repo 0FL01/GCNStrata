@@ -72,7 +72,10 @@ struct Session : CommittedState, SpeculativeSlots {
     Baton baton; // queues of the verified token, opened after every stream exists
     std::unique_ptr<ColdHead> cold; // borrows split
     bool defer=false;               // the current command uses the deferred policy
-    bool defers(double temp,double p,int k,double min_p) const {
+    bool defers(double temp,double p,int k,double min_p) {
+        // Tool declaration/result through the end of the session: only
+        // ordinary Pipe3, never a partial S1 restart or Helix age offset.
+        if(bread::feedback && think_phase())return false;
         // The sharpened profile needs the full projection's margin.
         return cold && !split->margin_host && temp==1 && p==1 && !k && min_p==ColdHead::min_p;
     }
@@ -175,6 +178,8 @@ struct Session : CommittedState, SpeculativeSlots {
         }
         if (bread::enabled() && (profile!=Profile::Off || m.tool_end()!=8 || m.think.open!=34 ||
             m.think.close!=35 || m.think.tools!=9)) throw std::runtime_error("unexpected Commit vocabulary or profile");
+        if(bread::feedback && (m.pieces.size()<9 || m.pieces[5]!="[AVAILABLE_TOOLS]" || m.pieces[7]!="[TOOL_RESULTS]"))
+            throw std::runtime_error("unexpected R1P controls");
         if(profile!=Profile::Off) configure_depth(m.think);
         if (!split) {
             stages[3]->select();

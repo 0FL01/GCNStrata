@@ -86,6 +86,9 @@ struct Residual {
 };
 
 #include "bread.hpp"
+#ifdef NEMO_R1P
+#include "feedback.hpp"
+#endif
 #include "gdp.hpp"
 #include "dsa.hpp"
 #include "moe.hpp"
@@ -164,7 +167,31 @@ struct Block {
         }
         if (dsa && moe && mi50_plan()) front=std::make_unique<dsa_detail::Front>(l);
         if (dense || moe) ffn=std::make_unique<Residual>(l,"ffn");
+#ifdef NEMO_R1P
+        if(i==16 || i==17 || i==19) {
+            if(!moe || bool(dsa)!=(i==19))throw std::logic_error("unexpected R1P layout");
+            edge=std::make_unique<feedback::Edge>(m,i);
+            pre=l.alloc(tile_rows*wide);
+            route0=l.alloc(tile_rows*width);
+        }
+#endif
     }
+#ifdef NEMO_R1P
+    size_t singles=0,batch_rows=0,sparse=0;
+    std::unique_ptr<feedback::Edge> edge;
+    float *pre=nullptr, *route0=nullptr;
+    size_t corrections=0;
+    const float* routed(int n) const {return n==1 ? moe->routed : moe->scratch->h;}
+    void revise(float* r,const float* write,int n,hipStream_t s) {
+        feedback::feedback_input<<<dim3(12,n),256,0,s>>>(pre,write,*edge);
+        wide_input(pre,sc_read,sc_gain,shortcut,s,n);
+        if(n==1) moe->route(shortcut,s);
+        else moe->batch_route(shortcut,n,s);
+        feedback::correct<<<dim3(12,n),256,0,s>>>(r,routed(n),route0,*edge);
+        HIP_OK(hipGetLastError());
+        corrections+=n;
+    }
+#endif
     // Single-token path with deferred residual updates: each update is folded
     // into the next norm of the same residual (possibly in the next block).
     void step(float* r, int pos, hipStream_t s, Fork* fork, Pending& p) {
@@ -196,7 +223,18 @@ struct Block {
             p={y,routed,ffn->write,ffn->retain};
         }
     }
-    void run(float* r, int pos, int n, hipStream_t s, Fork* fork, Pending* p=nullptr, const float* scale=nullptr) {
+    void run(float* r, int pos, int n, hipStream_t s, Fork* fork, Pending* p=nullptr, const float* scale=nullptr,
+             float* tap=nullptr) {
+#ifdef NEMO_R1P
+        // Preserve the exact R1T arithmetic on unlinked rows too. Do not
+        // leave a pending residual when taking a route or reading the tap.
+        if(idx>=16 && idx<=19) {
+            if(p)flush(r,*p,s);
+            p=nullptr;
+            if(n==1)++singles; else batch_rows+=n;
+            if(dsa)sparse+=std::max(0,pos+n-std::max(pos,dsa_detail::top));
+        }
+#endif
         if (p && n==1) return step(r,pos,s,fork,*p);
         // The grouped route owns the entire ordinary stage scratch. GDP and
         // then the shared expert reuse a separate slab on the main stream.
@@ -224,6 +262,7 @@ struct Block {
             } else if (gdp) gdp->batch(x,y,pos,n,s,fork ? fork->separate : nullptr);
             else dsa->batch(x,y,pos,n,s,fork ? fork->separate : nullptr);
             HIP_OK(hipGetLastError());
+            if(tap)HIP_OK(hipMemcpyAsync(tap,y,n*width*sizeof(float),hipMemcpyDeviceToDevice,s));
             mixer->add(r,y,s,n,scale);
             if(scale) scale+=3;
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"mix",idx,r+t*wide,wide,s);

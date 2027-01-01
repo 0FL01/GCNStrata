@@ -11,8 +11,28 @@ inline constexpr bool enabled(){return false;}
 // Require a complete V15 result before arming Commit. No change to a direct
 // answer. Spacing keeps ordinary Helix offsets (at most 500K) within a phase.
 constexpr int armed=1<<20, thought=2<<20, latched=thought+257;
+#ifdef NEMO_R1P
+inline constexpr bool feedback=true;
+#else
+inline constexpr bool feedback=false;
+#endif
+// One integer travels with every lane, candidate, fill and adopted prefix.
+// First latch implies at least 257 ordinary IDs in this THINK. From there
+// keep its resettable one-based age (saturating) above the permanent latch.
+// Before arming, bit 0 tracks a result; bit 1 only disables deferred paths
+// on tool requests, including their first answer. Neither bit opens Commit.
+constexpr int linked=latched+258;
 inline int next(const ThinkTokens& controls,int parent,int id){
     if(!enabled())return controls.age(parent,id);
+    if(feedback) {
+        if(parent>=latched)return latched+std::min(258,controls.age(parent-latched,id));
+        if(parent<armed) {
+            if((parent&1) && id==8)return armed;
+            const int tools=(parent&2) | (id==5 ? 2 : 0);
+            return tools | int(id==7 || ((parent&1) && id>=1000));
+        }
+        if(parent==latched-1 && id>=1000)return linked;
+    }
     if(parent>=latched)return latched;
     if(parent<armed){
         if(id==7)return 1;
@@ -32,7 +52,10 @@ struct SpanMask {
         if(!enabled())return;
         for(int i=0;i<n;++i){
             age=next(controls,age,ids[i]);
-            if(age==latched){first=i;break;}
+            if(age>=latched && first==n){
+                first=i;
+                if(!feedback)break;
+            }
         }
         current=this;
     }

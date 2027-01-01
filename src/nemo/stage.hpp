@@ -193,6 +193,9 @@ struct Stage {
                 (first_table ? second_table : first_table)=block.get();
             }
         }
+#ifdef NEMO_R1P
+        if(d==1) first_out=global.alloc(tile_rows*width);
+#endif
         if (pair && !second_table) throw std::logic_error("expected paired DSA");
         if (d==3) {
 #ifdef NEMO_HYPERLOOP_LITE
@@ -367,11 +370,34 @@ struct Stage {
     }
     // Transfer only three 3072-wide vectors per edge. Pinned bounce buffers
     // avoid depending on P2P access across the host's two PCIe switches.
+#ifdef NEMO_R1P
+    size_t joined=0, bypassed=0;
+#endif
     // With pace, ask before issuing each block. A refusal abandons the pass:
     // returns -1, records nothing in landed, and leaves only disposable rows.
     int step(const int* tokens, int pos, int n, float* input, float* output, bool last, int thinking=0,
              const unsigned char* rows=nullptr, engram::Context* single=nullptr, hipEvent_t landed=nullptr,
              const std::function<bool(int)>* pace=nullptr) {
+#ifdef NEMO_R1P
+        // Split only S1, at every feedback transition, including mixed
+        // P/K, diagonal WN/WC and paired WB/WF. Singleton speculative rows
+        // use their actual parent phase (also on C2 repair and STOP).
+        if(device==1 && n>1) {
+            if(landed || pace) throw std::logic_error("asynchronous R1P tile");
+            const auto& c=global.model.think;
+            int start=0, cursor=thinking;
+            bool on=false;
+            for(int i=0;i<n;++i) {
+                cursor=bread::next(c,cursor,tokens[i]);
+                if(i && on!=(cursor==bread::linked)) {
+                    thinking=step(tokens+start,pos+start,i-start,input+start*wide,output+start*wide,false,thinking);
+                    start=i;
+                }
+                on=cursor==bread::linked;
+            }
+            if(start)return step(tokens+start,pos+start,n-start,input+start*wide,output+start*wide,last,thinking);
+        }
+#endif
         auto s=stream;
         if (!device) {
             embed(tokens,n);
@@ -379,6 +405,10 @@ struct Stage {
             if (trace) for (int t=0;t<n;++t) dump(pos+t,"embed",-1,r+t*wide,wide,s);
         } else move_rows(r,input,size_t(n)*wide,hipMemcpyHostToDevice,s);
         bread::SpanMask scope(thinking,global.model.think,tokens,n);
+#ifdef NEMO_R1P
+        const bool active=device==1 && thinking==bread::linked;
+        if(device==1)(active ? joined : bypassed)+=n;
+#endif
         if(direction) thinking=adapt(tokens,pos,n,thinking);
         else for (auto& b : blocks) {
             if (pace && !(*pace)(b->idx-cuts[device])) {
@@ -406,6 +436,18 @@ struct Stage {
                 if (single) graft->decode(r,*single,*tokens,s);
                 else graft->apply(r,rows,n,s);
             }
+#ifdef NEMO_R1P
+            if(active && b->edge) {
+                flush(r,pending,s);
+                move_rows(b->pre,r,size_t(n)*wide,hipMemcpyDeviceToDevice,s);
+                auto* tap=b->idx==19 ? first_out : nullptr;
+                b->run(r,pos,n,s,fork.get(),nullptr,nullptr,tap);
+                // The ordinary FFN joins the primary route on this stream.
+                move_rows(b->route0,b->routed(n),size_t(n)*width,hipMemcpyDeviceToDevice,s);
+                if(tap) for(auto& c:blocks) if(c->edge)c->revise(r,tap,n,s);
+                continue;
+            }
+#endif
             b->run(r,pos,n,s,fork.get(),n==1 ? fused() : nullptr);
         }
         flush(r,pending,s);
