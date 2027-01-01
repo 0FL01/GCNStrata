@@ -101,6 +101,10 @@ void serve(Session& session) {
         }
         if(repeat::plan().active() && cmd=="W") throw std::logic_error("D26: Solo only");
         if(state_test && cmd=="D26X" && prompt_ready && !swarm) {
+            // KV/GDP can come from RAM, but routes, Q and selected rows
+            // are scratch. last_single alone can match a stale same-size tip.
+            if(ram.completed!=int(session.tokens.size()) || reused+1!=ram.completed)
+                throw std::logic_error("D26 expected one freshly computed prompt row");
             int lo,hi;
             if(!number(in,lo) || !number(in,hi) || !end(in)) throw std::logic_error("D26 coords");
             visits::report(session,lo,hi);
