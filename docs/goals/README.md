@@ -2,7 +2,7 @@
 
 ## Active research
 
-**D26 — [frozen middle recurrence](2026-12-31-nemo-d26.md), comparison complete; R1 follow-up active 2027-01-01. No deployment.** SMELT T2 and Agnes T3 adaptations did not transfer at preserved quality. Keep only the expert-feedback hypothesis for study: [R1T vs D25](https://github.com/0FL01/strata-mi50-lain/blob/a8baba78/artifacts/nemo-d26-20261231/README.md#r1t-final-paired-bill) 6/6 vs 5/6 strict, −11.26% generated per delivery but +6.49% per attempt. [Evidence, limits and reopen criteria](ledger.md#h-nemo-d26-depth).
+**D26 — [R1P shipped](https://github.com/0FL01/strata-mi50-lain/blob/bad6ce8616fe4596a8e29681eed457ce21025695/artifacts/nemo-d26-20261231/README.md#production-r1p) 2027-01-01 12:57:04 UTC.** D25 RC4 retained for rollback. [Outcome and constraints](2026-12-31-nemo-d26.md) · [ledger](ledger.md#h-nemo-d26-depth). The initial frozen SMELT T2 and Agnes T3 did not transfer. The production graph instead revisits the three stateless expert branches after DSA19 at eligible positions, retaining all three original R1T corrections. No forced stop, second attention history or extra position. Four matched attempts vs D25: same functional count, −8.25% generated, +1.35% elapsed. Not a general intelligence or 25–40% saving claim.
 
 **D25 — [RC4 shipped](https://github.com/0FL01/strata-mi50-lain/blob/c1f94f21e8266299f3c947cb564c7c030ee00e5c/artifacts/nemo-d25-20261231/README.md) 2026-12-31 22:15:20 UTC.** D24 S1R retained for rollback. [Outcome and limits](ledger.md#h-nemo-d25-memory). Improved completion on the Fleet pressure test, not a general speed or recall claim. Two paired ordinary projects with two seeds: 4/4 each, +8.72% observed CLI time. The additional revision vote and Vibe text are **not** installed. Keep 3×500K, current tools, permissions and native V15. No changes to OpenCode or OCM.
 
@@ -32,7 +32,7 @@
 
 ## Nemo baseline
 
-[D10 — NemoChonk Nano on four gfx906](2026-12-20-nemo-d10.md) is complete. D11 recurrence is a separate research branch, not a release. Consult the [ledger](ledger.md) before repeating experiments. [Production and rollback](../OPERATIONS.md) track deployments separately: the 2026-12-28 06:37 UTC snapshot is `d13-d19zen1.engram` on unmodified H5, with `d13-d18rc3.engram` as recovery.
+[D10 — NemoChonk Nano on four gfx906](2026-12-20-nemo-d10.md) is complete. D11 recurrence is a separate research branch, not a release. Consult the [ledger](ledger.md) before repeating experiments. [Production and rollback](../OPERATIONS.md) track deployments separately: the newest dated host snapshot is D26 R1P with D25 RC4 as recovery. Check live status separately.
 
 ## Nemo history
 
