@@ -112,6 +112,13 @@ void serve(Session& session) {
             visits::report(session,lo,hi);
             continue;
         }
+        if(state_test && repeat::plan().rule==repeat::feedback && !repeat::plan().pipe &&
+           cmd=="D26R" && end(in) && prompt_ready && !swarm) {
+            if(ram.completed!=int(session.tokens.size()) || reused+1!=ram.completed)
+                std::cout<<"STALE"<<std::endl;
+            else visits::edges(session);
+            continue;
+        }
         if(repeat::plan().corrector() && cmd=="D26E" && end(in)) {
             std::cout<<"EDGES";
             for(auto& b:session.stages[1]->blocks) if(b->edge || b->second)

@@ -207,7 +207,8 @@ struct Block {
         wide_input(pre,sc_read,sc_gain,shortcut,s,n);
         if(n==1) moe->route(shortcut,s);
         else moe->batch_route(shortcut,n,s);
-        repeat::correct<<<dim3(12,n),256,0,s>>>(r,routed(n),route0,*edge);
+        if(repeat::plan().inject(idx))
+            repeat::correct<<<dim3(12,n),256,0,s>>>(r,routed(n),route0,*edge);
         HIP_OK(hipGetLastError());
         corrections+=n;
     }
@@ -221,7 +222,7 @@ struct Block {
             }
         } else if(p.rule==repeat::feedback) {
             if(!mixer || visit || bool(moe)!=(idx!=18)) throw std::logic_error("D26 edge layout");
-            if(moe) {
+            if(moe && (!p.pipe || p.inject(idx))) {
                 edge=std::make_unique<repeat::Edge>(l.model,idx,p.echo);
                 pre=l.alloc(tile_rows*wide);
                 route0=l.alloc(tile_rows*width);

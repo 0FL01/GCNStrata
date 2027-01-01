@@ -167,6 +167,7 @@ struct Stage {
         if (!grow) extension.reset();
     }
     size_t joined=0, bypassed=0;
+    int last_feedback=-1;
     Stage(Model& m, int d, int ctx): device(d), global(m,"",ctx) {
         select();
         hipDeviceProp_t prop{};
@@ -404,7 +405,10 @@ struct Stage {
         const bool conditional=plan.after && device==1;
         const bool reroute=conditional && join && plan.rule==repeat::feedback;
         const bool parallel=conditional && !join && !plan.corrector();
-        if(conditional) (join ? joined : bypassed)+=n;
+        if(conditional) {
+            (join ? joined : bypassed)+=n;
+            last_feedback=reroute && n==1 ? pos : -1;
+        }
         int ordinal=0;
         if(direction) thinking=adapt(tokens,pos,n,thinking);
         else for (auto& b : blocks) {

@@ -11,6 +11,11 @@ struct Plan {
     bool endpoint=false;
     int after=0; // conditional visits only: age in a committed, tool-armed THINK
     int echo=0; // sign of the DSA response in the routing counterfactual
+    // Factorial: early edges (16/17) and the local post-DSA edge (19).
+    // Serial arms pay for all three routes even when a write is withheld.
+    unsigned writes=3;
+    bool pipe=false; // ordinary Pipe3, never deferred forks or Helix
+    bool inject(int idx) const {return writes & (idx==19 ? 2u : 1u);}
     bool corrector() const {return rule==feedback || rule==query;}
     bool serial() const {return cross() || after;}
     bool covers(int i) const {return begin<=i && i<end;}
@@ -31,6 +36,10 @@ inline const Plan& plan() {
                     Plan{"a3u",16,20,3,matched,0,false,500000},
                     Plan{"r1t",16,20,1,feedback,0,false,256,1},Plan{"r1u",16,20,1,feedback,0,false,256,0},
                     Plan{"r1d",16,20,1,feedback,0,false,256,-1},
+                    Plan{"r1l",16,20,1,feedback,0,false,256,1,2},Plan{"r1e",16,20,1,feedback,0,false,256,1,1},
+                    Plan{"r1p",16,20,1,feedback,0,false,256,1,3,true},
+                    Plan{"r1c",16,20,1,feedback,0,false,256,1,2,true},
+                    Plan{"r1b",16,20,1,feedback,0,false,256,1,1,true},
                     Plan{"q1t",16,20,1,query,0,false,256,1},Plan{"q1u",16,20,1,query,0,false,256,0},
                     Plan{"q1d",16,20,1,query,0,false,256,-1}})
             if(a.name==std::string_view(key)) return a;

@@ -50,6 +50,29 @@ int common(const std::vector<int>& a,const std::vector<int>& b) {
     std::vector<int> tmp(a.size());
     return int(std::set_intersection(a.begin(),a.end(),b.begin(),b.end(),tmp.begin())-tmp.begin());
 }
+// Only following a fresh, linked serial singleton. Route buffers are local
+// to the MoE even after the residual has moved on. Measure both potential
+// contributions *before* rounding into the residual, including withheld ones.
+void edges(Session& s) {
+    auto& stage=*s.stages[1];
+    if(stage.last_feedback!=int(s.tokens.size())-1 || s.tokens.empty() || s.lead || s.tentative>=0) {
+        std::cout<<"STALE"<<std::endl; return;
+    }
+    stage.select();
+    std::vector<double> early(wide),local(wide);
+    for(auto& b:stage.blocks) if(b->edge) {
+        auto x=host(b->route0,width), y=host(b->moe->routed,width);
+        auto& dst=b->idx==19 ? local : early;
+        for(int k=0;k<3;++k) for(int j=0;j<width;++j)
+            dst[k*width+j]+=double(b->edge->push[k])*(y[j]-x[j]);
+    }
+    double a=0,b=0,c=0;
+    for(int j=0;j<wide;++j) {
+        a+=early[j]*early[j]; b+=local[j]*local[j]; c+=early[j]*local[j];
+    }
+    if(!std::isfinite(a+b+c)) throw std::logic_error("D26 nonfinite edge");
+    std::cout<<"GRAM "<<a<<' '<<b<<' '<<c<<std::endl;
+}
 // All values correspond to the same fixed position, never a speculative lane.
 void report(Session& s,int lo,int hi) {
     const int n=int(s.tokens.size());

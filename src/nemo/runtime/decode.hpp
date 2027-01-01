@@ -42,7 +42,8 @@ inline void Session::resolve(int pos, bool hit, bool recover, bool hold) {
 // proposals (see decode_open). Never publish before the verdict.
 inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const std::function<bool()>* confirm) {
     helix_land(); // no-op unless Helix owns the stages
-    if (!pipe3 || repeat::plan().serial()) { forward(&id,1); return true; } // target oracle or unsplit tracer
+    const auto& depth=repeat::plan();
+    if (!pipe3 || (depth.serial() && !depth.pipe)) { forward(&id,1); return true; } // target oracle or unsplit tracer
     const int pos=int(tokens.size());
     // Only the verified ID and its direct child can enter stage 1 here.
     // Even on a sibling win the rejected primary is not the child's parent.
@@ -51,6 +52,16 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
     // Also cover partial Stage::range calls, which bypass Stage::step.
     int phase_before=parent;
     const auto& control=stages[0]->global.model.think;
+    // Only A and its direct child B may reach the correcting stage. Derive
+    // both from the incoming committed cursor, never from rejected work.
+    // The irreversible Bread latch is NOT the resettable THINK age.
+    const int child_age=depth.pipe ? control.age(think_age,id) : 0;
+    auto linked=[&](int d,int position,int token) {
+        if(!depth.pipe || d!=1) return false;
+        if(position==pos) return child==bread::latched && child_age>1+depth.after;
+        if(position!=pos+1) throw std::logic_error("D26 speculation length");
+        return bread::next(control,child,token)==bread::latched && control.age(child_age,token)>1+depth.after;
+    };
     bread::SpanMask current_draw(phase_before,control,&id,1);
     const bool hit=tentative>=0 && tentative==id;
     if (tentative>=0 && !confirm && !std::exchange(observed,false)) draft->observe(hit);
@@ -59,6 +70,8 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
     const bool seeded=reseed>=0 && reseed==id && pos+2<ctx;
     const bool recover=seeded || (sibling>=0 && sibling==id && pos+2<ctx);
     const auto resume1=lead_update;
+    if(depth.pipe && (defer || confirm || resume1 || seeded))
+        throw std::logic_error("D26 requires full stage 1");
     const bool kept_branch=hit && sibling>=0;
     auto* graft=stages[0]->graft.get();
     const auto prefix=graft?committed_suffix():engram::Context{};
@@ -85,7 +98,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
         stages[d]->step(&token,position,1,d?slot_edge(d-1,position):nullptr,
                         d==3?previous+width:slot_edge(d,position),true,position==pos?parent:
                         position==pos+1?child:bread::next(stages[0]->global.model.think,child,second),
-                        staged,!d && graft && !staged ? &path : nullptr);
+                        staged,!d && graft && !staged ? &path : nullptr,nullptr,nullptr,0,linked(d,position,token));
         if (spec) stages[d]->settle();
     };
     // Queue one stage of the verified token behind its predecessor's event.
@@ -108,7 +121,7 @@ inline bool Session::decode(int id,bool ranked,double hint_b,double hint_c,const
                         baton.landed[1],confirm!=nullptr);
         } else if (d==2) stage.range(pos,input,baton.edge(2),0,int(stage.blocks.size()),false,baton.landed[2]);
         else stage.step(&id,pos,1,input,baton.edge(d),true,parent,staged,
-                        !d && graft && !staged ? &path : nullptr,baton.landed[d]);
+                        !d && graft && !staged ? &path : nullptr,baton.landed[d],nullptr,0,linked(d,pos,id));
         if (attempt) stage.settle();
         if (time_chain && d && !sibling_edge && baton.gate[d]) { ++baton.early; baton.late+=baton.reached(d-1); }
     };
