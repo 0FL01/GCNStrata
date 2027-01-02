@@ -128,7 +128,7 @@ class Pipeline {
             for(int i=0;i<Layers;i++) if(owner(i)==g) {
                 if(i==physical(i)) {
                     std::string name=std::string("layer")+(i<10?"0":"")+std::to_string(i);
-                    layers[i].load(d,root,name); layers[i].layer(i);
+                    layers[i].load(d,root,name,lock); layers[i].layer(i);
                     progress("loaded "+name);
                 }
                 if(i%4==3) {
@@ -144,13 +144,13 @@ class Pipeline {
                 ple_state=d.alloc(ple_bytes(),true); d.other+=ple_bytes();
             }
             if(g==head_gpu) {
-                head.load(d,root,"head");
+                head.load(d,root,"head",lock);
                 head.hyper("model.language_model.hyper_connection_mixer.",true);
                 head.expect("lm_head.weight",V,H); lm=head.at("lm_head.weight");
                 if(maxdraft) {
-                    draft.load(d,root,"draft");
+                    draft.load(d,root,"draft",lock);
                     Pack selector;
-                    selector.load(d,root,"selector");
+                    selector.load(d,root,"selector",lock);
                     selector.expect("candidate_selector.hidden_projection.weight",256,H,16);
                     selector.expect("candidate_selector.predecessor_codebook",V,256,16);
                     selector.expect("candidate_selector.successor_codebook",V,256,16);

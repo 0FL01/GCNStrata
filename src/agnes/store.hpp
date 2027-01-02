@@ -30,8 +30,9 @@ inline void progress(const std::string& message) {
 struct File {
     const char* data;
     size_t size;
+    int fd;
     File(const fs::path& path,size_t expected,bool lock=false) {
-        int fd=open(path.c_str(),O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
+        fd=open(path.c_str(),O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
         if(fd<0) throw std::runtime_error("cannot open "+path.string());
         struct stat st{};
         if(fstat(fd,&st) || !S_ISREG(st.st_mode) || st.st_size<=0 || size_t(st.st_size)!=expected) {
@@ -39,12 +40,12 @@ struct File {
         }
         size=expected;
         data=static_cast<const char*>(mmap(nullptr,size,PROT_READ,MAP_PRIVATE,fd,0));
-        close(fd);
-        if(data==MAP_FAILED) throw std::runtime_error("mmap failed: "+path.string());
+        if(data==MAP_FAILED) { close(fd); throw std::runtime_error("mmap failed: "+path.string()); }
         if(lock && mlock(data,size)!=0) {
-            munmap(const_cast<char*>(data),size);
+            munmap(const_cast<char*>(data),size); close(fd);
             throw std::runtime_error("host weight mlock failed: "+path.string());
         }
+        if(lock) { close(fd); fd=-1; } // locked tables are never repopulated
     }
     size_t resident() const {
         size_t page=size_t(sysconf(_SC_PAGESIZE));
@@ -55,23 +56,39 @@ struct File {
         return std::min(count*page,size);
     }
     void populate() const {
-        // Lab jobs do not have the service container's unlimited RLIMIT_MEMLOCK.
-        // Read-only POPULATE_READ alone allowed 10k major faults after a
-        // cold model switch. In unprivileged labs, materialize private COW
-        // pages and immediately return the mapping to read-only. The fd
-        // was opened O_RDONLY. No write can reach a sealed model file.
+        // Lab jobs do not have the service container's unlimited RLIMIT_MEMLOCK,
+        // and a clean file mapping lost pages after READY (10k major faults).
+        // Private COW kept them but also held the same bytes in the page cache,
+        // which pushed the tables into swap. Hold exactly one copy: replace the
+        // mapping, at the same address, with anonymous pages filled by direct
+        // reads from the verified descriptor. Nothing can write to the file.
+        constexpr size_t step=32*MiB;
         auto* p=const_cast<char*>(data);
-        if(mprotect(p,size,PROT_READ|PROT_WRITE)) throw std::runtime_error("lab private mapping");
-        for(size_t offset=0;offset<size;offset+=1024*MiB) {
-            size_t span=std::min(size-offset,1024*MiB);
-            if(madvise(p+offset,span,MADV_POPULATE_WRITE))
+        if(fcntl(fd,F_SETFL,O_DIRECT)) throw std::runtime_error("direct host table read");
+        if(mmap(p,size,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0)!=p)
+            throw std::runtime_error("lab table mapping");
+        (void)posix_fadvise(fd,0,0,POSIX_FADV_DONTNEED);
+        size_t page=size_t(sysconf(_SC_PAGESIZE));
+        for(size_t at=0,mark=0;at<size;) {
+            // Only the last request may be short; mmap rounds its tail to a page.
+            size_t want=std::min(step,(size-at+page-1)/page*page);
+            ssize_t got=pread(fd,p+at,want,off_t(at));
+            if(got<0 && errno==EINTR) continue;
+            if(got<=0 || (size_t(got)%page && at+size_t(got)!=size))
                 throw std::runtime_error("cannot populate PLE/embedding");
-            progress("host table bytes "+std::to_string(offset+span));
+            at+=size_t(got);
+            if(at==size || at-mark>=1024*MiB) { mark=at; progress("host table bytes "+std::to_string(at)); }
         }
         if(mprotect(p,size,PROT_READ)) throw std::runtime_error("protect lab tables");
     }
+    // Return clean cache pages of a bank that now lives in HBM. A lab host
+    // needs that memory for the unlocked tables; the service keeps its cache.
+    void evict() {
+        munmap(const_cast<char*>(data),size); data=nullptr;
+        (void)posix_fadvise(fd,0,0,POSIX_FADV_DONTNEED);
+    }
     File(const File&)=delete;
-    ~File(){ munmap(const_cast<char*>(data),size); }
+    ~File(){ if(data) munmap(const_cast<char*>(data),size); if(fd>=0) close(fd); }
 };
 
 // CPU-resident sparse lookups only: no routed expert or tensor streaming.
@@ -183,7 +200,7 @@ struct Device {
 struct Pack {
     std::map<std::string,Mat> tensors;
     Bank gu{},down{};
-    void load(Device& dev,const fs::path& root,const std::string& name) {
+    void load(Device& dev,const fs::path& root,const std::string& name,bool keep_cache) {
         std::ifstream index(root/(name+".idx"));
         std::string key;
         int bits,out,in;
@@ -227,6 +244,7 @@ struct Pack {
         for(size_t i=0;i<total;i+=32*MiB)
             check(hipMemcpyAsync(base+i,f.data+i,std::min(32*MiB,total-i),hipMemcpyHostToDevice,dev.stream));
         dev.sync();
+        if(!keep_cache) f.evict();
     }
     Mat at(const std::string& key) const {
         auto i=tensors.find(key);
