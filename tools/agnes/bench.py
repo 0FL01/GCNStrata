@@ -300,7 +300,7 @@ class Native:
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--weights',type=Path,default=Path('/home/radneon/models/agnes-a2'))
+    p.add_argument('--weights',type=Path,default=Path('/home/radneon/models/agnes-a3'))
     p.add_argument('--engine',type=Path,default=ROOT/'native/strata-agnes')
     p.add_argument('--out',type=Path,required=True)
     p.add_argument('--reference',type=Path)

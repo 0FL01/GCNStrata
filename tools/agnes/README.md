@@ -98,8 +98,9 @@ scratch/py/bin/python -B scratch/prep/selector.py /home/radneon/models/agnes-a1 
 
 This creates a different versioned directory on SATA SSD with its own manifest.
 Unchanged files share immutable inodes; no duplicated bank scans and no HDD
-inputs. Verify A2 in full under read leases before release. Never modify
-hard-linked weights. For subsequent runs load A2, not A1. The conditional
+inputs. Verify the selected version in full under read leases before release. Never modify
+hard-linked weights. A3 (mixed SQ3/SQ4, below) is the selected target; A2 is
+its control. The conditional
 walk starts from the actual anchor, and at each step augments its 16 highest
 unary scores with a rank-256 predecessor/projection/successor product. Only
 the target sampler decides which IDs to emit.

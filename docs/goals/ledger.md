@@ -1772,3 +1772,33 @@ cost 7501 → 8728 → 6273 or 7463 → 8695 → 6349 µs. Stripes **alone lose*
 width 4 with no padding is the win here. 62 VGPR, no spills, same int32 dots,
 mixed single-row oracle and bitwise random/skewed/repeated route tests.
 Keep rejected arms in diagnostic history only. Reprice the joined graph.
+
+**H-Agnes-joined — retain.** One build with the C6 router and sparse selection
+and C7 striped experts, diagnostic `agnes-join2`, passes every component probe
+(`c8.components`) including packed K/V, pooled keys and split versus batched
+QSA appends. Same ELF, A2 and A3: nine rollback prefixes, logit widths 1–8,
+STOP/recovery, warm and branch continuation, all DFlash2 IDs equal to AR.
+
+**H-Agnes-tables — one resident copy.** Private COW kept the PLE table in both
+the page cache and anonymous memory and swapped. Unlocked labs now replace the
+mapping in place with direct reads. A2 and A3 loads (242.7 and 256.0 s): all
+55671659800 bytes resident, VmSwap 0 and zero major faults through the last
+8192+256 request. The service keeps file-backed mlock; not the same path.
+
+**H-Agnes-A3 — select the mixed target.** `qa2r1.jsonl`, `qa3r1.jsonl`, one ELF,
+1152 assistant positions in 12 unseen conversations against the BF16 oracle.
+
+| Metric, all | A2 | A3 | Paired 95% of the difference |
+|---|---:|---:|---:|
+| KL, nats | .05754 | .05083 | −.01150 … −.00182 |
+| top-1 | 93.40% | 93.49% | −1.56 … +1.74 pp |
+| ΔNLL | −.01652 | −.01084 | −.01322 … +.02490 |
+| sampling TV | .06646 | .06367 | −.00619 … +.00062 |
+
+KL is lower in 9 of 12 conversations; only the KL difference excludes zero.
+Gains are in coding (.0694 → .0549) and tools (.0442 → .0320); reasoning is
+unchanged (.0766 → .0769). Top-1 is not better and no solve-rate claim follows.
+AR at 8192+256 is 51.62 → 51.10 IDs/s. K7 is 81.24 → 76.01 on *different*
+sampled continuations (140/790 and 126/892 accepted), so this does not isolate
+a drafter cost of A3. Free HBM at ctx 500000 is 284/342/312/338 MiB. A3 costs
+about 1% of AR speed for a measured distribution gain: take it.
