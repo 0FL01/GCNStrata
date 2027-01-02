@@ -85,7 +85,7 @@ __global__ void encode(const F4* x, const F4* multiplier, const int* routes,
 
 // Groups may be issued in any order: every route owns a separate output,
 // and only mix() adds across routes, in the original top-k order.
-constexpr int Experts = 512, Tile = 2, Slots = MAX_BATCH * K;
+constexpr int Experts = 512, Tile = 4, Slots = MAX_BATCH * K;
 struct Groups {
     int count, size[Experts];
     int key[Slots];
@@ -147,27 +147,26 @@ __device__ __forceinline__ void accumulate(Codes w, U state, const I4 (&a)[T][2]
 
 // Five stripes per row in either projection. A wave computes four GU or
 // sixteen down rows. DPP reductions stay inside one 16-lane hardware row.
-template<bool Down, Mode M, int T>
+template<int Lanes>
+__device__ __forceinline__ int reduce_row(int z) {
+    z += __builtin_amdgcn_mov_dpp(z, 0xb1, 15, 15, false);
+    z += __builtin_amdgcn_mov_dpp(z, 0x4e, 15, 15, false);
+    if constexpr (Lanes == 16) {
+        z += __builtin_amdgcn_mov_dpp(z, 0x141, 15, 15, false);
+        z += __builtin_amdgcn_mov_dpp(z, 0x140, 15, 15, false);
+    }
+    return z;
+}
+
+template<bool Down>
 __global__ void __launch_bounds__(128) project(Bank bank, const I4* act, const float* scale,
-        const int* routes, const Groups* groups, float* y) {
+        const int* routes, float* y) {
     constexpr int Rows = Down ? H : 2*FF, Blocks = (Down ? FF : H) / 32;
     constexpr int Lanes = Blocks / 5;
-    int slot[T], expert, valid = 1;
-    if constexpr (T == 1) {
-        slot[0] = blockIdx.y;
-        expert = routes[slot[0]];
-    } else {
-        if (int(blockIdx.y) >= groups->count) return;
-        const int key = groups->key[blockIdx.y];
-        expert = key % Experts;
-        const int start = key / Experts;
-        valid = groups->size[expert] - start;
-#pragma unroll
-        for (int i = 0; i < T; ++i) slot[i] = groups->slot[expert][start + (i < valid ? i : 0)];
-    }
+    int slot=blockIdx.y, expert=routes[slot], token=Down?slot:slot/K;
     const int row = blockIdx.x * (128/Lanes) + threadIdx.x / Lanes;
     const int lane = threadIdx.x % Lanes, r = expert * Rows + row;
-    int sum[T] = {};
+    int sum[1] = {};
     int extra=bank.slot?bank.slot[expert]:-1;
     auto compute=[&](auto mode) {
         constexpr bool four=decltype(mode)::value;
@@ -178,33 +177,16 @@ __global__ void __launch_bounds__(128) project(Bank bank, const I4* act, const f
             Codes w;
             if constexpr(four) w=unpack4(a,b,c,bank.p3[(extra*Rows+row)*Blocks+k]);
             else w=unpack(a,b,c);
-            U state=bank.state[p];
-            I4 input[T][2];
-#pragma unroll
-            for(int i=0;i<T;++i) {
-                int off=(Down?slot[i]:slot[i]/K)*Blocks+k;
-                input[i][0]=act[2*off];
-                input[i][1]=act[2*off+1];
-            }
-            accumulate<M,four>(w,state,input,sum);
+            int off=token*Blocks+k;
+            I4 input[1][2]={{act[2*off],act[2*off+1]}};
+            accumulate<PostDot,four>(w,bank.state[p],input,sum);
         }
     };
     if(extra>=0) compute(std::true_type{});
     else compute(std::false_type{});
-    const float ws = __uint_as_float(U(bank.scale[r]) << 16);
-#pragma unroll
-    for (int i = 0; i < T; ++i) {
-        int z = sum[i];
-        z += __builtin_amdgcn_mov_dpp(z, 0xb1, 15, 15, false);
-        z += __builtin_amdgcn_mov_dpp(z, 0x4e, 15, 15, false);
-        if constexpr (Lanes == 16) {
-            z += __builtin_amdgcn_mov_dpp(z, 0x141, 15, 15, false);
-            z += __builtin_amdgcn_mov_dpp(z, 0x140, 15, 15, false);
-        }
-        // Largest register-path dot <= 2560*127*16*8 < 2^31.
-        if constexpr (M==RegisterDot) z >>= extra>=0?2:3;
-        if (!lane && i < valid) y[slot[i]*Rows + row] = float(z) * (ws * scale[Down ? slot[i] : slot[i]/K]);
-    }
+    const float ws=__uint_as_float(U(bank.scale[r])<<16);
+    const int z=reduce_row<Lanes>(sum[0]);
+    if(!lane) y[slot*Rows+row]=float(z)*(ws*scale[token]);
 }
 
 // Calls f with the exact tile width; n is uniform across the workgroup.
@@ -275,13 +257,7 @@ __global__ void __launch_bounds__(320) project_striped(
             accumulate<RegisterDot, four>(w, state, input, sum);
 #pragma unroll
             for (int i = 0; i < V; ++i) {
-                int z = sum[i];
-                z += __builtin_amdgcn_mov_dpp(z, 0xb1, 15, 15, false);
-                z += __builtin_amdgcn_mov_dpp(z, 0x4e, 15, 15, false);
-                if constexpr (Lanes == 16) {
-                    z += __builtin_amdgcn_mov_dpp(z, 0x141, 15, 15, false);
-                    z += __builtin_amdgcn_mov_dpp(z, 0x140, 15, 15, false);
-                }
+                int z=reduce_row<Lanes>(sum[i]);
                 if (!lane) part[stripe][local][i] = z;
             }
         }
@@ -300,6 +276,7 @@ __global__ void __launch_bounds__(320) project_striped(
         int z = 0;
 #pragma unroll
         for (int q = 0; q < S::Stripes; ++q) z += part[q][t][i];
+        // Even a full SQ4 dot is bounded by 2560 * 127 * 128 < 2^31.
         z >>= extra >= 0 ? 2 : 3;
         const int s = groups->slot[expert][start + i];
         y[s * Rows + row] = float(z) * (ws * scale[Down ? s : s / K]);
@@ -316,7 +293,7 @@ __global__ void mix(const float* scores, const float* y, float* out) {
 
 template<bool Down>
 void stage(Run r, Bank bank, const float* x, const int* routes, Groups* groups,
-           int* a, float* scales, float* y, int plan) {
+           int* a, float* scales, float* y) {
     auto encode_as = [&](auto rotation) {
         encode<Down, decltype(rotation)::value><<<Down ? r.n*K : r.n, Down ? 160 : 320, 0, r.stream>>>(
             reinterpret_cast<const F4*>(x), reinterpret_cast<const F4*>(bank.transform), routes, a, scales);
@@ -329,32 +306,26 @@ void stage(Run r, Bank bank, const float* x, const int* routes, Groups* groups,
     } else throw std::invalid_argument("invalid down rotation");
     check(hipGetLastError());
     const int slots=r.n*K;
-    if(groups && (plan==2 || plan==4)) {
-        dim3 grid(Striped<Down>::Grid,std::min(slots,(slots+(plan-1)*Experts)/plan));
-        if(plan==4) project_striped<Down,4><<<grid,320,0,r.stream>>>(bank,reinterpret_cast<const I4*>(a),scales,groups,y);
-        else project_striped<Down,2><<<grid,320,0,r.stream>>>(bank,reinterpret_cast<const I4*>(a),scales,groups,y);
-    } else if(groups) {
-        dim3 grid(Down?H/32:(2*FF)/8,std::min(slots,(slots+Experts)/2));
-        project<Down,RegisterDot,2><<<grid,128,0,r.stream>>>(bank,reinterpret_cast<const I4*>(a),
-                                                            scales,routes,groups,y);
+    if(groups) {
+        // Sum of ceil(count/Tile) across at most 512 nonempty experts.
+        dim3 grid(Striped<Down>::Grid,std::min(slots,(slots+(Tile-1)*Experts)/Tile));
+        project_striped<Down,Tile><<<grid,320,0,r.stream>>>(bank,reinterpret_cast<const I4*>(a),scales,groups,y);
     } else {
         dim3 grid(Down?H/32:(2*FF)/8,slots);
-        project<Down,PostDot,1><<<grid,128,0,r.stream>>>(bank,reinterpret_cast<const I4*>(a),
-                                                        scales,routes,nullptr,y);
+        project<Down><<<grid,128,0,r.stream>>>(bank,reinterpret_cast<const I4*>(a),scales,routes,y);
     }
     check(hipGetLastError());
 }
 } // namespace
 
-void routed_probe(Run r, Bank gu, Bank down, const float* x, const int* routes, const float* scores, float* out,int plan) {
+void routed(Run r, Bank gu, Bank down, const float* x, const int* routes, const float* scores, float* out) {
     if (r.n < 1 || r.n > MAX_BATCH) throw std::invalid_argument("invalid MoE batch");
     const int slots=r.n*K;
     Groups* groups=nullptr;
-    if(r.n>=96 && plan>=0) {
+    if(r.n>=96) {
         groups = r.tmp.take<Groups>(1);
         check(hipMemsetAsync(groups, 0, offsetof(Groups, key), r.stream));
-        if(plan==4) group_routes<4><<<(slots+255)/256,256,0,r.stream>>>(groups,routes,slots);
-        else group_routes<Tile><<<(slots+255)/256, 256, 0, r.stream>>>(groups,routes,slots);
+        group_routes<Tile><<<(slots+255)/256, 256, 0, r.stream>>>(groups,routes,slots);
         check(hipGetLastError());
     }
     // Reuse activation storage on the same stream. Peak < 45 MiB at n=256.
@@ -362,12 +333,9 @@ void routed_probe(Run r, Bank gu, Bank down, const float* x, const int* routes, 
     float* scales = r.tmp.take(slots);
     float* hidden = r.tmp.take(slots*2*FF);
     float* result = r.tmp.take(slots*H);
-    stage<false>(r, gu, x, routes, groups, a, scales, hidden,plan);
-    stage<true>(r, down, hidden, routes, groups, a, scales, result,plan);
+    stage<false>(r, gu, x, routes, groups, a, scales, hidden);
+    stage<true>(r, down, hidden, routes, groups, a, scales, result);
     mix<<<dim3(H/256,r.n), 256, 0, r.stream>>>(scores, result, out);
     check(hipGetLastError());
-}
-void routed(Run r, Bank gu, Bank down, const float* x, const int* routes, const float* scores, float* out) {
-    routed_probe(r,gu,down,x,routes,scores,out,0);
 }
 } // namespace agnes

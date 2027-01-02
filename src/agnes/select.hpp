@@ -37,14 +37,13 @@ __device__ __forceinline__ float decode(unsigned k) {
 }
 } // namespace select_detail
 
-template<bool Grouped>
-__global__ void select_routes_dpp(const float* __restrict__ logits,
+__global__ void select_routes(const float* __restrict__ logits,
                                   int* __restrict__ routes,
                                   float* __restrict__ scores) {
     using namespace select_detail;
     const int row=blockIdx.x, lane=threadIdx.x;
     unsigned a[Regs];
-    auto id=[&](int i){ return Grouped ? (i/4)*256+lane*4+i%4 : 64*i+lane; };
+    auto id=[&](int i){ return (i/4)*256+lane*4+i%4; };
 #pragma unroll
     for(int i=0;i<Regs;i++) a[i]=encode(logits[row*Experts+id(i)]);
 
@@ -57,23 +56,14 @@ __global__ void select_routes_dpp(const float* __restrict__ logits,
         for(int i=1;i<Regs;i++) best=best>a[i]?best:a[i];
         const unsigned key=wave_max(best);
 
-        int winner=0;
-        if constexpr(Grouped) {
-            // Two aligned vector loads per lane. Choose the earlier half,
-            // then lowest winning lane and finally lowest winning offset.
-            int candidate=512;
+        // Two aligned vector loads per lane. Choose the earlier half,
+        // then lowest winning lane and finally lowest winning offset.
+        int candidate=512;
 #pragma unroll
-            for(int i=Regs-1;i>=0;--i) if(a[i]==key) candidate=id(i);
-            auto lo=__ballot(candidate<256), hi=__ballot(candidate<512);
-            int src=__ffsll(lo?lo:hi)-1;
-            winner=__builtin_amdgcn_readlane(candidate,src);
-        } else {
-#pragma unroll
-            for(int i=Regs-1;i>=0;--i) {
-                auto m=__ballot(a[i]==key);
-                winner=m?64*i+__ffsll(m)-1:winner;
-            }
-        }
+        for(int i=Regs-1;i>=0;--i) if(a[i]==key) candidate=id(i);
+        auto lo=__ballot(candidate<256), hi=__ballot(candidate<512);
+        int src=__ffsll(lo?lo:hi)-1;
+        int winner=__builtin_amdgcn_readlane(candidate,src);
 #pragma unroll
         for(int i=0;i<Regs;i++) a[i]=id(i)==winner?0u:a[i];
         const float top=decode(key);

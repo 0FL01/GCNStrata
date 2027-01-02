@@ -82,19 +82,13 @@ int main() {
         }
     }
     std::puts("PASS router logits and guard n=1..256");
-    hipEvent_t start,stop;
-    check(hipEventCreate(&start));
-    check(hipEventCreate(&stop));
     constexpr int size=(MAX_BATCH+1)*K;
     Buffer out(2*size*4);
     auto* route=static_cast<int*>(out.ptr);
     auto* score=reinterpret_cast<float*>(route+size);
     auto launch=[&](int arm,int n) {
-        switch(arm) {
-        case 0: select_routes_ref<<<n,64>>>(y,route,score); break;
-        case 1: select_routes_dpp<false><<<n,64>>>(y,route,score); break;
-        case 2: select_routes_dpp<true><<<n,64>>>(y,route,score); break;
-        }
+        if(arm) select_routes<<<n,64>>>(y,route,score);
+        else select_routes_ref<<<n,64>>>(y,route,score);
         check(hipGetLastError());
     };
     std::vector<float> logits(rows*MAX_BATCH);
@@ -120,7 +114,7 @@ int main() {
     check(hipMemcpy(y,logits.data(),logits.size()*4,hipMemcpyHostToDevice));
     std::vector<int> truth(2*size),actual(2*size);
     for(int n=1;n<=MAX_BATCH;++n) {
-        for(int arm=0;arm<3;++arm) {
+        for(int arm=0;arm<2;++arm) {
             check(hipMemset(out.ptr,0xa5,2*size*4));
             launch(arm,n);
             check(hipMemcpy(actual.data(),out.ptr,2*size*4,hipMemcpyDeviceToHost));
@@ -134,37 +128,4 @@ int main() {
         }
     }
     std::puts("PASS exact top10 ids, weights and guards n=1..256 incl signed zero, subnormal and tie cases");
-    for(int n:{1,4,8,128,256}) {
-        Run r{nullptr,{},0,n,n<=8};
-        auto measure=[&](int arm,bool full) {
-            auto fn=[&]{
-                if(full) {
-                    if(n>1 && (n<=6 || n>8)) router_fast(r,w,a,y);
-                    else linear(r,w,a,y);
-                }
-                launch(arm,n);
-            };
-            for(int i=0;i<5;i++) fn();
-            int runs=n<16?100:20;
-            check(hipEventRecord(start,r.stream));
-            for(int i=0;i<runs;i++) fn();
-            check(hipEventRecord(stop,r.stream));
-            check(hipEventSynchronize(stop));
-            float ms;
-            check(hipEventElapsedTime(&ms,start,stop));
-            return ms*1000.f/runs;
-        };
-        for(bool full:{false,true}) {
-            std::vector<float> times[3];
-            for(int i=0;i<21;i++) for(int j=0;j<3;j++) {
-                int arm=(i+j)%3;
-                times[arm].push_back(measure(arm,full));
-            }
-            for(auto& values:times) std::sort(values.begin(),values.end());
-            std::printf("n=%d full=%d ref_us=%.3f dpp_us=%.3f grouped_us=%.3f\n",n,int(full),
-                        times[0][10],times[1][10],times[2][10]);
-        }
-    }
-    check(hipEventDestroy(start));
-    check(hipEventDestroy(stop));
 }

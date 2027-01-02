@@ -125,8 +125,7 @@ void oracle(const Fixture& gu, const Fixture& down, int gr, int dr, const float*
 
 int main(int argc, char** argv) {
     using namespace agnes;
-    const bool strips=argc==2 && !std::strcmp(argv[1],"--striped");
-    const bool mixed=strips || (argc==2 && !std::strcmp(argv[1],"--mixed"));
+    const bool mixed=argc==2 && !std::strcmp(argv[1],"--mixed");
     Fixture gu(2*FF,H,mixed), down(H,FF,mixed);
     Array<float> x(MAX_BATCH*H), scores(MAX_BATCH*K), out(MAX_BATCH*H);
     Array<int> routes(MAX_BATCH*K);
@@ -160,10 +159,8 @@ int main(int argc, char** argv) {
         }
     }
     std::puts("routed oracle and batch parity passed");
-    if(strips) {
+    if(mixed) {
         gu.expand(); down.expand();
-        hipEvent_t begin,end;
-        check(hipEventCreate(&begin)); check(hipEventCreate(&end));
         for(int dist=0;dist<3;dist++) {
             for(int t=0;t<MAX_BATCH;t++) for(int i=0;i<K;i++) {
                 int e;
@@ -173,34 +170,17 @@ int main(int argc, char** argv) {
                 routes[t*K+i]=dist==2?7:e;
             }
             routes.upload();
+            auto run=[&](int t,int n,float* dst) {
+                routed({nullptr,{tmp,bytes},0,n,false},gu.bank(512),down.bank(128),x.gpu+t*H,
+                       routes.gpu+t*K,scores.gpu+t*K,out.gpu);
+                check(hipMemcpy(dst,out.gpu,n*H*4,hipMemcpyDeviceToHost));
+            };
+            for(int t=0;t<MAX_BATCH;t+=8) run(t,8,ref.data()+t*H);
             for(int n:{96,97,128,192,255,256}) {
-                auto launch=[&](int plan) {
-                    routed_probe({nullptr,{tmp,bytes},0,n,false},gu.bank(512),down.bank(128),x.gpu,
-                                 routes.gpu,scores.gpu,out.gpu,plan);
-                };
-                launch(-1);
-                check(hipMemcpy(ref.data(),out.gpu,n*H*4,hipMemcpyDeviceToHost));
-                constexpr int modes[]={0,2,4};
-                for(int plan:modes) {
-                    launch(plan); check(hipMemcpy(out.data(),out.gpu,n*H*4,hipMemcpyDeviceToHost));
-                    if(std::memcmp(out.data(),ref.data(),n*H*4)) throw std::runtime_error("striped batch parity");
-                }
-                if(dist==2 || n==97 || n==255) continue;
-                std::vector<float> times[3];
-                for(int i=0;i<9;i++) for(int arm=0;arm<3;arm++) {
-                    int j=(arm+i)%3, plan=modes[j];
-                    launch(plan);
-                    check(hipEventRecord(begin));
-                    for(int trial=0;trial<5;trial++) launch(plan);
-                    check(hipEventRecord(end)); check(hipEventSynchronize(end));
-                    float ms; check(hipEventElapsedTime(&ms,begin,end));
-                    times[j].push_back(ms*200);
-                }
-                for(auto& row:times) std::sort(row.begin(),row.end());
-                std::printf("dist=%d n=%d base=%.3f s2=%.3f s4=%.3f us\n",dist,n,times[0][4],times[1][4],times[2][4]);
+                run(0,n,out.data());
+                if(std::memcmp(out.data(),ref.data(),n*H*4)) throw std::runtime_error("striped batch parity");
             }
         }
-        check(hipEventDestroy(begin)); check(hipEventDestroy(end));
         std::puts("PASS striped, random, skew and repeated routes");
     }
     if (argc == 2 && !std::strcmp(argv[1],"--bench")) {

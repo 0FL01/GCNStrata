@@ -119,7 +119,7 @@ __device__ __forceinline__ float swap_half(float x) {
 // Reduce-scatter across heads: two exchanges by 8 and one by 4, then
 // complete the XOR tree. Lanes 0/4/8/12 own distinct head sums. Preserve
 // both the dot-product reduction tree and the order of the four ReLUs.
-template<int B,bool Fast=false>
+template<int B>
 __global__ void score(const float* pooled,const float* idx,int pos,int n,int stride,unsigned* out) {
     __shared__ float query[B][IQ][I];
     int t=threadIdx.x,l=t&15,b=blockIdx.x*16+t/16,r0=blockIdx.y*B;
@@ -137,31 +137,24 @@ __global__ void score(const float* pooled,const float* idx,int pos,int n,int str
 #pragma unroll
     for(int j=0;j<B;j++) {
         int r=r0+j;
-        float total=0,partial[IQ];
+        float partial[IQ];
 #pragma unroll
         for(int h=0;h<IQ;h++) {
             float x=0;
 #pragma unroll
             for(int i=0;i<8;i++) x=fmaf(a[i],query[j][h][l+16*i],x);
-            if constexpr(Fast) partial[h]=x;
-            else {
-#pragma unroll
-                for(int s=8;s;s>>=1) x+=__shfl_xor(x,s,16);
-                total+=fmaxf(x,0.f);
-            }
+            partial[h]=x;
         }
-        if constexpr(Fast) {
 #pragma unroll
-            for(int h=0;h<2;h++) {
-                float a=partial[h],b=partial[h+2];
-                partial[h]=((l&8)?b:a)+swap_half<8>((l&8)?a:b);
-            }
-            float y=((l&4)?partial[1]:partial[0])+swap_half<4>((l&4)?partial[0]:partial[1]);
-            y+=swap_half<2>(y);
-            y+=swap_half<1>(y);
-            y=fmaxf(y,0.f);
-            total=((y+swap_half<4>(y))+swap_half<8>(y))+swap_half<12>(y);
+        for(int h=0;h<2;h++) {
+            float a=partial[h],b=partial[h+2];
+            partial[h]=((l&8)?b:a)+swap_half<8>((l&8)?a:b);
         }
+        float y=((l&4)?partial[1]:partial[0])+swap_half<4>((l&4)?partial[0]:partial[1]);
+        y+=swap_half<2>(y);
+        y+=swap_half<1>(y);
+        y=fmaxf(y,0.f);
+        const float total=((y+swap_half<4>(y))+swap_half<8>(y))+swap_half<12>(y);
         if(!l && r<n && b<(pos+r+1)/4) out[r*stride+b]=__float_as_uint(total*0.0883883476483f);
     }
 }
@@ -292,6 +285,116 @@ __global__ void __launch_bounds__(1024) select_blocks(const unsigned* all,int st
         unsigned v=scores[b];
         if(v>threshold || (v==threshold && ties-- > 0)) ids[r*Top+off++]=b;
     }
+}
+
+// Rows up to 32K blocks stay in VGPRs; HBM is read once. Histogram copies are
+// bank-aligned, so equal digits never add LDS conflicts.
+constexpr int Resident=32*1024;
+struct Cut { unsigned lo; int width,need,whole; };
+
+template<int W>
+__global__ void __launch_bounds__(1024) select_resident(const unsigned* all,int stride,
+                                                       int pos,int* ids) {
+    __shared__ int hist[256*32],sums[16];
+    __shared__ unsigned bits[2][W*32];
+    __shared__ Cut cut;
+    int t=threadIdx.x,r=blockIdx.x,n=(pos+r+1)/4,lane=t&31;
+    if(n<=Top) return;
+    const unsigned* row=all+size_t(r)*stride;
+    unsigned key[W];
+#pragma unroll
+    for(int i=0;i<W;i++) {
+        int b=i*1024+t;
+        unsigned v=row[min(b,n-1)];
+        key[i]=b<n?v:0u;
+    }
+
+    // A clamped crossing bin restarts on the full nonnegative key. The
+    // padding above loses every zero tie to lower, real block IDs.
+    unsigned lo=0;
+    int width=31,need=Top,whole=0;
+#pragma unroll 1
+    for(int pass=0;;pass++) {
+#pragma unroll
+        for(int i=0;i<8;i++) hist[i*1024+t]=0;
+        __syncthreads();
+        int shift=max(width-8,0);
+        if(pass==0) {
+#pragma unroll
+            for(int i=0;i<W;i++) {
+                // Do not hoist all 32 histogram offsets into live ranges
+                // spanning the refinement loop: the 1024-lane limit is 64 VGPR.
+                unsigned x=key[i];
+                asm volatile("" : "+v"(x));
+                atomicAdd(&hist[digit(x)*32+lane],1);
+            }
+        } else {
+#pragma unroll
+            for(int i=0;i<W;i++) {
+                unsigned x=key[i]-lo;           // wraps high below lo
+                if(!(x>>width)) atomicAdd(&hist[int(x>>shift)*32+lane],1);
+            }
+        }
+        __syncthreads();
+        int d=255-(t&255),count=0;
+        if(t<256) {
+            // Rotate copies so 64 different bins do not read one bank.
+#pragma unroll 4
+            for(int c=0;c<32;c++) count+=hist[d*32+((c+t)&31)];
+        }
+        int inc=scan(count,sums);
+        if(inc>=need && inc-count<need) {       // exactly one lane
+            bool full=inc==need;
+            bool edge=pass==0 && !full && (d==0 || d==255);
+            if(edge) {
+                cut.lo=0; cut.width=31; cut.need=Top;
+            } else {
+                cut.lo=pass?lo+(unsigned(d)<<shift):unsigned((121<<4)+d)<<19;
+                cut.width=pass?shift:19;
+                cut.need=need-(inc-count);
+            }
+            cut.whole=full;
+        }
+        __syncthreads();
+        lo=cut.lo; width=cut.width; need=cut.need; whole=cut.whole;
+        if(whole || width==0) break;            // group-uniform
+    }
+
+    // whole: take every key >= lo. Otherwise take keys > lo, plus the
+    // first `need` keys equal to lo in block order.
+    unsigned floor=whole?lo:lo+1;
+#pragma unroll
+    for(int i=0;i<W;i++) {
+        unsigned long long g=__ballot(key[i]>=floor);
+        unsigned long long e=__ballot(!whole && key[i]==lo);
+        if((t&63)<2) {
+            int j=i*32+(t>>6)*2+(t&1);
+            bits[0][j]=(t&1)?unsigned(g>>32):unsigned(g);
+            bits[1][j]=(t&1)?unsigned(e>>32):unsigned(e);
+        }
+    }
+    __syncthreads();
+    unsigned m=0,e=0;
+    if(t<W*32) { m=bits[0][t]; e=bits[1][t]; }
+    if(!whole) {
+        int c=__popc(e);
+        int before=scan(c,sums)-c;
+        int keep=min(c,max(0,need-before));
+        if(!keep) e=0;
+        else for(int k=c;k>keep;k--) e&=~(0x80000000u>>__clz(e));
+        m|=e;
+    }
+    int c=__popc(m);
+    int off=scan(c,sums)-c;
+    for(;m;m&=m-1) ids[r*Top+off++]=32*t+__ffs(m)-1;
+}
+
+void resident(const unsigned* scores,int stride,int pos,int n,int* out,hipStream_t stream) {
+    if(stride>Resident) throw std::runtime_error("too many blocks");
+    if(stride<=4096) select_resident<4><<<n,1024,0,stream>>>(scores,stride,pos,out);
+    else if(stride<=8192) select_resident<8><<<n,1024,0,stream>>>(scores,stride,pos,out);
+    else if(stride<=16384) select_resident<16><<<n,1024,0,stream>>>(scores,stride,pos,out);
+    else select_resident<32><<<n,1024,0,stream>>>(scores,stride,pos,out);
 }
 
 // 32 lanes own one cell, eight contiguous K channels/lane. Exchange the
@@ -481,14 +584,14 @@ void qsa(Run r,Weights w,void* state,int capacity,const float* x,float* y) {
         auto* scores=scratch.take<unsigned>(size_t(n)*stride);
         if(n<4) score<1><<<dim3((stride+15)/16,n),256,0,stream>>>(st.pooled,idx,r.pos,n,stride,scores);
         else score<4><<<dim3((stride+15)/16,(n+3)/4),256,0,stream>>>(st.pooled,idx,r.pos,n,stride,scores);
-        Screen* ws=nullptr;
-        if(stride>Tile) {
-            ws=scratch.take<Screen>(n);
+        if(stride<=Resident) resident(scores,stride,r.pos,n,ids,stream);
+        else {
+            auto* ws=scratch.take<Screen>(n);
             dim3 grid((stride+Tile-1)/Tile,n);
             histogram<<<grid,256,0,stream>>>(scores,stride,r.pos,ws);
             screen<<<grid,256,0,stream>>>(scores,stride,r.pos,ws);
+            select_blocks<<<n,1024,0,stream>>>(scores,stride,r.pos,ws,ids);
         }
-        select_blocks<<<n,1024,0,stream>>>(scores,stride,r.pos,ws,ids);
         check(hipGetLastError());
     }
     float* gated=r.tmp.take(n*Q*D);

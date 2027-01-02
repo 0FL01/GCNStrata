@@ -213,7 +213,7 @@ void block(Run r, Weights w, int layer, float* hc, void* state, int capacity, Ba
         Mat router=w.mat("gate.weight");
         if(r.n>1 && (r.n<=6 || r.n>8)) router_fast(tmp,router,x,logits);
         else linear(tmp,router,x,logits);
-        select_routes_dpp<false><<<n,64,0,r.stream>>>(logits,ids,scores);
+        select_routes<<<n,64,0,r.stream>>>(logits,ids,scores);
     }
     r.mark(Marks::Routing);
     routed(r,gu,down,x,ids,scores,expert);

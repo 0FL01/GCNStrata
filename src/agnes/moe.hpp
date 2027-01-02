@@ -20,6 +20,3 @@ struct Bank {
 // x [n,2560], routes & scores [n,10], output [n,2560] routed only.
 void routed(Run r, Bank gu, Bank down, const float* x, const int* routes, const float* scores, float* out);
 }
-namespace agnes {
-void routed_probe(Run,Bank,Bank,const float*,const int*,const float*,float*,int);
-}

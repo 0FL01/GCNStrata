@@ -26,112 +26,74 @@ template<class T> struct Buffer {
     }
 };
 
-// Rows up to 32K blocks stay in VGPRs; HBM is read once. Histogram copies are
-// bank-aligned, so equal digits never add LDS conflicts.
-constexpr int Resident=32*1024;
-struct Cut { unsigned lo; int width,need,whole; };
-
-template<int W>
-__global__ void __launch_bounds__(1024) select_resident(const unsigned* all,int stride,
-                                                       int pos,int* ids) {
-    __shared__ int hist[256*32],sums[16];
-    __shared__ unsigned bits[2][W*32];
-    __shared__ Cut cut;
-    int t=threadIdx.x,r=blockIdx.x,n=(pos+r+1)/4,lane=t&31;
-    if(n<=Top) return;
-    const unsigned* row=all+size_t(r)*stride;
-    unsigned key[W];
-#pragma unroll
-    for(int i=0;i<W;i++) {
-        int b=i*1024+t;
-        unsigned v=row[min(b,n-1)];
-        key[i]=b<n?v:0u;
-    }
-
-    unsigned lo=0;
-    int width=31,need=Top,whole=0;
-#pragma unroll 1
-    for(int pass=0;;pass++) {
-#pragma unroll
-        for(int i=0;i<8;i++) hist[i*1024+t]=0;
-        __syncthreads();
-        int shift=max(width-8,0);
-        if(pass==0) {
-#pragma unroll
-            for(int i=0;i<W;i++) {
-                // Do not hoist all 32 histogram offsets into live ranges
-                // spanning the refinement loop: the 1024-lane limit is 64 VGPR.
-                unsigned x=key[i];
-                asm volatile("" : "+v"(x));
-                atomicAdd(&hist[digit(x)*32+lane],1);
-            }
-        } else {
-#pragma unroll
-            for(int i=0;i<W;i++) {
-                unsigned x=key[i]-lo;           // wraps high below lo
-                if(!(x>>width)) atomicAdd(&hist[int(x>>shift)*32+lane],1);
-            }
+// Probe packed K/V and pooled YaRN index keys at the end of real windows.
+// Compare a partial first block, a ring wrap and single vs batched appends.
+void preparation(int pos,int n) {
+    const int end=pos+n, first=pos/4, count=end/4-first;
+    if(count<=0 || end>128000) throw std::invalid_argument("test window");
+    std::mt19937 rnd(906);
+    std::vector<float> q(n*Q*2*D),ik(n*IX),k(n*KV*D),v(k.size()),w(2*D+2*I),raw(Ring*I);
+    for(auto* a:{&q,&ik,&k,&v,&w,&raw}) for(float& x:*a) x=(int(rnd()%4097)-2048)/1024.f;
+    for(float& x:w) x*=.2f;
+    std::fill_n(v.data(),64,0.f); // zero-scale plane
+    Buffer<float> dq(q.size()),di(ik.size()),dk(k.size()),dv(v.size()),dw(w.size()),dr(raw.size()),dp(end/4*I);
+    Buffer<Row> kv(end);
+    State st{dr.p,kv.p,dp.p};
+    Norms norms{dw.p,dw.p+D,dw.p+2*D,dw.p+2*D+I};
+    dk.upload(k); dv.upload(v); dw.upload(w);
+    auto run=[&](int tile) {
+        dq.upload(q); di.upload(ik); dr.upload(raw);
+        for(int i=0;i<n;i+=tile) {
+            int m=std::min(n-i,tile);
+            prepare<<<dim3(Q+KV+IQ+1,m),64>>>(st,pos+i,dq.p+i*Q*2*D,dk.p+i*KV*D,dv.p+i*KV*D,di.p+i*IX,norms);
+            publish<<<std::min(Ring,m),I>>>(dr.p,di.p+i*IX,pos+i,m);
+            check(hipGetLastError());
         }
-        __syncthreads();
-        int d=255-(t&255),count=0;
-        if(t<256) {
-            // Rotate copies so 64 different bins do not read one bank.
-#pragma unroll 4
-            for(int c=0;c<32;c++) count+=hist[d*32+((c+t)&31)];
+        std::vector<Row> rows(n);
+        std::vector<float> pooled(count*I);
+        check(hipMemcpy(rows.data(),kv.p+pos,n*sizeof(Row),hipMemcpyDeviceToHost));
+        check(hipMemcpy(pooled.data(),dp.p+first*I,count*I*4,hipMemcpyDeviceToHost));
+        return std::pair{rows,pooled};
+    };
+    auto [rows,pooled]=run(1);
+    auto [batch,other]=run(n);
+    if(pooled!=other || std::memcmp(rows.data(),batch.data(),n*sizeof(Row)))
+        throw std::runtime_error("QSA publish split");
+    // Independent FP64 definition; device frequency and phase are FP32.
+    auto norm=[&](double* a,const float* gamma,int width,int at) {
+        double ss=0;
+        for(int i=0;i<width;i++) ss+=a[i]*a[i];
+        for(int i=0;i<width;i++) a[i]=a[i]*(1.+gamma[i])/std::sqrt(ss/width+1.e-6);
+        for(int j=0;j<32;j++) {
+            double ramp=std::clamp((j-14)/8.,0.,1.);
+            double phi=at*std::pow(1.e7,-j/32.)*(1.-.75*ramp);
+            double a0=a[j],a1=a[j+32],scale=1.+.1*std::log(4.);
+            a[j]=(a0*std::cos(phi)-a1*std::sin(phi))*scale;
+            a[j+32]=(a1*std::cos(phi)+a0*std::sin(phi))*scale;
         }
-        int inc=scan(count,sums);
-        if(inc>=need && inc-count<need) {       // exactly one lane
-            bool full=inc==need;
-            bool edge=pass==0 && !full && (d==0 || d==255);
-            if(edge) {
-                cut.lo=0; cut.width=31; cut.need=Top;
-            } else {
-                cut.lo=pass?lo+(unsigned(d)<<shift):unsigned((121<<4)+d)<<19;
-                cut.width=pass?shift:19;
-                cut.need=need-(inc-count);
-            }
-            cut.whole=full;
-        }
-        __syncthreads();
-        lo=cut.lo; width=cut.width; need=cut.need; whole=cut.whole;
-        if(whole || width==0) break;            // group-uniform
-    }
-
-    // whole: take every key >= lo. Otherwise take keys > lo, plus the
-    // first `need` keys equal to lo in block order.
-    unsigned floor=whole?lo:lo+1;
-#pragma unroll
-    for(int i=0;i<W;i++) {
-        unsigned long long g=__ballot(key[i]>=floor);
-        unsigned long long e=__ballot(!whole && key[i]==lo);
-        if((t&63)<2) {
-            int j=i*32+(t>>6)*2+(t&1);
-            bits[0][j]=(t&1)?unsigned(g>>32):unsigned(g);
-            bits[1][j]=(t&1)?unsigned(e>>32):unsigned(e);
+    };
+    double err[3]={},den[3]={};
+    auto add=[&](int j,double x,double ref){ err[j]+=(x-ref)*(x-ref); den[j]+=ref*ref; };
+    for(int i=0;i<n*KV;i++) {
+        double a[D];
+        std::copy_n(k.data()+i*D,D,a);
+        norm(a,w.data()+D,D,pos+i/KV);
+        Head *key=&rows[i/KV].k[i%KV], *val=&rows[i/KV].v[i%KV];
+        for(int j=0;j<D;j++) {
+            add(0,key->code[j]*key->scale[j/64],a[j]);
+            add(1,val->code[j]*val->scale[j/64],v[i*D+j]);
         }
     }
-    __syncthreads();
-    unsigned m=0,e=0;
-    if(t<W*32) { m=bits[0][t]; e=bits[1][t]; }
-    if(!whole) {
-        int c=__popc(e);
-        int before=scan(c,sums)-c;
-        int keep=min(c,max(0,need-before));
-        if(!keep) e=0;
-        else for(int k=c;k>keep;k--) e&=~(0x80000000u>>__clz(e));
-        m|=e;
+    for(int i=0;i<count;i++) {
+        double a[I]={}; int start=4*(first+i);
+        for(int t=start;t<start+4;t++) for(int j=0;j<I;j++)
+            a[j]+=.25*(t<pos?raw[(t%Ring)*I+j]:ik[(t-pos)*IX+IQ*I+j]);
+        norm(a,w.data()+2*D+I,I,start);
+        for(int j=0;j<I;j++) add(2,pooled[i*I+j],a[j]);
     }
-    int c=__popc(m);
-    int off=scan(c,sums)-c;
-    for(;m;m&=m-1) ids[r*Top+off++]=32*t+__ffs(m)-1;
-}
-
-void resident(const unsigned* scores,int stride,int pos,int n,int* out) {
-    if(stride>Resident) throw std::runtime_error("too many blocks");
-    if(stride<=4096) select_resident<4><<<n,1024>>>(scores,stride,pos,out);
-    else if(stride<=8192) select_resident<8><<<n,1024>>>(scores,stride,pos,out);
-    else if(stride<=16384) select_resident<16><<<n,1024>>>(scores,stride,pos,out);
-    else select_resident<32><<<n,1024>>>(scores,stride,pos,out);
+    for(int i=0;i<3;i++) err[i]=std::sqrt(err[i]/den[i]);
+    std::printf("QSA prepare end=%d n=%d relative L2 k=%.7g v=%.7g pool=%.7g\n",end,n,err[0],err[1],err[2]);
+    if(!(err[0]<.012 && err[1]<.006 && err[2]<.004)) throw std::runtime_error("QSA preparation");
 }
 
 void selection(int blocks) {
@@ -168,7 +130,7 @@ void selection(int blocks) {
     check(hipGetLastError()); out.read(ids);
     std::vector<int> candidate(n*Top);
     check(hipMemset(out.p,0xa5,candidate.size()*4));
-    resident(bits,blocks,pos,n,out.p);
+    resident(bits,blocks,pos,n,out.p,nullptr);
     check(hipGetLastError()); out.read(candidate);
     for(int r=0;r<n;r++) {
         int visible=(pos+r+1)/4;
@@ -339,77 +301,6 @@ void attention(int pos) {
     }
 }
 
-// Use visible scores from fresh index keys, not uniform random integers.
-// Time phases separately and verify all top-512 rows, including partial tails.
-void index_bench() {
-    hipEvent_t start,stop;
-    check(hipEventCreate(&start)); check(hipEventCreate(&stop));
-    std::mt19937 gen(1906);
-    for(int end:{8192,16513,65536,127999}) for(int n:{1,8,256}) {
-        const int pos=end-n, stride=end/4;
-        std::normal_distribution<float> dist(0.f,1.f);
-        std::vector<float> q(n*IX),k(stride*I);
-        for(auto* values:{&q,&k}) for(float& x:*values) x=dist(gen);
-        Buffer<float> query(q.size()),keys(k.size()); query.upload(q); keys.upload(k);
-        std::vector<unsigned> a(n*stride),b(a.size());
-        std::vector<int> sorted(n*Top),expected(n*Top);
-        Buffer<unsigned> scores(a.size());
-        Buffer<int> ids(sorted.size());
-        Buffer<Screen> ws(n);
-        auto launch=[&](int phase) {
-            if(phase==3) return resident(scores.p,stride,pos,n,ids.p);
-            if(phase<2) {
-                dim3 grid((stride+15)/16,n<4?n:(n+3)/4);
-                if(n<4) {
-                    if(!phase) score<1><<<grid,256>>>(keys.p,query.p,pos,n,stride,scores.p);
-                    else score<1,true><<<grid,256>>>(keys.p,query.p,pos,n,stride,scores.p);
-                } else {
-                    if(!phase) score<4><<<grid,256>>>(keys.p,query.p,pos,n,stride,scores.p);
-                    else score<4,true><<<grid,256>>>(keys.p,query.p,pos,n,stride,scores.p);
-                }
-            } else {
-                if(stride>Tile) {
-                    dim3 grid((stride+Tile-1)/Tile,n);
-                    histogram<<<grid,256>>>(scores.p,stride,pos,ws.p);
-                    screen<<<grid,256>>>(scores.p,stride,pos,ws.p);
-                }
-                select_blocks<<<n,1024>>>(scores.p,stride,pos,stride>Tile?ws.p:nullptr,ids.p);
-            }
-        };
-        for(int mode=0;mode<2;mode++) {
-            check(hipMemset(scores.p,0xa5,a.size()*4));
-            launch(mode); check(hipGetLastError()); scores.read(mode?b:a);
-        }
-        if(a!=b) throw std::runtime_error("QSA index score parity");
-        launch(2); check(hipGetLastError()); ids.read(expected);
-        for(int r=0;r<n;r++) {
-            std::vector<int> order((pos+r+1)/4);
-            std::iota(order.begin(),order.end(),0);
-            std::partial_sort(order.begin(),order.begin()+Top,order.end(),[&](int i,int j){
-                auto x=a[r*stride+i],y=a[r*stride+j]; return x==y?i<j:x>y;
-            });
-            std::sort(order.begin(),order.begin()+Top);
-            if(!std::equal(order.begin(),order.begin()+Top,expected.begin()+r*Top))
-                throw std::runtime_error("index benchmark CPU top512");
-        }
-        launch(3); check(hipGetLastError()); ids.read(sorted);
-        if(sorted!=expected) throw std::runtime_error("QSA resident parity");
-        const int phases=4, runs=n==1?50:n==8?20:3;
-        std::vector<float> us[phases];
-        for(int i=0;i<9;i++) for(int j=0;j<phases;j++) {
-            int mode=(i+j)%phases;
-            launch(mode); check(hipEventRecord(start));
-            for(int r=0;r<runs;r++) launch(mode);
-            check(hipEventRecord(stop)); check(hipGetLastError()); check(hipEventSynchronize(stop));
-            float ms; check(hipEventElapsedTime(&ms,start,stop)); us[mode].push_back(ms*1000/runs);
-        }
-        std::printf("PASS index end=%d n=%d medians_us",end,n);
-        for(auto& x:us) { std::sort(x.begin(),x.end()); std::printf(" %.3f",x[4]); }
-        std::puts("");
-    }
-    check(hipEventDestroy(start)); check(hipEventDestroy(stop));
-}
-
 // Time attend alone, but verify both the chunk outputs and the gated merge.
 void benchmark() {
     constexpr int end=127999,chunks=33;
@@ -478,9 +369,10 @@ void benchmark() {
 } // namespace agnes
 
 int main(int argc,char** argv) {
-    if(argc==2 && !std::strcmp(argv[1],"--index")) { agnes::index_bench(); return 0; }
     if(argc==2 && !std::strcmp(argv[1],"--bench")) { agnes::benchmark(); return 0; }
     if(argc!=1) { std::fprintf(stderr,"usage: qsa_test [--bench]\n"); return 2; }
+    agnes::preparation(2045,8);
+    agnes::preparation(127743,256);
     agnes::scoring();
     for(int b:{513,1023,1024,1025,4095,4096,4097,8192,8193,16384,16385,31999,32000}) agnes::selection(b);
     for(int pos:{0,60,2046,2128}) agnes::attention(pos);

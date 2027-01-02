@@ -8,9 +8,6 @@ export HSA_SCRATCH_SINGLE_LIMIT=8388608
 ulimit -c 0
 for name in router linear sample qsa draft moe; do
   args=()
-  if [[ $name == qsa ]]; then
-    "$root/native/agnes-qsa" --index >> "$log" 2>&1
-  fi
   if [[ $name == moe ]]; then
     "$root/native/agnes-moe" --mixed >> "$log" 2>&1
     args=(--bench)
