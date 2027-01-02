@@ -6,14 +6,14 @@ import argparse
 import json
 from pathlib import Path
 import os
+import random
 import subprocess
 import sys
 import time
-import numpy as np
 
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT))
-from serve.agnes.chat import Chat
+from serve.agnes.chat import Chat, Output
 
 
 MAX=128000
@@ -24,9 +24,49 @@ def require(test,msg):
     if not test: raise RuntimeError(msg)
 
 
+def question(keys):
+    return ('Look up the crate labels for these three depots: '+', '.join(keys)+'. '
+            'Return only a JSON object mapping each requested depot number (as a string) to its exact label. '
+            'Do not include units, markdown, or extra fields.')
+
+
+def inventory(chat):
+    rng=random.Random(13790)
+    record=lambda key,label:f'Depot {key}, crate label: {label}. Status: verified.\n'
+    values=set()
+    def label():
+        while True:
+            value=''.join(rng.choices('ABCDEFGHJKLMNPRSTUVWXYZ',k=5))+str(rng.randint(100,999))
+            if value not in values:
+                values.add(value)
+                return value
+    keys=rng.sample(range(10000,99999),8000)
+    rows=[record(key,label()) for key in keys]
+    text=''.join(rows)
+    n=len(chat.tok.encode(text,add_special_tokens=False).ids)
+    count=round(len(rows)*114000/n)
+    require(count<len(rows),'short inventory')
+    requests=[[count*i//100 for i in arm] for arm in [[4,48,93],[14,55,80]]]
+    truth=[{str(keys[i]):rows[i].split('label: ')[1].split('.')[0] for i in arm} for arm in requests]
+    prefix='The inventory is authoritative. Each depot occurs exactly once.\n'
+    msg=dict(role='user',content=prefix+''.join(rows[:count])+'\n'+question(list(truth[0])))
+    ids=chat.prepare(dict(messages=[msg],reasoning_effort='xhigh',seed=906,max_tokens=8192),MAX,7).ids
+    require(110000<len(ids)<116000,'retrieval budget')
+    positions=[]
+    for arm in requests:
+        starts=[]
+        for i in arm:
+            needle=chat.tok.encode(rows[i],add_special_tokens=False).ids[:-1]
+            j=next(j for j,t in enumerate(ids) if t==needle[0] and ids[j:j+len(needle)]==needle)
+            starts.append(j)
+        positions.append(starts)
+    return [msg],truth,positions
+
+
 class Native:
     def __init__(self,a):
         self.out=a.out
+        self.batch=a.batch
         self.chat=Chat(a.weights)
         self.log=self.out.with_suffix('.log').open('x')
         self.p=subprocess.Popen([a.engine,'--weights',a.weights,'--ctx','500000','--draft','7',
@@ -85,7 +125,6 @@ class Native:
         elapsed=time.perf_counter()-tic
         count,acc,attempt=map(int,row[1:4]); pp,decode=map(float,row[4:])
         require(0<count==len(result)<=n and fresh+reuse==len(ids) and 0<=acc<=attempt,'native accounting')
-        self.efficiency=acc,attempt
         self.record(request=name,prompt=len(ids),cache=reuse,fresh=fresh,generated=count,seed=seed,
                     draft=draft,**s,**self.chat.neutral,accepted=acc,offered=attempt,
                     acceptance=acc/attempt if attempt else None,pp_s=pp,tg_s=decode,
@@ -101,6 +140,7 @@ class Native:
         self.record(match=name,ids=len(ref))
 
     def logits(self,reference):
+        import numpy as np
         meta=json.loads((reference/'oracle.json').read_text())
         native=self.out.with_suffix('.f32')
         with native.open('xb') as f:
@@ -120,7 +160,18 @@ class Native:
         def logprob(z):
             z=z.astype('f8')-float(z.max())
             return z-np.log(np.exp(z).sum())
-        keys=['KL','top1','NLL_reference','NLL_native','delta_NLL']
+        def nucleus(logp):
+            # Effective OpenCode law: top-k then top-p with temperature 1.
+            # Do not let the 231 vocabulary padding rows become candidates.
+            scores=-logp[:248089]
+            cut=np.partition(scores,19)[19]
+            indices=np.flatnonzero(scores<=cut)
+            ids=indices[np.argsort(scores[indices],kind='stable')[:20]]
+            prob=np.exp(logp[ids]-logp[ids[0]])
+            cdf=prob.cumsum()
+            n=1+int(np.searchsorted(cdf,float(np.float32(.95))*cdf[-1]))
+            return dict(zip(ids,prob[:n]/cdf[n-1]))
+        keys=['KL','top1','NLL_reference','NLL_native','delta_NLL','sampling_tv']
         stats=[]
         for case in meta['sequences']:
             if not case['positions']: continue
@@ -128,7 +179,9 @@ class Native:
             for p in case['positions']:
                 i=len(stats); y=case['ids'][p+1]
                 a,b=logprob(ref[i]),logprob(test[i])
-                stats.append([np.sum(np.exp(a)*(a-b)),a.argmax()==b.argmax(),-a[y],-b[y],a[y]-b[y]])
+                left,right=nucleus(a),nucleus(b)
+                tv=1.-sum(min(x,right.get(k,0.)) for k,x in left.items())
+                stats.append([np.sum(np.exp(a)*(a-b)),a.argmax()==b.argmax(),-a[y],-b[y],a[y]-b[y],max(0.,tv)])
             self.record(category=case['category'],case=case.get('name'),rows=len(stats)-first,**dict(zip(keys,np.mean(stats[first:],axis=0))))
         require(len(stats)==len(ref),'reference row count')
         self.record(category='all',rows=len(stats),KL_median=float(np.median(np.asarray(stats)[:,0])),
@@ -148,79 +201,8 @@ class Native:
             require(a[:3]==['PROFILE',str(block),str(w)] and len(a)==9,'profile')
             self.record(block=block,rows=w,phase_us=dict(zip(fields,map(float,a[3:]))))
 
-    def variants(self):
-        self.send('OPTIONS',256,0,0,0,0)
-        require(self.read()==['OPTIONS'],'variants control')
-        prompt=self.prompt('How would you implement a robust async test runner with dependency tracking and deterministic result order? Give Python code.')
-        baseline,_=self.generate('control',prompt,0,160)
-        for shift,reg,shared in [(0,0,0),(0,5,0),(-1,0,0),(1,0,0),(0,1,0),(0,2,0),(0,3,0),(0,0,1)]:
-            self.send('OPTIONS',256,shift,reg,shared,0)
-            require(self.read()==['OPTIONS'],'options')
-            name=f'tap{shift:+d}/reg{reg}/shared{shared}'
-            result,_=self.generate(name,prompt,7,160)
-            self.compare(baseline,result,name)
-        for split in (2,4):
-            self.send('OPTIONS',256,0,0,0,split)
-            require(self.read()==['OPTIONS'],'options')
-            result,_=self.generate(f'pair{split}',prompt,7,160)
-            self.compare(baseline,result,f'pair{split}')
-        self.send('OPTIONS',256,0,0,0,0)
-        require(self.read()==['OPTIONS'],'options')
-
-    def waves(self):
-        self.send('OPTIONS',256,0,0,0,0)
-        require(self.read()==['OPTIONS'],'waves control')
-        ids=self.prompt('How would you implement a robust async test runner with dependency tracking and deterministic result order? Give Python code.')
-        baseline,_=self.generate('control',ids,0,160)
-        for k,cut in [(7,4),(7,5),(7,6),(7,7),(3,6),(3,7),(5,7)]:
-            self.send('OPTIONS',256,0,0,0,cut)
-            require(self.read()==['OPTIONS'],'options')
-            name=f'wave{cut-4}/k{k}' if cut>4 else f'pair{cut}'
-            result,_=self.generate(name,ids,k,160)
-            self.compare(baseline,result,name)
-
-    def coupled(self):
-        prompt=self.prompt('Explain how to implement a cancellable hierarchical timer wheel. Show executable Python, tests and complexity. Discuss races around reset and cancellation.')
-        ids=self.chat.tok.encode((ROOT/'tools/agentops/harness.py').read_text(),add_special_tokens=False).ids[:4096-len(prompt)]+prompt
-        for seed in [8539,20270103]:
-            for shared in (0,1,2):
-                self.send('OPTIONS',256,0,0,shared,7)
-                require(self.read()==['OPTIONS'],'options')
-                if shared!=1:
-                    ref,_=self.generate('race/ar' if shared else 'cdf/ar',ids,0,320,seed=seed)
-                for k in (3,7):
-                    label=['greedy','cdf','race'][shared]
-                    seq,_=self.generate(label,ids,k,320,seed=seed)
-                    self.compare(ref,seq,label)
-
-    def prefill(self):
-        prompt=self.prompt('Explain how to implement a cancellable hierarchical timer wheel. Show executable Python, tests and complexity. Discuss races around reset and cancellation.')
-        body=self.chat.tok.encode((ROOT/'tools/agentops/harness.py').read_text(),add_special_tokens=False).ids
-        for length,tiles in [(96,[256,48,32,16,-32,-16]),(len(prompt),[256,128,96,80,64,48,32,-64,-48,-32]),
-                             (1024,[256,128,96,80,64,-256,-128,-80]),(4096,[256,224,192,128,80,-128,-192,-256])]:
-            ids=(body+prompt)[-length:]
-            ref=None
-            for tile in tiles:
-                self.send('OPTIONS',tile,0,0,0,7)
-                require(self.read()==['OPTIONS'],'options')
-                label=f'pp{length}/tile{tile}'
-                seq,_=self.generate(label,ids,7,5)
-                if ref is None: ref=seq
-                else: self.compare(ref,seq,label)
-
-    def fan(self):
-        ids=self.prompt('Explain how to implement a cancellable hierarchical timer wheel. Show executable Python, tests and complexity. Discuss races around reset and cancellation.')
-        ref=None
-        for mode in [0,6,7,7,6,0]:
-            self.send('OPTIONS',256,0,mode,0,7)
-            require(self.read()==['OPTIONS'],'options')
-            label='fan'+str(mode)
-            seq,_=self.generate(label,ids,0,96)
-            if ref is None: ref=seq
-            else: self.compare(ref,seq,label)
-            self.profile_one(1)
-
     def sparse(self):
+        import numpy as np
         # Cross the first top-512 eviction and the first multi-tile
         # histogram. Require bitwise vocabulary parity, not merely argmax.
         text=self.chat.tok.encode((ROOT/'tools/agentops/harness.py').read_text(),add_special_tokens=False).ids
@@ -230,8 +212,8 @@ class Native:
             rows=[pivot+i for i in (-5,-1,0,2,3,7,10)]+[length-1]
             ref=None
             for tile in cuts:
-                self.send('OPTIONS',tile,0,0,0,7)
-                require(self.read()==['OPTIONS'],'options')
+                self.send('TILE',tile)
+                require(self.read()==['TILE'],'tile')
                 self.send('L',len(ids),len(rows),*ids,*rows)
                 require(self.read()==['L',str(len(rows))],'sparse rows')
                 result=self.p.stdout.read(4*V*len(rows))
@@ -241,45 +223,13 @@ class Native:
                 else: require(ref==result,'sparse width-dependent logits')
             self.record(sparse_logits=length,positions=rows,tiles=cuts,exact=True)
 
-    def kernels(self):
-        ids=self.prompt('Explain how to implement a cancellable hierarchical timer wheel. Show executable Python, tests and complexity. Discuss races around reset and cancellation.')
-        ref=None
-        for mode in [7,8,9,10,10,9,8,7]:
-            self.send('OPTIONS',256,0,mode,0,7)
-            require(self.read()==['OPTIONS'],'options')
-            label='kernels'+str(mode)
-            seq,_=self.generate(label,ids,0,96)
-            if ref is None: ref=seq
-            else: self.compare(ref,seq,label)
-            self.profile_one(1)
-        for mode in (7,11,11,7):
-            self.send('OPTIONS',256,0,mode,0,7)
-            require(self.read()==['OPTIONS'],'options')
-            label='selector' if mode==7 else 'unary'
-            seq,_=self.generate(label,ids,7,96)
-            self.compare(ref,seq,label)
-
-    def handoff(self):
-        prompt=self.prompt('Explain how to implement a cancellable hierarchical timer wheel. Show executable Python, tests and complexity. Discuss races around reset and cancellation.')
-        body=self.chat.tok.encode((ROOT/'tools/agentops/harness.py').read_text(),add_special_tokens=False).ids
-        for length,seed in [(4096,8539),(8192,20270103)]:
-            ids=(body*10)[:length-len(prompt)]+prompt
-            require(len(ids)==length,'handoff prompt')
-            ref=None
-            stats={}
-            for k,cut in [(0,7),(7,7),(7,10),(7,10),(7,7),(1,7),(1,10),(3,10),(5,10)]:
-                self.send('OPTIONS',256,0,10,0,cut)
-                require(self.read()==['OPTIONS'],'options')
-                label=f'drain{cut}/k{k}'
-                seq,_=self.generate(label,ids,k,256,seed=seed)
-                if ref is None: ref=seq
-                else: self.compare(ref,seq,label)
-                require(stats.setdefault(k,self.efficiency)==self.efficiency,'handoff acceptance drift')
+        self.send('TILE',self.batch)
+        require(self.read()==['TILE'],'restore tile')
 
     def check(self):
         self.send("PROOF")
         require(self.read()==["PROOF","9"],"committed state comparison")
-        self.record(rollback_prefixes=9,logit_widths=8,cuts=[0,4,7,10])
+        self.record(rollback_prefixes=9,logit_widths=8,schedules=['grouped','handoff'])
         ids=self.prompt('Explain how to merge two sorted, possibly infinite Python generators. Include a working example and discuss ties.')
         ar,_=self.generate('short/ar',ids,0,96)
         for d in (7,3,1,5):
@@ -299,17 +249,31 @@ class Native:
         again,_=self.generate('recovery',ids,7,len(ar))
         self.compare(ar,again,'cancel/recovery')
 
-    def attention(self):
-        prompt=self.prompt('Explain the invariants for a concurrent bounded work queue. How do you handle cancellation?')
-        body=self.chat.tok.encode((ROOT/'tools/agentops/harness.py').read_text(),add_special_tokens=False).ids
-        ids=(body*10)[:4096-len(prompt)]+prompt
-        ref=None
-        for mode in [0,4,4,0]:
-            self.send('OPTIONS',256,0,mode,0,0)
-            require(self.read()==['OPTIONS'],'options')
-            seq,_=self.generate(f'QSA{6 if mode else 12}',ids,5,96)
-            if ref is None: ref=seq
-            else: self.compare(ref,seq,'QSA6/12')
+    def retrieve(self,draft):
+        # A functional sparse-attention check, distinct from the fixed-length
+        # latency workload. Three labels at well-separated token positions,
+        # an unchanged prefix, and a second turn querying *different* rows.
+        messages,expected,positions=inventory(self.chat)
+        self.reset()
+        for turn,truth in enumerate(expected):
+            keys=list(truth)
+            if turn:
+                messages.append(dict(role='user',content=question(keys)))
+            prompt=self.chat.prepare(dict(messages=messages,reasoning_effort='xhigh',
+                                          max_tokens=8192,seed=906+turn),MAX,draft)
+            limit=min(8192,MAX-len(prompt.ids))
+            result,reuse=self.generate('retrieve/'+str(turn),prompt.ids,draft,limit,seed=906+turn)
+            out=Output(self.chat.tok,prompt)
+            pieces=[delta for token in result for delta in out.feed(token)]+list(out.finish())
+            content=''.join(d.get('content','') for d in pieces)
+            reasoning=''.join(d.get('reasoning_content','') for d in pieces)
+            messages.append(dict(role='assistant',content=content,reasoning_content=reasoning))
+            try: answer=json.loads(content.strip())
+            except (RecursionError,ValueError): answer=None
+            self.record(retrieval=turn,positions=positions[turn],matched=sum(v in content for v in truth.values()),
+                        strict=out.done and answer==truth,reused=reuse,reasoning=out.reasoning_tokens,
+                        rows=len(prompt.ids),completion=len(result))
+            if turn==0 and (not out.done or len(prompt.ids)+len(result)+9000>MAX): break
 
     def length(self,count,n,drafts):
         # Same forced input, seed and output limit on both sides. No thinking
@@ -341,19 +305,9 @@ def main():
     p.add_argument('--out',type=Path,required=True)
     p.add_argument('--reference',type=Path)
     p.add_argument('--batch',type=int,default=256)
+    p.add_argument('--retrieve',action='store_true')
     p.add_argument('--sparse',action='store_true')
-    p.add_argument('--handoff',action='store_true')
-    p.add_argument('--kernels',action='store_true')
-    p.add_argument('--fan',action='store_true')
-    p.add_argument('--mode',type=int,choices=range(12),default=0)
-    p.add_argument('--prefill',action='store_true')
-    p.add_argument('--coupled',action='store_true')
-    p.add_argument('--shared',type=int,choices=range(3),default=0)
-    p.add_argument('--waves',action='store_true')
-    p.add_argument('--cut',type=int,choices=range(11))
-    p.add_argument('--attention',action='store_true')
     p.add_argument('--profile',action='store_true')
-    p.add_argument('--variants',action='store_true')
     p.add_argument('--check',action='store_true')
     p.add_argument('--length',type=int,nargs='+',default=[])
     p.add_argument('--drafts',type=int,nargs='+',default=[0,7])
@@ -364,20 +318,10 @@ def main():
     try:
         if a.reference: job.logits(a.reference)
         if a.sparse: job.sparse()
-        if a.handoff: job.handoff()
-        if a.kernels: job.kernels()
-        if a.fan: job.fan()
-        if a.prefill: job.prefill()
-        if a.coupled: job.coupled()
-        if a.variants: job.variants()
-        if a.waves: job.waves()
-        if a.cut is not None:
-            job.send('OPTIONS',256,0,a.mode,a.shared,a.cut)
-            require(job.read()==['OPTIONS'],'options')
         if a.check: job.check()
         if a.profile: job.profile()
-        if a.attention: job.attention()
         for n in a.length: job.length(n,a.generate,a.drafts)
+        if a.retrieve: job.retrieve(a.drafts[-1])
     finally: job.close()
 
 if __name__=='__main__': main()

@@ -1,6 +1,7 @@
-// Pass --bench to also time all modes on 512 synthetic expert addresses.
+// Pass --bench to also time 512 synthetic expert addresses.
 // hipcc -O3 -std=c++17 --offload-arch=gfx906 src/agnes/moe.hip tools/agnes/moe_test.hip -o moe_test
 #include "../../src/agnes/moe.hpp"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -124,9 +125,8 @@ void oracle(const Fixture& gu, const Fixture& down, int gr, int dr, const float*
 
 int main(int argc, char** argv) {
     using namespace agnes;
-    const bool chains=argc==2 && !std::strcmp(argv[1],"--chain");
-    const bool mixed=chains || (argc==2 && !std::strcmp(argv[1],"--mixed"));
-    if(chains) setenv("AGNES_CHAIN","1",1);
+    const bool strips=argc==2 && !std::strcmp(argv[1],"--striped");
+    const bool mixed=strips || (argc==2 && !std::strcmp(argv[1],"--mixed"));
     Fixture gu(2*FF,H,mixed), down(H,FF,mixed);
     Array<float> x(MAX_BATCH*H), scores(MAX_BATCH*K), out(MAX_BATCH*H);
     Array<int> routes(MAX_BATCH*K);
@@ -149,24 +149,61 @@ int main(int argc, char** argv) {
                    routes.gpu+start*K,scores.gpu+start*K,out.gpu);
             check(hipMemcpy(dst,out.gpu,n*H*sizeof(float),hipMemcpyDeviceToHost));
         };
-        setenv("AGNES_MOE","postdot",1);
         for (int t = 0; t < MAX_BATCH; t += 8) run(t,8,ref.data()+t*H);
         oracle(gu,down,gr,dr,scores.data(),ref.data());
         for (int j = H; j < 2*H; ++j) if (ref[j] != 0) throw std::runtime_error("zero input");
         for (auto v : ref) if (!std::isfinite(v)) throw std::runtime_error("nonfinite output");
-        for (auto mode : {"postdot","register","sdot8"}) {
-            if(mixed && !std::strcmp(mode,"sdot8")) continue;
-            setenv("AGNES_MOE",mode,1);
-            for (int n : {1,2,3,4,5,6,7,8,9,95,96,127,255,256}) {
-                run(0,n,out.data());
-                if (std::memcmp(ref.data(),out.data(),n*H*sizeof(float)))
-                    throw std::runtime_error(std::string(mode)+" differs at n="+std::to_string(n));
-            }
+        for (int n : {1,2,3,4,5,6,7,8,9,95,96,127,255,256}) {
+            run(0,n,out.data());
+            if (std::memcmp(ref.data(),out.data(),n*H*sizeof(float)))
+                throw std::runtime_error("batch differs at n="+std::to_string(n));
         }
     }
     std::puts("routed oracle and batch parity passed");
-    const bool tiles=mixed || (argc==2 && !std::strcmp(argv[1],"--tiles"));
-    if (tiles || (argc == 2 && !std::strcmp(argv[1],"--bench"))) {
+    if(strips) {
+        gu.expand(); down.expand();
+        hipEvent_t begin,end;
+        check(hipEventCreate(&begin)); check(hipEventCreate(&end));
+        for(int dist=0;dist<3;dist++) {
+            for(int t=0;t<MAX_BATCH;t++) for(int i=0;i<K;i++) {
+                int e;
+                do {
+                    e=dist==1 && rng()%2? rng()%76:rng()%512;
+                } while(std::find(routes.begin()+t*K,routes.begin()+t*K+i,e)!=routes.begin()+t*K+i);
+                routes[t*K+i]=dist==2?7:e;
+            }
+            routes.upload();
+            for(int n:{96,97,128,192,255,256}) {
+                auto launch=[&](int plan) {
+                    routed_probe({nullptr,{tmp,bytes},0,n,false},gu.bank(512),down.bank(128),x.gpu,
+                                 routes.gpu,scores.gpu,out.gpu,plan);
+                };
+                launch(-1);
+                check(hipMemcpy(ref.data(),out.gpu,n*H*4,hipMemcpyDeviceToHost));
+                constexpr int modes[]={0,2,4};
+                for(int plan:modes) {
+                    launch(plan); check(hipMemcpy(out.data(),out.gpu,n*H*4,hipMemcpyDeviceToHost));
+                    if(std::memcmp(out.data(),ref.data(),n*H*4)) throw std::runtime_error("striped batch parity");
+                }
+                if(dist==2 || n==97 || n==255) continue;
+                std::vector<float> times[3];
+                for(int i=0;i<9;i++) for(int arm=0;arm<3;arm++) {
+                    int j=(arm+i)%3, plan=modes[j];
+                    launch(plan);
+                    check(hipEventRecord(begin));
+                    for(int trial=0;trial<5;trial++) launch(plan);
+                    check(hipEventRecord(end)); check(hipEventSynchronize(end));
+                    float ms; check(hipEventElapsedTime(&ms,begin,end));
+                    times[j].push_back(ms*200);
+                }
+                for(auto& row:times) std::sort(row.begin(),row.end());
+                std::printf("dist=%d n=%d base=%.3f s2=%.3f s4=%.3f us\n",dist,n,times[0][4],times[1][4],times[2][4]);
+            }
+        }
+        check(hipEventDestroy(begin)); check(hipEventDestroy(end));
+        std::puts("PASS striped, random, skew and repeated routes");
+    }
+    if (argc == 2 && !std::strcmp(argv[1],"--bench")) {
         // Repeat data, not addresses: exercise realistic HBM footprint and
         // random reuse. Times include transform, grouping and top-k mixing.
         gu.expand(); down.expand();
@@ -186,51 +223,20 @@ int main(int argc, char** argv) {
         x.upload(); routes.upload();
         hipEvent_t begin, end;
         check(hipEventCreate(&begin)); check(hipEventCreate(&end));
-        if(chains) {
-            setenv("AGNES_MOE","postdot",1);
-            auto dispatch=[&](int i){
-                routed({nullptr,{tmp,bytes},0,1,true},gu.bank(512),down.bank(128),x.gpu+H*i,
-                       routes.gpu+K*i,scores.gpu+K*i,out.gpu+H*i);
-            };
-            for(int trial=0;trial<8;trial++) {
-                if(trial%4==0 || trial%4==3) unsetenv("AGNES_CHAIN");
-                else setenv("AGNES_CHAIN","1",1);
-                check(hipEventRecord(begin));
-                for(int t=0;t<MAX_BATCH;++t) dispatch(t);
-                check(hipEventRecord(end)); check(hipEventSynchronize(end));
-                float ms; check(hipEventElapsedTime(&ms,begin,end));
-                check(hipMemcpy(out.data(),out.gpu,out.size()*4,hipMemcpyDeviceToHost));
-                if(!trial) std::copy(out.begin(),out.end(),ref.begin());
-                else if(std::memcmp(out.data(),ref.data(),out.size()*4)) throw std::runtime_error("chain differs");
-                std::printf("chain=%d mixed n=1 random=%d %.3f us/call\n",int(std::getenv("AGNES_CHAIN")!=nullptr),MAX_BATCH,ms*1000/MAX_BATCH);
-            }
-        }
         for (int n : {1,2,4,8,32,95,96,128,192,256}) {
-            if(chains) break;
-            if(tiles && n<32) continue;
             auto launch = [&] {
                 routed({nullptr,{tmp,bytes},0,n,n<=8},gu.bank(512),down.bank(128),x.gpu,
                        routes.gpu,scores.gpu,out.gpu);
             };
-            auto modes=tiles ? std::vector<const char*>{"1","2","4","4r","2r","2u","2ur","4u","4ur"} :
-                               std::vector<const char*>{"postdot","register","sdot8"};
-            if(tiles) setenv("AGNES_MOE","postdot",1);
-            for (auto mode : modes) {
-                setenv(tiles?"AGNES_TILE":"AGNES_MOE",mode,1);
-                for (int i = 0; i < 3; ++i) launch();
-                int iters = 8 + 128/n;
-                check(hipEventRecord(begin,nullptr));
-                for (int i = 0; i < iters; ++i) launch();
-                check(hipEventRecord(end,nullptr));
-                check(hipEventSynchronize(end));
-                float ms;
-                check(hipEventElapsedTime(&ms,begin,end));
-                std::printf("%s H512/H128 n=%d %.2f us/call\n",mode,n,ms*1000/iters);
-                size_t size = n*H*sizeof(float);
-                check(hipMemcpy(out.data(),out.gpu,size,hipMemcpyDeviceToHost));
-                if (mode==modes.front()) std::memcpy(ref.data(),out.data(),size);
-                else if (std::memcmp(ref.data(),out.data(),size)) throw std::runtime_error("benchmark mismatch");
-            }
+            for (int i = 0; i < 3; ++i) launch();
+            int iters = 8 + 128/n;
+            check(hipEventRecord(begin,nullptr));
+            for (int i = 0; i < iters; ++i) launch();
+            check(hipEventRecord(end,nullptr));
+            check(hipEventSynchronize(end));
+            float ms;
+            check(hipEventElapsedTime(&ms,begin,end));
+            std::printf("H512/H128 n=%d %.2f us/call\n",n,ms*1000/iters);
         }
         check(hipEventDestroy(begin)); check(hipEventDestroy(end));
     }

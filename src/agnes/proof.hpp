@@ -74,7 +74,7 @@ inline void Pipeline::proof() {
                     "AR/verification logits at width "+std::to_string(width)+" row "+std::to_string(i));
     }
     progress("AR and verification logits match");
-    for(int cut:{0,4,7,10}) for(int accepted=0;accepted<=8;accepted++) {
+    for(bool handoff:{false,true}) for(int accepted=0;accepted<=8;accepted++) {
         int prefix=start+accepted, end=prefix+2;
         reset();
         forward(ids,0,end,false); dev[head_gpu].sync();
@@ -84,7 +84,7 @@ inline void Pipeline::proof() {
         forward(ids,0,start,false); dev[head_gpu].sync();
         auto offered=ids;
         for(int j=prefix;j<start+8;j++) offered[j]+=400;
-        if(cut==10) {
+        if(handoff) {
             using Rows=Handoff<Cards>;
             Rows rows(3,[&](int g,const Rows::Row& r) {
                 auto p=packets[r.index%Cards].view(r.epoch,r.base+r.index);
@@ -99,26 +99,16 @@ inline void Pipeline::proof() {
             });
             // No intervening fence: the new anchor starts before the rejected
             // tail has finished on the middle devices. Taps still precede it.
-            rows.begin(prefix,2);
+            rows.begin(prefix,8);
             append_taps(start,accepted);
-            rows.publish(); rows.run([](int){return true;});
-            rows.drain(); append_taps(prefix,2);
+            rows.publish(); rows.run([](int){return false;});
+            // Reuse the first parity slot while the second epoch drains.
+            rows.begin(prefix+1,1);
+            append_taps(prefix,1);
+            rows.publish(); rows.run([](int){return false;});
+            rows.drain(); append_taps(prefix+1,1);
         } else {
-            if(cut==7) {
-                verify_wave(offered,start,8,3,[]{},[&](int i) {
-                    if(i<accepted) require(single[i]==last_logits(start+i,0),"wave logits");
-                    return i+1<accepted;
-                });
-            } else if(!cut) {
-                forward(offered,start,8,true); dev[head_gpu].sync();
-            } else {
-                forward(offered,start,cut,true); dev[head_gpu].sync();
-                fill(packets[1],offered,start+cut,8-cut);
-                for(int g=0;g<Cards-(accepted<cut);++g) {
-                    submit(g,packets[1],true,cut);
-                    dev[g].sync();
-                }
-            }
+            forward(offered,start,8,true); dev[head_gpu].sync();
             append_taps(start,accepted);
             if(accepted%2) {
                 Snapshot s{prefix,{}};
@@ -137,7 +127,7 @@ inline void Pipeline::proof() {
             throw std::runtime_error("rollback disagreement length="+std::to_string(accepted)+
                 " span="+std::to_string(j)+" byte="+std::to_string(mismatch.first-reference[j].begin()));
         }
-        progress("verified prefix "+std::to_string(accepted)+" cut "+std::to_string(cut));
+        progress("verified prefix "+std::to_string(accepted)+(handoff?" handoff":" grouped"));
     }
     reset();
 }

@@ -4,7 +4,6 @@
 #include "gdn.hpp"
 #include "sample.hpp"
 #include "store.hpp"
-#include "wave.hpp"
 #include "handoff.hpp"
 #include <memory>
 #include <algorithm>
@@ -94,7 +93,8 @@ struct Request {
 
 struct Stats {
     int generated=0,accepted=0,offered=0,steps=0;
-    double pp=0,decode=0,draft=0,verify=0,commit=0;
+    int proposed_rounds=0,first_hit=0,verified=0;
+    double pp=0,decode=0,verify=0,commit=0;
 };
 
 class Pipeline {
@@ -110,8 +110,6 @@ class Pipeline {
     std::deque<Snapshot> snapshots;
     Tokens history;
     bool drafting=false;
-    int tap_delta=0,split=0;
-    bool shared_draw=false,async_pp=false;
     Marks phase[2];
     bool profiling=false;
     static constexpr int head_gpu=Cards-1;
@@ -196,7 +194,7 @@ class Pipeline {
             }
             r.marks=profiling && (i==2 || i==3) ? &phase[i-2] : nullptr;
             block(r,w.view(),i,d.hc,state[i],capacity,w.gu,w.down);
-            if(taps) for(int j=0;j<5;++j) if(i==DRAFT_TAPS[j]+tap_delta) tap(r,d.hc,p.taps,j);
+            if(taps) for(int j=0;j<5;++j) if(i==DRAFT_TAPS[j]) tap(r,d.hc,p.taps,j);
         }
         if(g<head_gpu) transfer(r.stream,p.hc,d.hc,p.n*HC,hipMemcpyDeviceToHost);
         if(g==head_gpu && taps) {
@@ -212,59 +210,47 @@ class Pipeline {
             if(g<head_gpu) dev[g].sync();
         }
     }
-    // Stream-order barriers between waves protect even a reused host packet.
-    // An abort must drain all in-flight stages before returning a valid prefix.
+    // Retire packets in order even when cancelled. An in-flight prefix
+    // must not be left partially committed on a subset of the four GPUs.
     template<class Stopped,class Report>
     void prefill(const Tokens& ids,int end,Stopped stopped,Report report) {
-        int next=int(history.size());
-        if(async_pp && next+batch<end) {
-            // Pipeline without global per-wave barriers. After STOP allow
-            // issued packets to commit; carry empty packets for the rest.
-            const int count=(end-next+batch-1)/batch;
-            const auto time=Clock::now();
-            double busy[Cards]={};
-            std::atomic<bool> stop{false};
-            wave<Cards>(count,Cards-1,[]{},[&](int g,int i) {
-                auto t=Clock::now();
-                Packet& p=packets[i%Cards];
-                if(!g) {
-                    const int pos=next+i*batch;
-                    if(stop.load()) p.n=0;
-                    else fill(p,ids,pos,std::min(batch,end-pos));
-                }
-                if(p.n) { submit(g,p,false); dev[g].sync(); }
-                busy[g]+=seconds(t);
-            },[&](int i) {
-                const Packet& p=packets[i%Cards];
-                if(p.n) {
-                    require(int(history.size())==p.pos,"async prefill order");
-                    history.insert(history.end(),ids.begin()+p.pos,ids.begin()+p.pos+p.n);
-                    report();
-                    if(stopped()) stop.store(true);
-                }
-                return true;
-            });
-            fprintf(stderr,"prefill start=%d n=%d batch=%d wall=%.4f busy=%.4f/%.4f/%.4f/%.4f\n",
-                    next,int(history.size())-next,batch,seconds(time),busy[0],busy[1],busy[2],busy[3]);
+        const int start=int(history.size());
+        const int n=end-start;
+        // B2: reduce pipeline bubbles for short follow-ups. For long fills
+        // the wider tiles amortize routing and projection setup.
+        const int tile=std::min(batch,n<=128?32:n<=384?48:n<=1536?80:n<=4096?192:256);
+        const int count=(n+tile-1)/tile;
+        if(count==1) {
+            forward(ids,start,n,false);
+            dev[head_gpu].sync();
+            history.insert(history.end(),ids.begin()+start,ids.begin()+end);
+            report();
             return;
         }
-        int issued=0,done=0;
-        for(int wave=0;next<end || done<issued;++wave) {
-            if(next<end && !stopped()) {
-                int n=std::min(batch,end-next);
-                fill(packets[issued%Cards],ids,next,n);
-                next+=n; issued++;
-            } else end=next;
-            int lo=std::max(0,wave-issued+1),hi=std::min(Cards-1,wave);
-            for(int g=hi;g>=lo;--g) submit(g,packets[(wave-g)%Cards],false);
-            for(int g=lo;g<=hi;++g) { dev[g].select(); dev[g].sync(); }
-            if(hi==Cards-1 && lo<=hi) {
-                const Packet& p=packets[done%Cards];
+        using Rows=Handoff<Cards>;
+        std::atomic<bool> stop{false};
+        Rows rows(Cards-1,[&](int g,const Rows::Row& r) {
+            Packet& p=packets[r.index%Cards];
+            if(!g) {
+                const int pos=start+r.index*tile;
+                if(stop.load()) p.n=0;
+                else fill(p,ids,pos,std::min(tile,end-pos));
+            }
+            if(p.n) { submit(g,p,false); dev[g].sync(); }
+        });
+        rows.begin(start,count);
+        rows.publish();
+        rows.run([&](int i) {
+            const Packet& p=packets[i%Cards];
+            if(p.n) {
                 require(int(history.size())==p.pos,"pipeline order");
                 history.insert(history.end(),ids.begin()+p.pos,ids.begin()+p.pos+p.n);
-                done++; report();
+                report();
+                if(stopped()) stop.store(true);
             }
-        }
+            return true;
+        });
+        rows.drain();
     }
     float* project(Run& r,int first=0) {
         auto& d=dev[head_gpu];
@@ -278,41 +264,6 @@ class Pipeline {
         Run r=run(head_gpu,pos,n);
         auto* logits=project(r);
         sample(r,logits,req.temp,req.k,req.p,req.seed,draw,ids);
-    }
-    // Two packets share one reversible journal. Send the second packet
-    // through GPUs 0..2 concurrently with the first on 1..3. Omit its
-    // last stage, mixer and head when an earlier mismatch proves it dead.
-    void verify_pair(const Request& req,int pos,int width,int draw,int* target) {
-        auto& first=packets[0]; auto& second=packets[1];
-        fill(first,history,pos,split);
-        submit(0,first,true);
-        fill(second,history,pos+split,width-split);
-        auto wait=[&](int i) { dev[i].select(); dev[i].sync(); };
-        for(int g=1;g<Cards;++g) {
-            wait(g-1);
-            submit(g,first,true);
-            if(g>1) wait(g-2);
-            submit(g-1,second,true,split);
-        }
-        predict(req,pos,split,draw,target);
-        wait(head_gpu-1);
-        for(int i=0;i<split;++i)
-            if(target[i]!=history[pos+1+i] || eos(target[i])) return;
-        submit(head_gpu,second,true,split);
-        predict(req,pos+split,width-split,draw+split,target+split);
-    }
-    // Each stage may end on a different speculative position. Every stage
-    // uses the same base=pos, so selecting one shorter committed prefix is
-    // just a change of position, not a rescan or a speculative state copy.
-    template<class Produce,class Consume>
-    void verify_wave(const Tokens& ids,int pos,int width,int ahead,Produce produce,Consume consume) {
-        require(width>=1 && width<=8 && ahead>=1 && ahead<Cards,"wave size");
-        wave<Cards>(width,ahead,produce,[&](int g,int i){
-            Packet& p=packets[i%Cards];
-            if(!g) fill(p,ids,pos+i,1);
-            submit(g,p,true,i);
-            dev[g].sync();
-        },consume);
     }
     void append_taps(int pos,int n) {
         if(!drafting || !n || pos>=DRAFT_LIMIT) return;
@@ -376,18 +327,9 @@ class Pipeline {
     }
 public:
     void proof();
-    void options(int tile,int shift,int reg,int shared,int cut) {
-        require(tile && tile>=-MAX_BATCH && tile<=MAX_BATCH && shift>=-1 && shift<=1 && reg>=0 && reg<=11 && (shared>=0 && shared<=2),"test options");
-        require(cut>=0 && cut<=10,"split size");
-        reset(); batch=std::abs(tile); async_pp=tile<0; tap_delta=shift; shared_draw=bool(shared); split=cut;
-        if(shared==2) setenv("AGNES_RACE","1",1); else unsetenv("AGNES_RACE");
-        if(reg==8 || reg==10) setenv("AGNES_HYPER","fused",1); else unsetenv("AGNES_HYPER");
-        if(reg==9 || reg==10) setenv("AGNES_RESIDENT","1",1); else unsetenv("AGNES_RESIDENT");
-        if(reg>=6) setenv("AGNES_FAN",reg==6?"16":"32",1); else unsetenv("AGNES_FAN");
-        if(reg==5 || reg==11) setenv("AGNES_UNARY","1",1); else unsetenv("AGNES_UNARY");
-        if(reg==4) setenv("AGNES_QSA6","1",1); else unsetenv("AGNES_QSA6");
-        if(reg==3) setenv("AGNES_PAIRS","1",1); else unsetenv("AGNES_PAIRS");
-        setenv("AGNES_MOE",reg==2?"sdot8":reg==1?"register":"postdot",1);
+    void set_tile(int tile) {
+        require(tile>0 && tile<=MAX_BATCH,"test width");
+        reset(); batch=tile;
     }
     void profile(int width,int rounds) {
         require(width>0 && width<=MAX_BATCH && rounds>0 && rounds<=64 && width*rounds<=capacity,"profile");
@@ -460,8 +402,8 @@ public:
         emit(anchor);
         using Rows=Handoff<Cards>;
         std::unique_ptr<Rows> rows;
-        if(split>=8 && req.draft && n<DRAFT_LIMIT-1) {
-            rows=std::make_unique<Rows>(split-7,[&](int g,const Rows::Row& r) {
+        if(req.draft && n<DRAFT_LIMIT-1) {
+            rows=std::make_unique<Rows>(Cards-1,[&](int g,const Rows::Row& r) {
                 auto p=packets[r.index%Cards].view(r.epoch,r.base+r.index);
                 if(!g) fill(p,history,p.pos,1);
                 submit(g,p,true,r.index);
@@ -481,38 +423,25 @@ public:
             history.resize(pos+1+offered);
             history[pos]=anchor;
             auto begin=Clock::now();
-            auto propose=[&]{
-                if(!offered) return;
-                auto r=run(head_gpu,pos,offered+1);
-                Proposal q{req.temp,req.p,req.k,req.seed,uint64_t(stats.generated)};
-                int count=draft_propose(r,draft.view(),draft_state,lm,tables.words,anchor,
-                                        history.data()+pos+1,shared_draw?&q:nullptr);
-                require(count==offered,"proposal count");
-            };
-            // Temporary rows are contiguous after the committed prefix. Only
-            // the matching prefix becomes history. In particular a mismatch
-            // ID is the NEXT anchor, not a row already processed by the model.
-            auto accept=[&](int i) {
-                predict(req,pos+i,1,stats.generated+i,target+i);
-                return i==offered || (!eos(target[i]) && target[i]==history[pos+1+i]);
-            };
-            if(rows && offered) {
+            // The one-row anchor can advance without seeing any proposal.
+            // Every stage writes its own journal before publishing a row.
+            // Only stage 3 samples. Its first mismatch is the next anchor,
+            // not a processed row. No stale epoch may release a credit.
+            if(offered) {
                 rows->begin(pos,offered+1);
                 flush(); // GPU3 finishes last round's taps while GPU0 advances
-                propose();
+                auto r=run(head_gpu,pos,offered+1);
+                int count=draft_propose(r,draft.view(),draft_state,lm,tables.words,anchor,history.data()+pos+1);
+                require(count==offered,"proposal count");
                 rows->publish();
-                rows->run(accept);
-            } else if(split>=5 && offered) {
-                verify_wave(history,pos,offered+1,split-4,propose,accept);
+                rows->run([&](int i) {
+                    predict(req,pos+i,1,stats.generated+i,target+i);
+                    return i==offered || (!eos(target[i]) && target[i]==history[pos+1+i]);
+                });
             } else {
                 drain();
-                propose();
-                stats.draft+=seconds(begin); begin=Clock::now();
-                if(split && offered>=split) verify_pair(req,pos,offered+1,stats.generated,target);
-                else {
-                    forward(history,pos,offered+1,offered!=0);
-                    predict(req,pos,offered+1,stats.generated,target);
-                }
+                forward(history,pos,1,false);
+                predict(req,pos,1,stats.generated,target);
             }
             stats.verify+=seconds(begin); begin=Clock::now();
             int accepted=0;
@@ -521,10 +450,12 @@ public:
             }
             int keep=accepted+1;
             history.resize(pos+keep);
-            if(offered) {
-                if(rows) { tap_pos=pos; pending=keep; }
-                else append_taps(pos,keep);
-            }
+            if(offered) { tap_pos=pos; pending=keep; }
+            // The unexamined suffix of a rejected block is offered, not
+            // verified. Keep both denominators for speculation measurements.
+            stats.proposed_rounds+=offered>0;
+            stats.first_hit+=accepted>0;
+            stats.verified+=std::min(offered,accepted+1);
             stats.offered+=offered; stats.accepted+=accepted; ++stats.steps;
             anchor=target[accepted];
             for(int j=0;j<keep;++j) emit(target[j]);

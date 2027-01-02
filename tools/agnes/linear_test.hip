@@ -91,7 +91,6 @@ void test(int bits, int in, int out) {
     std::printf("PASS bits=%d in=%d out=%d\n", bits, in, out);
 }
 
-// Run once with AGNES_LINEAR unset and once with AGNES_LINEAR=fast.
 // Time complete projections (including encoding), not just the dot kernel.
 void bench(int in, int out) {
     constexpr int N = 16, reps = 100;
@@ -140,23 +139,14 @@ void bench(int in, int out) {
 }
 } // namespace
 int main(int argc, char** argv) {
-    if (argc==2 && !std::strcmp(argv[1],"--resident")) {
-        for(int i:{0,1}) {
-            if(i) setenv("AGNES_RESIDENT","1",1); else unsetenv("AGNES_RESIDENT");
-            std::printf("resident=%d\n",i);
-            bench(HC,320); bench(320,HC); bench(FF,H); bench(6144,H); bench(H,V);
-        }
-        return 0;
-    }
     if (argc == 2 && !std::strcmp(argv[1], "--bench")) {
-        const char* mode = std::getenv("AGNES_LINEAR");
-        std::printf("AGNES_LINEAR=%s\n", mode ? mode : "unset");
         bench(HC, 320);
         bench(320, HC);
         bench(H, FF);
         bench(FF, H);
         bench(H, HC);
         bench(6144, H);
+        bench(H, V);
         return 0;
     }
     test(8, 320, 32);

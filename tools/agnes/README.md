@@ -76,7 +76,7 @@ inventory is not a claim about a comparison to all upstream LFS objects.
 Build from a GCNStrata worktree using `tools/lab/push-build agnes-dev --agnes --probes`.
 Under the guarded lab lease, use the built `src/tools/agnes/components STEM` with
 the experiment as cwd. Run `scratch/py/bin/python -IB .../src/tools/agnes/bench.py`
-with `--reference evidence/reference --check --profile --variants --out evidence/NAME.jsonl`.
+with `--reference evidence/reference --check --profile --sparse --out evidence/NAME.jsonl`.
 Use `--length 8192 --generate 256 --drafts 0 3 5 7` for a matched draw comparison.
 An in-process test of nine accepted-prefix boundaries compares canonical states
 and terminal logits, not abandoned scratch. All diagnostic requests cap prompt
@@ -138,3 +138,22 @@ planes `[hot,rows,in/32]`. For SQ4 expert rows the four planes' high and low
 nibbles carry consecutive signed bases for `[8j:8j+4]` and `[8j+4:8j+8]`.
 Same A1S1 semantics. Unchanged files such as PLE and the drafter are immutable
 hard links, not extra copies. Never modify a sealed pack in place.
+
+
+Use the sealed author sampler (T=1, top-k 20 then top-p .95). Record the
+full-vocabulary teacher-forced loss, plus `sampling_tv` on that distribution
+**after** masking padding and applying the filters. For a finite distribution
+the latter is 1 minus the sum of the shared probability mass. It is not a
+speculative acceptance estimate: neither arm here uses draft logits. For the
+private kernel comparisons and prior `--variants` and `--handoff` options,
+see the diagnostic source at `ff0863d7`; these are not serving options.
+
+Native `draft rounds` is the count of steps with at least one proposal;
+`first_hit` counts accepted first proposals. `offered` is the total proposal
+count before seeing the verifier. `verified` excludes the suffix abandoned
+after the first rejection. `accepted` is the exact common prefix, excluding
+EOS (emitted as the new anchor). API `draft_n` and `draft_n_accepted` refer to
+all offers and accepts, respectively. Generated tokens per step excludes the
+first predicted ID of each request. End-of-request fallback steps can have
+no proposal; include them in decode timing. Timings are wall seconds, not
+a sum across overlapped GPUs.

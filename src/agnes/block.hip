@@ -1,8 +1,7 @@
 #include "block.hpp"
 #include "hyper1.hpp"
 #include "router.hpp"
-#include <cstdlib>
-#include <cstring>
+#include "select.hpp"
 
 namespace agnes {
 namespace {
@@ -89,9 +88,7 @@ __global__ void combine(const float* hc, const float* logits, float* dst, int st
 }
 
 void hyper(Run r, Weights w, const float* hc, float* x, float* inject, float* commit=nullptr) {
-    const char* fused=std::getenv("AGNES_HYPER");
-    if(r.n==1 && fused && !std::strcmp(fused,"fused"))
-        return hyper1(r,w,hc,x,inject,commit);
+    if(r.n==1) return hyper1(r,w,hc,x,inject,commit);
     int groups=r.n*Streams;
     auto* norm=r.tmp.take(r.n*HC);
     auto* low=r.tmp.take(r.n*Rank);
@@ -113,38 +110,6 @@ void hyper(Run r, Weights w, const float* hc, float* x, float* inject, float* co
     linear(r,w.mat("input_mix_weight_up.weight"),low,logits);
     combine<true><<<dim3(H/Threads,r.n),Threads,0,r.stream>>>(norm,logits,x,H);
     check(hipGetLastError());
-}
-
-// Renormalized top-k softmax only needs the selected logits. One wave
-// keeps all 512 candidates in registers. Break exact ties by lower ID.
-__global__ void select_routes(const float* logits, int* routes, float* scores) {
-    constexpr float floor=-3.402823466e38f;
-    int row=blockIdx.x, lane=threadIdx.x;
-    float a[Experts/64];
-#pragma unroll
-    for(int i=0;i<Experts/64;i++) a[i]=logits[row*Experts+64*i+lane];
-    float peak=0, total=0, mine=0;
-    for(int k=0;k<K;k++) {
-        float best=a[0];
-        int id=lane;
-#pragma unroll
-        for(int i=1;i<Experts/64;i++) {
-            if(a[i]>best) { best=a[i]; id=64*i+lane; }
-        }
-        float top=best;
-#pragma unroll
-        for(int d=32;d;d>>=1) top=fmaxf(top,__shfl_xor(top,d,64));
-        int winner=best==top?id:Experts;
-#pragma unroll
-        for(int d=32;d;d>>=1) winner=min(winner,__shfl_xor(winner,d,64));
-#pragma unroll
-        for(int i=0;i<Experts/64;i++) if(64*i+lane==winner) a[i]=floor;
-        if(!k) peak=top;
-        float p=__expf(top-peak);
-        total+=p;
-        if(lane==k) { routes[row*K+k]=winner; mine=p; }
-    }
-    if(lane<K) scores[row*K+lane]=mine/total;
 }
 
 __global__ void swiglu(float* gate, const float* up, int count) {
@@ -246,10 +211,9 @@ void block(Run r, Weights w, int layer, float* hc, void* state, int capacity, Ba
         Run tmp=r;
         auto* logits=tmp.tmp.take(n*Experts);
         Mat router=w.mat("gate.weight");
-        const char* mode=std::getenv("AGNES_ROUTER");
-        if(mode && std::strcmp(mode,"fast")==0 && r.n>1 && (r.n<=6 || r.n>8)) router_fast(tmp,router,x,logits);
+        if(r.n>1 && (r.n<=6 || r.n>8)) router_fast(tmp,router,x,logits);
         else linear(tmp,router,x,logits);
-        select_routes<<<n,64,0,r.stream>>>(logits,ids,scores);
+        select_routes_dpp<false><<<n,64,0,r.stream>>>(logits,ids,scores);
     }
     r.mark(Marks::Routing);
     routed(r,gu,down,x,ids,scores,expert);

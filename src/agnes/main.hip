@@ -65,7 +65,7 @@ int serve(int argc,char** argv) {
     require(!root.empty() && ctx>=2 && ctx<=500000 && draft>=0 && draft<=7 && batch>0 && batch<=MAX_BATCH,"configuration");
     auto t=Clock::now();
     Pipeline model(root,ctx,draft,batch,lock);
-    fprintf(stderr,"Agnes 3.1 Pro A2 context=%d KV=INT8 batch=%d draft=%d load_s=%.4f\n",ctx,batch,draft,seconds(t));
+    fprintf(stderr,"Agnes 3.1 Pro context=%d KV=INT8 batch=%d draft=%d load_s=%.4f\n",ctx,batch,draft,seconds(t));
     Input input;
     std::cout<<std::setprecision(10)<<"READY"<<std::endl;
     std::string line;
@@ -77,10 +77,10 @@ int serve(int argc,char** argv) {
             int width,rounds;
             require(bool(s>>width>>rounds),"profile arguments");
             model.profile(width,rounds);
-        } else if(diagnostics && tag=="OPTIONS") {
-            int tile,shift,reg,shared,cut;
-            require(bool(s>>tile>>shift>>reg>>shared>>cut),"option arguments");
-            model.options(tile,shift,reg,shared,cut); std::cout<<"OPTIONS"<<std::endl;
+        } else if(diagnostics && tag=="TILE") {
+            int tile;
+            require(bool(s>>tile),"test width");
+            model.set_tile(tile); std::cout<<"TILE"<<std::endl;
         } else if(diagnostics && tag=="PROOF") {
             model.proof(); std::cout<<"PROOF 9"<<std::endl;
         } else if(diagnostics && tag=="RESET") {
@@ -107,8 +107,11 @@ int serve(int argc,char** argv) {
                 continue;
             }
             auto stats=model.generate(*req,[&] { return cancel=cancel||input.stop(); });
-            fprintf(stderr,"request rows=%zu generated=%d steps=%d draft_s=%.6f verify_s=%.6f commit_s=%.6f cancelled=%d\n",
-                    req->ids.size(),stats.generated,stats.steps,stats.draft,stats.verify,stats.commit,int(cancel));
+            fprintf(stderr,"request rows=%zu generated=%d steps=%d window_s=%.6f commit_s=%.6f cancelled=%d\n",
+                    req->ids.size(),stats.generated,stats.steps,stats.verify,stats.commit,int(cancel));
+            if(stats.proposed_rounds)
+                fprintf(stderr,"draft rounds=%d first_hit=%d offered=%d verified=%d accepted=%d\n",
+                        stats.proposed_rounds,stats.first_hit,stats.offered,stats.verified,stats.accepted);
             progress("request complete "+std::to_string(stats.generated));
             std::cout<<"D "<<stats.generated<<' '<<stats.accepted<<' '<<stats.offered<<' '<<stats.pp<<' '<<stats.decode<<std::endl;
         } else std::cout<<"E unknown command"<<std::endl;

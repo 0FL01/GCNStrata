@@ -1,7 +1,5 @@
 #include "agnes.hpp"
 #include <cmath>
-#include <cstdlib>
-#include <cstring>
 #include <algorithm>
 
 namespace agnes {
@@ -113,7 +111,15 @@ __global__ void publish(float* raw,const float* idx,int pos,int n) {
 
 // A team of 16 lanes owns one physical block; broadcast its eight values
 // per lane across up to four queries. Same FMA and tree for every batch.
-template<int B>
+template<int S>
+__device__ __forceinline__ float swap_half(float x) {
+    return __int_as_float(__builtin_amdgcn_ds_swizzle(__float_as_int(x),(S<<10)|31));
+}
+
+// Reduce-scatter across heads: two exchanges by 8 and one by 4, then
+// complete the XOR tree. Lanes 0/4/8/12 own distinct head sums. Preserve
+// both the dot-product reduction tree and the order of the four ReLUs.
+template<int B,bool Fast=false>
 __global__ void score(const float* pooled,const float* idx,int pos,int n,int stride,unsigned* out) {
     __shared__ float query[B][IQ][I];
     int t=threadIdx.x,l=t&15,b=blockIdx.x*16+t/16,r0=blockIdx.y*B;
@@ -131,15 +137,30 @@ __global__ void score(const float* pooled,const float* idx,int pos,int n,int str
 #pragma unroll
     for(int j=0;j<B;j++) {
         int r=r0+j;
-        float total=0;
+        float total=0,partial[IQ];
 #pragma unroll
         for(int h=0;h<IQ;h++) {
             float x=0;
 #pragma unroll
             for(int i=0;i<8;i++) x=fmaf(a[i],query[j][h][l+16*i],x);
+            if constexpr(Fast) partial[h]=x;
+            else {
 #pragma unroll
-            for(int s=8;s;s>>=1) x+=__shfl_xor(x,s,16);
-            total+=fmaxf(x,0.f);
+                for(int s=8;s;s>>=1) x+=__shfl_xor(x,s,16);
+                total+=fmaxf(x,0.f);
+            }
+        }
+        if constexpr(Fast) {
+#pragma unroll
+            for(int h=0;h<2;h++) {
+                float a=partial[h],b=partial[h+2];
+                partial[h]=((l&8)?b:a)+swap_half<8>((l&8)?a:b);
+            }
+            float y=((l&4)?partial[1]:partial[0])+swap_half<4>((l&4)?partial[0]:partial[1]);
+            y+=swap_half<2>(y);
+            y+=swap_half<1>(y);
+            y=fmaxf(y,0.f);
+            total=((y+swap_half<4>(y))+swap_half<8>(y))+swap_half<12>(y);
         }
         if(!l && r<n && b<(pos+r+1)/4) out[r*stride+b]=__float_as_uint(total*0.0883883476483f);
     }
@@ -288,69 +309,6 @@ __device__ __forceinline__ float reduce_heads(float (&p)[16],int lane) {
     else return p[0]+__shfl_xor(p[0],16,32);
 }
 struct Partial { float value[D],peak,sum; };
-template<int Heads=G>
-__global__ void __launch_bounds__(256) attend(const Row* rows,const float* qg,const int* ids,
-                                              int pos,int chunks,Partial* parts) {
-    int t=threadIdx.x,l=t&31,w=t/64,r=blockIdx.z,h0=blockIdx.y*Heads,g=h0/G,c0=blockIdx.x*Chunk;
-    int visible=pos+r+1,blocks=visible/4;
-    int width=min(Top,blocks)*4+(visible&3);
-    int count=min(Chunk,width-c0);
-    if(count<=0) return;
-    Partial* out=parts+(r*chunks+blockIdx.x)*Q+h0;
-    __shared__ int row[Chunk];
-    __shared__ float query[Heads][D],prob[Heads][Chunk];
-    if(t<count) {
-        int cell=c0+t,b=cell/4;
-        if(blocks>Top) b=b<Top?ids[r*Top+b]:blocks;
-        row[t]=4*b+(cell&3);
-    }
-    // Flip the two float4 halves for alternate 32-channel groups to
-    // separate concurrent LDS vector loads over the gfx906 banks.
-#pragma unroll
-    for(int h=0;h<Heads;h++) query[h][t^((t>>3)&4)]=qg[(r*Q+h0+h)*2*D+t];
-    __syncthreads();
-    for(int c=t/32;c<count;c+=8) {
-        const Head& key=rows[row[c]].k[g];
-        uint2 packed=*reinterpret_cast<const uint2*>(key.code+l*8);
-        float sc=key.scale[l/8];
-        float k[8];
-#pragma unroll
-        for(int j=0;j<8;j++) k[j]=float(int8_t((j<4?packed.x:packed.y)>>(8*(j&3))))*sc;
-        float p[16]={};
-#pragma unroll
-        for(int h=0;h<Heads;h++) {
-            const float* q=query[h]+l*8;
-#pragma unroll
-            for(int j=0;j<8;j++) p[h]=fmaf(k[j],q[j^(l&4)],p[h]);
-        }
-        float dot=reduce_heads(p,l);
-        if(l<Heads) prob[l][c]=dot*(1.f/16);
-    }
-    __syncthreads();
-    int lane=t&63;
-#pragma unroll
-    for(int h=w;h<Heads;h+=4) {
-        float a=lane<count?prob[h][lane]:-3.402823466e38f;
-        float peak=max64(a);
-        float e=lane<count?__expf(a-peak):0.f;
-        float sum=sum64(e);
-        prob[h][lane]=e;
-        if(!lane) { out[h].peak=peak; out[h].sum=sum; }
-    }
-    __syncthreads();
-    // Every value byte is consumed by all twelve heads, each wave shares
-    // its scale. Accumulation order is always increasing physical token ID.
-    float acc[Heads]={};
-#pragma unroll 2
-    for(int c=0;c<count;c++) {
-        const Head& val=rows[row[c]].v[g];
-        float v=float(val.code[t])*val.scale[w];
-#pragma unroll
-        for(int h=0;h<Heads;h++) acc[h]=fmaf(prob[h][c],v,acc[h]);
-    }
-#pragma unroll
-    for(int h=0;h<Heads;h++) out[h].value[t]=acc[h];
-}
 // Keep each dot accumulator scalar. Dynamic indexing of the dual partials
 // with HIP-Clang 23 emits a register-selection ladder and SGPR spills.
 template<int h=0>
@@ -538,16 +496,9 @@ void qsa(Run r,Weights w,void* state,int capacity,const float* x,float* y) {
     Arena scratch=r.tmp;
     constexpr int Batch=128;
     auto* parts=scratch.take<Partial>(size_t(std::min(n,Batch))*chunks*Q);
-    const char* attn=std::getenv("AGNES_ATTN");
-    const bool fast=attn && std::strcmp(attn,"fast")==0;
     for(int i=0;i<n;i+=Batch) {
         int batch=std::min(Batch,n-i);
-        if(fast)
-            attend_fast<<<dim3(chunks,KV,batch),D,0,stream>>>(rows,qg+i*Q*2*D,ids+i*Top,r.pos+i,chunks,parts);
-        else if(std::getenv("AGNES_QSA6"))
-            attend<6><<<dim3(chunks,KV*2,batch),D,0,stream>>>(rows,qg+i*Q*2*D,ids+i*Top,r.pos+i,chunks,parts);
-        else
-            attend<G><<<dim3(chunks,KV,batch),D,0,stream>>>(rows,qg+i*Q*2*D,ids+i*Top,r.pos+i,chunks,parts);
+        attend_fast<<<dim3(chunks,KV,batch),D,0,stream>>>(rows,qg+i*Q*2*D,ids+i*Top,r.pos+i,chunks,parts);
         merge<<<dim3(Q,batch),D,0,stream>>>(parts,qg+i*Q*2*D,r.pos+i,chunks,gated+i*Q*D);
     }
     check(hipGetLastError());

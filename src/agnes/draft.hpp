@@ -21,13 +21,6 @@ void draft_append(Run r, Weights w, void* state, const float* taps);
 // Synchronous on success; never mutates committed context. embeddings is
 // host BF16 [V,H]. w.prefix=""; all 2D projections including kernel_projection
 // are Mat, all other consumed weights FP32 vec. Selector matrices are raw BF16.
-// Shared-counter proposals may use the target sampler on draft logits.
-// This must never advance the target counter before verification.
-struct Proposal {
-    float temperature,top_p;
-    int top_k;
-    uint64_t seed,draw;
-};
 int draft_propose(Run r, Weights w, void* state, Mat lm_head,
-                  const uint16_t* embeddings, int anchor, int* ids, const Proposal* shared=nullptr);
+                  const uint16_t* embeddings, int anchor, int* ids);
 }

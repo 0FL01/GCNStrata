@@ -9,8 +9,7 @@ namespace agnes {
 namespace {
 constexpr int W=DRAFT_WINDOW, B=DRAFT_BLOCK, L=5, T=5*H, D=128;
 constexpr int Q=32*D, KV=8*D, F=7680, G=H/16, Dyn=4*G, Mask=248077;
-constexpr int Chunk=32, Parts=W/Chunk, Span=512, Tiles=(V+Span-1)/Span;
-struct Winner { float score; int id; };
+constexpr int Chunk=32, Parts=W/Chunk;
 struct Ring { float k[W*KV], v[W*KV]; };
 struct State {
     Ring ring[L];
@@ -20,7 +19,6 @@ struct State {
     uint16_t emb[2*H];
     Candidates candidates[B-1];
     float hidden[(B-1)*H],projected[(B-1)*256], transitions[B-1][16][16];
-    Winner best[(B-1)*Tiles];
     int ids[B-1];
     // Largest linear activation pack: fc at MAX_BATCH, G64 codes + scales.
     alignas(16) char scratch[MAX_BATCH*(T/64)*68];
@@ -158,26 +156,6 @@ __global__ void merge(const float* partial, int parts, float* out) {
     for (int j=0;j<parts;j++) a=fmaf(weights[j],p[j*stride+d],a);
     out[(qi/4)*Q+(g*4+qi%4)*D+d]=a/denom;
 }
-__device__ Winner better(Winner a, Winner b) {
-    return b.score>a.score || (b.score==a.score && b.id<a.id) ? b : a;
-}
-__global__ void top1(const float* logits, Winner* best, int* ids) {
-    int row=blockIdx.y, tile=blockIdx.x, lane=threadIdx.x;
-    Winner a={-INFINITY,V};
-    if (logits) {
-        for (int i=lane;i<Span;i+=64) {
-            int id=tile*Span+i;
-            if (id<TokensUsed) a=better(a,{logits[row*V+id],id});
-        }
-    } else {
-        for (int i=lane;i<Tiles;i+=64) a=better(a,best[row*Tiles+i]);
-    }
-    for (int d=32;d;d>>=1) a=better(a,{__shfl_xor(a.score,d,64),__shfl_xor(a.id,d,64)});
-    if (!lane) {
-        if (logits) best[row*Tiles+tile]=a;
-        else ids[row]=a.id;
-    }
-}
 // A candidate's transition score depends on the token chosen at the
 // previous position, not just its ordinal. First predecessor is the anchor.
 __global__ void transitions(State* s,const uint16_t* pred,const uint16_t* succ,int anchor) {
@@ -243,7 +221,7 @@ void draft_append(Run r, Weights w, void* state, const float* taps) {
 }
 
 int draft_propose(Run r, Weights w, void* state, Mat lm_head,
-                  const uint16_t* embeddings, int anchor, int* ids, const Proposal* shared) {
+                  const uint16_t* embeddings, int anchor, int* ids) {
     if (r.pos<0 || r.n<1 || r.n>B) throw std::invalid_argument("invalid draft block");
     if (r.n==1 || r.pos>=DRAFT_LIMIT-1) return 0;
     if (!state || !embeddings || !ids || anchor<0 || anchor>=V || lm_head.in!=H || lm_head.out!=V)
@@ -288,40 +266,14 @@ int draft_propose(Run r, Weights w, void* state, Mat lm_head,
     r.n=n-1;
     rms<<<r.n,256,0,st>>>(s->x+H,w.vec("norm.weight"),s->hidden);
     linear(r,lm_head,s->hidden,s->logits);
-    if(shared && shared->temperature>0 && std::getenv("AGNES_UNARY")) {
-        sample(r,s->logits,shared->temperature,shared->top_k,shared->top_p,shared->seed,shared->draw,ids);
-        return r.n;
-    }
-    if(!std::getenv("AGNES_UNARY")) {
-        auto proj=matrix(w,"candidate_selector.hidden_projection.weight",256,H);
-        auto pred=matrix(w,"candidate_selector.predecessor_codebook",V,256);
-        auto succ=matrix(w,"candidate_selector.successor_codebook",V,256);
-        top16(r,s->logits,s->candidates);
-        linear(r,proj,s->hidden,s->projected);
-        transitions<<<r.n,256,0,st>>>(s,static_cast<const uint16_t*>(pred.data),
-                                        static_cast<const uint16_t*>(succ.data),anchor);
-        if(shared && shared->temperature>0) {
-            Candidates lattice[B-1];
-            float edges[B-1][16][16];
-            check(hipGetLastError());
-            check(hipMemcpyAsync(lattice,s->candidates,sizeof(lattice[0])*r.n,hipMemcpyDeviceToHost,st));
-            check(hipMemcpyAsync(edges,s->transitions,sizeof(edges[0])*r.n,hipMemcpyDeviceToHost,st));
-            check(hipStreamSynchronize(st));
-            int prev=0;
-            for(int i=0;i<r.n;++i) {
-                auto& c=lattice[i];
-                ids[i]=propose(c,edges[i][prev],shared->temperature,shared->top_k,shared->top_p,
-                               shared->seed,shared->draw+i);
-                prev=std::find(c.id,c.id+16,ids[i])-c.id;
-                if(prev>=16 || ids[i]<0 || ids[i]>=TokensUsed) throw std::runtime_error("conditional sampler");
-            }
-            return r.n;
-        }
-        walk<<<1,1,0,st>>>(s,r.n);
-    } else {
-        top1<<<dim3(Tiles,r.n),64,0,st>>>(s->logits,s->best,nullptr);
-        top1<<<r.n,64,0,st>>>(nullptr,s->best,s->ids);
-    }
+    auto proj=matrix(w,"candidate_selector.hidden_projection.weight",256,H);
+    auto pred=matrix(w,"candidate_selector.predecessor_codebook",V,256);
+    auto succ=matrix(w,"candidate_selector.successor_codebook",V,256);
+    top16(r,s->logits,s->candidates);
+    linear(r,proj,s->hidden,s->projected);
+    transitions<<<r.n,256,0,st>>>(s,static_cast<const uint16_t*>(pred.data),
+                                    static_cast<const uint16_t*>(succ.data),anchor);
+    walk<<<1,1,0,st>>>(s,r.n);
     check(hipGetLastError());
     check(hipMemcpyAsync(ids,s->ids,r.n*sizeof(int),hipMemcpyDeviceToHost,st));
     check(hipStreamSynchronize(st));

@@ -1,6 +1,4 @@
 #include "agnes.hpp"
-#include <cstdlib>
-#include <cstring>
 
 namespace agnes {
 namespace {
@@ -417,77 +415,6 @@ __global__ void __launch_bounds__(64 * Waves) resident_columns(const I4* __restr
     }
 }
 
-// Narrow K: 32 lanes hold the entire quantized vector, five VGPRs per eight
-// G64. Each step handles eight adjacent rows per plane across the four waves,
-// so one CTA streams a contiguous weight range over all HBM channels.
-template<int Groups, int U>
-__global__ void __launch_bounds__(256) resident_rows(const I4* __restrict__ w,
-        const float* __restrict__ ws, const F4* __restrict__ x, float* y, int out, int span) {
-    constexpr int Rounds = (Groups + 7) / 8;
-    const int id = threadIdx.x, lane = id % 32, part = lane % 4, half = id / 32;
-    const int begin = blockIdx.x * span, end = begin + span < out ? begin + span : out;
-    int col[Rounds];
-    bool live[Rounds];
-    I4 u[Rounds][U], a[Rounds];
-    float dw[Rounds][U], da[Rounds];
-#pragma unroll
-    for (int b = 0; b < Rounds; ++b) {
-        const int g = 8 * b + lane / 4;
-        live[b] = Groups % 8 == 0 || g < Groups;
-        col[b] = live[b] ? g : 0; // idle quads repeat a valid line, then discard it
-        resident_fetch<U>(w, ws, (begin + half) * Groups + col[b], 8 * Groups, part, u[b], dw[b]);
-    }
-#pragma unroll
-    for (int b = 0; b < Rounds; ++b) da[b] = resident_encode(x + 16 * col[b] + 4 * part, a[b]);
-    for (int first = begin; first < end; first += 8 * U) {
-        const int row = first + half;
-        if (first != begin) {
-#pragma unroll
-            for (int b = 0; b < Rounds; ++b)
-                resident_fetch<U>(w, ws, row * Groups + col[b], 8 * Groups, part, u[b], dw[b]);
-        }
-        float sum[U];
-#pragma unroll
-        for (int i = 0; i < U; ++i) {
-            float v = 0.f;
-#pragma unroll
-            for (int b = 0; b < Rounds; ++b) {
-                const float next = fmaf(float(resident_dot(u[b][i], a[b])), dw[b][i] * da[b], v);
-                v = live[b] ? next : v;
-            }
-            asm("" : "+v"(v)); // a one-term chain must not contract into the tree
-            v += __int_as_float(__builtin_amdgcn_ds_swizzle(__float_as_int(v), (16 << 10) | 31));
-            v += __int_as_float(__builtin_amdgcn_ds_swizzle(__float_as_int(v), (8 << 10) | 31));
-            v += __int_as_float(__builtin_amdgcn_ds_swizzle(__float_as_int(v), (4 << 10) | 31));
-            sum[i] = v;
-        }
-        if (!lane) {
-#pragma unroll
-            for (int i = 0; i < U; ++i) y[row + 8 * i] = sum[i];
-        }
-    }
-}
-
-// Requires r.n==1 and W8 codes. Uses no scratch; x and y must not overlap.
-void resident_one(Run r, Mat w, const float* x, float* y) {
-    const int groups = w.in / 64;
-    const auto codes = static_cast<const I4*>(w.data);
-    const auto scales = reinterpret_cast<const float*>(codes + 4 * groups * w.out);
-    const auto input = reinterpret_cast<const F4*>(x);
-    if (groups == 160 && w.out == 320)
-        resident_columns<10, 5, 5><<<w.out / 5, 640, 0, r.stream>>>(codes, scales, input, y);
-    else if (groups == 96 && w.out == 2560)
-        resident_columns<6, 16, 8><<<w.out / 16, 384, 0, r.stream>>>(codes, scales, input, y);
-    else if (groups == 5 && w.out == 10240)
-        resident_rows<5, 8><<<w.out / 64, 256, 0, r.stream>>>(codes, scales, input, y, w.out, 64);
-    else if (groups == 10 && w.out == 2560)
-        resident_rows<10, 4><<<w.out / 32, 256, 0, r.stream>>>(codes, scales, input, y, w.out, 32);
-    else if (groups == 40 && w.out >= 65536 && w.out % 8 == 0)
-        resident_rows<40, 1><<<(w.out + 255) / 256, 256, 0, r.stream>>>(codes, scales, input, y, w.out, 256);
-    else
-        project<1>(r, w, x, y);
-}
-
 // A single H-vector feeds 3-4 disjoint products. Keep unrelated BF16
 // rows in the same grid: their launch overhead exceeds their HBM time.
 struct Span {
@@ -537,12 +464,10 @@ __global__ void __launch_bounds__(128) cluster(Span a,Span b,Span c,Span d,const
 } // namespace
 
 void fan(Run r,const float* x,std::initializer_list<Projection> targets) {
-    auto* mode=std::getenv("AGNES_FAN");
-    if(!mode || r.n!=1) {
+    if(r.n!=1) {
         for(auto p:targets) linear(r,p.w,x,p.y);
         return;
     }
-    const bool wide=*mode=='3';
     int count=0,t=0;
     Span parts[4]={};
     for(auto p:targets) {
@@ -550,15 +475,14 @@ void fan(Run r,const float* x,std::initializer_list<Projection> targets) {
         if(w.in!=H || t>=4 || (w.bits!=16 && (w.bits!=8 || w.out%8)))
             throw std::invalid_argument("invalid Agnes projection set");
         parts[t++]={w.data,p.y,count,w.out,w.bits};
-        count+=w.bits==16?(w.out+1)/2:w.out/(wide?4:8);
+        count+=w.bits==16?(w.out+1)/2:w.out/4;
     }
     while(t<4) parts[t++].offset=count;
     auto* a=r.tmp.take<I4>(H/16);
     auto* scale=r.tmp.take(H/64);
     encode<64><<<H/256,64,0,r.stream>>>(reinterpret_cast<const F4*>(x),reinterpret_cast<int*>(a),scale,H/4);
     auto in=reinterpret_cast<const float2*>(x);
-    if(wide) cluster<32><<<count,128,0,r.stream>>>(parts[0],parts[1],parts[2],parts[3],in,a,scale);
-    else cluster<16><<<count,128,0,r.stream>>>(parts[0],parts[1],parts[2],parts[3],in,a,scale);
+    cluster<32><<<count,128,0,r.stream>>>(parts[0],parts[1],parts[2],parts[3],in,a,scale);
     check(hipGetLastError());
 }
 
@@ -574,18 +498,17 @@ void linear(Run r, Mat w, const float* x, float* y) {
         else
             bf16<4><<<dim3(blocks, (r.n + 3) / 4), 256, 0, r.stream>>>(weights, input, y, w.in / 2, w.out, r.n);
     } else if (w.bits == 8) {
-        if (r.n == 1 && std::getenv("AGNES_RESIDENT")) {
-            resident_one(r,w,x,y);
+        if (r.n==1 && w.in==6144 && w.out==H) {
+            // Common QSA and Gated DeltaNet output. The same mapping
+            // regresses small shared projections and the large LM head.
+            const auto* codes=static_cast<const I4*>(w.data);
+            const auto* scales=reinterpret_cast<const float*>(codes+w.out*(w.in/16));
+            resident_columns<6,16,8><<<H/16,384,0,r.stream>>>(codes,scales,reinterpret_cast<const F4*>(x),y);
             check(hipGetLastError());
             return;
         }
-        static const bool fast = [] {
-            const char* mode = std::getenv("AGNES_LINEAR");
-            return mode && !std::strcmp(mode, "fast");
-        }();
-        if (fast && r.n <= 8 && !(w.out % 8)) {
+        if (r.n > 1 && r.n <= 8 && !(w.out % 8)) {
             switch (r.n) {
-                case 1: return fast_project<1>(r, w, x, y);
                 case 2: return fast_project<2>(r, w, x, y);
                 case 3: return fast_project<3>(r, w, x, y);
                 case 4: return fast_project<4>(r, w, x, y);

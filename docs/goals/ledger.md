@@ -1722,3 +1722,53 @@ no stream crossing within a device. Reject stale epoch publications, drain at
 checkpoints and request end. Compare to the synchronized window at fixed
 proposal width, AR IDs and acceptance counts. Standalone thread-sanitized
 serial-oracle simulation: 3000 positions, 0 bad, 1156 overlapping rounds.
+
+**A3 sealed** (`16591e2eef04…`, parent A2 `81d1aecd6b39…`), 2027-01-02
+10:44 UTC. Control-plane `artifacts/agnes-a1-20270102/{a3.json,damage.jsonl,
+spot2.jsonl,panel-run.log}`. 3735 gate/up and 5478 down upgrades, selecting
+79.96% and 90.78% of their separate observed damage at the 3641 calibration
+rows × 56 visits. 3.43813 BPW counting all routed planes, scales and maps.
+Relative weight MSE improves on all 380 tested hot projections, 24320 rows.
+This confirms fitting and encoding, not full-model loss or service selection.
+
+**H-Agnes-chain — reject.** C4: exact last-arrival chain (three launches,
+non-spinning) on mixed SQ3+4 cost 73.32 vs 63.45 µs per call median on
+256 randomized one-row routes (ABBA twice). Do not pay fine-grained publish
+and LDS coordination to save the launch gap. Keep in `ff0863d7` only.
+
+**H-Agnes-handoff — retain.** [Control plane evidence under
+`artifacts/agnes-a1-20270102/`: `b4.jsonl`, `b4.log`, `BUILD-handoff.json`,
+`c5.components`.] Hardware, pinned A2, 4 MI50, official T=1/k20/p.95.
+4K and 8K each with +256 matching draws. AR 50.94/50.49 IDs/s vs synchronous
+K7 68.62/62.60 and split-epoch K7 79.42/71.87. Same 138/804 and 115/969
+accepted/offered. Stages were still draining in 112/117 and 139/140 handoffs.
+K5 won narrowly at 4K (80.42), K3 at 8K (72.93); not a stable width win.
+The handoff works because the next anchor is known, the GPU3 caller owns
+sampling and tap publication, and only stage zero reads the mutable token tape.
+Do not release the epoch's parity slot early. B4 fixed initial host residency,
+but there were still 89 major faults by recovery. B4's competing A3 audit
+on the same SSD prevents projecting its 420.84 s load to production.
+
+**H-Agnes-wave64 selection.** C6 (`c6.components`, `isa-r6.txt`) Opus 5.6
+high proposed row-local DPP + readlane and a tie ballot on each of eight
+stripes. Instead use two interleaved float4s, two ballots and read the first
+matching ID from the selected lane. Exact signed-zero, tie, subnormal,
+extreme score and stochastic controls. n=1 BF16+top10 18.29 → 14.01 → 12.85
+µs; n=256 308.23 → 304.34 → 303.90. Use the paired float4 variant.
+
+QSA score now uses XOR reduce-scatter across four index heads, preserving
+FP32 add tree and activation order. Opus' register-resident 512th order
+statistic needs bank-sharded histograms. Do **not** fully unroll the readback
+or hoist first-pass offsets: at 32 words/lane this caused 83 VGPR spills;
+final medians include the no-spill lowering. On end=127999, n=256, score
+4310.98 → 2537.76 µs, select 249.65 → 132.91. n=1 23.40 → 22.77 and 36.79
+→ 21.84. Exact against CPU for mixed ties/zero/denormals and causal truncation.
+Keep the general screened fallback beyond 32768 blocks; tests capped at 32000.
+
+**H-Agnes-striped.** C7 (`c7.striped`, `isa-strip.txt`), one wave per fifth
+of the projection, reuse activations, dispatch exact final group width. On
+256 mixed random or skewed inputs: paired width 2 → striped 2 → striped 4
+cost 7501 → 8728 → 6273 or 7463 → 8695 → 6349 µs. Stripes **alone lose**;
+width 4 with no padding is the win here. 62 VGPR, no spills, same int32 dots,
+mixed single-row oracle and bitwise random/skewed/repeated route tests.
+Keep rejected arms in diagnostic history only. Reprice the joined graph.

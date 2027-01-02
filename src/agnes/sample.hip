@@ -1,7 +1,6 @@
 #include "sample.hpp"
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>
 #include <vector>
 
 namespace agnes {
@@ -92,33 +91,9 @@ int choose(const Pick* a, int k, float temp, float p, uint64_t seed,uint64_t dra
         cdf[i]=sum;
     }
     auto last=std::lower_bound(cdf,cdf+k,p*sum);
-    if(std::getenv("AGNES_RACE")) {
-        // Independent exponential clocks indexed by token *identity*, not
-        // rank. Using the same clocks in p and q increases agreement when
-        // the two models swap ranks. The target still samples exactly p:
-        // sampling from q alone can never commit a token. draw < 500000.
-        int best=0;
-        double score=-INFINITY;
-        for(int i=0;i<=last-cdf;++i) {
-            double u=uniform(seed,(draw<<18)+a[i].id);
-            double z=a[i].score==a[0].score ? 0. : (double(a[i].score)-a[0].score)/temp;
-            if(u>0.) z-=std::log(-std::log(u)); else z=-INFINITY;
-            if(z>score) { score=z; best=i; }
-        }
-        return a[best].id;
-    }
     return a[std::upper_bound(cdf,last,uniform(seed,draw)*(*last))-cdf].id;
 }
 } // namespace
-
-int propose(const Candidates& candidates,const float* edge,float temp,int k,float p,
-            uint64_t seed,uint64_t draw) {
-    Pick picks[16];
-    for(int i=0;i<16;++i) picks[i]={edge[i],candidates.id[i]};
-    std::sort(picks,picks+16,before);
-    double cdf[16];
-    return !temp ? picks[0].id : choose(picks,k?std::min(k,16):16,temp,p,seed,draw,cdf);
-}
 
 void top16(Run r,const float* logits,Candidates* out) {
     Pick* tiles=r.tmp.take<Pick>(r.n*16*Tiles);
