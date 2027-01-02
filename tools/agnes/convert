@@ -1,0 +1,4 @@
+#!/bin/bash
+set -eu
+export OMP_NUM_THREADS=16 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=16
+exec scratch/py/bin/python -Bu scratch/prep/convert.py /mnt/data-hdd/models/agnes-3.1-pro-bf16 scratch/draft /home/radneon/models/agnes-a1 evidence/reference >evidence/conversion.log 2>&1

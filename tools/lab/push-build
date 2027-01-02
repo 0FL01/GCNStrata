@@ -1,17 +1,18 @@
 #!/bin/bash
-# push-build NAME [--replace] [--probes] [--hyperloop-lite] [--bread-commit] [--memory23] [--r1p]   (run inside a GCNStrata checkout/worktree on NC Lab)
+# push-build NAME [--replace] [--agnes] [--probes] [--hyperloop-lite] [--bread-commit] [--memory23] [--r1p]   (run inside a GCNStrata checkout/worktree on NC Lab)
 #
 # Sends the working tree exactly as it is (tracked files with local edits plus
 # untracked, not ignored files) to amude and builds it there with
 # ~/strata-rd/bin/nemo-build. Records the commit, whether the tree was dirty
 # and BLAKE3 and v2 SHA-256 of the diff and untracked inventory in the build's BUILD.json.
 set -euo pipefail
-name=${1:?usage: push-build NAME [--replace] [--probes] [--hyperloop-lite] [--bread-commit] [--memory23] [--r1p]}
+name=${1:?usage: push-build NAME [--replace] [--agnes] [--probes] [--hyperloop-lite] [--bread-commit] [--memory23] [--r1p]}
 shift
 [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "invalid build name" >&2; exit 2; }
-replace= probes= hyperloop= bread= memory= r1p=
+replace= agnes= probes= hyperloop= bread= memory= r1p=
 for arg in "$@"; do
   case $arg in
+    --agnes) agnes=1;;
     --replace) replace=--replace;;
     --probes) probes=--probes;;
     --r1p) r1p='STRATA_NEMO_R1P=ON';;
@@ -26,6 +27,14 @@ top=$(git rev-parse --show-toplevel)
 cd "$top"
 commit=$(git rev-parse HEAD)
 if [[ -n $(git status --porcelain --untracked-files=normal) ]]; then dirty=1; else dirty=0; fi
+if [[ $agnes ]]; then
+  [[ -z $bread$memory$r1p$hyperloop ]] || { echo "Nemo options on Agnes build" >&2; exit 2; }
+  diff_b3=$(python3 tools/lab/build_identity.py diff --blake3-only)
+  script=$(base64 -w0 tools/lab/agnes-build)
+  git ls-files -co --exclude-standard -z | tar --null -T - -czf - |
+    ssh -F "$ssh_conf" amude "env SOURCE_COMMIT=$commit SOURCE_DIRTY=$dirty SOURCE_DIFF_BLAKE3=$diff_b3 bash -c 'source <(echo $script | base64 -d)' agnes-build $name $replace $probes"
+  exit
+fi
 diff_ids=$(python3 tools/lab/build_identity.py diff)
 read -r diff_sha diff_b3 <<< "$diff_ids"
 # amude uses an offline, vendored Rust toolchain in the lab dependency cache.

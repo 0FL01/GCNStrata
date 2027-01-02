@@ -2,6 +2,8 @@
 
 ## Active research
 
+**Agnes-3.1-Pro — [BF16 to native gfx906](2027-01-02-agnes.md)**. Active, not a production pin. Keep 500000 INT8 KV allocation separate from the 128000-token qualification ceiling.
+
 **D26 — [R1P shipped](https://github.com/0FL01/strata-mi50-lain/blob/bad6ce8616fe4596a8e29681eed457ce21025695/artifacts/nemo-d26-20261231/README.md#production-r1p) 2027-01-01 12:57:04 UTC.** [VIS1](https://github.com/0FL01/strata-mi50-lain/blob/d9d299e84938aa7c93384ea7c4d990e65d71b13b/artifacts/nemo-d26-20261231/vision/README.md) shipped at 13:53:27 UTC with RC1 as rollback. [Outcome and constraints](2026-12-31-nemo-d26.md) · [ledger](ledger.md#h-nemo-d26-depth). The initial frozen SMELT T2 and Agnes T3 did not transfer. The production graph instead revisits the three stateless expert branches after DSA19 at eligible positions, retaining all three original R1T corrections. No forced stop, second attention history or extra position. Four matched attempts vs D25: same functional count, −8.25% generated, +1.35% elapsed. Not a general intelligence or 25–40% saving claim.
 
 **D25 — [RC4 shipped](https://github.com/0FL01/strata-mi50-lain/blob/c1f94f21e8266299f3c947cb564c7c030ee00e5c/artifacts/nemo-d25-20261231/README.md) 2026-12-31 22:15:20 UTC.** D24 S1R retained for rollback. [Outcome and limits](ledger.md#h-nemo-d25-memory). Improved completion on the Fleet pressure test, not a general speed or recall claim. Two paired ordinary projects with two seeds: 4/4 each, +8.72% observed CLI time. The additional revision vote and Vibe text are **not** installed. Keep 3×500K, current tools, permissions and native V15. No changes to OpenCode or OCM.

@@ -1524,3 +1524,72 @@ Keep RC3's weights, fallback, eligible requests, votes and first-write behavior 
 **Accepted on the active branch, [D26 VIS1](https://github.com/0FL01/strata-mi50-lain/blob/d9d299e84938aa7c93384ea7c4d990e65d71b13b/artifacts/nemo-d26-20261231/vision/README.md), 2027-01-01.** RC1 `V` used the same zero rewind as a namespace change. A Pixtral hit could still cost full LM prefill. Never reuse on token IDs alone: every patch ID is 10. `735dabe8` bounds reuse by the first different absolute projected row (all FP32 bytes) before checking IDs; preserve only the causal snapshot with shifted MTP and rebuilt lexical window. No image donors. On four MI50s: 7 distinct prompts × 32 IDs, target/draft state and proposal totals match cold, including an earlier text edit and recovery after cancel. Real Solo MAX, two PNG reads: 40043 → 632 fresh positions on those turns. Do not attribute the final answer change to model quality: the last input differed, and changing cached-token usage alone reproduced the +2-ID meter difference on synthetic SSE.
 
 **Limit.** At 43998 positions, green replacement failed the one-word check on seed 2718. [Three paired live controls](https://github.com/0FL01/strata-mi50-lain/blob/d9d299e84938aa7c93384ea7c4d990e65d71b13b/artifacts/nemo-d26-20261231/vision/vis1-compare.jsonl) match warm and cold including that tool call; 2/3 correct each. With embeddings cached, 303 vs 43998 fresh, 0.269 vs 15.821 s mean prompt time. This does not accelerate the image encoder (9.102 s for a new 1176² image). Revisit displaced branches separately if traffic shows recurrent misses after intervening sessions; namespace changes must still reset active state.
+
+### H-Agnes-U3 — Shifter on wave64
+
+Partial, [A1](2027-01-02-agnes.md). [Upstream at 32fbc21](https://github.com/yufenghuang/shifter/tree/32fbc213abfea5aad289b7320ccced3d56f0528d/components/shifter-quant) supplies tensor fitting (weight-only) and an integer contract, not an end-to-end SQ_K_XL recipe. The HIP MoE WMMA path is not a gfx906 implementation. Use the SQ3-G8-A1S1 reconstruction, not the upstream byte layout: three byte-lane planes plus 2-bit states; no low bit drop. In `tools/agnes/fit.py` an independent decoder exactly recovers the fitter output on seeded BF16 controls; H128×640, H512×2560 and identity×640 relative squared errors .02351/.02418/.02367 on different Gaussian samples, not a comparison of rotations on model weights. Score signed rotations, diagonal conditioning and output RMS compensation on the same real calibration activations. Compare two SDOT4 schedules (register reconstruction and post-dot shift) on hardware. No speed or service claim from the host tests.
+
+A1 observed block 0, real BF16 reference inputs: 503 calibration tokens, 567 uses of the 12 most frequent experts. Gate/up relative output MSE 1.9454% identity, 1.4187% H128, 1.1850% balanced H128, 1.1711% after RMS restoration vs 1.1870% best balanced H512. Down 2.1298% identity vs 1.9420% H128 with half RMS restoration (balanced H128 lost). Local projection fit only. The actual 512-expert encode took 3.05 + 1.51 s (16 AVX2 threads on E5-2698B v3), much less than HDD time. Evidence: `agnes-a1/evidence/reference/fit.json`. Prefer physical order and `MADV_RANDOM` for the sparse reference PLE gathers: the disk has 8192 KiB readahead and concurrent whole-shard BLAKE3 readers heavily delayed these lookups. Do not infer low token throughput from HDD calibration time.
+
+**A1 rate split screen.** `tools/agnes/lattices.py` on amude, BF16 layers 0/20/55,
+gate/up/down, four fixed experts × 16 rows per projection. Equal mean of nine
+relative squared weight errors; candidate row scale grid followed by least squares,
+no importance or A8. 18 cells
+in control-plane `artifacts/agnes-a1-20270102/`.
+
+| Code | bits before row scale | raw % | signed H512 GU/H128 D % |
+|---|---:|---:|---:|
+| plain 3 | 3 | 4.4040 | 4.0556 |
+| SHI3 G8 unsigned A2 | 3.25 | 2.7548 | 2.4922 |
+| A: SQ3 G8 A1S1 | 3.25 | 2.4895 | 2.3793 |
+| SQ3 G16 A2S2 | 3.25 | 2.7203 | 2.6080 |
+| B: SQ2 G4 A2S2 / SQ3 G4 A1S2 | 3.25 | 3.5260 | 3.4677 |
+| C: SQ3 G16 A1S1 / SQ3 G8 A2S2 | 3.25 | 2.7608 | 2.6285 |
+| SQ4 G8 A1S1 | 4.25 | 0.6822 | 0.6482 |
+
+Prefer A for the first complete target. Reject the two down-heavy splits for this
+screen only: no measured downstream sensitivity justifies their average cost.
+The U4 control would cost +14.06 GiB across all banks. Weight distortion is
+neither a held-out KL nor a claim about agent quality. First 16 actual fitted
+layers: 11 balanced H128 and 5 balanced H512 gate/up; mean best calibration
+output MSE 1.4392%, down 2.0809%. Physical evidence is in `reference/fit.json`.
+
+### H-Agnes-verify — journal and exact alternatives
+
+Under test. Decode and speculative verification use the same ordinal counter
+and ranked target draw. GDN keeps one matrix plus a 16-entry rank-one journal,
+not nine full state copies. Proof compares accepted lengths 0–8 and replacement
+rows, live V/K, pools, short histories, taps via draft KV, and logits. The SDOT8
+challenger keeps A8 exact: \(x=16h+l+8\) for signed high and recentered low
+nibbles, with group correction from a dot against ones. All 8160 legal base,
+append, shift and symmetric A8 combinations passed scalar reconstruction.
+Measure against register and post-dot SDOT4, not a different A4 activation policy.
+
+Hardware admission notes: the pinned tokenizer is dense only through ID 248088.
+Keep all 248320 rows for reference KL but exclude 231 padded IDs from draft and
+target selection, including the unrestricted CPU fallback. On the first run the
+original drafter BLAKE3 pair was recorded before conversion; pin this pair, not
+just the HF geometry shared with an incorrect donor. Control-plane adapter
+checks caught a stop marker inside XML and a truncated multi-call reason. Do not
+charge drained post-STOP tokens or the initial prefill prediction to the decode
+rate. Prompt snapshots get six dedicated slots, separate from four prefill and
+two decode cuts, so a long thought cannot evict its own prompt boundary.
+
+### H-Agnes-alias — accepted on local BF16
+
+`tools/agnes/aliases.py` compared all 24 tensors in each of 24–27 and 28–31
+with the corresponding 20–23 sources on amude, exact across 41477617280 bytes.
+This removes 20132659200 routed parameters, not eight recurrent histories.
+The final fit for each block included 1509 original activation positions (three
+logical visits); never calibrate only on the first or reuse its KV. Receipt:
+control plane `artifacts/agnes-a1-20270102/aliases.json`. The separate row
+collector gathered all 10416 distinct PLE addresses touched by the control
+sequences without scanning the table again. The SATA SSD is `/dev/sda2`, not
+the BF16 source disk. No direct source table path in the engine.
+
+PLE-32 producer: 128 shards, 54400261400 B under `/home/radneon/models/agnes-a1`,
+relative squared error 2.84630e-5 over the table. Independent 10416 referenced
+rows against original BF16 2.83992e-5 (`ple.json`, `ple-check.json` in the same
+control plane artifact). These are row reconstruction errors, not logit KL.
+The 3606.53 s producer duration includes competition with other HDD streams and
+the pause for sparse calibration, not output hashing or ordinary lookup cost.

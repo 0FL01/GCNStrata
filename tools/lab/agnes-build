@@ -1,0 +1,40 @@
+#!/bin/bash
+# Invoked by push-build --agnes. Only this model's isolated build slot.
+set -euo pipefail
+name=$1; shift
+[[ $name =~ ^agnes-[a-zA-Z0-9._-]+$ ]] || exit 2
+R=$HOME/strata-rd
+B=$R/builds/$name
+probes=OFF; replace=
+for arg in "$@"; do
+  case $arg in
+    --probes) probes=ON;;
+    --replace) replace=1;;
+    *) exit 2;;
+  esac
+done
+if [[ -e $B ]]; then
+  [[ $replace && -f $B/.agnes-dev && ! -L $B ]] || { echo 'slot exists or protected'; exit 3; }
+  rm -rf -- "$B"
+fi
+mkdir -p "$B/src"
+[[ $SOURCE_DIRTY != 1 ]] || touch "$B/.agnes-dev"
+tar xzf - -C "$B/src"
+cd "$B/src"
+tree=$(find . -type f -print0 | LC_ALL=C sort -z | python3 tools/lab/build_identity.py tree --blake3-only)
+export CCACHE_DIR=$R/cache/ccache
+cmake -S . -B native -DCMAKE_BUILD_TYPE=Release -DSTRATA_HIP_GFX906=ON \
+  -DCMAKE_HIP_ARCHITECTURES=gfx906 -DCMAKE_HIP_COMPILER=/opt/rocm/core-7.14/lib/llvm/bin/clang++ \
+  -DCMAKE_PREFIX_PATH=/opt/rocm -DCMAKE_HIP_PLATFORM=amd -DSTRATA_AGNES_ONLY=ON \
+  -DSTRATA_AGNES_PROBES=$probes -DCMAKE_HIP_COMPILER_LAUNCHER=ccache \
+  > "$B/configure.log" 2>&1 || { tail -30 "$B/configure.log"; exit 5; }
+cmake --build native -j 6 > "$B/build.log" 2>&1 || { grep -E 'error|undefined reference' "$B/build.log" | head -40; exit 6; }
+python3 - "$name" "$tree" "$probes" <<'PY'
+import json,sys,os,subprocess,time
+elf=subprocess.check_output(['b3sum','--num-threads','0','--no-names','native/strata-agnes'],text=True).strip()
+info=dict(tool='agnes-build/1',name=sys.argv[1],source_commit=os.environ['SOURCE_COMMIT'],
+          source_dirty=os.environ['SOURCE_DIRTY'],source_diff_blake3=os.environ['SOURCE_DIFF_BLAKE3'],
+          source_tree_blake3=sys.argv[2],probes=sys.argv[3],elf_blake3=elf,built_utc=time.strftime('%FT%TZ',time.gmtime()))
+with open('../BUILD.json','x') as out: json.dump(info,out,indent=2)
+print(info)
+PY

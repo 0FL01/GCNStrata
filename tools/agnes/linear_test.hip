@@ -1,0 +1,101 @@
+// hipcc -O3 -std=c++17 --offload-arch=gfx906 src/agnes/linear.hip tools/agnes/linear_test.hip -o linear_test
+#include "../../src/agnes/agnes.hpp"
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <random>
+#include <vector>
+
+namespace {
+using namespace agnes;
+struct Buffer {
+    void* ptr = nullptr;
+    explicit Buffer(size_t bytes) { check(hipMalloc(&ptr, bytes)); }
+    ~Buffer() { (void)hipFree(ptr); }
+    void upload(const void* data, size_t bytes) { check(hipMemcpy(ptr, data, bytes, hipMemcpyHostToDevice)); }
+};
+
+void test(int bits, int in, int out) {
+    constexpr int N = MAX_BATCH;
+    const int size = in * out;
+    std::mt19937 gen(1234);
+    std::vector<float> x(in * N), y(out * N), scales(size / 64);
+    std::vector<int8_t> codes(size);
+    std::vector<uint16_t> bf(size);
+    for (auto& v : codes) v = int(gen() % 255) - 127;
+    for (auto& v : scales) v = (1 + gen() % 511) / 32768.f;
+    for (auto& v : bf) v = (gen() % 2 ? 0x3c00 : 0xbc00) + gen() % 512;
+    for (auto& v : x) v = (int(gen() % 20001) - 10000) / 4096.f;
+    // Pin G64 maxima for the independent CPU sample, avoiding ambiguity
+    // from approximate reciprocal instructions right at digit boundaries.
+    if (bits == 8) for (int t : {0,1,7,16,255})
+        for (int k = 0; k < in; k += 64) x[t * in + k + gen() % 64] = 127.f / 32.f;
+    // Distinct rows, duplicate inputs in every tile, all-zero G64, exact RNE ties.
+    for (int i = 0; i < 64; ++i) x[i] = 0;
+    x[64] = 127; x[65] = 2.5f; x[66] = -3.5f;
+    for (int t = 2; t < N; t += 3) std::memcpy(&x[t * in], x.data(), in * sizeof(float));
+    Buffer w(size * 2), a(x.size() * sizeof(float)), b(y.size() * sizeof(float)), tmp(24 << 20);
+    a.upload(x.data(), x.size() * sizeof(float));
+    if (bits == 8) {
+        w.upload(codes.data(), size);
+        check(hipMemcpy(static_cast<char*>(w.ptr) + size, scales.data(), scales.size() * sizeof(float), hipMemcpyHostToDevice));
+    } else w.upload(bf.data(), size * 2);
+    std::vector<float> singles(y.size());
+    auto run = [&](int start, int n, float* dst) {
+        linear({nullptr, {static_cast<char*>(tmp.ptr), 24 << 20}, 0, n, n <= 8},
+               {w.ptr, out, in, bits}, static_cast<float*>(a.ptr) + start * in, static_cast<float*>(b.ptr));
+        check(hipGetLastError());
+        check(hipMemcpy(dst, b.ptr, n * out * sizeof(float), hipMemcpyDeviceToHost));
+    };
+    for (int t = 0; t < N; ++t) run(t, 1, &singles[t * out]);
+    for (int n : {2,3,4,5,6,7,8,9,15,16,17,31,128,255,256}) {
+        run(0, n, y.data());
+        if (std::memcmp(y.data(), singles.data(), n * out * sizeof(float)))
+            throw std::runtime_error("batch differs from singles: n=" + std::to_string(n));
+    }
+    // Independent arithmetic on selected rows.
+    for (int t : {0,1,7,16,255}) {
+        const float* v = x.data() + t * in;
+        for (int o = 0; o < out; ++o) {
+            float z[64] = {};
+            if (bits == 8) {
+                for (int k = 0; k < in; k += 64) {
+                    float m = 0;
+                    for (int i = 0; i < 64; ++i) m = std::fmax(m, std::fabs(v[k+i]));
+                    const float inv = m ? 127.f / m : 0.f;
+                    int dot = 0;
+                    for (int i = 0; i < 64; ++i)
+                        dot += codes[o*in+k+i] * int(std::nearbyint(v[k+i] * inv));
+                    float& acc = z[k/64 % 8];
+                    acc = std::fma(float(dot), scales[(o*in+k)/64] * (m / 127.f), acc);
+                }
+            } else {
+                for (int k = 0; k < in; ++k) {
+                    uint32_t u = uint32_t(bf[o*in+k]) << 16;
+                    float f;
+                    std::memcpy(&f, &u, sizeof(f));
+                    float& acc = z[k/2 % 64];
+                    acc = std::fma(f, v[k], acc);
+                }
+            }
+            for (int d = bits == 8 ? 4 : 32; d; d >>= 1)
+                for (int i = 0; i < d; ++i) z[i] += z[i+d];
+            const float actual = y[t*out+o];
+            if (!(std::fabs(actual - z[0]) <= 0.0002f * (1 + std::fabs(z[0])))) {
+                std::fprintf(stderr, "t=%d o=%d actual=%g expected=%g\n", t, o, actual, z[0]);
+                throw std::runtime_error("CPU mismatch");
+            }
+        }
+    }
+    std::printf("PASS bits=%d in=%d out=%d\n", bits, in, out);
+}
+} // namespace
+int main() {
+    test(8, 320, 4);
+    test(8, 640, 37);
+    test(8, 2560, 64);
+    test(8, 10240, 35);
+    test(8, 12800, 32);
+    test(16, 2560, 1);
+    test(16, 10240, 65);
+}
