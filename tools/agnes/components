@@ -6,7 +6,7 @@ root=$(realpath "$(dirname "$0")/../..")
 log="evidence/${1:?stem}.components"
 export HSA_SCRATCH_SINGLE_LIMIT=8388608
 ulimit -c 0
-for name in linear sample qsa moe; do
+for name in linear sample qsa draft moe; do
   args=()
   [[ $name != moe ]] || args=(--bench)
   if "$root/native/agnes-$name" "${args[@]}" >> "$log" 2>&1; then

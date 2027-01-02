@@ -232,10 +232,10 @@ void gdn(Run r,Weights w,void* buffer,const float* x,float* y) {
     auto* rates=r.tmp.take<float2>(n*NV);
     auto* out=r.tmp.take(n*C);
     w.prefix+="linear_attn.";
-    linear(r,w.mat("in_proj_qkv.weight"),x,raw);
-    linear(r,w.mat("in_proj_z.weight"),x,z);
-    linear(r,w.mat("in_proj_a.weight"),x,a);
-    linear(r,w.mat("in_proj_b.weight"),x,b);
+    fan(r,x,{{w.mat("in_proj_qkv.weight"),raw},
+             {w.mat("in_proj_z.weight"),z},
+             {w.mat("in_proj_a.weight"),a},
+             {w.mat("in_proj_b.weight"),b}});
     const auto* taps=w.vec("conv1d.weight");
     const auto* bias=w.vec("dt_bias");
     const auto* log_a=w.vec("A_log");

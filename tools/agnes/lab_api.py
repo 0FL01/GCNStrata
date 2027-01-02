@@ -31,7 +31,7 @@ async def session(stem,draft):
         try:
             buf=await asyncio.wait_for(reader.readline(),30)
             if not re.fullmatch(b'[a-f0-9]{64}\n',buf): raise ValueError('lab handshake')
-            args=SimpleNamespace(engine=ROOT/'native/strata-agnes',weights=Path('/home/radneon/models/agnes-a1'),
+            args=SimpleNamespace(engine=ROOT/'native/strata-agnes',weights=Path('/home/radneon/models/agnes-a2'),
                                  tokenizer=None,ctx=500000,admission=128000,draft=draft,lock_host=False)
             runner=web.AppRunner(application(args,buf.strip().decode()),access_log=None)
             await runner.setup()

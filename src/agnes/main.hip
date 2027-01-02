@@ -65,7 +65,7 @@ int serve(int argc,char** argv) {
     require(!root.empty() && ctx>=2 && ctx<=500000 && draft>=0 && draft<=7 && batch>0 && batch<=MAX_BATCH,"configuration");
     auto t=Clock::now();
     Pipeline model(root,ctx,draft,batch,lock);
-    fprintf(stderr,"Agnes 3.1 Pro A1 context=%d KV=INT8 batch=%d draft=%d load_s=%.4f\n",ctx,batch,draft,seconds(t));
+    fprintf(stderr,"Agnes 3.1 Pro A2 context=%d KV=INT8 batch=%d draft=%d load_s=%.4f\n",ctx,batch,draft,seconds(t));
     Input input;
     std::cout<<std::setprecision(10)<<"READY"<<std::endl;
     std::string line;

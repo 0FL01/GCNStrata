@@ -1,5 +1,7 @@
 #include "agnes.hpp"
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <algorithm>
 
 namespace agnes {
@@ -274,29 +276,29 @@ __global__ void __launch_bounds__(1024) select_blocks(const unsigned* all,int st
 // 32 lanes own one cell, eight contiguous K channels/lane. Exchange the
 // unwanted half of each partial vector at each butterfly stage, leaving
 // a complete head score on its corresponding lane rather than 12 allreduces.
+template<int s=8>
 __device__ __forceinline__ float reduce_heads(float (&p)[16],int lane) {
 #pragma unroll
-    for(int s=8;s;s>>=1) {
-#pragma unroll
-        for(int i=0;i<s;i++) {
-            float send=(lane&s)?p[i]:p[i+s];
-            float keep=(lane&s)?p[i+s]:p[i];
-            p[i]=keep+__shfl_xor(send,s,32);
-        }
+    for(int i=0;i<s;i++) {
+        float send=(lane&s)?p[i]:p[i+s];
+        float keep=(lane&s)?p[i+s]:p[i];
+        p[i]=keep+__shfl_xor(send,s,32);
     }
-    return p[0]+__shfl_xor(p[0],16,32);
+    if constexpr(s>1) return reduce_heads<s/2>(p,lane);
+    else return p[0]+__shfl_xor(p[0],16,32);
 }
 struct Partial { float value[D],peak,sum; };
+template<int Heads=G>
 __global__ void __launch_bounds__(256) attend(const Row* rows,const float* qg,const int* ids,
                                               int pos,int chunks,Partial* parts) {
-    int t=threadIdx.x,l=t&31,w=t/64,r=blockIdx.z,g=blockIdx.y,c0=blockIdx.x*Chunk;
+    int t=threadIdx.x,l=t&31,w=t/64,r=blockIdx.z,h0=blockIdx.y*Heads,g=h0/G,c0=blockIdx.x*Chunk;
     int visible=pos+r+1,blocks=visible/4;
     int width=min(Top,blocks)*4+(visible&3);
     int count=min(Chunk,width-c0);
     if(count<=0) return;
-    Partial* out=parts+((r*chunks+blockIdx.x)*KV+g)*G;
+    Partial* out=parts+(r*chunks+blockIdx.x)*Q+h0;
     __shared__ int row[Chunk];
-    __shared__ float query[G][D],prob[G][Chunk];
+    __shared__ float query[Heads][D],prob[Heads][Chunk];
     if(t<count) {
         int cell=c0+t,b=cell/4;
         if(blocks>Top) b=b<Top?ids[r*Top+b]:blocks;
@@ -305,7 +307,7 @@ __global__ void __launch_bounds__(256) attend(const Row* rows,const float* qg,co
     // Flip the two float4 halves for alternate 32-channel groups to
     // separate concurrent LDS vector loads over the gfx906 banks.
 #pragma unroll
-    for(int h=0;h<G;h++) query[h][t^((t>>3)&4)]=qg[((r*KV+g)*G+h)*2*D+t];
+    for(int h=0;h<Heads;h++) query[h][t^((t>>3)&4)]=qg[(r*Q+h0+h)*2*D+t];
     __syncthreads();
     for(int c=t/32;c<count;c+=8) {
         const Head& key=rows[row[c]].k[g];
@@ -316,18 +318,18 @@ __global__ void __launch_bounds__(256) attend(const Row* rows,const float* qg,co
         for(int j=0;j<8;j++) k[j]=float(int8_t((j<4?packed.x:packed.y)>>(8*(j&3))))*sc;
         float p[16]={};
 #pragma unroll
-        for(int h=0;h<G;h++) {
+        for(int h=0;h<Heads;h++) {
             const float* q=query[h]+l*8;
 #pragma unroll
             for(int j=0;j<8;j++) p[h]=fmaf(k[j],q[j^(l&4)],p[h]);
         }
         float dot=reduce_heads(p,l);
-        if(l<G) prob[l][c]=dot*(1.f/16);
+        if(l<Heads) prob[l][c]=dot*(1.f/16);
     }
     __syncthreads();
     int lane=t&63;
 #pragma unroll
-    for(int h=w;h<G;h+=4) {
+    for(int h=w;h<Heads;h+=4) {
         float a=lane<count?prob[h][lane]:-3.402823466e38f;
         float peak=max64(a);
         float e=lane<count?__expf(a-peak):0.f;
@@ -338,16 +340,122 @@ __global__ void __launch_bounds__(256) attend(const Row* rows,const float* qg,co
     __syncthreads();
     // Every value byte is consumed by all twelve heads, each wave shares
     // its scale. Accumulation order is always increasing physical token ID.
-    float acc[G]={};
+    float acc[Heads]={};
 #pragma unroll 2
     for(int c=0;c<count;c++) {
         const Head& val=rows[row[c]].v[g];
         float v=float(val.code[t])*val.scale[w];
 #pragma unroll
-        for(int h=0;h<G;h++) acc[h]=fmaf(prob[h][c],v,acc[h]);
+        for(int h=0;h<Heads;h++) acc[h]=fmaf(prob[h][c],v,acc[h]);
     }
 #pragma unroll
-    for(int h=0;h<G;h++) out[h].value[t]=acc[h];
+    for(int h=0;h<Heads;h++) out[h].value[t]=acc[h];
+}
+// Keep each dot accumulator scalar. Dynamic indexing of the dual partials
+// with HIP-Clang 23 emits a register-selection ladder and SGPR spills.
+template<int h=0>
+__device__ __forceinline__ void dual(const float (&query)[G][8][32],const float (&k)[2][8],
+                                       float (&left)[16],float (&right)[16],int l) {
+    if constexpr(h==4 || h==8) __builtin_amdgcn_sched_barrier(0);
+    float a=0,b=0;
+#pragma unroll
+    for(int j=0;j<8;++j) {
+        float q=query[h][j][l];
+        a=fmaf(k[0][j],q,a);
+        b=fmaf(k[1][j],q,b);
+    }
+    left[h]=a; right[h]=b;
+    if constexpr(h+1<G) dual<h+1>(query,k,left,right,l);
+}
+// Two cells per lane reuse each query read. Transpose the eight channels
+// on entry so the reads are bank-linear without a per-FMA half selection.
+// Once the dots are done, reuse the query storage to stage packed values:
+// each wave now computes three heads x four adjacent channels per lane.
+__global__ void __launch_bounds__(256,2) attend_fast(const Row* rows,const float* qg,const int* ids,
+                                                    int pos,int chunks,Partial* parts) {
+    const int t=threadIdx.x,l=t&31,lane=t&63,w=t/64,r=blockIdx.z,g=blockIdx.y;
+    const int visible=pos+r+1,blocks=visible/4,c0=blockIdx.x*Chunk;
+    const int count=min(Chunk,min(Top,blocks)*4+(visible&3)-c0);
+    if(count<=0) return;
+    Partial* out=parts+(r*chunks+blockIdx.x)*Q+g*G;
+    __shared__ int row[Chunk];
+    __shared__ union {
+        float query[G][8][32];
+        unsigned value[Chunk][64];
+    } tile;
+    __shared__ float prob[G][Chunk],scale[Chunk][4];
+    if(t<Chunk) {
+        // Pad speculative loads with a valid cell, never a future ID.
+        int cell=c0+min(t,count-1),b=cell/4;
+        if(blocks>Top) b=b<Top?ids[r*Top+b]:blocks;
+        row[t]=4*b+(cell&3);
+    }
+#pragma unroll
+    for(int h=0;h<G;h++) tile.query[h][t%8][t/8]=qg[(r*Q+g*G+h)*2*D+t];
+    __syncthreads();
+#pragma unroll 1
+    for(int i=0;8*i<count;i+=2) {
+        float k[2][8],left[16]={},right[16]={};
+#pragma unroll
+        for(int a=0;a<2;a++) {
+            const Head& key=rows[row[t/32+8*(i+a)]].k[g];
+            uint2 u=*reinterpret_cast<const uint2*>(key.code+l*8);
+            float sc=key.scale[l/8];
+#pragma unroll
+            for(int j=0;j<8;j++) k[a][j]=float(int8_t((j<4?u.x:u.y)>>(8*(j&3))))*sc;
+        }
+        dual(tile.query,k,left,right,l);
+        float a=reduce_heads(left,l),b=reduce_heads(right,l);
+        if(l<G) {
+            prob[l][t/32+8*i]=a*(1.f/16);
+            prob[l][t/32+8*(i+1)]=b*(1.f/16);
+        }
+    }
+    // One vector load per 16 bytes, plus four scales shared within
+    // each 16-lane team. Overlap VMEM latency with the softmax trees.
+    uint4 v[4];
+    float vs[4];
+#pragma unroll
+    for(int i=0;i<4;i++) {
+        const Head& val=rows[row[t/16+16*i]].v[g];
+        v[i]=*reinterpret_cast<const uint4*>(val.code+16*(t%16));
+        vs[i]=val.scale[t%4];
+    }
+    __syncthreads();
+#pragma unroll
+    for(int h=w;h<G;h+=4) {
+        float a=lane<count?prob[h][lane]:-3.402823466e38f;
+        float peak=max64(a);
+        float e=lane<count?__expf(a-peak):0.f;
+        float sum=sum64(e);
+        prob[h][lane]=e;
+        if(!lane) { out[h].peak=peak; out[h].sum=sum; }
+    }
+#pragma unroll
+    for(int i=0;i<4;i++) {
+        int c=t/16+16*i;
+        unsigned* u=tile.value[c]+4*(t%16);
+        u[0]=v[i].x; u[1]=v[i].y; u[2]=v[i].z; u[3]=v[i].w;
+        if(t%16<4) scale[c][t%4]=vs[i];
+    }
+    __syncthreads();
+    float acc[3][4]={};
+#pragma unroll 8
+    for(int c=0;c<count;c++) {
+        unsigned u=tile.value[c][lane];
+        float sc=scale[c][lane/16];
+#pragma unroll
+        for(int j=0;j<4;j++) {
+            float x=float(int8_t(u>>(8*j)))*sc;
+#pragma unroll
+            for(int a=0;a<3;a++) acc[a][j]=fmaf(prob[w+4*a][c],x,acc[a][j]);
+        }
+    }
+#pragma unroll
+    for(int a=0;a<3;a++) {
+#pragma unroll
+        for(int j=0;j<4;j++) out[w+4*a].value[4*lane+j]=acc[a][j];
+    }
 }
 __global__ void merge(const Partial* parts,const float* qg,int pos,int chunks,float* gated) {
     int t=threadIdx.x,r=blockIdx.y,h=blockIdx.x,visible=pos+r+1;
@@ -397,10 +505,10 @@ void qsa(Run r,Weights w,void* state,int capacity,const float* x,float* y) {
     float* idx=r.tmp.take(n*IX);
     float* k=r.tmp.take(n*KV*D);
     float* v=r.tmp.take(n*KV*D);
-    linear(r,w.mat("self_attn.q_proj.weight"),x,qg);
-    linear(r,w.mat("self_attn.k_proj.weight"),x,k);
-    linear(r,w.mat("self_attn.v_proj.weight"),x,v);
-    linear(r,w.mat("self_attn.indexer.index_qk_proj.weight"),x,idx);
+    fan(r,x,{{w.mat("self_attn.q_proj.weight"),qg},
+             {w.mat("self_attn.k_proj.weight"),k},
+             {w.mat("self_attn.v_proj.weight"),v},
+             {w.mat("self_attn.indexer.index_qk_proj.weight"),idx}});
     Norms norms{w.vec("self_attn.q_norm.weight"),w.vec("self_attn.k_norm.weight"),
                 w.vec("self_attn.indexer.q_layernorm.weight"),w.vec("self_attn.indexer.k_layernorm.weight")};
     prepare<<<dim3(Q+KV+IQ+1,n),64,0,stream>>>(st,r.pos,qg,k,v,idx,norms);
@@ -430,9 +538,16 @@ void qsa(Run r,Weights w,void* state,int capacity,const float* x,float* y) {
     Arena scratch=r.tmp;
     constexpr int Batch=128;
     auto* parts=scratch.take<Partial>(size_t(std::min(n,Batch))*chunks*Q);
+    const char* attn=std::getenv("AGNES_ATTN");
+    const bool fast=attn && std::strcmp(attn,"fast")==0;
     for(int i=0;i<n;i+=Batch) {
         int batch=std::min(Batch,n-i);
-        attend<<<dim3(chunks,KV,batch),D,0,stream>>>(rows,qg+i*Q*2*D,ids+i*Top,r.pos+i,chunks,parts);
+        if(fast)
+            attend_fast<<<dim3(chunks,KV,batch),D,0,stream>>>(rows,qg+i*Q*2*D,ids+i*Top,r.pos+i,chunks,parts);
+        else if(std::getenv("AGNES_QSA6"))
+            attend<6><<<dim3(chunks,KV*2,batch),D,0,stream>>>(rows,qg+i*Q*2*D,ids+i*Top,r.pos+i,chunks,parts);
+        else
+            attend<G><<<dim3(chunks,KV,batch),D,0,stream>>>(rows,qg+i*Q*2*D,ids+i*Top,r.pos+i,chunks,parts);
         merge<<<dim3(Q,batch),D,0,stream>>>(parts,qg+i*Q*2*D,r.pos+i,chunks,gated+i*Q*D);
     }
     check(hipGetLastError());

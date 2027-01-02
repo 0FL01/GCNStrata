@@ -18,7 +18,9 @@ namespace fs=std::filesystem;
 constexpr size_t MiB=1ull<<20;
 constexpr int Cards=4, Layers=56;
 inline int physical(int i) { return i>=24 && i<32 ? 20+i%4 : i; }
-inline int owner(int i) { int p=physical(i); return (p<24?p:p-8)/12; }
+// Move one delta layer off each memory-heavy stage (five QSA banks
+// on rank 1, output and drafter on rank 3). The repeated bank stays local.
+inline int owner(int i) { return i<13?0:i<32?1:i<45?2:3; }
 inline void require(bool test,const std::string& context) {
     if (!test) throw std::runtime_error("invalid "+context);
 }
@@ -54,15 +56,19 @@ struct File {
     }
     void populate() const {
         // Lab jobs do not have the service container's unlimited RLIMIT_MEMLOCK.
-        // Fault in the read-only tables up front rather than benchmarking SATA
-        // random reads as inference. Never use residency for integrity checks.
-        if(resident()==size) return;
+        // Read-only POPULATE_READ alone allowed 10k major faults after a
+        // cold model switch. In unprivileged labs, materialize private COW
+        // pages and immediately return the mapping to read-only. The fd
+        // was opened O_RDONLY. No write can reach a sealed model file.
+        auto* p=const_cast<char*>(data);
+        if(mprotect(p,size,PROT_READ|PROT_WRITE)) throw std::runtime_error("lab private mapping");
         for(size_t offset=0;offset<size;offset+=1024*MiB) {
             size_t span=std::min(size-offset,1024*MiB);
-            if(madvise(const_cast<char*>(data+offset),span,MADV_POPULATE_READ))
+            if(madvise(p+offset,span,MADV_POPULATE_WRITE))
                 throw std::runtime_error("cannot populate PLE/embedding");
             progress("host table bytes "+std::to_string(offset+span));
         }
+        if(mprotect(p,size,PROT_READ)) throw std::runtime_error("protect lab tables");
     }
     File(const File&)=delete;
     ~File(){ munmap(const_cast<char*>(data),size); }
@@ -92,7 +98,7 @@ struct Tables {
         if(!lock) { embed.populate(); grams.populate(); }
         auto bytes=embed.resident()+grams.resident();
         fprintf(stderr,"host_tables resident=%zu total=%zu\n",bytes,embed.size+grams.size);
-        require(!lock || bytes==embed.size+grams.size,"locked table residency");
+        require(bytes==embed.size+grams.size,"host table residency");
     }
     void lookup(const int* tokens,int pos,int n,float* embedding,float* ple) const {
         for(int r=0;r<n;r++) {
@@ -183,6 +189,7 @@ struct Pack {
         int bits,out,in;
         size_t offset,bytes,total=0;
         std::map<std::string,size_t> offsets;
+        std::map<std::string,size_t> fourth;
         while(index>>key) {
             require(bool(index>>bits>>out>>in>>offset>>bytes) && in>0 && out>0 && in<=65536 && out<=V &&
                     offset==((total+255)&~size_t(255)) && bytes>0 && bytes<=2ull*1024*MiB &&
@@ -191,6 +198,12 @@ struct Pack {
             bool tr=key.size()>10 && key.substr(key.size()-10)==".transform";
             if(tr) require((bits==1||bits==128||bits==512) && bytes==count*4,"rotation");
             else if(bits==3) require(in%32==0 && bytes==512*(count/32*13+2*out),"U3 size");
+            else if(bits==4) {
+                size_t plane=count/8,base=512*(count/32*13+2*out)+2048;
+                require(in%32==0 && bytes>base && (bytes-base)%plane==0 &&
+                        (bytes-base)/plane<=512,"mixed bank size");
+                fourth[key]=(bytes-base)/plane;
+            }
             else if(bits==32) require(out==1 && bytes==count*4,"vector");
             else require(in%64==0 && ((bits==8 && bytes==count/64*68) || (bits==16 && bytes==2*count)),"dense");
             offsets.emplace(key,offset);
@@ -199,6 +212,14 @@ struct Pack {
         }
         require(index.eof() && total,name+" records");
         File f(root/(name+".bin"),total);
+        for(auto& [key,hot]:fourth) {
+            auto a=at(key);
+            size_t end=offsets.at(key)+512*(size_t(a.in)*a.out/32*13+2*a.out);
+            const int* map=reinterpret_cast<const int*>(f.data+end);
+            int next=0;
+            for(int e=0;e<512;e++) if(map[e]!=-1) require(map[e]==next++,"mixed slot");
+            require(next==int(hot),"fourth plane count");
+        }
         auto* base=static_cast<char*>(dev.alloc(total));
         dev.weights+=total;
         for(auto& entry:tensors) entry.second.data=base+offsets.at(entry.first);
@@ -214,13 +235,15 @@ struct Pack {
     }
     Bank bank(const std::string& key,int rows,int width) const {
         auto a=at(key),m=at(key+".transform");
-        require(a.bits==3 && a.out==rows && a.in==width && m.in==width &&
+        require((a.bits==3 || a.bits==4) && a.out==rows && a.in==width && m.in==width &&
                 m.out==(width==H?1:512) && width%m.bits==0,"bank: "+key);
         size_t cells=size_t(512)*rows*width/32;
         auto* p=static_cast<const uint32_t*>(a.data);
         auto* s=reinterpret_cast<const uint8_t*>(p+3*cells);
-        return {p,p+cells,p+2*cells,s,reinterpret_cast<const uint16_t*>(s+cells),
-                static_cast<const float*>(m.data),m.bits};
+        auto* sc=reinterpret_cast<const uint16_t*>(s+cells);
+        auto* extra=a.bits==4?reinterpret_cast<const int*>(sc+512*rows):nullptr;
+        return {p,p+cells,p+2*cells,s,sc,static_cast<const float*>(m.data),m.bits,
+                extra,extra?reinterpret_cast<const uint32_t*>(extra+512):nullptr};
     }
     Weights view(const std::string& prefix={}) const { return {this,prefix}; }
     void expect(std::string name,int out,int in,int bits=8) const {

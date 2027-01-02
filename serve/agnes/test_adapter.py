@@ -72,6 +72,14 @@ class ToolTest(unittest.TestCase):
 
 @unittest.skipUnless(HF, 'set AGNES_HF_DIR to pinned HF tokenizer/template directory')
 class TemplateTest(unittest.TestCase):
+    def test_profile(self):
+        chat = Chat(Path(HF))
+        prompt = chat.prepare(dict(messages=MESSAGES, seed=25, min_p=0, repetition_penalty=1), 4096, 7)
+        self.assertEqual(prompt.command.split()[2:7], [b'25', b'1.0', b'20', b'0.95', b'7'])
+        for param in ('min_p', 'presence_penalty', 'frequency_penalty', 'repetition_penalty'):
+            with self.assertRaises(Invalid):
+                chat.prepare(dict(messages=MESSAGES, **{param:.2}), 4096, 7)
+
     def test_tool_stop(self):
         chat = Chat(Path(HF))
         prompt = chat.prepare(dict(messages=MESSAGES, tools=TOOLS, enable_thinking=False, stop='END'), 4096, 7)

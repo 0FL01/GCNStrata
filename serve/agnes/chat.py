@@ -96,6 +96,15 @@ class Prompt:
 
 class Chat:
     def __init__(self, path):
+        # Author defaults from the sealed checkpoint. Do not silently import
+        # penalties, min-p, or temperature conventions from a different model.
+        config = json.loads((path / 'generation_config.json').read_text(encoding='utf-8'))
+        require(config.get('do_sample') is True and config.get('eos_token_id') == list(EOS) and
+                (config.get('temperature'), config.get('top_k'), config.get('top_p')) == (1., 20, .95),
+                'unexpected Agnes generation profile')
+        self.sampling = {k: config[k] for k in ('temperature', 'top_k', 'top_p')}
+        self.neutral = dict(min_p=0., repetition_penalty=1., presence_penalty=0., frequency_penalty=0.)
+        require(all(config.get(k, v) == v for k, v in self.neutral.items()), 'unexpected Agnes filters')
         self.tok = Tokenizer.from_file(str(path / 'tokenizer.json'))
         require(self.tok.get_vocab_size()==248089, 'wrong Agnes vocabulary')
         for name, token in zip(('<|im_end|>', '<|endoftext|>', '<think>', '</think>',
@@ -157,8 +166,11 @@ class Chat:
         seed = body.get('seed')
         if seed is None:
             seed = secrets.randbits(64)
-        temp, k, p = (default if body.get(key) is None else body[key] for key, default in
-                      [('temperature', 1.0), ('top_k', 20), ('top_p', 0.95)])
+        for key, neutral in self.neutral.items():
+            value = body.get(key)
+            require(value is None or (type(value) in (float, int) and value == neutral),
+                    f'unsupported non-neutral {key}')
+        temp, k, p = (default if body.get(key) is None else body[key] for key, default in self.sampling.items())
         require(type(seed) is int and -(2**63) <= seed < 2**64 and type(k) is int and 0 <= k <= 248320
                 and type(temp) in (float, int) and 0 <= temp <= 2 and type(p) in (float, int)
                 and 0 < p <= 1, 'invalid sampling options')

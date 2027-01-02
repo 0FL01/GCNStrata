@@ -307,6 +307,7 @@ def application(args, key):
                     max_context=args.ctx, api_key=True, images=False)
         if request.path == '/v1/status':
             info['activity'] = dict(in_flight=len(engine.jobs))
+            info['sampling_defaults'] = dict(engine.chat.sampling, **engine.chat.neutral, do_sample=True)
         return web.json_response(info, status=200 if loaded or request.path == '/v1/status' else 503)
 
     async def models(request):

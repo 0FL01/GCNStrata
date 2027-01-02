@@ -74,7 +74,7 @@ inline void Pipeline::proof() {
                     "AR/verification logits at width "+std::to_string(width)+" row "+std::to_string(i));
     }
     progress("AR and verification logits match");
-    for(int cut:{0,4}) for(int accepted=0;accepted<=8;accepted++) {
+    for(int cut:{0,4,7,10}) for(int accepted=0;accepted<=8;accepted++) {
         int prefix=start+accepted, end=prefix+2;
         reset();
         forward(ids,0,end,false); dev[head_gpu].sync();
@@ -84,26 +84,52 @@ inline void Pipeline::proof() {
         forward(ids,0,start,false); dev[head_gpu].sync();
         auto offered=ids;
         for(int j=prefix;j<start+8;j++) offered[j]+=400;
-        if(!cut) {
-            forward(offered,start,8,true); dev[head_gpu].sync();
-        } else {
-            forward(offered,start,cut,true); dev[head_gpu].sync();
-            fill(packets[1],offered,start+cut,8-cut);
-            for(int g=0;g<Cards-(accepted<cut);++g) {
-                submit(g,packets[1],true,cut);
+        if(cut==10) {
+            using Rows=Handoff<Cards>;
+            Rows rows(3,[&](int g,const Rows::Row& r) {
+                auto p=packets[r.index%Cards].view(r.epoch,r.base+r.index);
+                if(!g) fill(p,r.epoch==1?offered:ids,p.pos,1);
+                submit(g,p,true,r.index);
                 dev[g].sync();
+            });
+            rows.begin(start,8); rows.publish();
+            rows.run([&](int i) {
+                if(i<accepted) require(single[i]==last_logits(start+i,0),"handoff logits");
+                return i+1<accepted;
+            });
+            // No intervening fence: the new anchor starts before the rejected
+            // tail has finished on the middle devices. Taps still precede it.
+            rows.begin(prefix,2);
+            append_taps(start,accepted);
+            rows.publish(); rows.run([](int){return true;});
+            rows.drain(); append_taps(prefix,2);
+        } else {
+            if(cut==7) {
+                verify_wave(offered,start,8,3,[]{},[&](int i) {
+                    if(i<accepted) require(single[i]==last_logits(start+i,0),"wave logits");
+                    return i+1<accepted;
+                });
+            } else if(!cut) {
+                forward(offered,start,8,true); dev[head_gpu].sync();
+            } else {
+                forward(offered,start,cut,true); dev[head_gpu].sync();
+                fill(packets[1],offered,start+cut,8-cut);
+                for(int g=0;g<Cards-(accepted<cut);++g) {
+                    submit(g,packets[1],true,cut);
+                    dev[g].sync();
+                }
             }
+            append_taps(start,accepted);
+            if(accepted%2) {
+                Snapshot s{prefix,{}};
+                checkpoint(s,false);
+                forward(ids,prefix,8,false); dev[head_gpu].sync();
+                checkpoint(s,true);
+            }
+            forward(ids,prefix,1,false); dev[head_gpu].sync();
+            forward(ids,prefix+1,1,true); dev[head_gpu].sync();
+            append_taps(prefix+1,1);
         }
-        append_taps(start,accepted);
-        if(accepted%2) {
-            Snapshot s{prefix,{}};
-            checkpoint(s,false);
-            forward(ids,prefix,8,false); dev[head_gpu].sync();
-            checkpoint(s,true);
-        }
-        forward(ids,prefix,1,false); dev[head_gpu].sync();
-        forward(ids,prefix+1,1,true); dev[head_gpu].sync();
-        append_taps(prefix+1,1);
         require(scores==last_logits(end-1,0),"rollback logits for length "+std::to_string(accepted));
         auto test=capture(end);
         for(size_t j=0;j<test.size();j++) if(reference[j]!=test[j]) {

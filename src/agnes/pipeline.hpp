@@ -4,8 +4,12 @@
 #include "gdn.hpp"
 #include "sample.hpp"
 #include "store.hpp"
+#include "wave.hpp"
+#include "handoff.hpp"
+#include <memory>
 #include <algorithm>
 #include <chrono>
+#include <atomic>
 #include <deque>
 #include <iostream>
 #include <numeric>
@@ -39,16 +43,28 @@ __global__ void broadcast(const float* x,float* hc) {
 // Each microbatch has its own baton until all four devices have consumed it.
 // A stage owns a single persistently allocated recurrent/KV state per logical
 // layer and consumes batons in chronological order.
-struct Packet {
+struct Baton {
     int pos=0,n=0;
     float *hc=nullptr,*taps=nullptr,*embed=nullptr,*ngram=nullptr;
+};
+struct Packet: Baton {
+    // Alternate disjoint rows for successive rounds. A new anchor must
+    // pass every stage before any packet from two rounds ago is reused.
+    Baton view(int epoch,int position) const {
+        const int row=epoch&1;
+        return {position,1,hc+row*HC,taps+row*TapWidth,embed+row*H,ngram+row*H};
+    }
     Packet()=default;
     Packet(const Packet&)=delete;
     ~Packet(){ if(hc) (void)hipHostFree(hc); }
-    void allocate() {
+    void allocate(bool lock) {
+        constexpr size_t bytes=MAX_BATCH*(HC+TapWidth+2*H)*sizeof(float);
         void* p=nullptr;
-        check(hipHostMalloc(&p,MAX_BATCH*(HC+TapWidth+2*H)*4,hipHostMallocPortable|hipHostMallocCoherent));
+        check(hipHostMalloc(&p,bytes,hipHostMallocPortable|hipHostMallocCoherent));
         hc=static_cast<float*>(p);
+        // KFD registers these coherent mappings as userptr, not immovable
+        // pages. #267: never start production if even one packet is unlocked.
+        if(lock && mlock(hc,bytes)) throw std::runtime_error("packet mlock failed");
         taps=hc+MAX_BATCH*HC; embed=taps+MAX_BATCH*TapWidth; ngram=embed+MAX_BATCH*H;
     }
 };
@@ -95,7 +111,7 @@ class Pipeline {
     Tokens history;
     bool drafting=false;
     int tap_delta=0,split=0;
-    bool shared_draw=false;
+    bool shared_draw=false,async_pp=false;
     Marks phase[2];
     bool profiling=false;
     static constexpr int head_gpu=Cards-1;
@@ -103,14 +119,14 @@ class Pipeline {
         auto& d=dev[gpu]; d.select();
         return {d.stream,d.tmp,pos,n,verify};
     }
-    void initialise(const fs::path& root,int maxdraft) {
+    void initialise(const fs::path& root,int maxdraft,bool lock) {
         int count=0;
         check(hipGetDeviceCount(&count));
         require(count==Cards,"card count");
         for(int g=0;g<Cards;g++) {
             Device& d=dev[g];
             d.init(g);
-            packets[g].allocate();
+            packets[g].allocate(lock);
             for(int i=0;i<Layers;i++) if(owner(i)==g) {
                 if(i==physical(i)) {
                     std::string name=std::string("layer")+(i<10?"0":"")+std::to_string(i);
@@ -135,6 +151,12 @@ class Pipeline {
                 head.expect("lm_head.weight",V,H); lm=head.at("lm_head.weight");
                 if(maxdraft) {
                     draft.load(d,root,"draft");
+                    Pack selector;
+                    selector.load(d,root,"selector");
+                    selector.expect("candidate_selector.hidden_projection.weight",256,H,16);
+                    selector.expect("candidate_selector.predecessor_codebook",V,256,16);
+                    selector.expect("candidate_selector.successor_codebook",V,256,16);
+                    draft.tensors.insert(selector.tensors.begin(),selector.tensors.end());
                     for(int i=0;i<5;i++) {
                         auto p="layers."+std::to_string(i)+".";
                         for(auto k:{"input_layernorm.weight","post_attention_layernorm.weight"}) draft.vec(p+k,H);
@@ -149,12 +171,12 @@ class Pipeline {
         }
         history.reserve(capacity);
     }
-    void fill(Packet& p,const Tokens& ids,int pos,int n) {
+    void fill(Baton& p,const Tokens& ids,int pos,int n) {
         require(pos>=0 && n>0 && n<=MAX_BATCH && pos+n<=int(ids.size()) && pos+n<=capacity,"pipeline range");
         p.pos=pos; p.n=n;
         tables.lookup(ids.data(),pos,n,p.embed,p.ngram);
     }
-    void submit(int g,Packet& p,bool verify,int earlier=0) {
+    void submit(int g,Baton& p,bool verify,int earlier=0) {
         Run r=run(g,p.pos,p.n,verify);
         r.earlier=earlier;
         require(!earlier || (verify && earlier>0 && earlier+p.n<=8),"verification split");
@@ -195,6 +217,37 @@ class Pipeline {
     template<class Stopped,class Report>
     void prefill(const Tokens& ids,int end,Stopped stopped,Report report) {
         int next=int(history.size());
+        if(async_pp && next+batch<end) {
+            // Pipeline without global per-wave barriers. After STOP allow
+            // issued packets to commit; carry empty packets for the rest.
+            const int count=(end-next+batch-1)/batch;
+            const auto time=Clock::now();
+            double busy[Cards]={};
+            std::atomic<bool> stop{false};
+            wave<Cards>(count,Cards-1,[]{},[&](int g,int i) {
+                auto t=Clock::now();
+                Packet& p=packets[i%Cards];
+                if(!g) {
+                    const int pos=next+i*batch;
+                    if(stop.load()) p.n=0;
+                    else fill(p,ids,pos,std::min(batch,end-pos));
+                }
+                if(p.n) { submit(g,p,false); dev[g].sync(); }
+                busy[g]+=seconds(t);
+            },[&](int i) {
+                const Packet& p=packets[i%Cards];
+                if(p.n) {
+                    require(int(history.size())==p.pos,"async prefill order");
+                    history.insert(history.end(),ids.begin()+p.pos,ids.begin()+p.pos+p.n);
+                    report();
+                    if(stopped()) stop.store(true);
+                }
+                return true;
+            });
+            fprintf(stderr,"prefill start=%d n=%d batch=%d wall=%.4f busy=%.4f/%.4f/%.4f/%.4f\n",
+                    next,int(history.size())-next,batch,seconds(time),busy[0],busy[1],busy[2],busy[3]);
+            return;
+        }
         int issued=0,done=0;
         for(int wave=0;next<end || done<issued;++wave) {
             if(next<end && !stopped()) {
@@ -247,6 +300,19 @@ class Pipeline {
             if(target[i]!=history[pos+1+i] || eos(target[i])) return;
         submit(head_gpu,second,true,split);
         predict(req,pos+split,width-split,draw+split,target+split);
+    }
+    // Each stage may end on a different speculative position. Every stage
+    // uses the same base=pos, so selecting one shorter committed prefix is
+    // just a change of position, not a rescan or a speculative state copy.
+    template<class Produce,class Consume>
+    void verify_wave(const Tokens& ids,int pos,int width,int ahead,Produce produce,Consume consume) {
+        require(width>=1 && width<=8 && ahead>=1 && ahead<Cards,"wave size");
+        wave<Cards>(width,ahead,produce,[&](int g,int i){
+            Packet& p=packets[i%Cards];
+            if(!g) fill(p,ids,pos+i,1);
+            submit(g,p,true,i);
+            dev[g].sync();
+        },consume);
     }
     void append_taps(int pos,int n) {
         if(!drafting || !n || pos>=DRAFT_LIMIT) return;
@@ -311,11 +377,17 @@ class Pipeline {
 public:
     void proof();
     void options(int tile,int shift,int reg,int shared,int cut) {
-        require(tile>0 && tile<=MAX_BATCH && shift>=-1 && shift<=1 && reg>=0 && reg<=3 && (shared==0 || shared==1),"test options");
-        require(cut>=0 && cut<8,"split size");
-        reset(); batch=tile; tap_delta=shift; shared_draw=bool(shared); split=cut;
+        require(tile && tile>=-MAX_BATCH && tile<=MAX_BATCH && shift>=-1 && shift<=1 && reg>=0 && reg<=11 && (shared>=0 && shared<=2),"test options");
+        require(cut>=0 && cut<=10,"split size");
+        reset(); batch=std::abs(tile); async_pp=tile<0; tap_delta=shift; shared_draw=bool(shared); split=cut;
+        if(shared==2) setenv("AGNES_RACE","1",1); else unsetenv("AGNES_RACE");
+        if(reg==8 || reg==10) setenv("AGNES_HYPER","fused",1); else unsetenv("AGNES_HYPER");
+        if(reg==9 || reg==10) setenv("AGNES_RESIDENT","1",1); else unsetenv("AGNES_RESIDENT");
+        if(reg>=6) setenv("AGNES_FAN",reg==6?"16":"32",1); else unsetenv("AGNES_FAN");
+        if(reg==5 || reg==11) setenv("AGNES_UNARY","1",1); else unsetenv("AGNES_UNARY");
+        if(reg==4) setenv("AGNES_QSA6","1",1); else unsetenv("AGNES_QSA6");
         if(reg==3) setenv("AGNES_PAIRS","1",1); else unsetenv("AGNES_PAIRS");
-        setenv("AGNES_MOE",reg==2?"sdot8":reg?"register":"postdot",1);
+        setenv("AGNES_MOE",reg==2?"sdot8":reg==1?"register":"postdot",1);
     }
     void profile(int width,int rounds) {
         require(width>0 && width<=MAX_BATCH && rounds>0 && rounds<=64 && width*rounds<=capacity,"profile");
@@ -346,7 +418,7 @@ public:
     }
     Pipeline(const fs::path& root,int context,int maxdraft,int tile,bool lock):
         capacity(context),batch(tile),tables(root,lock) {
-        initialise(root,maxdraft);
+        initialise(root,maxdraft,lock);
         tables.prepare(lock);
     }
     void reset() {
@@ -386,41 +458,84 @@ public:
             if(!(stats.generated%128)) progress("generated "+std::to_string(stats.generated));
         };
         emit(anchor);
+        using Rows=Handoff<Cards>;
+        std::unique_ptr<Rows> rows;
+        if(split>=8 && req.draft && n<DRAFT_LIMIT-1) {
+            rows=std::make_unique<Rows>(split-7,[&](int g,const Rows::Row& r) {
+                auto p=packets[r.index%Cards].view(r.epoch,r.base+r.index);
+                if(!g) fill(p,history,p.pos,1);
+                submit(g,p,true,r.index);
+                dev[g].sync();
+            });
+        }
+        int tap_pos=0,pending=0;
+        auto flush=[&]{
+            if(pending) append_taps(tap_pos,pending);
+            pending=0;
+        };
+        auto drain=[&]{ if(rows) rows->drain(); flush(); };
         while(stats.generated<req.limit && !eos(anchor) && !stopped()) {
             const int pos=int(history.size());
-            int proposals[8]={anchor},target[8];
-            int wanted=std::min(req.draft+1,req.limit-stats.generated);
+            int target[8];
+            int offered=std::min({req.draft,req.limit-stats.generated-1,std::max(0,DRAFT_LIMIT-pos-1)});
+            history.resize(pos+1+offered);
+            history[pos]=anchor;
             auto begin=Clock::now();
-            int offered=0;
-            if(wanted>1 && pos<DRAFT_LIMIT-1) {
-                auto r=run(head_gpu,pos,wanted);
+            auto propose=[&]{
+                if(!offered) return;
+                auto r=run(head_gpu,pos,offered+1);
                 Proposal q{req.temp,req.p,req.k,req.seed,uint64_t(stats.generated)};
-                offered=draft_propose(r,draft.view(),draft_state,lm,tables.words,anchor,proposals+1,shared_draw?&q:nullptr);
-            }
-            stats.draft+=seconds(begin); begin=Clock::now();
+                int count=draft_propose(r,draft.view(),draft_state,lm,tables.words,anchor,
+                                        history.data()+pos+1,shared_draw?&q:nullptr);
+                require(count==offered,"proposal count");
+            };
             // Temporary rows are contiguous after the committed prefix. Only
             // the matching prefix becomes history. In particular a mismatch
             // ID is the NEXT anchor, not a row already processed by the model.
-            history.insert(history.end(),proposals,proposals+1+offered);
-            if(split && offered>=split) verify_pair(req,pos,offered+1,stats.generated,target);
-            else {
-                forward(history,pos,offered+1,offered!=0);
-                predict(req,pos,offered+1,stats.generated,target);
+            auto accept=[&](int i) {
+                predict(req,pos+i,1,stats.generated+i,target+i);
+                return i==offered || (!eos(target[i]) && target[i]==history[pos+1+i]);
+            };
+            if(rows && offered) {
+                rows->begin(pos,offered+1);
+                flush(); // GPU3 finishes last round's taps while GPU0 advances
+                propose();
+                rows->publish();
+                rows->run(accept);
+            } else if(split>=5 && offered) {
+                verify_wave(history,pos,offered+1,split-4,propose,accept);
+            } else {
+                drain();
+                propose();
+                stats.draft+=seconds(begin); begin=Clock::now();
+                if(split && offered>=split) verify_pair(req,pos,offered+1,stats.generated,target);
+                else {
+                    forward(history,pos,offered+1,offered!=0);
+                    predict(req,pos,offered+1,stats.generated,target);
+                }
             }
             stats.verify+=seconds(begin); begin=Clock::now();
             int accepted=0;
             for(;accepted<offered;++accepted) {
-                if(target[accepted]!=proposals[accepted+1] || eos(target[accepted])) break;
+                if(target[accepted]!=history[pos+accepted+1] || eos(target[accepted])) break;
             }
             int keep=accepted+1;
             history.resize(pos+keep);
-            if(offered) append_taps(pos,keep);
+            if(offered) {
+                if(rows) { tap_pos=pos; pending=keep; }
+                else append_taps(pos,keep);
+            }
             stats.offered+=offered; stats.accepted+=accepted; ++stats.steps;
             anchor=target[accepted];
             for(int j=0;j<keep;++j) emit(target[j]);
             stats.commit+=seconds(begin);
-            if(history.size()/2048!=size_t(pos)/2048) save(Boundary::Decode);
+            if(history.size()/2048!=size_t(pos)/2048) {
+                drain();
+                save(Boundary::Decode);
+            }
         }
+        drain();
+        if(rows) fprintf(stderr,"handoff steps=%d overlapped=%d\n",stats.steps,rows->overlaps());
         stats.decode=seconds(start);
         return stats;
     }
@@ -439,6 +554,7 @@ public:
                 dev[head_gpu].sync(); out.write(reinterpret_cast<char*>(y.data()),V*4);
             }
             dev[head_gpu].sync(); p+=n;
+            if(p==int(ids.size()) || (p/1024)!=((p-n)/1024)) progress("evaluated "+std::to_string(p));
         }
         reset();
     }

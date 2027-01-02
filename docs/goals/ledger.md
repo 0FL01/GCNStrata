@@ -1593,3 +1593,132 @@ rows against original BF16 2.83992e-5 (`ple.json`, `ple-check.json` in the same
 control plane artifact). These are row reconstruction errors, not logit KL.
 The 3606.53 s producer duration includes competition with other HDD streams and
 the pause for sparse calibration, not output hashing or ordinary lookup cost.
+
+Development ELF `f2841f3da1df…` (BLAKE3), Clang 23 on amude, offload
+bundle metadata/disassembly (`isa-dev.json`, control-plane evidence): all
+78 kernels had zero private segment and zero VGPR spills. `v_dot4_i32_i8`
+and `v_dot8_i32_i4` are present. The QSA attend CTA used 160 VGPR/thread,
+15616 B LDS, vs ≤35 VGPR for GDN and ≤56 for routed projections. Split the
+12 shared query heads into two cohorts of 6 in `d9b48521c9fa…` (105 vs 160
+VGPR, both without spills). This can double the wave count, at the cost of
+rereading KV. Compare actual paired long latency before choosing. First 24
+real banks had 34.13% shifted groups: dropping shifts is not a rare-outlier
+shortcut. Alternative verification splits must retain the original GDN base
+for the entire window, even if GPU3 never executes its rejected tail.
+
+**A1/B1, hardware on amude, diagnostic `d9b48521c9fa…` only.** `c1.components`,
+`b1.jsonl`, `b1.log` in control-plane `artifacts/agnes-a1-20270102/`.
+G64 and BF16 parity, selector/attention, 360 sampler comparisons and six routed
+scalar controls passed. Post-dot/register/SDOT8 exact, H512/H128 one row
+60.01/62.16/79.11 µs, eight rows 286/291/461, 256 rows 7846/7561/10956.
+Reject nibble decomposition: the offset correction matters. Grouping by 4 at
+96 rows cost 4286 vs 3104 µs for ungrouped 95, not a matched grouping A/B.
+QSA12/6 ABBA at 4096+96 T=.6 K20 P.95, same IDs: 30.30/29.88 IDs/s,
+~678/665 prefill. Keep 12, reduced register pressure did not buy a gain.
+
+Actual 500000 allocation successful, free 1586/436/1612/380 MiB on the four
+cards. Not a filled 500K test. Full committed rollback (0–8 for single and
+split), width logits, STOP/recovery and cold/warm AR drew identical IDs.
+8192 + 256: 39.94 AR, 36.77/27.04/25.41 at 3/5/7 proposals. Only 135/821
+accepted at 7. Shifted taps either direction lost on the short control (89/469
+vs 85/503 or 85/497); shared counter inverse CDF 87/483. Pair4 much better
+30.50→40.44 but still <42.42 AR. Do not select by post-rotation MSE alone.
+
+**A1 drafter incomplete.** The top-16 conditional edge selector is not a cheap
+approximation to greedy unary decoding. K=16 and rank=256 condition the score
+on the previous choice after full head projection. Reintroduce all three BF16
+weights in A2, keeping A1 as the isolated control. Also target G64 verifier
+scaling (delta attention 179→444 µs/row batch from width 1→8, HC alone
+114→306 µs, routing 25→63). Keep immutable A1 data. Profile with matched
+target tokens before drawing conclusions.
+
+**A2, optimization hypotheses.** The 8K b1 7-proposal window cost ~84 ms for
+2.125 emitted IDs (break-even 53 ms). GPU work accounting explains ~23.6 ms
+of 23.6 ms short AR. A smaller per-layer verification batch could win via
+pipeline overlap rather than more dot products per launch. Test a credit-
+limited wave: draft on GPU3 concurrently with known anchor on GPU0, advance
+one token per stage, bound by 1/2/3 speculative rows. On rejection drain all
+outstanding stages and advance by *only* the agreed count. Preserve the same
+GDN base and independent layer states even when the four devices executed
+different speculative lengths. Compare same target RNG, plus an isolated
+experiment using token-indexed exponential clocks (different seed-to-ID map,
+requires a separate AR control). Never use a drafter decision as a target ID.
+
+QSA prefill: paired cells reuse query reads and transpose V while softmax
+runs. First dual-accumulator compile had 144 private bytes; scalarizing the
+arrays removed the frame but exposed 1857 SGPR spills. Explicitly specialize
+the shrinking XOR tree: 0 private, 0 VGPR/SGPR spills, 79 VGPRs on `3ee6fc94…`.
+GQA-12's baseline also drops 160→129 VGPRs. Profile both again; disassembly
+alone cannot resolve the occupancy vs cache tradeoff.
+
+### H-Agnes-Mixed — estimate *delivered* error per byte
+
+Each selected SQ3→SQ4 G8 A1S1 projection needs one more bit per weight:
+409600 B gate/up or 204800 B down per expert. Identical rotations, same
+activation policy. The fourth plane is compact, never keep both copies in
+HBM. Shift 12 and 44 (delta layers) to GPUs 0 and 2, making physical
+13/11/13/11, logical 13/19/13/11. Reserve projected 256+ MiB free per card.
+12948 units + maps cost 2.470 GiB. SS/shift search and post-LSQ reassignment
+reduce synthetic Gaussian normalized weight error from .02351 to .00629
+(640/H128) and .02418 to .00657 (2560/H512); not a task/quality result.
+
+Predeclare the ranking on **3641 separate calibration tokens**, no control
+trajectories in the optimizer. At the observed BF16 gate positions measure
+`||route × D·(SiLU(g3)·u3 − SiLU(g)·u)||²` and `||route × (D3·a − D·a)||²`
+independently, including simulated rotated A8. Sum all three logical visits
+when present. A proxy for improvement, not an additive model of KL. Solve
+exact two-cost knapsack within the per-layer bounds. Allocate more to the
+repeated bank, leave one copy resident per physical projection.
+
+Seal first. Compare A2 / A3 against a common CPU reference on 12 new held-out
+xhigh conversations (9724 tokens, 96 assistant-only positions each). Pair by
+conversation, not by token. Require guard headroom, real solutions and no
+material quality loss; examine KL, NLL and paired whole-conversation intervals
+before interpreting top-1 or a few task walls. Never tune on these responses.
+
+**C2 and observed A1 Solo.** Control-plane `artifacts/agnes-a1-20270102/`
+`ar1.jsonl` and `c2.dense`. 2/2 xhigh AR first deliveries on the real CLI,
+79,521 generated (60,331 reasoning) over 45 turns and 78 tool invocations,
+TTCR 1113.77 s. Time in decode 2029.21 of 2227.54 seconds. Both independent
+checks pass. Do not equate tutor KL to these executions. On GPU, new QSA
+branch bitwise matches at end=127999 and cuts pure attention 71.26→34.60 µs
+(1) and 5324→1740 µs (128). Router tiling helps wide prefill but loses at 1
+and 7–8 rows. Use shape-specific planning for both BF16 and W8A8 matrices.
+
+Host contract #267: ROCm userptr coherent packets need explicit mlock too.
+Require locking of 110 MiB transfer packets as well as both host tables in
+production; check host compaction before switch and during live verification.
+The lab's fixed 8 MiB limit is not evidence that these production gates pass.
+
+B2 completed 2×320 at T=1, 4096 prompt: shared CDF conditional lost vs
+conditional greedy at both seeds. Token-indexed noise gained on one and lost
+on one and **changes** the seed-to-output mapping. Do not select based on the
+changed trajectory. B2 then stopped on a pair4 mismatch at ID 2: the script
+ran the control with the last alternative clock still active, then reset it
+only on the treatment. Earlier in-arm AR/greedy comparisons were identical.
+Reset the entire option set before each independent control, rerun pair4,
+credits, rollback and regular long comparisons. Guard returned to recovery;
+a failed diagnostic run never authorizes promotion.
+
+**A2/B3** (`5d48739f10…`, hardware `c3.mixed`, `b3.jsonl`, `b3.log`):
+wave1/2/3 identical 89/469 to pair4, 56.49/59.42/60.94 vs 45.93 IDs/s;
+assertion failure in B2 resolved by starting with the same sampler. Conditional
+walk gives 55/276, ~69 vs unary 44/353, 60 IDs/s on 314+96. Opus high's
+single-row activation-resident 6144→2560 is a win (36.37→27.05 µs); not for
+640→2560 (6.28→7.74) or the head (841→870). Three-kernel HC moves ~48+51
+µs to ~40+44. Both on: ~52.25 short AR vs 47.37 warm baseline, matching IDs.
+8192 +256: 48.64 AR vs 63.11/68.02/69.74/70.15 at K=1/3/5/7, K7 138/795,
+70.23 warm. These are engineering T=.6, **not** the final T=1.0 numbers.
+The unprivileged lab had ~48.7 of 55.7 GB host mappings resident after the
+Nemo transition. 10078 post-ready major faults by the warm arm: cannot credit
+the entire 642→959 prefill change to code. Make lab-only pages private COW
+from the O_RDONLY mappings. Require full residency and record fault deltas;
+production keeps the original strict locked mappings, not this substitute.
+
+**Follow-up**: keep PP submitters through rejection. Let stage 0 process the
+new anchor while stages 1–2 drain the old tail, and GPU3 commits only accepted
+taps. Alternate rows of existing locked packets, no new packet allocation,
+no stream crossing within a device. Reject stale epoch publications, drain at
+checkpoints and request end. Compare to the synchronized window at fixed
+proposal width, AR IDs and acceptance counts. Standalone thread-sanitized
+serial-oracle simulation: 3000 positions, 0 bad, 1156 overlapping rounds.

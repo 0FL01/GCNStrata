@@ -1,6 +1,7 @@
 #include "sample.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <vector>
 
 namespace agnes {
@@ -64,6 +65,17 @@ __global__ void merge_tiles(const Pick* in, int k, Pick* out) {
     }
 }
 
+__global__ void finish16(const Pick* partial,Candidates* result) {
+    const int row=blockIdx.x,lane=threadIdx.x;
+    int offset=0;
+    for(int k=0;k<16;k++) {
+        Pick p=lane<Groups?partial[(row*Groups+lane)*16+offset]:Pick{-INFINITY,V};
+        Pick choice=winner(p);
+        if(!lane) { result[row].id[k]=choice.id; result[row].score[k]=choice.score; }
+        offset+=p.id==choice.id;
+    }
+}
+
 // SplitMix64 at counter draw. Exactly 53 random bits, uniform on [0,1).
 double uniform(uint64_t seed, uint64_t draw) {
     uint64_t z=seed+0x9e3779b97f4a7c15ULL*(draw+1);
@@ -72,7 +84,7 @@ double uniform(uint64_t seed, uint64_t draw) {
     return ((z^(z>>31))>>11)*0x1p-53;
 }
 
-int choose(const Pick* a, int k, float temp, float p, double u, double* cdf) {
+int choose(const Pick* a, int k, float temp, float p, uint64_t seed,uint64_t draw,double* cdf) {
     double sum=0;
     for (int i=0;i<k;i++) {
         // Equal maxima also handles +inf ties and entirely masked rows.
@@ -80,9 +92,42 @@ int choose(const Pick* a, int k, float temp, float p, double u, double* cdf) {
         cdf[i]=sum;
     }
     auto last=std::lower_bound(cdf,cdf+k,p*sum);
-    return a[std::upper_bound(cdf,last,u*(*last))-cdf].id;
+    if(std::getenv("AGNES_RACE")) {
+        // Independent exponential clocks indexed by token *identity*, not
+        // rank. Using the same clocks in p and q increases agreement when
+        // the two models swap ranks. The target still samples exactly p:
+        // sampling from q alone can never commit a token. draw < 500000.
+        int best=0;
+        double score=-INFINITY;
+        for(int i=0;i<=last-cdf;++i) {
+            double u=uniform(seed,(draw<<18)+a[i].id);
+            double z=a[i].score==a[0].score ? 0. : (double(a[i].score)-a[0].score)/temp;
+            if(u>0.) z-=std::log(-std::log(u)); else z=-INFINITY;
+            if(z>score) { score=z; best=i; }
+        }
+        return a[best].id;
+    }
+    return a[std::upper_bound(cdf,last,uniform(seed,draw)*(*last))-cdf].id;
 }
 } // namespace
+
+int propose(const Candidates& candidates,const float* edge,float temp,int k,float p,
+            uint64_t seed,uint64_t draw) {
+    Pick picks[16];
+    for(int i=0;i<16;++i) picks[i]={edge[i],candidates.id[i]};
+    std::sort(picks,picks+16,before);
+    double cdf[16];
+    return !temp ? picks[0].id : choose(picks,k?std::min(k,16):16,temp,p,seed,draw,cdf);
+}
+
+void top16(Run r,const float* logits,Candidates* out) {
+    Pick* tiles=r.tmp.take<Pick>(r.n*16*Tiles);
+    Pick* partial=r.tmp.take<Pick>(r.n*16*Groups);
+    shortlist<false><<<dim3(Tiles,r.n),64,0,r.stream>>>(logits,16,tiles);
+    merge_tiles<<<dim3(Groups,r.n),64,0,r.stream>>>(tiles,16,partial);
+    finish16<<<r.n,64,0,r.stream>>>(partial,out);
+    check(hipGetLastError());
+}
 
 void sample(Run r, const float* logits, float temp, int top_k, float top_p,
             uint64_t seed, uint64_t draw, int* ids) {
@@ -105,7 +150,7 @@ void sample(Run r, const float* logits, float temp, int top_k, float top_p,
             }
             if (k<TokensUsed) std::nth_element(a.begin(),a.begin()+k,a.end(),before);
             std::sort(a.begin(),a.begin()+k,before);
-            ids[t]=choose(a.data(),k,temp,top_p,uniform(seed,draw+t),cdf.data());
+            ids[t]=choose(a.data(),k,temp,top_p,seed,draw+t,cdf.data());
         }
         return;
     }
@@ -131,7 +176,7 @@ void sample(Run r, const float* logits, float temp, int top_k, float top_p,
         Pick* a=host+t*Groups*k;
         std::partial_sort(a,a+k,a+Groups*k,before);
         double cdf[Limit];
-        ids[t]=choose(a,k,temp,top_p,uniform(seed,draw+t),cdf);
+        ids[t]=choose(a,k,temp,top_p,seed,draw+t,cdf);
     }
 }
 } // namespace agnes

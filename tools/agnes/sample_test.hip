@@ -2,6 +2,7 @@
 #include "../../src/agnes/sample.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstdio>
 #include <numeric>
 #include <random>
@@ -38,6 +39,27 @@ long double next(uint64_t& state) {
     z^=z>>31;
     return std::ldexp((long double)(z>>11),-53);
 }
+// Independent clocks: choose the *minimum* arrival time, no log-space
+// Gumbels. The nucleus is formed before drawing any clocks.
+int race(const float* x,const std::vector<int>& order,Case c,uint64_t seed,uint64_t draw) {
+    if(!c.temp) return order[0];
+    const int n=c.k?std::min(c.k,TokensUsed):TokensUsed;
+    std::vector<long double> rates(n);
+    for(int i=0;i<n;++i) {
+        long double v=x[order[i]],peak=x[order[0]];
+        rates[i]=v==peak?1:std::exp((v-peak)/c.temp);
+    }
+    long double need=c.p*std::accumulate(rates.begin(),rates.end(),0.L);
+    int result=order[0];
+    long double first=INFINITY;
+    for(int i=0;i<n && need>0;++i) {
+        uint64_t state=seed+(draw*262144+order[i])*11400714819323198485ULL;
+        long double arrival=-std::log(next(state))/rates[i];
+        if(arrival<first) { first=arrival; result=order[i]; }
+        need-=rates[i];
+    }
+    return result;
+}
 } // namespace
 
 int main() {
@@ -72,13 +94,14 @@ int main() {
     const Case cases[]={{0,0,1},{1,1,1},{1,20,.95f},{.6f,20,.8f},{2,32,1},
                         {1,8,.5f},{.01f,2,.01f},{1,33,.95f},{1,0,.9f},{2,V,1}};
     int comparisons=0;
-    for (Case c:cases) {
+    for (int clocks : {0,1}) for (Case c:cases) {
+        if(clocks) setenv("AGNES_RACE","1",1); else unsetenv("AGNES_RACE");
         const uint64_t seed=0xe34ad8ef567890abULL, draw=(1ULL<<34)+17;
         uint64_t state=seed+draw*11400714819323198485ULL;
         int expected[8], single[8];
         Arena arena{static_cast<char*>(tmp),bytes};
         for (int t=0;t<8;t++) {
-            expected[t]=oracle(x.data()+t*V,order[t],c,next(state));
+            expected[t]=clocks?race(x.data()+t*V,order[t],c,seed,draw+t):oracle(x.data()+t*V,order[t],c,next(state));
             sample({stream,arena,99+t,1,false},logits+t*V,c.temp,c.k,c.p,seed,draw+t,single+t);
         }
         for (int n=1;n<=8;n++) {

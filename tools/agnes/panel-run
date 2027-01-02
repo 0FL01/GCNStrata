@@ -1,0 +1,7 @@
+#!/bin/bash
+# Private CPU runtime under the same controller, no GPU use or parallel HDD reads.
+set -euo pipefail
+: "${STRATA_PROGRESS:?lab job required}"
+umask 077
+export OMP_NUM_THREADS=12 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=12
+exec scratch/py/bin/python -Bu scratch/mixed/tools/agnes/panel_ref.py reference --mixed /home/radneon/models/agnes-a3 >evidence/panel-run.log 2>&1

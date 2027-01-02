@@ -33,14 +33,17 @@ template<class T> struct Array : std::vector<T> {
 // This keeps A8 independent of CPU vs GPU exp/reciprocal rounding.
 struct Fixture {
     int rows, width;
-    Array<uint32_t> p0, p1, p2;
+    Array<uint32_t> p0, p1, p2, p3;
+    Array<int> slot;
+    bool mixed;
     Array<uint8_t> state;
     Array<uint16_t> scale;
     Array<float> transform;
     std::vector<int8_t> decoded;
     static int active(int e) { return (e*111+13) % FF; }
-    Fixture(int r, int w) : rows(r), width(w), p0(E*r*w/32), p1(p0.size()), p2(p0.size()),
+    Fixture(int r, int w, bool hot) : rows(r), width(w), p0(E*r*w/32), p1(p0.size()), p2(p0.size()),p3(p0.size()/2),slot(512),mixed(hot),
         state(p0.size()), scale(E*r), transform(w == H ? H : E*FF), decoded(K*r*w) {
+        for(int e=0;e<512;e++) slot[e]=hot && e%2==int(w==FF)?e/2:-1;
         for (auto& m : transform) m = rng() & 1 ? -1.f : 1.f;
         for (int i = 0; i < E*r; ++i) {
             int e = i/r, row = i%r;
@@ -52,10 +55,18 @@ struct Fixture {
                 for (int l = 0; l < 4; ++l) {
                     unsigned q[8];
                     for (int j = 0; j < 8; ++j) {
-                        q[j] = rng() % 8;
+                        int nc=slot[e]>=0?16:8;
+                        q[j] = rng() % nc;
                         int d = (state[b] >> (2*(j/2))) & 3;
-                        int base = q[j] < 4 ? int(q[j]) : int(q[j])-8;
+                        int base = int(q[j]) < nc/2 ? int(q[j]) : int(q[j])-nc;
                         if (e < K) decoded[i*w+k+4*j+l] = (2*base+(d&1))*(1<<(d/2));
+                    }
+                    if(slot[e]>=0) {
+                        p0[b]|=(q[0]<<4|q[1])<<(8*l);
+                        p1[b]|=(q[2]<<4|q[3])<<(8*l);
+                        p2[b]|=(q[4]<<4|q[5])<<(8*l);
+                        p3[((slot[e]*r+row)*w+k)/32]|=(q[6]<<4|q[7])<<(8*l);
+                        continue;
                     }
                     p0[b] |= ((q[0]<<5) | (q[1]<<2) | (q[6]&3)) << (8*l);
                     p1[b] |= ((q[2]<<5) | (q[3]<<2) | (q[7]&3)) << (8*l);
@@ -63,15 +74,15 @@ struct Fixture {
                 }
             }
         }
-        p0.upload(); p1.upload(); p2.upload(); state.upload(); scale.upload(); transform.upload();
+        p0.upload(); p1.upload(); p2.upload(); p3.upload(); slot.upload(); state.upload(); scale.upload(); transform.upload();
     }
     void expand() {
         constexpr int copies = 512 / E;
-        p0.repeat(copies); p1.repeat(copies); p2.repeat(copies);
+        p0.repeat(copies); p1.repeat(copies); p2.repeat(copies); p3.repeat(copies);
         state.repeat(copies); scale.repeat(copies);
         if (width == FF) transform.repeat(copies);
     }
-    Bank bank(int rot) { return {p0.gpu,p1.gpu,p2.gpu,state.gpu,scale.gpu,transform.gpu,rot}; }
+    Bank bank(int rot) { return {p0.gpu,p1.gpu,p2.gpu,state.gpu,scale.gpu,transform.gpu,rot,mixed?slot.gpu:nullptr,mixed?p3.gpu:nullptr}; }
     float dot(int e, int row, const std::vector<int>& a, float step) const {
         int i = e*rows + row, z = 0;
         for (int j = 0; j < width; ++j) z += a[j] * decoded[i*width+j];
@@ -113,7 +124,10 @@ void oracle(const Fixture& gu, const Fixture& down, int gr, int dr, const float*
 
 int main(int argc, char** argv) {
     using namespace agnes;
-    Fixture gu(2*FF,H), down(H,FF);
+    const bool chains=argc==2 && !std::strcmp(argv[1],"--chain");
+    const bool mixed=chains || (argc==2 && !std::strcmp(argv[1],"--mixed"));
+    if(chains) setenv("AGNES_CHAIN","1",1);
+    Fixture gu(2*FF,H,mixed), down(H,FF,mixed);
     Array<float> x(MAX_BATCH*H), scores(MAX_BATCH*K), out(MAX_BATCH*H);
     Array<int> routes(MAX_BATCH*K);
     for (int j = 29; j < H; j += 512) x[j] = 127.f;
@@ -141,6 +155,7 @@ int main(int argc, char** argv) {
         for (int j = H; j < 2*H; ++j) if (ref[j] != 0) throw std::runtime_error("zero input");
         for (auto v : ref) if (!std::isfinite(v)) throw std::runtime_error("nonfinite output");
         for (auto mode : {"postdot","register","sdot8"}) {
+            if(mixed && !std::strcmp(mode,"sdot8")) continue;
             setenv("AGNES_MOE",mode,1);
             for (int n : {1,2,3,4,5,6,7,8,9,95,96,127,255,256}) {
                 run(0,n,out.data());
@@ -150,7 +165,8 @@ int main(int argc, char** argv) {
         }
     }
     std::puts("routed oracle and batch parity passed");
-    if (argc == 2 && !std::strcmp(argv[1],"--bench")) {
+    const bool tiles=mixed || (argc==2 && !std::strcmp(argv[1],"--tiles"));
+    if (tiles || (argc == 2 && !std::strcmp(argv[1],"--bench"))) {
         // Repeat data, not addresses: exercise realistic HBM footprint and
         // random reuse. Times include transform, grouping and top-k mixing.
         gu.expand(); down.expand();
@@ -170,13 +186,37 @@ int main(int argc, char** argv) {
         x.upload(); routes.upload();
         hipEvent_t begin, end;
         check(hipEventCreate(&begin)); check(hipEventCreate(&end));
-        for (int n : {1,2,4,8,32,95,96,128,256}) {
+        if(chains) {
+            setenv("AGNES_MOE","postdot",1);
+            auto dispatch=[&](int i){
+                routed({nullptr,{tmp,bytes},0,1,true},gu.bank(512),down.bank(128),x.gpu+H*i,
+                       routes.gpu+K*i,scores.gpu+K*i,out.gpu+H*i);
+            };
+            for(int trial=0;trial<8;trial++) {
+                if(trial%4==0 || trial%4==3) unsetenv("AGNES_CHAIN");
+                else setenv("AGNES_CHAIN","1",1);
+                check(hipEventRecord(begin));
+                for(int t=0;t<MAX_BATCH;++t) dispatch(t);
+                check(hipEventRecord(end)); check(hipEventSynchronize(end));
+                float ms; check(hipEventElapsedTime(&ms,begin,end));
+                check(hipMemcpy(out.data(),out.gpu,out.size()*4,hipMemcpyDeviceToHost));
+                if(!trial) std::copy(out.begin(),out.end(),ref.begin());
+                else if(std::memcmp(out.data(),ref.data(),out.size()*4)) throw std::runtime_error("chain differs");
+                std::printf("chain=%d mixed n=1 random=%d %.3f us/call\n",int(std::getenv("AGNES_CHAIN")!=nullptr),MAX_BATCH,ms*1000/MAX_BATCH);
+            }
+        }
+        for (int n : {1,2,4,8,32,95,96,128,192,256}) {
+            if(chains) break;
+            if(tiles && n<32) continue;
             auto launch = [&] {
                 routed({nullptr,{tmp,bytes},0,n,n<=8},gu.bank(512),down.bank(128),x.gpu,
                        routes.gpu,scores.gpu,out.gpu);
             };
-            for (auto mode : {"postdot","register","sdot8"}) {
-                setenv("AGNES_MOE",mode,1);
+            auto modes=tiles ? std::vector<const char*>{"1","2","4","4r","2r","2u","2ur","4u","4ur"} :
+                               std::vector<const char*>{"postdot","register","sdot8"};
+            if(tiles) setenv("AGNES_MOE","postdot",1);
+            for (auto mode : modes) {
+                setenv(tiles?"AGNES_TILE":"AGNES_MOE",mode,1);
                 for (int i = 0; i < 3; ++i) launch();
                 int iters = 8 + 128/n;
                 check(hipEventRecord(begin,nullptr));
@@ -188,7 +228,7 @@ int main(int argc, char** argv) {
                 std::printf("%s H512/H128 n=%d %.2f us/call\n",mode,n,ms*1000/iters);
                 size_t size = n*H*sizeof(float);
                 check(hipMemcpy(out.data(),out.gpu,size,hipMemcpyDeviceToHost));
-                if (!std::strcmp(mode,"postdot")) std::memcpy(ref.data(),out.data(),size);
+                if (mode==modes.front()) std::memcpy(ref.data(),out.data(),size);
                 else if (std::memcmp(ref.data(),out.data(),size)) throw std::runtime_error("benchmark mismatch");
             }
         }

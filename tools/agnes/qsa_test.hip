@@ -10,6 +10,7 @@
 namespace agnes {
 Mat Weights::mat(const std::string&) const { throw std::logic_error("unused"); }
 const float* Weights::vec(const std::string&) const { throw std::logic_error("unused"); }
+void fan(Run,const float*,std::initializer_list<Projection>) { throw std::logic_error("unused"); }
 void linear(Run,Mat,const float*,float*) { throw std::logic_error("unused"); }
 
 namespace {
@@ -80,9 +81,19 @@ void attention(int pos) {
     Buffer<float> query(qg.size()),out(result.size()); query.upload(qg);
     Buffer<int> selected(ids.size()); selected.upload(ids);
     Buffer<Partial> parts(n*chunks*Q);
-    attend<<<dim3(chunks,KV,n),256>>>(kv.p,query.p,selected.p,pos,chunks,parts.p);
+    attend<G><<<dim3(chunks,KV,n),256>>>(kv.p,query.p,selected.p,pos,chunks,parts.p);
     merge<<<dim3(Q,n),256>>>(parts.p,query.p,pos,chunks,out.p);
     check(hipGetLastError()); out.read(result);
+    attend<6><<<dim3(chunks,KV*2,n),256>>>(kv.p,query.p,selected.p,pos,chunks,parts.p);
+    merge<<<dim3(Q,n),256>>>(parts.p,query.p,pos,chunks,out.p);
+    std::vector<float> alternate(result.size());
+    check(hipGetLastError()); out.read(alternate);
+    if(result!=alternate) throw std::runtime_error("QSA grouped-head parity");
+    attend_fast<<<dim3(chunks,KV,n),256>>>(kv.p,query.p,selected.p,pos,chunks,parts.p);
+    merge<<<dim3(Q,n),256>>>(parts.p,query.p,pos,chunks,out.p);
+    check(hipGetLastError()); out.read(alternate);
+    if(std::memcmp(result.data(),alternate.data(),result.size()*sizeof(float)))
+        throw std::runtime_error("QSA fast parity: pos="+std::to_string(pos));
     for(int r=0;r<n;r++) for(int h=0;h<Q;h++) {
         const float* q=&qg[(r*Q+h)*2*D];
         const int end=pos+r+1,first=4*std::max(0,end/4-Top);
@@ -102,10 +113,77 @@ void attention(int pos) {
         }
     }
 }
+
+// Time attend alone, but verify both the chunk outputs and the gated merge.
+void benchmark() {
+    constexpr int end=127999,chunks=33;
+    std::mt19937 gen(907);
+    std::vector<Row> rows(end);
+    for(auto& row:rows) for(int g=0;g<KV;g++) for(auto* a:{&row.k[g],&row.v[g]}) {
+        for(auto& c:a->code) c=int(gen()%255)-127;
+        for(auto& s:a->scale) s=(1+gen()%1000)*.000013f;
+    }
+    Buffer<Row> kv(rows.size()); kv.upload(rows);
+    hipEvent_t start,stop;
+    check(hipEventCreate(&start)); check(hipEventCreate(&stop));
+    for(int n:{1,8,128}) {
+        const int pos=end-n;
+        std::vector<float> qg(n*Q*2*D);
+        for(auto& q:qg) q=(int(gen()%2001)-1000)*.0017f;
+        std::vector<int> ids(n*Top);
+        for(int r=0;r<n;r++) {
+            std::vector<int> pool((pos+r+1)/4);
+            std::iota(pool.begin(),pool.end(),0);
+            std::shuffle(pool.begin(),pool.end(),gen);
+            std::sort(pool.begin(),pool.begin()+Top);
+            std::copy_n(pool.begin(),Top,ids.begin()+r*Top);
+        }
+        Buffer<float> query(qg.size()),out(n*Q*D); query.upload(qg);
+        Buffer<int> selected(ids.size()); selected.upload(ids);
+        Buffer<Partial> parts(n*chunks*Q);
+        auto launch=[&](bool fast) {
+            if(fast) attend_fast<<<dim3(chunks,KV,n),D>>>(kv.p,query.p,selected.p,pos,chunks,parts.p);
+            else attend<G><<<dim3(chunks,KV,n),D>>>(kv.p,query.p,selected.p,pos,chunks,parts.p);
+        };
+        std::vector<Partial> ref(n*chunks*Q),alt(ref.size());
+        std::vector<float> result(n*Q*D),other(result.size());
+        for(bool fast:{false,true}) {
+            // Some rows have no trailing chunk. Compare untouched slots too.
+            check(hipMemset(parts.p,0xa5,ref.size()*sizeof(Partial)));
+            launch(fast);
+            check(hipGetLastError()); parts.read(fast?alt:ref);
+            merge<<<dim3(Q,n),D>>>(parts.p,query.p,pos,chunks,out.p);
+            check(hipGetLastError()); out.read(fast?other:result);
+        }
+        if(std::memcmp(ref.data(),alt.data(),ref.size()*sizeof(Partial)) ||
+           std::memcmp(result.data(),other.data(),result.size()*sizeof(float)))
+            throw std::runtime_error("QSA benchmark bitwise mismatch n="+std::to_string(n));
+        const int reps=n==1?100:n==8?30:5;
+        std::vector<float> us[2];
+        for(int round=0;round<6;round++) for(int arm=0;arm<2;arm++) {
+            bool fast=(round+arm)&1;
+            launch(fast);
+            check(hipEventRecord(start));
+            for(int j=0;j<reps;j++) launch(fast);
+            check(hipEventRecord(stop)); check(hipGetLastError());
+            check(hipEventSynchronize(stop));
+            float ms;
+            check(hipEventElapsedTime(&ms,start,stop));
+            us[fast].push_back(ms*1000/reps);
+        }
+        for(auto& times:us) std::sort(times.begin(),times.end());
+        float base=(us[0][2]+us[0][3])*.5f,fast=(us[1][2]+us[1][3])*.5f;
+        std::printf("attend n=%d end=%d bitwise=PASS ref_us=%.3f fast_us=%.3f speedup=%.3fx\n",
+                    n,end,base,fast,base/fast);
+    }
+    check(hipEventDestroy(start)); check(hipEventDestroy(stop));
+}
 } // namespace
 } // namespace agnes
 
-int main() {
+int main(int argc,char** argv) {
+    if(argc==2 && !std::strcmp(argv[1],"--bench")) { agnes::benchmark(); return 0; }
+    if(argc!=1) { std::fprintf(stderr,"usage: qsa_test [--bench]\n"); return 2; }
     for(int b:{513,4096,4097,31999}) agnes::selection(b);
     for(int pos:{0,60,2046,2128}) agnes::attention(pos);
     std::puts("PASS QSA selection and attention");

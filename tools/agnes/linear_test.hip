@@ -1,6 +1,7 @@
 // hipcc -O3 -std=c++17 --offload-arch=gfx906 src/agnes/linear.hip tools/agnes/linear_test.hip -o linear_test
 #include "../../src/agnes/agnes.hpp"
 #include <cmath>
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <random>
@@ -89,8 +90,77 @@ void test(int bits, int in, int out) {
     }
     std::printf("PASS bits=%d in=%d out=%d\n", bits, in, out);
 }
+
+// Run once with AGNES_LINEAR unset and once with AGNES_LINEAR=fast.
+// Time complete projections (including encoding), not just the dot kernel.
+void bench(int in, int out) {
+    constexpr int N = 16, reps = 100;
+    std::mt19937 gen(4321);
+    const int size = in * out;
+    std::vector<int8_t> codes(size);
+    std::vector<float> scales(size / 64), x(N * in), ref(N * out), y(N * out);
+    for (auto& v : codes) v = int(gen() % 255) - 127;
+    for (auto& v : scales) v = (1 + gen() % 511) / 32768.f;
+    for (auto& v : x) v = (int(gen() % 20001) - 10000) / 4096.f;
+    Buffer w(size + scales.size() * sizeof(float)), a(x.size() * sizeof(float)),
+           b(y.size() * sizeof(float)), tmp(1 << 20);
+    w.upload(codes.data(), size);
+    check(hipMemcpy(static_cast<char*>(w.ptr) + size, scales.data(), scales.size() * sizeof(float),
+                    hipMemcpyHostToDevice));
+    a.upload(x.data(), x.size() * sizeof(float));
+    auto run = [&](int n) {
+        linear({nullptr, {static_cast<char*>(tmp.ptr), 1 << 20}, 0, n, n <= 8},
+               {w.ptr, out, in, 8}, static_cast<float*>(a.ptr), static_cast<float*>(b.ptr));
+    };
+    run(N); // unchanged bulk oracle
+    check(hipMemcpy(ref.data(), b.ptr, ref.size() * sizeof(float), hipMemcpyDeviceToHost));
+    hipEvent_t start, stop;
+    check(hipEventCreate(&start));
+    check(hipEventCreate(&stop));
+    for (int n = 1; n <= (out>65536?1:8); ++n) {
+        const size_t bytes = n * out * sizeof(float);
+        check(hipMemset(b.ptr, 0xff, bytes));
+        run(n);
+        check(hipMemcpy(y.data(), b.ptr, bytes, hipMemcpyDeviceToHost));
+        if (std::memcmp(y.data(), ref.data(), bytes))
+            throw std::runtime_error("bulk mismatch: in=" + std::to_string(in) + " out=" +
+                                     std::to_string(out) + " n=" + std::to_string(n));
+        for (int i = 0; i < 5; ++i) run(n);
+        check(hipEventRecord(start, nullptr));
+        for (int i = 0; i < reps; ++i) run(n);
+        check(hipEventRecord(stop, nullptr));
+        check(hipGetLastError());
+        check(hipEventSynchronize(stop));
+        float ms;
+        check(hipEventElapsedTime(&ms, start, stop));
+        std::printf("PASS in=%d out=%d n=%d us=%.3f\n", in, out, n, ms * 1000 / reps);
+    }
+    check(hipEventDestroy(start));
+    check(hipEventDestroy(stop));
+}
 } // namespace
-int main() {
+int main(int argc, char** argv) {
+    if (argc==2 && !std::strcmp(argv[1],"--resident")) {
+        for(int i:{0,1}) {
+            if(i) setenv("AGNES_RESIDENT","1",1); else unsetenv("AGNES_RESIDENT");
+            std::printf("resident=%d\n",i);
+            bench(HC,320); bench(320,HC); bench(FF,H); bench(6144,H); bench(H,V);
+        }
+        return 0;
+    }
+    if (argc == 2 && !std::strcmp(argv[1], "--bench")) {
+        const char* mode = std::getenv("AGNES_LINEAR");
+        std::printf("AGNES_LINEAR=%s\n", mode ? mode : "unset");
+        bench(HC, 320);
+        bench(320, HC);
+        bench(H, FF);
+        bench(FF, H);
+        bench(H, HC);
+        bench(6144, H);
+        return 0;
+    }
+    test(8, 320, 32);
+    test(8, 10240, 320);
     test(8, 320, 4);
     test(8, 640, 37);
     test(8, 2560, 64);

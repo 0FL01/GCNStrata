@@ -178,7 +178,7 @@ def linear_attn(x, w):
     return F.linear(gated, w('out_proj.weight'))
 
 
-def experts(x, gate_up, down, ids, probs):
+def experts(x, gate_up, down, ids, probs, observe=None, ncal=0):
     # Stream one expert at a time, accumulate by ascending expert id.
     y = torch.zeros_like(x)
     inputs = x.new_empty(ids.numel(), down.shape[-1])
@@ -191,25 +191,35 @@ def experts(x, gate_up, down, ids, probs):
         gate, up = F.linear(x[tokens], gate_up[e].float()).chunk(2, -1)
         a = F.silu(gate) * up
         inputs[slots] = a
-        y[tokens] += F.linear(a, down[e].float()) * probs.flatten()[slots, None]
+        matrix=down[e].float()
+        projected=F.linear(a,matrix)
+        route=probs.flatten()[slots,None]
+        if observe is not None:
+            # Slots are sorted stably; pass calibration data only. Do not rank
+            # on control-team trajectories, even in a joint CPU traversal.
+            n=int((tokens<ncal).sum())
+            if n:
+                observe(e,x[tokens[:n]],a[:n],matrix,projected[:n],route[:n])
+        y[tokens] += projected*route
     return y, inputs
 
 
-def moe(x, w):
+def moe(x, w, observe=None, ncal=0):
     shared = F.silu(F.linear(x, w('shared_expert.gate_proj.weight')))
     shared *= F.linear(x, w('shared_expert.up_proj.weight'))
     shared = F.linear(shared, w('shared_expert.down_proj.weight'))
     shared *= F.linear(x, w('shared_expert_gate.weight')).sigmoid()
     probs, ids = F.linear(x, w('gate.weight')).softmax(-1).topk(10)
     probs /= probs.sum(-1, keepdim=True)
-    y, inputs = experts(x, w('experts.gate_up_proj', False), w('experts.down_proj', False), ids, probs)
+    y, inputs = experts(x, w('experts.gate_up_proj', False), w('experts.down_proj', False), ids, probs,observe,ncal)
     return y + shared, inputs, ids
 
 
 class Oracle:
-    def __init__(self, ts, outdir):
+    def __init__(self, ts, outdir, sequences=None, gathered=None):
         self.ts, self.outdir = ts, outdir
-        self.sequences = cases()
+        self.sequences = cases() if sequences is None else sequences
+        self.gathered = gathered
         self.ncal = sum(s['length'] for s in self.sequences if s['split'] == 'calibration')
         lengths = torch.tensor([s['length'] for s in self.sequences])
         self.valid = torch.arange(int(lengths.max())) < lengths[:, None]
@@ -232,7 +242,7 @@ class Oracle:
         return y
 
     @torch.inference_mode()
-    def step(self, i):
+    def step(self, i, observe=None):
         if i != len(self.checks) or i >= 56:
             raise ValueError('expected sequential logical layers 0..55')
         prefix = f'layers.{canonical(i)}.'
@@ -240,7 +250,8 @@ class Oracle:
         # All sequence operations are causal. Right padding cannot contribute
         # to real tokens and is discarded before routing or any calibration.
         if i == 1:
-            h = h + ple(self.padded(h), ple_lookup(self.ts, self.ids), self.weights(prefix+'ple.'))[self.valid]
+            embeddings = self.gathered if self.gathered is not None else ple_lookup(self.ts, self.ids)
+            h = h + ple(self.padded(h), embeddings, self.weights(prefix+'ple.'))[self.valid]
         a, scale = hyper(h, self.weights(prefix+'attn_hyper_connection.'))
         if i % 4 == 3:
             y = global_attn(self.padded(a), self.weights(prefix+'self_attn.'))
@@ -248,7 +259,7 @@ class Oracle:
             y = linear_attn(self.padded(a), self.weights(prefix+'linear_attn.'))
         h = inject(h, y[self.valid], scale)
         x, scale = hyper(h, self.weights(prefix+'mlp_hyper_connection.'))
-        m, down, ids = moe(x, self.weights(prefix+'mlp.'))
+        m, down, ids = moe(x, self.weights(prefix+'mlp.'),observe,self.ncal)
         h = inject(h, m, scale)
         if not torch.isfinite(h).all():
             raise ValueError(f'nonfinite residual at layer {i}')

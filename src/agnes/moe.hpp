@@ -12,6 +12,10 @@ struct Bank {
     const uint16_t* scale; // BF16 [expert,row]
     const float* transform; // signed multiplier before H, GU [2560], down [512,640]
     int rotation; // 1, 128 or 512
+    // Mixed: slot[e] == -1 for SQ3. For SQ4, each plane holds the
+    // two signed nibbles of a G8, fourth plane indexed by slot[e].
+    const int* slot=nullptr;
+    const uint32_t* p3=nullptr;
 };
 // x [n,2560], routes & scores [n,10], output [n,2560] routed only.
 void routed(Run r, Bank gu, Bank down, const float* x, const int* routes, const float* scores, float* out);

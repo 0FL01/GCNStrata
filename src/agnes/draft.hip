@@ -18,6 +18,8 @@ struct State {
     float prepared[B*H], dyn[B*Dyn], q[B*Q], att[B*Q], gate[B*F], up[B*F];
     float partial[8*Parts*B*4*(D+2)], logits[(B-1)*V];
     uint16_t emb[2*H];
+    Candidates candidates[B-1];
+    float hidden[(B-1)*H],projected[(B-1)*256], transitions[B-1][16][16];
     Winner best[(B-1)*Tiles];
     int ids[B-1];
     // Largest linear activation pack: fc at MAX_BATCH, G64 codes + scales.
@@ -176,6 +178,35 @@ __global__ void top1(const float* logits, Winner* best, int* ids) {
         else ids[row]=a.id;
     }
 }
+// A candidate's transition score depends on the token chosen at the
+// previous position, not just its ordinal. First predecessor is the anchor.
+__global__ void transitions(State* s,const uint16_t* pred,const uint16_t* succ,int anchor) {
+    __shared__ float left[16][257],right[16][257];
+    int row=blockIdx.x,t=threadIdx.x;
+    const auto& c=s->candidates[row];
+    for(int j=0;j<16;++j) {
+        int a=row?s->candidates[row-1].id[j]:anchor;
+        int b=c.id[j];
+        left[j][t]=__uint_as_float(unsigned(pred[a*256+t])<<16)*s->projected[row*256+t];
+        right[j][t]=__uint_as_float(unsigned(succ[b*256+t])<<16);
+    }
+    __syncthreads();
+    int j=t/16,k=t%16;
+    float dot=0;
+#pragma unroll 8
+    for(int i=0;i<256;i++) dot=fmaf(left[j][i],right[k][i],dot);
+    s->transitions[row][j][k]=c.score[k]+dot;
+}
+__global__ void walk(State* s,int steps) {
+    int previous=0;
+    for(int row=0;row<steps;row++) {
+        auto* scores=s->transitions[row][previous];
+        int best=0;
+        for(int k=1;k<16;k++) if(scores[k]>scores[best]) best=k;
+        s->ids[row]=s->candidates[row].id[best];
+        previous=best;
+    }
+}
 } // namespace
 
 size_t draft_bytes() { return sizeof(State); }
@@ -253,16 +284,44 @@ int draft_propose(Run r, Weights w, void* state, Mat lm_head,
         conv<<<grid,256,0,st>>>(s->prepared,s->dyn,base,1,s->x);
         check(hipGetLastError());
     }
-    // Full vocabulary greedy draft: bypass the optional approximate selector.
+    // Score the complete head before conditional candidate selection.
     r.n=n-1;
-    rms<<<r.n,256,0,st>>>(s->x+H,w.vec("norm.weight"),s->h);
-    linear(r,lm_head,s->h,s->logits);
-    if(shared && shared->temperature>0) {
+    rms<<<r.n,256,0,st>>>(s->x+H,w.vec("norm.weight"),s->hidden);
+    linear(r,lm_head,s->hidden,s->logits);
+    if(shared && shared->temperature>0 && std::getenv("AGNES_UNARY")) {
         sample(r,s->logits,shared->temperature,shared->top_k,shared->top_p,shared->seed,shared->draw,ids);
         return r.n;
     }
-    top1<<<dim3(Tiles,r.n),64,0,st>>>(s->logits,s->best,nullptr);
-    top1<<<dim3(1,r.n),64,0,st>>>(nullptr,s->best,s->ids);
+    if(!std::getenv("AGNES_UNARY")) {
+        auto proj=matrix(w,"candidate_selector.hidden_projection.weight",256,H);
+        auto pred=matrix(w,"candidate_selector.predecessor_codebook",V,256);
+        auto succ=matrix(w,"candidate_selector.successor_codebook",V,256);
+        top16(r,s->logits,s->candidates);
+        linear(r,proj,s->hidden,s->projected);
+        transitions<<<r.n,256,0,st>>>(s,static_cast<const uint16_t*>(pred.data),
+                                        static_cast<const uint16_t*>(succ.data),anchor);
+        if(shared && shared->temperature>0) {
+            Candidates lattice[B-1];
+            float edges[B-1][16][16];
+            check(hipGetLastError());
+            check(hipMemcpyAsync(lattice,s->candidates,sizeof(lattice[0])*r.n,hipMemcpyDeviceToHost,st));
+            check(hipMemcpyAsync(edges,s->transitions,sizeof(edges[0])*r.n,hipMemcpyDeviceToHost,st));
+            check(hipStreamSynchronize(st));
+            int prev=0;
+            for(int i=0;i<r.n;++i) {
+                auto& c=lattice[i];
+                ids[i]=propose(c,edges[i][prev],shared->temperature,shared->top_k,shared->top_p,
+                               shared->seed,shared->draw+i);
+                prev=std::find(c.id,c.id+16,ids[i])-c.id;
+                if(prev>=16 || ids[i]<0 || ids[i]>=TokensUsed) throw std::runtime_error("conditional sampler");
+            }
+            return r.n;
+        }
+        walk<<<1,1,0,st>>>(s,r.n);
+    } else {
+        top1<<<dim3(Tiles,r.n),64,0,st>>>(s->logits,s->best,nullptr);
+        top1<<<r.n,64,0,st>>>(nullptr,s->best,s->ids);
+    }
     check(hipGetLastError());
     check(hipMemcpyAsync(ids,s->ids,r.n*sizeof(int),hipMemcpyDeviceToHost,st));
     check(hipStreamSynchronize(st));

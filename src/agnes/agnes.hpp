@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <string>
 #include <stdexcept>
+#include <initializer_list>
 
 namespace agnes {
 inline void check(hipError_t err) {
@@ -49,6 +50,8 @@ struct Run {
     void mark(Marks::Phase phase) const { if(marks) marks->at(phase,stream); }
 };
 void linear(Run r, Mat w, const float* x, float* y);
+struct Projection { Mat w; float* y; };
+void fan(Run r,const float* x,std::initializer_list<Projection> targets);
 // w.prefix ends at layers.<logical or canonical>. (including trailing dot)
 // State buffer is initially zero. After verification any next start pos in
 // [pos,pos+n] is legal; any state needed in that case must still be valid.

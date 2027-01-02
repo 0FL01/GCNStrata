@@ -84,3 +84,57 @@ plus generation at 128000, even with 500000 allocated. The guarded-only
 `lab_api.py` uses a private Unix socket, nonce and 128000 admission ceiling for
 OpenCode Solo. `--diagnostics` is never a service switch. The release build must
 be clean, without `--probes`, with independent qualification of its exact ELF.
+
+## A2: conditional DFlash2
+
+A1's full unary head is a **control**, not the complete drafter. Add the three
+original BF16 selector matrices after sealing A1, with the original Dyluhn
+checkpoint and the A1 manifest digest returned by the sealer:
+
+```sh
+scratch/py/bin/python -B scratch/prep/selector.py /home/radneon/models/agnes-a1 \
+    /home/radneon/models/agnes-a2 scratch/draft "$a1_manifest_blake3"
+```
+
+This creates a different versioned directory on SATA SSD with its own manifest.
+Unchanged files share immutable inodes; no duplicated bank scans and no HDD
+inputs. Verify A2 in full under read leases before release. Never modify
+hard-linked weights. For subsequent runs load A2, not A1. The conditional
+walk starts from the actual anchor, and at each step augments its 16 highest
+unary scores with a rank-256 predecessor/projection/successor product. Only
+the target sampler decides which IDs to emit.
+
+## Additional assistant-only holdout
+
+`panel.py` constructs twelve separate bilingual xhigh conversations, including
+15 deterministic tool invocations. Each synthetic turn goes through the same
+pinned template; score the next token only inside the assistant spans (not
+system, template, user text or tool replies). `panel_ref.py prepare` gathers
+sparse original BF16 PLE rows into the lab's private SATA scratch; the CPU
+reference checks every address independently. Run `panel_ref.py reference`
+with the experiment CPU Python under `lab run` before `bench.py --reference
+evidence/panel ...`. The reference needs the original BF16 HDD, not the
+running service. Neither prompts nor assistant completions enter calibration.
+The conditional observations within a turn are not independent trials.
+
+## A3 mixed bank experiment
+
+Use the A2 manifest pinned by `mixed.py`. Build the same CPU extension with
+both `fit.cpp` **and** `rank.cpp`, then run `fit.py`, `mixed_test.py` and
+`oracle_test.py`. Place the tracked inputs (including `src/agnes/gdn.hip`,
+`serve/agnes` and `tools/agnes`) under the experiment's `scratch/mixed` with
+that extension beside `fit.py`. Gather additional sparse rows with
+`ple_probe.gather(src,Path('scratch/sparse-cal.npz'),calibration.cases(chat))`
+where `chat` uses A2's tokenizer. The `panel-run` job performs the original
+FP32 reference and A3 production of candidate files in a **single** logical
+layer pass instead of loading the checkpoint twice. `evidence/panel/` contains
+per-projection losses, the frozen A3 manifest ID and the BF16 logits. `bench.py
+--reference evidence/panel` replays each held-out prompt from empty state.
+`panel_stats.py a2.jsonl a3.jsonl` compares the two against that same source.
+
+A bank with bits=4 stores three planes, states and scales as usual, followed
+by 512 signed int32 slots: −1 retains SQ3; other slots index dense fourth
+planes `[hot,rows,in/32]`. For SQ4 expert rows the four planes' high and low
+nibbles carry consecutive signed bases for `[8j:8j+4]` and `[8j+4:8j+8]`.
+Same A1S1 semantics. Unchanged files such as PLE and the drafter are immutable
+hard links, not extra copies. Never modify a sealed pack in place.

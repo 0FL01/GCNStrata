@@ -25,12 +25,12 @@ def addresses(cases,mult,sizes,offsets):
     return np.stack(result)
 
 
-def gather(root,out):
+def gather(root,out,cases=None):
     prefix='model.language_model.layers.1.ple.ple_embedding.'
     shards={}
     for i in [1,33]: shards.update(source.header(root/f'model-{i:05d}-of-00139.safetensors'))
     meta=[source.array(shards[prefix+k]).copy() for k in ('layer_multipliers','ngram_heads_vocab_sizes','ngram_heads_offsets')]
-    cases=json.loads(Path(__file__).with_name('oracle_cases.json').read_text())
+    if cases is None: cases=json.loads(Path(__file__).with_name('oracle_cases.json').read_text())
     idx=addresses(cases,*meta)
     ids=np.unique(idx)
     data=np.empty((len(ids),160),'<u2')
@@ -44,7 +44,7 @@ def gather(root,out):
             for j in np.flatnonzero(ids//2500012==i):
                 f.seek(int(t['start']+320*(ids[j]%2500012)))
                 if f.readinto(data[j])!=320: raise ValueError('short PLE row')
-    np.savez(out,ids=ids,words=data,indices=idx)
+    with out.open('xb') as f: np.savez(f,ids=ids,words=data,indices=idx)
     print('gathered',len(ids),'unique PLE rows')
 
 

@@ -1,4 +1,8 @@
 #include "block.hpp"
+#include "hyper1.hpp"
+#include "router.hpp"
+#include <cstdlib>
+#include <cstring>
 
 namespace agnes {
 namespace {
@@ -85,6 +89,9 @@ __global__ void combine(const float* hc, const float* logits, float* dst, int st
 }
 
 void hyper(Run r, Weights w, const float* hc, float* x, float* inject, float* commit=nullptr) {
+    const char* fused=std::getenv("AGNES_HYPER");
+    if(r.n==1 && fused && !std::strcmp(fused,"fused"))
+        return hyper1(r,w,hc,x,inject,commit);
     int groups=r.n*Streams;
     auto* norm=r.tmp.take(r.n*HC);
     auto* low=r.tmp.take(r.n*Rank);
@@ -238,7 +245,10 @@ void block(Run r, Weights w, int layer, float* hc, void* state, int capacity, Ba
     {
         Run tmp=r;
         auto* logits=tmp.tmp.take(n*Experts);
-        linear(tmp,w.mat("gate.weight"),x,logits);
+        Mat router=w.mat("gate.weight");
+        const char* mode=std::getenv("AGNES_ROUTER");
+        if(mode && std::strcmp(mode,"fast")==0 && r.n>1 && (r.n<=6 || r.n>8)) router_fast(tmp,router,x,logits);
+        else linear(tmp,router,x,logits);
         select_routes<<<n,64,0,r.stream>>>(logits,ids,scores);
     }
     r.mark(Marks::Routing);
@@ -248,9 +258,9 @@ void block(Run r, Weights w, int layer, float* hc, void* state, int capacity, Ba
     auto* shared=r.tmp.take(n*H);
     auto* gate=r.tmp.take(n*FF);
     auto* up=r.tmp.take(n*FF);
-    linear(r,w.mat("shared_expert_gate.weight"),x,scalar);
-    linear(r,w.mat("shared_expert.gate_proj.weight"),x,gate);
-    linear(r,w.mat("shared_expert.up_proj.weight"),x,up);
+    fan(r,x,{{w.mat("shared_expert_gate.weight"),scalar},
+             {w.mat("shared_expert.gate_proj.weight"),gate},
+             {w.mat("shared_expert.up_proj.weight"),up}});
     swiglu<<<(n*FF+Threads-1)/Threads,Threads,0,r.stream>>>(gate,up,n*FF);
     linear(r,w.mat("shared_expert.down_proj.weight"),gate,shared);
     finish_mlp<<<dim3(H/Threads,n),Threads,0,r.stream>>>(hc,expert,shared,scalar,inject);
